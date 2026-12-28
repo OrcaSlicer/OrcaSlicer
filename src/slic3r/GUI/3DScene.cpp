@@ -1280,6 +1280,106 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         glsafe(::glDisable(GL_BLEND));
 }
 
+void GLVolumeCollection::render_depth_and_stencil(const Transform3d&                    view_matrix,
+                                                  const Transform3d&                    projection_matrix,
+                                                  std::function<bool(const GLVolume &)> filter_func,
+                                                  std::vector<GLVolume*> *              outlined_volumes) const
+{
+    if (volumes.empty())
+        return;
+
+    const bool use_clip = (m_z_range[0] > -1e30f || m_z_range[1] < 1e30f || std::abs(m_clipping_plane[3]) < 1e30);
+    GLShaderProgram* shader = GUI::wxGetApp().get_shader(use_clip ? "flat_clip" : "flat");
+    if (shader == nullptr)
+        return;
+
+    const bool persistent_outline = outlined_volumes != nullptr &&
+                                    GUI::wxGetApp().app_config != nullptr &&
+                                    GUI::wxGetApp().app_config->get_bool(SETTING_OPENGL_OUTLINE_PERSISTENT);
+
+    glsafe(::glCullFace(GL_BACK));
+    shader->start_using();
+    shader->set_uniform("projection_matrix", projection_matrix);
+    if (use_clip) {
+        shader->set_uniform("z_range", m_z_range);
+        shader->set_uniform("clipping_plane", m_clipping_plane);
+    }
+
+    for (GLVolume* volume : volumes) {
+        if (volume == nullptr || !volume->is_active || volume->disabled)
+            continue;
+        if (filter_func && !filter_func(*volume))
+            continue;
+
+        const Transform3d model_matrix = volume->world_matrix();
+        shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
+        if (use_clip)
+            shader->set_uniform("volume_world_matrix", model_matrix);
+
+        if (volume->depth_bias) {
+            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+            glsafe(::glPolygonOffset(1.0f, 1.0f));
+        }
+        const bool outlined = outlined_volumes != nullptr &&
+                              (volume->selected || (persistent_outline && volume->visible)) &&
+                              !volume->is_wipe_tower;
+        if (outlined) {
+            outlined_volumes->push_back(volume);
+            glsafe(::glEnable(GL_STENCIL_TEST));
+            glsafe(::glStencilMask(GUI::SelectionOutline::StencilBit));
+            glsafe(::glStencilFunc(GL_ALWAYS, GUI::SelectionOutline::StencilBit, GUI::SelectionOutline::StencilBit));
+            glsafe(::glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE));
+        }
+        volume->render();
+        if (outlined) {
+            glsafe(::glDisable(GL_STENCIL_TEST));
+            glsafe(::glStencilMask(0xFF));
+        }
+        if (volume->depth_bias)
+            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+
+        glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
+        glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
+    }
+
+    shader->stop_using();
+}
+
+void GLVolumeCollection::render_sinking_contours(std::function<bool(const GLVolume &)> filter_func) const
+{
+    if (!m_show_sinking_contours || volumes.empty())
+        return;
+
+    GLShaderProgram* sink_shader = GUI::wxGetApp().get_shader("flat");
+    if (sink_shader == nullptr)
+        return;
+
+    sink_shader->start_using();
+    for (GLVolume* volume : volumes) {
+        if (volume == nullptr || !volume->is_active || volume->disabled)
+            continue;
+        if (filter_func && !filter_func(*volume))
+            continue;
+        if (volume->is_sinking() && !volume->is_below_printbed() &&
+            volume->hover == GLVolume::HS_None && !volume->force_sinking_contours) {
+            volume->render_sinking_contours();
+        }
+    }
+    for (GLVolume* volume : volumes) {
+        if (volume == nullptr || !volume->is_active || volume->disabled)
+            continue;
+        if (filter_func && !filter_func(*volume))
+            continue;
+        if (volume->is_sinking() && !volume->is_below_printbed() &&
+            (volume->hover != GLVolume::HS_None || volume->force_sinking_contours)) {
+            glsafe(::glDepthFunc(GL_ALWAYS));
+            volume->render_sinking_contours();
+            glsafe(::glDepthFunc(GL_LESS));
+        }
+    }
+    sink_shader->stop_using();
+}
+
 bool GLVolumeCollection::check_wipe_tower_outside_state(const Slic3r::BuildVolume &build_volume, int plate_id) const
 {
     for (GLVolume *volume : this->volumes) {

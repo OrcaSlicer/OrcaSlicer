@@ -536,6 +536,17 @@ public:
                 std::vector<GLVolume*> *              outlined_volumes = nullptr
            ) const;
 
+    // Lightweight depth-and-stencil-only pass (flat / flat_clip shader) for path-traced Prepare
+    // occlusion & selection outlines without running full lighting shaders.
+    void render_depth_and_stencil(const Transform3d&                    view_matrix,
+                                  const Transform3d&                    projection_matrix,
+                                  std::function<bool(const GLVolume &)> filter_func,
+                                  std::vector<GLVolume*> *              outlined_volumes = nullptr) const;
+
+    // Renders only the sinking contours of matching volumes using the flat shader, against the
+    // already-populated depth buffer (avoids re-drawing full print meshes a second time).
+    void render_sinking_contours(std::function<bool(const GLVolume &)> filter_func) const;
+
     // Clear the geometry
     void clear() { for (auto *v : volumes) delete v; volumes.clear(); }
 

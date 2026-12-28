@@ -1,6 +1,8 @@
 #include "PathTracer.hpp"
 #include "Point.hpp"
+#include "TriangleMesh.hpp"
 
+#include <admesh/stl.h>
 #include <Eigen/Core>
 
 #include <cassert>
@@ -21,6 +23,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/parallel_invoke.h>
 #include <tbb/parallel_reduce.h>
+#include <tbb/task_arena.h>
 
 namespace Slic3r {
 namespace {
@@ -76,18 +79,23 @@ public:
         const size_t n = m_prims.size();
         const auto [root_bounds, root_centroids] = compute_root_bounds(n);
 
-        m_nodes.resize(2 * n + 64);
+        // Pre-allocate enough node storage for 2*n - 1 real nodes plus per-thread block tail slack.
+        const size_t max_threads = (n > 2048)
+            ? std::max<size_t>(1, size_t(tbb::this_task_arena::max_concurrency()))
+            : 1;
+        const size_t slack = (max_threads * 2 + 4) * size_t(node_block_size);
+        m_nodes.resize(2 * n + slack);
         m_node_count.store(1, std::memory_order_relaxed);
         if (n >= parallel_partition_threshold)
             m_scratch.resize(n);
 
-        build_node(0, 0, n, 0, root_bounds, root_centroids, false);
+        NodeBlock root_block;
+        build_node(0, 0, n, 0, root_bounds, root_centroids, false, root_block);
 
         m_scratch.clear();
         m_scratch.shrink_to_fit();
         const size_t total_nodes = std::min<size_t>(m_node_count.load(std::memory_order_relaxed), m_nodes.size());
         m_nodes.resize(total_nodes);
-        m_nodes.shrink_to_fit();
     }
 
     bool cancelled() const { return m_cancel_token != nullptr && m_cancel_token->load(std::memory_order_relaxed); }
@@ -102,12 +110,14 @@ public:
             return {};
         if (m_nodes[0].is_leaf())
             return {m_nodes[0]};
-        std::vector<PathTraceGpuNode> packed(m_nodes.size() + 1);
+        // A binary tree over N primitives has at most 2*N - 1 real nodes (+1 alignment pad at slot 1).
+        // Unused tail slots from thread-local block allocations are never reachable and are compacted out here.
+        std::vector<PathTraceGpuNode> packed(std::min<size_t>(m_nodes.size() + 1, 2 * m_prims.size()));
 
-        if (m_nodes.size() <= 4096) {
+        if (m_prims.size() <= 2048) {
             std::vector<int> new_indices(m_nodes.size(), -1);
             std::vector<int> queue;
-            queue.reserve(m_nodes.size());
+            queue.reserve(packed.size());
 
             new_indices[0] = 0;
             queue.push_back(0);
@@ -143,6 +153,8 @@ public:
             }
 
             packed.resize(next_child_idx);
+            if (packed.capacity() > packed.size() + 1024)
+                packed.shrink_to_fit();
             return packed;
         }
 
@@ -261,6 +273,8 @@ public:
             });
 
         packed.resize(total_size);
+        if (packed.capacity() > packed.size() + 4096)
+            packed.shrink_to_fit();
         return packed;
     }
 
@@ -268,6 +282,40 @@ private:
     static constexpr size_t parallel_bin_threshold = 32768;
     static constexpr size_t parallel_partition_threshold = 65536;
     static constexpr size_t partition_chunk_size = 16384;
+    static constexpr size_t exact_sah_max_count = 16;
+    static constexpr size_t max_sah_leaf_size = 8;
+    static constexpr float sah_traversal_cost = 1.25f;
+    static constexpr float sah_intersect_cost = 1.0f;
+    static constexpr uint32_t node_block_size = 128;
+
+    struct NodeBlock
+    {
+        uint32_t next{0};
+        uint32_t end{0};
+    };
+
+    uint32_t alloc_node_pair(NodeBlock& block)
+    {
+        if (block.next + 2 > block.end) {
+            const uint32_t base = m_node_count.fetch_add(node_block_size, std::memory_order_relaxed);
+            block.next = base;
+            block.end = std::min<uint32_t>(base + node_block_size, uint32_t(m_nodes.size()));
+        }
+        const uint32_t left = block.next;
+        block.next += 2;
+        return left;
+    }
+
+    void make_leaf(uint32_t node_index, size_t first, size_t count, const Bounds& node_bounds)
+    {
+        PathTraceGpuNode& node = m_nodes[node_index];
+        for (size_t axis = 0; axis < 3; ++axis) {
+            node.bounds_min[axis] = node_bounds.min[axis];
+            node.bounds_max[axis] = node_bounds.max[axis];
+        }
+        node.left_or_first = int32_t(first);
+        node.count_and_axis = uint32_t(count) & 0x3FFFFFFFu;
+    }
 
     struct Bin
     {
@@ -516,7 +564,8 @@ private:
     }
 
     void build_node(uint32_t node_index, size_t first, size_t count, int depth,
-                    const Bounds& node_bounds, const Bounds& centroid_bounds, bool in_scratch)
+                    const Bounds& node_bounds, const Bounds& centroid_bounds, bool in_scratch,
+                    NodeBlock& local_block)
     {
         if (node_index >= m_nodes.size())
             return;
@@ -530,42 +579,112 @@ private:
         }
 
         if (count <= m_leaf_size || depth >= max_bvh_depth) {
-            PathTraceGpuNode& node = m_nodes[node_index];
-            for (size_t axis = 0; axis < 3; ++axis) {
-                node.bounds_min[axis] = node_bounds.min[axis];
-                node.bounds_max[axis] = node_bounds.max[axis];
-            }
-            node.left_or_first = int32_t(first);
-            node.count_and_axis = uint32_t(count) & 0x3FFFFFFFu;
+            make_leaf(node_index, first, count, node_bounds);
             return;
         }
 
         const Vec3f extent = centroid_bounds.max - centroid_bounds.min;
         int best_axis = -1;
-        size_t best_split_bin = 0;
-        const PrimInfo* src = in_scratch ? m_scratch.data() : m_prims.data();
-        if (count >= 12)
-            find_best_sah_split(src, first, count, centroid_bounds, extent, best_axis, best_split_bin);
-
         size_t middle = first + count / 2;
         Bounds left_bounds, left_centroids, right_bounds, right_centroids;
         bool child_in_scratch = in_scratch;
 
-        if (best_axis >= 0) {
-            const float scale = float(sah_bin_count) / extent[best_axis];
-            const float min_c = centroid_bounds.min[best_axis];
-            if (count >= parallel_partition_threshold) {
-                if (partition_parallel(first, count, best_axis, best_split_bin, scale, min_c, in_scratch,
-                                       middle, left_bounds, left_centroids, right_bounds, right_centroids))
-                    child_in_scratch = !in_scratch;
-                else
-                    best_axis = -1;
-            } else {
-                if (partition_in_place(first, count, best_axis, best_split_bin, scale, min_c,
-                                       middle, left_bounds, left_centroids, right_bounds, right_centroids))
-                    child_in_scratch = false;
-                else
-                    best_axis = -1;
+        if (count <= exact_sah_max_count) {
+            // Zero-allocation stack-local exact 3-axis SAH sweep for small nodes (2 <= count <= 16).
+            std::array<uint8_t, exact_sah_max_count> order{};
+            std::array<uint8_t, exact_sah_max_count> best_order{};
+            std::array<float, exact_sah_max_count> keys{};
+            std::array<float, exact_sah_max_count> right_area{};
+            float best_cost = std::numeric_limits<float>::max();
+            size_t best_split = 0;
+
+            for (int axis = 0; axis < 3; ++axis) {
+                if (extent[axis] <= 1e-6f)
+                    continue;
+                for (size_t i = 0; i < count; ++i) {
+                    order[i] = uint8_t(i);
+                    keys[i] = m_prims[first + i].centroid[axis];
+                }
+                for (size_t i = 1; i < count; ++i) {
+                    const uint8_t idx = order[i];
+                    const float key = keys[idx];
+                    size_t j = i;
+                    while (j > 0 && keys[order[j - 1]] > key) {
+                        order[j] = order[j - 1];
+                        --j;
+                    }
+                    order[j] = idx;
+                }
+
+                Bounds suffix_bounds;
+                for (size_t s = count - 1; s >= 1; --s) {
+                    suffix_bounds.include(m_prims[first + order[s]].bounds);
+                    right_area[s] = suffix_bounds.half_area();
+                }
+
+                Bounds prefix_bounds;
+                for (size_t s = 1; s < count; ++s) {
+                    prefix_bounds.include(m_prims[first + order[s - 1]].bounds);
+                    const float cost = prefix_bounds.half_area() * float(s) + right_area[s] * float(count - s);
+                    if (cost < best_cost) {
+                        best_cost = cost;
+                        best_axis = axis;
+                        best_split = s;
+                        best_order = order;
+                    }
+                }
+            }
+
+            // For triangle BVHs (leaf_size > 1), allow SAH split-vs-leaf termination up to 8 triangles
+            // when splitting does not reduce SAH cost. Beads always keep leaf_bead_count == 1.
+            if (m_leaf_size > 1 && count <= max_sah_leaf_size) {
+                const float parent_area = node_bounds.half_area();
+                if (best_axis < 0 ||
+                    (parent_area > 0.0f &&
+                     sah_traversal_cost * parent_area + sah_intersect_cost * best_cost >= sah_intersect_cost * parent_area * float(count))) {
+                    make_leaf(node_index, first, count, node_bounds);
+                    return;
+                }
+            }
+
+            if (best_axis >= 0) {
+                std::array<PrimInfo, exact_sah_max_count> tmp;
+                for (size_t i = 0; i < count; ++i)
+                    tmp[i] = m_prims[first + best_order[i]];
+                for (size_t i = 0; i < count; ++i)
+                    m_prims[first + i] = tmp[i];
+                middle = first + best_split;
+                for (size_t i = first; i < middle; ++i) {
+                    left_bounds.include(m_prims[i].bounds);
+                    left_centroids.include(m_prims[i].centroid);
+                }
+                for (size_t i = middle; i < first + count; ++i) {
+                    right_bounds.include(m_prims[i].bounds);
+                    right_centroids.include(m_prims[i].centroid);
+                }
+                child_in_scratch = false;
+            }
+        } else {
+            size_t best_split_bin = 0;
+            const PrimInfo* src = in_scratch ? m_scratch.data() : m_prims.data();
+            find_best_sah_split(src, first, count, centroid_bounds, extent, best_axis, best_split_bin);
+
+            if (best_axis >= 0) {
+                const float scale = float(sah_bin_count) / extent[best_axis];
+                const float min_c = centroid_bounds.min[best_axis];
+                if (count >= parallel_partition_threshold) {
+                    if (partition_parallel(first, count, best_axis, best_split_bin, scale, min_c, in_scratch,
+                                           middle, left_bounds, left_centroids, right_bounds, right_centroids))
+                        child_in_scratch = !in_scratch;
+                    else
+                        best_axis = -1;
+                } else {
+                    if (partition_in_place(first, count, best_axis, best_split_bin, scale, min_c,
+                                           middle, left_bounds, left_centroids, right_bounds, right_centroids))
+                        child_in_scratch = false;
+                    else
+                        best_axis = -1;
+                }
             }
         }
 
@@ -600,7 +719,7 @@ private:
         if (cancelled())
             return;
 
-        const uint32_t left_node = m_node_count.fetch_add(2, std::memory_order_relaxed);
+        const uint32_t left_node = alloc_node_pair(local_block);
         const uint32_t right_node = left_node + 1;
 
         PathTraceGpuNode& node = m_nodes[node_index];
@@ -613,12 +732,12 @@ private:
 
         if (count > 2048) {
             tbb::parallel_invoke(
-                [&] { build_node(left_node, first, middle - first, depth + 1, left_bounds, left_centroids, child_in_scratch); },
-                [&] { build_node(right_node, middle, first + count - middle, depth + 1, right_bounds, right_centroids, child_in_scratch); }
+                [&] { build_node(left_node, first, middle - first, depth + 1, left_bounds, left_centroids, child_in_scratch, m_node_blocks.local()); },
+                [&] { build_node(right_node, middle, first + count - middle, depth + 1, right_bounds, right_centroids, child_in_scratch, m_node_blocks.local()); }
             );
         } else {
-            build_node(left_node, first, middle - first, depth + 1, left_bounds, left_centroids, child_in_scratch);
-            build_node(right_node, middle, first + count - middle, depth + 1, right_bounds, right_centroids, child_in_scratch);
+            build_node(left_node, first, middle - first, depth + 1, left_bounds, left_centroids, child_in_scratch, local_block);
+            build_node(right_node, middle, first + count - middle, depth + 1, right_bounds, right_centroids, child_in_scratch, local_block);
         }
     }
 
@@ -626,12 +745,10 @@ private:
     std::vector<PrimInfo> m_scratch;
     std::vector<PathTraceGpuNode> m_nodes;
     std::atomic<uint32_t> m_node_count{0};
+    tbb::enumerable_thread_specific<NodeBlock> m_node_blocks;
     size_t m_leaf_size;
     const std::atomic<bool>* m_cancel_token{nullptr};
 };
-
-// Faces around a vertex bending by less than this from a corner's face are smoothed into its normal.
-constexpr float SMOOTHING_CREASE_COS = 0.8660254f; // cos(30 deg)
 
 } // namespace
 
@@ -666,6 +783,70 @@ Vec3f unpack_unit_vector_oct(uint32_t packed)
 }
 
 void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
+                                 const indexed_triangle_set& its,
+                                 const Vec4f& albedo,
+                                 bool smooth_normals)
+{
+    if (its.indices.empty() || its.vertices.empty())
+        return;
+    const Vec4f clamped_albedo = albedo.cwiseMax(0.0f).cwiseMin(1.0f);
+
+    const size_t base = triangles.size();
+    const size_t needed = base + its.indices.size();
+    if (needed > triangles.capacity())
+        triangles.reserve(std::max(needed, triangles.capacity() * 2));
+    triangles.resize(needed);
+
+    const auto parallel_fill = [&](auto fn) {
+        if (its.indices.size() >= 8192) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, its.indices.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t f = range.begin(); f < range.end(); ++f)
+                        fn(f);
+                });
+        } else {
+            for (size_t f = 0; f < its.indices.size(); ++f)
+                fn(f);
+        }
+    };
+
+    if (!smooth_normals) {
+        parallel_fill([&](size_t f) {
+            const Vec3i32& face = its.indices[f];
+            PathTraceTriangle& triangle = triangles[base + f];
+            triangle.a = its.vertices[size_t(face.x())];
+            triangle.b = its.vertices[size_t(face.y())];
+            triangle.c = its.vertices[size_t(face.z())];
+            triangle.albedo = clamped_albedo;
+            triangle.smooth = false;
+        });
+        return;
+    }
+
+    // Match GLModel::init_from(): 5.0 degree crease threshold + 0.001 mm thin-sliver alignment.
+    const std::vector<Vec3f> corner_normals = its_smooth_corner_normals(its, 5.0, 0.001);
+    parallel_fill([&](size_t f) {
+        const Vec3i32& face = its.indices[f];
+        PathTraceTriangle& triangle = triangles[base + f];
+        triangle.a = its.vertices[size_t(face.x())];
+        triangle.b = its.vertices[size_t(face.y())];
+        triangle.c = its.vertices[size_t(face.z())];
+        triangle.albedo = clamped_albedo;
+        bool has_valid_normal = false;
+        for (size_t k = 0; k < 3; ++k) {
+            const Vec3f& cn = corner_normals[3 * f + k];
+            if (cn.squaredNorm() > 0.0f) {
+                triangle.vertex_normals[k] = pack_unit_vector_oct(cn);
+                has_valid_normal = true;
+            } else {
+                triangle.vertex_normals[k] = pack_unit_vector_oct(Vec3f::UnitZ());
+            }
+        }
+        triangle.smooth = has_valid_normal;
+    });
+}
+
+void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
                                  const std::vector<Vec3f>& vertices,
                                  const std::vector<Vec3i32>& indices,
                                  const Vec4f& albedo,
@@ -673,86 +854,43 @@ void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
 {
     if (indices.empty() || vertices.empty())
         return;
-    const Vec4f clamped_albedo = albedo.cwiseMax(0.0f).cwiseMin(1.0f);
-
-    const size_t base = triangles.size();
-    const size_t needed = base + indices.size();
-    if (needed > triangles.capacity())
-        triangles.reserve(std::max(needed, triangles.capacity() * 2));
-    triangles.resize(needed);
-
-    const auto parallel_fill = [&](auto fn) {
+    if (!smooth_normals) {
+        const Vec4f clamped_albedo = albedo.cwiseMax(0.0f).cwiseMin(1.0f);
+        const size_t base = triangles.size();
+        const size_t needed = base + indices.size();
+        if (needed > triangles.capacity())
+            triangles.reserve(std::max(needed, triangles.capacity() * 2));
+        triangles.resize(needed);
         if (indices.size() >= 8192) {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, indices.size()),
                 [&](const tbb::blocked_range<size_t>& range) {
-                    for (size_t f = range.begin(); f < range.end(); ++f)
-                        fn(f);
+                    for (size_t f = range.begin(); f < range.end(); ++f) {
+                        const Vec3i32& face = indices[f];
+                        PathTraceTriangle& triangle = triangles[base + f];
+                        triangle.a = vertices[size_t(face.x())];
+                        triangle.b = vertices[size_t(face.y())];
+                        triangle.c = vertices[size_t(face.z())];
+                        triangle.albedo = clamped_albedo;
+                        triangle.smooth = false;
+                    }
                 });
         } else {
-            for (size_t f = 0; f < indices.size(); ++f)
-                fn(f);
+            for (size_t f = 0; f < indices.size(); ++f) {
+                const Vec3i32& face = indices[f];
+                PathTraceTriangle& triangle = triangles[base + f];
+                triangle.a = vertices[size_t(face.x())];
+                triangle.b = vertices[size_t(face.y())];
+                triangle.c = vertices[size_t(face.z())];
+                triangle.albedo = clamped_albedo;
+                triangle.smooth = false;
+            }
         }
-    };
-
-    if (!smooth_normals) {
-        parallel_fill([&](size_t f) {
-            const Vec3i32& face = indices[f];
-            PathTraceTriangle& triangle = triangles[base + f];
-            triangle.a = vertices[size_t(face.x())];
-            triangle.b = vertices[size_t(face.y())];
-            triangle.c = vertices[size_t(face.z())];
-            triangle.albedo = clamped_albedo;
-            triangle.smooth = false;
-        });
         return;
     }
-
-    // Face normals scaled by twice the face area, which weighs the average, and the faces around each
-    // vertex in compressed rows.
-    std::vector<Vec3f> face_normals(indices.size());
-    std::vector<float> face_lengths(indices.size());
-    parallel_fill([&](size_t f) {
-        const Vec3i32& face = indices[f];
-        face_normals[f] = (vertices[size_t(face.y())] - vertices[size_t(face.x())])
-                              .cross(vertices[size_t(face.z())] - vertices[size_t(face.x())]);
-        face_lengths[f] = face_normals[f].norm();
-    });
-
-    std::vector<uint32_t> row_start(vertices.size() + 1, 0);
-    for (const Vec3i32& face : indices)
-        for (int k = 0; k < 3; ++k)
-            ++row_start[size_t(face[k]) + 1];
-    for (size_t v = 0; v < vertices.size(); ++v)
-        row_start[v + 1] += row_start[v];
-    std::vector<uint32_t> vertex_faces(row_start.back());
-    std::vector<uint32_t> fill(row_start.begin(), row_start.end() - 1);
-    for (size_t f = 0; f < indices.size(); ++f)
-        for (int k = 0; k < 3; ++k)
-            vertex_faces[fill[size_t(indices[f][k])]++] = uint32_t(f);
-
-    parallel_fill([&](size_t f) {
-        const Vec3i32& face = indices[f];
-        PathTraceTriangle& triangle = triangles[base + f];
-        triangle.a = vertices[size_t(face.x())];
-        triangle.b = vertices[size_t(face.y())];
-        triangle.c = vertices[size_t(face.z())];
-        triangle.albedo = clamped_albedo;
-        const float face_len = face_lengths[f];
-        const Vec3f face_unit = face_len > 0.0f ? Vec3f(face_normals[f] / face_len) : Vec3f::UnitZ();
-        for (int k = 0; k < 3; ++k) {
-            Vec3f sum = Vec3f::Zero();
-            const size_t v = size_t(face[k]);
-            for (uint32_t r = row_start[v]; r < row_start[v + 1]; ++r) {
-                const uint32_t nf = vertex_faces[r];
-                const Vec3f& other = face_normals[nf];
-                const float other_len = face_lengths[nf];
-                if (other_len > 0.0f && face_unit.dot(other) >= SMOOTHING_CREASE_COS * other_len)
-                    sum += other;
-            }
-            triangle.vertex_normals[size_t(k)] = pack_unit_vector_oct(sum.squaredNorm() > 0.0f ? Vec3f(sum.normalized()) : face_unit);
-        }
-        triangle.smooth = true;
-    });
+    indexed_triangle_set its;
+    its.vertices = vertices;
+    its.indices = indices;
+    append_path_trace_triangles(triangles, its, albedo, true);
 }
 
 void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
@@ -774,9 +912,10 @@ float invalid_vertex_id_bits()
     return bits;
 }
 
-// Packs the primitives in the order of the BVH leaves; pack(source, slot) fills a slot's geometry.
-template<typename Primitive, typename Pack>
-PathTraceGpuScene pack_path_trace_scene(const BvhBuilder& bvh, const std::vector<Primitive>& primitives, Pack pack, bool with_shadings = true)
+// Packs the primitives in the order of the BVH leaves; fetch(prim_idx) returns {source, orig_idx}
+// and pack(source, slot) fills a slot's geometry.
+template<typename Fetch, typename Pack>
+PathTraceGpuScene pack_path_trace_scene(const BvhBuilder& bvh, Fetch fetch, Pack pack, bool with_shadings = true)
 {
     if (bvh.cancelled() || bvh.empty())
         return {};
@@ -789,9 +928,8 @@ PathTraceGpuScene pack_path_trace_scene(const BvhBuilder& bvh, const std::vector
     tbb::parallel_for(tbb::blocked_range<size_t>(0, prims.size()),
         [&](const tbb::blocked_range<size_t>& range) {
             for (size_t i = range.begin(); i < range.end(); ++i) {
-                const uint32_t orig_idx = prims[i].index;
+                const auto [source, orig_idx] = fetch(prims[i].index);
                 packed.original_indices[i] = orig_idx;
-                const Primitive& source = primitives[orig_idx];
                 PathTraceGpuTriangle& slot = packed.triangles[i];
                 if (with_shadings) {
                     PathTraceGpuShading& shading = packed.shadings[i];
@@ -809,6 +947,214 @@ PathTraceGpuScene pack_path_trace_scene(const BvhBuilder& bvh, const std::vector
     return packed;
 }
 
+constexpr size_t presplit_min_triangles = 32;
+constexpr uint8_t presplit_max_depth = 4;
+constexpr float presplit_area_ratio = 16.0f;
+constexpr float presplit_edge_sq_ratio = 64.0f;
+
+float triangle_longest_edge_sq(const PathTraceTriangle& tri)
+{
+    const float e01 = (tri.b - tri.a).squaredNorm();
+    const float e12 = (tri.c - tri.b).squaredNorm();
+    const float e20 = (tri.a - tri.c).squaredNorm();
+    return std::max(e01, std::max(e12, e20));
+}
+
+uint32_t interpolate_packed_normal(uint32_t n0_packed, uint32_t n1_packed)
+{
+    const Vec3f n0 = unpack_unit_vector_oct(n0_packed);
+    const Vec3f n1 = unpack_unit_vector_oct(n1_packed);
+    const Vec3f sum = n0 + n1;
+    return pack_unit_vector_oct(sum.squaredNorm() > 1e-12f ? Vec3f(sum.normalized()) : n0);
+}
+
+// Disjoint longest-edge midpoint split: replaces one triangle with two non-overlapping
+// sub-triangles preserving winding, total area, albedo/opacity, and smooth vertex normals.
+std::pair<PathTraceTriangle, PathTraceTriangle> split_triangle_longest_edge(const PathTraceTriangle& tri)
+{
+    const float e01 = (tri.b - tri.a).squaredNorm();
+    const float e12 = (tri.c - tri.b).squaredNorm();
+    const float e20 = (tri.a - tri.c).squaredNorm();
+
+    PathTraceTriangle t0 = tri;
+    PathTraceTriangle t1 = tri;
+    if (e01 >= e12 && e01 >= e20) {
+        const Vec3f mid = 0.5f * (tri.a + tri.b);
+        t0.b = mid;
+        t1.a = mid;
+        if (tri.smooth) {
+            const uint32_t nm = interpolate_packed_normal(tri.vertex_normals[0], tri.vertex_normals[1]);
+            t0.vertex_normals[1] = nm;
+            t1.vertex_normals[0] = nm;
+        }
+    } else if (e12 >= e20) {
+        const Vec3f mid = 0.5f * (tri.b + tri.c);
+        t0.c = mid;
+        t1.b = mid;
+        if (tri.smooth) {
+            const uint32_t nm = interpolate_packed_normal(tri.vertex_normals[1], tri.vertex_normals[2]);
+            t0.vertex_normals[2] = nm;
+            t1.vertex_normals[1] = nm;
+        }
+    } else {
+        const Vec3f mid = 0.5f * (tri.c + tri.a);
+        t0.c = mid;
+        t1.a = mid;
+        if (tri.smooth) {
+            const uint32_t nm = interpolate_packed_normal(tri.vertex_normals[2], tri.vertex_normals[0]);
+            t0.vertex_normals[2] = nm;
+            t1.vertex_normals[0] = nm;
+        }
+    }
+    return {t0, t1};
+}
+
+// Bounded-budget (+12.5% cap) disjoint pre-splitting of outlier large/diagonal triangles.
+// Never creates duplicate primitive references (which would break translucent Prepare shadow sums).
+void presplit_outlier_triangles(const std::vector<PathTraceTriangle>& triangles,
+                                std::vector<PrimInfo>& prims,
+                                std::vector<PathTraceTriangle>& split_storage,
+                                std::vector<uint32_t>& split_orig_indices,
+                                const std::atomic<bool>* cancel_token)
+{
+    const size_t n = triangles.size();
+    if (n < presplit_min_triangles)
+        return;
+    if (cancel_token != nullptr && cancel_token->load(std::memory_order_relaxed))
+        return;
+
+    constexpr size_t max_samples = 4096;
+    const size_t stride = std::max<size_t>(1, n / max_samples);
+    std::vector<float> sample_areas;
+    std::vector<float> sample_e2;
+    sample_areas.reserve(std::min(n, max_samples + 1));
+    sample_e2.reserve(std::min(n, max_samples + 1));
+    for (size_t i = 0; i < n; i += stride) {
+        const float area = prims[i].bounds.half_area();
+        const float e2 = triangle_longest_edge_sq(triangles[i]);
+        if (area > 0.0f)
+            sample_areas.push_back(area);
+        if (e2 > 0.0f)
+            sample_e2.push_back(e2);
+    }
+    if (sample_areas.empty() || sample_e2.empty())
+        return;
+
+    const size_t area_mid = sample_areas.size() / 2;
+    std::nth_element(sample_areas.begin(), sample_areas.begin() + area_mid, sample_areas.end());
+    const float area_thresh = std::max(sample_areas[area_mid] * presplit_area_ratio, 1e-4f);
+
+    const size_t e2_mid = sample_e2.size() / 2;
+    std::nth_element(sample_e2.begin(), sample_e2.begin() + e2_mid, sample_e2.end());
+    const float e2_thresh = std::max(sample_e2[e2_mid] * presplit_edge_sq_ratio, 1e-4f);
+
+    struct Candidate
+    {
+        float score;
+        uint32_t prim_pos;
+        uint8_t depth;
+    };
+    const auto cand_less = [](const Candidate& a, const Candidate& b) {
+        if (a.score != b.score)
+            return a.score < b.score;
+        return a.prim_pos > b.prim_pos;
+    };
+
+    const auto eval_outlier_score = [&](const Bounds& b, const PathTraceTriangle& tri) -> float {
+        // Keep smooth triangles with varying vertex normals unsplit so linear normal interpolation
+        // and Hanika shadow-terminator lift remain 100% invariant across curved/filleted faces.
+        if (tri.smooth && (tri.vertex_normals[0] != tri.vertex_normals[1] ||
+                           tri.vertex_normals[1] != tri.vertex_normals[2]))
+            return 0.0f;
+        const float area = b.half_area();
+        if (!(area > 1e-6f))
+            return 0.0f;
+        const float area_ratio = area / area_thresh;
+        const float e2_ratio = triangle_longest_edge_sq(tri) / e2_thresh;
+        const float score = std::max(area_ratio, e2_ratio);
+        return score > 1.0f ? score : 0.0f;
+    };
+
+    std::vector<Candidate> heap;
+    for (size_t i = 0; i < n; ++i) {
+        const Bounds& b = prims[i].bounds;
+        if (b.half_area() <= area_thresh && (b.max - b.min).squaredNorm() <= e2_thresh)
+            continue;
+        const float score = eval_outlier_score(b, triangles[i]);
+        if (score > 0.0f)
+            heap.push_back({score, uint32_t(i), 0});
+    }
+    if (heap.empty())
+        return;
+
+    std::make_heap(heap.begin(), heap.end(), cand_less);
+
+    const size_t max_extra = std::max<size_t>(1, n / 8);
+    prims.reserve(n + max_extra);
+    split_storage.reserve(std::min(max_extra * 2, n));
+    split_orig_indices.reserve(std::min(max_extra * 2, n));
+
+    const auto make_prim_info = [](const PathTraceTriangle& tri, uint32_t idx) {
+        PrimInfo p;
+        p.bounds.include(tri.a);
+        p.bounds.include(tri.b);
+        p.bounds.include(tri.c);
+        p.centroid = (tri.a + tri.b + tri.c) * (1.0f / 3.0f);
+        p.index = idx;
+        return p;
+    };
+
+    size_t splits_done = 0;
+    while (!heap.empty() && splits_done < max_extra) {
+        if ((splits_done & 1023u) == 0u && cancel_token != nullptr && cancel_token->load(std::memory_order_relaxed))
+            return;
+        std::pop_heap(heap.begin(), heap.end(), cand_less);
+        const Candidate cand = heap.back();
+        heap.pop_back();
+
+        const uint32_t cur_idx = prims[cand.prim_pos].index;
+        PathTraceTriangle parent;
+        uint32_t orig_idx = 0;
+        uint32_t slot0 = 0;
+        if (cur_idx < uint32_t(n)) {
+            orig_idx = cur_idx;
+            parent = triangles[orig_idx];
+            slot0 = uint32_t(split_storage.size());
+            split_storage.emplace_back();
+            split_orig_indices.push_back(orig_idx);
+        } else {
+            slot0 = cur_idx - uint32_t(n);
+            orig_idx = split_orig_indices[slot0];
+            parent = split_storage[slot0];
+        }
+
+        const auto [c0, c1] = split_triangle_longest_edge(parent);
+        split_storage[slot0] = c0;
+        prims[cand.prim_pos] = make_prim_info(c0, uint32_t(n) + slot0);
+
+        const uint32_t slot1 = uint32_t(split_storage.size());
+        split_storage.push_back(c1);
+        split_orig_indices.push_back(orig_idx);
+        const uint32_t pos1 = uint32_t(prims.size());
+        prims.push_back(make_prim_info(c1, uint32_t(n) + slot1));
+        ++splits_done;
+
+        const uint8_t next_depth = uint8_t(cand.depth + 1);
+        if (next_depth < presplit_max_depth) {
+            const float s0 = eval_outlier_score(prims[cand.prim_pos].bounds, c0);
+            if (s0 > 0.0f) {
+                heap.push_back({s0, cand.prim_pos, next_depth});
+                std::push_heap(heap.begin(), heap.end(), cand_less);
+            }
+            const float s1 = eval_outlier_score(prims[pos1].bounds, c1);
+            if (s1 > 0.0f) {
+                heap.push_back({s1, pos1, next_depth});
+                std::push_heap(heap.begin(), heap.end(), cand_less);
+            }
+        }
+    }
+}
+
 // Newton steps of a ray towards a bead's surface, BEAD_NEWTON_STEPS in pathtrace.comp.
 constexpr int bead_newton_steps = 12;
 // Distance from a bead's surface at which a ray has reached it, in mm, BEAD_TOLERANCE in pathtrace.comp.
@@ -819,9 +1165,14 @@ constexpr float bead_tolerance = 1e-4f;
 float bead_distance(const Vec3f& p, float length, float flat_half_width, float radius, Vec3f& grad)
 {
     const Vec2f v{p.x() - std::clamp(p.x(), 0.0f, length), p.y()};
-    const float dl = v.norm();
-    const float s = std::max(dl - flat_half_width, 0.0f);
-    const Vec2f h = dl > 0.0f ? Vec2f(v * (s / dl)) : Vec2f::Zero();
+    const float dl2 = v.squaredNorm();
+    if (dl2 <= flat_half_width * flat_half_width) {
+        grad = Vec3f{0.0f, 0.0f, p.z() >= 0.0f ? 1.0f : -1.0f};
+        return std::abs(p.z()) - radius;
+    }
+    const float dl = std::sqrt(dl2);
+    const float s = dl - flat_half_width;
+    const Vec2f h = v * (s / dl);
     const Vec3f delta{h.x(), h.y(), p.z()};
     const float dist = delta.norm();
     grad = dist > 0.0f ? Vec3f(delta / dist) : Vec3f::UnitZ();
@@ -855,7 +1206,7 @@ Eigen::Matrix3f path_trace_bead_frame(const PathTraceBead& bead)
 {
     const Vec3f segment = bead.p1 - bead.p0;
     const float length = segment.norm();
-    const Vec3f axis = length > 1e-7f ? Vec3f(segment / length) : Vec3f::UnitX();
+    const Vec3f axis = length > 1e-6f ? Vec3f(segment / length) : Vec3f::UnitX();
     Vec3f right{axis.y(), -axis.x(), 0.0f};
     const float right_length = right.norm();
     right = right_length > 1e-4f ? Vec3f(right / right_length) : Vec3f::UnitX();
@@ -927,8 +1278,9 @@ PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceTriangle
 {
     if (cancel_token != nullptr && cancel_token->load(std::memory_order_relaxed))
         return {};
-    std::vector<PrimInfo> prims(triangles.size());
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, triangles.size()),
+    const size_t orig_count = triangles.size();
+    std::vector<PrimInfo> prims(orig_count);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, orig_count),
         [&](const tbb::blocked_range<size_t>& range) {
             for (size_t i = range.begin(); i < range.end(); ++i) {
                 const PathTraceTriangle& tri = triangles[i];
@@ -940,21 +1292,38 @@ PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceTriangle
                 p.index = uint32_t(i);
             }
         });
+
+    std::vector<PathTraceTriangle> split_storage;
+    std::vector<uint32_t> split_orig_indices;
+    presplit_outlier_triangles(triangles, prims, split_storage, split_orig_indices, cancel_token);
+    if (cancel_token != nullptr && cancel_token->load(std::memory_order_relaxed))
+        return {};
+
     const BvhBuilder bvh(std::move(prims), leaf_triangle_count, cancel_token);
-    PathTraceGpuScene packed = pack_path_trace_scene(bvh, triangles, [](const PathTraceTriangle& source, PathTraceGpuTriangle& slot) {
+    const auto fetch_tri = [&](uint32_t idx) -> std::pair<const PathTraceTriangle&, uint32_t> {
+        if (idx < uint32_t(orig_count))
+            return {triangles[idx], idx};
+        const size_t s = size_t(idx) - orig_count;
+        return {split_storage[s], split_orig_indices[s]};
+    };
+    PathTraceGpuScene packed = pack_path_trace_scene(bvh, fetch_tri, [](const PathTraceTriangle& source, PathTraceGpuTriangle& slot) {
+        const Vec3f e1 = source.b - source.a;
+        const Vec3f e2 = source.c - source.a;
         for (size_t axis = 0; axis < 3; ++axis) {
             slot.a[axis] = source.a[axis];
-            slot.b[axis] = source.b[axis];
-            slot.c[axis] = source.c[axis];
+            slot.b[axis] = e1[axis];
+            slot.c[axis] = e2[axis];
         }
     }, with_shadings);
     if (!with_normals || packed.triangles.empty())
         return packed;
+    const std::vector<PrimInfo>& sorted_prims = bvh.prims();
     packed.normals.resize(packed.triangles.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, packed.triangles.size()),
         [&](const tbb::blocked_range<size_t>& range) {
             for (size_t i = range.begin(); i < range.end(); ++i) {
-                const PathTraceTriangle& source = triangles[packed.original_indices[i]];
+                const auto [source, orig_idx] = fetch_tri(sorted_prims[i].index);
+                (void) orig_idx;
                 packed.normals[i] = {source.vertex_normals[0], source.vertex_normals[1], source.vertex_normals[2], source.smooth ? 1u : 0u};
             }
         });
@@ -976,14 +1345,20 @@ PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceBead>& b
             }
         });
     const BvhBuilder bvh(std::move(prims), leaf_bead_count, cancel_token);
-    return pack_path_trace_scene(bvh, beads, [](const PathTraceBead& source, PathTraceGpuTriangle& slot) {
+    const auto fetch_bead = [&](uint32_t idx) -> std::pair<const PathTraceBead&, uint32_t> {
+        return {beads[idx], idx};
+    };
+    return pack_path_trace_scene(bvh, fetch_bead, [](const PathTraceBead& source, PathTraceGpuTriangle& slot) {
+        const Vec3f segment = source.p1 - source.p0;
+        const float len = segment.norm();
+        const Vec3f unit_axis = len > 1e-6f ? Vec3f(segment / len) : Vec3f::UnitX();
         for (size_t axis = 0; axis < 3; ++axis) {
             slot.a[axis] = source.p0[axis];
-            slot.b[axis] = source.p1[axis];
+            slot.b[axis] = unit_axis[axis];
         }
         slot.c[0] = source.flat_half_width();
         slot.c[1] = source.radius();
-        slot.c[2] = 0.0f;
+        slot.c[2] = len;
     }, with_shadings);
 }
 

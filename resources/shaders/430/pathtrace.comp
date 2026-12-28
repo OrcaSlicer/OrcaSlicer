@@ -11,8 +11,9 @@ struct BvhNode
     uint count_and_axis;
 };
 
-// A triangle, or in the BVH of a bead instance a toolpath bead: a.xyz its start, b.xyz its end, c.x
-// the half width of its flat top and c.y the radius of its round sides.
+// A triangle (a.xyz = vertex A, b.xyz = edge B - A, c.xyz = edge C - A), or in the BVH of a bead
+// instance a toolpath bead (a.xyz = start, b.xyz = unit axis, c.x = flat half width, c.y = radius,
+// c.z = segment length).
 struct Triangle
 {
     vec3 a;
@@ -44,14 +45,21 @@ struct Hit
     uint inst_index;
     // Interpolated vertex normal of a smooth triangle, else the geometric one; facing the incoming ray.
     vec3 shading_normal;
+#ifndef PT_PREVIEW
     // Origin of rays leaving the front of a smooth triangle, lifted onto the curved surface its vertex
     // normals describe, so that the shadow terminator follows that surface instead of the facets.
     vec3 lifted_position;
+#endif
     bool front_face;
     // A toolpath bead, rather than a triangle, and the length of the ray's line through it.
     bool bead;
     float chord;
 };
+#ifdef PT_PREVIEW
+#define HIT_LIFTED_POS(h) ((h).position)
+#else
+#define HIT_LIFTED_POS(h) ((h).lifted_position)
+#endif
 
 struct Instance
 {
@@ -82,7 +90,9 @@ layout(std430, binding = 7) readonly buffer KmPaletteBuffer { KmEntry km_entries
 // more in Prepare on an RTX 4090.
 const int STACK_THREADS = int(gl_WorkGroupSize.x * gl_WorkGroupSize.y);
 shared uint s_blas_stack[32 * STACK_THREADS];
+#ifndef PT_PREVIEW
 shared uint s_tlas_stack[16 * STACK_THREADS];
+#endif
 // Per triangle: xyz the octahedron encoded normals at its vertices, w 1 when they apply.
 layout(std430, binding = 5) readonly buffer NormalBuffer { uvec4 vertex_normals[]; };
 uniform int instance_count;
@@ -322,11 +332,16 @@ float g_bead_entry_near = FLT_BIG;
 float g_bead_fuse = 0.0;
 float g_bead_entry_fuse = 0.0;
 bool g_ray_in_bead = false;
+#if defined(FILAMENT_LAYERS) || defined(PT_INTERACTIVE_LAYER_WALK)
 // The ray looks through the beads behind a surface, opaque ones too, from inside the ones it overlaps.
 bool g_layer_march = false;
 // The walk has found a bead it starts inside of: it first goes on to where that ends, whatever other
 // bead it enters on its way, or the plastic up to there would go uncounted.
 bool g_layer_inside = false;
+#else
+const bool g_layer_march = false;
+const bool g_layer_inside = false;
+#endif
 #if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ)
 ivec2 g_pixel = ivec2(0);
 #endif
@@ -400,16 +415,15 @@ uint nested_uniform_scramble(uint x, uint seed)
     return bitfieldReverse(laine_karras_permutation(bitfieldReverse(x), seed));
 }
 
-uint sobol_dimension_1(uint index)
+// Bit-exact 5-step branchless GF(2) Pascal butterfly for Sobol dimension 1 from bitfieldReverse(index).
+uint sobol_dimension_1_from_rev(uint r)
 {
-    uint result = 0u;
-    uint v = 0x80000000u;
-    for (; index != 0u; index >>= 1u) {
-        if ((index & 1u) != 0u)
-            result ^= v;
-        v ^= v >> 1u;
-    }
-    return result;
+    r ^= (r & 0x55555555u) << 1u;
+    r ^= (r & 0x33333333u) << 2u;
+    r ^= (r & 0x0f0f0f0fu) << 4u;
+    r ^= (r & 0x00ff00ffu) << 8u;
+    r ^= (r & 0x0000ffffu) << 16u;
+    return r;
 }
 
 // Owen scrambled 2D Sobol point of the current sample. Each dimension pair shuffles the sample index
@@ -419,9 +433,19 @@ vec2 sample_2d(uint dimension)
 {
     uint seed = hash_u32(g_pixel_seed ^ (dimension * 0x9e3779b9u + 0x632be5abu));
     uint index = nested_uniform_scramble(g_sample_index, seed);
-    uint x = nested_uniform_scramble(bitfieldReverse(index), hash_u32(seed ^ 0xa511e9b3u));
-    uint y = nested_uniform_scramble(sobol_dimension_1(index), hash_u32(seed ^ 0x63d83595u));
+    uint rev = bitfieldReverse(index);
+    uint x = nested_uniform_scramble(rev, hash_u32(seed ^ 0xa511e9b3u));
+    uint y = nested_uniform_scramble(sobol_dimension_1_from_rev(rev), hash_u32(seed ^ 0x63d83595u));
     return vec2(float(x >> 8u), float(y >> 8u)) * (1.0 / 16777216.0);
+}
+
+// 1D Owen-scrambled Sobol sample (bit-identical to sample_2d(dimension).x without computing y).
+float sample_1d(uint dimension)
+{
+    uint seed = hash_u32(g_pixel_seed ^ (dimension * 0x9e3779b9u + 0x632be5abu));
+    uint index = nested_uniform_scramble(g_sample_index, seed);
+    uint x = nested_uniform_scramble(bitfieldReverse(index), hash_u32(seed ^ 0xa511e9b3u));
+    return float(x >> 8u) * (1.0 / 16777216.0);
 }
 
 uint vertex_dimension(int step, uint kind) { return 8u + uint(step) * 8u + kind; }
@@ -822,10 +846,10 @@ vec3 safe_ray_dir3(vec3 d)
 }
 
 // Entry distance of a ray into a box within [t_near, t_far], or -1.0 on a miss.
-float box_entry(vec3 bmin, vec3 bmax, vec3 inv_dir, vec3 origin_inv, float t_near, float t_far)
+float box_entry(vec3 bmin, vec3 bmax, vec3 inv_dir, vec3 neg_origin_inv, float t_near, float t_far)
 {
-    vec3 t0 = fma(bmin, inv_dir, -origin_inv);
-    vec3 t1 = fma(bmax, inv_dir, -origin_inv);
+    vec3 t0 = fma(bmin, inv_dir, neg_origin_inv);
+    vec3 t1 = fma(bmax, inv_dir, neg_origin_inv);
     vec3 tmin = min(t0, t1);
     vec3 tmax = max(t0, t1);
     float near_distance = max(max(tmin.x, tmin.y), max(tmin.z, t_near));
@@ -833,11 +857,11 @@ float box_entry(vec3 bmin, vec3 bmax, vec3 inv_dir, vec3 origin_inv, float t_nea
     return far_distance >= near_distance ? near_distance : -1.0;
 }
 
-float node_entry(BvhNode node, bool z_cull, vec3 inv_dir, vec3 origin_inv, float t_near, float t_far)
+float node_entry(BvhNode node, bool z_cull, vec3 inv_dir, vec3 neg_origin_inv, float t_near, float t_far)
 {
     if (z_cull && node.bounds_min.z > z_max)
         return -1.0;
-    return box_entry(node.bounds_min.xyz, node.bounds_max.xyz, inv_dir, origin_inv, t_near, t_far);
+    return box_entry(node.bounds_min.xyz, node.bounds_max.xyz, inv_dir, neg_origin_inv, t_near, t_far);
 }
 
 // Interval of the ray the section view keeps, computed once per ray instead of per box.
@@ -860,6 +884,9 @@ void setup_clip_interval(Ray ray)
 // True when the layer range or the move range of the preview hides the triangle.
 bool triangle_hidden(Triangle tri)
 {
+#ifdef PT_PREPARE
+    return false;
+#else
     if (tri.tag_z < 0.0)
         return false;
     if (g_has_move_filter) {
@@ -868,14 +895,15 @@ bool triangle_hidden(Triangle tri)
             return true;
     }
     return false;
+#endif
 }
 
-// Moeller-Trumbore. Returns the local distance, or -1.0 on a miss. det > 0 on front faces.
+// Moeller-Trumbore with precomputed edges (tri.b = e1, tri.c = e2). Returns local distance or -1.0.
 float intersect_triangle(Triangle tri, vec3 origin, vec3 direction, float tolerance, out vec2 bary, out float det)
 {
     bary = vec2(0.0);
-    vec3 e1 = tri.b.xyz - tri.a.xyz;
-    vec3 e2 = tri.c.xyz - tri.a.xyz;
+    vec3 e1 = tri.b.xyz;
+    vec3 e2 = tri.c.xyz;
     vec3 pv = cross(direction, e2);
     det = dot(e1, pv);
     if (abs(det) < 1e-12)
@@ -911,7 +939,7 @@ void closest_leaf_test(uint i, Ray local_ray, float loc_scale, uint inst_idx, in
     if (t_local < ray_epsilon)
         return;
     float t_world = t_local / loc_scale;
-    float t_rank = opacity > OVERLAY_OPACITY ? max(t_world - (opacity - 2.0), 0.5 * t_world) : t_world;
+    float t_rank = (PT_IS_PREVIEW && opacity > OVERLAY_OPACITY) ? max(t_world - (opacity - 2.0), 0.5 * t_world) : t_world;
     if (t_rank >= hit.distance)
         return;
     if (g_has_clipping && tri.tag_z > -1.5 && (t_world < g_clip_near || t_world > g_clip_far))
@@ -937,7 +965,7 @@ bool shadow_leaf_test(uint i, Ray local_ray, float loc_scale)
         return false;
     float opacity = tri.opacity;
     // The markers, travels and wipes of the preview cast no shadow.
-    if (opacity < 0.01 || opacity > OVERLAY_OPACITY)
+    if (opacity < 0.01 || (PT_IS_PREVIEW && opacity > OVERLAY_OPACITY))
         return false;
 #ifdef PT_OPAQUE_ONLY
     vec2 bary;
@@ -966,15 +994,17 @@ bool shadow_leaf_test(uint i, Ray local_ray, float loc_scale)
     }
 
     vec3 sh_albedo = read_shading_vec4(i).rgb;
-    vec3 e1 = tri.b.xyz - tri.a.xyz;
-    vec3 e2 = tri.c.xyz - tri.a.xyz;
+    vec3 e1 = tri.b.xyz;
+    vec3 e2 = tri.c.xyz;
     float cos_i = clamp(abs(det) / max(length(cross(e1, e2)), 1e-20), 0.0, 1.0);
     float wall = PREPARE_WALL / max(transmitted_cos(cos_i), 0.2);
     g_sh_walls *= (1.0 - fresnel_dielectric(cos_i, IOR)) * wall_transmittance(sh_albedo, opacity, wall);
+#ifndef PT_PREVIEW
     if (tri.tag_z < 0.0) {
         vec3 extinction = straight_extinction(opacity) + dye_extinction(sh_albedo);
         g_sh_tau_interior += extinction * (PREPARE_INFILL_DENSITY * (det > 0.0 ? -t_world : t_world));
     }
+#endif
     ++g_sh_hits;
     // The interior terms only lower the transmittance further, so the walls bound it from above.
     if (max3(g_sh_walls) < 0.01) {
@@ -1032,9 +1062,8 @@ struct BeadRay
 BeadRay bead_ray(Triangle bead, vec3 origin, vec3 direction)
 {
     BeadRay br;
-    vec3 segment = bead.b.xyz - bead.a.xyz;
-    br.len = length(segment);
-    vec3 axis = br.len > 1e-7 ? segment / br.len : vec3(1.0, 0.0, 0.0);
+    vec3 axis = bead.b.xyz;
+    br.len = bead.c.z;
     vec3 right = vec3(axis.y, -axis.x, 0.0);
     float right_len = length(right);
     right = right_len > 1e-4 ? right / right_len : vec3(1.0, 0.0, 0.0);
@@ -1050,12 +1079,17 @@ BeadRay bead_ray(Triangle bead, vec3 origin, vec3 direction)
 float bead_distance(BeadRay br, vec3 p, out vec3 grad)
 {
     vec2 v = vec2(p.x - clamp(p.x, 0.0, br.len), p.y);
-    float dl = length(v);
-    float s = max(dl - br.flat_half, 0.0);
-    vec3 delta = vec3(dl > 0.0 ? v * (s / dl) : vec2(0.0), p.z);
-    float dist = length(delta);
-    grad = dist > 0.0 ? delta / dist : vec3(0.0, 0.0, 1.0);
-    return dist - br.radius;
+    float dl2 = dot(v, v);
+    if (dl2 <= br.flat_half * br.flat_half) {
+        grad = vec3(0.0, 0.0, p.z >= 0.0 ? 1.0 : -1.0);
+        return abs(p.z) - br.radius;
+    }
+    float inv_dl = inversesqrt(dl2);
+    float s = dl2 * inv_dl - br.flat_half;
+    float dist2 = s * s + p.z * p.z;
+    float inv_dist = inversesqrt(max(dist2, 1e-24));
+    grad = dist2 > 0.0 ? vec3(v * (s * inv_dl), p.z) * inv_dist : vec3(0.0, 0.0, 1.0);
+    return dist2 * inv_dist - br.radius;
 }
 
 // Distance from o along d, at most t_max, at which a ray from outside reaches the surface, or -1.0.
@@ -1105,10 +1139,16 @@ bool bead_interval(BeadRay br, float t_limit, float exit_below, bool check_cap, 
         if ((x0 < 0.0 && x1 < 0.0) || (x0 >= br.len && x1 >= br.len))
             return false;
     }
-    float entry = bead_newton(br, br.origin + box_in * br.direction, br.direction, box_out - box_in);
+    // When exit_below <= 0.0 (!sees_inside), hits starting inside the bead are rejected, so start
+    // entry Newton at max(box_in, 0.0) to reject interior origins on iteration 0.
+    float entry_start = exit_below > 0.0 ? box_in : max(box_in, 0.0);
+    float entry_max = min(box_out, t_limit) - entry_start;
+    if (entry_max < 0.0)
+        return false;
+    float entry = bead_newton(br, br.origin + entry_start * br.direction, br.direction, entry_max);
     if (entry < 0.0)
         return false;
-    t_in = box_in + entry;
+    t_in = entry_start + entry;
     t_out = t_in;
     if (t_in < exit_below) {
         float exit = bead_newton(br, br.origin + box_out * br.direction, -br.direction, box_out - box_in);
@@ -1193,8 +1233,10 @@ void closest_bead_test(uint i, Ray local_ray, float loc_scale, uint inst_idx, in
     float t_world = t_local / loc_scale;
     if (g_has_clipping && t_world > g_clip_far)
         return;
+#if defined(FILAMENT_LAYERS) || defined(PT_INTERACTIVE_LAYER_WALK)
     if (g_layer_march && inside)
         g_layer_inside = true;
+#endif
     hit.distance = t_world;
     hit.bary = vec2(inside ? 1.0 : 0.0, 0.0);
     hit.tag = bead.tag_z;
@@ -1291,7 +1333,7 @@ bool traverse_blas(int mode, uint root, bool is_print_inst, bool beads, uint ins
     float clip_far = clip_inst ? g_clip_far * loc_scale : FLT_BIG;
     if (clip_far < t_near)
         return false;
-    vec3 origin_inv = local_ray.origin * local_inv_dir;
+    vec3 neg_origin_inv = -local_ray.origin * local_inv_dir;
 
     BvhNode node = nodes[root];
     // Apply OVERLAY_MAX_BIAS only to Preview overlay triangles, never inside the bead BLAS:
@@ -1308,7 +1350,7 @@ bool traverse_blas(int mode, uint root, bool is_print_inst, bool beads, uint ins
             blas_slack = OVERLAY_MAX_BIAS * loc_scale;
         }
     }
-    if (node_entry(node, z_cull, local_inv_dir, origin_inv, t_near, min(clip_far, hit.distance * loc_scale + blas_slack)) < 0.0)
+    if (node_entry(node, z_cull, local_inv_dir, neg_origin_inv, t_near, min(clip_far, hit.distance * loc_scale + blas_slack)) < 0.0)
         return false;
 
     int stack_size = 0; // in s_blas_stack
@@ -1320,8 +1362,8 @@ bool traverse_blas(int mode, uint root, bool is_print_inst, bool beads, uint ins
             BvhNode node_a = nodes[left];
             BvhNode node_b = nodes[left + 1u];
             float t_far = min(clip_far, hit.distance * loc_scale + blas_slack);
-            float d_a = node_entry(node_a, z_cull, local_inv_dir, origin_inv, t_near, t_far);
-            float d_b = node_entry(node_b, z_cull, local_inv_dir, origin_inv, t_near, t_far);
+            float d_a = node_entry(node_a, z_cull, local_inv_dir, neg_origin_inv, t_near, t_far);
+            float d_b = node_entry(node_b, z_cull, local_inv_dir, neg_origin_inv, t_near, t_far);
             if (d_a >= 0.0 && d_b >= 0.0) {
                 uint far_index = left + 1u;
                 if (d_b < d_a) {
@@ -1362,10 +1404,12 @@ bool traverse_blas(int mode, uint root, bool is_print_inst, bool beads, uint ins
     return false;
 }
 
-bool visit_instance(int mode, uint inst_idx, Ray ray, vec3 inv_dir, vec3 origin_inv, bool test_bounds, inout Hit hit)
+bool visit_instance(int mode, uint inst_idx, Ray ray, vec3 inv_dir, vec3 neg_origin_inv, bool test_bounds, inout Hit hit)
 {
     vec4 bmin = instances[inst_idx].bounds_min;
+#ifndef PT_PREVIEW
     vec4 bmax = instances[inst_idx].bounds_max;
+#endif
     // The bed casts no shadow; in Preview, overlay triangles (markers/travels/wipes, bmin.w == 1)
     // cast no shadow either and are skipped during Kubelka-Munk layer marches.
     if ((mode == TRAVERSE_SHADOW || bed_hidden) && bmin.w < 0.0)
@@ -1384,9 +1428,13 @@ bool visit_instance(int mode, uint inst_idx, Ray ray, vec3 inv_dir, vec3 origin_
             inst_slack = OVERLAY_MAX_BIAS;
         }
     }
-    if (test_bounds && box_entry(bmin.xyz, bmax.xyz, inv_dir, origin_inv, ray_epsilon, hit.distance + inst_slack) < 0.0)
+    if (test_bounds && box_entry(bmin.xyz, instances[inst_idx].bounds_max.xyz, inv_dir, neg_origin_inv, ray_epsilon, hit.distance + inst_slack) < 0.0)
         return false;
 
+#ifdef PT_PREVIEW
+    // Preview instances (beads, overlays, bed) always use identity transforms (loc_scale == 1.0).
+    return traverse_blas(mode, instances[inst_idx].data.x, bmin.w > 0.0, bmin.w > 1.5, inst_idx, ray, inv_dir, 1.0, hit);
+#else
     Ray local_ray = ray;
     float loc_scale = 1.0;
     vec3 local_inv_dir = inv_dir;
@@ -1401,6 +1449,7 @@ bool visit_instance(int mode, uint inst_idx, Ray ray, vec3 inv_dir, vec3 origin_
         local_inv_dir = 1.0 / safe_ray_dir3(local_ray.direction);
     }
     return traverse_blas(mode, instances[inst_idx].data.x, bmin.w > 0.0, bmin.w > 1.5, inst_idx, local_ray, local_inv_dir, loc_scale, hit);
+#endif
 }
 
 // Walks the instances the ray may reach, all of them in a small scene, the leaves of the top level
@@ -1411,24 +1460,31 @@ void traverse_scene(int mode, Ray ray, inout Hit hit)
     if (instance_count <= 0)
         return;
     setup_clip_interval(ray);
+    vec3 inv_dir = 1.0 / safe_ray_dir3(ray.direction);
+    vec3 neg_origin_inv = -ray.origin * inv_dir;
+
+    bool single = g_only_instance != NO_HIT;
+    uint next_instance = single ? g_only_instance : 0u;
+    uint end_instance = single ? g_only_instance + 1u : uint(instance_count);
+#ifdef PT_PREVIEW
+    // Preview always has <= 3 instances (beads, overlays, bed), so TLAS is dead code.
+    for (uint inst_idx = next_instance; inst_idx < end_instance; ++inst_idx) {
+        if (visit_instance(mode, inst_idx, ray, inv_dir, neg_origin_inv, true, hit))
+            return;
+    }
+#else
 #ifdef PT_OPAQUE_ONLY
     float tlas_slack = mode == TRAVERSE_CLOSEST && PT_IS_PREVIEW ? OVERLAY_MAX_BIAS : 0.0;
 #else
     float tlas_slack = mode == TRAVERSE_CLOSEST && PT_IS_PREVIEW ? ((g_ray_in_bead && !g_only_opaque) ? max(OVERLAY_MAX_BIAS, LAYER_AIR_GAP) : OVERLAY_MAX_BIAS) : 0.0;
 #endif
-    vec3 inv_dir = 1.0 / safe_ray_dir3(ray.direction);
-    vec3 origin_inv = ray.origin * inv_dir;
-
-    bool single = g_only_instance != NO_HIT;
     bool use_tlas = !single && instance_count > 4;
-    uint next_instance = single ? g_only_instance : 0u;
-    uint end_instance = single ? g_only_instance + 1u : uint(instance_count);
     int stack_size = 0; // in s_tlas_stack
     BvhNode node;
     bool walking = false;
     if (use_tlas) {
         node = tlas_nodes[0];
-        walking = box_entry(node.bounds_min.xyz, node.bounds_max.xyz, inv_dir, origin_inv, ray_epsilon, hit.distance + tlas_slack) >= 0.0;
+        walking = box_entry(node.bounds_min.xyz, node.bounds_max.xyz, inv_dir, neg_origin_inv, ray_epsilon, hit.distance + tlas_slack) >= 0.0;
     }
     while (true) {
         uint inst_idx = 0u;
@@ -1444,8 +1500,8 @@ void traverse_scene(int mode, Ray ray, inout Hit hit)
                     uint left = uint(node.left_or_first);
                     BvhNode node_a = tlas_nodes[left];
                     BvhNode node_b = tlas_nodes[left + 1u];
-                    float d_a = box_entry(node_a.bounds_min.xyz, node_a.bounds_max.xyz, inv_dir, origin_inv, ray_epsilon, hit.distance + tlas_slack);
-                    float d_b = box_entry(node_b.bounds_min.xyz, node_b.bounds_max.xyz, inv_dir, origin_inv, ray_epsilon, hit.distance + tlas_slack);
+                    float d_a = box_entry(node_a.bounds_min.xyz, node_a.bounds_max.xyz, inv_dir, neg_origin_inv, ray_epsilon, hit.distance + tlas_slack);
+                    float d_b = box_entry(node_b.bounds_min.xyz, node_b.bounds_max.xyz, inv_dir, neg_origin_inv, ray_epsilon, hit.distance + tlas_slack);
                     if (d_a >= 0.0 && d_b >= 0.0) {
                         uint far_index = left + 1u;
                         if (d_b < d_a) {
@@ -1479,11 +1535,13 @@ void traverse_scene(int mode, Ray ray, inout Hit hit)
             if (!found)
                 return;
         }
-        if (visit_instance(mode, inst_idx, ray, inv_dir, origin_inv, !use_tlas, hit))
+        if (visit_instance(mode, inst_idx, ray, inv_dir, neg_origin_inv, !use_tlas, hit))
             return;
     }
+#endif
 }
 
+#ifndef PT_PREVIEW
 vec3 decode_unit_vector_oct(uint bits)
 {
     vec2 e = unpackSnorm2x16(bits);
@@ -1493,6 +1551,7 @@ vec3 decode_unit_vector_oct(uint bits)
     n.y += n.y >= 0.0 ? -t : t;
     return normalize(n);
 }
+#endif
 
 // Closest hit. On input hit.distance bounds the search; on success the hit point, normal and
 // facing are reconstructed once from the barycentrics, which keeps the point on the triangle plane
@@ -1511,15 +1570,18 @@ bool intersect_scene(Ray ray, inout Hit hit)
 #endif
 
     Triangle tri = triangles[hit.tri_index];
+#ifndef PT_PREVIEW
     bool identity = instances[hit.inst_index].bounds_max.w > 0.5;
+    uvec4 packed_normals = uvec4(0u);
+#endif
     vec3 raw_normal;
     vec3 local_position;
     hit.chord = 0.0;
-    uvec4 packed_normals = uvec4(0u);
     if (hit.bead) {
         // A bead: its exact surface point, normal and path length, from the ray in its frame.
         Ray local_ray = ray;
         float loc_scale = 1.0;
+#ifndef PT_PREVIEW
         if (!identity) {
             mat4 world_to_local = instances[hit.inst_index].world_to_local;
             vec3 local_dir = (world_to_local * vec4(ray.direction, 0.0)).xyz;
@@ -1527,18 +1589,25 @@ bool intersect_scene(Ray ray, inout Hit hit)
             local_ray.origin = (world_to_local * vec4(ray.origin, 1.0)).xyz;
             local_ray.direction = local_dir / loc_scale;
         }
+#endif
         BeadRay br = bead_ray(tri, local_ray.origin, local_ray.direction);
+        vec3 offset;
+#if defined(PT_OPAQUE_ONLY) && !defined(FILAMENT_LAYERS) && !defined(PT_INTERACTIVE_LAYER_WALK)
+        // hit.chord is dead in opaque non-KM shaders; hit.distance * loc_scale is already exact
+        // for beads, eliminating the 3rd inlined bead_interval() copy with zero runtime branch.
+        raw_normal = bead_normal(br, hit.distance * loc_scale, offset);
+#else
         float t_in;
         float t_out;
         bead_interval(br, FLT_BIG, FLT_BIG, t_in, t_out);
-        vec3 offset;
         raw_normal = bead_normal(br, hit.bary.x > 0.5 ? t_out : t_in, offset);
-        local_position = tri.a.xyz + offset;
         hit.chord = (t_out - t_in) / loc_scale;
+#endif
+        local_position = tri.a.xyz + offset;
     } else {
-        vec3 edge1 = tri.b.xyz - tri.a.xyz;
-        vec3 edge2 = tri.c.xyz - tri.a.xyz;
-        vec3 edge3 = tri.c.xyz - tri.b.xyz;
+        vec3 edge1 = tri.b.xyz;
+        vec3 edge2 = tri.c.xyz;
+        vec3 edge3 = edge2 - edge1;
         float len1 = dot(edge1, edge1);
         float len2 = dot(edge2, edge2);
         float len3 = dot(edge3, edge3);
@@ -1550,9 +1619,19 @@ bool intersect_scene(Ray ray, inout Hit hit)
         else
             raw_normal = cross(edge1, edge2);
         local_position = tri.a.xyz + hit.bary.x * edge1 + hit.bary.y * edge2;
+#ifndef PT_PREVIEW
         if (!PT_IS_PREVIEW && has_vertex_normals)
             packed_normals = vertex_normals[hit.tri_index];
+#endif
     }
+#ifdef PT_PREVIEW
+    hit.position = local_position;
+    float normal_len = length(raw_normal);
+    vec3 world_normal = normal_len > 0.0 ? raw_normal / normal_len : vec3(0.0, 0.0, 1.0);
+    hit.front_face = dot(world_normal, ray.direction) < 0.0;
+    hit.normal = hit.front_face ? world_normal : -world_normal;
+    hit.shading_normal = hit.normal;
+#else
     vec3 local_shading = raw_normal;
     vec3 local_lifted = local_position;
     if (packed_normals.w != 0u) {
@@ -1563,9 +1642,10 @@ bool intersect_scene(Ray ray, inout Hit hit)
         local_shading = w0 * n0 + hit.bary.x * n1 + hit.bary.y * n2;
         // Hanika, "Hacking the Shadow Terminator": project the point on the tangent plane of each
         // vertex and interpolate; only lift it, where the surface bulges out.
-        vec3 lifted = w0 * (local_position - dot(local_position - tri.a.xyz, n0) * n0) +
-                      hit.bary.x * (local_position - dot(local_position - tri.b.xyz, n1) * n1) +
-                      hit.bary.y * (local_position - dot(local_position - tri.c.xyz, n2) * n2);
+        vec3 rel = local_position - tri.a.xyz;
+        vec3 lifted = w0 * (local_position - dot(rel, n0) * n0) +
+                      hit.bary.x * (local_position - dot(rel - tri.b.xyz, n1) * n1) +
+                      hit.bary.y * (local_position - dot(rel - tri.c.xyz, n2) * n2);
         if (dot(lifted - local_position, raw_normal) > 0.0)
             local_lifted = lifted;
     }
@@ -1596,6 +1676,7 @@ bool intersect_scene(Ray ray, inout Hit hit)
     // Lifted only on the outside; inside a part rays leave from the triangle itself.
     if (!hit.front_face)
         hit.lifted_position = hit.position;
+#endif
     return true;
 }
 
@@ -1895,6 +1976,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     Ray resume = ray;
     bool resume_done = false;
 
+#ifdef FILAMENT_LAYERS
     // Light through the layers of opaque filament: from the surface the camera ray hit, a ray walks
     // the beads behind it in a direction diffuse in the plastic, adding them up as Kubelka-Munk layers.
     // Then the surface is traced again and shaded as opaque with what they reflect. Adding them up
@@ -1908,12 +1990,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     vec3 layers_reflect = vec3(0.0);
     vec3 layers_through = vec3(1.0);
     int layers_count = 0;
-#ifdef FILAMENT_LAYERS
     int layers_steps = 0;
-#endif
     Ray layers_ray = ray;
     // Cosine of the walk with the surface: Kubelka-Munk layers count their thickness along the normal.
     float layers_cos = 1.0;
+#endif
 
     for (int step = 0; step < 40; ++step) {
         // Russian roulette on shadow rays: those of bounced light are traced half the time, and those
@@ -1941,10 +2022,15 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         Hit hit;
         // A walk through the layers of a filament looks no further than the widest air it crosses:
         // the bead it is inside of is found wherever that ends, and wider air ends the walk.
+#ifdef FILAMENT_LAYERS
         hit.distance = probe != PROBE_NONE ? probe_max : (layers_marching ? LAYER_AIR_GAP + BEAD_TIE : FLT_BIG);
         g_only_opaque = probe == PROBE_NONE && trans >= max_trans && !layers_marching;
         g_layer_march = layers_marching;
         g_layer_inside = false;
+#else
+        hit.distance = probe != PROBE_NONE ? probe_max : FLT_BIG;
+        g_only_opaque = probe == PROBE_NONE && trans >= max_trans;
+#endif
         g_only_instance = probe != PROBE_NONE ? probe_inst : NO_HIT;
 #ifndef PT_OPAQUE_ONLY
         g_ray_in_bead = wall_front >= 0.0;
@@ -1956,7 +2042,9 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         bool has_hit = intersect_scene(r, hit);
         g_only_instance = NO_HIT;
         g_only_opaque = false;
+#ifdef FILAMENT_LAYERS
         g_layer_march = false;
+#endif
 
         if (probe != PROBE_NONE) {
             bool own_surface = has_hit && hit.inst_index == probe_inst && hit.tag > -1.5 && hit.opacity >= OPAQUE_OPACITY;
@@ -2091,11 +2179,13 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             continue;
         }
 
+#ifndef PT_PREVIEW
         // A back face of a translucent part in Prepare closes a segment through its sparse infill.
         if (has_hit && !hit.front_face && hit.tag > -1.5 && hit.tag < 0.0 && hit.opacity < OPAQUE_OPACITY) {
             vec3 extinction = straight_extinction(hit.opacity) + dye_extinction(read_shading_vec4(hit.tri_index).rgb);
             throughput *= exp(-extinction * (PREPARE_INFILL_DENSITY * hit.distance));
         }
+#endif
 #endif
 
         if (!has_hit) {
@@ -2183,15 +2273,17 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         vec4 sh = read_shading_vec4(hit.tri_index);
         vec3 albedo = sh.rgb;
         float opacity = hit.opacity;
-        bool toolpath = hit.tag >= 0.0;
+        bool toolpath = PT_IS_PREVIEW && hit.tag >= 0.0;
         bool marker = toolpath && shading_is_marker(sh);
         if (toolpath && !marker) {
             float dim = layer_shading(albedo, triangles[hit.tri_index].vertex_id);
             if (depth == 0 && trans == 0)
                 throughput *= dim;
         }
+#ifndef PT_PREVIEW
         if (any_object_tint && depth == 0 && trans == 0)
             albedo = object_view_tint(albedo, hit);
+#endif
         // The filament of the surface guides the denoiser and the reprojection: what the walk adds up
         // differs from sample to sample.
         vec3 guide_albedo = albedo;
@@ -2293,7 +2385,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             float reflect_share = diffuse_reflect_share(opacity);
             bool matte = PT_IS_PREVIEW && !glossy_toolpaths;
             bool lit_front = dot(l, ng) > 0.0;
-            vec3 shadow_origin = lit_front ? offset_ray(hit.lifted_position, ng) : offset_ray(hit.position, -ng);
+            vec3 shadow_origin = lit_front ? offset_ray(HIT_LIFTED_POS(hit), ng) : offset_ray(hit.position, -ng);
 
             bool first_wall = trans == 0;
             float highlight_keep = first_wall ? 1.0 : 0.25;
@@ -2420,7 +2512,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     }
                     ++depth;
                     alpha_floor = SECONDARY_ALPHA_FLOOR;
-                    r.origin = offset_ray(hit.lifted_position, ng);
+                    r.origin = offset_ray(HIT_LIFTED_POS(hit), ng);
                     r.direction = refl;
                     ray_roughness = hit.bead ? bead_env_roughness(hit.distance, ng, bead_dim.y, h_alpha) : -1.0;
                     continue;
@@ -2508,7 +2600,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         }
         vec3 c_diffuse = throughput * (key_diffuse * (env_diffuse_scale * key_diff_s)) * KEY_IRRADIANCE;
         vec3 c_specular = throughput * (key_specular * dir_spec_s * KEY_IRRADIANCE);
-        vec3 entry_origin = offset_ray(hit.lifted_position, ng);
+        vec3 entry_origin = offset_ray(HIT_LIFTED_POS(hit), ng);
 
         if (dot(fill_dir, ng) > 0.0) {
             vec3 fill_diffuse;
@@ -2580,7 +2672,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             float w_specular = env_spec_boost ? f_v * 3.0 : f_v;
             float p_specular = clamp(w_specular / max(w_specular + w_diffuse, 1e-4), 0.1, 0.9);
             vec2 u = sample_2d(vertex_dimension(step, D_BSDF));
-            bool picked_specular = sample_2d(vertex_dimension(step, D_DIFFUSE)).x < p_specular;
+            bool picked_specular = sample_1d(vertex_dimension(step, D_DIFFUSE)) < p_specular;
             vec3 next = picked_specular ? reflect(-v, sample_ggx_vndf(v, ns, coat_alpha, u)) : cosine_sample_hemisphere(ns, u);
             vec3 f_diffuse;
             float f_specular;

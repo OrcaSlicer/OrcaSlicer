@@ -71,6 +71,7 @@ public:
     enum class StepResult {
         NeedFullRender,
         AccumulatedNoResolve,
+        DeferredGpuBusy,
         ResolvedNeedPresent
     };
 
@@ -80,6 +81,11 @@ public:
     // Lightweight progressive step driven from idle without compositing or SwapBuffers on non-resolved steps.
     bool can_step_without_present() const;
     StepResult step_progressive(const Camera& source_camera, const Size& canvas_size);
+    // True when a progressive step just resolved and is waiting for a full present frame.
+    bool has_pending_resolve_present() const { return m_just_resolved_in_step; }
+    size_t transform_signature() const { return m_transform_signature; }
+    // Cached Preview layer Z array for shell compositing when the top layer slider is lowered.
+    const std::vector<double>& preview_layer_zs();
     // Whether the image on screen is final, so that the scene cache may keep it.
     bool is_frame_final() const;
     void render_fps_overlay(ImGuiWrapper& imgui) const;
@@ -118,15 +124,22 @@ private:
 
     size_t m_requested_signature{0};
     PathTraceGpuScene m_gpu_scene;
+    // Number of primitives currently uploaded in TriangleBuffer (m_gpu_scene.triangles is freed after upload).
+    size_t m_gpu_prim_count{0};
     // Whether the uploaded scene has shading normals, which do not stay on the CPU.
     bool m_gpu_has_vertex_normals{false};
-    std::vector<size_t> m_gpu_tri_vertex_id;
-    // Compact material palette (16 B/unique material) and per-primitive 32-bit material IDs.
+    std::vector<uint32_t> m_gpu_tri_vertex_id;
+    // Compact material palette (16 B/unique material), per-material opacities, and per-primitive 32-bit material IDs.
     std::vector<std::array<float, 4>> m_gpu_materials;
+    std::vector<float> m_gpu_material_alphas;
     std::vector<uint32_t> m_gpu_material_indices;
     // Per-palette extruder ID (SIZE_MAX for fixed materials) and cached opacity in Prepare, enabling O(palette) color updates.
     std::vector<size_t> m_prepare_material_ext_id;
     std::vector<float> m_prepare_material_alpha;
+    // Preview O(palette) color-update metadata for Summary/Tool views without per-layer custom overrides.
+    libvgcode::EViewType m_preview_palette_view_type{libvgcode::EViewType::COUNT};
+    bool m_preview_palette_by_extruder{false};
+    std::vector<uint32_t> m_preview_palette_rep_vid;
     bool m_scene_has_translucent{false};
     size_t m_preview_color_signature{0};
     std::chrono::steady_clock::time_point m_last_change_time{};
@@ -135,6 +148,7 @@ private:
     unsigned int m_gpu_shading_buffer{0};
     unsigned int m_gpu_material_buffer{0};
     unsigned int m_gpu_km_buffer{0};
+    unsigned int m_gpu_opacity_palette_buffer{0};
     // Shading normals of the triangles, Prepare only: toolpaths have their own bead normals.
     unsigned int m_gpu_normal_buffer{0};
     unsigned int m_gpu_instance_buffer{0};
@@ -297,12 +311,16 @@ private:
         size_t color_signature{0};
         PathTraceGpuScene gpu_scene;
         std::vector<std::array<float, 4>> gpu_materials;
+        std::vector<float> gpu_material_alphas;
         std::vector<uint32_t> gpu_material_indices;
         std::vector<size_t> prepare_material_ext_id;
         std::vector<float> prepare_material_alpha;
+        libvgcode::EViewType preview_palette_view_type{libvgcode::EViewType::COUNT};
+        bool preview_palette_by_extruder{false};
+        std::vector<uint32_t> preview_palette_rep_vid;
         bool has_translucent{false};
         std::vector<VolumeBlas> volume_blas;
-        std::vector<size_t> gpu_tri_vertex_id;
+        std::vector<uint32_t> gpu_tri_vertex_id;
         std::vector<std::pair<PartBlasCacheKey, std::shared_ptr<CachedPartBlas>>> new_cached_blas;
         size_t cached_parts_reused{0};
     };
@@ -316,6 +334,7 @@ private:
         std::vector<int> extruder_sss_families;
         // Raw snapshots captured cheaply on the GUI thread and expanded asynchronously on the worker thread.
         struct RawPreviewData {
+            libvgcode::EViewType view_type{libvgcode::EViewType::COUNT};
             bool merge_by_color{false};
             bool any_marker{false};
             bool travels_visible{false};
@@ -384,6 +403,10 @@ private:
                                size_t geom_signature, bool need_layer_cache);
     void update_instances_and_tlas(size_t transform_signature);
     void read_back_gpu_times(int write_query_idx, uint32_t full_width, float min_orbit_scale, float max_orbit_scale, float tile_budget_ms);
+    int count_in_flight_gpu_timers() const;
+    // Patches TriangleBuffer opacities in-place on GPU from per-material palette opacities.
+    void patch_triangle_opacities_gpu(const std::vector<float>& palette_opacities);
+    GLShaderProgram* opacity_patch_shader(bool wait_ready = false);
     // Picks the automatic scale of the progressive passes once the GPU time of their tiles is known, and
     // returns whether it changed.
     bool choose_progressive_scale(uint32_t full_width, uint32_t full_height, float target_sample_ms);

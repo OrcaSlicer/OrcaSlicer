@@ -792,6 +792,8 @@ private:
     wxTimer m_timer_set_color;
     // Armed by each frame that draws the FPS overlay; its tick requests an overlay-only frame.
     wxTimer m_fps_overlay_timer;
+    // Lightweight one-shot timer yielding progressive path-tracer stepping when >=2 GPU dispatches are in flight.
+    wxTimer m_pathtrace_step_timer;
     // True during the frame the timer requested, which is not counted.
     bool m_fps_overlay_tick{ false };
     LayersEditing m_layers_editing;
@@ -942,6 +944,14 @@ private:
     // rebuilding the GUI does not reset them
     inline static std::set<std::string> s_preview_slow_hints_shown;
 
+    // Cached picking key to skip redundant CPU raycasts on stationary path-traced resolve presents.
+    struct PickingCache
+    {
+        bool valid{ false };
+        Vec2d mouse_pos{ DBL_MAX, DBL_MAX };
+        size_t key{ 0 };
+    };
+    PickingCache m_picking_cache;
     //BBS:add plate related logic
     mutable std::vector<int> m_hover_volume_idxs;
     std::vector<int> m_hover_plate_idxs;
@@ -1499,6 +1509,7 @@ public:
     void on_render_timer(wxTimerEvent& evt);
     void on_set_color_timer(wxTimerEvent& evt);
     void on_fps_overlay_timer(wxTimerEvent& evt);
+    void on_pathtrace_step_timer(wxTimerEvent& evt);
     void on_mouse(wxMouseEvent& evt);
     // A click on a plate or one of its icons, by its bed picking id, as on_mouse() does it for the one
     // under the pointer (MCP calls it for an icon it names): a left click selects the plate or runs the

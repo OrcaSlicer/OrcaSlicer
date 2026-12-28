@@ -31,6 +31,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -342,10 +343,12 @@ struct PackedMaterialKey {
     uint32_t g{0};
     uint32_t b{0};
     uint32_t meta{0};
+    uint32_t alpha{0};
+    uint32_t ext_tag{UINT32_MAX};
 
     bool operator==(const PackedMaterialKey& o) const
     {
-        return r == o.r && g == o.g && b == o.b && meta == o.meta;
+        return r == o.r && g == o.g && b == o.b && meta == o.meta && alpha == o.alpha && ext_tag == o.ext_tag;
     }
 };
 
@@ -363,13 +366,15 @@ float pack_shading_meta(float roughness, int sss_mode, bool is_marker)
     return roughness + 2.0f * float(sss_mode) + (is_marker ? 8.0f : 0.0f);
 }
 
-PackedMaterialKey make_material_key(const std::array<float, 4>& rgba_meta)
+PackedMaterialKey make_material_key(const std::array<float, 4>& rgba_meta, float alpha, uint32_t ext_tag = UINT32_MAX)
 {
     return {
         normalized_float_bits(rgba_meta[0]),
         normalized_float_bits(rgba_meta[1]),
         normalized_float_bits(rgba_meta[2]),
-        normalized_float_bits(rgba_meta[3])
+        normalized_float_bits(rgba_meta[3]),
+        normalized_float_bits(alpha),
+        ext_tag
     };
 }
 
@@ -379,9 +384,9 @@ class MaterialPaletteBuilder
 public:
     explicit MaterialPaletteBuilder(size_t initial_buckets = 1024) : m_slots(initial_buckets, UINT32_MAX) {}
 
-    uint32_t add(const std::array<float, 4>& rgba_meta)
+    uint32_t add(const std::array<float, 4>& rgba_meta, float alpha = 1.0f, uint32_t rep_vid = UINT32_MAX, uint32_t ext_tag = UINT32_MAX)
     {
-        const PackedMaterialKey k = make_material_key(rgba_meta);
+        const PackedMaterialKey k = make_material_key(rgba_meta, alpha, ext_tag);
         if (m_has_last && k == m_last_key)
             return m_last_id;
         if (m_materials.size() * 2 >= m_slots.size())
@@ -401,6 +406,9 @@ public:
         const uint32_t id = uint32_t(m_materials.size());
         m_keys.push_back(k);
         m_materials.push_back(rgba_meta);
+        m_alphas.push_back(alpha);
+        m_rep_vids.push_back(rep_vid);
+        m_ext_tags.push_back(ext_tag);
         m_slots[pos] = id;
         m_last_key = k;
         m_last_id = id;
@@ -410,12 +418,16 @@ public:
 
     const std::vector<std::array<float, 4>>& materials() const { return m_materials; }
     std::vector<std::array<float, 4>> take_materials() { return std::move(m_materials); }
+    std::vector<float> take_alphas() { return std::move(m_alphas); }
+    std::vector<uint32_t> take_rep_vids() { return std::move(m_rep_vids); }
+    std::vector<uint32_t> take_ext_tags() { return std::move(m_ext_tags); }
 
 private:
     static uint64_t hash_key(const PackedMaterialKey& k)
     {
         uint64_t h = uint64_t(k.r) * 0x9E3779B97F4A7C15ull ^ uint64_t(k.g) * 0xBF58476D1CE4E5B9ull;
-        h ^= uint64_t(k.b) * 0x94D049BB133111EBull ^ uint64_t(k.meta);
+        h ^= uint64_t(k.b) * 0x94D049BB133111EBull ^ (uint64_t(k.meta) << 32) ^ uint64_t(k.alpha);
+        h ^= uint64_t(k.ext_tag) * 0x517CC1B727220A95ull;
         h ^= h >> 30;
         return h;
     }
@@ -435,9 +447,20 @@ private:
     std::vector<uint32_t> m_slots;
     std::vector<PackedMaterialKey> m_keys;
     std::vector<std::array<float, 4>> m_materials;
+    std::vector<float> m_alphas;
+    std::vector<uint32_t> m_rep_vids;
+    std::vector<uint32_t> m_ext_tags;
     PackedMaterialKey m_last_key{};
     uint32_t m_last_id{0};
     bool m_has_last{false};
+};
+
+struct PaletteEntrySpec
+{
+    std::array<float, 4> rgba_meta{};
+    float alpha{1.0f};
+    uint32_t rep_vid{UINT32_MAX};
+    uint32_t ext_tag{UINT32_MAX};
 };
 
 struct PaletteChunkSlice
@@ -445,6 +468,9 @@ struct PaletteChunkSlice
     size_t offset{0};
     size_t count{0};
     std::vector<std::array<float, 4>> local_mats;
+    std::vector<float> local_alphas;
+    std::vector<uint32_t> local_rep_vids;
+    std::vector<uint32_t> local_ext_tags;
 };
 
 template<typename EntryFn>
@@ -466,32 +492,46 @@ void pack_palette_chunks(size_t base_offset,
                 const size_t beg = c * CHUNK;
                 const size_t end = std::min(count, beg + CHUNK);
                 MaterialPaletteBuilder builder(256);
-                for (size_t i = beg; i < end; ++i)
-                    indices[base_offset + i] = builder.add(entry_fn(i));
+                for (size_t i = beg; i < end; ++i) {
+                    const PaletteEntrySpec spec = entry_fn(i);
+                    indices[base_offset + i] = builder.add(spec.rgba_meta, spec.alpha, spec.rep_vid, spec.ext_tag);
+                }
                 PaletteChunkSlice& slice = out_slices[slice_base + c];
                 slice.offset = base_offset + beg;
                 slice.count = end - beg;
                 slice.local_mats = builder.take_materials();
+                slice.local_alphas = builder.take_alphas();
+                slice.local_rep_vids = builder.take_rep_vids();
+                slice.local_ext_tags = builder.take_ext_tags();
             }
         });
 }
 
 void finalize_palette_slices(const std::vector<PaletteChunkSlice>& slices,
                              std::vector<std::array<float, 4>>& materials,
+                             std::vector<float>& alphas,
+                             std::vector<uint32_t>& rep_vids,
                              std::vector<uint32_t>& indices)
 {
     materials.clear();
+    alphas.clear();
+    rep_vids.clear();
     if (slices.empty())
         return;
     MaterialPaletteBuilder global_builder(2048);
     std::vector<std::vector<uint32_t>> remap(slices.size());
     for (size_t s = 0; s < slices.size(); ++s) {
         const auto& local_mats = slices[s].local_mats;
+        const auto& local_alphas = slices[s].local_alphas;
+        const auto& local_rep_vids = slices[s].local_rep_vids;
+        const auto& local_ext_tags = slices[s].local_ext_tags;
         remap[s].resize(local_mats.size());
         for (size_t li = 0; li < local_mats.size(); ++li)
-            remap[s][li] = global_builder.add(local_mats[li]);
+            remap[s][li] = global_builder.add(local_mats[li], local_alphas[li], local_rep_vids[li], local_ext_tags[li]);
     }
     materials = global_builder.take_materials();
+    alphas = global_builder.take_alphas();
+    rep_vids = global_builder.take_rep_vids();
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, slices.size()),
         [&](const tbb::blocked_range<size_t>& srange) {
@@ -503,6 +543,41 @@ void finalize_palette_slices(const std::vector<PaletteChunkSlice>& slices,
                     indices[off + i] = r[indices[off + i]];
             }
         });
+}
+
+uint32_t preview_extruder_palette_tag(libvgcode::EViewType view_type, const libvgcode::PathVertex& v)
+{
+    if (view_type == libvgcode::EViewType::Tool)
+        return uint32_t(v.extruder_id);
+    if (view_type == libvgcode::EViewType::Summary)
+        return (uint32_t(v.extruder_id) << 16) | uint32_t(v.color_id & 0xFFFFu);
+    return UINT32_MAX;
+}
+
+bool is_preview_palette_by_extruder(libvgcode::EViewType view_type,
+                                    const std::vector<libvgcode::PathVertex>& vertices,
+                                    const std::vector<std::array<float, 4>>& materials,
+                                    const std::vector<uint32_t>& rep_vids)
+{
+    if (view_type != libvgcode::EViewType::Tool && view_type != libvgcode::EViewType::Summary)
+        return false;
+    if (materials.empty() || materials.size() != rep_vids.size())
+        return false;
+    std::set<uint32_t> seen_tags;
+    for (size_t m = 0; m < rep_vids.size(); ++m) {
+        const uint32_t vid = rep_vids[m];
+        if (vid == UINT32_MAX)
+            continue;
+        if (vid >= vertices.size())
+            return false;
+        const auto& v = vertices[vid];
+        if (v.is_option() || v.is_travel() || v.is_wipe() || materials[m][3] >= 8.0f)
+            continue;
+        const uint32_t tag = preview_extruder_palette_tag(view_type, v);
+        if (!seen_tags.insert(tag).second)
+            return false;
+    }
+    return true;
 }
 
 // Triangles of a plate's surface, tagged as the bed: the path tracer only bounces light off it, the
@@ -677,12 +752,13 @@ struct SharedImagePool {
     LazyShader interactive_layer_walk_shader;
     LazyShader interactive_layer_read_shader;
     LazyShader opaque_interactive_layer_read_shader;
+    LazyShader opacity_patch_shader;
 
     const PathTraceRenderer* owner{nullptr};
     std::vector<PathTraceRenderer*> renderers;
     std::vector<const PathTraceRenderer*> active_users;
 
-    std::array<LazyShader*, 10> all_lazy_shaders()
+    std::array<LazyShader*, 11> all_lazy_shaders()
     {
         return {
             &filament_layers_shader,
@@ -694,7 +770,8 @@ struct SharedImagePool {
             &layer_cache_filter_shader,
             &interactive_layer_walk_shader,
             &interactive_layer_read_shader,
-            &opaque_interactive_layer_read_shader
+            &opaque_interactive_layer_read_shader,
+            &opacity_patch_shader
         };
     }
 
@@ -1089,6 +1166,62 @@ GLShaderProgram* PathTraceRenderer::interactive_layer_read_shader(bool opaque_on
                                      std::string_view("PT_INTERACTIVE_LAYER_REPROJ") });
 }
 
+GLShaderProgram* PathTraceRenderer::opacity_patch_shader(bool wait_ready)
+{
+    if (m_shared_pool_key == nullptr && m_canvas.m_context != nullptr)
+        m_shared_pool_key = m_canvas.m_context;
+    SharedImagePool* pool = register_renderer_in_pool(m_shared_pool_key, this);
+    if (pool == nullptr)
+        return nullptr;
+    GLShaderProgram* shader = poll_shared_lazy_shader(m_canvas, pool->opacity_patch_shader,
+                                                      "pathtrace_opacity_patch", "430/pathtrace_opacity_patch.comp", {}, false);
+    if (wait_ready && shader == nullptr && pool->opacity_patch_shader.program != nullptr && !pool->opacity_patch_shader.failed) {
+        while (pool->opacity_patch_shader.program->is_building()) {
+            if (pool->opacity_patch_shader.program->poll_build())
+                break;
+            std::this_thread::yield();
+        }
+        if (pool->opacity_patch_shader.program->get_id() == 0) {
+            pool->opacity_patch_shader.program.reset();
+            pool->opacity_patch_shader.failed = true;
+            return nullptr;
+        }
+        shader = pool->opacity_patch_shader.program.get();
+    }
+    return shader;
+}
+
+void PathTraceRenderer::patch_triangle_opacities_gpu(const std::vector<float>& palette_opacities)
+{
+    if (m_gpu_prim_count == 0 || m_gpu_triangle_buffer == 0 || m_gpu_shading_buffer == 0 || palette_opacities.empty())
+        return;
+    GLShaderProgram* shader = opacity_patch_shader(true);
+    if (shader == nullptr)
+        return;
+
+    upload_storage_buffer(m_gpu_opacity_palette_buffer,
+                          palette_opacities.size() * sizeof(float),
+                          palette_opacities.data(),
+                          GL_DYNAMIC_DRAW);
+    glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
+
+    glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_gpu_triangle_buffer));
+    glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, m_gpu_shading_buffer));
+    glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, m_gpu_opacity_palette_buffer));
+
+    shader->start_using();
+    const int loc = shader->get_uniform_location("u_prim_count");
+    if (loc >= 0)
+        glsafe(::glUniform1ui(loc, GLuint(m_gpu_prim_count)));
+    glsafe(::glDispatchCompute((GLuint(m_gpu_prim_count) + 255u) / 256u, 1, 1));
+    glsafe(::glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT));
+    shader->stop_using();
+
+    glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0));
+    glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 3, 0));
+    glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0));
+}
+
 void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t height)
 {
     SharedImagePool* pool = find_shared_pool(m_shared_pool_key);
@@ -1130,7 +1263,8 @@ void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t heigh
 bool PathTraceRenderer::has_gpu_resources() const
 {
     return m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
-           m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 || m_gpu_normal_buffer != 0 ||
+           m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 ||
+           m_gpu_opacity_palette_buffer != 0 || m_gpu_normal_buffer != 0 ||
            m_gpu_instance_buffer != 0 || m_gpu_tlas_buffer != 0 ||
            m_gpu_display_image != 0 || m_gpu_trans_display_image != 0 ||
            m_gpu_timer_queries[0] != 0;
@@ -1139,8 +1273,10 @@ bool PathTraceRenderer::has_gpu_resources() const
 void PathTraceRenderer::release_scene_gl_resources()
 {
     m_layer_cache_filtered = false;
+    m_gpu_prim_count = 0;
     if (m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
         m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 ||
+        m_gpu_opacity_palette_buffer != 0 ||
         m_gpu_instance_buffer != 0 || m_gpu_tlas_buffer != 0 || m_gpu_normal_buffer != 0) {
         const unsigned int buffers[] = {
             m_gpu_node_buffer,
@@ -1148,17 +1284,19 @@ void PathTraceRenderer::release_scene_gl_resources()
             m_gpu_shading_buffer,
             m_gpu_material_buffer,
             m_gpu_km_buffer,
+            m_gpu_opacity_palette_buffer,
             m_gpu_instance_buffer,
             m_gpu_tlas_buffer,
             m_gpu_normal_buffer
         };
-        glsafe(::glDeleteBuffers(8, buffers));
+        glsafe(::glDeleteBuffers(9, buffers));
         m_gpu_normal_buffer = 0;
         m_gpu_node_buffer = 0;
         m_gpu_triangle_buffer = 0;
         m_gpu_shading_buffer = 0;
         m_gpu_material_buffer = 0;
         m_gpu_km_buffer = 0;
+        m_gpu_opacity_palette_buffer = 0;
         m_gpu_instance_buffer = 0;
         m_gpu_tlas_buffer = 0;
     }
@@ -1292,10 +1430,15 @@ bool PathTraceRenderer::evict_other_scenes()
 void PathTraceRenderer::free_cpu_scene()
 {
     m_gpu_scene = PathTraceGpuScene();
+    m_gpu_prim_count = 0;
     clear_and_shrink(m_gpu_materials);
+    clear_and_shrink(m_gpu_material_alphas);
     clear_and_shrink(m_gpu_material_indices);
     clear_and_shrink(m_prepare_material_ext_id);
     clear_and_shrink(m_prepare_material_alpha);
+    m_preview_palette_view_type = libvgcode::EViewType::COUNT;
+    m_preview_palette_by_extruder = false;
+    clear_and_shrink(m_preview_palette_rep_vid);
     m_scene_has_translucent = false;
     clear_and_shrink(m_volume_blas);
     clear_and_shrink(m_gpu_tri_vertex_id);
@@ -1305,6 +1448,18 @@ void PathTraceRenderer::free_cpu_scene()
     m_cached_preview_layers_sig = 0;
     m_cached_preview_layers_sorted = false;
     m_prev_tiles_per_frame = 0;
+}
+
+const std::vector<double>& PathTraceRenderer::preview_layer_zs()
+{
+    const size_t layers_count = m_canvas.m_gcode_viewer.get_layers_count();
+    if (m_cached_preview_layers_sig == 0 || m_cached_preview_layer_zs.size() != layers_count) {
+        m_cached_preview_layer_zs = m_canvas.m_gcode_viewer.get_layers_zs();
+        m_cached_preview_layers_sorted = !m_cached_preview_layer_zs.empty() &&
+                                         std::is_sorted(m_cached_preview_layer_zs.begin(), m_cached_preview_layer_zs.end());
+        m_cached_preview_layers_sig = (m_geom_signature != 0) ? m_geom_signature : 1;
+    }
+    return m_cached_preview_layer_zs;
 }
 
 void PathTraceRenderer::reset_accumulation()
@@ -1355,14 +1510,12 @@ namespace {
 struct ExpandedPreview
 {
     std::vector<PathTraceBead> preview_beads;
-    std::vector<size_t> source_bead_vertex_id;
+    std::vector<uint32_t> source_bead_vertex_id;
     std::vector<float> source_bead_tag_z;
-    std::vector<float> source_bead_height;
     std::vector<float> source_bead_role;
     std::vector<PathTraceTriangle> preview_triangles;
-    std::vector<size_t> source_tri_vertex_id;
+    std::vector<uint32_t> source_tri_vertex_id;
     std::vector<float> source_tri_tag_z;
-    std::vector<float> source_tri_height;
     std::vector<float> source_tri_role;
     std::vector<float> source_tri_opacity;
 };
@@ -1385,7 +1538,7 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
         Vec3f p1;
         float width;
         float height;
-        size_t vertex_id;
+        uint32_t vertex_id;
         libvgcode::EGCodeExtrusionRole role;
         uint8_t extruder_id{0};
     };
@@ -1484,11 +1637,11 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                         Vec3f sub_p0 = p0;
                         for (int p = 0; p < pieces; ++p) {
                             const Vec3f sub_p1 = (p + 1 == pieces) ? p1 : (p0 + step * float(p + 1));
-                            sc.segs.push_back(ToolpathSegment{sub_p0, sub_p1, next.width, next.height, i + 1, next.role, next.extruder_id});
+                            sc.segs.push_back(ToolpathSegment{sub_p0, sub_p1, next.width, next.height, uint32_t(i + 1), next.role, next.extruder_id});
                             sub_p0 = sub_p1;
                         }
                     } else {
-                        sc.segs.push_back(ToolpathSegment{p0, p1, next.width, next.height, i + 1, next.role, next.extruder_id});
+                        sc.segs.push_back(ToolpathSegment{p0, p1, next.width, next.height, uint32_t(i + 1), next.role, next.extruder_id});
                     }
                 }
             }
@@ -1526,7 +1679,6 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
     out.preview_beads.resize(segments.size());
     out.source_bead_vertex_id.resize(segments.size());
     out.source_bead_tag_z.resize(segments.size());
-    out.source_bead_height.resize(segments.size());
     out.source_bead_role.resize(segments.size());
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, segments.size(), 8192),
@@ -1554,7 +1706,6 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                 out.preview_beads[s] = bead;
                 out.source_bead_vertex_id[s] = seg.vertex_id;
                 out.source_bead_tag_z[s] = seg.p0.z() + 0.5f * seg.height;
-                out.source_bead_height[s] = seg.height;
                 out.source_bead_role[s] = roughness + float(sss_mode) * 2.0f;
             }
         });
@@ -1562,21 +1713,19 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
     struct TriBuf
     {
         std::vector<PathTraceTriangle> tris;
-        std::vector<size_t> vertex_id;
+        std::vector<uint32_t> vertex_id;
         std::vector<float> tag_z;
-        std::vector<float> height;
         std::vector<float> role;
         std::vector<float> opacity;
 
         void push(const Vec3f& pA, const Vec3f& pB, const Vec3f& pC, const Vec4f& albedo,
-                  size_t vid, float tz, float h, const libvgcode::PathVertex& v) {
+                  uint32_t vid, float tz, const libvgcode::PathVertex& v) {
             PathTraceTriangle tri;
             tri.a = pA; tri.b = pB; tri.c = pC;
             tri.albedo = albedo;
             tris.push_back(tri);
             vertex_id.push_back(vid);
             tag_z.push_back(tz);
-            height.push_back(h);
             role.push_back(0.35f);
             opacity.push_back(preview_overlay_opacity(v));
         }
@@ -1596,7 +1745,6 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
         out.preview_triangles.resize(new_total);
         out.source_tri_vertex_id.resize(new_total);
         out.source_tri_tag_z.resize(new_total);
-        out.source_tri_height.resize(new_total);
         out.source_tri_role.resize(new_total);
         out.source_tri_opacity.resize(new_total);
         tbb::parallel_for(tbb::blocked_range<size_t>(0, chunks.size(), 1),
@@ -1609,7 +1757,6 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                     std::copy(src.tris.begin(), src.tris.end(), out.preview_triangles.begin() + std::ptrdiff_t(dst));
                     std::copy(src.vertex_id.begin(), src.vertex_id.end(), out.source_tri_vertex_id.begin() + std::ptrdiff_t(dst));
                     std::copy(src.tag_z.begin(), src.tag_z.end(), out.source_tri_tag_z.begin() + std::ptrdiff_t(dst));
-                    std::copy(src.height.begin(), src.height.end(), out.source_tri_height.begin() + std::ptrdiff_t(dst));
                     std::copy(src.role.begin(), src.role.end(), out.source_tri_role.begin() + std::ptrdiff_t(dst));
                     std::copy(src.opacity.begin(), src.opacity.end(), out.source_tri_opacity.begin() + std::ptrdiff_t(dst));
                 }
@@ -1657,8 +1804,8 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                         for (int s = 0; s < sides; ++s) {
                             const Vec3f p0 = center + Vec3f(r * cos_tab[size_t(s)], r * sin_tab[size_t(s)], 0.0f);
                             const Vec3f p1 = center + Vec3f(r * cos_tab[size_t(s + 1)], r * sin_tab[size_t(s + 1)], 0.0f);
-                            buf.push(top, p0, p1, marker_color, i, center.z(), h, v);
-                            buf.push(bot, p1, p0, marker_color, i, center.z(), h, v);
+                            buf.push(top, p0, p1, marker_color, uint32_t(i), center.z(), v);
+                            buf.push(bot, p1, p0, marker_color, uint32_t(i), center.z(), v);
                         }
                     }
                 }
@@ -1705,8 +1852,8 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                         const Vec4f albedo = to_linear_albedo(float(rgba[0]) / 255.0f, float(rgba[1]) / 255.0f, float(rgba[2]) / 255.0f, 1.0f);
                         const float tag_z = std::max(p0.z(), p1.z());
                         const auto add_quad = [&](const Vec3f& p00, const Vec3f& p10, const Vec3f& p11, const Vec3f& p01) {
-                            buf.push(p00, p10, p11, albedo, i + 1, tag_z, 2.0f * half, next);
-                            buf.push(p00, p11, p01, albedo, i + 1, tag_z, 2.0f * half, next);
+                            buf.push(p00, p10, p11, albedo, uint32_t(i + 1), tag_z, next);
+                            buf.push(p00, p11, p01, albedo, uint32_t(i + 1), tag_z, next);
                         };
 
                         const Vec3f start = p0 - dir * half;
@@ -1748,6 +1895,18 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
     // Appends a bottom level BVH of Preview to the scene, its node and primitive indices offset to
     // their place there. Toolpaths and seam markers have no vertex normals.
     const auto append_blas = [&result](PathTraceGpuScene& local) {
+        if (result.gpu_scene.nodes.empty() && result.gpu_scene.triangles.empty()) {
+            VolumeBlas blas;
+            blas.root_node = 0;
+            blas.node_count = uint32_t(local.nodes.size());
+            blas.tri_offset = 0;
+            blas.tri_count = uint32_t(local.triangles.size());
+            blas.local_bounds_min = Vec3f(local.nodes[0].bounds_min[0], local.nodes[0].bounds_min[1], local.nodes[0].bounds_min[2]);
+            blas.local_bounds_max = Vec3f(local.nodes[0].bounds_max[0], local.nodes[0].bounds_max[1], local.nodes[0].bounds_max[2]);
+            result.gpu_scene.nodes = std::move(local.nodes);
+            result.gpu_scene.triangles = std::move(local.triangles);
+            return blas;
+        }
         if (local.nodes.size() > 1 && (result.gpu_scene.nodes.size() & 1u) != 0u)
             result.gpu_scene.nodes.emplace_back();
         VolumeBlas blas;
@@ -1772,8 +1931,11 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
     std::vector<PaletteChunkSlice> preview_palette_slices;
     MaterialPaletteBuilder fixed_prepare_palette(64);
     std::map<size_t, uint32_t> prepare_ext_slot;
+    std::shared_ptr<const std::vector<libvgcode::PathVertex>> preview_vertices;
+    const libvgcode::EViewType preview_view_type = job.raw_preview.view_type;
 
     if (job.is_preview) {
+        preview_vertices = job.raw_preview.vertices;
         ExpandedPreview expanded = expand_raw_preview(job.raw_preview, job.extruder_sss_families, cancel_token.get());
         job.raw_preview.vertices.reset();
         job.raw_preview.colors.reset();
@@ -1798,23 +1960,27 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
                     bool local_translucent = false;
                     for (size_t i = range.begin(); i < range.end(); ++i) {
                         const size_t src_idx = beads.original_indices[i];
+                        const uint32_t vid = expanded.source_bead_vertex_id[src_idx];
                         beads.triangles[i].a[3] = expanded.source_bead_tag_z[src_idx];
-                        beads.triangles[i].b[3] = vertex_id_bits(uint32_t(expanded.source_bead_vertex_id[src_idx]));
+                        beads.triangles[i].b[3] = vertex_id_bits(vid);
                         const float op = beads.triangles[i].c[3];
                         if (op >= 0.005f && op < 0.96f)
                             local_translucent = true;
-                        result.gpu_tri_vertex_id[base_id + i] = expanded.source_bead_vertex_id[src_idx];
+                        result.gpu_tri_vertex_id[base_id + i] = vid;
                     }
                     if (local_translucent)
                         beads_translucent.store(true, std::memory_order_relaxed);
                 });
             if (beads_translucent.load(std::memory_order_relaxed))
                 result.has_translucent = true;
+            const auto& verts = *preview_vertices;
             pack_palette_chunks(tri_offset, count,
-                [&](size_t i) -> std::array<float, 4> {
+                [&](size_t i) -> PaletteEntrySpec {
                     const size_t src_idx = beads.original_indices[i];
                     const Vec4f& alb = expanded.preview_beads[src_idx].albedo;
-                    return {alb.x(), alb.y(), alb.z(), expanded.source_bead_role[src_idx]};
+                    const uint32_t vid = expanded.source_bead_vertex_id[src_idx];
+                    const uint32_t ext_tag = (vid < verts.size()) ? preview_extruder_palette_tag(preview_view_type, verts[vid]) : UINT32_MAX;
+                    return {{alb.x(), alb.y(), alb.z(), expanded.source_bead_role[src_idx]}, beads.triangles[i].c[3], vid, ext_tag};
                 },
                 result.gpu_material_indices, preview_palette_slices);
             VolumeBlas blas = append_blas(beads);
@@ -1841,13 +2007,14 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
                         bool local_translucent = false;
                         for (size_t i = range.begin(); i < range.end(); ++i) {
                             const size_t src_idx = triangles.original_indices[i];
+                            const uint32_t vid = expanded.source_tri_vertex_id[src_idx];
                             triangles.triangles[i].a[3] = expanded.source_tri_tag_z[src_idx];
-                            triangles.triangles[i].b[3] = vertex_id_bits(uint32_t(expanded.source_tri_vertex_id[src_idx]));
+                            triangles.triangles[i].b[3] = vertex_id_bits(vid);
                             const float op = expanded.source_tri_opacity[src_idx];
                             triangles.triangles[i].c[3] = op;
                             if (op >= 0.005f && op < 0.96f)
                                 local_translucent = true;
-                            result.gpu_tri_vertex_id[base_id + i] = expanded.source_tri_vertex_id[src_idx];
+                            result.gpu_tri_vertex_id[base_id + i] = vid;
                         }
                         if (local_translucent)
                             tris_translucent.store(true, std::memory_order_relaxed);
@@ -1855,10 +2022,11 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
                 if (tris_translucent.load(std::memory_order_relaxed))
                     result.has_translucent = true;
                 pack_palette_chunks(tri_offset, count,
-                    [&](size_t i) -> std::array<float, 4> {
+                    [&](size_t i) -> PaletteEntrySpec {
                         const size_t src_idx = triangles.original_indices[i];
                         const Vec4f& alb = expanded.preview_triangles[src_idx].albedo;
-                        return {alb.x(), alb.y(), alb.z(), expanded.source_tri_role[src_idx] + 8.0f};
+                        const uint32_t vid = expanded.source_tri_vertex_id[src_idx];
+                        return {{alb.x(), alb.y(), alb.z(), expanded.source_tri_role[src_idx] + 8.0f}, expanded.source_tri_opacity[src_idx], vid, UINT32_MAX};
                     },
                     result.gpu_material_indices, preview_palette_slices);
                 result.volume_blas.push_back(append_blas(triangles));
@@ -1878,7 +2046,7 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
                 }
                 return it->second;
             }
-            const uint32_t fid = fixed_prepare_palette.add(mat);
+            const uint32_t fid = fixed_prepare_palette.add(mat, alpha);
             if (fid >= fixed_to_global.size()) {
                 fixed_to_global.resize(fid + 1);
                 fixed_to_global[fid] = uint32_t(result.gpu_materials.size());
@@ -1889,14 +2057,18 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
             return fixed_to_global[fid];
         };
 
-        for (auto& raw_group : job.raw_volume_groups) {
-            if (cancel_token && cancel_token->load(std::memory_order_relaxed))
-                return {};
+        const size_t num_groups = job.raw_volume_groups.size();
+        std::vector<std::vector<uint32_t>> group_chunk_mat_ids(num_groups);
+        std::vector<std::vector<float>> group_chunk_opacities(num_groups);
+        for (size_t g = 0; g < num_groups; ++g) {
+            const auto& raw_group = job.raw_volume_groups[g];
             if (raw_group.chunks.empty())
                 continue;
-
-            if (raw_group.cached_blas != nullptr) {
-                const auto& chunk = raw_group.chunks[0];
+            group_chunk_mat_ids[g].reserve(raw_group.chunks.size());
+            group_chunk_opacities[g].reserve(raw_group.chunks.size());
+            const size_t chunks_to_alloc = (raw_group.cached_blas != nullptr) ? 1u : raw_group.chunks.size();
+            for (size_t c = 0; c < chunks_to_alloc; ++c) {
+                const auto& chunk = raw_group.chunks[c];
                 const size_t ext_id = chunk.extruder_id;
                 const size_t ext_idx = (ext_id > 0) ? (ext_id - 1) : 0;
                 const float op = std::clamp(chunk.albedo[3], 0.0f, 1.0f);
@@ -1905,145 +2077,220 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
                 const Vec3f rgb{chunk.albedo[0], chunk.albedo[1], chunk.albedo[2]};
                 const int sss_mode = sss_mode_for_extruder(job.extruder_sss_families, ext_idx, op, rgb);
                 const uint32_t mat_id = alloc_slot(ext_id, {rgb.x(), rgb.y(), rgb.z(), pack_shading_meta(0.35f, sss_mode, false)}, op);
-                raw_group.chunks.clear();
-                raw_group.chunks.shrink_to_fit();
+                group_chunk_mat_ids[g].push_back(mat_id);
+                group_chunk_opacities[g].push_back(op);
+            }
+        }
 
-                const CachedPartBlas& cached = *raw_group.cached_blas;
-                if (cached.nodes.empty() || cached.triangles.empty())
-                    continue;
-                if (cached.nodes.size() > 1 && (result.gpu_scene.nodes.size() & 1u) != 0u)
-                    result.gpu_scene.nodes.emplace_back();
-                const uint32_t cur_node_offset = uint32_t(result.gpu_scene.nodes.size());
-                const uint32_t cur_tri_offset = uint32_t(result.gpu_scene.triangles.size());
+        struct BuiltPrepareGroup
+        {
+            PathTraceGpuScene local_scene;
+            std::vector<uint32_t> local_mat_ids;
+            std::shared_ptr<CachedPartBlas> new_cached;
+            PartBlasCacheKey cache_key;
+            std::shared_ptr<const CachedPartBlas> reused_cached;
+            uint32_t reused_mat_id{0};
+            float reused_opacity{1.0f};
+            std::pair<size_t, size_t> part_key{0, 0};
+            uint32_t node_offset{0};
+            uint32_t tri_offset{0};
+            bool valid{false};
+        };
+        std::vector<BuiltPrepareGroup> built_groups(num_groups);
 
-                result.gpu_scene.nodes.insert(result.gpu_scene.nodes.end(), cached.nodes.begin(), cached.nodes.end());
-                for (size_t i = cur_node_offset; i < result.gpu_scene.nodes.size(); ++i) {
-                    auto& node = result.gpu_scene.nodes[i];
-                    if (node.is_leaf())
-                        node.left_or_first += int32_t(cur_tri_offset);
-                    else if (node.left_or_first >= 0)
-                        node.left_or_first += int32_t(cur_node_offset);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, num_groups, 1),
+            [&](const tbb::blocked_range<size_t>& grange) {
+                for (size_t g = grange.begin(); g < grange.end(); ++g) {
+                    if (cancel_token && cancel_token->load(std::memory_order_relaxed))
+                        return;
+                    auto& raw_group = job.raw_volume_groups[g];
+                    if (raw_group.chunks.empty())
+                        continue;
+
+                    BuiltPrepareGroup& out_g = built_groups[g];
+                    out_g.part_key = raw_group.part_key;
+
+                    if (raw_group.cached_blas != nullptr) {
+                        out_g.reused_cached = std::move(raw_group.cached_blas);
+                        out_g.reused_mat_id = group_chunk_mat_ids[g][0];
+                        out_g.reused_opacity = group_chunk_opacities[g][0];
+                        raw_group.chunks.clear();
+                        raw_group.chunks.shrink_to_fit();
+                        out_g.valid = !out_g.reused_cached->nodes.empty() && !out_g.reused_cached->triangles.empty();
+                        continue;
+                    }
+
+                    size_t total_faces = 0;
+                    for (const auto& chunk : raw_group.chunks) {
+                        const indexed_triangle_set& src_its = chunk.shared_mesh ? chunk.shared_mesh->its : chunk.its;
+                        total_faces += src_its.indices.size();
+                    }
+                    if (total_faces == 0) {
+                        raw_group.chunks.clear();
+                        raw_group.chunks.shrink_to_fit();
+                        continue;
+                    }
+
+                    std::shared_ptr<const TriangleMesh> single_shared_mesh =
+                        (raw_group.cache_eligible && raw_group.chunks.size() == 1) ? raw_group.chunks[0].shared_mesh : nullptr;
+                    std::vector<PathTraceTriangle> grp_triangles;
+                    std::vector<uint32_t> grp_tri_mats;
+                    grp_triangles.reserve(total_faces);
+                    grp_tri_mats.reserve(total_faces);
+                    for (size_t c = 0; c < raw_group.chunks.size(); ++c) {
+                        auto& chunk = raw_group.chunks[c];
+                        const indexed_triangle_set& src_its = chunk.shared_mesh ? chunk.shared_mesh->its : chunk.its;
+                        if (!src_its.indices.empty() && !src_its.vertices.empty()) {
+                            append_path_trace_triangles(grp_triangles, src_its, chunk.albedo, job.smooth_normals);
+                            grp_tri_mats.insert(grp_tri_mats.end(), src_its.indices.size(), group_chunk_mat_ids[g][c]);
+                        }
+                        chunk.shared_mesh.reset();
+                        chunk.its.vertices.clear();
+                        chunk.its.vertices.shrink_to_fit();
+                        chunk.its.indices.clear();
+                        chunk.its.indices.shrink_to_fit();
+                    }
+                    raw_group.chunks.clear();
+                    raw_group.chunks.shrink_to_fit();
+                    if (grp_triangles.empty())
+                        continue;
+
+                    PathTraceGpuScene local_scene = build_path_trace_gpu_scene(grp_triangles, cancel_token.get(), true, false);
+                    grp_triangles.clear();
+                    grp_triangles.shrink_to_fit();
+                    if (cancel_token && cancel_token->load(std::memory_order_relaxed))
+                        return;
+                    if (local_scene.nodes.empty() || local_scene.triangles.empty())
+                        continue;
+
+                    for (auto& tri : local_scene.triangles) {
+                        tri.a[3] = -1.0f;
+                        tri.b[3] = vertex_id_bits(UINT32_MAX);
+                        tri.c[3] = std::clamp(tri.c[3], 0.0f, 1.0f);
+                    }
+
+                    if (single_shared_mesh != nullptr && !(cancel_token && cancel_token->load(std::memory_order_relaxed))) {
+                        auto cached = std::make_shared<CachedPartBlas>();
+                        cached->nodes = local_scene.nodes;
+                        cached->triangles = local_scene.triangles;
+                        cached->normals = local_scene.normals;
+                        cached->mesh_guard = single_shared_mesh;
+                        cached->bytes = cached->nodes.size() * sizeof(PathTraceGpuNode) +
+                                        cached->triangles.size() * sizeof(PathTraceGpuTriangle) +
+                                        cached->normals.size() * sizeof(PathTraceGpuNormals);
+                        out_g.new_cached = std::move(cached);
+                        out_g.cache_key = raw_group.cache_key;
+                    }
+
+                    out_g.local_mat_ids.resize(local_scene.triangles.size());
+                    for (size_t i = 0; i < local_scene.triangles.size(); ++i)
+                        out_g.local_mat_ids[i] = grp_tri_mats[size_t(local_scene.original_indices[i])];
+                    clear_and_shrink(local_scene.original_indices);
+                    out_g.local_scene = std::move(local_scene);
+                    out_g.valid = true;
                 }
-                result.gpu_scene.triangles.insert(result.gpu_scene.triangles.end(), cached.triangles.begin(), cached.triangles.end());
-                for (size_t i = cur_tri_offset; i < result.gpu_scene.triangles.size(); ++i)
-                    result.gpu_scene.triangles[i].c[3] = op;
-                result.gpu_scene.normals.insert(result.gpu_scene.normals.end(), cached.normals.begin(), cached.normals.end());
-                result.gpu_material_indices.resize(cur_tri_offset + cached.triangles.size(), mat_id);
+            });
 
-                VolumeBlas blas;
-                blas.root_node = cur_node_offset;
-                blas.node_count = uint32_t(cached.nodes.size());
-                blas.tri_offset = cur_tri_offset;
-                blas.tri_count = uint32_t(cached.triangles.size());
-                blas.local_bounds_min = Vec3f(cached.nodes[0].bounds_min[0], cached.nodes[0].bounds_min[1], cached.nodes[0].bounds_min[2]);
-                blas.local_bounds_max = Vec3f(cached.nodes[0].bounds_max[0], cached.nodes[0].bounds_max[1], cached.nodes[0].bounds_max[2]);
-                blas.part_key = raw_group.part_key;
-                blas.plate_idx = -1;
-                result.volume_blas.push_back(blas);
-                ++result.cached_parts_reused;
+        if (cancel_token && cancel_token->load(std::memory_order_relaxed))
+            return {};
+
+        std::vector<size_t> valid_indices;
+        valid_indices.reserve(num_groups);
+        size_t total_nodes = result.gpu_scene.nodes.size();
+        size_t total_tris = result.gpu_scene.triangles.size();
+        size_t total_normals = result.gpu_scene.normals.size();
+
+        for (size_t g = 0; g < num_groups; ++g) {
+            BuiltPrepareGroup& bg = built_groups[g];
+            if (!bg.valid)
                 continue;
-            }
-
-            size_t total_faces = 0;
-            for (const auto& chunk : raw_group.chunks) {
-                const indexed_triangle_set& src_its = chunk.shared_mesh ? chunk.shared_mesh->its : chunk.its;
-                total_faces += src_its.indices.size();
-            }
-            if (total_faces == 0)
-                continue;
-
-            std::shared_ptr<const TriangleMesh> single_shared_mesh =
-                (raw_group.cache_eligible && raw_group.chunks.size() == 1) ? raw_group.chunks[0].shared_mesh : nullptr;
-            std::vector<PathTraceTriangle> grp_triangles;
-            std::vector<uint32_t> grp_tri_mats;
-            grp_triangles.reserve(total_faces);
-            grp_tri_mats.reserve(total_faces);
-            for (auto& chunk : raw_group.chunks) {
-                const indexed_triangle_set& src_its = chunk.shared_mesh ? chunk.shared_mesh->its : chunk.its;
-                if (!src_its.indices.empty() && !src_its.vertices.empty()) {
-                    const size_t ext_id = chunk.extruder_id;
-                    const size_t ext_idx = (ext_id > 0) ? (ext_id - 1) : 0;
-                    const float op = std::clamp(chunk.albedo[3], 0.0f, 1.0f);
-                    if (op >= 0.005f && op < 0.96f)
-                        result.has_translucent = true;
-                    const Vec3f rgb{chunk.albedo[0], chunk.albedo[1], chunk.albedo[2]};
-                    const int sss_mode = sss_mode_for_extruder(job.extruder_sss_families, ext_idx, op, rgb);
-                    const uint32_t mat_id = alloc_slot(ext_id, {rgb.x(), rgb.y(), rgb.z(), pack_shading_meta(0.35f, sss_mode, false)}, op);
-                    append_path_trace_triangles(grp_triangles, src_its.vertices, src_its.indices, chunk.albedo, job.smooth_normals);
-                    grp_tri_mats.insert(grp_tri_mats.end(), src_its.indices.size(), mat_id);
-                }
-                chunk.shared_mesh.reset();
-                chunk.its.vertices.clear();
-                chunk.its.vertices.shrink_to_fit();
-                chunk.its.indices.clear();
-                chunk.its.indices.shrink_to_fit();
-            }
-            raw_group.chunks.clear();
-            raw_group.chunks.shrink_to_fit();
-            if (grp_triangles.empty())
-                continue;
-
-            PathTraceGpuScene local_scene = build_path_trace_gpu_scene(grp_triangles, cancel_token.get(), true, false);
-            grp_triangles.clear();
-            grp_triangles.shrink_to_fit();
-            if (local_scene.nodes.empty() || local_scene.triangles.empty())
-                continue;
-
-            for (auto& tri : local_scene.triangles) {
-                tri.a[3] = -1.0f;
-                tri.b[3] = vertex_id_bits(UINT32_MAX);
-                tri.c[3] = std::clamp(tri.c[3], 0.0f, 1.0f); // preserve opacity from albedo
-            }
-
-            if (single_shared_mesh != nullptr && !(cancel_token && cancel_token->load(std::memory_order_relaxed))) {
-                auto cached = std::make_shared<CachedPartBlas>();
-                cached->nodes = local_scene.nodes;
-                cached->triangles = local_scene.triangles;
-                cached->normals = local_scene.normals;
-                cached->mesh_guard = single_shared_mesh;
-                cached->bytes = cached->nodes.size() * sizeof(PathTraceGpuNode) +
-                                cached->triangles.size() * sizeof(PathTraceGpuTriangle) +
-                                cached->normals.size() * sizeof(PathTraceGpuNormals);
-                result.new_cached_blas.emplace_back(raw_group.cache_key, std::move(cached));
-            }
-
-            if (local_scene.nodes.size() > 1 && (result.gpu_scene.nodes.size() & 1u) != 0u)
-                result.gpu_scene.nodes.emplace_back();
-            const uint32_t cur_node_offset = uint32_t(result.gpu_scene.nodes.size());
-            const uint32_t cur_tri_offset = uint32_t(result.gpu_scene.triangles.size());
-
-            for (auto& node : local_scene.nodes) {
-                if (node.is_leaf()) {
-                    node.left_or_first += int32_t(cur_tri_offset);
-                } else if (node.left_or_first >= 0) {
-                    node.left_or_first += int32_t(cur_node_offset);
-                }
-            }
+            const auto& nodes = bg.reused_cached ? bg.reused_cached->nodes : bg.local_scene.nodes;
+            const auto& tris = bg.reused_cached ? bg.reused_cached->triangles : bg.local_scene.triangles;
+            const auto& norms = bg.reused_cached ? bg.reused_cached->normals : bg.local_scene.normals;
+            if (nodes.size() > 1 && (total_nodes & 1u) != 0u)
+                ++total_nodes;
+            bg.node_offset = uint32_t(total_nodes);
+            bg.tri_offset = uint32_t(total_tris);
+            total_nodes += nodes.size();
+            total_tris += tris.size();
+            total_normals += norms.size();
 
             VolumeBlas blas;
-            blas.root_node = cur_node_offset;
-            blas.node_count = uint32_t(local_scene.nodes.size());
-            blas.tri_offset = cur_tri_offset;
-            blas.tri_count = uint32_t(local_scene.triangles.size());
-            blas.local_bounds_min = Vec3f(local_scene.nodes[0].bounds_min[0], local_scene.nodes[0].bounds_min[1], local_scene.nodes[0].bounds_min[2]);
-            blas.local_bounds_max = Vec3f(local_scene.nodes[0].bounds_max[0], local_scene.nodes[0].bounds_max[1], local_scene.nodes[0].bounds_max[2]);
-            blas.part_key = raw_group.part_key;
+            blas.root_node = bg.node_offset;
+            blas.node_count = uint32_t(nodes.size());
+            blas.tri_offset = bg.tri_offset;
+            blas.tri_count = uint32_t(tris.size());
+            blas.local_bounds_min = Vec3f(nodes[0].bounds_min[0], nodes[0].bounds_min[1], nodes[0].bounds_min[2]);
+            blas.local_bounds_max = Vec3f(nodes[0].bounds_max[0], nodes[0].bounds_max[1], nodes[0].bounds_max[2]);
+            blas.part_key = bg.part_key;
             blas.plate_idx = -1;
             result.volume_blas.push_back(blas);
 
-            result.gpu_scene.nodes.insert(result.gpu_scene.nodes.end(), local_scene.nodes.begin(), local_scene.nodes.end());
-            result.gpu_scene.triangles.insert(result.gpu_scene.triangles.end(), local_scene.triangles.begin(), local_scene.triangles.end());
-            result.gpu_scene.normals.insert(result.gpu_scene.normals.end(), local_scene.normals.begin(), local_scene.normals.end());
+            if (bg.reused_cached)
+                ++result.cached_parts_reused;
+            if (bg.new_cached)
+                result.new_cached_blas.emplace_back(bg.cache_key, std::move(bg.new_cached));
+            valid_indices.push_back(g);
+        }
 
-            result.gpu_material_indices.resize(cur_tri_offset + local_scene.triangles.size());
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, local_scene.triangles.size()),
-                [&](const tbb::blocked_range<size_t>& range) {
-                    for (size_t i = range.begin(); i < range.end(); ++i) {
-                        const size_t orig_idx = size_t(local_scene.original_indices[i]);
-                        result.gpu_material_indices[cur_tri_offset + i] = grp_tri_mats[orig_idx];
+        if (valid_indices.size() == 1 && result.gpu_scene.nodes.empty() && result.gpu_scene.triangles.empty() &&
+            !built_groups[valid_indices[0]].reused_cached) {
+            BuiltPrepareGroup& bg = built_groups[valid_indices[0]];
+            result.gpu_scene.nodes = std::move(bg.local_scene.nodes);
+            result.gpu_scene.triangles = std::move(bg.local_scene.triangles);
+            result.gpu_scene.normals = std::move(bg.local_scene.normals);
+            result.gpu_material_indices = std::move(bg.local_mat_ids);
+        } else if (!valid_indices.empty()) {
+            result.gpu_scene.nodes.resize(total_nodes);
+            result.gpu_scene.triangles.resize(total_tris);
+            result.gpu_scene.normals.resize(total_normals);
+            result.gpu_material_indices.resize(total_tris);
+
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, valid_indices.size(), 1),
+                [&](const tbb::blocked_range<size_t>& vrange) {
+                    for (size_t vi = vrange.begin(); vi < vrange.end(); ++vi) {
+                        BuiltPrepareGroup& bg = built_groups[valid_indices[vi]];
+                        const uint32_t n_off = bg.node_offset;
+                        const uint32_t t_off = bg.tri_offset;
+                        if (bg.reused_cached) {
+                            const CachedPartBlas& cached = *bg.reused_cached;
+                            for (size_t i = 0; i < cached.nodes.size(); ++i) {
+                                PathTraceGpuNode node = cached.nodes[i];
+                                if (node.is_leaf())
+                                    node.left_or_first += int32_t(t_off);
+                                else if (node.left_or_first >= 0)
+                                    node.left_or_first += int32_t(n_off);
+                                result.gpu_scene.nodes[n_off + i] = node;
+                            }
+                            for (size_t i = 0; i < cached.triangles.size(); ++i) {
+                                PathTraceGpuTriangle tri = cached.triangles[i];
+                                tri.c[3] = bg.reused_opacity;
+                                result.gpu_scene.triangles[t_off + i] = tri;
+                            }
+                            std::copy(cached.normals.begin(), cached.normals.end(), result.gpu_scene.normals.begin() + std::ptrdiff_t(t_off));
+                            std::fill_n(result.gpu_material_indices.begin() + std::ptrdiff_t(t_off), cached.triangles.size(), bg.reused_mat_id);
+                        } else {
+                            for (size_t i = 0; i < bg.local_scene.nodes.size(); ++i) {
+                                PathTraceGpuNode node = bg.local_scene.nodes[i];
+                                if (node.is_leaf())
+                                    node.left_or_first += int32_t(t_off);
+                                else if (node.left_or_first >= 0)
+                                    node.left_or_first += int32_t(n_off);
+                                result.gpu_scene.nodes[n_off + i] = node;
+                            }
+                            std::copy(bg.local_scene.triangles.begin(), bg.local_scene.triangles.end(),
+                                      result.gpu_scene.triangles.begin() + std::ptrdiff_t(t_off));
+                            std::copy(bg.local_scene.normals.begin(), bg.local_scene.normals.end(),
+                                      result.gpu_scene.normals.begin() + std::ptrdiff_t(t_off));
+                            std::copy(bg.local_mat_ids.begin(), bg.local_mat_ids.end(),
+                                      result.gpu_material_indices.begin() + std::ptrdiff_t(t_off));
+                            bg.local_scene = PathTraceGpuScene();
+                            clear_and_shrink(bg.local_mat_ids);
+                        }
                     }
                 });
         }
+        result.gpu_material_alphas = result.prepare_material_alpha;
     }
 
     uint32_t plate_mat_id = 0;
@@ -2091,10 +2338,10 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
         result.gpu_scene.triangles.insert(result.gpu_scene.triangles.end(), plate_scene.triangles.begin(), plate_scene.triangles.end());
         result.gpu_scene.normals.insert(result.gpu_scene.normals.end(), plate_scene.normals.begin(), plate_scene.normals.end());
         if (job.is_preview) {
-            result.gpu_tri_vertex_id.resize(cur_tri_offset + plate_count, SIZE_MAX);
+            result.gpu_tri_vertex_id.resize(cur_tri_offset + plate_count, UINT32_MAX);
             result.gpu_material_indices.resize(cur_tri_offset + plate_count);
             pack_palette_chunks(cur_tri_offset, plate_count,
-                [](size_t) -> std::array<float, 4> { return { PLATE_ALBEDO[0], PLATE_ALBEDO[1], PLATE_ALBEDO[2], 0.35f }; },
+                [](size_t) -> PaletteEntrySpec { return {{ PLATE_ALBEDO[0], PLATE_ALBEDO[1], PLATE_ALBEDO[2], 0.35f }, 1.0f, UINT32_MAX, UINT32_MAX}; },
                 result.gpu_material_indices, preview_palette_slices);
         } else {
             if (!have_plate_mat) {
@@ -2102,6 +2349,7 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
                 result.gpu_materials.push_back({ PLATE_ALBEDO[0], PLATE_ALBEDO[1], PLATE_ALBEDO[2], 0.35f });
                 result.prepare_material_ext_id.push_back(SIZE_MAX);
                 result.prepare_material_alpha.push_back(1.0f);
+                result.gpu_material_alphas.push_back(1.0f);
                 have_plate_mat = true;
             }
             result.gpu_material_indices.resize(cur_tri_offset + plate_count, plate_mat_id);
@@ -2112,8 +2360,16 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
     // through if the scene changed back meanwhile.
     if (cancel_token && cancel_token->load(std::memory_order_relaxed))
         return {};
-    if (job.is_preview)
-        finalize_palette_slices(preview_palette_slices, result.gpu_materials, result.gpu_material_indices);
+    if (job.is_preview) {
+        finalize_palette_slices(preview_palette_slices,
+                                result.gpu_materials,
+                                result.gpu_material_alphas,
+                                result.preview_palette_rep_vid,
+                                result.gpu_material_indices);
+        result.preview_palette_view_type = preview_view_type;
+        result.preview_palette_by_extruder = preview_vertices &&
+            is_preview_palette_by_extruder(preview_view_type, *preview_vertices, result.gpu_materials, result.preview_palette_rep_vid);
+    }
     return result;
 }
 
@@ -2126,7 +2382,8 @@ void PathTraceRenderer::extract_preview_toolpaths(
     if (m_canvas.m_gcode_viewer.has_data() && m_canvas.m_gcode_viewer.get_vertices_count() > 1) {
         // Capture zero-copy immutable snapshots of vertex geometry and legend-resolved colors on
         // the GUI thread in O(1), then run segment merging and primitive generation off-thread.
-        job.raw_preview.merge_by_color = view_colored_per_move(m_canvas.m_gcode_viewer.get_view_type());
+        job.raw_preview.view_type = m_canvas.m_gcode_viewer.get_view_type();
+        job.raw_preview.merge_by_color = view_colored_per_move(job.raw_preview.view_type);
         job.raw_preview.travels_visible = m_canvas.m_gcode_viewer.is_option_visible(libvgcode::EOptionType::Travels);
         job.raw_preview.wipes_visible = m_canvas.m_gcode_viewer.is_option_visible(libvgcode::EOptionType::Wipes);
         for (size_t k = 0; k < PREVIEW_MARKER_OPTIONS.size(); ++k) {
@@ -2365,6 +2622,16 @@ void PathTraceRenderer::update_instances_and_tlas(size_t transform_signature)
                          0.5f * (inst.bounds_min[2] + inst.bounds_max[2]));
         };
 
+        const auto half_area = [](const Vec3f& mn, const Vec3f& mx) -> float {
+            const Vec3f e = (mx - mn).cwiseMax(Vec3f::Zero());
+            return e.x() * e.y() + e.y() * e.z() + e.z() * e.x();
+        };
+
+        std::vector<int> scratch_indices;
+        std::vector<int> best_order;
+        std::vector<Vec3f> prefix_min;
+        std::vector<Vec3f> prefix_max;
+
         std::function<int(size_t, size_t)> build_tlas_node = [&](size_t first, size_t count) -> int {
             const int node_idx = int(tlas_build_nodes.size());
             tlas_build_nodes.emplace_back();
@@ -2394,24 +2661,89 @@ void PathTraceRenderer::update_instances_and_tlas(size_t transform_signature)
                 return node_idx;
             }
 
-            const Vec3f c_ext = c_max - c_min;
-            int axis = 0;
-            if (c_ext.y() > c_ext.x() && c_ext.y() >= c_ext.z())
-                axis = 1;
-            else if (c_ext.z() > c_ext.x() && c_ext.z() >= c_ext.y())
-                axis = 2;
+            if (count == 2) {
+                const Vec3f c_ext = c_max - c_min;
+                int axis = 0;
+                if (c_ext.y() > c_ext.x() && c_ext.y() >= c_ext.z())
+                    axis = 1;
+                else if (c_ext.z() > c_ext.x() && c_ext.z() >= c_ext.y())
+                    axis = 2;
+                if (compute_inst_centroid(inst_indices[first + 1])[axis] < compute_inst_centroid(inst_indices[first])[axis])
+                    std::swap(inst_indices[first], inst_indices[first + 1]);
+                tlas_build_nodes[node_idx].split_axis = axis;
+                const int left_id = build_tlas_node(first, 1);
+                const int right_id = build_tlas_node(first + 1, 1);
+                tlas_build_nodes[node_idx].left = left_id;
+                tlas_build_nodes[node_idx].right = right_id;
+                return node_idx;
+            }
 
-            tlas_build_nodes[node_idx].split_axis = axis;
-            const size_t mid = first + count / 2;
-            std::nth_element(inst_indices.begin() + first,
-                             inst_indices.begin() + mid,
-                             inst_indices.begin() + first + count,
-                             [&](int a, int b) {
-                                 return compute_inst_centroid(a)[axis] < compute_inst_centroid(b)[axis];
-                             });
+            // Exact 3-axis SAH sweep across all instance split positions.
+            int best_axis = 0;
+            size_t best_split = count / 2;
+            float best_cost = std::numeric_limits<float>::infinity();
+            scratch_indices.resize(count);
+            best_order.resize(count);
+            prefix_min.resize(count);
+            prefix_max.resize(count);
 
-            const int left_id = build_tlas_node(first, mid - first);
-            const int right_id = build_tlas_node(mid, count - (mid - first));
+            for (int axis = 0; axis < 3; ++axis) {
+                std::copy_n(inst_indices.begin() + std::ptrdiff_t(first), count, scratch_indices.begin());
+                std::sort(scratch_indices.begin(), scratch_indices.end(), [&](int a, int b) {
+                    return compute_inst_centroid(a)[axis] < compute_inst_centroid(b)[axis];
+                });
+
+                Vec3f run_min = Vec3f::Constant(std::numeric_limits<float>::max());
+                Vec3f run_max = Vec3f::Constant(std::numeric_limits<float>::lowest());
+                for (size_t i = 0; i < count; ++i) {
+                    const auto& inst = m_gpu_instances[size_t(scratch_indices[i])];
+                    run_min = run_min.cwiseMin(Vec3f(inst.bounds_min[0], inst.bounds_min[1], inst.bounds_min[2]));
+                    run_max = run_max.cwiseMax(Vec3f(inst.bounds_max[0], inst.bounds_max[1], inst.bounds_max[2]));
+                    prefix_min[i] = run_min;
+                    prefix_max[i] = run_max;
+                }
+
+                Vec3f suf_min = Vec3f::Constant(std::numeric_limits<float>::max());
+                Vec3f suf_max = Vec3f::Constant(std::numeric_limits<float>::lowest());
+                bool axis_improved = false;
+                for (size_t split = count - 1; split > 0; --split) {
+                    const auto& inst = m_gpu_instances[size_t(scratch_indices[split])];
+                    suf_min = suf_min.cwiseMin(Vec3f(inst.bounds_min[0], inst.bounds_min[1], inst.bounds_min[2]));
+                    suf_max = suf_max.cwiseMax(Vec3f(inst.bounds_max[0], inst.bounds_max[1], inst.bounds_max[2]));
+                    const float cost = half_area(prefix_min[split - 1], prefix_max[split - 1]) * float(split) +
+                                       half_area(suf_min, suf_max) * float(count - split);
+                    if (cost < best_cost) {
+                        best_cost = cost;
+                        best_axis = axis;
+                        best_split = split;
+                        axis_improved = true;
+                    }
+                }
+                if (axis_improved)
+                    std::copy_n(scratch_indices.begin(), count, best_order.begin());
+            }
+
+            if (std::isfinite(best_cost)) {
+                std::copy_n(best_order.begin(), count, inst_indices.begin() + std::ptrdiff_t(first));
+            } else {
+                const Vec3f c_ext = c_max - c_min;
+                best_axis = 0;
+                if (c_ext.y() > c_ext.x() && c_ext.y() >= c_ext.z())
+                    best_axis = 1;
+                else if (c_ext.z() > c_ext.x() && c_ext.z() >= c_ext.y())
+                    best_axis = 2;
+                best_split = count / 2;
+                std::nth_element(inst_indices.begin() + std::ptrdiff_t(first),
+                                 inst_indices.begin() + std::ptrdiff_t(first + best_split),
+                                 inst_indices.begin() + std::ptrdiff_t(first + count),
+                                 [&](int a, int b) {
+                                     return compute_inst_centroid(a)[best_axis] < compute_inst_centroid(b)[best_axis];
+                                 });
+            }
+
+            tlas_build_nodes[node_idx].split_axis = best_axis;
+            const int left_id = build_tlas_node(first, best_split);
+            const int right_id = build_tlas_node(first + best_split, count - best_split);
             tlas_build_nodes[node_idx].left = left_id;
             tlas_build_nodes[node_idx].right = right_id;
             return node_idx;
@@ -2669,7 +3001,6 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
 
     if (m_canvas.m_canvas_type != GLCanvas3D::ECanvasType::CanvasPreview && !m_prepare_material_ext_id.empty()) {
         // Prepare stores one palette slot per extruder: update materials in O(palette) without scanning all triangles.
-        std::vector<float> new_alpha = m_prepare_material_alpha;
         std::vector<bool> slot_alpha_changed(m_gpu_materials.size(), false);
         for (size_t m = 0; m < m_gpu_materials.size(); ++m) {
             const size_t ext_id = m_prepare_material_ext_id[m];
@@ -2688,19 +3019,19 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
                 has_translucent = true;
             if (std::abs(op - m_prepare_material_alpha[m]) > 1e-4f) {
                 m_prepare_material_alpha[m] = op;
-                new_alpha[m] = op;
                 slot_alpha_changed[m] = true;
                 any_opacity_changed = true;
             }
         }
+        m_gpu_material_alphas = m_prepare_material_alpha;
         m_scene_has_translucent = has_translucent;
-        if (any_opacity_changed) {
+        if (any_opacity_changed && !m_gpu_scene.triangles.empty() && !m_gpu_material_indices.empty()) {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, m_gpu_scene.triangles.size()),
                 [&](const tbb::blocked_range<size_t>& range) {
                     for (size_t i = range.begin(); i < range.end(); ++i) {
                         const uint32_t m = m_gpu_material_indices[i];
                         if (m < slot_alpha_changed.size() && slot_alpha_changed[m])
-                            m_gpu_scene.triangles[i].c[3] = new_alpha[m];
+                            m_gpu_scene.triangles[i].c[3] = m_prepare_material_alpha[m];
                     }
                 });
         }
@@ -2715,75 +3046,183 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
             }
             if (m_gpu_km_buffer != 0)
                 upload_km_palette_buffer(m_gpu_km_buffer, m_gpu_materials);
-            if (any_opacity_changed && m_gpu_triangle_buffer != 0) {
-                glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_triangle_buffer));
-                glsafe(::glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
-                                         m_gpu_scene.triangles.size() * sizeof(PathTraceGpuTriangle),
-                                         m_gpu_scene.triangles.data()));
-            }
             glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
+            if (any_opacity_changed)
+                patch_triangle_opacities_gpu(m_prepare_material_alpha);
         }
         m_preview_color_signature = preview_color_signature;
         return;
     }
-
-    MaterialPaletteBuilder builder(256);
-    std::vector<uint32_t> new_indices(m_gpu_material_indices.size(), 0u);
-    const auto preserve_slot = [&](size_t i) {
-        if (i < m_gpu_material_indices.size() && m_gpu_material_indices[i] < m_gpu_materials.size())
-            return builder.add(m_gpu_materials[m_gpu_material_indices[i]]);
-        return builder.add({0.0f, 0.0f, 0.0f, 0.35f});
-    };
 
     if (m_canvas.m_canvas_type != GLCanvas3D::ECanvasType::CanvasPreview) {
         m_preview_color_signature = preview_color_signature;
         return;
     }
 
-    const std::vector<PreviewFilamentColor> preview_fil_colors =
-        build_preview_filament_colors(m_canvas.m_gcode_viewer.get_view_type(), extruder_colors);
+    const size_t prim_count = m_gpu_tri_vertex_id.size();
+    if (prim_count == 0) {
+        m_preview_color_signature = preview_color_signature;
+        return;
+    }
 
-    for (size_t i = 0; i < m_gpu_scene.triangles.size(); ++i) {
-        const size_t v_id = m_gpu_tri_vertex_id[i];
-        if (v_id == SIZE_MAX) {
-            new_indices[i] = preserve_slot(i);
-            continue;
-        }
-        const libvgcode::PathVertex& v = m_canvas.m_gcode_viewer.get_gcode_vertex_at(v_id);
-        const libvgcode::Color c = m_canvas.m_gcode_viewer.get_gcode_vertex_color(v);
-        if (v.is_option() || v.is_travel() || v.is_wipe()) {
-            const Vec4f lin = to_linear_albedo(float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f, 1.0f);
-            new_indices[i] = builder.add({lin.x(), lin.y(), lin.z(), pack_shading_meta(0.35f, 0, true)});
-            const float overlay_opacity = preview_overlay_opacity(v);
-            if (m_gpu_scene.triangles[i].c[3] != overlay_opacity) {
-                m_gpu_scene.triangles[i].c[3] = overlay_opacity;
+    const std::shared_ptr<const std::vector<libvgcode::PathVertex>> vertices_snap =
+        m_canvas.m_gcode_viewer.get_gcode_vertices_snapshot();
+    if (!vertices_snap || vertices_snap->empty()) {
+        m_preview_color_signature = preview_color_signature;
+        return;
+    }
+    const auto& vertices = *vertices_snap;
+    const libvgcode::EViewType view_type = m_canvas.m_gcode_viewer.get_view_type();
+    const std::vector<PreviewFilamentColor> preview_fil_colors =
+        build_preview_filament_colors(view_type, extruder_colors);
+
+    // O(palette) fast-path for Summary/Tool filament color or opacity edits when every extrusion
+    // palette slot maps 1-to-1 to a unique extruder/color_id without per-layer splits.
+    if (view_type == m_preview_palette_view_type &&
+        m_preview_palette_by_extruder &&
+        !m_gpu_materials.empty() &&
+        m_preview_palette_rep_vid.size() == m_gpu_materials.size() &&
+        m_gpu_material_alphas.size() == m_gpu_materials.size()) {
+        for (size_t m = 0; m < m_gpu_materials.size(); ++m) {
+            const uint32_t vid = m_preview_palette_rep_vid[m];
+            if (vid == UINT32_MAX || vid >= vertices.size()) {
+                const float op = m_gpu_material_alphas[m];
+                if (op >= 0.005f && op < 0.96f)
+                    has_translucent = true;
+                continue;
+            }
+            const libvgcode::PathVertex& v = vertices[vid];
+            const libvgcode::Color c = m_canvas.m_gcode_viewer.get_gcode_vertex_color(v);
+            if (v.is_option() || v.is_travel() || v.is_wipe()) {
+                const Vec4f lin = to_linear_albedo(float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f, 1.0f);
+                m_gpu_materials[m] = {lin.x(), lin.y(), lin.z(), pack_shading_meta(0.35f, 0, true)};
+                continue;
+            }
+            const uint8_t a = m_canvas.m_gcode_viewer.get_gcode_vertex_alpha(v);
+            const float opacity = std::clamp(float(a) / 255.0f, 0.0f, 1.0f);
+            if (opacity >= 0.005f && opacity < 0.96f)
+                has_translucent = true;
+            const Vec3f lin_rgb = resolve_preview_linear_rgb(preview_fil_colors, v.extruder_id, c[0], c[1], c[2]);
+            const size_t ext_idx = (v.extruder_id > 0) ? size_t(v.extruder_id - 1) : 0;
+            const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, opacity, lin_rgb);
+            m_gpu_materials[m] = {lin_rgb.x(), lin_rgb.y(), lin_rgb.z(), pack_shading_meta(0.35f, sss_mode, false)};
+            if (std::abs(m_gpu_material_alphas[m] - opacity) > 1e-4f) {
+                m_gpu_material_alphas[m] = opacity;
                 any_opacity_changed = true;
             }
-            continue;
         }
-        const uint8_t a = m_canvas.m_gcode_viewer.get_gcode_vertex_alpha(v);
-        const float opacity = float(a) / 255.0f;
-        if (opacity >= 0.005f && opacity < 0.96f)
-            has_translucent = true;
-        const Vec3f lin_rgb = resolve_preview_linear_rgb(preview_fil_colors, v.extruder_id, c[0], c[1], c[2]);
-        const Vec4f lin_albedo{lin_rgb.x(), lin_rgb.y(), lin_rgb.z(), std::clamp(opacity, 0.0f, 1.0f)};
-        const float roughness = 0.35f;
-        const size_t ext_idx = (v.extruder_id > 0) ? size_t(v.extruder_id - 1) : 0;
-        const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, lin_albedo.w(), Vec3f{lin_albedo.x(), lin_albedo.y(), lin_albedo.z()});
-        new_indices[i] = builder.add({lin_albedo.x(), lin_albedo.y(), lin_albedo.z(), pack_shading_meta(roughness, sss_mode, false)});
-        if (std::abs(m_gpu_scene.triangles[i].c[3] - lin_albedo.w()) > 1e-4f) {
-            m_gpu_scene.triangles[i].c[3] = lin_albedo.w();
-            any_opacity_changed = true;
+        m_scene_has_translucent = has_translucent;
+        if (any_opacity_changed && !m_gpu_scene.triangles.empty() && m_gpu_material_indices.size() >= m_gpu_scene.triangles.size()) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, m_gpu_scene.triangles.size()),
+                [&](const tbb::blocked_range<size_t>& range) {
+                    for (size_t i = range.begin(); i < range.end(); ++i) {
+                        if (m_gpu_scene.triangles[i].c[3] > 1.5f)
+                            continue;
+                        const uint32_t m = m_gpu_material_indices[i];
+                        if (m < m_gpu_material_alphas.size())
+                            m_gpu_scene.triangles[i].c[3] = m_gpu_material_alphas[m];
+                    }
+                });
         }
+        if (m_gpu_scene_signature == m_geom_signature) {
+            if (m_gpu_material_buffer != 0) {
+                const std::array<float, 4> no_mat{0.0f, 0.0f, 0.0f, 0.0f};
+                glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_material_buffer));
+                glsafe(::glBufferData(GL_SHADER_STORAGE_BUFFER,
+                                      std::max(m_gpu_materials.size() * sizeof(std::array<float, 4>), size_t(16)),
+                                      m_gpu_materials.empty() ? no_mat.data() : m_gpu_materials.front().data(),
+                                      GL_DYNAMIC_DRAW));
+            }
+            if (m_gpu_km_buffer != 0)
+                upload_km_palette_buffer(m_gpu_km_buffer, m_gpu_materials);
+            glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
+            if (any_opacity_changed)
+                patch_triangle_opacities_gpu(m_gpu_material_alphas);
+        }
+        m_preview_color_signature = preview_color_signature;
+        return;
     }
+
+    // Parallel fallback for view-type switches and per-layer M600 color overrides.
+    const bool had_translucent = m_scene_has_translucent;
+    const std::vector<std::array<float, 4>> old_materials = m_gpu_materials;
+    const std::vector<float> old_alphas = m_gpu_material_alphas;
+    const std::vector<uint32_t> old_indices = m_gpu_material_indices;
+
+    std::vector<uint32_t> new_indices(prim_count, 0u);
+    std::vector<PaletteChunkSlice> slices;
+    std::atomic<bool> atomic_translucent{false};
+    std::atomic<bool> atomic_opacity_changed{false};
+
+    pack_palette_chunks(0, prim_count,
+        [&](size_t i) -> PaletteEntrySpec {
+            const uint32_t v_id = m_gpu_tri_vertex_id[i];
+            if (v_id == UINT32_MAX || v_id >= vertices.size()) {
+                if (i < old_indices.size() && old_indices[i] < old_materials.size()) {
+                    const uint32_t om = old_indices[i];
+                    const float oa = (om < old_alphas.size()) ? old_alphas[om] : 1.0f;
+                    return {old_materials[om], oa, UINT32_MAX, UINT32_MAX};
+                }
+                return {{PLATE_ALBEDO[0], PLATE_ALBEDO[1], PLATE_ALBEDO[2], 0.35f}, 1.0f, UINT32_MAX, UINT32_MAX};
+            }
+            const libvgcode::PathVertex& v = vertices[v_id];
+            const libvgcode::Color c = m_canvas.m_gcode_viewer.get_gcode_vertex_color(v);
+            if (v.is_option() || v.is_travel() || v.is_wipe()) {
+                const Vec4f lin = to_linear_albedo(float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f, 1.0f);
+                return {{lin.x(), lin.y(), lin.z(), pack_shading_meta(0.35f, 0, true)}, preview_overlay_opacity(v), v_id, UINT32_MAX};
+            }
+            const uint8_t a = m_canvas.m_gcode_viewer.get_gcode_vertex_alpha(v);
+            const float opacity = std::clamp(float(a) / 255.0f, 0.0f, 1.0f);
+            if (opacity >= 0.005f && opacity < 0.96f)
+                atomic_translucent.store(true, std::memory_order_relaxed);
+            if (i < old_indices.size() && old_indices[i] < old_alphas.size() &&
+                std::abs(old_alphas[old_indices[i]] - opacity) > 1e-4f)
+                atomic_opacity_changed.store(true, std::memory_order_relaxed);
+            const Vec3f lin_rgb = resolve_preview_linear_rgb(preview_fil_colors, v.extruder_id, c[0], c[1], c[2]);
+            const size_t ext_idx = (v.extruder_id > 0) ? size_t(v.extruder_id - 1) : 0;
+            const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, opacity, lin_rgb);
+            const uint32_t ext_tag = preview_extruder_palette_tag(view_type, v);
+            return {{lin_rgb.x(), lin_rgb.y(), lin_rgb.z(), pack_shading_meta(0.35f, sss_mode, false)}, opacity, v_id, ext_tag};
+        },
+        new_indices, slices);
+
+    std::vector<std::array<float, 4>> new_materials;
+    std::vector<float> new_alphas;
+    std::vector<uint32_t> new_rep_vids;
+    finalize_palette_slices(slices, new_materials, new_alphas, new_rep_vids, new_indices);
+
+    has_translucent = atomic_translucent.load(std::memory_order_relaxed);
+    any_opacity_changed = had_translucent || has_translucent || atomic_opacity_changed.load(std::memory_order_relaxed);
+
     m_scene_has_translucent = has_translucent;
-    m_gpu_materials = builder.take_materials();
+    m_gpu_materials = std::move(new_materials);
+    m_gpu_material_alphas = std::move(new_alphas);
+    m_preview_palette_rep_vid = std::move(new_rep_vids);
     m_gpu_material_indices = std::move(new_indices);
+    m_preview_palette_view_type = view_type;
+    m_preview_palette_by_extruder = is_preview_palette_by_extruder(view_type, vertices, m_gpu_materials, m_preview_palette_rep_vid);
+
+    if (any_opacity_changed && !m_gpu_scene.triangles.empty() && m_gpu_material_indices.size() >= m_gpu_scene.triangles.size()) {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_gpu_scene.triangles.size()),
+            [&](const tbb::blocked_range<size_t>& range) {
+                for (size_t i = range.begin(); i < range.end(); ++i) {
+                    if (m_gpu_scene.triangles[i].c[3] > 1.5f)
+                        continue;
+                    const uint32_t m = m_gpu_material_indices[i];
+                    if (m < m_gpu_material_alphas.size())
+                        m_gpu_scene.triangles[i].c[3] = m_gpu_material_alphas[m];
+                }
+            });
+    }
+
     if (m_gpu_shading_buffer != 0 && m_gpu_scene_signature == m_geom_signature) {
+        // Orphan the shading SSBO via glBufferData instead of stalling on glBufferSubData while
+        // previous frames may still read it on the GPU.
         glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_shading_buffer));
-        glsafe(::glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
-                                 m_gpu_material_indices.size() * sizeof(uint32_t),
-                                 m_gpu_material_indices.data()));
+        glsafe(::glBufferData(GL_SHADER_STORAGE_BUFFER,
+                              m_gpu_material_indices.size() * sizeof(uint32_t),
+                              m_gpu_material_indices.data(),
+                              GL_DYNAMIC_DRAW));
         if (m_gpu_material_buffer != 0) {
             const std::array<float, 4> no_mat{0.0f, 0.0f, 0.0f, 0.0f};
             glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_material_buffer));
@@ -2794,13 +3233,9 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
         }
         if (m_gpu_km_buffer != 0)
             upload_km_palette_buffer(m_gpu_km_buffer, m_gpu_materials);
-        if (any_opacity_changed && m_gpu_triangle_buffer != 0) {
-            glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_triangle_buffer));
-            glsafe(::glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
-                                     m_gpu_scene.triangles.size() * sizeof(PathTraceGpuTriangle),
-                                     m_gpu_scene.triangles.data()));
-        }
         glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
+        if (any_opacity_changed)
+            patch_triangle_opacities_gpu(m_gpu_material_alphas);
     }
     m_preview_color_signature = preview_color_signature;
 }
@@ -2836,11 +3271,19 @@ bool PathTraceRenderer::upload_scene(size_t geom_signature)
         return give_up_on_scene(geom_signature, "out of GPU memory for the scene");
 
     m_gpu_scene_signature = m_geom_signature;
+    m_gpu_prim_count = scene.triangles.size();
     m_gpu_has_vertex_normals = !scene.normals.empty() && scene.normals.size() == scene.triangles.size();
-    // Unlike triangles, material indices and palette entries, which color changes rewrite, these are only uploaded.
+    // Pre-warm the tiny opacity-patch compute shader asynchronously so opacity edits patch directly
+    // on GPU without retaining CPU triangle buffers.
+    (void) opacity_patch_shader(false);
+    // Free CPU copies of geometry buffers once uploaded; opacity changes patch m_gpu_triangle_buffer
+    // directly on GPU via pathtrace_opacity_patch.comp.
     clear_and_shrink(m_gpu_scene.nodes);
+    clear_and_shrink(m_gpu_scene.triangles);
     clear_and_shrink(m_gpu_scene.normals);
     clear_and_shrink(m_gpu_scene.original_indices);
+    if (m_canvas.m_canvas_type != GLCanvas3D::ECanvasType::CanvasPreview)
+        clear_and_shrink(m_gpu_material_indices);
     return true;
 }
 
@@ -2972,17 +3415,26 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
     return true;
 }
 
+int PathTraceRenderer::count_in_flight_gpu_timers() const
+{
+    int count = 0;
+    for (const bool in_flight : m_gpu_timer_query_in_flight) {
+        if (in_flight)
+            ++count;
+    }
+    return count;
+}
+
 void PathTraceRenderer::read_back_gpu_times(int write_query_idx, uint32_t full_width, float min_orbit_scale, float max_orbit_scale, float tile_budget_ms)
 {
-    // Read back the GPU time of earlier dispatches without blocking on frames still in flight.
-    // Only the slot about to be reused (write_query_idx) waits if still unread 4 frames later.
+    // Read back the GPU time of completed dispatches without ever blocking the GUI thread on
+    // in-flight queries (including the oldest slot at offset == 0).
     for (int offset = 0; offset < GPU_TIMER_SLOTS; ++offset) {
         const int slot = (write_query_idx + offset) % GPU_TIMER_SLOTS;
         if (!m_gpu_timer_query_in_flight[size_t(slot)])
             continue;
-        GLint available = 1;
-        if (offset > 0)
-            glsafe(::glGetQueryObjectiv(m_gpu_timer_queries[size_t(2 * slot + 1)], GL_QUERY_RESULT_AVAILABLE, &available));
+        GLint available = 0;
+        glsafe(::glGetQueryObjectiv(m_gpu_timer_queries[size_t(2 * slot + 1)], GL_QUERY_RESULT_AVAILABLE, &available));
         if (!available)
             continue;
         GLuint64 begin_ns = 0;
@@ -3302,9 +3754,13 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             if (result.geom_signature == geom_signature) {
                 m_gpu_scene = std::move(result.gpu_scene);
                 m_gpu_materials = std::move(result.gpu_materials);
+                m_gpu_material_alphas = std::move(result.gpu_material_alphas);
                 m_gpu_material_indices = std::move(result.gpu_material_indices);
                 m_prepare_material_ext_id = std::move(result.prepare_material_ext_id);
                 m_prepare_material_alpha = std::move(result.prepare_material_alpha);
+                m_preview_palette_view_type = result.preview_palette_view_type;
+                m_preview_palette_by_extruder = result.preview_palette_by_extruder;
+                m_preview_palette_rep_vid = std::move(result.preview_palette_rep_vid);
                 m_scene_has_translucent = result.has_translucent;
                 m_volume_blas = std::move(result.volume_blas);
                 m_gpu_tri_vertex_id = std::move(result.gpu_tri_vertex_id);
@@ -3646,6 +4102,34 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         if (compute_shader == nullptr)
             return false;
 
+        if (m_gpu_timer_queries[0] == 0) {
+            glsafe(::glGenQueries(GLsizei(m_gpu_timer_queries.size()), m_gpu_timer_queries.data()));
+            m_gpu_timer_query_in_flight.fill(false);
+            m_gpu_timer_query_idx = 0;
+        }
+
+        const int write_query_idx = m_gpu_timer_query_idx;
+        read_back_gpu_times(write_query_idx, full_width, quality.min_orbit_scale, quality.max_orbit_scale, quality.tile_budget_ms);
+
+        // Cap in-flight progressive compute dispatches to <= 2 so the GPU queue never backs up ahead
+        // of user input or triggers blocking driver waits. Check before binding images/SSBOs.
+        if (step_only && (count_in_flight_gpu_timers() >= 2 || m_gpu_timer_query_in_flight[size_t(write_query_idx)])) {
+            out_step = StepResult::DeferredGpuBusy;
+            return true;
+        }
+        const bool record_timer = !m_gpu_timer_query_in_flight[size_t(write_query_idx)];
+
+        const auto [updated_w, updated_h] = quantize_orbit_extent(m_dynamic_orbit_scale, full_width, full_height);
+        interactive_width = updated_w;
+        interactive_height = updated_h;
+        // A new automatic scale starts the first sample again, before its tiles mix two sizes.
+        if (!interactive_pass && choose_progressive_scale(full_width, full_height, quality.auto_sample_ms)) {
+            m_gpu_samples = 1;
+            m_tile_cursor = 0;
+            m_last_resolved_samples = 0;
+            m_layer_cache_filtered = false;
+        }
+
         PathTraceCamera camera;
         camera.position = source_camera.get_position().cast<float>();
         camera.right = source_camera.get_dir_right().cast<float>();
@@ -3710,25 +4194,6 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         if (filament_layers && (!using_lean_layer_cache_shader || interactive_fl_two_pass))
             glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, m_gpu_km_buffer));
 
-        if (m_gpu_timer_queries[0] == 0) {
-            glsafe(::glGenQueries(GLsizei(m_gpu_timer_queries.size()), m_gpu_timer_queries.data()));
-            m_gpu_timer_query_in_flight.fill(false);
-            m_gpu_timer_query_idx = 0;
-        }
-
-        const int write_query_idx = m_gpu_timer_query_idx;
-        read_back_gpu_times(write_query_idx, full_width, quality.min_orbit_scale, quality.max_orbit_scale, quality.tile_budget_ms);
-        const auto [updated_w, updated_h] = quantize_orbit_extent(m_dynamic_orbit_scale, full_width, full_height);
-        interactive_width = updated_w;
-        interactive_height = updated_h;
-        // A new automatic scale starts the first sample again, before its tiles mix two sizes.
-        if (!interactive_pass && choose_progressive_scale(full_width, full_height, quality.auto_sample_ms)) {
-            m_gpu_samples = 1;
-            m_tile_cursor = 0;
-            m_last_resolved_samples = 0;
-            m_layer_cache_filtered = false;
-        }
-
         const uint32_t render_width = interactive_pass ? interactive_width : progressive_extent(full_width, m_progressive_scale);
         const uint32_t render_height = interactive_pass ? interactive_height : progressive_extent(full_height, m_progressive_scale);
         const Vec3f camera_right = camera.right.normalized();
@@ -3754,7 +4219,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             glsafe(::glBindTexture(GL_TEXTURE_2D, history_read_set == 0 ? pool->layer_albedo_image : pool->history_layer_albedo_image));
             glsafe(::glActiveTexture(GL_TEXTURE0));
 
-            glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx], GL_TIMESTAMP));
+            if (record_timer)
+                glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx], GL_TIMESTAMP));
 
             walk_shader->start_using();
             walk_shader->set_uniform("image_size", std::array<int, 2>{int(render_width), int(render_height)});
@@ -3871,8 +4337,10 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             compute_shader->set_uniform("layer_cache_mode", layer_cache_mode);
         }
 
-        m_gpu_timer_is_interactive[write_query_idx] = interactive_pass;
-        m_gpu_timer_res[write_query_idx] = {render_width, render_height};
+        if (record_timer) {
+            m_gpu_timer_is_interactive[write_query_idx] = interactive_pass;
+            m_gpu_timer_res[write_query_idx] = {render_width, render_height};
+        }
         if (interactive_pass) {
             // Reproject the previous interactive frame, unless the scene changed since.
             interactive_history = use_history;
@@ -3925,7 +4393,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             compute_shader->set_uniform("sample_start", 0);
             compute_shader->set_uniform("sample_count", 1);
 
-            if (!interactive_fl_two_pass)
+            if (record_timer && !interactive_fl_two_pass)
                 glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx], GL_TIMESTAMP));
 
             const GLuint groups_x = (render_width + 7u) / 8u;
@@ -3953,8 +4421,10 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             m_gpu_dispatch_full_res_ms.clear();
             m_gpu_ms_per_tile = 0.0f;
             m_gpu_ms_per_tile_filter.clear();
-            m_gpu_timer_tiles[write_query_idx] = 0;
-            m_gpu_timer_short_tail[write_query_idx] = false;
+            if (record_timer) {
+                m_gpu_timer_tiles[write_query_idx] = 0;
+                m_gpu_timer_short_tail[write_query_idx] = false;
+            }
             m_gpu_interactive_size = {render_width, render_height};
             resolve_interactive = true;
             interactive_resolve_set = interactive_write_set;
@@ -4024,13 +4494,15 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             compute_shader->set_uniform("sample_start", int(m_gpu_samples));
             compute_shader->set_uniform("sample_count", int(sample_count));
 
-            glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx], GL_TIMESTAMP));
+            if (record_timer)
+                glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx], GL_TIMESTAMP));
 
             const uint32_t target_tiles = std::min(m_tiles_per_frame, total_tiles);
             const uint32_t count = m_tile_cursor < total_tiles
                 ? std::min(target_tiles, total_tiles - m_tile_cursor)
                 : 0u;
-            m_gpu_timer_short_tail[write_query_idx] = (sample_count == 1u && count > 0u && count < target_tiles && (m_tile_cursor + count >= total_tiles));
+            if (record_timer)
+                m_gpu_timer_short_tail[write_query_idx] = (sample_count == 1u && count > 0u && count < target_tiles && (m_tile_cursor + count >= total_tiles));
             if (count > 0u) {
                 // All tiles of the frame go in one dispatch; work group z computes its tile from the schedule.
                 compute_shader->set_uniform("tile_schedule",
@@ -4040,7 +4512,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 traced_step = true;
             }
 
-            m_gpu_timer_tiles[write_query_idx] = count * sample_count;
+            if (record_timer)
+                m_gpu_timer_tiles[write_query_idx] = count * sample_count;
 
             glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
 
@@ -4095,13 +4568,15 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         // The end timestamp goes after the images are unbound: right after the dispatches the
         // driver may write it before they have run, which made a 100 ms frame read as 6 ms.
         // Interactive frames close the timer after resolve_image so m_dynamic_orbit_scale budgets total GPU time.
-        if (interactive_pass) {
-            close_interactive_timer = true;
-            interactive_timer_idx = write_query_idx;
-        } else {
-            glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx + 1], GL_TIMESTAMP));
-            m_gpu_timer_query_in_flight[write_query_idx] = true;
-            m_gpu_timer_query_idx = (write_query_idx + 1) % GPU_TIMER_SLOTS;
+        if (record_timer) {
+            if (interactive_pass) {
+                close_interactive_timer = true;
+                interactive_timer_idx = write_query_idx;
+            } else {
+                glsafe(::glQueryCounter(m_gpu_timer_queries[2 * write_query_idx + 1], GL_TIMESTAMP));
+                m_gpu_timer_query_in_flight[write_query_idx] = true;
+                m_gpu_timer_query_idx = (write_query_idx + 1) % GPU_TIMER_SLOTS;
+            }
         }
     }
 

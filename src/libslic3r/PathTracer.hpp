@@ -2,6 +2,7 @@
 
 #include "Point.hpp"
 
+#include <admesh/stl.h>
 #include <Eigen/Core>
 #include <algorithm>
 #include <array>
@@ -92,13 +93,14 @@ static_assert(sizeof(PathTraceGpuNormals) == 16, "PathTraceGpuNormals must be 16
 uint32_t pack_unit_vector_oct(const Vec3f& n);
 Vec3f unpack_unit_vector_oct(uint32_t packed);
 
-// A triangle, or a bead in the BVH of a bead instance: a.xyz its p0, b.xyz its p1, c.x the half width
-// of its flat top and c.y its radius.
+// A triangle, or a bead in the BVH of a bead instance:
+// - Triangle: a.xyz vertex A, b.xyz edge (B - A), c.xyz edge (C - A).
+// - Bead: a.xyz start p0, b.xyz unit segment axis, c.x flat half width, c.y radius, c.z segment length.
 struct alignas(16) PathTraceGpuTriangle
 {
-    std::array<float, 4> a{}; // xyz: vertex A, w: tag_z
-    std::array<float, 4> b{}; // xyz: vertex B, w: the bits of the vertex ID, which the shader reads as a uint
-    std::array<float, 4> c{}; // xyz: vertex C, w: opacity (alpha)
+    std::array<float, 4> a{}; // xyz: vertex A (or bead p0), w: tag_z
+    std::array<float, 4> b{}; // xyz: edge B - A (or bead unit axis), w: the bits of the vertex ID, which the shader reads as a uint
+    std::array<float, 4> c{}; // xyz: edge C - A (or bead flat_half, radius, len), w: opacity (alpha)
 };
 static_assert(sizeof(PathTraceGpuTriangle) == 48, "PathTraceGpuTriangle must be 48 bytes");
 
@@ -152,10 +154,14 @@ struct PathTraceGpuScene
     std::vector<uint32_t> original_indices;
 };
 
-// Appends a mesh. Its triangles are smooth: the shading normal at a corner averages the
-// faces around the vertex that bend from the corner's face by less than the crease angle, so that
-// curved surfaces shade round and the edges of a part stay sharp. Without smooth_normals every
-// triangle shades flat.
+// Appends a mesh. With smooth_normals, corner normals come from its_smooth_corner_normals()
+// (5 degree crease threshold and 0.001 mm thin-sliver alignment, matching GLModel::init_from).
+// Without smooth_normals every triangle shades flat.
+void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
+                                 const indexed_triangle_set& its,
+                                 const Vec4f& albedo,
+                                 bool smooth_normals = true);
+
 void append_path_trace_triangles(std::vector<PathTraceTriangle>& triangles,
                                  const std::vector<Vec3f>& vertices,
                                  const std::vector<Vec3i32>& indices,

@@ -1,0 +1,27 @@
+#version 430 core
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+struct GpuTriangle
+{
+    vec4 a;
+    vec4 b;
+    vec4 c;
+};
+
+layout(std430, binding = 1) buffer TriangleBuffer { GpuTriangle triangles[]; };
+layout(std430, binding = 3) readonly buffer MaterialIndexBuffer { uint material_ids[]; };
+layout(std430, binding = 6) readonly buffer OpacityPaletteBuffer { float palette_opacities[]; };
+
+uniform uint u_prim_count;
+
+void main()
+{
+    uint idx = gl_GlobalInvocationID.x;
+    if (idx >= u_prim_count)
+        return;
+    // Preserve Preview overlay markers, travels, and wipes (opacity > 1.5).
+    if (triangles[idx].c.w > 1.5)
+        return;
+    triangles[idx].c.w = palette_opacities[material_ids[idx]];
+}

@@ -2234,6 +2234,7 @@ GLCanvas3D::GLCanvas3D(wxGLCanvas* canvas, Bed3D &bed)
     }
     m_timer_set_color.Bind(wxEVT_TIMER, &GLCanvas3D::on_set_color_timer, this);
     m_fps_overlay_timer.Bind(wxEVT_TIMER, &GLCanvas3D::on_fps_overlay_timer, this);
+    m_pathtrace_step_timer.Bind(wxEVT_TIMER, &GLCanvas3D::on_pathtrace_step_timer, this);
     load_arrange_settings();
 
     m_selection.set_volumes(&m_volumes.volumes);
@@ -3321,16 +3322,58 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
         scene_dirty = true;
 
     // Orca: found again by the regular picking pass, which is not run while dragging.
-    m_layers_editing.hover_z = -1000.0f;
     if (m_picking_enabled && !m_benchmarking) {
-        if (m_rectangle_selection.is_dragging())
+        if (m_rectangle_selection.is_dragging()) {
+            m_layers_editing.hover_z = -1000.0f;
+            m_picking_cache.valid = false;
             // picking pass using rectangle selection
             _rectangular_selection_picking_pass();
+        }
         //BBS: enable picking when no volumes for partplate logic
         //else if (!m_volumes.empty())
         else {
-            // regular picking pass
-            _picking_pass();
+            bool skip_picking = false;
+            size_t picking_key = 0;
+            if (m_path_tracer != nullptr && m_path_tracer->is_enabled() &&
+                m_path_tracer->has_pending_resolve_present() &&
+                !m_mouse.dragging && !m_gizmos.is_dragging()) {
+                const auto& vm = camera.get_view_matrix().matrix();
+                const auto& pm = camera.get_projection_matrix().matrix();
+                boost::hash_range(picking_key, vm.data(), vm.data() + vm.size());
+                boost::hash_range(picking_key, pm.data(), pm.data() + pm.size());
+                const ClippingPlane cp = get_raycaster_clipping_plane();
+                for (double v : cp.get_data())
+                    boost::hash_combine(picking_key, v);
+                boost::hash_combine(picking_key, m_volumes.volumes.size());
+                boost::hash_combine(picking_key, m_path_tracer->transform_signature());
+                boost::hash_combine(picking_key, size_t(m_gizmos.get_current_type()));
+                boost::hash_combine(picking_key, size_t(m_layers_editing.is_enabled()));
+                skip_picking = m_picking_cache.valid &&
+                               m_picking_cache.mouse_pos == m_mouse.position &&
+                               m_picking_cache.key == picking_key;
+            }
+            if (!skip_picking) {
+                m_layers_editing.hover_z = -1000.0f;
+                // regular picking pass
+                _picking_pass();
+                if (m_path_tracer != nullptr && m_path_tracer->is_enabled() && !m_mouse.dragging && !m_gizmos.is_dragging()) {
+                    size_t new_key = 0;
+                    const auto& vm = camera.get_view_matrix().matrix();
+                    const auto& pm = camera.get_projection_matrix().matrix();
+                    boost::hash_range(new_key, vm.data(), vm.data() + vm.size());
+                    boost::hash_range(new_key, pm.data(), pm.data() + pm.size());
+                    const ClippingPlane cp = get_raycaster_clipping_plane();
+                    for (double v : cp.get_data())
+                        boost::hash_combine(new_key, v);
+                    boost::hash_combine(new_key, m_volumes.volumes.size());
+                    boost::hash_combine(new_key, m_path_tracer->transform_signature());
+                    boost::hash_combine(new_key, size_t(m_gizmos.get_current_type()));
+                    boost::hash_combine(new_key, size_t(m_layers_editing.is_enabled()));
+                    m_picking_cache = { true, m_mouse.position, new_key };
+                } else {
+                    m_picking_cache.valid = false;
+                }
+            }
 
 #if ENABLE_RAYCAST_PICKING_DEBUG
             ImGuiWrapper& imgui = *wxGetApp().imgui();
@@ -3339,6 +3382,9 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
             imgui.end();
 #endif // ENABLE_RAYCAST_PICKING_DEBUG
         }
+    } else {
+        m_layers_editing.hover_z = -1000.0f;
+        m_picking_cache.valid = false;
     }
 
     const bool overlay_tick = m_fps_overlay_tick;
@@ -3563,6 +3609,8 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     }
 }
 
+static std::array<float, 2> volumes_z_range(const GLCanvas3D& canvas);
+
 // Everything drawn into the 3D scene, from the clear to the post processing passes, ending in the
 // capture an overlay-only frame reuses.
 void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
@@ -3652,23 +3700,27 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
             has_overlays = has_overlays || (current_plate != nullptr && !current_plate->get_imex_ghost_volumes().empty());
             const bool has_gizmo = m_gizmos.get_current_type() != GLGizmosManager::Undefined;
             if (has_overlays || has_outline || has_sinking_contours || has_wireframe || has_gizmo) {
-                // The print, whose parts of a translucent filament the transparent pass draws.
-                const auto render_print = [this]() {
-                    _render_objects(GLVolumeCollection::ERenderType::Opaque, false, EObjectsSubset::Print);
-                    _render_objects(GLVolumeCollection::ERenderType::Transparent, false, EObjectsSubset::Print);
-                };
+                // Single lightweight depth-and-stencil pass (flat / flat_clip) over all print
+                // volumes (opaque and translucent), followed by sinking contours only when present.
+                const std::array<float, 2> z_range = volumes_z_range(*this);
+                m_volumes.set_z_range(z_range[0], z_range[1]);
+                const ClippingPlane vol_clip = (m_gizmos.get_current() != nullptr && !m_gizmos.get_current()->apply_clipping_plane())
+                    ? ClippingPlane::ClipsNothing()
+                    : _get_volumes_clipping_plane();
+                m_volumes.set_clipping_plane(vol_clip.get_data());
+                m_volumes.set_show_sinking_contours(m_sinking_contours_enabled && !m_gizmos.is_hiding_instances());
+
                 glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
                 glsafe(::glEnable(GL_DEPTH_TEST));
                 glsafe(::glDepthMask(GL_TRUE));
-                const bool sinking_contours_enabled = m_sinking_contours_enabled;
-                m_sinking_contours_enabled = false;
-                render_print();
-                m_sinking_contours_enabled = sinking_contours_enabled;
+                std::vector<GLVolume*>* outlined_volumes = show_outline ? &m_outlined_volumes : nullptr;
+                m_volumes.render_depth_and_stencil(
+                    camera.get_view_matrix(),
+                    camera.get_projection_matrix(),
+                    [](const GLVolume& v) { return PathTraceRenderer::draws_volume(v); },
+                    outlined_volumes);
                 if (has_sinking_contours) {
-                    // The first pass has collected the selection to outline already.
-                    const std::vector<GLVolume*> outlined_volumes = m_outlined_volumes;
-                    render_print();
-                    m_outlined_volumes = outlined_volumes;
+                    m_volumes.render_sinking_contours([](const GLVolume& v) { return PathTraceRenderer::draws_volume(v); });
                 }
                 glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
 
@@ -3730,7 +3782,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
             // as they cover them in the rasterized preview.
             std::function<void()> draw_shells;
             if (layers_range[1] + 1 < m_gcode_viewer.get_layers_count()) {
-                const std::vector<double> layer_zs = m_gcode_viewer.get_layers_zs();
+                const std::vector<double>& layer_zs = m_path_tracer->preview_layer_zs();
                 if (!layer_zs.empty() && layers_range[1] + 1 < layer_zs.size())
                     draw_shells = [this, min_z = float(layer_zs[layers_range[1]])]() {
                         m_gcode_viewer.m_shells.volumes.set_z_range(min_z, 1e6f);
@@ -4994,6 +5046,11 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
                     evt.RequestMore();
                 return;
             }
+            if (step_res == PathTraceRenderer::StepResult::DeferredGpuBusy) {
+                if (!m_pathtrace_step_timer.IsRunning())
+                    m_pathtrace_step_timer.StartOnce(2);
+                return;
+            }
             // Resolved or invalidated state requires a full composite and present.
             m_dirty = true;
         }
@@ -5626,6 +5683,11 @@ void GLCanvas3D::on_fps_overlay_timer(wxTimerEvent& evt)
     m_fps_overlay_tick = true;
     _set_overlay_as_dirty();
     wxWakeUpIdle();
+}
+
+void GLCanvas3D::on_pathtrace_step_timer(wxTimerEvent& evt)
+{
+    request_pathtrace_frame();
 }
 
 bool GLCanvas3D::has_frame_pending() const

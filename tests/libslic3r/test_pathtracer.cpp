@@ -1,6 +1,7 @@
 #include "libslic3r/PathTracer.hpp"
 #include "libslic3r/Point.hpp"
 
+#include <admesh/stl.h>
 #include <Eigen/Core>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +11,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -168,31 +170,58 @@ TEST_CASE("Path tracer smooths normals across shallow folds and keeps sharp edge
         return triangles;
     };
 
-    SECTION("a 20 degree fold shades smooth across the shared edge")
+    SECTION("a 3 degree fold shades smooth across the shared edge")
     {
-        const std::vector<PathTraceTriangle> triangles = fold(20.0f);
+        const std::vector<PathTraceTriangle> triangles = fold(3.0f);
         REQUIRE(triangles.size() == 2);
         REQUIRE(triangles[0].smooth);
         // The shared vertex (0, 0, 0) is corner a of the first triangle and b of the second.
         const Vec3f first = unpack_unit_vector_oct(triangles[0].vertex_normals[0]);
         const Vec3f second = unpack_unit_vector_oct(triangles[1].vertex_normals[1]);
         REQUIRE_THAT(first.dot(second), Catch::Matchers::WithinAbs(1.0, 1e-3));
-        // Halfway between the two faces, so it leans 10 degrees off the flat one.
-        REQUIRE_THAT(first.z(), Catch::Matchers::WithinAbs(std::cos(10.0f * 3.14159265f / 180.0f), 2e-3));
+        // Halfway between the two faces, so it leans 1.5 degrees off the flat one.
+        REQUIRE_THAT(first.z(), Catch::Matchers::WithinAbs(std::cos(1.5f * 3.14159265f / 180.0f), 1e-3));
         // The corner the faces do not share keeps the face normal.
         REQUIRE_THAT(unpack_unit_vector_oct(triangles[0].vertex_normals[2]).z(), Catch::Matchers::WithinAbs(1.0, 1e-3));
     }
 
-    SECTION("a 60 degree fold keeps the edge sharp")
+    SECTION("20 degree and 60 degree folds keep the edge sharp (5 degree crease threshold)")
     {
-        const std::vector<PathTraceTriangle> triangles = fold(60.0f);
-        const Vec3f first = unpack_unit_vector_oct(triangles[0].vertex_normals[0]);
-        REQUIRE_THAT(first.z(), Catch::Matchers::WithinAbs(1.0, 1e-3));
+        for (float deg : {20.0f, 60.0f}) {
+            const std::vector<PathTraceTriangle> triangles = fold(deg);
+            const Vec3f first = unpack_unit_vector_oct(triangles[0].vertex_normals[0]);
+            REQUIRE_THAT(first.z(), Catch::Matchers::WithinAbs(1.0, 1e-3));
+        }
+    }
+
+    SECTION("a 3-decimal quantized thin sliver adjacent to a thick flat face aligns to the flat normal")
+    {
+        // Large flat face (height 10 mm) sharing edge (0,0,0)-(10,0,0) with a 0.05 mm thin sliver
+        // whose third vertex is perturbed by 0.001 mm in Z (~1.15 deg tilt without alignment).
+        indexed_triangle_set its;
+        its.vertices = {
+            Vec3f{0.0f, 0.0f, 0.0f},
+            Vec3f{10.0f, 0.0f, 0.0f},
+            Vec3f{5.0f, 10.0f, 0.0f},
+            Vec3f{5.0f, -0.05f, 0.001f},
+        };
+        its.indices = {
+            Vec3i32{0, 1, 2}, // thick flat face, normal +Z
+            Vec3i32{1, 0, 3}, // thin sliver tilted ~1.15 deg by 0.001 mm rounding
+        };
+        std::vector<PathTraceTriangle> triangles;
+        append_path_trace_triangles(triangles, its, Vec4f{0.5f, 0.5f, 0.5f, 1.0f}, true);
+        REQUIRE(triangles.size() == 2);
+        REQUIRE(triangles[1].smooth);
+        // The sliver's unshared vertex (corner 2) must be aligned to +Z (not tilted by ~1.15 deg).
+        const Vec3f sliver_tip_n = unpack_unit_vector_oct(triangles[1].vertex_normals[2]);
+        REQUIRE_THAT(sliver_tip_n.z(), Catch::Matchers::WithinAbs(1.0, 1e-4));
+        REQUIRE_THAT(std::abs(sliver_tip_n.y()), Catch::Matchers::WithinAbs(0.0, 1e-3));
     }
 
     SECTION("without smooth normals every triangle shades flat")
     {
-        const std::vector<PathTraceTriangle> triangles = fold(20.0f, false);
+        const std::vector<PathTraceTriangle> triangles = fold(3.0f, false);
         REQUIRE(triangles.size() == 2);
         REQUIRE_FALSE(triangles[0].smooth);
         REQUIRE_FALSE(triangles[1].smooth);
@@ -281,12 +310,15 @@ TEST_CASE("Path tracer builds a BVH over bead bounds", "[PathTracer]")
                 REQUIRE(node.bounds_min[axis] <= lo[axis]);
                 REQUIRE(node.bounds_max[axis] >= hi[axis]);
             }
-            // Packed with its end points, flat half width, radius and opacity.
+            // Packed with start p0, unit segment axis, flat half width, radius, length, and opacity.
             const PathTraceGpuTriangle& packed = scene.triangles[slot];
             REQUIRE_THAT(packed.a[0], Catch::Matchers::WithinAbs(beads[source].p0.x(), 1e-6));
-            REQUIRE_THAT(packed.b[0], Catch::Matchers::WithinAbs(beads[source].p1.x(), 1e-6));
+            REQUIRE_THAT(packed.b[0], Catch::Matchers::WithinAbs(1.0, 1e-6));
+            REQUIRE_THAT(packed.b[1], Catch::Matchers::WithinAbs(0.0, 1e-6));
+            REQUIRE_THAT(packed.b[2], Catch::Matchers::WithinAbs(0.0, 1e-6));
             REQUIRE_THAT(packed.c[0], Catch::Matchers::WithinAbs(0.125, 1e-6));
             REQUIRE_THAT(packed.c[1], Catch::Matchers::WithinAbs(0.1, 1e-6));
+            REQUIRE_THAT(packed.c[2], Catch::Matchers::WithinAbs(1.0, 1e-6));
             REQUIRE_THAT(packed.c[3], Catch::Matchers::WithinAbs(0.5, 1e-6));
             REQUIRE_THAT(scene.shadings[slot].albedo[2], Catch::Matchers::WithinAbs(0.3, 1e-6));
         }
@@ -582,5 +614,366 @@ TEST_CASE("Path tracer precomputed Kubelka-Munk palette matches analytic sinh/co
                 REQUIRE_THAT(double(fast_t), Catch::Matchers::WithinAbs(ref_t, 2e-5));
             }
         }
+    }
+}
+
+TEST_CASE("Path tracer precomputes triangle edges and bead axes for GPU packing", "[PathTracer]")
+{
+    SECTION("Triangles pack (a, b - a, c - a) with tag and opacity")
+    {
+        PathTraceTriangle tri;
+        tri.a = Vec3f{1.5f, -2.0f, 3.25f};
+        tri.b = Vec3f{4.5f, 1.0f, 3.25f};
+        tri.c = Vec3f{1.5f, 2.0f, 7.25f};
+        tri.albedo = Vec4f{0.2f, 0.5f, 0.8f, 0.35f};
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene({tri});
+        REQUIRE(scene.triangles.size() == 1);
+        const PathTraceGpuTriangle& slot = scene.triangles[0];
+        const Vec3f e1 = tri.b - tri.a;
+        const Vec3f e2 = tri.c - tri.a;
+        for (int axis = 0; axis < 3; ++axis) {
+            REQUIRE_THAT(slot.a[size_t(axis)], Catch::Matchers::WithinAbs(tri.a[axis], 1e-6));
+            REQUIRE_THAT(slot.b[size_t(axis)], Catch::Matchers::WithinAbs(e1[axis], 1e-6));
+            REQUIRE_THAT(slot.c[size_t(axis)], Catch::Matchers::WithinAbs(e2[axis], 1e-6));
+        }
+        REQUIRE_THAT(slot.a[3], Catch::Matchers::WithinAbs(-1.0, 1e-6));
+        REQUIRE_THAT(slot.c[3], Catch::Matchers::WithinAbs(0.35, 1e-6));
+    }
+
+    SECTION("Beads pack (start, unit_axis, flat_half, radius, len) including degenerate fallback")
+    {
+        PathTraceBead diagonal;
+        diagonal.p0 = Vec3f{10.0f, 20.0f, 0.5f};
+        diagonal.p1 = Vec3f{13.0f, 24.0f, 0.5f}; // length = 5, axis = (0.6, 0.8, 0)
+        diagonal.width = 0.45f;
+        diagonal.height = 0.20f;
+        diagonal.albedo = Vec4f{0.9f, 0.3f, 0.1f, 0.65f};
+
+        PathTraceBead degenerate;
+        degenerate.p0 = Vec3f{1.0f, 2.0f, 3.0f};
+        degenerate.p1 = degenerate.p0; // length = 0 -> unit_axis = (1, 0, 0)
+        degenerate.width = 0.40f;
+        degenerate.height = 0.20f;
+        degenerate.albedo = Vec4f{0.1f, 0.2f, 0.3f, 1.0f};
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene({diagonal, degenerate});
+        REQUIRE(scene.triangles.size() == 2);
+        for (size_t i = 0; i < scene.triangles.size(); ++i) {
+            const PathTraceGpuTriangle& slot = scene.triangles[i];
+            if (scene.original_indices[i] == 0) {
+                REQUIRE_THAT(slot.a[0], Catch::Matchers::WithinAbs(10.0, 1e-6));
+                REQUIRE_THAT(slot.a[1], Catch::Matchers::WithinAbs(20.0, 1e-6));
+                REQUIRE_THAT(slot.a[2], Catch::Matchers::WithinAbs(0.5, 1e-6));
+                REQUIRE_THAT(slot.b[0], Catch::Matchers::WithinAbs(0.6, 1e-6));
+                REQUIRE_THAT(slot.b[1], Catch::Matchers::WithinAbs(0.8, 1e-6));
+                REQUIRE_THAT(slot.b[2], Catch::Matchers::WithinAbs(0.0, 1e-6));
+                REQUIRE_THAT(slot.c[0], Catch::Matchers::WithinAbs(0.125, 1e-6));
+                REQUIRE_THAT(slot.c[1], Catch::Matchers::WithinAbs(0.10, 1e-6));
+                REQUIRE_THAT(slot.c[2], Catch::Matchers::WithinAbs(5.0, 1e-5));
+                REQUIRE_THAT(slot.c[3], Catch::Matchers::WithinAbs(0.65, 1e-6));
+            } else {
+                REQUIRE_THAT(slot.b[0], Catch::Matchers::WithinAbs(1.0, 1e-6));
+                REQUIRE_THAT(slot.b[1], Catch::Matchers::WithinAbs(0.0, 1e-6));
+                REQUIRE_THAT(slot.b[2], Catch::Matchers::WithinAbs(0.0, 1e-6));
+                REQUIRE_THAT(slot.c[2], Catch::Matchers::WithinAbs(0.0, 1e-6));
+            }
+        }
+    }
+}
+
+TEST_CASE("Path tracer small-node exact 3-axis SAH sweep and leaf termination", "[PathTracer]")
+{
+    SECTION("Exact SAH separates skewed clusters instead of blind median splitting")
+    {
+        // 10 tight triangles near x = 0 and 2 far triangles near x = 100.
+        // A blind median split (6/6) drags a child box across [0, 100]; exact SAH splits 10 vs 2.
+        std::vector<PathTraceTriangle> triangles;
+        for (int i = 0; i < 10; ++i) {
+            PathTraceTriangle tri;
+            const float x = float(i) * 0.05f;
+            tri.a = Vec3f{x, 0.0f, 0.0f};
+            tri.b = Vec3f{x + 0.02f, 0.0f, 0.0f};
+            tri.c = Vec3f{x, 0.02f, 0.0f};
+            triangles.push_back(tri);
+        }
+        for (int i = 0; i < 2; ++i) {
+            PathTraceTriangle tri;
+            const float x = 100.0f + float(i) * 0.05f;
+            tri.a = Vec3f{x, 0.0f, 0.0f};
+            tri.b = Vec3f{x + 0.02f, 0.0f, 0.0f};
+            tri.c = Vec3f{x, 0.02f, 0.0f};
+            triangles.push_back(tri);
+        }
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene(triangles);
+        verify_bvh_invariants(scene, triangles.size());
+        REQUIRE_FALSE(scene.nodes[0].is_leaf());
+        REQUIRE(scene.nodes[0].split_axis() == 0);
+
+        const size_t left_idx = size_t(scene.nodes[0].left_or_first);
+        const PathTraceGpuNode& lc = scene.nodes[left_idx];
+        const PathTraceGpuNode& rc = scene.nodes[left_idx + 1];
+        // Child bounds must be disjoint around the 10-vs-2 gap rather than spanning [0, 100].
+        REQUIRE(lc.bounds_max[0] < 1.0f);
+        REQUIRE(rc.bounds_min[0] > 99.0f);
+        REQUIRE(rc.is_leaf());
+        REQUIRE(rc.count() == 2);
+    }
+
+    SECTION("SAH terminates overlapping small triangle nodes up to 8 primitives")
+    {
+        std::vector<PathTraceTriangle> overlapping;
+        for (int i = 0; i < 6; ++i) {
+            PathTraceTriangle tri;
+            const float eps = float(i) * 1e-3f;
+            tri.a = Vec3f{eps, 0.0f, 0.0f};
+            tri.b = Vec3f{10.0f, eps, 0.0f};
+            tri.c = Vec3f{0.0f, 10.0f, eps};
+            overlapping.push_back(tri);
+        }
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene(overlapping);
+        verify_bvh_invariants(scene, overlapping.size());
+        REQUIRE(scene.nodes.size() == 1);
+        REQUIRE(scene.nodes[0].is_leaf());
+        REQUIRE(scene.nodes[0].count() == 6);
+    }
+
+    SECTION("Bead BVH keeps leaf_bead_count == 1 even when beads overlap")
+    {
+        std::vector<PathTraceBead> overlapping;
+        for (int i = 0; i < 6; ++i) {
+            PathTraceBead bead = test_bead(Vec3f{float(i) * 1e-3f, 0.0f, 0.0f});
+            overlapping.push_back(bead);
+        }
+
+        const PathTraceGpuScene scene = build_path_trace_gpu_scene(overlapping);
+        verify_bvh_invariants(scene, overlapping.size());
+        size_t leaf_count = 0;
+        for (const PathTraceGpuNode& node : scene.nodes) {
+            if (node.is_leaf()) {
+                REQUIRE(node.count() == 1);
+                ++leaf_count;
+            }
+        }
+        REQUIRE(leaf_count == overlapping.size());
+    }
+}
+
+TEST_CASE("Path tracer bounded pre-splitting subdivides outlier diagonal triangles disjointly", "[PathTracer]")
+{
+    std::vector<PathTraceTriangle> triangles;
+    // 100 small detail triangles (~0.5 mm).
+    for (int i = 0; i < 100; ++i) {
+        PathTraceTriangle tri;
+        const float x = float(i % 10) * 1.0f;
+        const float y = float(i / 10) * 1.0f;
+        tri.a = Vec3f{x, y, 0.0f};
+        tri.b = Vec3f{x + 0.5f, y, 0.0f};
+        tri.c = Vec3f{x, y + 0.5f, 0.0f};
+        tri.albedo = Vec4f{0.6f, 0.6f, 0.6f, 1.0f};
+        triangles.push_back(tri);
+    }
+
+    // Huge diagonal outlier with uniform smooth vertex normals (flat CAD face -> must split).
+    const Vec3f flat_n = Vec3f{0.0f, 0.0f, 1.0f};
+    const uint32_t packed_flat_n = pack_unit_vector_oct(flat_n);
+
+    PathTraceTriangle outlier0;
+    outlier0.a = Vec3f{0.0f, 0.0f, 0.0f};
+    outlier0.b = Vec3f{50.0f, 40.0f, 30.0f};
+    outlier0.c = Vec3f{50.0f, 0.0f, 40.0f};
+    outlier0.albedo = Vec4f{0.8f, 0.2f, 0.1f, 0.4f};
+    outlier0.smooth = true;
+    outlier0.vertex_normals = {packed_flat_n, packed_flat_n, packed_flat_n};
+    const uint32_t outlier0_idx = uint32_t(triangles.size());
+    triangles.push_back(outlier0);
+
+    // Huge diagonal flat outlier (smooth = false -> must split).
+    PathTraceTriangle outlier1 = outlier0;
+    outlier1.a = Vec3f{0.0f, 50.0f, 0.0f};
+    outlier1.b = Vec3f{50.0f, 50.0f, 40.0f};
+    outlier1.c = Vec3f{50.0f, 10.0f, 30.0f};
+    outlier1.albedo = Vec4f{0.1f, 0.5f, 0.9f, 0.7f};
+    outlier1.smooth = false;
+    outlier1.vertex_normals = {};
+    const uint32_t outlier1_idx = uint32_t(triangles.size());
+    triangles.push_back(outlier1);
+
+    // Huge diagonal smooth outlier with VARYING vertex normals -> must NOT split
+    // (preserves exact linear normal interpolation and Hanika lift on curved/filleted faces).
+    const Vec3f n0 = Vec3f{0.0f, 0.0f, 1.0f}.normalized();
+    const Vec3f n1 = Vec3f{0.3f, 0.0f, 0.95f}.normalized();
+    const Vec3f n2 = Vec3f{0.0f, 0.3f, 0.95f}.normalized();
+    PathTraceTriangle varying_smooth = outlier0;
+    varying_smooth.a = Vec3f{60.0f, 0.0f, 0.0f};
+    varying_smooth.b = Vec3f{110.0f, 40.0f, 30.0f};
+    varying_smooth.c = Vec3f{110.0f, 0.0f, 40.0f};
+    varying_smooth.smooth = true;
+    varying_smooth.vertex_normals = {pack_unit_vector_oct(n0), pack_unit_vector_oct(n1), pack_unit_vector_oct(n2)};
+    const uint32_t varying_smooth_idx = uint32_t(triangles.size());
+    triangles.push_back(varying_smooth);
+
+    const size_t orig_count = triangles.size();
+    const PathTraceGpuScene scene = build_path_trace_gpu_scene(triangles, nullptr, true, true);
+
+    // Must split outliers within the bounded +12.5% triangle budget.
+    REQUIRE(scene.triangles.size() > orig_count);
+    REQUIRE(scene.triangles.size() <= orig_count + orig_count / 8);
+    REQUIRE(scene.normals.size() == scene.triangles.size());
+    REQUIRE(scene.shadings.size() == scene.triangles.size());
+    REQUIRE(scene.original_indices.size() == scene.triangles.size());
+
+    // Verify BVH structure and even-aligned child pairs over the expanded primitive list.
+    std::vector<uint8_t> seen_nodes(scene.nodes.size(), 0);
+    std::vector<uint32_t> stack{0};
+    size_t leaf_prim_sum = 0;
+    size_t visited_nodes = 0;
+    while (!stack.empty()) {
+        const uint32_t idx = stack.back();
+        stack.pop_back();
+        REQUIRE(size_t(idx) < scene.nodes.size());
+        REQUIRE(seen_nodes[idx] == 0);
+        seen_nodes[idx] = 1;
+        ++visited_nodes;
+        const PathTraceGpuNode& node = scene.nodes[idx];
+        if (node.is_leaf()) {
+            leaf_prim_sum += size_t(node.count());
+        } else {
+            const size_t left = size_t(node.left_or_first);
+            REQUIRE((left & 1u) == 0u);
+            stack.push_back(uint32_t(left));
+            stack.push_back(uint32_t(left + 1));
+        }
+    }
+    REQUIRE(visited_nodes == scene.nodes.size() - 1);
+    REQUIRE(leaf_prim_sum == scene.triangles.size());
+
+    // Verify area, winding, opacity, smooth normal interpolation, and AABB shrinkage on outlier0.
+    const Vec3f orig_cross = (outlier0.b - outlier0.a).cross(outlier0.c - outlier0.a);
+    const double orig_area = 0.5 * double(orig_cross.norm());
+    const Vec3f orig_unit_n = orig_cross.normalized();
+    const Vec3f orig_min = outlier0.a.cwiseMin(outlier0.b).cwiseMin(outlier0.c);
+    const Vec3f orig_max = outlier0.a.cwiseMax(outlier0.b).cwiseMax(outlier0.c);
+    const Vec3f orig_d = orig_max - orig_min;
+    const float orig_half_area = orig_d.x() * orig_d.y() + orig_d.y() * orig_d.z() + orig_d.z() * orig_d.x();
+
+    size_t sub_count = 0;
+    double sub_area_sum = 0.0;
+    float max_sub_half_area = 0.0f;
+    for (size_t i = 0; i < scene.triangles.size(); ++i) {
+        REQUIRE(scene.original_indices[i] < orig_count);
+        if (scene.original_indices[i] != outlier0_idx)
+            continue;
+        ++sub_count;
+        const PathTraceGpuTriangle& slot = scene.triangles[i];
+        const Vec3f a{slot.a[0], slot.a[1], slot.a[2]};
+        const Vec3f e1{slot.b[0], slot.b[1], slot.b[2]};
+        const Vec3f e2{slot.c[0], slot.c[1], slot.c[2]};
+        const Vec3f b = a + e1;
+        const Vec3f c = a + e2;
+
+        // Metadata preserved.
+        REQUIRE_THAT(slot.c[3], Catch::Matchers::WithinAbs(0.4, 1e-6));
+        REQUIRE_THAT(scene.shadings[i].albedo[0], Catch::Matchers::WithinAbs(0.8, 1e-6));
+        REQUIRE_THAT(scene.shadings[i].albedo[3], Catch::Matchers::WithinAbs(0.4, 1e-6));
+
+        // Winding and area.
+        const Vec3f sub_cross = e1.cross(e2);
+        const float sub_len = sub_cross.norm();
+        REQUIRE(sub_len > 0.0f);
+        REQUIRE_THAT((sub_cross / sub_len).dot(orig_unit_n), Catch::Matchers::WithinAbs(1.0, 1e-5));
+        sub_area_sum += 0.5 * double(sub_len);
+
+        // AABB shrinkage.
+        const Vec3f smin = a.cwiseMin(b).cwiseMin(c);
+        const Vec3f smax = a.cwiseMax(b).cwiseMax(c);
+        const Vec3f sd = smax - smin;
+        max_sub_half_area = std::max(max_sub_half_area, sd.x() * sd.y() + sd.y() * sd.z() + sd.z() * sd.x());
+
+        // Smooth normals stay valid unit vectors lying within the parent's normal cone.
+        REQUIRE(scene.normals[i][3] == 1u);
+        for (size_t k = 0; k < 3; ++k) {
+            const Vec3f vn = unpack_unit_vector_oct(scene.normals[i][k]);
+            REQUIRE_THAT(vn.norm(), Catch::Matchers::WithinAbs(1.0, 1e-4));
+            REQUIRE(vn.z() > 0.9f);
+        }
+    }
+
+    REQUIRE(sub_count >= 2);
+    REQUIRE_THAT(sub_area_sum, Catch::Matchers::WithinRel(orig_area, 1e-4));
+    REQUIRE(max_sub_half_area < orig_half_area * 0.75f);
+
+    // Flat outlier1 also split, while varying-normal smooth outlier stayed unsplit (count == 1).
+    size_t sub1_count = 0;
+    size_t varying_count = 0;
+    for (uint32_t idx : scene.original_indices) {
+        if (idx == outlier1_idx)
+            ++sub1_count;
+        if (idx == varying_smooth_idx)
+            ++varying_count;
+    }
+    REQUIRE(sub1_count >= 2);
+    REQUIRE(varying_count == 1);
+}
+
+TEST_CASE("Path tracer 5-step branchless GF(2) Pascal butterfly Sobol dimension 1 is bit-exact", "[PathTracer]")
+{
+    const auto bitfield_reverse = [](uint32_t x) -> uint32_t {
+        x = ((x & 0x55555555u) << 1u) | ((x >> 1u) & 0x55555555u);
+        x = ((x & 0x33333333u) << 2u) | ((x >> 2u) & 0x33333333u);
+        x = ((x & 0x0F0F0F0Fu) << 4u) | ((x >> 4u) & 0x0F0F0F0Fu);
+        x = ((x & 0x00FF00FFu) << 8u) | ((x >> 8u) & 0x00FF00FFu);
+        return (x << 16u) | (x >> 16u);
+    };
+
+    const auto sobol_dim1_ref = [](uint32_t index) -> uint32_t {
+        uint32_t result = 0u;
+        uint32_t v = 0x80000000u;
+        for (; index != 0u; index >>= 1u) {
+            if ((index & 1u) != 0u)
+                result ^= v;
+            v ^= v >> 1u;
+        }
+        return result;
+    };
+
+    // Form A: butterfly after bitfieldReverse (left shifts).
+    const auto sobol_dim1_post_rev = [&](uint32_t index) -> uint32_t {
+        uint32_t x = bitfield_reverse(index);
+        x ^= (x & 0x55555555u) << 1u;
+        x ^= (x & 0x33333333u) << 2u;
+        x ^= (x & 0x0F0F0F0Fu) << 4u;
+        x ^= (x & 0x00FF00FFu) << 8u;
+        x ^= (x & 0x0000FFFFu) << 16u;
+        return x;
+    };
+
+    // Form B: butterfly before bitfieldReverse (right shifts).
+    const auto sobol_dim1_pre_rev = [&](uint32_t index) -> uint32_t {
+        uint32_t x = index;
+        x ^= (x >> 1u) & 0x55555555u;
+        x ^= (x >> 2u) & 0x33333333u;
+        x ^= (x >> 4u) & 0x0F0F0F0Fu;
+        x ^= (x >> 8u) & 0x00FF00FFu;
+        x ^= (x >> 16u) & 0x0000FFFFu;
+        return bitfield_reverse(x);
+    };
+
+    for (uint32_t i = 0u; i <= 65535u; ++i) {
+        const uint32_t ref = sobol_dim1_ref(i);
+        REQUIRE(sobol_dim1_post_rev(i) == ref);
+        REQUIRE(sobol_dim1_pre_rev(i) == ref);
+    }
+
+    const std::array<uint32_t, 8> edge_indices = {
+        0x00010000u, 0x00FFFFFFu, 0x55555555u, 0xAAAAAAAAu,
+        0x7FFFFFFFu, 0x80000000u, 0xDEADBEEFu, 0xFFFFFFFFu
+    };
+    for (uint32_t idx : edge_indices) {
+        const uint32_t ref = sobol_dim1_ref(idx);
+        REQUIRE(sobol_dim1_post_rev(idx) == ref);
+        REQUIRE(sobol_dim1_pre_rev(idx) == ref);
     }
 }
