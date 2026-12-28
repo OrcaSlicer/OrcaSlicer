@@ -6358,6 +6358,8 @@ wxColour SelectMachineDialog::adjust_color_for_render(const wxColour &color)
 {
     ColorRGBA _temp_color_color(color.Red() / 255.0f, color.Green() / 255.0f, color.Blue() / 255.0f, color.Alpha() / 255.0f);
     auto                 _temp_color_color_ = adjust_color_for_rendering(_temp_color_color);
+    // this color goes into the thumbnail, at the opacity the thumbnail is drawn with
+    _temp_color_color_.a(thumbnail_opacity(_temp_color_color_.a()));
     wxColour             render_color((int) (_temp_color_color_[0] * 255.0f), (int) (_temp_color_color_[1] * 255.0f), (int) (_temp_color_color_[2] * 255.0f),
                           (int) (_temp_color_color_[3] * 255.0f));
     return render_color;

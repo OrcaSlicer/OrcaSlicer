@@ -1754,10 +1754,13 @@ static FilamentGroupContext build_filament_group_context(
     context.group_info.filament_volume_map =
         MultiNozzleUtils::grouping_filament_volume_map(mode, print_config.filament_volume_map.values, filament_nums);
 
+    context.nozzle_info.nozzle_list = MultiNozzleUtils::build_nozzle_list(topology);
+
     // Multi nozzle diameter mode keeps every nozzle and restricts each filament to its chosen
     // diameter in the solver. With the mode off only nozzles of the printer's diameter are usable.
     const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(print->full_print_config());
-    context.nozzle_info.nozzle_list = MultiNozzleUtils::build_usable_nozzle_list(topology, print_config.nozzle_diameter.values, multi_diameter_mode);
+    if (!multi_diameter_mode)
+        MultiNozzleUtils::leave_out_other_sizes(context.nozzle_info.nozzle_list, print_config.nozzle_diameter.values);
     // Compared with NozzleInfo::diameter in the solver, so in its format ("0.60" from the filament list becomes "0.6").
     if (multi_diameter_mode)
         context.model_info.selected_nozzle_diameters = MultiNozzleUtils::nozzle_diameter_keys_for_filaments(print_config.filament_diameter_map.values);
@@ -1784,13 +1787,7 @@ static FilamentGroupContext build_filament_group_context(
             // the printer reports bound to it alone, by the same rule. The report gives a
             // unit's trays a place of their own on one hotend only, so two hotends never count the same trays.
             std::vector<int> capacities = MultiNozzleUtils::rack_hotend_capacities(topology, nozzle_list);
-            std::map<int, int> own_places;
-            for (const FilamentGroupUtils::NozzleLoadedFilamentInfo &loaded : context.machine_info.nozzle_loaded_filaments)
-                if (loaded.valid && loaded.own_place)
-                    ++own_places[loaded.nozzle_id];
-            for (const auto &[group_id, places] : own_places)
-                if (group_id >= 0 && size_t(group_id) < capacities.size() && nozzle_list[size_t(group_id)].installed)
-                    capacities[size_t(group_id)] = std::max(capacities[size_t(group_id)], 1 + places);
+            MultiNozzleUtils::add_reported_rack_places(capacities, nozzle_list, context.machine_info.nozzle_loaded_filaments);
             context.nozzle_info.per_nozzle_capacity = std::move(capacities);
         } else {
             const std::string default_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :

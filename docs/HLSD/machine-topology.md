@@ -92,6 +92,10 @@ whose slicer groups filaments onto its nozzles (`Machine::groups_filaments_onto_
 on any printer whose agent reports `takes_filament_mapping`, and on a printer whose lanes pick its tools
 (`lanes_pick_tools()`), such as one with a `lane_feeds` setting. Where it does not, filament n prints on tool n.
 
+Two narrower questions build on it, for the GUI. `groups_filaments()` is true where the map assigns tools and `lane_feeds`
+does not already fix them, so there is a choice to make. `shows_filament_map()` is true where the filament map dialog has a
+page for that choice: two tools, or one tool with a nozzle rack (`is_one_tool_rack()`).
+
 `lane_feeds` describes a toolchanger fed by a filament changer such as AFC, where G-code `T<n>` loads lane n+1 and
 each lane reaches one fixed tool. No map is sent to such a printer: its wiring carries the plan out, so the plan
 has to equal the wiring. `Print::apply()` therefore sets `filament_map` from the topology's `lane_feeds` unit for the

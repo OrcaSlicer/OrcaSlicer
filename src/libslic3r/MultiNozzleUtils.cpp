@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <initializer_list>
 #include <iomanip>
 #include <map>
 #include <set>
@@ -84,6 +85,133 @@ std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> rack_loaded_filaments_
         loaded.emplace_back(std::move(info));
     }
     return loaded;
+}
+
+void add_reported_rack_places(std::vector<int> &capacities, const std::vector<NozzleInfo> &nozzle_list,
+                              const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_group)
+{
+    std::map<int, int> own_places;
+    for (const FilamentGroupUtils::NozzleLoadedFilamentInfo &loaded : loaded_by_group)
+        if (loaded.valid && loaded.own_place)
+            ++own_places[loaded.nozzle_id];
+    for (const auto &[group_id, places] : own_places)
+        if (group_id >= 0 && size_t(group_id) < capacities.size() && nozzle_list[size_t(group_id)].installed)
+            capacities[size_t(group_id)] = std::max(capacities[size_t(group_id)], 1 + places);
+}
+
+void leave_out_other_sizes(std::vector<NozzleInfo> &nozzle_list, const std::vector<double> &tool_diameters)
+{
+    if (tool_diameters.empty())
+        return;
+    for (NozzleInfo &nozzle : nozzle_list) {
+        const size_t tool = nozzle.extruder_id >= 0 && size_t(nozzle.extruder_id) < tool_diameters.size() ? size_t(nozzle.extruder_id) : 0;
+        if (nozzle.diameter != format_diameter_to_str(tool_diameters[tool]))
+            nozzle.installed = false;
+    }
+}
+
+// Whether the hotend at this index of the nozzle list is installed and of a flow type the filament has settings for.
+static bool hotend_suits(const std::vector<NozzleInfo> &nozzle_list, int hotend, unsigned int filament,
+                         const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow)
+{
+    if (hotend < 0 || size_t(hotend) >= nozzle_list.size() || !nozzle_list[size_t(hotend)].installed)
+        return false;
+    const auto unprintable = unprintable_flow.find(int(filament));
+    return unprintable == unprintable_flow.end() || unprintable->second.count(nozzle_list[size_t(hotend)].volume_type) == 0;
+}
+
+static bool hotend_has_size(const NozzleInfo &hotend, unsigned int filament, const std::vector<std::string> &filament_diameters)
+{
+    return filament >= filament_diameters.size() || filament_diameters[filament].empty() || filament_diameters[filament] == hotend.diameter;
+}
+
+std::vector<int> place_filaments_on_rack(const std::vector<NozzleInfo> &nozzle_list, const std::vector<int> &capacities,
+                                         const std::vector<int> &nozzle_map, const std::vector<std::vector<unsigned int>> &prints,
+                                         const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow, bool keep_full,
+                                         const std::vector<std::string> &filament_diameters)
+{
+    const auto suits = [&](int hotend, unsigned int filament) {
+        return hotend_suits(nozzle_list, hotend, filament, unprintable_flow) && hotend_has_size(nozzle_list[size_t(hotend)], filament, filament_diameters);
+    };
+    std::vector<int>                 placed = nozzle_map;
+    std::vector<int>                 filaments_on(nozzle_list.size(), 0);
+    std::vector<std::vector<int>>    filaments_on_in(prints.size(), std::vector<int>(nozzle_list.size(), 0));
+    std::vector<std::vector<size_t>> prints_of(nozzle_map.size());
+    std::vector<unsigned int>        used, unused;
+    for (size_t print = 0; print < prints.size(); ++print)
+        for (unsigned int filament : prints[print])
+            if (filament < prints_of.size() && (prints_of[filament].empty() || prints_of[filament].back() != print)) {
+                if (prints_of[filament].empty())
+                    used.push_back(filament);
+                prints_of[filament].push_back(print);
+            }
+    for (size_t filament = 0; filament < prints_of.size(); ++filament)
+        if (prints_of[filament].empty())
+            unused.push_back(unsigned(filament));
+
+    const auto has_room = [&](unsigned int filament, size_t hotend) {
+        const std::vector<size_t> &in = prints_of[filament];
+        if (in.empty())
+            return filaments_on[hotend] < capacities[hotend];
+        return std::all_of(in.begin(), in.end(), [&](size_t print) { return filaments_on_in[print][hotend] < capacities[hotend]; });
+    };
+    const auto put = [&](unsigned int filament, size_t hotend) {
+        placed[filament] = int(hotend);
+        ++filaments_on[hotend];
+        for (size_t print : prints_of[filament])
+            ++filaments_on_in[print][hotend];
+    };
+    const auto place = [&](unsigned int filament) {
+        for (int pass = 0; pass < 3; ++pass)
+            for (size_t hotend = 0; hotend < nozzle_list.size(); ++hotend)
+                if (nozzle_list[hotend].installed && (pass == 2 || suits(int(hotend), filament)) &&
+                    (pass > 0 || has_room(filament, hotend))) {
+                    put(filament, hotend);
+                    return;
+                }
+    };
+    // Those that keep their hotend go first, so that one that has to move does not take the place of one that fits.
+    for (const std::vector<unsigned int> *filaments : {&used, &unused}) {
+        std::vector<unsigned int> moving;
+        for (unsigned int filament : *filaments) {
+            const int current = nozzle_map[filament];
+            if (suits(current, filament) && (keep_full || has_room(filament, size_t(current))))
+                put(filament, size_t(current));
+            else
+                moving.push_back(filament);
+        }
+        for (unsigned int filament : moving)
+            place(filament);
+    }
+    return placed;
+}
+
+std::optional<RackMapProblem> check_rack_map(const std::vector<NozzleInfo> &nozzle_list, const std::vector<int> &capacities,
+                                             bool one_lane_per_hotend, const std::vector<int> &nozzle_map,
+                                             const std::vector<std::vector<unsigned int>> &prints,
+                                             const std::map<int, std::set<NozzleVolumeType>> &unprintable_flow,
+                                             const std::vector<std::string> &filament_diameters)
+{
+    if (std::none_of(nozzle_list.begin(), nozzle_list.end(), [](const NozzleInfo &hotend) { return hotend.installed; }))
+        return RackMapProblem{};
+    for (const std::vector<unsigned int> &filaments : prints) {
+        std::vector<std::set<unsigned int>> on(nozzle_list.size());
+        for (unsigned int filament : filaments) {
+            if (filament >= nozzle_map.size())
+                continue;
+            const int hotend = nozzle_map[filament];
+            if (!hotend_suits(nozzle_list, hotend, filament, unprintable_flow))
+                return RackMapProblem{RackMapProblem::Kind::NoSettings, hotend, int(filament)};
+            if (!hotend_has_size(nozzle_list[size_t(hotend)], filament, filament_diameters))
+                return RackMapProblem{RackMapProblem::Kind::WrongSize, hotend, int(filament)};
+            on[size_t(hotend)].insert(filament);
+        }
+        if (one_lane_per_hotend)
+            for (size_t hotend = 0; hotend < on.size(); ++hotend)
+                if (int(on[hotend].size()) > capacities[hotend])
+                    return RackMapProblem{RackMapProblem::Kind::NoRoom, int(hotend), -1};
+    }
+    return std::nullopt;
 }
 
 std::vector<int> add_virtual_rack_hotends(const MachineTopology           &topology,
