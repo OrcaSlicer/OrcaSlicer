@@ -483,12 +483,14 @@ std::optional<std::vector<std::string>> DevFilaSystem::GetMappableExtSpoolIds() 
         has_other |= !devPrinterUtil::IsVirtualSlot(id);
         reported.emplace_back(id, spool.id);
     }
-    if (!has_other) return std::nullopt;
-
-    // On a direct-connected rack, keep the spools a hotend is fed from, by the feed the printer reports for it.
+    // On a direct-connected rack, keep the spools a hotend is fed from, by the feed the printer reports for it. A
+    // rack with two hotends reports only 255 and 254, and still needs this: the old slots hide 254 on one extruder.
     const DevNozzleSystem* nozzle_system = m_owner->GetNozzleSystem();
     const auto             rack          = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
-    if (rack && rack->IsDirectConnectedRack()) {
+    const bool             direct_rack   = rack && rack->IsDirectConnectedRack();
+    if (!has_other && !direct_rack) return std::nullopt;
+
+    if (direct_rack) {
         std::set<int> fed;
         for (int addr = 0; addr < rack->GetTotalRackNozzleCount(); ++addr) {
             const std::optional<DevNozzle> nozzle = nozzle_system->GetNozzleByAddrId(addr);

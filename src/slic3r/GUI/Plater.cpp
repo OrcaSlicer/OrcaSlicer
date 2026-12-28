@@ -6305,7 +6305,9 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         for (auto & vt_tray : obj->vt_slot) {
             if (mappable_ext && std::find(mappable_ext->begin(), mappable_ext->end(), vt_tray.id) == mappable_ext->end())
                 continue;
-            filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, "Ext",vt_tray.id, "0"));//254 or 255
+            // "3-Ext" by the hotend it feeds, as in Send; other printers keep "Ext", which PresetComboBoxes compares
+            const std::string name = mappable_ext ? into_u8(wxGetApp().transition_tridid(stoi(vt_tray.id), obj)) : std::string("Ext");
+            filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, name, vt_tray.id, "0"));//254 or 255
             if (obj->is_multi_extruders())
                 extruder = 0;
         }

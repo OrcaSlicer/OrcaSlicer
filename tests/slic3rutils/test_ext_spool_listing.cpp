@@ -41,6 +41,16 @@ std::vector<DevAmsTray> ext_spools_with_ids(MachineObject& obj, const std::vecto
     return spools;
 }
 
+FilamentInfo mapped_to(int id, const std::string& ams_id, const std::string& slot_id)
+{
+    FilamentInfo fila;
+    fila.id      = id;
+    fila.tray_id = 0;
+    fila.ams_id  = ams_id;
+    fila.slot_id = slot_id;
+    return fila;
+}
+
 // A Bambu Lab H3C as it reported itself on Dec 27, 2026, trimmed to the fields the parsers read: nine hotends,
 // the AMS 3H (id 32) with nine slots, and an external spool per hotend (247 to 255). `snow` is each hotend's
 // current feed: AMS 32 slots 0 and 2 to 6 for hotends 1 and 3 to 7, nothing for hotends 2 and 9, and spool 248
@@ -151,12 +161,12 @@ TEST_CASE("A filament mapped to a rack hotend's external spool passes the Send d
 
     // the filament blacklist's "slot" rules ("TPU is not supported by AMS" is slot "ams") see it as external,
     // as Bambu Studio's DevFilaSystem::IsVirtualTrayId does; the AMS slots stay AMS
-    CHECK(DevFilaBlacklist::IsExternalSpool(&obj, 248));
-    CHECK(DevFilaBlacklist::IsExternalSpool(&obj, 255));
-    CHECK_FALSE(DevFilaBlacklist::IsExternalSpool(&obj, 32));
-    CHECK_FALSE(DevFilaBlacklist::IsExternalSpool(&obj, 99));
-    CHECK(DevFilaBlacklist::IsExternalSpool(nullptr, 255)); // main spool, without a printer
-    CHECK_FALSE(DevFilaBlacklist::IsExternalSpool(nullptr, 248));
+    CHECK(obj.is_vt_slot_id("248"));
+    CHECK(obj.is_vt_slot_id("255"));
+    CHECK_FALSE(obj.is_vt_slot_id("32"));
+    CHECK_FALSE(obj.is_vt_slot_id("99"));
+    CHECK(devPrinterUtil::IsVirtualSlot(255)); // main spool, without a printer
+    CHECK_FALSE(devPrinterUtil::IsVirtualSlot(248));
 
     // the mapping counts as valid and keeps its tray, as Studio's _is_mapping_slot_on_machine
     FilamentInfo bypass;
@@ -180,4 +190,32 @@ TEST_CASE("A filament mapped to a rack hotend's external spool passes the Send d
     const NozzleFlowType flow = system.GetNozzleByAddrId(7)->GetNozzleFlowType();
     CHECK(system.IsMatchingHotendAt(7, flow, 0.4f));
     CHECK_FALSE(system.IsMatchingHotendAt(7, flow, 0.6f));
+}
+
+// Send warns when one hotend prints from both an external spool and an AMS slot. On a direct-connected rack each slot
+// feeds one rack position: AMS slot n and external spool 255 - n feed hotend n + 1.
+TEST_CASE("The external and AMS mix warning is per hotend on a direct-connected rack", "[DevMapping][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    load_h3c_report(obj);
+
+    const FilamentInfo ext_3  = mapped_to(1, "253", "0"); // 3-Ext
+    const FilamentInfo ext_1  = mapped_to(2, "255", "0"); // 1-Ext
+    const FilamentInfo lane_3 = mapped_to(3, "32", "2");  // AMS slot 3
+
+    CHECK(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {ext_3, lane_3}));       // both feed hotend 3
+    CHECK_FALSE(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {ext_1, lane_3})); // hotends 1 and 3
+    CHECK_FALSE(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {ext_1, ext_3}));
+    CHECK_FALSE(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {lane_3}));
+    CHECK_FALSE(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {}));
+}
+
+TEST_CASE("Without a rack, the external and AMS mix warning stays per extruder", "[DevMapping]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    obj.vt_slot = ext_spools_with_ids(obj, {"255"});
+
+    CHECK(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {mapped_to(1, "255", "0"), mapped_to(2, "0", "2")}));
+    CHECK_FALSE(DevMappingUtil::has_ext_and_ams_on_one_hotend(&obj, {mapped_to(1, "0", "0"), mapped_to(2, "0", "2")}));
+    CHECK(DevMappingUtil::has_ext_and_ams_on_one_hotend(nullptr, {mapped_to(1, "255", "0"), mapped_to(2, "0", "2")}));
 }

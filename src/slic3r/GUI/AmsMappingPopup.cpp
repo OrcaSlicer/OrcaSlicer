@@ -2074,9 +2074,9 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
 
     // A title wider than the slots (e.g. "External Spools" over a single spool) widens the frame, so the title is
     // not cut off. The frame images have a fixed width, so doRender draws a frame that fits instead.
-    wxClientDC title_dc(this);
-    title_dc.SetFont(::Label::Head_11);
-    const int title_width = title_dc.GetTextExtent(m_ams_type).x + FromDIP(20);
+    int title_text_width = 0;
+    GetTextExtent(m_ams_type, &title_text_width, nullptr, nullptr, nullptr, &::Label::Head_11);
+    const int title_width = title_text_width + FromDIP(20);
     if (title_width > GetMinSize().x) {
         m_drawn_frame              = true;
         ams_mapping_item_container = wxBitmap();
