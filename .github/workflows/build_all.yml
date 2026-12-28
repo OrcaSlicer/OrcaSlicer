@@ -32,6 +32,7 @@ on:
      - 'scripts/sign_windows.ps1'
      - 'scripts/release_metadata.sh'
      - 'scripts/check_macos_bundle.sh'
+     - 'scripts/run_unit_tests.sh'
      - 'tests/**'
 
   pull_request:
@@ -63,6 +64,7 @@ on:
      - 'scripts/sign_windows.ps1'
      - 'scripts/release_metadata.sh'
      - 'scripts/check_macos_bundle.sh'
+     - 'scripts/run_unit_tests.sh'
      - 'tests/**'
 
 
