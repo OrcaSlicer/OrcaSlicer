@@ -6169,8 +6169,9 @@ void StatusPanel::set_default()
     m_parts_btn->Show();
     m_emergency_stop_btn->Hide();
     m_console_btn->Hide();
-    if (m_motors_off_btn)
-        m_motors_off_btn->Hide();
+    // The next printer may never show it, and then nothing else closes its gap below the jog wheel.
+    if (m_motors_off_btn && m_motors_off_btn->Hide())
+        m_motors_off_btn->GetParent()->Layout();
 
 
     if (m_panel_control_title) {

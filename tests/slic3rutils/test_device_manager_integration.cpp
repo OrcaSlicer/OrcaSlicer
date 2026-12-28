@@ -64,6 +64,7 @@
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/Widgets/AMSItem.hpp>
 #include <slic3r/Utils/CalibUtils.hpp>
+#include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <libslic3r/AppConfig.hpp>
 #include <libslic3r/PresetBundle.hpp>
@@ -6043,6 +6044,34 @@ TEST_CASE("A control the printer answers \"unsupported command\" hides for the s
     object.start_status_session();
     CHECK(object.offers_command("print.motors_off"));
     CHECK(object.offers_command("print.emergency_stop"));
+}
+
+TEST_CASE("The Device tab offers Emergency stop and Motors off only where the printer's agent takes them", "[DeviceManager][OPCP]")
+{
+    struct Row
+    {
+        std::shared_ptr<IPrinterAgent> agent;
+        bool                           offered;
+    };
+    const Row row = GENERATE(Row{std::make_shared<BBLPrinterAgent>(), false}, Row{std::make_shared<MoonrakerPrinterAgent>(""), true},
+                             Row{std::make_shared<OrcaPrinterAgent>(""), true});
+
+    ScopedAppConfig app_config;
+    NetworkAgent    network(nullptr, row.agent);
+    DeviceManager   manager{&network, false, &app_config.config};
+    BBLocalMachine  machine;
+    machine.dev_id        = "agent-controls-device";
+    machine.dev_name      = "Agent controls device";
+    machine.dev_ip        = "192.0.2.51";
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    object->printer_agent_id = row.agent->get_agent_info().id;
+    INFO(object->printer_agent_id);
+
+    CHECK(object->offers_command("print.emergency_stop") == row.offered);
+    CHECK(object->offers_command("print.motors_off") == row.offered);
+    // Every one of them takes G-code, so the console stays.
+    CHECK(object->offers_command("print.gcode_line"));
 }
 
 TEST_CASE("The console logs what it sent and a refusal, and ignores removed reply fields", "[DeviceManager][OPCP]")

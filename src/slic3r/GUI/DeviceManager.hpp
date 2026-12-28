@@ -1036,9 +1036,9 @@ public:
     // Sends what a person typed into the console as one print.gcode_line, its lines ending with "\n",
     // and logs it; -1 when the text holds no command.
     int command_console_gcode(const std::string& typed);
-    // Whether the Device tab offers the OPCP control that sends `command` ("print.motors_off"): an
-    // OPCP printer offers it until it answers the command -19 "unsupported command", for the rest of
-    // the session (start_status_session()).
+    // Whether the Device tab offers the OPCP control that sends `command` ("print.motors_off"): only
+    // when the printer's agent takes the command, and until the printer answers it -19 "unsupported
+    // command", for the rest of the session (start_status_session()).
     [[nodiscard]] bool offers_command(const std::string& command) const;
     // Records that the printer answered `command` ("print.motors_off") -19 "unsupported command", which
     // offers_command() then refuses. True when the app hides that command's control instead of telling
