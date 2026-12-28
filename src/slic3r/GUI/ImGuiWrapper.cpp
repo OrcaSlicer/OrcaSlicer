@@ -3094,9 +3094,11 @@ void ImGuiWrapper::push_combo_style(const float scale)
     ImGui::PushStyleColor(ImGuiCol_BorderActive , c.main);        // ORCA hovered item border color
     ImGui::PushStyleColor(ImGuiCol_HeaderHovered, c.transparent); // ORCA hovered item background color
     ImGui::PushStyleColor(ImGuiCol_HeaderActive , c.main_fixed);
-    ImGui::PushStyleColor(ImGuiCol_Button       , c.transparent); // ORCA Arrow background. let it use box background
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c.transparent); // ORCA Arrow background. let it use box background
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive , c.transparent); // ORCA Arrow background. let it use box background
+    // ORCA match arrow background with box background on all states
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId); // arrow stays hovered while popup is open, box doesn't
+    ImGui::PushStyleColor(ImGuiCol_Button       , ImGui::GetStyleColorVec4(ImGuiCol_FrameBg));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(popup_open ? ImGuiCol_FrameBg : ImGuiCol_FrameBgHovered));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive , ImGui::GetStyleColorVec4(ImGuiCol_FrameBgActive));
     ImGui::PushStyleColor(ImGuiCol_Header       , c.checked_bg);  // ORCA active item background color
     ImGui::PushStyleColor(ImGuiCol_ScrollbarBg  , c.bg);
 }
