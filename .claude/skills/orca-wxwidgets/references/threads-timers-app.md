@@ -725,7 +725,7 @@ so `Refresh(); Update();` mid-computation paints nothing or late. Move the work 
 - The app-level idle handler (bound at the end of `GUI_App::on_init_inner`) runs `post_init()` once
   and then saves `app_config` whenever it is dirty.
 - `GUI_App::FilterEvent` runs for every event in the process: keep it as cheap as it is (a timestamp
-  and, on macOS, two event-type checks that keep dialogs above their parent, then `Event_Skip`) (`interface/wx/eventfilter.h:18-20`).
+  and, on macOS, an event-type check that attaches a shown dialog to its parent, then `Event_Skip`) (`interface/wx/eventfilter.h:18-20`).
 
 ## Yields and nested event loops
 

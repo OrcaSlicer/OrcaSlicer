@@ -9833,9 +9833,6 @@ int GUI_App::FilterEvent(wxEvent& event)
             if (owner && owner != dialog && owner->IsShown())
                 keep_window_above(dialog->GetHandle(), owner->GetHandle(), true);
         }
-    } else if (event.GetEventType() == wxEVT_ACTIVATE_APP && static_cast<wxActivateEvent&>(event).GetActive()) {
-        if (wxWindow* top = GetTopWindow())
-            sync_child_window_levels(top->GetHandle());
     }
 #endif
     return Event_Skip;
