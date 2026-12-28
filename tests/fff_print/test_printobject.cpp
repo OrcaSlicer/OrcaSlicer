@@ -435,6 +435,42 @@ TEST_CASE("Internal bridges stay out of the area of another filament", "[PrintOb
     CHECK(other_filament_area < square_mm * 1e-6);
 }
 
+TEST_CASE("A narrow hollow beam is bridged when small internal bridges are not filtered", "[PrintObject][InternalBridge][Regression]")
+{
+    // Three walls leave a cavity about 2.5 mm wide in a 5 mm beam: under the six bridge lines (2.7 mm) that the
+    // default filter asks for, over the two lines needed without filtering.
+    const std::string filter = GENERATE("disabled", "nofilter");
+    CAPTURE(filter);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"dont_filter_internal_bridges", filter},
+                                   {"sparse_infill_density", "0%"},
+                                   {"wall_generator", "classic"},
+                                   {"wall_loops", 3},
+                                   {"nozzle_diameter", "0.4"},
+                                   {"outer_wall_line_width", 0.45},
+                                   {"inner_wall_line_width", 0.45},
+                                   {"internal_solid_infill_line_width", 0.45},
+                                   {"bridge_flow", 1},
+                                   {"internal_bridge_flow", 1},
+                                   {"infill_wall_overlap", "0%"},
+                                   {"ensure_vertical_shell_thickness", "none"}});
+    Print print;
+    init_and_process_print({make_cube(40., 5., 3.)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    // The first of the three top shell layers spans the cavity.
+    const Layer *layer = object.get_layer(int(object.layer_count()) - 3);
+    double cavity = 0., bridged = 0.;
+    for (const LayerRegion *region : layer->lower_layer->regions())
+        cavity += area(to_polygons(region->fill_expolygons));
+    for (const LayerRegion *region : layer->regions())
+        bridged += area(to_polygons(region->fill_surfaces.filter_by_type(stInternalBridge)));
+    REQUIRE(cavity > 0.);
+    if (filter == "disabled")
+        CHECK(bridged == 0.);
+    else
+        CHECK(bridged > 0.9 * cavity);
+}
+
 TEST_CASE("Rounded internal bridges end on printed support", "[PrintObject][InternalBridge][Regression]")
 {
     const std::string pattern = GENERATE("hilbertcurve", "octagramspiral");
@@ -1135,4 +1171,30 @@ TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][Fuzzy
     CHECK(two_parts_uncompensated.area_mm2 > plain_uncompensated.area_mm2);
     CHECK(two_parts_compensated.area_mm2 < two_parts_uncompensated.area_mm2 - 1.);
     CHECK_FALSE(two_parts_compensated.warned_about_compensation);
+}
+
+TEST_CASE("Infill combination with a raft survives a first object layer above the combination limit", "[PrintObject][Regression]")
+{
+    Print print;
+    Model model;
+    init_print({make_cube(20, 20, 5)}, print, model, {
+        { "layer_height",                        0.25 },
+        { "initial_layer_print_height",          0.25 },
+        { "raft_layers",                         2 },
+        { "nozzle_diameter",                     "0.4" },
+        { "sparse_infill_density",               "15%" },
+        { "infill_combination",                  true },
+        { "infill_combination_max_layer_height", "50%" }
+    });
+    REQUIRE_NOTHROW(print.process());
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() > 0);
+    REQUIRE(object.get_layer(0)->id() == 2);
+    // Every layer is taller than the 0.2 mm limit, so nothing may be combined.
+    for (const Layer *layer : object.layers())
+        for (const LayerRegion *layerm : layer->regions()) {
+            CHECK(layerm->fill_surfaces.filter_by_type(stInternalVoid).empty());
+            for (const Surface *surface : layerm->fill_surfaces.filter_by_type(stInternal))
+                CHECK(surface->thickness_layers == 1);
+        }
 }

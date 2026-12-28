@@ -2146,13 +2146,6 @@ void Selection::copy_to_clipboard()
 
     m_clipboard.reset();
 
-    // sort as the object list order
-    std::vector<unsigned int> selected_list;
-    selected_list.assign(m_list.begin(), m_list.end());
-    std::sort(selected_list.begin(), selected_list.end(), [this](unsigned int left, unsigned int right) {
-        return (*m_volumes)[left]->volume_idx() < (*m_volumes)[right]->volume_idx();
-    });
-
     for (const ObjectIdxsToInstanceIdxsMap::value_type& object : m_cache.content) {
         ModelObject* src_object = m_model->objects[object.first];
         ModelObject* dst_object = m_clipboard.add_object();
@@ -2171,20 +2164,29 @@ void Selection::copy_to_clipboard()
             dst_object->add_instance(*src_object->instances[i]);
         }
 
-        for (unsigned int i : selected_list) {
-            // Copy the ModelVolumes only for the selected GLVolumes of the 1st selected instance.
+        // Copy the ModelVolumes only for the selected GLVolumes of the 1st selected instance.
+        std::set<ObjectID> selected_ids;
+        for (unsigned int i : m_list) {
             const GLVolume* volume = (*m_volumes)[i];
             if (volume->object_idx() == object.first && volume->instance_idx() == *object.second.begin()) {
                 int volume_idx = volume->volume_idx();
-                if (0 <= volume_idx && volume_idx < (int)src_object->volumes.size()) {
-                    ModelVolume* src_volume = src_object->volumes[volume_idx];
-                    ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
-                    dst_volume->set_new_unique_id();
-                }
+                if (0 <= volume_idx && volume_idx < (int)src_object->volumes.size())
+                    selected_ids.insert(src_object->volumes[volume_idx]->id());
                 else
                     assert(false);
             }
         }
+        // In the order of the object, as the last modifier wins. A painted modifier has no GLVolume: copy it with the part it is painted on.
+        std::map<ObjectID, ObjectID> new_volume_ids;
+        for (const ModelVolume* src_volume : src_object->volumes)
+            if (selected_ids.count(src_volume->is_painted_modifier() ? src_volume->painted_modifier_host : src_volume->id()) > 0) {
+                ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
+                dst_volume->set_new_unique_id();
+                new_volume_ids[src_volume->id()] = dst_volume->id();
+            }
+        for (ModelVolume* dst_volume : dst_object->volumes)
+            if (dst_volume->is_painted_modifier())
+                dst_volume->painted_modifier_host = new_volume_ids[dst_volume->painted_modifier_host];
     }
 
     m_clipboard.set_mode(m_mode);
@@ -3280,10 +3282,12 @@ void Selection::paste_volumes_from_clipboard()
         BoundingBoxf3 total_bb;
 
         ModelVolumePtrs volumes;
+        std::map<ObjectID, ObjectID> new_volume_ids;
         for (ModelVolume* src_volume : src_object->volumes)
         {
             ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
             dst_volume->set_new_unique_id();
+            new_volume_ids[src_volume->id()] = dst_volume->id();
             if (from_same_object)
             {
 //                // if the volume comes from the same object, apply the offset in world system
@@ -3304,6 +3308,10 @@ void Selection::paste_volumes_from_clipboard()
 		    check_model_ids_validity(*m_model);
 #endif /* _DEBUG */
         }
+        // The pasted painted modifiers go with the pasted parts.
+        for (ModelVolume* volume : volumes)
+            if (const auto it = new_volume_ids.find(volume->painted_modifier_host); volume->is_painted_modifier() && it != new_volume_ids.end())
+                volume->painted_modifier_host = it->second;
 
         // keeps relative position of multivolume selections
         if (!from_same_object)

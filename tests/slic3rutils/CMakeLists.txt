@@ -11,6 +11,7 @@ add_executable(${_TEST_NAME}_tests
     test_creality_print.cpp
     test_dev_mapping.cpp
     test_dev_extruder_system.cpp
+    test_calib_utils.cpp
     test_rack_hotend_slots.cpp
     test_dev_nozzle_system.cpp
     test_device_access.cpp
@@ -24,6 +25,7 @@ add_executable(${_TEST_NAME}_tests
     test_filament_color_picker.cpp
     test_ams_materials_setting.cpp
     test_gcode_preview_colors.cpp
+    test_gcode_text_view.cpp
     # The stops and colours of libvgcode's colour ranges, and the Overhang view's colours.
     test_libvgcode_color_range.cpp
     # The reduced toolpath set's end bands, from libvgcode's layer table.
@@ -33,6 +35,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
+    test_media_ctrl3.cpp
     test_part_plate.cpp
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
@@ -103,6 +106,9 @@ add_executable(${_TEST_NAME}_tests
     test_object_list.cpp
     test_geometry_import.cpp
     test_multi_nozzle_sync.cpp
+    test_wipe_tower_dialog.cpp
+    test_connection_lines.cpp
+    test_lane_feeds_model.cpp
     ../fff_print/test_helpers.cpp
     )
 

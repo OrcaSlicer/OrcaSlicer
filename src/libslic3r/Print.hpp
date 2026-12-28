@@ -25,6 +25,7 @@
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "GCode/ToolOrdering.hpp"
+#include "LaneLayout.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -71,6 +72,7 @@ class SupportLayer;
 class TreeSupportData;
 class TreeSupport;
 class ExtrusionLayers;
+class PurgeTower;
 namespace MultiNozzleUtils { class NozzleGroupResultBase; class LayeredNozzleGroupResult; }
 
 #define MAX_OUTER_NOZZLE_DIAMETER   4
@@ -517,6 +519,8 @@ public:
     static bool                 has_raft(const PrintObjectConfig &config)             { return config.raft_layers > 0; }
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     bool                        has_support()           const { return has_support(m_config); }
+    // Whether the supports read the walls and the infill areas: to leave out bridges or to make room for thick ones.
+    bool                        supports_depend_on_walls() const;
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Checks if the model object is painted using the multi-material painting gizmo.
@@ -1343,6 +1347,8 @@ public:
     size_t                      num_print_regions() const throw() { return m_print_regions.size(); }
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
+    // The lane layout advice of the sliced print (see LaneLayout.hpp); set once the tool ordering is final.
+    const std::optional<LaneLayoutAdvice>& lane_layout_advice() const { return m_lane_layout_advice; }
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -1401,6 +1407,9 @@ public:
     bool is_BBL_printer() const { return m_machine.is_bambu(); }
     const Machine& machine() const { return m_machine; }
     void set_machine(const Machine& machine) { m_machine = machine; }
+    bool                has_tpu_filament() const;
+    // The tower design this print is built with.
+    const PurgeTower&   purge_tower() const;
     WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
     // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
@@ -1422,10 +1431,12 @@ public:
         return Slic3r::filament_map_assigns_tools(*topology(), m_machine.groups_filaments_onto_nozzles(), takes_filament_mapping());
     }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
-    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping.
+    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping or whose
+    // lanes pick its tools.
     bool flushes_per_toolhead() const
     {
-        return takes_filament_mapping() && !m_config.single_extruder_multi_material.value && topology()->tools.size() > 1;
+        return (takes_filament_mapping() || topology()->lanes_pick_tools()) && !m_config.single_extruder_multi_material.value &&
+               topology()->tools.size() > 1;
     }
     // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
     // nozzle_diameter_for_filament(), which the line widths use.
@@ -1553,7 +1564,6 @@ private:
     //BBS
     static StringObjectException check_multi_filament_valid(const Print &print);
 
-    bool                has_tpu_filament() const;
     bool                invalidate_state_by_config_options(const ConfigOptionResolver &new_config, const std::vector<t_config_option_key> &opt_keys);
 
     void                _make_skirt();
@@ -1666,6 +1676,7 @@ private:
     // Following section will be consumed by the GCodeGenerator.
     ToolOrdering 							m_tool_ordering;
     WipeTowerData                           m_wipe_tower_data {m_tool_ordering};
+    std::optional<LaneLayoutAdvice>         m_lane_layout_advice;
 
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;
@@ -1680,6 +1691,7 @@ private:
 
     //BBS: plate's origin
     Vec3d   m_origin {0, 0, 0};
+    Vec3d   m_applied_origin {0, 0, 0};
     // IMEX firmware-managed slice offset (plate-local primary-zone center, or zero).
     // Cache of update_imex_slice_offset(); nothing outside that function writes it.
     Vec2d   m_imex_slice_offset { Vec2d::Zero() };

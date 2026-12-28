@@ -27,6 +27,7 @@
 #include "slic3r/GUI/Plater.hpp"
 
 #include "libslic3r/Point.hpp"
+#include "libslic3r/Utils.hpp"
 
 #include <wx/app.h>
 #include <wx/defs.h>
@@ -98,6 +99,8 @@ void guard_target(AutomationRuntime& runtime, wxWindow* window)
 {
     if (in_top_dialog(runtime, window))
         return;
+    if (runtime.inspector().natural() != nullptr)
+        throw ToolFailure("Busy: a mouse_gesture with natural_frames is still delivering its events; wait for it to return");
     runtime.ui().require_mutate();
     runtime.core().admit({});
 }
@@ -1410,6 +1413,14 @@ void register_gui_tools(CommandCatalog& catalog)
         "through the gizmo's panel fields or `object_transform`, not dragged. A menu a right click opens is listed as "
         "`popup_menu`, or `popup_item` (with click or up) runs one of its items. `camera_moved` in the reply says the camera "
         "moved, so earlier screenshots and pixels no longer match.\n"
+        "By default the canvas draws a frame after each event of the gesture, so its handlers see a settled view. With "
+        "`natural_frames`, it draws only what its own handlers and idle loop ask for, as for a person's input: each event "
+        "is sent once the canvas owes no frame, a wheel turned where the pointer already is sends no move first, and the "
+        "reply comes once the last event's frames are drawn, with `settled` false when the canvas still owed a frame after "
+        "10 s, after which the rest go without waiting. An event the gesture could not have started with (a dialog open, the "
+        "view hidden) stops it, with its buttons and keys let go. Until it returns, other input, except in a dialog, is "
+        "refused and the canvas ignores the real mouse, touchpad and keyboard; while a person holds a mouse button in the view, "
+        "the gesture is refused. Read `app_state.frames` before and after to measure what the input cost.\n"
         "With target, the gesture is on a web page's element instead (a canvas such as the colour picker's spectrum, a "
         "slider, a sortable or scrolled list): x/y, to and waypoints are logical pixels from its top left, a drag keeps the "
         "pointer captured where the page asks, and a wheel scrolls what is under the pointer unless the page takes it; page "
@@ -1430,6 +1441,8 @@ void register_gui_tools(CommandCatalog& catalog)
                        {"delta", prop("integer", "Wheel notches (default 1 on a canvas; a page element needs it given).")},
                        {"modifiers", kModifiersSchema},
                        {"popup_item", kPopupItemSchema},
+                       {"natural_frames", prop("boolean", "On a canvas: draw only the frames the canvas asks for, not one after each "
+                                                          "event (default false).")},
                        {"target", {{"type", json::array({"string", "object"})},
                                    {"description", "A web page's element (its ref or a `{web}`/`{css}` locator) to gesture on instead of a 3D canvas."}}},
                        {"timeout_s", kPageTimeoutSchema}}),
@@ -1443,9 +1456,29 @@ void register_gui_tools(CommandCatalog& catalog)
             const std::string action = arg_string(args, "action", "click");
             if (args.contains("popup_item") && action != "click" && action != "up")
                 throw ToolFailure("popup_item goes with action click or up, which open a right click's menu");
+            const bool natural = arg_bool(args, "natural_frames", false);
+            if (natural && ctx.person())
+                throw ToolFailure("natural_frames waits for the 3D view to draw between events, which a call run from the app itself "
+                                  "can't do; leave it out");
             const std::string owner = runtime.run_owner(runtime.jobs().ancestry(ctx.job_id()));
             InputMenu         menu(runtime, ctx, arg_string(args, "popup_item"));
-            json out = ctx.run_ui([&] {
+            GLCanvas3D*       canvas = nullptr;
+            Transform3d       view;
+            double            zoom   = 0.;
+            uint64_t          id     = 0; // the natural gesture's
+            std::size_t       count  = 0; // how many steps it has
+            const auto finish = [&](json done) {
+                if (menu.token != 0)
+                    menu.mark(canvas->get_wxglcanvas());
+                // A gesture off the model turns, pans or zooms the camera as the user's mouse settings say, which
+                // leaves earlier screenshots and pixels showing another view.
+                const Camera& camera = ui_plater().get_camera();
+                if (canvas != design_canvas() && (!camera.get_view_matrix().isApprox(view) || camera.get_zoom() != zoom))
+                    done["camera_moved"] = true;
+                return done;
+            };
+            // Finds the canvas, or refuses the gesture.
+            const auto check = [&] {
                 // A client's press that runs after the endpoint closed would stay held, with no one left
                 // to release it.
                 if (owner.empty() && !runtime.client_scope_open())
@@ -1456,32 +1489,117 @@ void register_gui_tools(CommandCatalog& catalog)
                 guard_target(runtime, wxGetApp().mainframe);
                 try {
                     ui_plater(); // refuses while OrcaSlicer starts or closes
-                    const std::string name   = arg_string(args, "canvas", "current");
-                    GLCanvas3D*       canvas = name == "current" ? shown_canvas() : canvas_by_name(name);
+                    const std::string name = arg_string(args, "canvas", "current");
+                    canvas                 = name == "current" ? shown_canvas() : canvas_by_name(name);
                     if (canvas == nullptr || !canvas->get_wxglcanvas()->IsShownOnScreen())
                         throw ToolFailure(name == "design" ? "The Design view is not shown; view_set {\"tab\": \"design\"} first" :
                                                              "That 3D view is not shown; switch to it with view_set first");
                     // The Design view sets up its GL at its first frame, as DesignCanvas guards its own renders.
                     if (canvas == design_canvas() && !canvas->is_initialized())
                         throw ToolFailure("The Design view has not drawn yet");
-                    // A gesture off the model turns, pans or zooms the camera as the user's mouse settings
-                    // say, which leaves earlier screenshots and pixels showing another view.
-                    const Camera&     camera = ui_plater().get_camera();
-                    const Transform3d view   = camera.get_view_matrix();
-                    const double      zoom   = camera.get_zoom();
-                    menu.arm();
-                    json done = runtime.inspector().mouse(*canvas, args, owner);
-                    menu.mark(canvas->get_wxglcanvas());
-                    if (canvas != design_canvas() && (!camera.get_view_matrix().isApprox(view) || camera.get_zoom() != zoom))
-                        done["camera_moved"] = true;
-                    return done;
                 } catch (...) {
                     // A gesture that fails ends a press held from before it, as any other gesture would.
                     runtime.inspector().release_held(nullptr);
                     throw;
                 }
+            };
+#ifdef __WXMSW__
+            constexpr std::chrono::milliseconds read_gap{10};
+#else
+            // A Refresh() leaves nothing pending on the canvas until the display's next frame paints it.
+            constexpr std::chrono::milliseconds read_gap{40};
+#endif
+            bool       settled   = true;
+            const auto wait_idle = [&] {
+                if (!settled)
+                    return;
+                // Two idle reads in a row, so that an idle pass, where most frames are asked for, ran between them.
+                int quiet = 0;
+                settled   = !poll_until(ctx, [&] {
+                                 runtime.inspector().leave_menus();
+                                 quiet = canvas_idle(canvas) ? quiet + 1 : 0;
+                                 return quiet >= 2 ? json(true) : json();
+                             }, std::chrono::seconds(10), read_gap).is_null();
+            };
+            if (natural) {
+                ctx.observe_ui([&] {
+                    runtime.inspector().leave_menus();
+                    check();
+                    return json();
+                });
+                wait_idle();
+            }
+            json out = ctx.run_ui([&] {
+                check();
+                try {
+                    view = ui_plater().get_camera().get_view_matrix();
+                    zoom = ui_plater().get_camera().get_zoom();
+                    if (!natural) {
+                        menu.arm();
+                        return finish(runtime.inspector().mouse(*canvas, args, owner));
+                    }
+                    runtime.inspector().leave_menus();
+                    json done = runtime.inspector().start_natural(*canvas, args, owner);
+                    id        = runtime.inspector().natural()->id;
+                    count     = runtime.inspector().natural()->steps.size();
+                    return done;
+                } catch (...) {
+                    runtime.inspector().release_held(nullptr);
+                    throw;
+                }
             });
-            out.update(menu.read());
+            if (natural) {
+                bool               completed = false;
+                Slic3r::ScopeGuard end([&] { runtime.end_natural_gesture(id, completed); });
+                std::size_t i = 0;
+                try {
+                    for (; i < count; ++i) {
+                        wait_idle();
+                        if (ctx.cancelled())
+                            throw ToolFailure("The call was cancelled");
+                        ctx.run_ui([&] {
+                            const UiInspector::NaturalGesture* gesture = runtime.inspector().natural();
+                            if (gesture == nullptr || gesture->id != id)
+                                throw ToolFailure("The gesture was ended");
+                            const UiInspector::GestureStep& step = gesture->steps[gesture->next];
+                            // Repeats the checks made at the gesture's start, since the app may have changed during
+                            // the wait.
+                            if (!step.release) {
+                                if (owner.empty() && !runtime.client_scope_open())
+                                    throw ToolFailure("The MCP server was turned off");
+                                runtime.require_owner_scope(owner);
+                                // Leaves out operation admission, which would refuse once an earlier event of this
+                                // gesture has started a job.
+                                runtime.ui().require_mutate();
+                                const std::vector<GLCanvas3D*> open = ui_canvases();
+                                if (std::find(open.begin(), open.end(), canvas) == open.end() ||
+                                    !canvas->get_wxglcanvas()->IsShownOnScreen())
+                                    throw ToolFailure("The 3D view is no longer shown");
+                            }
+                            // Not armed before the button-up that can open a menu, since the capture would take a
+                            // menu a person opens meanwhile.
+                            if (step.button < 0 && (action == "click" || action == "up") && menu.token == 0)
+                                menu.arm();
+                            runtime.inspector().deliver_next();
+                            return json();
+                        });
+                    }
+                    wait_idle();
+                } catch (const ToolFailure& f) {
+                    throw ToolFailure("The gesture stopped after " + std::to_string(i) + " of its " + std::to_string(count) +
+                                          " events: " + f.what(),
+                                      f.details);
+                }
+                out = ctx.run_ui([&] {
+                    runtime.inspector().leave_menus();
+                    const std::vector<GLCanvas3D*> open = ui_canvases();
+                    return std::find(open.begin(), open.end(), canvas) != open.end() ? finish(std::move(out)) : out;
+                });
+                out["settled"] = settled;
+                completed      = true;
+            }
+            if (menu.token != 0)
+                out.update(menu.read());
             return ToolResult::ok(out);
         }));
 
