@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU TPU Flexible @System",
+	"inherits": "NOVTAU TPU Flexible @base",
+	"from": "system",
+	"setting_id": "t31Yc1oNboh6StNJ",
+	"instantiation": "true",
+	"compatible_printers": []
+}
