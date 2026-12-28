@@ -638,6 +638,53 @@ TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][In
     CHECK(area(diff(resliced, fresh)) < scaled<double>(1.) * scaled<double>(1.) * 1e-6);
 }
 
+TEST_CASE("Switching a surface pattern to Hilbert curve recomputes body origins", "[PrintObject][SurfaceInfill][Regression]")
+{
+    const std::string key = GENERATE("top_surface_pattern", "bottom_surface_pattern", "internal_solid_infill_pattern");
+    CAPTURE(key);
+    auto footprint = [&](bool reslice) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"top_surface_pattern", "rectilinear"},
+                                       {"bottom_surface_pattern", "rectilinear"},
+                                       {"internal_solid_infill_pattern", "rectilinear"},
+                                       {"sparse_infill_pattern", "rectilinear"},
+                                       {"top_shell_layers", 2},
+                                       {"bottom_shell_layers", 2},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        if (!reslice)
+            config.set_deserialize_strict(key, "hilbertcurve");
+        TriangleMesh mesh = make_cube(20, 20, 2);
+        TriangleMesh second = make_cube(13, 13, 2);
+        second.translate(33.3f, 0, 0);
+        mesh.merge(second);
+        Print print;
+        Model model;
+        init_print({mesh}, print, model, config, nullptr, false);
+        print.process();
+        if (reslice) {
+            config.set_deserialize_strict(key, "hilbertcurve");
+            print.apply(model, config);
+            print.process();
+        }
+        std::vector<Polygons> layers;
+        for (const Layer *layer : print.objects().front()->layers()) {
+            Polygons covered;
+            for (const LayerRegion *region : layer->regions())
+                region->fills.polygons_covered_by_width(covered, 0.f);
+            layers.push_back(union_(covered));
+        }
+        return layers;
+    };
+    const std::vector<Polygons> fresh = footprint(false);
+    const std::vector<Polygons> resliced = footprint(true);
+    REQUIRE(fresh.size() == resliced.size());
+    double difference = 0.;
+    for (size_t i = 0; i < fresh.size(); ++i)
+        difference += area(diff(fresh[i], resliced[i])) + area(diff(resliced[i], fresh[i]));
+    CHECK(difference * SCALING_FACTOR * SCALING_FACTOR < 1e-3);
+}
+
 TEST_CASE("Surface centering survives changes to separated infill settings", "[PrintObject][SurfaceInfill][Regression]")
 {
     // Every change of surface centering with separated infill off and on. The pattern, fill order and density
