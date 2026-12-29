@@ -9,6 +9,7 @@
 
 #include <wx/dataview.h>
 #include <wx/gdicmn.h>
+#include <wx/mousestate.h>
 #include <wx/weakref.h>
 #include <wx/window.h>
 
@@ -135,7 +136,11 @@ public:
     UiInspector(ModalTracker& modals, std::function<uint64_t()> ui_generation)
         : m_modals(modals), m_ui_generation(std::move(ui_generation))
     {}
-    ~UiInspector() { capture_menus(false); }
+    ~UiInspector()
+    {
+        release_click_pointer();
+        capture_menus(false);
+    }
     UiInspector(const UiInspector&)            = delete;
     UiInspector& operator=(const UiInspector&) = delete;
 
@@ -224,7 +229,8 @@ public:
     // taken instead of shown, since a native menu loop would hold the UI thread until a person
     // closed it. A call's window for this runs from the start of each of its UI closures until the
     // first idle event with nothing queued after the closure ends, so menus that its queued events
-    // open are taken too; between calls a person's menu shows. Only menus of the event loop a
+    // open are taken too; it ends sooner when a menu shown at the closure's end closes, or when
+    // kMenuWindowGrace runs out. Between calls a person's menu shows. Only menus of the event loop a
     // closure ran in are taken: a person's right click in a dialog that a call opened shows its menu.
     // An input call arms a capture (arm_menu()), which the first menu it opens goes to: listed, or
     // the item it names run. Any other menu is closed unseen and kept for closed_menus().
@@ -288,17 +294,35 @@ private:
         bool        pressed = true;
     };
 
+    // The pointer a click on a widget holds on Windows on the point clicked, for code that reads where the mouse is,
+    // such as the search popups' Dismiss(). It lasts until the first idle with nothing queued, or kMenuWindowGrace,
+    // since wx there dismisses a popup that loses activation from an event it queues after the click; `before` is held
+    // again then.
+    struct ClickPointer
+    {
+        wxPoint                               pos;
+        std::optional<wxMouseState>           before;
+        std::chrono::steady_clock::time_point at;
+    };
+    void hold_click_pointer(const wxPoint& screen_pos);
+    // Holds the click's pointer again after a gesture inside the click let go of it (HeldKeys).
+    void keep_click_pointer() const;
+    // Whether SyntheticInput holds the last click's pointer still, with no gesture's in its place.
+    bool click_pointer_held() const;
+    void release_click_pointer();
+
     ModalTracker&              m_modals;
     // The UI generation refs carry, so that a ref into a rebuilt main window reads stale.
     std::function<uint64_t()>  m_ui_generation;
     RefTable<UiTarget>         m_refs;
     std::optional<HeldGesture> m_held;
+    std::optional<ClickPointer> m_click_pointer;
     std::optional<NaturalGesture> m_natural;
     uint64_t                   m_natural_ids = 0;
 
     // A call's window for taking menus: a closure running, or one that ended before the next idle and
-    // at most kMenuWindowGrace ago. A capture an input armed keeps taking its menu past that, until the
-    // call reads it.
+    // at most kMenuWindowGrace ago, while the menus shown when it ended stay open. A capture an input
+    // armed keeps taking its menu past that, until the call reads it.
     static constexpr std::chrono::seconds kMenuWindowGrace{1};
     struct MenuWindow
     {
@@ -307,6 +331,8 @@ private:
         bool                                  running = true;
         bool                                  acts    = true; // false once the closure called leave_menus()
         std::chrono::steady_clock::time_point ended;
+        // Menus shown when it ended; a right click elsewhere closes one and opens another with no idle between.
+        std::size_t menus_open = 0;
     };
     struct MenuCapture
     {

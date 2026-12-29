@@ -5,6 +5,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/CommonDefs.hpp"
 #include "ExtrusionEntity.hpp"
 #include "libslic3r/GCodeReader.hpp"
@@ -1278,7 +1279,9 @@ void GCodeProcessor::run_post_process()
         return Slic3r::float_to_string_decimal_point(time, 2);
     };
 
-    auto format_line_M73_stop_float = [format_time_float](const std::string& mask, float time) {
+    auto format_line_M73_stop_float = [this, format_time_float](const std::string& mask, float time) {
+        if (this->m_disable_m73)
+            return std::string("");
         char line_M73[64];
         sprintf(line_M73, mask.c_str(), format_time_float(time).c_str());
         return std::string(line_M73);
@@ -2739,6 +2742,31 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
     process_total_volume_cache(processor);
 }
 
+std::vector<double> GCodeProcessorResult::layer_print_zs() const
+{
+    std::vector<double> zs;
+    unsigned int        layer = std::numeric_limits<unsigned int>::max();
+    // The preview does not load the first move.
+    for (size_t i = 1; i < moves.size(); ++i) {
+        if (moves[i].layer_id == layer)
+            continue;
+        layer = moves[i].layer_id;
+        if (layer >= layer_zs.size() || std::isnan(layer_zs[layer]))
+            return {};
+        zs.emplace_back(layer_zs[layer]);
+    }
+    return zs;
+}
+
+void GCodeProcessor::store_layer_z(float z)
+{
+    // The layer_id of the moves that follow.
+    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    if (m_result.layer_zs.size() <= layer)
+        m_result.layer_zs.resize(layer + 1, std::numeric_limits<float>::quiet_NaN());
+    m_result.layer_zs[layer] = z;
+}
+
 void GCodeProcessorResult::reset() {
     //BBS: add mutex for protection of gcode result
     lock();
@@ -2788,6 +2816,7 @@ void GCodeProcessorResult::reset() {
     filament_costs = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_COST);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_mode = false;
+    layer_zs.clear();
     layer_filaments.clear();
     filament_change_sequence.clear();
     used_mixed_filaments.clear();
@@ -3062,6 +3091,7 @@ bool GCodeProcessor::check_multi_extruder_gcode_valid(const int                 
     BoundingBox plate_printable_bbox = plate_printable_poly.bounding_box();
     if (plate_printable_poly.is_valid()) {
         plate_printable_bbox.offset(scale_(2.0)); // Expand the range to provide a tolerance
+        BuildVolume::open_edge(plate_printable_bbox, m_belt_open_edge);
     } else
         plate_printable_bbox.defined = false; //when this is used, the printable area config was missing, something wrong
 
@@ -3327,6 +3357,16 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_machine_frame_transform.init_from_config(config);
     m_result.machine_frame_transform_active = m_machine_frame_transform.is_active();
     m_belt_printer = config.belt_printer.value;
+    // The bed-area check compares G-code X and Y, so the open edge follows the axis remap. A belt axis
+    // remapped to G-code Z is never checked there and needs no opening.
+    m_belt_open_edge.reset();
+    if (const std::optional<BedOpenEdge> edge = BeltTransformPipeline::infinite_axis_edge(config))
+        for (const int gcode_axis : { 0, 1 }) {
+            const int remap = static_cast<int>((gcode_axis == 0 ? config.gcode_remap_x : config.gcode_remap_y).value);
+            // Values 0-2 are pos_x/y/z; neg_* and rev_* (3-8) flip the sign of the source axis remap % 3.
+            if (remap % 3 == edge->axis)
+                m_belt_open_edge = BedOpenEdge{ gcode_axis, edge->at_max != (remap >= 3) };
+        }
     m_belt_linear  = m_belt_printer ? std::optional<Matrix3d>(BeltTransformPipeline::build_gcode_back_transform(config).linear()) :
                                       std::nullopt;
 
@@ -4571,15 +4611,14 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // ; Z_HEIGHT:
     if (boost::starts_with(comment, " Z_HEIGHT:")) {
         m_print_z = get_z_height(comment);
+        store_layer_z(m_print_z);
         return;
     }
 
-    // ;Z: -- the layer Z tag non-BBL printers write.  Only read on a belt printer,
-    // where the preview labels its layers with it (GCodeViewer::load_as_gcode);
-    // elsewhere print_z stays unset, as it always was, so nothing downstream of
-    // it changes for other printers.
-    if (m_belt_printer && boost::starts_with(comment, "Z:")) {
-        m_print_z = get_z_height(comment);
+    // ;Z: -- the layer Z tag non-BBL printers write. MoveVertex::print_z stays unset
+    // for them, as the check of the printable height reads it.
+    if (boost::starts_with(comment, "Z:")) {
+        store_layer_z(get_z_height(comment));
         return;
     }
 
@@ -5612,7 +5651,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (m_forced_height > 0.0f)
             m_height = m_forced_height;
         else if (origin == G1DiscretizationOrigin::G1) {
-            if (m_end_position[Z] > m_extruded_last_z + EPSILON)
+            // Belt printers: G-code Z is belt travel, not a layer height
+            if (m_result.belt_tilt_angle == 0.f && m_end_position[Z] > m_extruded_last_z + EPSILON)
                 m_height = m_end_position[Z] - m_extruded_last_z;
         }
 
@@ -6071,7 +6111,7 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
         return type;
         };
 
-    ++m_g1_line_id;
+    // A virtual move has no G1 line in the exported G-code, so it is not counted in m_g1_line_id.
 
     // enable processing of lines M201/M203/M204/M205
     m_time_processor.machine_envelope_processing_enabled = true;
@@ -7121,6 +7161,8 @@ void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& l
             // No usable MOVE_SPEED: keep the restored speed.
         }
         m_global_positioning_type = EPositioningType::Absolute;
+        // Decrement the G1 count, as process_G1() increments it and this travel is not a G1 line.
+        --m_g1_line_id;
         process_G1({ double(state.position[X]) - m_origin[X], double(state.position[Y]) - m_origin[Y],
                      double(state.position[Z]) - m_origin[Z], std::nullopt },
                    double(speed) / MMMIN_TO_MMSEC);

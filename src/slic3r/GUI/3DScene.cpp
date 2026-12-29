@@ -7,6 +7,7 @@
 #include "3DScene.hpp"
 #include "GLShader.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "GUI_Colors.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
@@ -138,6 +139,14 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA &colors)
         return {grey, grey, grey, alpha};
     }
     return {colors.r(), colors.g(), colors.b(), alpha};
+}
+
+// The opacity that a filament of opacity `alpha` has in a thumbnail, for a dialog that recolors one.
+// thumbnail.fs draws with the same rule, keep the two in step.
+float thumbnail_opacity(float alpha)
+{
+    const float min_opacity = 0.2f;
+    return min_opacity + (1.0f - min_opacity) * alpha;
 }
 
 namespace Slic3r {
@@ -722,6 +731,13 @@ void GLWipeTowerVolume::render()
     glsafe(::glCullFace(GL_BACK));
 
     for (int i = 0; i < m_colors.size(); i++) {
+        bool brimModel = i == m_colors.size() - 1 && m_bShowBrim;
+        if (brimModel)
+        {
+            glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
+            glsafe(::glPolygonOffset(0.25f, 8.0f));
+        }
+
         if (!picking) {
             ColorRGBA new_color = adjust_color_for_rendering(m_colors[i]);
             this->model_per_colors[i].set_color(new_color);
@@ -729,6 +745,9 @@ void GLWipeTowerVolume::render()
             this->model_per_colors[i].set_color(model.get_color());
         }
         this->model_per_colors[i].render();
+
+        if (brimModel)
+            glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
     }
     
     if (this->is_left_handed())
@@ -908,6 +927,7 @@ int GLVolumeCollection::load_wipe_tower_preview(
         v.its_per_color[i] = std::move(color_part.its);
     }
     if (show_brim && !colors.empty()) {
+        v.setShowBrim(true);
         v.model_per_colors[slab_count].init_from(brim_slab);
         v.its_per_color[slab_count] = std::move(brim_slab.its);
     }
@@ -1447,6 +1467,7 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     GUI::PartPlate* curr_plate = GUI::wxGetApp().plater()->get_partplate_list().get_selected_plate();
     const Pointfs& pp_bed_shape = curr_plate->get_shape();
     BuildVolume plate_build_volume(pp_bed_shape, build_volume.printable_height(), build_volume.extruder_areas(), build_volume.extruder_heights());
+    plate_build_volume.set_open_edge(curr_plate->belt_open_edge());
     const std::vector<BoundingBoxf3>& exclude_areas = curr_plate->get_exclude_areas();
 
     const DynamicPrintConfig *plater_config = GUI::wxGetApp().plater()->config();
@@ -1642,8 +1663,8 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     if (object_results && (extruder_count > 1))
     {
         object_results->mode = curr_plate->get_real_filament_map_mode(plate_project_config);
-        // Only Bambu printers regroup filaments; check the others against the map they print with.
-        const bool supports_filament_grouping = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+        // Only some printers regroup filaments; check the others against the map they print with.
+        const bool supports_filament_grouping = GUI::selected_printer_groups_filaments();
         if (!supports_filament_grouping && object_results->mode < FilamentMapMode::fmmManual)
             object_results->mode = FilamentMapMode::fmmManual;
         if (object_results->mode < FilamentMapMode::fmmManual)
