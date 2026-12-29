@@ -15,7 +15,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orca_mcp  # noqa: E402
-from checks import BAMBU_PLA, X1C, X1C_STD, Checks, dialogs, objects, refusal, run, sliced_flags, start  # noqa: E402
+from checks import BAMBU_PLA, X1C, X1C_STD, Checks, dialogs, objects, refusal, run, sliced_flags, start, until  # noqa: E402
 
 H2D, H2D_06 = "Bambu Lab H2D 0.4 nozzle", "Bambu Lab H2D 0.6 nozzle"
 H2D_STD, H2D_PLA = "0.20mm Standard @BBL H2D", "Bambu PLA Basic @BBL H2D"
@@ -34,6 +34,7 @@ H2D_HF = "MCP H2D High Flow"  # a user preset based on the H2D's
 H2D_ALONE = "MCP H2D Detached"  # the same saved with Detach, so it is its own base
 H2D_IN_PROJECT = "MCP H2D In Project"  # the same kept inside the project, so a new project drops it
 H2D_NEXT = "A MCP H2D High Flow"  # the same, first in the list, so it is selected when the H2D is uninstalled
+H2D_CREATED = "Bambu Lab H2D 0.3 nozzle"  # the name the Create Printer dialog gives a 0.3 nozzle for the H2D
 DEVELOPER_MODE = "orca_command:toggle_developer_mode:orca"
 H2C_HYBRID = "MCP H2C Hybrid"  # a user preset based on the H2C's
 U1_IN_PROJECT = "MCP U1 In Project"  # a preset based on the U1's, inside the project
@@ -204,6 +205,7 @@ def two_extruders(client, t):
     client.call("settings_set", type="printer", reset_all=True)
     flushing_after_a_preview(client, t)
     flushing_after_uninstall(client, t)
+    created_printer(client, t)
 
 
 def flushing_after_switch(client, t):
@@ -356,6 +358,64 @@ def flushing_after_uninstall(client, t):
     run(client, "preset_select", type="printer", name=H2D_NEXT, preset_changes="discard")
     run(client, "preset_delete", type="printer", name=H2D_NEXT)
     run(client, "project_new", discard_changes=True, preset_changes="discard")
+
+
+def created_printer(client, t):
+    """A printer created with the Create Printer dialog has Standard flow types, which the flushing volumes and a plate with
+    the manual grouping follow."""
+    run(client, "object_add_primitive", shape="cube", size=[20, 20, 20], name="cube")
+    run(client, "settings_set", target="object", object=0, values={"extruder": 2})
+    client.call("plate_set_settings", values={"filament_map_mode": "Manual", "filament_map": [1, 2]})
+    standard = client.call("filament_list")["flush_volumes_matrix"]
+    client.call("settings_set", type="printer", values={"nozzle_volume_type": "Standard,High Flow"})
+    t.check("the H2D on High Flow has other flushing volumes", client.call("filament_list")["flush_volumes_matrix"] != standard,
+            standard)
+    create_nozzle(client, "Bambu Lab H2D", "0.3 mm", "BBL", [H2D_PLA, H2D_STD])
+    t.equal("the created printer is selected with Standard flow types", printer_state(client), (H2D_CREATED, "Standard,Standard"))
+    t.equal("and flushing volumes that fit them", client.call("filament_list")["flush_volumes_matrix"], standard)
+    reply = run(client, "plate_slice")
+    t.check("the plate slices on the created printer", sliced_flags(client) == [True], reply)
+    run(client, "preset_select", type="printer", name=H2D, preset_changes="discard")
+    client.call("settings_set", type="printer", values={"nozzle_volume_type": "Standard,Standard"})
+    for kind, name in (("filament", f"Bambu PLA Basic @{H2D_CREATED}"), ("process", f"0.20mm Standard @{H2D_CREATED}")):
+        run(client, "preset_delete", type=kind, name=name)
+    run(client, "preset_select", type="printer", name=H2D_CREATED, preset_changes="discard")
+    run(client, "preset_delete", type="printer", name=H2D_CREATED)
+    run(client, "preset_select", type="printer", name=H2D, preset_changes="discard")
+    run(client, "project_new", discard_changes=True, preset_changes="discard")
+
+
+def create_nozzle(client, printer, diameter, vendor, templates):
+    """Creates a `diameter` nozzle for `printer` with the Create Printer dialog, based on the first printer it lists for
+    `vendor` and with copies of the presets named in `templates`."""
+    dialog = "Create Printer/Nozzle"
+
+    def widgets(pattern, within=None):
+        _, tree = client.call_with_text("widget_list", include_web=False, include_menus=False)
+        text = "\n".join(tree)
+        return re.findall(pattern, text.split(within, 1)[1] if within else text)
+
+    client.call("widget_click", target={"ref": widgets(r"\[(\w+)\] combo .*\(PlaterPresetComboBox\)")[0]})
+    client.call("widget_click", target={"ref": widgets(r'\[(\w+)\] row "[^"]*Create printer')[0]})
+    client.call("widget_click", target={"label": "Create Nozzle for Existing Printer", "within": dialog})
+    for combo, value in enumerate((printer, diameter)):
+        client.call("widget_set_value", target={"ref": widgets(r"\[(\w+)\] combo", dialog)[combo]}, value=value)
+    client.call("widget_click", target={"label": "OK", "within": dialog})
+    # Loads the vendor's profiles, which can outlast the call.
+    run(client, "widget_set_value", target={"ref": widgets(r"\[(\w+)\] combo", dialog)[0]}, value=vendor)
+    for name in templates:
+        box = widgets(rf"\[(\w+)\] toggle .*name={re.escape(name)} \[", dialog)[0]
+        client.call("widget_set_value", target={"ref": box}, value=True)
+    client.call("widget_click", target={"label": "Create", "within": dialog})
+
+    def created():
+        try:
+            return any(d["title"] == "Printer Created Successfully" for d in dialogs(client))
+        except orca_mcp.McpError:  # refused while the app loads the created presets
+            return False
+
+    until(created, "the dialog says the printer was created", timeout_s=60)
+    client.call("dialog_answer", button="Cancel")
 
 
 def undo_after_switch(client, t):

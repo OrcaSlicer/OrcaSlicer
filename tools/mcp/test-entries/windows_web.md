@@ -28,7 +28,8 @@ plate's `filament_map_mode` and `filament_map` round-trip through `plate_set_set
 second extruder's `nozzle_volume_type` can be set, and a user preset based on the H2D's remembers its own, also when
 saved with Detach, brings its flushing volumes, also when Compare presets transfers a setting to it, keeps one set by
 hand, also when the presets reload during a G-code preview, and leaves a plate that still slices after an undo or when
-uninstalling the H2D selects the preset. An undo on one plate keeps the slice of another. On the Bambu Lab H2C, a
+uninstalling the H2D selects the preset. A printer created in the Create Printer dialog brings Standard's flushing
+volumes and a plate that slices. An undo on one plate keeps the slice of another. On the Bambu Lab H2C, a
 Hybrid extruder and a Standard preset each get their own flushing volumes, and confirming the nozzle count dialog as it
 opened keeps them. On the Snapmaker U1, a new project that drops a preset with fewer extruders brings back the U1's
 flow types. On the A1 mini, a flow type that its 0.2 nozzle preset doesn't offer is refused. On the Eryone ER20,
@@ -155,6 +156,12 @@ lets the next part run.
   new `A MCP H2D High Flow`, named to come first in the list, is set to `Standard,High Flow`, whose matrix is read, and
   the H2D 0.4, selected again, must have another. `printer_uninstall` of the H2D selects the user preset, which reads
   `Standard,High Flow` and its own matrix, and `plate_slice` leaves the plate `sliced`. The H2D is installed again.
+- Creating a printer (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. The matrix is read
+  on `Standard,Standard`, and `Standard,High Flow`, set next, must give another. The Create Printer dialog, opened from
+  the sidebar's printer list, gets Create Nozzle for Existing Printer, the H2D and 0.3 mm, then the vendor BBL, one
+  filament and one process, and Create. The created `Bambu Lab H2D 0.3 nozzle` is selected and reads
+  `Standard,Standard` and the first matrix, and `plate_slice` leaves the plate `sliced`: slicing fails when the plate
+  still stores High Flow for the second filament. The three presets created are deleted.
 - Hybrid (H2C): on `MCP H2C Hybrid`, saved with `Standard,Standard`, `Standard,High Flow` must give another matrix than
   `Standard,Standard`, and `Standard,Hybrid`, picked next, the same one: the nozzle counts then hold High Flow only. The
   nozzle count dialog, opened with the edit button on the Right Nozzle card and answered with Confirm as it opened,

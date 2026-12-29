@@ -3797,10 +3797,14 @@ void Sidebar::on_change_color_mode(bool is_dark) {
 
 void Sidebar::create_printer_preset()
 {
+    const GUI_App::SelectedPrinter previous_printer = wxGetApp().selected_printer();
     CreatePrinterPresetDialog dlg(wxGetApp().mainframe);
     int                       res = dlg.ShowModal();
     if (wxID_OK == res) {
-        wxGetApp().load_current_presets();
+        // on_printer_preset_replaced() does nothing when the dialog overwrote the selected preset.
+        if (wxGetApp().preset_bundle->printers.get_selected_preset_name() == previous_printer.preset_name)
+            wxGetApp().load_current_presets();
+        wxGetApp().on_printer_preset_replaced(previous_printer);
         wxGetApp().mainframe->update_side_preset_ui();
         update_ui_from_settings();
         update_all_preset_comboboxes();
@@ -16544,7 +16548,7 @@ void Plater::priv::undo_redo_to(std::vector<UndoRedo::Snapshot>::const_iterator 
         const std::vector<int> &snapshot_types = snapshot_copy.snapshot_data.nozzle_volume_types;
         for (size_t idx = 0; idx < volume_types.size(); ++idx) {
             const bool changed = idx >= snapshot_types.size() || volume_types[idx] != snapshot_types[idx];
-            if (changed && volume_types[idx] != int(nvtHybrid)) // a Hybrid extruder can hold nozzles of both types
+            if (changed && volume_types[idx] != int(nvtHybrid)) // a Hybrid extruder can hold nozzles of several types
                 q->update_filament_volume_map(int(idx), volume_types[idx]);
         }
         if (printer_technology_changed) {

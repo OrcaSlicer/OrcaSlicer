@@ -502,11 +502,7 @@ void reload_local_bundle(const std::string& bundle_id)
             return;
 
         app.on_printer_preset_replaced(previous_printer);
-        app.mainframe->update_side_preset_ui();
-        for (GUI::Tab* tab : app.tabs_list) {
-            tab->reload_config();
-            tab->update_changed_ui();
-        }
+        app.refresh_preset_ui();
         if (GUI::Plater* plater = app.plater())
             plater->sidebar().update_all_preset_comboboxes();
     });
