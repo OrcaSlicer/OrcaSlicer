@@ -13,6 +13,7 @@
 #include "libvgcode/src/DistantColors.hpp"
 
 using libvgcode::Color;
+using libvgcode::ColorWithAlpha;
 using libvgcode::DistantColors;
 using libvgcode::EGCodeExtrusionRole;
 using libvgcode::EMoveType;
@@ -185,6 +186,28 @@ TEST_CASE("A diagonal line counts in every column it clips", "[Libvgcode]")
     CHECK(share_of(*mix, 1) == 32);
 }
 
+TEST_CASE("A line that ends on the border of a column counts in the column before it", "[Libvgcode]")
+{
+    // from x = 1 to x = 4 or back, those of filament 0 with a vertex at x = 3
+    const bool reverse = GENERATE(false, true);
+    CAPTURE(reverse);
+    std::vector<PathVertex> vertices;
+    for (size_t i = 0; i < 40; ++i) {
+        const uint8_t filament = static_cast<uint8_t>(i % 2);
+        vertices.emplace_back(wall_at(reverse ? 4.0f : 1.0f, i, filament));
+        if (filament == 0)
+            vertices.emplace_back(wall_at(3.0f, i, filament));
+        vertices.emplace_back(wall_at(reverse ? 1.0f : 4.0f, i, filament));
+    }
+    DistantColors colors;
+    colors.build(vertices);
+    // layer 20, after ten pairs of layers of five vertices
+    REQUIRE(vertices[51].position[0] == 3.0f);
+    const DistantColors::Mix* mix = colors.get_mix(51);
+    REQUIRE(mix != nullptr);
+    CHECK(share_of(*mix, 1) == 32);
+}
+
 TEST_CASE("A mix and the single filament after it do not run into each other", "[Libvgcode]")
 {
     // a filament of its own, or one of the mix
@@ -272,8 +295,26 @@ TEST_CASE("Thicker layers weigh more in a mix", "[Libvgcode]")
 TEST_CASE("The average of a mix adds up light, not color values", "[Libvgcode]")
 {
     const DistantColors::Mix mix = { { 0, 0, 32 }, { 1, 1, 32 } };
-    const Color color = DistantColors::average(mix, [](const DistantColors::Part& part) -> Color {
-        return part.extruder_id == 0 ? Color{ 255, 0, 100 } : Color{ 0, 0, 100 };
+    const Color color = DistantColors::average(mix, [](const DistantColors::Part& part) -> ColorWithAlpha {
+        return part.extruder_id == 0 ? ColorWithAlpha{ 255, 0, 100, 255 } : ColorWithAlpha{ 0, 0, 100, 255 };
     });
     CHECK(color == Color{ 180, 0, 100 });
+}
+
+TEST_CASE("A translucent filament tints a mix by its opacity", "[Libvgcode]")
+{
+    const DistantColors::Mix mix = { { 0, 0, 32 }, { 1, 1, 32 } };
+    const auto average = [&mix](uint8_t blue_alpha, uint8_t red_alpha) {
+        return DistantColors::average(mix, [=](const DistantColors::Part& part) -> ColorWithAlpha {
+            return part.extruder_id == 0 ? ColorWithAlpha{ 0, 0, 255, blue_alpha } : ColorWithAlpha{ 255, 0, 0, red_alpha };
+        });
+    };
+    // as opaque as each other
+    CHECK(average(255, 255) == Color{ 180, 0, 180 });
+    CHECK(average(100, 100) == Color{ 180, 0, 180 });
+    // a quarter as opaque: a fifth of the light
+    CHECK(average(200, 50) == Color{ 114, 0, 228 });
+    // all but clear
+    CHECK(average(255, 0)[2] >= 254);
+    CHECK(average(0, 0) == Color{ 180, 0, 180 });
 }

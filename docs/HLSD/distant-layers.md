@@ -100,5 +100,7 @@ where the nozzle travels.
 The averages are computed once per load and kept as shares of each filament, so that a change of
 filament color or of view only looks the colors up again. They are averaged as light rather than as
 color values, as neighboring pixels add up in the eye, and stored in a second color buffer which the
-shader blends with the first. The end layers of the visible range keep their real colors, so that a cut
-always shows the filament printed there.
+shader blends with the first. Where filaments are drawn translucent, each counts by its opacity, and the
+layers keep their own: a nearly clear filament tints the mix as little as it does up close. The end
+layers of the visible range keep their real colors, so that a cut always shows the filament printed
+there.

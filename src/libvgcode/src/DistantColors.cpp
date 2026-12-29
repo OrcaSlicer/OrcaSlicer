@@ -69,15 +69,19 @@ Stretch stretch_at(const PathVertex& v, const Vec3& position, uint32_t id, uint3
 // Calls fn with a point in each of the columns the line from start to end crosses between its two ends.
 template<typename Fn> void for_each_column_between(const Vec3& start, const Vec3& end, std::vector<float>& crossings, const Fn& fn)
 {
-    // where the line passes from one column to the next, from 0 at its start to 1 at its end
+    // where the line passes from one column to the next, from 0 at its start to 1 at its end; an end on a border
+    // counts, as the line has crossed the column before it
     crossings.clear();
     for (size_t axis = 0; axis < 2; ++axis) {
         const auto [low, high] = std::minmax(start[axis], end[axis]);
-        for (int64_t cell = static_cast<int64_t>(std::floor(low / COLUMN_SIZE)) + 1; static_cast<float>(cell) * COLUMN_SIZE < high; ++cell)
+        for (int64_t cell = static_cast<int64_t>(std::floor(low / COLUMN_SIZE)) + 1; static_cast<float>(cell) * COLUMN_SIZE <= high; ++cell)
             crossings.emplace_back((static_cast<float>(cell) * COLUMN_SIZE - start[axis]) / (end[axis] - start[axis]));
     }
     std::sort(crossings.begin(), crossings.end());
     for (size_t i = 1; i < crossings.size(); ++i) {
+        // through the corner of a column
+        if (crossings[i - 1] == crossings[i])
+            continue;
         const float t = 0.5f * (crossings[i - 1] + crossings[i]);
         fn({ start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1]), end[2] });
     }
@@ -278,21 +282,23 @@ const DistantColors::Mix* DistantColors::get_mix(size_t vertex_id) const
     return &m_mixes[m_mix_ids[vertex_id] - 1];
 }
 
-Color DistantColors::average(const Mix& mix, const std::function<Color(const Part&)>& color_of)
+Color DistantColors::average(const Mix& mix, const std::function<ColorWithAlpha(const Part&)>& color_of)
 {
     // light adds up linearly, the components of a color go by its square root or so
     std::array<float, 3> sum = { 0.0f, 0.0f, 0.0f };
-    float shares = 0.0f;
+    float weights = 0.0f;
     for (const Part& part : mix) {
-        const Color color = color_of(part);
+        const ColorWithAlpha color = color_of(part);
+        // a part shows as much of its color as it is opaque; at least a bit, for a mix of clear parts to have a color
+        const float weight = static_cast<float>(part.share) * static_cast<float>(std::max<uint8_t>(color[3], 1));
         for (size_t i = 0; i < sum.size(); ++i)
-            sum[i] += static_cast<float>(part.share) * static_cast<float>(color[i]) * static_cast<float>(color[i]);
-        shares += static_cast<float>(part.share);
+            sum[i] += weight * static_cast<float>(color[i]) * static_cast<float>(color[i]);
+        weights += weight;
     }
     Color ret = { 0, 0, 0 };
-    if (shares > 0.0f) {
+    if (weights > 0.0f) {
         for (size_t i = 0; i < sum.size(); ++i)
-            ret[i] = static_cast<uint8_t>(std::min(std::lround(std::sqrt(sum[i] / shares)), 255L));
+            ret[i] = static_cast<uint8_t>(std::min(std::lround(std::sqrt(sum[i] / weights)), 255L));
     }
     return ret;
 }

@@ -47,8 +47,9 @@ public:
 
     // The mix the vertex at the given index is part of, null where the filament does not alternate.
     const Mix* get_mix(size_t vertex_id) const;
-    // The average of a mix, as the eye adds up its layers, given the color of each of its parts.
-    static Color average(const Mix& mix, const std::function<Color(const Part&)>& color_of);
+    // The average of a mix, as the eye adds up its layers, given the color and the opacity of each of its parts.
+    // It is for layers that keep the opacity of their own.
+    static Color average(const Mix& mix, const std::function<ColorWithAlpha(const Part&)>& color_of);
 
     size_t size_in_bytes_cpu() const;
 

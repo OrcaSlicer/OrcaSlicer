@@ -1611,9 +1611,9 @@ void ViewerImpl::update_distant_colors()
             const DistantColors::Mix* mix = m_distant_colors.get_mix(i);
             if (mix == nullptr || (!by_tool && m_layers.layer_contains_colorprint_options(static_cast<size_t>(m_vertices[i].layer_id))))
                 continue;
-            const Color color = DistantColors::average(*mix, [this, by_tool](const DistantColors::Part& part) -> Color {
+            const Color color = DistantColors::average(*mix, [this, by_tool](const DistantColors::Part& part) -> ColorWithAlpha {
                 const ColorWithAlpha& c = by_tool ? m_tool_colors[part.extruder_id] : m_color_print_colors[part.color_id % m_color_print_colors.size()];
-                return { c[0], c[1], c[2] };
+                return { c[0], c[1], c[2], m_settings.translucent_filaments ? c[3] : uint8_t(255) };
             });
             colors[i] = { color[0], color[1], color[2], colors[i][3] };
         }
