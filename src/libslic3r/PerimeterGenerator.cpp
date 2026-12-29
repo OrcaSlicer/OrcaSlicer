@@ -2856,7 +2856,6 @@ void PerimeterGenerator::process_arachne()
             // These walls are all the island prints, so keep their last line however short. The inner walls generated
             // below use input_params: they sit inside an outer wall that is already printed.
             input_params_tmp.keep_last_printed_line = true;
-            input_params_tmp.sharp_corners_wall_count = size_t(inner_loop_number + 2);
 
             Polygons   last_p = to_polygons(last);
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),

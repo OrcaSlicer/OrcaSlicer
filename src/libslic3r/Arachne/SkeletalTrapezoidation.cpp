@@ -346,13 +346,13 @@ Points SkeletalTrapezoidation::discretize(const VD::edge_type& vd_edge, const st
 SkeletalTrapezoidation::SkeletalTrapezoidation(const Polygons& polys, const BeadingStrategy& beading_strategy,
                                                double transitioning_angle, coord_t discretization_step_size,
                                                coord_t transition_filter_dist, coord_t allowed_filter_deviation,
-                                               coord_t beading_propagation_transition_dist, coord_t sharp_corners_radius
+                                               coord_t beading_propagation_transition_dist, bool sharp_corners
     ): transitioning_angle(transitioning_angle),
     discretization_step_size(discretization_step_size),
     transition_filter_dist(transition_filter_dist),
     allowed_filter_deviation(allowed_filter_deviation),
     beading_propagation_transition_dist(beading_propagation_transition_dist),
-    sharp_corners_radius(sharp_corners_radius),
+    sharp_corners(sharp_corners),
     beading_strategy(beading_strategy)
 {
     constructFromPolygons(polys);
@@ -367,6 +367,10 @@ struct SkeletalTrapezoidation::Source
 
     bool   is_mitered() const { return normals.size() == 2; }
     double side_distance(const Vec2d &p, size_t side) const { return normals[side].dot(p - start.cast<double>()); }
+    double distance(const Vec2d &p) const
+    {
+        return normals.empty() ? (p - start.cast<double>()).norm() : std::max(side_distance(p, 0), side_distance(p, normals.size() - 1));
+    }
 };
 
 SkeletalTrapezoidation::Source SkeletalTrapezoidation::makeSource(const VD::cell_type &cell, const std::vector<Segment> &segments, edge_t *first_edge) const
@@ -446,7 +450,7 @@ void SkeletalTrapezoidation::sharpenInnerCorners(std::vector<Source> &sources)
             if (to_sources.col(2).maxCoeff() - to_sources.col(2).minCoeff() < scaled<double>(0.0005)) {
                 node.p                         = p.cast<coord_t>();
                 node.data.distance_to_boundary = coord_t(distance);
-                return distance > scaled<double>(0.005) && distance < sharp_corners_radius;
+                return distance > scaled<double>(0.005);
             }
             const Eigen::MatrixX2d A = to_sources.leftCols<2>().rowwise() - to_sources.leftCols<2>().colwise().mean();
             const Eigen::VectorXd  b = (distance - to_sources.col(2).array()).matrix();
@@ -524,8 +528,54 @@ void SkeletalTrapezoidation::sharpenInnerCorners(std::vector<Source> &sources)
         }
     }
 
-    // Walking up the graph would never end on a ring of nodes that are all as far from the boundary.
     coord_t step = 0;
+    // A line turns on the bisector of a corner. Without a rib there, its width would change along the whole edge.
+    for (const Source &source : sources) {
+        if (!source.is_mitered())
+            continue;
+        const auto off_bisector = [&source](const node_t *node) { return source.side_distance(node->p.cast<double>(), 0) - source.side_distance(node->p.cast<double>(), 1); };
+        std::vector<edge_t *> crossing;
+        for (edge_t *edge = source.first; edge; edge = edge->next)
+            if (edge->data.type == SkeletalTrapezoidationEdge::EdgeType::EXTRA_VD) {
+                if (!edge->next)
+                    edge = edge->twin;
+            } else if (edge->twin && edge->from->data.mitered && edge->to->data.mitered && off_bisector(edge->from) * off_bisector(edge->to) < 0. &&
+                       std::min(std::abs(off_bisector(edge->from)), std::abs(off_bisector(edge->to))) > scaled<double>(0.002))
+                crossing.emplace_back(edge);
+        for (edge_t *edge : crossing) {
+            const Source *opposite = nullptr;
+            for (const auto &[node, foot] : {std::make_pair(edge->from, edge->twin->next ? edge->twin->next->to : nullptr), std::make_pair(edge->to, edge->twin->prev ? edge->twin->prev->from : nullptr)})
+                if (const auto it = skeleton.find(node); it != skeleton.end())
+                    for (const auto &rib : it->second.ribs)
+                        if (rib.first == foot)
+                            opposite = &sources[rib.second];
+            if (!opposite)
+                continue;
+
+            // Halve the way to the place that is as far from the opposite source.
+            const Vec2d corner = source.start.cast<double>(), bisector = (source.normals[0] + source.normals[1]).normalized();
+            const auto  distance_at = [&](double along) { return along * bisector.dot(source.normals[0]); };
+            double near = 0., far = 2. * std::max((edge->from->p.cast<double>() - corner).norm(), (edge->to->p.cast<double>() - corner).norm());
+            if (opposite->distance(corner + far * bisector) > distance_at(far))
+                continue;
+            while (far - near > 1.) {
+                const double mid = (near + far) / 2.;
+                (opposite->distance(corner + mid * bisector) > distance_at(mid) ? near : far) = mid;
+            }
+
+            edge_t *second = graph.insertNode(edge, (corner + near * bisector).cast<coord_t>(), -1);
+            node_t *node   = second->from;
+            for (edge_t *half : {edge, edge->twin, second, second->twin})
+                half->data = SkeletalTrapezoidationEdge();
+            for (edge_t *rib : {second->prev, second->prev->twin, edge->twin->prev, edge->twin->prev->twin})
+                rib->data = SkeletalTrapezoidationEdge(SkeletalTrapezoidationEdge::EdgeType::EXTRA_VD);
+            node->p                         = (corner + near * bisector).cast<coord_t>();
+            node->data.distance_to_boundary = coord_t(distance_at(near)) + 1 + step++ % 50;
+            node->data.mitered              = true;
+        }
+    }
+
+    // Walking up the graph would never end on a ring of nodes that are all as far from the boundary.
     for (auto &[node, from] : skeleton)
         if (node->data.mitered)
             node->data.distance_to_boundary += 1 + step++ % 50;
@@ -621,7 +671,7 @@ void SkeletalTrapezoidation::constructFromPolygons(const Polygons& polys)
         transferEdge(start_source_point, Geometry::VoronoiUtils::to_point(starting_voronoi_edge->vertex1()).cast<coord_t>(), *starting_voronoi_edge, prev_edge, start_source_point, end_source_point, segments);
         node_t *starting_node                    = vd_node_to_he_node[starting_voronoi_edge->vertex0()];
         starting_node->data.distance_to_boundary = 0;
-        if (sharp_corners_radius > 0)
+        if (sharp_corners)
             sources.emplace_back(makeSource(cell, segments, prev_edge));
 
         graph.makeRib(prev_edge, start_source_point, end_source_point);

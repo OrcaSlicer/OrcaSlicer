@@ -68,7 +68,7 @@ class SkeletalTrapezoidation
     coord_t transition_filter_dist; //!< Filter transition mids (i.e. anchors) closer together than this
     coord_t allowed_filter_deviation; //!< The allowed line width deviation induced by filtering
     coord_t beading_propagation_transition_dist; //!< When there are different beadings propagated from below and from above, use this transitioning distance
-    coord_t sharp_corners_radius; //!< Miter the inner corners where the skeleton is no further than this from the boundary, 0 for none
+    bool sharp_corners; //!< Whether lines turn at a point round sharp inner corners
     //!< Filter areas marked as 'central' smaller than this
     inline coord_t central_filter_dist() { return scaled<coord_t>(0.02); }
     //!< Generic arithmatic inaccuracy. Only used to determine whether a transition really needs to insert an extra edge.
@@ -104,8 +104,8 @@ public:
      * \param beading_propagation_transition_dist When there are different
      * beadings propagated from below and from above, use this transitioning
      * distance.
-     * \param sharp_corners_radius Lines turn at a point round the sharp inner
-     * corners of parts up to this far across to either side. 0 rounds them all.
+     * \param sharp_corners Whether lines turn at a point round sharp inner
+     * corners.
      */
     SkeletalTrapezoidation(const Polygons& polys,
                            const BeadingStrategy& beading_strategy,
@@ -114,7 +114,7 @@ public:
     , coord_t transition_filter_dist
     , coord_t allowed_filter_deviation
     , coord_t beading_propagation_transition_dist
-    , coord_t sharp_corners_radius = 0);
+    , bool sharp_corners = false);
 
     /*!
      * A skeletal graph through the polygons that we need to fill with beads.

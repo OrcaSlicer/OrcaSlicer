@@ -699,6 +699,14 @@ TEST_CASE("Arachne walls turn sharply where plates meet (#4897)", "[Arachne]")
         CHECK(walls_of(outline, 3, false).tiny > 0);
 }
 
+TEST_CASE("Arachne walls of a thin plate keep their width up to a thicker one", "[Arachne]")
+{
+    // Two lines fill the thin plate. Narrower ones would leave a slit between them.
+    const Polygons outline = union_(plates({{{0., -4.}, {0., 4.}}}, 1.1), plates({{{-10., 0.}, {10., 0.}}}, 1.7));
+    const Polygons arm     = plates({{{0., 1.5}, {0., 3.4}}}, 0.4);
+    CHECK(area(diff(arm, walls_of(outline, 2, true).printed)) < 0.01 * area(arm));
+}
+
 TEST_CASE("Arachne walls stay round in a shallow notch", "[Arachne]")
 {
     // The bump sticks out from the strip by less than two lines.
@@ -708,8 +716,20 @@ TEST_CASE("Arachne walls stay round in a shallow notch", "[Arachne]")
     CHECK(walls_of(deep, 2, true).points != walls_of(deep, 2, false).points);
 }
 
-TEST_CASE("Arachne walls stay round where infill is between them", "[Arachne]")
+TEST_CASE("Arachne walls turn sharply where infill is between them", "[Arachne]")
 {
-    const Polygons outline = plates({{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}, 6.);
-    CHECK(walls_of(outline, 2, true).points == walls_of(outline, 2, false).points);
+    const double   thickness = GENERATE(3.2, 6.);
+    const Polygons outline   = plates({{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}, thickness);
+    CAPTURE(thickness);
+
+    // The two lines of 0.4 mm along the sides turn this far inside the corner.
+    for (const double inside : {0.2, 0.6}) {
+        const double at       = thickness / 2. - inside;
+        const auto   turns_at = [&](const Walls &walls) {
+            return std::any_of(walls.points.begin(), walls.points.end(), [&](const Point &p) { return (unscaled(p) - Vec2d(at, at)).norm() < 0.03; });
+        };
+        CAPTURE(inside);
+        CHECK(turns_at(walls_of(outline, 2, true)));
+        CHECK_FALSE(turns_at(walls_of(outline, 2, false)));
+    }
 }

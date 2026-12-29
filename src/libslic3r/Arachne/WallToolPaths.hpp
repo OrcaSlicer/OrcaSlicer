@@ -38,10 +38,8 @@ public:
     bool    is_top_or_bottom_layer           = false;
     // Never remove the last printed line as too short: it is all there is to print of the outline.
     bool    keep_last_printed_line           = false;
-    // Turn at a point round sharp inner corners where the walls fill the whole part.
+    // Turn at a point round sharp inner corners.
     bool    sharp_corners                    = false;
-    // Walls the part gets in all, when more are generated separately inside these.
-    size_t  sharp_corners_wall_count         = 0;
 
     coord_t wall_maximum_resolution = meshfix_maximum_resolution();
     coord_t wall_maximum_deviation  = meshfix_maximum_deviation();

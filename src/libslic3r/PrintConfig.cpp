@@ -10111,7 +10111,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sharp inner corners");
     def->category = L("Quality");
     def->tooltip = L("Walls turn sharply at inner corners instead of rounding them. This avoids tiny loops where thin walls meet. "
-        "Corners stay round next to infill, in shallow notches and at very acute angles.");
+        "Corners stay round in shallow notches and at very acute angles.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
