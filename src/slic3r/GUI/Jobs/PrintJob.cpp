@@ -179,7 +179,8 @@ void PrintJob::process(Ctl &ctl)
     int result = -1;
     std::string http_body;
 
-    const auto mark_lifecycle_started = [this]() {
+    PrintParams params;
+    const auto mark_lifecycle_started = [this, &params]() {
         if (m_lifecycle_started)
             return;
 
@@ -187,6 +188,7 @@ void PrintJob::process(Ctl &ctl)
         start_ctx.name = m_project_name;
         start_ctx.device_id = m_dev_id;
         start_ctx.source = "print_job";
+        start_ctx.set_print_job_mapping(params.plate_index, params.ams_mapping, params.ams_mapping2);
         fire_lifecycle_event(LifecycleEvent::PrintJobStarted, start_ctx);
         m_lifecycle_started = true;
     };
@@ -235,8 +237,6 @@ void PrintJob::process(Ctl &ctl)
     if (curr_plate) {
         this->task_bed_type = bed_type_to_gcode_string(plate_data.is_valid ? plate_data.bed_type : curr_plate->get_bed_type(true));
     }
-
-    PrintParams params;
 
     // local print access
     params.dev_ip = m_dev_ip;

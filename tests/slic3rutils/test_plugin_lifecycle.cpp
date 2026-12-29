@@ -392,6 +392,37 @@ TEST_CASE("Lifecycle hook shutdown drains concurrent dispatch", "[PluginLifecycl
     CHECK(shutdown_finished);
 }
 
+TEST_CASE("Print job events keep the plate and the tray selected for each project filament", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    pybind11::gil_scoped_acquire gil;
+    pybind11::module_::import("orca");
+    LifecycleEventContext ctx;
+    const auto empty = pybind11::cast(ctx);
+    CHECK(empty.attr("index").cast<int>() == -1);
+    CHECK(empty.attr("ams_mapping").cast<std::string>().empty());
+    CHECK(empty.attr("ams_mapping2").cast<std::string>().empty());
+
+    // Filament 4 is unused. Send plate 2 twice, moving filament 5 from tray 4 to the external spool.
+    const std::string prefix = R"([{"ams_id":0,"slot_id":0},{"ams_id":0,"slot_id":1},{"ams_id":0,"slot_id":2},{"ams_id":255,"slot_id":255},)";
+    const auto tray = prefix + R"({"ams_id":0,"slot_id":3}])";
+    ctx.set_print_job_mapping(2, "[0,1,2,-1,3]", tray);
+    const auto first = pybind11::cast(ctx);
+    CHECK(first.attr("index").cast<int>() == 1);
+    CHECK(first.attr("ams_mapping").cast<std::string>() == "[0,1,2,-1,3]");
+    CHECK(first.attr("ams_mapping2").cast<std::string>() == tray);
+    CHECK_THROWS_AS(first.attr("ams_mapping") = "[]", pybind11::error_already_set);
+
+    const auto external = prefix + R"({"ams_id":255,"slot_id":0}])";
+    ctx.set_print_job_mapping(2, "[0,1,2,-1,-1]", external);
+    const auto second = pybind11::cast(ctx);
+    CHECK(second.attr("ams_mapping").cast<std::string>() == "[0,1,2,-1,-1]");
+    CHECK(second.attr("ams_mapping2").cast<std::string>() == external);
+}
+
 TEST_CASE("A discovered script plugin loads and materializes its capability", "[PluginLifecycle][Python]")
 {
     ScopedPluginManager plugin_system;
