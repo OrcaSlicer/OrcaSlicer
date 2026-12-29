@@ -310,13 +310,14 @@ ExtrudeEnd extrude_end_arg(const json& params)
 // up_to_face is a face id of the target body. The mode and target_body are set before this.
 void set_extrude_options(const CadDocument& doc, CadFeature& fe, const json& params, ExtrudeEnd end, double d)
 {
-    fe.flip        = params.value("flip", false);
+    const json flip = params.value("flip", json());
+    fe.flip        = !flip.is_null() && flip.get<bool>();
     fe.taper_deg   = params.value("taper", 0.0);
     fe.extrude_end = end;
     if (end == ExtrudeEnd::TwoSided) fe.distance2  = params.value("distance2", d);
     if (end == ExtrudeEnd::UpToFace) fe.up_to_face = params.value("up_to_face", -1);
     // No flip given: a cut goes into the material, as the card does.
-    if (fe.mode == BooleanMode::Cut && !params.contains("flip"))
+    if (fe.mode == BooleanMode::Cut && flip.is_null())
         fe.flip = doc.default_cut_flip(fe);
 }
 
@@ -710,7 +711,7 @@ std::function<int(const std::string& name)> cad_face_extrude(CadDocument& doc, c
     if (end != ExtrudeEnd::Blind && end != ExtrudeEnd::Symmetric) throw std::runtime_error("a face push/pull ends blind or symmetric");
     if (params.value("taper", 0.0) != 0.0) throw std::runtime_error("taper does not apply to a face push/pull");
     const double      d    = distance_arg(params);
-    const bool        flip = params.value("flip", false);
+    const bool        flip = !params.value("flip", json()).is_null() && params.at("flip").get<bool>();
     // The card joins a picked face's own body by default.
     const BooleanMode mode = operation_arg(params, "auto", kExtrudeOperations).value_or(BooleanMode::Add);
     return [&doc, fi, d, mode, end, flip, b](const std::string& name) {

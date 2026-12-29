@@ -309,7 +309,7 @@
           {"name": "distance2", "type": "number", "unit": "mm", "default": 0, "description": "second-side depth when end=two_sided (else falls back to distance)"},
           {"name": "up_to_face", "type": "integer", "default": -1, "description": "face id (body_describe) of the body the extrude works on, when end=up_to_face"},
           {"name": "taper", "type": "number", "unit": "deg", "default": 0, "description": "draft/taper of the side wall"},
-          {"name": "flip", "type": "boolean", "default": null, "nullable": false, "description": "extrude against the sketch plane's normal; leave it out of a cut to have it go into the material"}
+          {"name": "flip", "type": "boolean", "default": null, "description": "extrude against the sketch plane's normal; leave it out of a cut to have it go into the material"}
         ],
         "examples": [
           {

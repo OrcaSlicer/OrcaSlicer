@@ -1350,6 +1350,7 @@ TEST_CASE("extrude cut of a profile on a face of the body goes into it unless fl
     json cut{{"plane", {{"body", 0}, {"face", face_facing(doc, Vec3d(0, 0, 1))}}},
              {"width", 10}, {"height", 10}, {"distance", 4}, {"operation", "cut"}};
 
+    cut["flip"] = nullptr; // null reads as left out
     const int e = GUI::Mcp::cad_plane_extrude(doc, cut)("Sketch", "Extrude");
     CHECK(doc.features[e].flip);
     REQUIRE(doc.recompute());
