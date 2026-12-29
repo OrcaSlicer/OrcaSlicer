@@ -21100,6 +21100,16 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         const bool flashforge_local_api = host_type == htFlashforge && ff_serial_opt != nullptr && !ff_serial_opt->value.empty() &&
                                           ff_code_opt != nullptr && !ff_code_opt->value.empty();
 
+        // "Print" starts the print on a FibreSeek printer, with no upload dialog in between.
+        if (host_type == htMoonraker && !use_3mf &&
+            preset_bundle->printers.get_edited_preset().config.opt_string("slicing_extension") == "fibreseek") {
+            upload_job.switch_to_device_tab    = true;
+            upload_job.upload_data.upload_path = default_output_file.filename();
+            upload_job.upload_data.post_action = PrintHostPostUploadAction::StartPrint;
+            p->export_gcode(fs::path(), false, std::move(upload_job));
+            return;
+        }
+
         std::unique_ptr<PrintHostSendDialog> pDlg;
         if (host_type == htElegooLink) {
             pDlg = std::make_unique<ElegooPrintHostSendDialog>(default_output_file, upload_job.printhost->get_post_upload_actions(), groups,
