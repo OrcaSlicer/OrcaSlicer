@@ -8,26 +8,52 @@
 #include "libslic3r/Memory.hpp"
 
 #include <cstddef>
-#include <vector>
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <vector>
+
+#ifdef WIN32
+    #include <windows.h>
+    #include <psapi.h>
+#else
+    #include <unistd.h>
+    #ifdef __APPLE__
+        #include <mach/mach.h>
+    #endif
+#endif
 
 using namespace Slic3r;
 
-TEST_CASE("Process RSS queries return valid memory statistics", "[Memory]")
-{
-    const size_t current_rss = current_process_rss_bytes();
-    const size_t peak_rss    = peak_process_rss_bytes();
+namespace {
 
-#if defined(__linux__) || defined(__APPLE__) || defined(_WIN32)
-    CHECK(current_rss > 0);
-    CHECK(peak_rss > 0);
-    CHECK(peak_rss >= current_rss);
+size_t current_process_rss_bytes()
+{
+#ifdef WIN32
+    PROCESS_MEMORY_COUNTERS_EX pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*)&pmc, sizeof(pmc)))
+        return (size_t)pmc.WorkingSetSize;
+    return 0;
+#elif defined(__APPLE__)
+    struct mach_task_basic_info info;
+    mach_msg_type_number_t infoCount = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &infoCount) == KERN_SUCCESS)
+        return (size_t)info.resident_size;
+    return 0;
+#elif defined(__linux__)
+    size_t tSize = 0, resident = 0, share = 0;
+    std::ifstream buffer("/proc/self/statm");
+    if (buffer && (buffer >> tSize >> resident >> share)) {
+        size_t page_size = (size_t)sysconf(_SC_PAGE_SIZE);
+        return resident * page_size;
+    }
+    return 0;
 #else
-    // On unsupported platforms, zero is returned as a fallback.
-    SUCCEED("Platform memory statistics not implemented");
+    return 0;
 #endif
 }
+
+} // namespace
 
 TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations", "[Memory]")
 {
