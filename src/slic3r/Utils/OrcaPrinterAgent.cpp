@@ -84,6 +84,7 @@ struct OrcaDeviceCapabilities
     bool tool_select      = false; // support_tool_select
     bool files_batch      = false; // support_files_batch
     bool history_delete   = false; // support_print_history_delete
+    bool nozzle_rack_control = false; // support_nozzle_rack_control
     // The flags that offer a print's own options, each calibration at its level 0 to 2 (OPCP 07, Job options).
     bool timelapse                 = false; // support_timelapse
     int  bed_leveling              = 0;     // support_bed_leveling
@@ -150,6 +151,8 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
         return capabilities.tool_select;
     if (command == "info.delete_print_history")
         return capabilities.history_delete;
+    if (command == "print.nozzle_rack_move" || command == "print.nozzle_rack_read" || command == "print.nozzle_rack_confirm")
+        return capabilities.nozzle_rack_control;
     return true;
 }
 
@@ -835,6 +838,7 @@ bool read_usable_manifest(const nlohmann::json& info, OrcaDeviceCapabilities& ca
             read_bool(*flags_it, "support_tool_select", capabilities.tool_select);
             read_bool(*flags_it, "support_files_batch", capabilities.files_batch);
             read_bool(*flags_it, "support_print_history_delete", capabilities.history_delete);
+            read_bool(*flags_it, "support_nozzle_rack_control", capabilities.nozzle_rack_control);
         }
         if (const auto topology_it = caps_it->find("topology"); topology_it != caps_it->end() && topology_it->is_object()) {
             if (const auto units_it = topology_it->find("material_units"); units_it != topology_it->end() && units_it->is_array())

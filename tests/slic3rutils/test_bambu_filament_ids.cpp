@@ -470,6 +470,36 @@ TEST_CASE("Fan, nozzle and extrude commands reach each Bambu printer in the form
     }
 }
 
+TEST_CASE("Nozzle rack commands translate to Bambu's rack commands", "[BambuFilamentIds][BambuOutbound]")
+{
+    BBLPrinterAgent bbl;
+    const auto send = [&bbl](const json& request) {
+        std::string payload = request.dump();
+        REQUIRE(bbl.prepare_outgoing_payload("dev", payload) == 0);
+        return json::parse(payload);
+    };
+
+    CHECK(send(OPCP::print::nozzle_rack_move(7, "rack-a", "center")) ==
+          json{{"print", {{"command", "nozzle_holder_ctrl"}, {"sequence_id", "7"}, {"action", 0}}}});
+    CHECK(send(OPCP::print::nozzle_rack_move(7, "rack-a", "a_top")) ==
+          json{{"print", {{"command", "nozzle_holder_ctrl"}, {"sequence_id", "7"}, {"action", 1}}}});
+    CHECK(send(OPCP::print::nozzle_rack_move(7, "rack-a", "b_top")) ==
+          json{{"print", {{"command", "nozzle_holder_ctrl"}, {"sequence_id", "7"}, {"action", 2}}}});
+    CHECK(send(OPCP::print::nozzle_rack_read(7, "rack-a", 1)) ==
+          json{{"print", {{"command", "holder_nozzle_refresh"}, {"sequence_id", "7"}, {"id", 17}}}});
+    CHECK(send(OPCP::print::nozzle_rack_read(7, "rack-a")) ==
+          json{{"print", {{"command", "holder_nozzle_refresh"}, {"sequence_id", "7"}, {"id", 255}}}});
+    CHECK(send(OPCP::print::nozzle_rack_confirm(7, "rack-a", 0)) ==
+          json{{"print", {{"command", "nozzle_info_confirm"}, {"sequence_id", "7"}, {"id", 16}}}});
+    CHECK(send(OPCP::print::nozzle_rack_confirm(7, "rack-a")) ==
+          json{{"print", {{"command", "nozzle_info_confirm"}, {"sequence_id", "7"}, {"id", 255}}}});
+
+    std::string bad_move = OPCP::print::nozzle_rack_move(7, "rack-a", "unknown").dump();
+    CHECK(bbl.prepare_outgoing_payload("dev", bad_move) < 0);
+    std::string bad_read = OPCP::print::nozzle_rack_read(7, "rack-a", -1).dump();
+    CHECK(bbl.prepare_outgoing_payload("dev", bad_read) < 0);
+}
+
 TEST_CASE("Fan, nozzle and extrude commands are sent as they are until the printer has reported",
           "[BambuFilamentIds][BambuOutbound]")
 {

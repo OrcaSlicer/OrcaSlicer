@@ -18,12 +18,6 @@ namespace Slic3r {
 
         MachineObject* obj_ =  m_owner->GetOwner();
 
-        // mc_for_ams_firmware_upgrade is not an OPCP command (OPCP 12, Reserved): a protocol printer
-        // answers it -19.
-        if (obj_ && obj_->is_opcp()) {
-            return -1;
-        }
-
         json command_json;
         command_json["upgrade"]["command"] = "mc_for_ams_firmware_upgrade";
         const int sequence_id = obj_->m_sequence_id++;

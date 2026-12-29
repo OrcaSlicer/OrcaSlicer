@@ -880,6 +880,9 @@ public:
     bool is_support_files_batch{false};  // OPCP manifest support_files_batch
     bool is_support_print_history_delete{false}; // OPCP manifest support_print_history_delete
     bool is_support_refresh_nozzle{false};
+    bool is_support_nozzle_rack_control{false}; // OPCP manifest support_nozzle_rack_control
+    bool is_support_xcam_refined_detectors{false}; // BBL manifest translation: refined detector UI
+    bool is_support_nozzle_auto_mapping{false}; // BBL manifest translation: printer-side auto nozzle mapping
 
       // refine printer function options
     bool is_support_spaghetti_detection{false};

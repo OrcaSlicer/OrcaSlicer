@@ -2079,7 +2079,7 @@ int MachineObject::command_set_nozzle_new(int nozzle_id, int temp)
 
 int MachineObject::command_refresh_nozzle(){
     // print.refresh_nozzle is gated on support_refresh_nozzle (OPCP 05, print.refresh_nozzle).
-    if (is_opcp() && !is_support_refresh_nozzle)
+    if (!is_support_refresh_nozzle)
         return -1;
     json j = OPCP::print::refresh_nozzle(MachineObject::m_sequence_id++);
 
@@ -2900,10 +2900,6 @@ int MachineObject::command_xcam_control_ai_monitoring(bool on_off, std::string l
 int MachineObject::command_xcam_control_spaghetti_detection(bool on_off, std::string lvl)
 {
 
-    // OPCP gives spaghetti_detector no signal and offers it from nowhere (OPCP 08, Camera AI
-    // modules); on the OPCP path its status is read onto xcam_ai_monitoring instead.
-    if (is_opcp())
-        return -1;
     xcam_spaghetti_detection       = on_off;
     xcam_ai_monitoring_hold_start  = time(nullptr);
     xcam_spaghetti_detection_sensitivity = lvl;
@@ -5552,12 +5548,9 @@ void MachineObject::parse_opcp_camera_state(json& jj)
     } catch (...) {}
 
     try {
-        const bool refined_detector_support =
-            is_support_spaghetti_detection || is_support_purgechutepileup_detection ||
-            is_support_nozzleclumping_detection || is_support_airprinting_detection;
-        // OPCP gives each detector its own gate and has no "refined" mode: the AI monitoring switch
-        // stays where its own flag puts it (OPCP 08, Camera AI modules).
-        xcam_disable_ai_detection_display = !is_opcp() && xcam != nullptr && refined_detector_support;
+        // BBL reports its refined detectors in place of the legacy AI monitoring row; OPCP gives each
+        // detector its own gate and keeps the AI monitoring switch under its own flag.
+        xcam_disable_ai_detection_display = xcam != nullptr && is_support_xcam_refined_detectors;
 
         if (xcam) {
             const json& xcam_json = *xcam;
@@ -6639,6 +6632,9 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_timelapse", is_support_timelapse);
     parse_bool("support_user_preset", is_support_user_preset);
     parse_bool("support_refresh_nozzle", is_support_refresh_nozzle);
+    parse_bool("support_nozzle_rack_control", is_support_nozzle_rack_control);
+    parse_bool("support_xcam_refined_detectors", is_support_xcam_refined_detectors);
+    parse_bool("support_nozzle_auto_mapping", is_support_nozzle_auto_mapping);
     parse_bool("support_build_plate_marker_detect", is_support_build_plate_marker_detect);
     parse_bool("support_internal_timelapse", is_support_internal_timelapse);
     parse_bool("support_upgrade_kit", is_support_upgrade_kit);

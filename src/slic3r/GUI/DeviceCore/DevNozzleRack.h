@@ -106,6 +106,8 @@ public:
 public:
     // Is supported by the printer
     bool IsSupported() const { return m_is_supported; };
+    // Whether the Printer advertises the OPCP nozzle rack control commands.
+    bool CanControl() const;
     // Each rack hotend is fed by its own AMS slot (P3C), so the slot also picks the hotend.
     bool IsDirectConnectedRack() const;
     void SetSupported(bool supported) { m_is_supported = supported; }
@@ -176,19 +178,8 @@ public:
     void CtrlRackReadAll(bool gui_check = false) const;
     bool CtrlCanReadAll() const;
 
-    // the upgrade is not supported
-    // the GUI interface is removed
-    int CtrlRackUpgradeExtruderNozzle() const;
-    int CtrlRackUpgradeRackNozzle(int rack_nozzle_id) const;;
-    int CtrlRackUpgradeAll() const;;
-    bool CtrlCanUpdateAll() const;
-
 private:
-    int CtrlRackUpgrade(const std::string& module_str) const;
-
-    // The rack's commands are not OPCP commands (OPCP 12, Reserved): a protocol printer answers each
-    // -19, so none is sent to one.
-    bool IsOpcp() const;
+    std::string PrimaryRackId() const;
 
     bool CheckRackMoveWarningDlg() const;
 

@@ -2840,7 +2840,7 @@ void StatusBasePanel::show_filament_load_group(bool show)
 
 void StatusBasePanel::jump_to_Rack()
 {
-    if (obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported()) {
+    if (obj && obj->GetNozzleSystem()->GetNozzleRack()->CanControl()) {
         m_ams_rack_switch->updateState("right");
         m_ams_control_box->Show(false);
         m_panel_nozzle_rack->Show(true);
@@ -6448,7 +6448,7 @@ void StatusPanel::update_rack(MachineObject *obj)
     // Rack switch + live rack panel are shown only for printers whose nozzle system reports a rack
     // (H2C). Every other Bambu printer keeps the switch hidden and the panel collapsed -> the AMS
     // monitor page is unchanged for X1/P1/A1/H2D/H2S.
-    if (obj && obj->GetNozzleSystem()->GetNozzleRack()->IsSupported()) {
+    if (obj && obj->GetNozzleSystem()->GetNozzleRack()->CanControl()) {
         m_ams_rack_switch->Show();
         m_panel_nozzle_rack->UpdateRackInfo(obj->GetNozzleSystem()->GetNozzleRack());
     } else {

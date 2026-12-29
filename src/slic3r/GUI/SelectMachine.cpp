@@ -1976,6 +1976,9 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV1(MachineObject* obj
     if (!(obj_->GetNozzleSystem() && obj_->GetNozzleSystem()->GetNozzleRack()->IsSupported()))
         return true; // no need to check if the printer has no nozzle rack
 
+    if (!obj_->is_support_nozzle_auto_mapping)
+        return true; // the printer has no automatic nozzle mapping
+
     if (!use_dynamic_nozzle_map())
         return true;
 
@@ -2039,6 +2042,9 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
 
     if (!(obj_->GetNozzleSystem() && obj_->GetNozzleSystem()->GetNozzleRack()->IsSupported()))
         return true; // no need to check if the printer has no nozzle rack
+
+    if (!obj_->is_support_nozzle_auto_mapping)
+        return true; // the printer has no automatic nozzle mapping
 
     if (m_print_type != FROM_NORMAL)
         return true; // there is no slicing data when printing from sdcard
