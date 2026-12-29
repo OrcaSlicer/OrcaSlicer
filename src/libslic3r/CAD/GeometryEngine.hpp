@@ -65,8 +65,6 @@ public:
     // refuses more than LIMIT.
     static constexpr size_t MESH_IMPORT_TRIANGLE_WARN  = 50000;
     static constexpr size_t MESH_IMPORT_TRIANGLE_LIMIT = 200000;
-    // Empty when a mesh of n_tris triangles may be converted, else why not and what to do instead.
-    static std::string mesh_import_limit_error(size_t n_tris);
 
     struct MassProps {
         double volume{0.0};
