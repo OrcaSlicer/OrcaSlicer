@@ -9040,6 +9040,15 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     extruder_ams_counts.resize(extruders_count);
 }
 
+int PresetBundle::layer_height_tool_count() const
+{
+    const auto &printer = printers.get_edited_preset().config;
+    const auto *rack = printer.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (rack && rack->value && get_printer_extruder_count() == 1)
+        return int(get_default_nozzle_volume_slots(printer, 0).size());
+    return get_printer_extruder_count();
+}
+
 bool PresetBundle::supports_multi_nozzle_diameter_mode() const
 {
     const DynamicPrintConfig &printer = this->printers.get_edited_preset().config;

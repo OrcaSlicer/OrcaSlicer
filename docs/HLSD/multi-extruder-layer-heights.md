@@ -4,6 +4,8 @@ The process option `extruder_layer_height` stores a height in millimetres for ea
 
 Filaments resolve through manual filament-to-extruder assignments. Conventional independent tools use their tool index. Automatic Bambu filament grouping must be resolved manually because slicing needs to know the extruder before geometry is generated. Different extruders may use different heights even when their nozzle diameters match.
 
+On a single-tool rack such as the H3C, each process and height-range row corresponds to a physical rack position, including empty positions. Use the custom hotend map to assign filaments before slicing with per-slot heights. The shipped process presets inherit the ordinary layer height until an override is set.
+
 Each process height row stays bound to its named physical tool. Selecting another tool or flow variant does not retarget these rows, and copying variant settings does not overwrite them.
 
 ## Nozzle layout changes

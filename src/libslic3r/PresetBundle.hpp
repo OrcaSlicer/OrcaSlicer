@@ -581,6 +581,7 @@ public:
 
     //BBS: add some functions for multiple extruders
     int get_printer_extruder_count() const;
+    int layer_height_tool_count() const;
     bool support_different_extruders() const;
 
     // Orca: Ensure filament_presets is not empty on FFF printers. The slot count is independent

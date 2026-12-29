@@ -34,6 +34,17 @@ static size_t layer_height_extruder(const PrintConfig &config, unsigned int fila
     return config.nozzle_diameter.size() == 1 ? 0 : index;
 }
 
+// A single carriage can carry several hotends. Only the manual map identifies
+// physical slots before slicing. Automatic grouping writes its result later.
+static size_t layer_height_slot(const PrintConfig &config, unsigned int filament)
+{
+    const auto &slots = config.filament_nozzle_map.values;
+    if (config.handle_hotend_as_extruder.value && config.filament_map_mode == fmmNozzleManual &&
+        filament > 0 && filament <= slots.size() && slots[filament - 1] >= 0)
+        return size_t(slots[filament - 1]);
+    return layer_height_extruder(config, filament);
+}
+
 void ExtruderLayerHeightRemapper::reset(const std::vector<double> &diameters, const std::vector<double> &heights)
 {
     m_diameters = diameters;
@@ -105,7 +116,7 @@ bool has_extruder_layer_heights(const PrintConfig &config, const std::vector<uns
 {
     return std::any_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int filament) {
         return !config.extruder_layer_height.values.empty() &&
-               config.extruder_layer_height.get_at(layer_height_extruder(config, filament + 1)) > 0.;
+               config.extruder_layer_height.get_at(layer_height_slot(config, filament + 1)) > 0.;
     });
 }
 
@@ -121,7 +132,7 @@ bool independent_support_layers(const PrintConfig &config, const SlicingParamete
 
 double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback)
 {
-    const size_t extruder = layer_height_extruder(config, filament);
+    const size_t extruder = layer_height_slot(config, filament);
     const auto &heights = config.extruder_layer_height.values;
     const double height = heights.empty() ? 0. : config.extruder_layer_height.get_at(extruder);
     return height == 0. ? fallback : height;
@@ -129,7 +140,7 @@ double extruder_layer_height_for_filament(const PrintConfig &config, unsigned in
 
 bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament)
 {
-    const size_t tool = layer_height_extruder(config, filament);
+    const size_t tool = layer_height_slot(config, filament);
     const auto &heights = region.range_extruder_layer_height;
     return tool < heights.size() && !heights.is_nil(tool) && heights.values[tool] != 0.;
 }
@@ -137,7 +148,7 @@ bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegio
 double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback)
 {
     if (has_range_extruder_layer_height(config, region, filament))
-        return region.range_extruder_layer_height.values[layer_height_extruder(config, filament)];
+        return region.range_extruder_layer_height.values[layer_height_slot(config, filament)];
     const double range_height = region.range_base_layer_height.value;
     if (range_height > 0. && region.range_height_all_extruders.value)
         return range_height;
