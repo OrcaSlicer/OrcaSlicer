@@ -4,6 +4,7 @@
 #include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/read_until.hpp>
+#include <boost/asio/socket_base.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/bind/bind.hpp>
 #include <boost/bind/placeholders.hpp>
@@ -99,9 +100,16 @@ void TCPConsole::handle_read(
             % m_port_name
             % line;
 
-        boost::to_lower(line);
+        if (!line.empty()) {
+            if (!m_last_response.empty())
+                m_last_response.push_back('\n');
+            m_last_response += line;
+        }
 
-        if (line == m_done_string)
+        std::string line_lc = line;
+        boost::to_lower(line_lc);
+
+        if (line_lc == m_done_string)
             transmit_next_command();
         else
             wait_next_line();
@@ -126,8 +134,44 @@ void TCPConsole::handle_write(
             wait_next_line();
         }
         else {
+            if (m_data_progress_callback)
+                m_data_progress_callback(m_send_buffer.size());
             transmit_next_command();
         }
+    }
+}
+
+void TCPConsole::drain_idle_input(std::chrono::milliseconds quiet_for)
+{
+    if (!m_socket.is_open())
+        return;
+
+    // Drop anything already decoded into the streambuf.
+    if (m_recv_buffer.size() > 0)
+        m_recv_buffer.consume(m_recv_buffer.size());
+
+    boost::system::error_code ec;
+    m_socket.non_blocking(true, ec);
+
+    auto quiet_deadline = std::chrono::steady_clock::now() + quiet_for;
+    std::size_t total = 0;
+    while (std::chrono::steady_clock::now() < quiet_deadline) {
+        char        buf[8192];
+        const auto  n = m_socket.read_some(boost::asio::buffer(buf), ec);
+        if (!ec && n > 0) {
+            total += n;
+            quiet_deadline = std::chrono::steady_clock::now() + quiet_for;
+            continue;
+        }
+        if (ec && ec != boost::asio::error::would_block && ec != boost::asio::error::try_again)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    m_socket.non_blocking(false, ec);
+    if (total > 0) {
+        BOOST_LOG_TRIVIAL(warning) << boost::format("TCPConsole: drained %1% leftover bytes from %2%:%3%")
+            % total % m_host_name % m_port_name;
     }
 }
 
@@ -162,19 +206,34 @@ bool TCPConsole::is_deadline_over() const
     return m_deadline < std::chrono::steady_clock::now();
 }
 
-bool TCPConsole::run_queue()
+void TCPConsole::disconnect()
+{
+    boost::system::error_code ignored;
+    if (m_socket.is_open())
+        m_socket.close(ignored);
+    m_is_connected = false;
+}
+
+bool TCPConsole::run_queue(bool disconnect_when_done)
 {
     try {
         // TODO: Add more resets and initializations after previous run (reset() method?..)
+        m_error_code.clear();
+        m_last_response.clear();
         set_deadline_in(m_connect_timeout);
-        m_is_connected = false;
         m_io_context.restart();
 
-        auto endpoints = m_resolver.resolve(m_host_name, m_port_name);
+        if (!m_socket.is_open()) {
+            m_is_connected = false;
+            auto endpoints = m_resolver.resolve(m_host_name, m_port_name);
 
-        m_socket.async_connect(endpoints->endpoint(),
-            boost::bind(&TCPConsole::handle_connect, this, boost::placeholders::_1)
-        );
+            m_socket.async_connect(endpoints->endpoint(),
+                boost::bind(&TCPConsole::handle_connect, this, boost::placeholders::_1)
+            );
+        } else {
+            m_is_connected = true;
+            transmit_next_command();
+        }
 
         // Loop until we get any reasonable result. Negative result is also result.
         // TODO: Rewrite to more graceful way using deadlime_timer
@@ -190,8 +249,8 @@ bool TCPConsole::run_queue()
         if (timeout)
             m_error_code = make_error_code(boost::asio::error::timed_out);
 
-        // Socket is not closed automatically by boost
-        m_socket.close();
+        if (m_error_code || disconnect_when_done)
+            disconnect();
 
         if (m_error_code) {
             // We expect that message is logged in handler
@@ -201,6 +260,7 @@ bool TCPConsole::run_queue()
         // It's expected to have empty queue after successful exchange
         if (!m_cmd_queue.empty()) {
             BOOST_LOG_TRIVIAL(error) << "TCPConsole: command queue is not empty after end of exchange";
+            disconnect();
             return false;
         }
     }
@@ -211,6 +271,7 @@ bool TCPConsole::run_queue()
             % m_port_name
             % e.what();
 
+        disconnect();
         return false;
     }
 
