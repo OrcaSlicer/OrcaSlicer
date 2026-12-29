@@ -3709,6 +3709,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     std::vector<const PrintInstance*> 					print_object_instances_ordering;
     std::vector<const PrintInstance*>::const_iterator 	print_object_instance_sequential_active;
     std::vector<const PrintInstance *>::const_iterator  first_has_extrude_print_object;
+    // What the tool orderings print, by object those of all the objects: tool_ordering is left at that of the last one.
+    std::vector<unsigned int>                           printed_filaments;
     //resize
     first_non_support_filaments.resize(print.config().nozzle_diameter.size(), -1);
     first_filaments.resize(print.config().nozzle_diameter.size(), -1);
@@ -3738,7 +3740,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
                 tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
             }
-            append(writer_filaments, tool_ordering.all_extruders());
+            append(printed_filaments, tool_ordering.all_extruders());
             // Each instance prints the object's layers separately.
             m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*print_object_instance_sequential_active)->print_object}, tool_ordering);
             float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
@@ -3761,6 +3763,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         // Use the extruder IDs collected from Regions and those of the tool orderings, which can also print the prime
         // tower's own filament or the slot of a mixed filament that lost a component. The list has to hold every filament
         // printed: the writer takes the next one for one missing there, or reads past the end.
+        append(writer_filaments, printed_filaments);
         sort_remove_duplicates(writer_filaments);
         this->set_extruders(writer_filaments);
 
@@ -3795,7 +3798,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
         // In non-sequential print, the printing extruders may have been modified by the extruder switches stored in Model::custom_gcode_per_print_z.
         // Therefore initialize the printing extruders from there.
-        this->set_extruders(tool_ordering.all_extruders());
+        printed_filaments = tool_ordering.all_extruders();
+        this->set_extruders(printed_filaments);
         print_object_instances_ordering =
             // By default, order object instances using nearest-neighbor chaining plus
             // 2-opt and crossing-removal post-processing.
@@ -3990,7 +3994,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     //Orca: support max MAXIMUM_EXTRUDER_NUMBER extruders/filaments
     std::vector<unsigned char> is_extruder_used(std::max(size_t(MAXIMUM_EXTRUDER_NUMBER), print.config().filament_diameter.size()), 0);
-    for (unsigned int extruder : tool_ordering.all_extruders())
+    for (unsigned int extruder : printed_filaments)
         is_extruder_used[extruder] = true;
 
     // Orca IMEX: mark the LOGICAL filament slot each active SECONDARY carriage
@@ -4001,7 +4005,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     // into a logical-indexed array marks the wrong slot.
     //
     // The primary is intentionally SKIPPED here — its filament is already
-    // covered by tool_ordering.all_extruders() above (which lists the slots the
+    // covered by printed_filaments above (which lists the slots the
     // objects on the plate are actually assigned to).  Marking the primary
     // again via the pem `first_filament_for_physical_head` fallback would
     // pollute is_extruder_used with the *first* slot routed to the primary's

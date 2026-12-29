@@ -49,6 +49,11 @@ a single mixed slot, or a mixed slot that lost a component and prints as a plain
 one. Without `single_extruder_multi_material`, the first-layer temperatures go
 to the filaments of this list.
 
+Start G-code heats and primes the tools that `is_extruder_used` names. It is
+true for what the tool orderings print, by object those of all the objects, and
+in an IDEX or IQEX parallel mode also for the filaments of the other active
+carriages, but not for a filament that is assigned and prints nothing.
+
 On a Bambu Lab printer, G-code addresses a filament and a nozzle with
 `M1020 S<filament> H<nozzle>`. Filament grouping assigns filaments to available
 nozzles and falls back to the master tool when no better nozzle match exists. A
