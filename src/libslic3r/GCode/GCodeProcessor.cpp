@@ -4989,6 +4989,11 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         ++m_layer_id;
         return;
     }
+    // Files for the FibreSeeker 3 have "; LAYER:<number> [<height>]" instead.
+    if (producers_enabled && boost::starts_with(comment, " LAYER:") && boost::ends_with(comment, "]")) {
+        ++m_layer_id;
+        return;
+    }
 }
 
 bool GCodeProcessor::process_producers_tags(const std::string_view comment)

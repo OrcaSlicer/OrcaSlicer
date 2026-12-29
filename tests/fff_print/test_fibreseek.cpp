@@ -23,6 +23,7 @@
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -270,6 +271,40 @@ TEST_CASE("Files of the vendor's slicer show their fiber and its length", "[Fibr
         ++checked;
     }
     CHECK(checked > 0);
+}
+
+TEST_CASE("The end of the file describes the print, and the file opens with all of its layers", "[FibreSeek]")
+{
+    const std::string gcode = slice({make_cube(40, 40, 4)}, fiber_config(2));
+    CHECK(gcode.find("\n; PRINTING_MODE: Plastic and Composite\n") != std::string::npos);
+
+    const std::string tag = "\n; PRINTINFO: ";
+    REQUIRE(count(gcode, tag) == 1);
+    const size_t         begin = gcode.find(tag) + tag.size();
+    const nlohmann::json info  = nlohmann::json::parse(gcode.substr(begin, gcode.find('\n', begin) - begin));
+    const nlohmann::json model = info["model_info"];
+    CHECK(model["total_layers"] == 20);
+    CHECK(model["total_height"] == 4.);
+    for (const char *axis : {"X", "Y"})
+        CHECK(std::abs(model["boundingbox_max"][axis].get<double>() - model["boundingbox_min"][axis].get<double>() - 40.) < 0.1);
+    CHECK(info["time"] > 60);
+    CHECK(info["extruders"]["0"]["f"]["length"] > 1.);
+    CHECK(info["extruders"]["0"]["p"]["length"] > 0.);
+    CHECK(info["extruders"]["1"]["p"]["length"] > 0.);
+
+    const boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("fibreseek-%%%%%%.gcode");
+    {
+        boost::nowide::ofstream file(path.string());
+        file << gcode;
+    }
+    GCodeProcessor processor;
+    processor.process_file(path.string());
+    boost::filesystem::remove(path);
+    std::set<unsigned int> layers;
+    for (const GCodeProcessorResult::MoveVertex &move : processor.get_result().moves)
+        if (move.type == EMoveType::Extrude)
+            layers.insert(move.layer_id);
+    CHECK(layers.size() == 20);
 }
 
 TEST_CASE("G-code whose fiber fails the check is not exported", "[FibreSeek]")

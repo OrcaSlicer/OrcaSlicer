@@ -10,6 +10,7 @@
 #include "GCode/FiberGCodeCheck.hpp"
 #include "GCode/FiberStrandEmitter.hpp"
 #include "GCode/FibreSeekGCode.hpp"
+#include "GCode/GCodeProcessor.hpp"
 #include "I18N.hpp"
 #include "Layer.hpp"
 #include "LocalesUtils.hpp"
@@ -240,6 +241,34 @@ std::string ContinuousFiberExtension::gcode_before_first_tool(const Print &print
 
 FibreSeekExtension::FibreSeekExtension() : ContinuousFiberExtension(FIBRESEEK_FIBER_TOOL, FIBRESEEK_PLASTIC_TOOL) {}
 
+// What the printer shows about a file, and prepares for, before it reads the moves.
+static FibreSeekPrintInfo print_info(const Print &print, const SlicingExtensionGCodeState &state)
+{
+    const PrintConfig              &config     = print.config();
+    const PrintEstimatedStatistics &statistics = *state.statistics;
+    const auto material = [&](int tool) {
+        FibreSeekPrintInfo::Material out;
+        out.nozzle_diameter   = config.nozzle_diameter.get_at(tool);
+        const size_t filament = state.filament_config_index(tool);
+        if (const auto *names = print.full_print_config().option<ConfigOptionStrings>("filament_settings_id"); names != nullptr && filament < names->values.size())
+            out.name = names->values[filament];
+        out.name = out.name.substr(0, out.name.find(" @"));
+        if (const auto volume = statistics.total_volumes_per_extruder.find(size_t(tool)); volume != statistics.total_volumes_per_extruder.end()) {
+            out.volume = volume->second / 1000.;
+            out.length = volume->second / (0.25 * PI * sqr(config.filament_diameter.get_at(filament))) / 1000.;
+            out.weight = out.volume * config.filament_density.get_at(filament);
+            out.cost   = out.weight * config.filament_cost.get_at(filament) / 1000.;
+        }
+        return out;
+    };
+    FibreSeekPrintInfo info;
+    info.matrix       = material(FIBRESEEK_FIBER_TOOL);
+    info.plastic      = material(FIBRESEEK_PLASTIC_TOOL);
+    info.time         = statistics.modes[size_t(PrintEstimatedStatistics::ETimeMode::Normal)].time;
+    info.layer_height = print.objects().empty() ? 0. : print.objects().front()->config().layer_height.value;
+    return info;
+}
+
 std::optional<std::string> FibreSeekExtension::finish_gcode(const Print &print, const SlicingExtensionGCodeState &state, const std::string &gcode,
                                                             std::vector<size_t> &new_lines) const
 {
@@ -253,7 +282,9 @@ std::optional<std::string> FibreSeekExtension::finish_gcode(const Print &print, 
     options.fiber_temperature         = tool_temperature(FIBRESEEK_FIBER_TOOL);
     options.plastic_temperature       = tool_temperature(FIBRESEEK_PLASTIC_TOOL);
     options.matrix_toolchange_retract = config.fibreseek_toolchange_retract_length.value;
-    std::string transformed           = fibreseek_transform_gcode(gcode, options, &new_lines);
+    if (state.statistics != nullptr)
+        options.print_info = print_info(print, state);
+    std::string transformed = fibreseek_transform_gcode(gcode, options, &new_lines);
     if (has_fiber(print)) {
         FiberHead head;
         head.contact_radius           = config.fibreseek_contact_radius.value;
