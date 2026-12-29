@@ -1253,6 +1253,29 @@ TEST_CASE("Organic outlines cut at a box leave out those that only pass by it", 
     CHECK(organic_outlines_into_box(outlines, box) == Polygons{ crossing, around });
 }
 
+TEST_CASE("Organic outlines cut at a box hold the points they wind round", "[TreeSupport]")
+{
+    using namespace Slic3r;
+    // An outline crossing itself, as the cut at a box leaves one, a small part wound to the left and a large one to the
+    // right: its area has the sign of the large part, and the small one is still held.
+    const Polygon crossing{ { Point::new_scale(0., 0.), Point::new_scale(2., 2.), Point::new_scale(0., 2.),
+        Point::new_scale(2., 0.), Point::new_scale(8., -8.), Point::new_scale(-8., -8.) } };
+    const Point   small = Point::new_scale(1., 1.5), large = Point::new_scale(0., -4.);
+    Polygon       round = make_circle_num_segments(scale_(20.), 16), hole = make_circle_num_segments(scale_(.2), 16);
+    hole.reverse();
+    hole.translate(small);
+    REQUIRE(crossing.area() < 0.);
+    NearPolygons alone, together;
+    alone.append({ crossing });
+    CHECK(alone.hold(small));
+    CHECK_FALSE(alone.hold(large));
+    CHECK_FALSE(alone.hold(Point::new_scale(30., 0.)));
+    together.append({ round, hole });
+    CHECK(together.hold(large));
+    CHECK_FALSE(together.hold(small));
+    CHECK_FALSE(NearPolygons{}.hold(small));
+}
+
 TEST_CASE("Organic bodies are told to be wide as the whole of them taken in tells it", "[TreeSupport][Regression]")
 {
     using namespace Slic3r;
@@ -5128,7 +5151,8 @@ TEST_CASE("Organic passes over the bodies stop at the next layer when the slicin
         bool        at_once = false;
     };
     const std::vector<PassOver> passes{
-        { "fill covered holes", num_layers,
+        // It goes over all the layers at once, then over each of them going down.
+        { "fill covered holes", 2 * num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
                 organic_fill_covered_holes(bodies, none, width, true, cancel); }, true },
         { "keep merged bodies whole", 3 * num_layers,
@@ -5166,11 +5190,17 @@ TEST_CASE("Organic passes over the bodies stop at the next layer when the slicin
         CAPTURE(pass.name);
         std::atomic<size_t> asked = 0;
         run(pass, [&asked] { ++ asked; });
-        CHECK(asked >= pass.asks);
-        asked = 0;
-        CHECK_THROWS_AS(run(pass, [&asked] { if (++ asked == 3) throw CanceledException(); }), CanceledException);
-        if (! pass.at_once)
-            CHECK(asked == 3);
+        const size_t asks = asked;
+        CHECK(asks >= pass.asks);
+        // It stops at whichever request it is told to, also from a layer limited side by side with others.
+        for (size_t at = 1; at <= asks; ++ at) {
+            CAPTURE(at);
+            asked = 0;
+            const Cancel cancel = [&asked, at] { if (++ asked == at) throw CanceledException(); };
+            CHECK_THROWS_AS(run(pass, cancel), CanceledException);
+            if (! pass.at_once)
+                CHECK(asked == at);
+        }
     }
 }
 
@@ -5487,6 +5517,34 @@ TEST_CASE("Organic trees start nowhere that a tree moved off the model already s
     CAPTURE(unscaled(get_extents(trees).min).transpose(), unscaled(get_extents(trees).max).transpose());
     // One tip is 0.8 mm across.
     CHECK(unscaled(get_extents(trees).size().x()) < 0.85);
+}
+
+TEST_CASE("Organic trees end on a solid part they reach a little past", "[TreeSupport][Solid][Regression]")
+{
+    using namespace Slic3r::TreeSupport3D;
+    using namespace many_bodies;
+    // A tree under a solid part of the top layer goes straight down. On one layer the body ends beside it, and the
+    // wall there cuts it. The solid part of the layer below ends 0.08 mm short of its end, less than half a line: the
+    // tree stands on that part and ends. The body of that layer goes on beside the part, with room for a tree that
+    // would hold nothing.
+    TreeSupportSettings settings = tree_settings();
+    settings.min_radius = scaled<coord_t>(0.6);
+    constexpr size_t narrow = roof_layer - 3;
+    const auto       layers = run([](Layers &to, const size_t k) {
+        for (size_t i = 0; i < roof_layer; ++ i) {
+            // The wall takes the last 0.3 mm of the body.
+            to.bodies[i].push_back(rectangle(k, -4., -4., i == narrow ? 4.34 : 8., 8.));
+            if (i < narrow)
+                to.solid[i].push_back(rectangle(k, -3., -3., 2.96, 6.));
+        }
+        to.solid[roof_layer - 1].push_back(rectangle(k, -0.3, -0.3, 0.6, 0.6));
+    }, [&settings](SupportGeneratorLayersPtr &bodies, const Layers &from) {
+        organic_grow_trees_inside_hollow_bodies(bodies, from.roofs, from.model, settings, scaled<coord_t>(0.8),
+            settings.support_line_width);
+    }, 0, 1);
+    const Polygons around{ rectangle(0, -1., -1., 2., 2.) };
+    REQUIRE_FALSE(intersection(layers[narrow].inner_trees, around).empty());
+    CHECK(intersection(layers[narrow - 1].inner_trees, around).empty());
 }
 
 TEST_CASE("Organic trees lean into the walls of a hollow body beside a roof of the layer as they do without it", "[TreeSupport][Material][Regression]")

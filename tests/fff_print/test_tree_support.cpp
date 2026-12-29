@@ -1913,8 +1913,8 @@ TEST_CASE("Organic supports retain contacts under sloped overhangs with small to
 
 TEST_CASE("Organic supports retain contacts under a sloped overhang beside another overhang at small top Z distances", "[TreeSupport][Organic][Regression]")
 {
-    // The slope of the test above, and a flat pad elsewhere in the object whose tips the ordinary placement finds: the
-    // slope keeps its contacts all the same.
+    // A slope as steep as that of the test above, and a flat pad elsewhere in the object whose tips the ordinary
+    // placement finds: the slope keeps its contacts all the same.
     const double gap = GENERATE(0., .02);
     CAPTURE(gap);
     organic_tdd::Fixture input{"sloped-small-gap-pad", {{20., 100., 2., 2.}}};
@@ -4079,7 +4079,9 @@ TEST_CASE("Organic base interfaces leave the top contact of their layer to the i
         CHECK(mm2(intersection(base_material, covered(interface_beads, contact.z))) <
               2. * 4. * side * geometry_tolerance);
     }
-    // Most of both ledges has a contact.
+    // More than half of the two ledges together has a contact: the lower one whole, and the higher one whole where it
+    // touches nothing. Where its first layer touches the lower one, its fill is a bridge shorter than the max bridge
+    // length, which gets no support, and only its walls have a contact.
     CHECK(contact_area > .5 * 2. * side * side);
     // The base prints on the layer of a contact, where the two could meet.
     REQUIRE(with_base > 0);
@@ -12978,28 +12980,6 @@ TEST_CASE("Organic trees inside hollow bodies hold nothing under a Spiral Inset 
         CAPTURE(i);
         CHECK(intersection(bases[i]->inner_trees, near).empty());
     }
-}
-
-TEST_CASE("Organic outlines cut at a box hold the points they wind round", "[TreeSupport][Organic]")
-{
-    // An outline crossing itself, as the cut at a box leaves one, a small part wound to the left and a large one to the
-    // right: its area has the sign of the large part, and the small one is still held.
-    const Polygon crossing{ { Point::new_scale(0., 0.), Point::new_scale(2., 2.), Point::new_scale(0., 2.),
-        Point::new_scale(2., 0.), Point::new_scale(8., -8.), Point::new_scale(-8., -8.) } };
-    const Point   small = Point::new_scale(1., 1.5), large = Point::new_scale(0., -4.);
-    Polygon       round = make_circle_num_segments(scale_(20.), 16), hole = make_circle_num_segments(scale_(.2), 16);
-    hole.reverse();
-    hole.translate(small);
-    REQUIRE(crossing.area() < 0.);
-    NearPolygons alone, together;
-    alone.append({ crossing });
-    CHECK(alone.hold(small));
-    CHECK_FALSE(alone.hold(large));
-    CHECK_FALSE(alone.hold(Point::new_scale(30., 0.)));
-    together.append({ round, hole });
-    CHECK(together.hold(large));
-    CHECK_FALSE(together.hold(small));
-    CHECK_FALSE(NearPolygons{}.hold(small));
 }
 
 TEST_CASE("Organic trees grow in both legs of a hollow body round a plate", "[TreeSupport][Organic][Regression]")

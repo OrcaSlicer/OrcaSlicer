@@ -3317,9 +3317,10 @@ static Polygons bead_reach_near(const NearPolygons &footing, const coord_t width
 }
 
 // Grows the reach of a width for the whole layer, see LayerFooting::find_reaches(), only where the boxes of those of
-// beads that wide are as large together as the layer, or where it has many of them, each of which reads all the points
-// of the outlines near it: Arachne may lay beads of a hundred widths on a layer, most of them one bead each. For the
-// others it is to be grown near each bead, see bead_reach_near().
+// beads that wide are as large together as the box around all of the footing, with the room between the bodies, or
+// where there are many of them, each of which reads all the points of the outlines near it: Arachne may lay beads of
+// a hundred widths on a layer, most of them one bead each. For the others it is to be grown near each bead, see
+// bead_reach_near(): up to 15 of them on one small body grow the same outlines, each for itself.
 static void grow_shared_reaches(LayerFooting &footing, const bool with_model,
     const std::vector<const PiecedBead*> &beads)
 {

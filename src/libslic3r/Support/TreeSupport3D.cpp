@@ -7085,11 +7085,10 @@ enum class Lies : char { Near, Inside, Neither };
 
 // Tells how part lies to outline, the lines of holding, by the distances of points from it, which differ by no more
 // than the points lie apart: outline may leave out the lines farther than limit from the box of the part. That box is
-// split into cells as far as needed. A cell is done with once it lies
-// wholly outside the part or within limit of the outline. A cell the outline does not cross lies inside holding, or
-// outside, as its center does: one inside is split on only if nothing of the part is found farther than limit, to tell
-// whether all of it is Near. left_out are the boxes of the outlines missing from holding: nothing near one counts as
-// inside.
+// split into cells as far as needed. A cell is done with once it lies wholly outside the part or within limit of the
+// outline. A cell the outline does not cross lies inside holding, or outside, as its center does: one inside is split
+// on only if nothing of the part is found farther than limit, to tell whether all of it is Near. left_out are the boxes
+// of the outlines missing from holding: nothing near one counts as inside.
 static Lies organic_lies_within(const ExPolygon &part, const AABBTreeLines::LinesDistancer<Line> &outline,
     const NearPolygons &holding, const std::vector<BoundingBox> &left_out, const double limit)
 {
@@ -8165,8 +8164,7 @@ void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, 
                 }
             };
             // What hangs of each load, see organic_unheld(). On most layers no tip grows, so it is found for all of
-            // them at once, and again only
-            // of the parts a tip grown for a load before it may hold some of.
+            // them at once, and again only of the parts a tip grown for a load before it may hold some of.
             const Polygons     grown_before = grown_in;
             const float        tree_cover   = float(double(width) + move);
             HangingParts       roof_hangs, wall_hangs, solid_hangs, tree_hangs;
