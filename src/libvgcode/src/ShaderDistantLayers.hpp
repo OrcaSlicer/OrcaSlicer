@@ -96,11 +96,13 @@
 "  return vec4(light, distant, gloss ? mean_gloss(mat3(view_matrix) * to_camera, a, b, ha, hb, faces, max(shown, 0.05)) : 0.0, pitch);\n" \
 "}\n" \
 /* Sets the outputs above but for the color. flat_face: the extrusion lies in a top or bottom surface, side by side */ \
-/* with the next, rather than in a wall. face: where on the box the vertex is. */ \
-"void set_distant_light(vec3 position, vec3 right_dir, vec3 up_dir, vec2 height_width, bool flat_face, float face) {\n" \
+/* with the next, rather than in a wall. end_layer: its top is seen as one, but its side is still that of a wall. */ \
+/* face: where on the box the vertex is. */ \
+"void set_distant_light(vec3 position, vec3 right_dir, vec3 up_dir, vec2 height_width, bool flat_face, bool end_layer, float face) {\n" \
 "  distant_gloss = vec4(0.0);\n" \
 "  distant_lights = vec4(0.0);\n" \
-"  distant_face = vec3(face, 0.0, flat_face ? 1.0 : 0.0);\n" \
+"  bool flat_top = flat_face || end_layer;\n" \
+"  distant_face = vec3(face, 0.0, flat_top ? 1.0 : 0.0);\n" \
 "  if (distant_viewport_height <= 0.0)\n" \
 "    return;\n" \
 "  bool ortho = projection_matrix[3][3] == 1.0;\n" \
@@ -113,10 +115,15 @@
 "  float half_width = 0.5 * height_width.y;\n" \
 /* seen from steeply above or below, a wall shows its last layer, not its side */ \
 "  float steep = flat_face ? 1.0 : smoothstep(0.75, 0.95, dot(to_camera, up));\n" \
+/* an end layer shows both its top and its side, each as large as it is turned to the camera */ \
+"  if (end_layer && !flat_face) {\n" \
+"    float top_size = half_width * dot(to_camera, up);\n" \
+"    steep = top_size / max(top_size + half_height * dot(to_camera, right), 1e-6);\n" \
+"  }\n" \
 "  vec4 wall = stack_light(eye_position, to_camera, up, right, half_height, half_width, pixels_per_mm);\n" \
 "  vec4 surface = steep > 0.0 ? stack_light(eye_position, to_camera, right, up, half_width, half_height, pixels_per_mm) : vec4(0.0);\n" \
 "  float pitch = mix(wall.w, surface.w, steep);\n" \
-"  distant_gloss = vec4(flat_face ? surface.z : wall.z, 1.0 - smoothstep(GLOSS_FAR, GLOSS_NEAR, pitch), pitch, 1.0 / pixels_per_mm);\n" \
+"  distant_gloss = vec4(flat_top ? mix(wall.z, surface.z, steep) : wall.z, 1.0 - smoothstep(GLOSS_FAR, GLOSS_NEAR, pitch), pitch, 1.0 / pixels_per_mm);\n" \
 "  distant_face.y = mix(wall.y, surface.y, steep);\n" \
 /* the translucent ones do not turn into the box, and have one light all over */ \
 "  if (alpha < 1.0)\n" \
@@ -126,7 +133,7 @@
 /* how much of the top of a wall shows depends on its slope, and starts from an edge: it keeps some of its light */ \
 /* across, which tells the slopes apart, but not all, as the pixels sample it at random */ \
 "    vec3 top = vec3(world_light(eye_position, right), world_light(eye_position, up), world_light(eye_position, -right));\n" \
-"    distant_lights = vec4(wall.x, flat_face ? surface.xxx : mix(top, vec3(0.5 * top.y + 0.25 * (top.x + top.z)), 0.5));\n" \
+"    distant_lights = vec4(wall.x, flat_top ? surface.xxx : mix(top, vec3(0.5 * top.y + 0.25 * (top.x + top.z)), 0.5));\n" \
 "  }\n" \
 "}\n" \
 /* How far the end of an extrusion goes on, outside of the turn, to meet the next one. offset: from the end, along */ \

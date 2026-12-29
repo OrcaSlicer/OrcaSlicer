@@ -1,3 +1,4 @@
+// ORCA: not part of upstream libvgcode, see DistantColors.hpp
 #include "DistantColors.hpp"
 
 #include "../include/PathVertex.hpp"

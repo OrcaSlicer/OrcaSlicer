@@ -13,7 +13,7 @@
 namespace libvgcode {
 
 //
-// The colors of a print whose filament alternates from layer to layer, as a mixed filament does, once
+// ORCA: the colors of a print whose filament alternates from layer to layer, as a mixed filament does, once
 // the layers are too thin on screen to be told apart: each stretch takes the average of the layers
 // above and below it. See docs/HLSD/distant-layers.md.
 //

@@ -39,8 +39,9 @@ would alias, and none would light every slope alike.
 
 What lies in a top or bottom surface is stacked sideways instead: the next extrusion is beside it, not
 above it. These roles carry a flag in the `w` of their position, next to the layer and the joint flag.
-Walls seen from steeply above are treated the same way, as are the layers at the ends of the visible
-range, whose open faces are what the user is looking at.
+Walls seen from steeply above are treated the same way. The layers at the ends of the visible range show
+both an open face and the side of a wall. They take each by how much of it is turned to the camera, so
+that from the side they get their detail back along with the layers next to them.
 
 ## Highlight
 

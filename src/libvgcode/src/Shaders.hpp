@@ -243,7 +243,7 @@ VGCODE_DISTANT_LAYERS_GLSL
 "  bool cap = vertex_id == 2 || vertex_id == 7;\n"
 // the three corners drawn of the section, from top to bottom as the camera sees them
 "  float face = cap ? -1.0 : is_vertical_view ? -signs.x : signs.y;\n"
-"  set_distant_light(endpoint_pos, line_right_dir, line_up_dir, height_width_angle.xy, flat_face || end_layer, face);\n"
+"  set_distant_light(endpoint_pos, line_right_dir, line_up_dir, height_width_angle.xy, flat_face, end_layer, face);\n"
 "  float distant = distant_face.y;\n"
 // the translucent segments stay where their depth only pass draws them, and the caps behind the others
 "  if (alpha == 1.0 && distant > 0.0 && !cap) {\n"
