@@ -43,7 +43,7 @@ class PrinterFileSystem : public wxEvtHandler, public boost::enable_shared_from_
 {
     friend class Slic3r::GUI::MediaFilePanel;
 
-    enum class Route { Native, Agent, Unknown };
+    enum class Route { Native, Agent };
     explicit PrinterFileSystem(Route route);
 
 public:

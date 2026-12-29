@@ -1098,9 +1098,9 @@ void MediaFilePanel::printStoredFile(size_t index)
     }
 
     const std::string path = fs->GetFile(index).path;
-    const wxString    name = from_u8(fs->GetFile(index).name);
+    const std::string name = fs->GetFile(index).name;
     if (!boost::iends_with(path, ".gcode.3mf")) {
-        confirmStoredPrint(path, name, 0, {});
+        confirmStoredPrint(path, from_u8(name), 0, {});
         return;
     }
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -1111,13 +1111,12 @@ void MediaFilePanel::printStoredFile(size_t index)
     if (m_print_plates_pending)
         return;
     m_print_plates_pending = true;
-    const std::string      machine   = m_machine;
-    const std::string      name_utf8 = into_u8(name);
+    const std::string      machine = m_machine;
     // Keep only plain-data lifetime handles in the agent callback: raw `this` is dereferenced
     // exclusively on the GUI thread and only after m_token confirms the panel still lives. No
     // wxWeakRef or other wx object is copied or destroyed on the worker thread.
     const std::weak_ptr<int> token(m_token);
-    auto answer = [this, token, machine, path, name_utf8](int result, PrinterFileMetadata meta) {
+    auto answer = [this, token, machine, path, name](int result, PrinterFileMetadata meta) {
         if (token.expired())
             return;
         m_print_plates_pending = false;
@@ -1131,7 +1130,7 @@ void MediaFilePanel::printStoredFile(size_t index)
             MessageDialog(this, _L("This project holds no sliced plate to print."), _L("Print file"), wxOK | wxICON_WARNING).ShowModal();
             return;
         }
-        confirmStoredPrint(path, from_u8(name_utf8), meta.plates.front(), meta.plates);
+        confirmStoredPrint(path, from_u8(name), meta.plates.front(), meta.plates);
     };
     // The agent answers on the main thread, by when the panel may have gone or moved to another printer. A request
     // it cannot send it answers at once, or only by its result.

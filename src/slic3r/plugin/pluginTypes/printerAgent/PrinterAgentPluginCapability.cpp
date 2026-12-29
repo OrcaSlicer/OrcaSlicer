@@ -51,7 +51,7 @@ std::string strict_type_name(py::handle object)
     return result;
 }
 
-int strict_int32(py::handle object, const char* name)
+long long strict_longlong(py::handle object, const char* name)
 {
     if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
         throw py::type_error(std::string(name) + " must be an int, not " + strict_type_name(object));
@@ -62,6 +62,12 @@ int strict_int32(py::handle object, const char* name)
             PyErr_Clear();
         throw py::value_error(std::string(name) + " is out of range");
     }
+    return raw;
+}
+
+int strict_int32(py::handle object, const char* name)
+{
+    const long long raw = strict_longlong(object, name);
     if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
         throw py::value_error(std::string(name) + " is out of range");
     return static_cast<int>(raw);
@@ -81,16 +87,7 @@ std::uint64_t strict_uint64(py::handle object, const char* name)
 
 std::int64_t strict_int64(py::handle object, const char* name)
 {
-    if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
-        throw py::type_error(std::string(name) + " must be an int, not " + strict_type_name(object));
-    int       overflow = 0;
-    long long raw      = PyLong_AsLongLongAndOverflow(object.ptr(), &overflow);
-    if (overflow != 0 || PyErr_Occurred()) {
-        if (PyErr_Occurred())
-            PyErr_Clear();
-        throw py::value_error(std::string(name) + " is out of range");
-    }
-    return static_cast<std::int64_t>(raw);
+    return static_cast<std::int64_t>(strict_longlong(object, name));
 }
 
 double strict_double(py::handle object, const char* name)

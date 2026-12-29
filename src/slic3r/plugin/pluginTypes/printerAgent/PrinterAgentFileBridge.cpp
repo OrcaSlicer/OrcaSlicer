@@ -37,17 +37,24 @@ namespace py = pybind11;
 
 constexpr std::uint64_t MAX_READ_RANGE = 2u * 1024u * 1024u;
 
-bool parse_status(py::handle object, int& status)
+bool parse_longlong(py::handle object, long long& raw)
 {
     if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
         return false;
-    int       overflow = 0;
-    long long value    = PyLong_AsLongLongAndOverflow(object.ptr(), &overflow);
+    int overflow = 0;
+    raw          = PyLong_AsLongLongAndOverflow(object.ptr(), &overflow);
     if (overflow != 0 || PyErr_Occurred()) {
         PyErr_Clear();
         return false;
     }
-    if (value > 0 || value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
+    return true;
+}
+
+bool parse_status(py::handle object, int& status)
+{
+    long long value = 0;
+    if (!parse_longlong(object, value) || value > 0 || value < std::numeric_limits<int>::min() ||
+        value > std::numeric_limits<int>::max())
         return false;
     status = static_cast<int>(value);
     return true;
@@ -55,15 +62,8 @@ bool parse_status(py::handle object, int& status)
 
 bool parse_int32(py::handle object, int& value)
 {
-    if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
-        return false;
-    int       overflow = 0;
-    long long raw      = PyLong_AsLongLongAndOverflow(object.ptr(), &overflow);
-    if (overflow != 0 || PyErr_Occurred()) {
-        PyErr_Clear();
-        return false;
-    }
-    if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
+    long long raw = 0;
+    if (!parse_longlong(object, raw) || raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
         return false;
     value = static_cast<int>(raw);
     return true;
@@ -71,14 +71,9 @@ bool parse_int32(py::handle object, int& value)
 
 bool parse_int64(py::handle object, std::int64_t& value)
 {
-    if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
+    long long raw = 0;
+    if (!parse_longlong(object, raw))
         return false;
-    int       overflow = 0;
-    long long raw      = PyLong_AsLongLongAndOverflow(object.ptr(), &overflow);
-    if (overflow != 0 || PyErr_Occurred()) {
-        PyErr_Clear();
-        return false;
-    }
     value = static_cast<std::int64_t>(raw);
     return true;
 }
@@ -379,6 +374,48 @@ int map_python_exception(py::error_already_set& err)
     return result;
 }
 
+template <typename Invoke>
+int run_audited_file_hook(const PrinterAgentPluginCapability& capability, const char* hook_name, Invoke&& invoke)
+{
+    clear_audit_denial_before_python_call();
+    int result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    {
+        std::optional<ScopedPluginAuditContext> audit_scope;
+        if (!capability.audit_plugin_key().empty())
+            audit_scope.emplace(capability.audit_plugin_key(), capability.name());
+
+        try {
+            result = invoke();
+        } catch (py::error_already_set& err) {
+            result = map_python_exception(err);
+            BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
+                                     << " failed: " << err.what();
+        } catch (py::cast_error& ex) {
+            BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
+                                       << " returned a malformed value: " << ex.what();
+            result = BAMBU_NETWORK_ERR_INVALID_RESULT;
+        } catch (const std::exception& ex) {
+            BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
+                                     << " failed: " << ex.what();
+            result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
+                                     << " failed with an unknown error";
+            result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        }
+    }
+
+    // A plugin that catches its own PermissionError (or a finalizer released by the audit scope is
+    // denied) must not turn an audited denial into success, nor leave the denial flag set for the
+    // next worker invocation.
+    if (settle_audit_denial_after_python_call()) {
+        BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
+                                   << " had an audited permission denial";
+        result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+    return result;
+}
+
 class BridgeOperationJob : public PrinterAgentFileJob
 {
 public:
@@ -407,46 +444,10 @@ public:
             } else if (cancelled_or_unavailable()) {
                 result = cancel_status();
             } else {
-                clear_audit_denial_before_python_call();
-                {
-                    std::optional<ScopedPluginAuditContext> audit_scope;
-                    if (!capability->audit_plugin_key().empty())
-                        audit_scope.emplace(capability->audit_plugin_key(), capability->name());
-
-                    try {
-                        py::function override = py::get_override(capability.get(), hook_name());
-                        if (!override)
-                            result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-                        else
-                            result = invoke_python(override);
-                    } catch (py::error_already_set& err) {
-                        result = map_python_exception(err);
-                        BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability->audit_plugin_key() << "': "
-                                                 << hook_name() << " failed: " << err.what();
-                    } catch (py::cast_error& ex) {
-                        BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability->audit_plugin_key() << "': "
-                                                   << hook_name() << " returned a malformed value: " << ex.what();
-                        result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                    } catch (const std::exception& ex) {
-                        BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability->audit_plugin_key() << "': "
-                                                 << hook_name() << " failed: " << ex.what();
-                        result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-                    } catch (...) {
-                        BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability->audit_plugin_key() << "': "
-                                                 << hook_name() << " failed with an unknown error";
-                        result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-                    }
-                }
-
-                // A plugin that catches its own PermissionError (or a finalizer released by the
-                // audit scope is denied) must not turn an audited denial into success, nor leave
-                // the denial flag set for the next worker invocation.
-                if (settle_audit_denial_after_python_call()) {
-                    BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability->audit_plugin_key()
-                                               << "': " << hook_name() << " had an audited permission denial";
-                    result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-                }
-
+                result = run_audited_file_hook(*capability, hook_name(), [&]() -> int {
+                    py::function override = py::get_override(capability.get(), hook_name());
+                    return override ? invoke_python(override) : ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+                });
                 if (cancelled_or_unavailable())
                     result = cancel_status();
             }
@@ -955,67 +956,27 @@ private:
         if (cancelled_or_unavailable())
             return cancel_status();
 
-        clear_audit_denial_before_python_call();
-        int result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-        {
-            std::optional<ScopedPluginAuditContext> audit_scope;
-            if (!capability->audit_plugin_key().empty())
-                audit_scope.emplace(capability->audit_plugin_key(), capability->name());
-
-            try {
-                py::function override = py::get_override(capability.get(), "files_read");
-                if (!override) {
-                    result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-                } else {
-                    py::object reply = override(m_dev_id, m_root, m_path, offset, length);
-                    if (!PyTuple_Check(reply.ptr()) || PyTuple_GET_SIZE(reply.ptr()) != 2) {
-                        result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                    } else {
-                        int status = 0;
-                        if (!parse_status(py::handle(PyTuple_GET_ITEM(reply.ptr(), 0)), status)) {
-                            result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                        } else {
-                            py::handle bytes_obj(PyTuple_GET_ITEM(reply.ptr(), 1));
-                            if (!PyBytes_Check(bytes_obj.ptr())) {
-                                result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                            } else if (status != 0) {
-                                result = status;
-                            } else {
-                                std::string chunk;
-                                if (!parse_bytes(bytes_obj, chunk, length))
-                                    result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                                else {
-                                    bytes  = std::move(chunk);
-                                    result = 0;
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (py::error_already_set& err) {
-                result = map_python_exception(err);
-                BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability->audit_plugin_key()
-                                         << "': files_read failed: " << err.what();
-            } catch (py::cast_error& ex) {
-                BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability->audit_plugin_key()
-                                           << "': files_read returned a malformed value: " << ex.what();
-                result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-            } catch (const std::exception& ex) {
-                BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability->audit_plugin_key()
-                                         << "': files_read failed: " << ex.what();
-                result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-            } catch (...) {
-                BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability->audit_plugin_key()
-                                         << "': files_read failed with an unknown error";
-                result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-            }
-        }
-
-        if (settle_audit_denial_after_python_call()) {
-            BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability->audit_plugin_key()
-                                       << "': files_read had an audited permission denial";
-            result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
-        }
+        int result = run_audited_file_hook(*capability, "files_read", [&]() -> int {
+            py::function override = py::get_override(capability.get(), "files_read");
+            if (!override)
+                return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+            py::object reply = override(m_dev_id, m_root, m_path, offset, length);
+            if (!PyTuple_Check(reply.ptr()) || PyTuple_GET_SIZE(reply.ptr()) != 2)
+                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            int status = 0;
+            if (!parse_status(py::handle(PyTuple_GET_ITEM(reply.ptr(), 0)), status))
+                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            py::handle bytes_obj(PyTuple_GET_ITEM(reply.ptr(), 1));
+            if (!PyBytes_Check(bytes_obj.ptr()))
+                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            if (status != 0)
+                return status;
+            std::string chunk;
+            if (!parse_bytes(bytes_obj, chunk, length))
+                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            bytes = std::move(chunk);
+            return 0;
+        });
 
         if (cancelled_or_unavailable())
             result = cancel_status();

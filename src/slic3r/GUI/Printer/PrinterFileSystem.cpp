@@ -104,26 +104,14 @@ static wxBitmap load_placeholder(std::string const &name)
     return bitmap;
 }
 
-static void ensure_native_thumbnail()
+static void ensure_placeholder_thumbnails(bool native)
 {
-    if (!default_thumbnail.IsOk())
+    if (native && !default_thumbnail.IsOk())
         default_thumbnail = load_placeholder("printer_file");
-}
-
-static void ensure_agent_thumbnails()
-{
     if (!neutral_thumbnail.IsOk())
         neutral_thumbnail = load_placeholder("printer_file_neutral");
     if (!folder_thumbnail.IsOk())
         folder_thumbnail = load_placeholder("printer_folder");
-}
-
-static void ensure_placeholder_thumbnails(bool native, bool agent)
-{
-    if (native)
-        ensure_native_thumbnail();
-    if (agent)
-        ensure_agent_thumbnails();
 }
 
 static std::map<int, std::string> error_messages = {
@@ -154,9 +142,9 @@ PrinterFileSystem::PrinterFileSystem(Route route)
 {
     if (route == Route::Native) {
         m_native_backend = Slic3r::GUI::make_printer_file_backend();
-        ensure_placeholder_thumbnails(true, true);
+        ensure_placeholder_thumbnails(true);
     } else if (route == Route::Agent) {
-        ensure_placeholder_thumbnails(false, true);
+        ensure_placeholder_thumbnails(false);
     }
 #ifdef PRINTER_FILE_SYSTEM_TEST
     auto time = wxDateTime::Now();
@@ -666,7 +654,7 @@ void PrinterFileSystem::SetUrl(std::string const &url)
     const bool real_target = url.size() >= 2;
     if (real_target) {
         m_opcp = false;
-        ensure_placeholder_thumbnails(true, true);
+        ensure_placeholder_thumbnails(true);
     }
     boost::unique_lock l(m_mutex);
     QueuedMessage message;
@@ -680,7 +668,7 @@ void PrinterFileSystem::SetUrl(std::string const &url)
 
 void PrinterFileSystem::SetAgentTarget(std::string const &dev_id, Slic3r::GUI::files::ResolveFiles resolve)
 {
-    ensure_placeholder_thumbnails(false, true);
+    ensure_placeholder_thumbnails(false);
     boost::unique_lock l(m_mutex);
     m_opcp = true;
     QueuedMessage message;
