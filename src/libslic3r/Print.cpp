@@ -23,6 +23,7 @@
 #include <Eigen/Geometry>
 #include <set>
 #include "Slicing.hpp"
+#include "SlicingExtension.hpp"
 #include <cstdlib>
 #include "TriangleSelector.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
@@ -499,6 +500,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             steps.emplace_back(psSkirtBrim);
         } else if (
                opt_key == "slicing_pipeline_plugin"
+            || opt_key == "slicing_extension"
             || opt_key == "print_plugin_config_overrides"
             || opt_key == "initial_layer_print_height"
             || opt_key == "nozzle_diameter"
@@ -2252,6 +2254,9 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
     if (extruders.empty())
         return { L("No extrusions under current settings.") };
+
+    if (StringObjectException err = validate_slicing_extensions(*this); !err.string.empty())
+        return err;
 
     // A lane_feeds list that does not parse gives the topology no unit, so it is an error.
     const std::string &lane_feeds_text = m_config.lane_feeds.value;

@@ -27,6 +27,7 @@
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
 #include "Slicing.hpp"
+#include "SlicingExtension.hpp"
 #include "Tesselate.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
@@ -640,6 +641,16 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
+
+    if (const SlicingExtension *extension = find_slicing_extension(m_print->config().slicing_extension.value)) {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()), [this, extension](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
+                m_print->throw_if_canceled();
+                extension->after_perimeters(*m_layers[layer_idx]);
+            }
+        });
+        m_print->throw_if_canceled();
+    }
 
     this->set_done(posPerimeters);
 }
