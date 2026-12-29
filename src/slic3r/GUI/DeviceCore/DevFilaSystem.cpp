@@ -759,6 +759,13 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
         const json& ams_json = *ams_group_it;
         if (ams_json.contains("cali_stat"))
             system->m_ams_cali_stat = ams_json["cali_stat"].get<int>();
+        // Legacy additive masks: kept for readers outside the slot model, never for tray existence.
+        if (obj) {
+            if (ams_json.contains("ams_exist_bits"))
+                DevJsonValParser::ParseLongLongVal(ams_json["ams_exist_bits"], obj->ams_exist_bits, 16);
+            if (ams_json.contains("tray_exist_bits"))
+                DevJsonValParser::ParseLongLongVal(ams_json["tray_exist_bits"], obj->tray_exist_bits, 16);
+        }
 
         if (!key_field_only) {
             // backup_groups belongs to the whole slot group: a report that omits it, or a group it
@@ -905,6 +912,60 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                                                  std::nullopt;
                 if (curr_ams->m_opcp_dry_range.has_value() || curr_ams->m_dry_status.has_value())
                     curr_ams->m_zones.clear();
+
+                // Per-zone environment and dryer status ("zone_info").
+                if (const auto zones_it = unit_json.find("zone_info"); zones_it != unit_json.end()) {
+                    curr_ams->m_zones.clear();
+                    if (zones_it->is_array()) {
+                        for (const auto& j_zone : *zones_it) {
+                            DevAms::DevAmsZone zone;
+                            DevJsonValParser::ParseVal(j_zone, "zone_id", zone.zone_id);
+                            if (const auto slots_it = j_zone.find("zone_slots");
+                                slots_it != j_zone.end() && slots_it->is_array()) {
+                                for (const auto& j_slot : *slots_it) {
+                                    try {
+                                        if (j_slot.is_number_integer())
+                                            zone.zone_slots.insert(j_slot.get<int>());
+                                        else if (j_slot.is_string())
+                                            zone.zone_slots.insert(std::stoi(j_slot.get<std::string>()));
+                                    } catch (...) {}
+                                }
+                            }
+                            if (const auto temp_it = j_zone.find("temp");
+                                temp_it != j_zone.end() && temp_it->is_string()) {
+                                try {
+                                    zone.current_temperature = DevUtil::string_to_float(temp_it->get<std::string>());
+                                } catch (...) { zone.current_temperature = INVALID_AMS_TEMPERATURE; }
+                            }
+                            if (const auto humidity_it = j_zone.find("humidity");
+                                humidity_it != j_zone.end() && humidity_it->is_string())
+                                zone.humidity_level = atoi(humidity_it->get<std::string>().c_str());
+                            if (const auto humidity_raw_it = j_zone.find("humidity_raw");
+                                humidity_raw_it != j_zone.end() && humidity_raw_it->is_string())
+                                zone.humidity_percent = atoi(humidity_raw_it->get<std::string>().c_str());
+                            DevJsonValParser::ParseVal(j_zone, "dry_time", zone.left_dry_time);
+                            if (const auto info_it = j_zone.find("info");
+                                info_it != j_zone.end() && info_it->is_string()) {
+                                zone.info            = info_it->get<std::string>();
+                                zone.dry_status      = (DevAms::DryStatus) DevUtil::get_flag_bits(zone.info, 4, 4);
+                                zone.dry_fan1_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 18, 2);
+                                zone.dry_fan2_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 20, 2);
+                                zone.dry_sub_status  = (DevAms::DrySubStatus) DevUtil::get_flag_bits(zone.info, 22, 2);
+                            }
+                            if (const auto ds_it = j_zone.find("dry_setting"); ds_it != j_zone.end()) {
+                                DevAms::DrySettings ds;
+                                DevJsonValParser::ParseVal(*ds_it, "dry_filament", ds.dry_filament);
+                                DevJsonValParser::ParseVal(*ds_it, "dry_temperature", ds.dry_temp);
+                                DevJsonValParser::ParseVal(*ds_it, "dry_duration", ds.dry_hour);
+                                zone.dry_settings = ds;
+                            }
+                            if (j_zone.contains("dry_sf_reason"))
+                                zone.dry_cannot_reasons =
+                                    DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>(j_zone, "dry_sf_reason");
+                            curr_ams->m_zones[zone.zone_id] = zone;
+                        }
+                    }
+                }
 
                 if (unit_json.contains("tray"))
                     ParseOpcpTrays(unit_json["tray"], curr_ams, ams_id, unit ? unit->lane_count : 64,

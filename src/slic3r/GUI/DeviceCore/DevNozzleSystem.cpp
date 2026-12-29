@@ -588,6 +588,12 @@ DevNozzle DevNozzleSystemParser::decode_entry(const json& njon, DevNozzleSystem*
         else if (state == "cooling")
             nozzle_obj.m_temp_status = DevNozzle::NozzleTempStatus::Cooling;
     }
+    if (const auto it = njon.find("wear"); it != njon.end() && it->is_number())
+        nozzle_obj.m_wear = it->get<float>();
+    if (const auto it = njon.find("fila_id"); it != njon.end() && it->is_string())
+        nozzle_obj.m_fila_id = it->get<std::string>();
+    if (const auto it = njon.find("color_m"); it != njon.end() && it->is_string())
+        nozzle_obj.m_filament_clr = it->get<std::string>();
     if (const auto it = njon.find("wear_percent"); it != njon.end() && it->is_number())
         nozzle_obj.m_wear = it->get<float>();
     if (const auto it = njon.find("sn"); it != njon.end() && it->is_string())
@@ -649,7 +655,9 @@ bool DevNozzleSystemParser::ParseOpcp(const json& nozzle_json, DevNozzleSystem* 
         const auto type_it = entry.find("type");
         if (type_it == entry.end() || !type_it->is_string())
             return false;
-        if (!is_int_in_range(entry, "p_t", 0, 2147483647) || !is_int_in_range(entry, "c_t", 0, 2147483647) ||
+        if (!has_type(entry, "stat", &json::is_number_integer) || !has_type(entry, "color_m", &json::is_string) ||
+            !has_type(entry, "fila_id", &json::is_string) || !has_type(entry, "wear", &json::is_number) ||
+            !is_int_in_range(entry, "p_t", 0, 2147483647) || !is_int_in_range(entry, "c_t", 0, 2147483647) ||
             !has_type(entry, "metadata_reliable", &json::is_boolean) ||
             !is_valid_choice(entry, "condition", {"normal", "abnormal", "unknown"}) ||
             !is_valid_choice(entry, "thermal_state", {"idle", "heating", "holding", "cooling"}) ||

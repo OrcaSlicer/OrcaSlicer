@@ -878,6 +878,7 @@ TEST_CASE("tool_describe's manual follows every built-in command's schema at eve
         CHECK(manual.at("access").at("read_only") == c.read_only);
         CHECK(manual.at("listed") == c.listed);
     }
+#ifdef SLIC3R_CAD
     CHECK(ruled == 38);
 
     // A rule's requirement comes out in words on the parameter it makes required.
@@ -886,6 +887,10 @@ TEST_CASE("tool_describe's manual follows every built-in command's schema at eve
     REQUIRE(type != nullptr);
     CHECK(type->at("required") == "when any argument is given");
     CHECK(constrain.at("rules")[0] == "With any argument, type is required.");
+#else
+    // The built-in commands outside the Design tab still carry with_silent() rules.
+    CHECK(ruled > 0);
+#endif
     // A parameter tied to a target says so, and stays as the schema requires it: the handler asks for the rest.
     const json  set   = manual_of(catalog, "settings_set");
     const json* min_z = manual_parameter(set, "min_z");
@@ -926,7 +931,9 @@ TEST_CASE("tool_describe's manual names a command's menu items with their argume
     CHECK(tab->at("asks_for") == json{{"value", "tab"}, {"argument", "tab"}});
     // How to call it: by name when the tool list shows it, through tool_call when not.
     CHECK(manual_of(catalog, "plate_slice").at("call") == "plate_slice {args}");
+#ifdef SLIC3R_CAD
     CHECK(manual_of(catalog, "solid_fillet").at("call") == "tool_call {tool: \"solid_fillet\", args}");
+#endif
 }
 
 TEST_CASE("every built-in parameter is classified for the manual, or read through its fields", "[Mcp][CAD]")
@@ -964,7 +971,7 @@ TEST_CASE("every built-in parameter is classified for the manual, or read throug
                                                   {"dialog_answer.dialog", {"app_state"}}};
     CHECK(containers == with_source);
     // The sources of names that mean different things in different commands, and of the contested ones.
-    const std::vector<std::pair<std::string, std::vector<std::string>>> sources{
+    std::vector<std::pair<std::string, std::vector<std::string>>> sources{
         {"tool_call.args", {"tool_describe"}},
         {"tool_call.tool", {"tools/list", "tool_list"}},
         {"action_run.id", {"action_list"}},
@@ -980,11 +987,18 @@ TEST_CASE("every built-in parameter is classified for the manual, or read throug
         {"dialog_answer.dialog", {"app_state"}},
         {"filament_set_flushing.prime_volume_mode", {"filament_list"}},
         {"calibration_generate_test.shaper_type", {"settings_get"}},
-        {"solid_hole.at", {"body_describe"}},
-        {"solid_thread.at", {"body_describe"}},
         {"job_cancel.job", {"app_state"}},
         {"dialog_answer.button", {"app_state"}},
         {"widget_click.popup_item", {"widget_click"}},
+        {"view_set.layer", {"plate_slice_stats"}},
+        {"view_set.layer_z", {"plate_slice_stats"}},
+        {"plate_set_custom_gcode.add[].layer", {"plate_slice_stats"}},
+        {"window_open.key", {"preferences_get"}},
+    };
+#ifdef SLIC3R_CAD
+    sources.insert(sources.end(), {
+        {"solid_hole.at", {"body_describe"}},
+        {"solid_thread.at", {"body_describe"}},
         {"solid_fillet.edges", {"body_describe"}},
         {"sketch_constrain.entities", {"sketch_describe"}},
         {"solid_rib.entity", {"sketch_describe"}},
@@ -992,11 +1006,8 @@ TEST_CASE("every built-in parameter is classified for the manual, or read throug
         {"solid_loft.profiles", {"design_describe"}},
         {"solid_align.cs_a", {"design_describe"}},
         {"body_compare.reference", {"design_describe"}},
-        {"view_set.layer", {"plate_slice_stats"}},
-        {"view_set.layer_z", {"plate_slice_stats"}},
-        {"plate_set_custom_gcode.add[].layer", {"plate_slice_stats"}},
-        {"window_open.key", {"preferences_get"}},
-    };
+    });
+#endif
     for (const auto& [where, tools] : sources) {
         INFO(where);
         const std::size_t dot     = where.find('.');
@@ -1240,7 +1251,11 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         if (!c.listed)
             expected.push_back(c.key);
     CHECK(names == expected);
+#ifdef SLIC3R_CAD
     REQUIRE(names.size() == 106);
+#else
+    REQUIRE(names.size() == 4);
+#endif
     CHECK(std::set<std::string>(names.begin(), names.begin() + 4) ==
           std::set<std::string>{"window_save_screenshot", "script_toggle_panel", "settings_toggle_developer_mode", "view_toggle_activity_panel"});
     // Each Design command under its heading, heading by heading in the order tool_list's description indexes them.
@@ -1264,13 +1279,28 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         INFO(c->key);
         CHECK(item.at("does") == (c->description.size() <= 300 ? c->description : first_sentence(c->description)));
     }
+#ifdef SLIC3R_CAD
     CHECK(unlisted_commands(catalog, "design").at("items").size() == 102);
-    // The groups the refusal names: every place's and Design.
+#else
+    // A build without CAD has no Design group to name.
+    try {
+        unlisted_commands(catalog, "design");
+        FAIL("the Design group of a build without CAD was listed");
+    } catch (const ToolFailure& f) {
+        CHECK(f.details.at("code") == "invalid_argument");
+        CHECK(f.details.at("groups").size() == 13);
+    }
+#endif
+    // The groups the refusal names: every place's, and Design with CAD.
     try {
         unlisted_commands(catalog, "commands");
         FAIL("an unknown group was not refused");
     } catch (const ToolFailure& f) {
+#ifdef SLIC3R_CAD
         CHECK(f.details.at("groups").size() == 14);
+#else
+        CHECK(f.details.at("groups").size() == 13);
+#endif
     }
 }
 

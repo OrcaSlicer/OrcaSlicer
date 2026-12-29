@@ -64,6 +64,7 @@
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/Widgets/AMSItem.hpp>
 #include <slic3r/Utils/CalibUtils.hpp>
+#include <slic3r/Utils/MoonrakerOpcp.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <libslic3r/AppConfig.hpp>
@@ -1807,12 +1808,13 @@ namespace {
 struct ConnectedPrinter
 {
     ScopedAppConfig                   app_config;
-    std::shared_ptr<TestPrinterAgent> agent = std::make_shared<TestPrinterAgent>("integration-agent");
-    NetworkAgent                      network{nullptr, agent};
+    std::shared_ptr<TestPrinterAgent> agent;
+    NetworkAgent                      network;
     DeviceManager                     manager{&network, false, &app_config.config};
     MachineObject                     printer{&manager, &network, "Test printer", "SERIAL-0123", "192.0.2.10"};
 
-    explicit ConnectedPrinter(const std::string& state)
+    explicit ConnectedPrinter(const std::string& state, const char* agent_id = "integration-agent")
+        : agent(std::make_shared<TestPrinterAgent>(agent_id)), network(nullptr, agent)
     {
         printer.print_status        = state;
         printer.dev_connection_type = "lan";
@@ -2423,7 +2425,7 @@ TEST_CASE("A changed printer error replaces its own failure snapshot",
 TEST_CASE("A Bambu printer error report tracks the status message with the same full and diff rules",
           "[DeviceManager][Errors][integration]")
 {
-    ConnectedPrinter p("RUNNING");
+    ConnectedPrinter p("RUNNING", BBL_PRINTER_AGENT_ID);
     p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
 
     REQUIRE(p.printer.parse_json(
@@ -2438,7 +2440,7 @@ TEST_CASE("A Bambu printer error report tracks the status message with the same 
     CHECK(p.printer.m_opcp_error_message == "diff detail");
 
     // A rejected diff must not publish the raw text it carried.
-    ConnectedPrinter rejected("RUNNING");
+    ConnectedPrinter rejected("RUNNING", BBL_PRINTER_AGENT_ID);
     rejected.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
     rejected.printer.print_error          = 1342177281u;
     rejected.printer.m_opcp_error_message = "kept detail";
@@ -2959,6 +2961,7 @@ std::string h2c_report()
         {"id":1,"diameter":0.4,"type":"HS01","stat":0,"wear":0},
         {"id":0,"diameter":0.4,"type":"HS01","stat":0,"wear":128},
         {"id":16,"diameter":0.2,"type":"HS00","stat":0,"wear":128}]})");
+    print["device"]["holder"] = json::parse(R"({"info":1,"job":0,"pos":3,"stat":0,"step":[0]})");
     print["ams"] = {{"ams_exist_bits", "11"}, {"tray_exist_bits", "1000f"}, {"tray_is_bbl_bits", "1000f"},
                     {"tray_read_done_bits", "1000f"}, {"tray_reading_bits", "0"}, {"tray_now", "255"}, {"tray_pre", "255"},
                     {"tray_tar", "255"}, {"insert_flag", true}, {"power_on_flag", false}, {"version", 376781}};
@@ -2972,7 +2975,8 @@ std::string h2c_report()
     return dumped.substr(1, dumped.size() - 2);
 }
 
-// The status fields of the BBL simulator's A2L: one tool and an AMS lite (id 16) with three spools.
+// The status fields of the BBL simulator's A2L: one tool and an AMS lite (id 16) with three spools
+// and a fourth slot whose stale material the tray_exist_bits mask hides.
 std::string a2l_report()
 {
     json print = {{"cfg", "120001c70a09"}, {"fun", "100d102002fbd"}, {"aux", "31004"}, {"stat", "70040000"},
@@ -2986,30 +2990,48 @@ std::string a2l_report()
     print["ams"]["ams"] = json::array(
         {{{"id", "16"}, {"info", "30001005"}, {"humidity", "5"}, {"temp", "0.0"},
           {"tray", json::array({bambu_tray("0", "PLA", "F7D959FF", "OFoiVqVM"), bambu_tray("1", "PLA", "E9AFCFFF", "OFDSrzZ8"),
-                                bambu_tray("2", "PLA", "0086D6FF", "OFoiVqVM"), json{{"id", "3"}}})}}});
+                                bambu_tray("2", "PLA", "0086D6FF", "OFoiVqVM"), bambu_tray("3", "PLA", "7D6556FF", "OFoiVqVM")})}}});
     const std::string dumped = print.dump();
     return dumped.substr(1, dumped.size() - 2);
+}
+
+// Delivers a raw Bambu status report the way a live Bambu session does: the agent translates it
+// into OPCP before the device layer reads the envelopes.
+void ingest_bambu_status(StatusRig& rig, BBLPrinterAgent& bbl, const std::string& fields)
+{
+    json message{{"print", json::parse("{" + fields + "}")}};
+    message["print"]["command"]     = "push_status";
+    message["print"]["msg"]         = 0;
+    message["print"]["sequence_id"] = "31000";
+    const auto result = bbl.ingest_opcp(rig.object->get_dev_id(), "lan", message.dump());
+    REQUIRE(result.status == 0);
+    REQUIRE(result.accepted);
+    for (const std::string& envelope : result.envelopes)
+        REQUIRE(rig.object->parse_json("lan", envelope) == 0);
 }
 } // namespace
 
 TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceManager][OPCP]")
 {
-    StatusRig rig(BBL_PRINTER_AGENT_ID);
-    MachineObject& object = *rig.object;
-    // The report reader reads the AMS before the markers, so the second report is the first read with them on.
-    rig.report(0, h2c_report());
-    rig.report(0, h2c_report());
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    MachineObject&         object = *rig.object;
+    // The agent translates the vendor report once; a repeated full snapshot leaves the same state.
+    ingest_bambu_status(rig, bbl, h2c_report());
+    ingest_bambu_status(rig, bbl, h2c_report());
 
     CHECK_FALSE(object.is_opcp());
 
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
     CHECK(tools.GetCurrentExtderId() == 0);
-    CHECK(tools.GetExtderById(0)->GetSlotNow().ams_id == "254");
+    // Bambu's 0xFEFF slot marker means no loaded spool holder in OPCP.
+    CHECK(tools.GetExtderById(0)->GetSlotNow().ams_id == "255");
     CHECK(tools.GetExtderById(1)->GetSlotNow().ams_id == "128");
     CHECK(tools.GetExtderById(1)->GetSlotNow().slot_id == "0");
 
-    // Bambu's nozzle reader: ids under 16 are the tools' nozzles, 16 and up the rack.
+    // The nozzle list with ids under 16 mounted on the tools and 16 and up in the rack.
     const auto& nozzles = object.GetNozzleSystem()->GetExtNozzles();
     CHECK(nozzles.size() == 2);
     CHECK(object.GetNozzleSystem()->GetRackNozzles().size() == 2);
@@ -3025,10 +3047,12 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
 
 TEST_CASE("A Bambu A2L's report is read in Bambu's format as before", "[DeviceManager][OPCP]")
 {
-    StatusRig rig(BBL_PRINTER_AGENT_ID);
-    MachineObject& object = *rig.object;
-    rig.report(0, a2l_report());
-    rig.report(0, a2l_report());
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    MachineObject&         object = *rig.object;
+    ingest_bambu_status(rig, bbl, a2l_report());
+    ingest_bambu_status(rig, bbl, a2l_report());
 
     REQUIRE(object.GetExtderSystem()->GetTotalExtderCount() == 1);
     CHECK(object.GetNozzleSystem()->GetExtNozzles().size() == 1);
@@ -3037,29 +3061,41 @@ TEST_CASE("A Bambu A2L's report is read in Bambu's format as before", "[DeviceMa
     REQUIRE(units.size() == 1);
     const auto& trays = units.at("16")->GetTrays();
     REQUIRE(trays.size() == 4);
-    CHECK(trays.at("0")->is_exists);
-    CHECK(trays.at("2")->is_exists);
-    CHECK_FALSE(trays.at("3")->is_exists);
+    CHECK(trays.at("0")->is_tray_info_ready());
+    CHECK(trays.at("2")->is_tray_info_ready());
+    // tray_exist_bits leaves slot 3 out, so the translation clears its material.
+    CHECK(trays.at("3")->m_fila_type.empty());
+    CHECK(trays.at("3")->setting_id.empty());
+    CHECK_FALSE(trays.at("3")->is_tray_info_ready());
 }
 
-TEST_CASE("The Moonraker agent's gapped tool block is read through the marker path", "[DeviceManager][OPCP]")
+TEST_CASE("The Moonraker agent's tool block translates Klipper's gapped extruders to contiguous tools",
+          "[DeviceManager][OPCP]")
 {
-    // The Moonraker agent numbers tools by their Klipper names, so extruder and extruder2 report ids
-    // 0 and 2. OPCP's reader would refuse that block; the marker path takes it as it always has.
-    StatusRig rig(MOONRAKER_PRINTER_AGENT_ID);
+    // The Moonraker agent numbers tools by their Klipper names, so extruder and extruder2 are
+    // Klipper tools 0 and 2. Its translation compacts them to consecutive OPCP tools 0 and 1,
+    // which is what the device layer reads.
+    MoonrakerOpcp::PrinterState state;
+    state.available = {"print_stats", "extruder", "extruder2", "toolhead"};
+    const json settings = {{"extruder", {{"nozzle_diameter", 0.4}, {"max_temp", 300}}},
+                           {"extruder2", {{"nozzle_diameter", 0.4}, {"max_temp", 300}}}};
+    state.config = MoonrakerOpcp::read_config(settings, state.available);
+    state.objects["print_stats"] = {{"state", "standby"}};
+    state.objects["extruder"]    = {{"temperature", 210.0}, {"target", 200.0}};
+    state.objects["extruder2"]   = {{"temperature", 25.0}, {"target", 0.0}};
+    state.objects["toolhead"]    = {{"extruder", "extruder"}};
+
+    StatusRig      rig(MOONRAKER_PRINTER_AGENT_ID);
     MachineObject& object = *rig.object;
-    const std::string report = R"("cfg":"","fun":"","aux":"","stat":"","device":{"extruder":{"state":2,"info":[
-        {"id":0,"filam_bak":[],"info":8,"temp":13107410,"spre":0,"snow":0,"star":0,"stat":0,"hnow":0},
-        {"id":2,"filam_bak":[],"info":8,"temp":25,"spre":0,"snow":0,"star":0,"stat":0,"hnow":0}]}})";
-    rig.report(0, report);
+    REQUIRE(object.parse_json("lan", MoonrakerOpcp::status(state).dump()) == 0);
 
     CHECK_FALSE(object.is_opcp());
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
-    // Tools are listed in report order; the second keeps its Klipper number.
     CHECK(tools.GetExtderById(0)->GetExtId() == 0);
     CHECK(tools.GetExtderById(0)->GetTargetTemp() == 200);
-    CHECK(tools.GetExtderById(1)->GetExtId() == 2);
+    // Klipper's extruder2 is OPCP tool 1, with no gap.
+    CHECK(tools.GetExtderById(1)->GetExtId() == 1);
     CHECK(tools.GetExtderById(1)->GetCurrentTemp() == 25);
 }
 
@@ -6888,7 +6924,8 @@ TEST_CASE("An OPCP lamp switch sets chamber_light2 only when the printer lists i
 TEST_CASE("A slot is checked against the extruder the preset's physical_extruder_map gives its tool", "[DevFilaBlacklist]")
 {
     // A printer preset that keeps physical_extruder_map at its default describes one extruder.
-    const auto* map = DynamicPrintConfig::full_print_config().option<ConfigOptionInts>("physical_extruder_map");
+    const DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    const auto* map = config.option<ConfigOptionInts>("physical_extruder_map");
     REQUIRE(map != nullptr);
     CHECK(DevFilaBlacklist::preset_extruder_index(map->values, 0) == 0);
     // A tool outside the map is checked against no extruder, T3's included, so PLA is accepted.
@@ -8759,14 +8796,26 @@ TEST_CASE("Rejected native tool block retains tools and does not fall through to
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
-    // Seed the single flat tool.
-    rig.report_fields(0, json{{"nozzle_temper", 20.0}, {"nozzle_target_temper", 25.0},
-                              {"ams", {{"tray_now", "255"}, {"tray_tar", "255"}}},
-                              {"hw_switch_state", 1}, {"filam_bak", json::array({1, 2})}});
+    // Seed one canonical tool with filament present and a canonical refill group.
+    json seed = opcp_tools(1);
+    seed["info"][0]["info"] = (1 << 3) | (1 << 1) | (1 << 16);
+    seed["info"][0]["temp"] = 0;
+    json seed_fields                    = json::parse("{" + device_fields(seed) + "}");
+    seed_fields["nozzle_temper"]        = 20.0;
+    seed_fields["nozzle_target_temper"] = 25.0;
+    const json backup_group = {{"tool_id", "T0"},
+                               {"slots", json::array({json{{"ams_id", 0}, {"slot_id", 0}},
+                                                      json{{"ams_id", 0}, {"slot_id", 1}}})}};
+    seed_fields["ams"] = json{{"ams", json::array()}, {"backup_groups", json::array({backup_group})}};
+    rig.report_fields(0, seed_fields);
     REQUIRE(object.GetExtderSystem()->GetTotalExtderCount() == 1);
     CHECK(object.GetExtderSystem()->GetExtderById(0)->GetCurrentTemp() == 20);
     CHECK(object.GetExtderSystem()->GetExtderById(0)->HasFilamentInExt());
-    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetFilamBackup() == std::vector<int>{1, 2});
+    const auto backup_groups = object.GetExtderSystem()->GetBackupGroupsForTool(0);
+    REQUIRE(backup_groups.size() == 1);
+    REQUIRE(backup_groups[0].size() == 2);
+    CHECK(backup_groups[0][0] == std::make_pair(0, 0));
+    CHECK(backup_groups[0][1] == std::make_pair(0, 1));
 
     // A gapped canonical block is rejected; the flat fields in the same report must not apply.
     json bad = opcp_tools(2);
@@ -8774,16 +8823,18 @@ TEST_CASE("Rejected native tool block retains tools and does not fall through to
     json bad_fields = json::parse("{" + device_fields(bad) + "}");
     bad_fields["nozzle_temper"] = 99.0;
     bad_fields["nozzle_target_temper"] = 99.0;
-    // Rejection also protects the flat tool's filament presence and backup state.
-    bad_fields["hw_switch_state"] = 0;
-    bad_fields["filam_bak"] = json::array();
+    // Rejection also keeps the previous tool's filament presence and the slot group's refill state.
+    bad_fields["ams"] = seed_fields["ams"];
     rig.report_fields(0, bad_fields);
     CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 1);
     CHECK(object.GetExtderSystem()->GetExtderById(0)->GetCurrentTemp() == 20);
     CHECK(object.GetExtderSystem()->GetExtderById(0)->GetTargetTemp() == 25);
     CHECK(object.GetExtderSystem()->GetExtderById(0)->HasFilamentInExt());
-    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetFilamBackup() == std::vector<int>{1, 2});
-    CHECK(object.hw_switch_state == 1);
+    const auto kept_groups = object.GetExtderSystem()->GetBackupGroupsForTool(0);
+    REQUIRE(kept_groups.size() == 1);
+    REQUIRE(kept_groups[0].size() == 2);
+    CHECK(kept_groups[0][0] == std::make_pair(0, 0));
+    CHECK(kept_groups[0][1] == std::make_pair(0, 1));
 
     // A later valid canonical block replaces the tools normally.
     rig.report_fields(0, json::parse("{" + device_fields(opcp_tools(2, 1)) + "}"));
@@ -9116,10 +9167,10 @@ TEST_CASE("Numeric reply results do not throw and keep later processing",
     CHECK(object.pa_calib_results[0].confidence == 0);
     CHECK(object.pa_calib_results[0].tray_id == 5);
 
-    object.request_tab_from_bbs = true;
-    object.pa_calib_tab.clear();
-    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":"20065",
-        "result":0,"reason":"ok","nozzle_diameter":"0.4","filaments":[
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string success_sequence = rig.agent->published_message.at("print").at("sequence_id").get<std::string>();
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + success_sequence +
+        R"(","result":0,"reason":"ok","nozzle_diameter":"0.4","filaments":[
             {"filament_id":"OFDSrzZ8","k_value":"0.031","n_coef":"0","ams_id":0,"slot_id":1,"extruder_id":0}]}})") == 0);
     CHECK(object.has_get_pa_calib_tab);
     REQUIRE(object.pa_calib_tab.size() == 1);
@@ -9130,11 +9181,10 @@ TEST_CASE("Numeric reply results do not throw and keep later processing",
 
     object.cali_version      = 4;
     object.last_cali_version = -2;
-    object.request_tab_from_bbs = true;
-    object.pa_calib_tab.clear();
-    object.has_get_pa_calib_tab = false;
-    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":"20066",
-        "result":-19,"reason":"busy","nozzle_diameter":"0.4","filaments":[
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string failure_sequence = rig.agent->published_message.at("print").at("sequence_id").get<std::string>();
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + failure_sequence +
+        R"(","result":-19,"reason":"busy","nozzle_diameter":"0.4","filaments":[
             {"filament_id":"OFDSrzZ8","k_value":"0.032","n_coef":"0","ams_id":0,"slot_id":1,"extruder_id":0}]}})") == 0);
     CHECK_FALSE(object.has_get_pa_calib_tab);
     CHECK(object.pa_calib_tab.empty());

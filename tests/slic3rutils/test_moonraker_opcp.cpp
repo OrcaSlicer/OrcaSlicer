@@ -574,7 +574,7 @@ TEST_CASE("A report always carries the whole slot group", "[MoonrakerOpcp]")
     if (GENERATE(false, true))
         state.slots = Slots{};
 
-    CHECK(report(state)["ams"] == json({{"ams", json::array()}}));
+    CHECK(report(state)["ams"] == json({{"ams", json::array()}, {"calibrate_remain_flag", false}}));
     CHECK(report(state)["vir_slot"] == json::array({unknown_holder("255"), unknown_holder("254"), unknown_holder("253")}));
 
     state.config.tools[1].nozzle_diameter.reset();
@@ -717,7 +717,7 @@ TEST_CASE("Direct spools", "[MoonrakerOpcp]")
     CHECK(state.slots->units.empty());
 
     json print = report(state);
-    CHECK(print["ams"] == json({{"ams", json::array()}}));
+    CHECK(print["ams"] == json({{"ams", json::array()}, {"calibrate_remain_flag", false}}));
     REQUIRE(print["vir_slot"].size() == 4);
     CHECK(print["vir_slot"][0]["id"] == "255");
     CHECK(print["vir_slot"][0]["tray_type"] == "PLA");

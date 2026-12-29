@@ -1691,20 +1691,15 @@ TEST_CASE("Status reports keep the filament level display on once a slot reporte
     const bool reports_level = GENERATE(false, true);
     CAPTURE(reports_level);
 
-    std::promise<std::string> first_report;
-    std::once_flag reported;
+    Messages messages;
     StreamFixture f(Behavior::AnswersPings);
     f.agent.reports_filament_level.store(reports_level);
-    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
-        if (!is_status(nlohmann::json::parse(payload)))
-            return;
-        std::call_once(reported, [&] { first_report.set_value(payload); });
-    });
+    messages.attach(f.agent);
     f.start();
 
-    auto report = first_report.get_future();
-    REQUIRE(report.wait_for(5s) == std::future_status::ready);
-    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
+    const int report = messages.wait_for(is_status);
+    REQUIRE(report >= 0);
+    const nlohmann::json print = messages.all()[report].at("print");
     // MachineObject sets the display from home_flag bit 7 on every report, so a clear bit hides the levels.
     CHECK((((print.at("home_flag").get<int>() >> 7) & 0x1) == 1) == reports_level);
     CHECK(f.stops_within(3s));
@@ -4210,10 +4205,16 @@ TEST_CASE("The Device tab's speed level reaches the printer as M220", "[Moonrake
         CHECK(f.replies(f.sequence_id).size() == 1);
     }
     CHECK(f.printer.scripts() == std::vector<std::string>{"M220 S124"});
+    // Missing or wrongly typed fields are invalid requests, refused by return code without a reply.
     CHECK(f.send("print", {{"command", "print_speed"}})
           == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(f.replies(f.sequence_id).empty());
     CHECK(f.send("print", {{"command", "print_speed"}, {"param", 3}})
           == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(f.replies(f.sequence_id).empty());
+    CHECK(f.send("print", {{"command", "print_speed"}, {"param", nullptr}})
+          == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(f.replies(f.sequence_id).empty());
 }
 
 TEST_CASE("The Device tab switches the chamber LED with every channel, or the chamber light's pin", "[MoonrakerPrinterAgent][Command]")

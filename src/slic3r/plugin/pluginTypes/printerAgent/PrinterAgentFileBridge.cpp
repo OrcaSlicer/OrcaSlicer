@@ -5,6 +5,7 @@
 #include "slic3r/Utils/PrinterAgentErrors.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/plugin/PluginAuditManager.hpp"
+#include "slic3r/plugin/PyPluginTrampoline.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
 
 #include <pybind11/cast.h>
@@ -320,6 +321,22 @@ bool validate_metadata(const PrinterFileMetadata& metadata)
     return true;
 }
 
+// A synchronous hook that returns a coroutine leaves an unawaited coroutine object behind.
+// Destroying it emits a Python "coroutine was never awaited" RuntimeWarning whose formatting
+// reads linecache's "<string>"; inside the audit scope that read is denied and would turn the
+// malformed-result error into an audit failure. Close the coroutine so its destruction is silent.
+int reject_malformed_result(py::handle result)
+{
+    if (py_is_coroutine(result)) {
+        PyObject* closed = PyObject_CallMethod(result.ptr(), "close", nullptr);
+        if (closed)
+            Py_DECREF(closed);
+        else if (PyErr_Occurred())
+            PyErr_Clear();
+    }
+    return BAMBU_NETWORK_ERR_INVALID_RESULT;
+}
+
 void clear_audit_denial_before_python_call()
 {
     PluginAuditManager::instance().clear_audit_denial();
@@ -496,17 +513,17 @@ public:
     {
         py::object result = override(m_dev_id, m_root, m_path, m_offset);
         if (!PyTuple_Check(result.ptr()) || PyTuple_GET_SIZE(result.ptr()) != 3)
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
 
         int status = 0;
         if (!parse_status(py::handle(PyTuple_GET_ITEM(result.ptr(), 0)), status))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         std::vector<PrinterFileEntry> entries;
         if (!parse_entries(py::handle(PyTuple_GET_ITEM(result.ptr(), 1)), m_path, entries))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         bool truncated = false;
         if (!parse_bool_strict(py::handle(PyTuple_GET_ITEM(result.ptr(), 2)), truncated))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
 
         if (status != 0) {
             m_entries.clear();
@@ -562,20 +579,20 @@ public:
     {
         py::object result = override(m_dev_id, m_root, m_path);
         if (!PyTuple_Check(result.ptr()) || PyTuple_GET_SIZE(result.ptr()) != 2)
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         int status = 0;
         if (!parse_status(py::handle(PyTuple_GET_ITEM(result.ptr(), 0)), status))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         py::handle image_obj(PyTuple_GET_ITEM(result.ptr(), 1));
         if (!PyBytes_Check(image_obj.ptr()))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         if (status != 0) {
             m_image.clear();
             return status;
         }
         std::string image;
         if (!parse_bytes(image_obj, image))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         m_image = std::move(image);
         return 0;
     }
@@ -619,20 +636,20 @@ public:
     {
         py::object result = override(m_dev_id, m_rel_path);
         if (!PyTuple_Check(result.ptr()) || PyTuple_GET_SIZE(result.ptr()) != 2)
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         int status = 0;
         if (!parse_status(py::handle(PyTuple_GET_ITEM(result.ptr(), 0)), status))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         py::handle bytes_obj(PyTuple_GET_ITEM(result.ptr(), 1));
         if (!PyBytes_Check(bytes_obj.ptr()))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         if (status != 0) {
             m_bytes.clear();
             return status;
         }
         std::string bytes;
         if (!parse_bytes(bytes_obj, bytes))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         m_bytes = std::move(bytes);
         return 0;
     }
@@ -675,28 +692,28 @@ public:
     {
         py::object result = override(m_dev_id, m_path);
         if (!PyTuple_Check(result.ptr()) || PyTuple_GET_SIZE(result.ptr()) != 2)
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         int status = 0;
         if (!parse_status(py::handle(PyTuple_GET_ITEM(result.ptr(), 0)), status))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         py::handle metadata_obj(PyTuple_GET_ITEM(result.ptr(), 1));
         if (metadata_obj.is_none()) {
             if (status == 0)
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+                return reject_malformed_result(result);
             m_metadata = PrinterFileMetadata{};
             return status;
         }
         if (!py::isinstance<PrinterFileMetadata>(metadata_obj))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         PrinterFileMetadata metadata;
         if (!parse_metadata_object(metadata_obj, metadata))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         if (status != 0) {
             m_metadata = PrinterFileMetadata{};
             return status;
         }
         if (!validate_metadata(metadata))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         m_metadata = std::move(metadata);
         return 0;
     }
@@ -740,7 +757,7 @@ public:
         py::object result = override(m_dev_id, m_root, m_path);
         int status = 0;
         if (!parse_status(result, status))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         return status;
     }
 
@@ -789,7 +806,7 @@ public:
                                                   : override(m_dev_id, m_path);
         PrinterFileChange change;
         if (!parse_change_object(result, change))
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            return reject_malformed_result(result);
         m_change = std::move(change);
         return 0;
     }
@@ -962,18 +979,18 @@ private:
                 return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
             py::object reply = override(m_dev_id, m_root, m_path, offset, length);
             if (!PyTuple_Check(reply.ptr()) || PyTuple_GET_SIZE(reply.ptr()) != 2)
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+                return reject_malformed_result(reply);
             int status = 0;
             if (!parse_status(py::handle(PyTuple_GET_ITEM(reply.ptr(), 0)), status))
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+                return reject_malformed_result(reply);
             py::handle bytes_obj(PyTuple_GET_ITEM(reply.ptr(), 1));
             if (!PyBytes_Check(bytes_obj.ptr()))
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+                return reject_malformed_result(reply);
             if (status != 0)
                 return status;
             std::string chunk;
             if (!parse_bytes(bytes_obj, chunk, length))
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+                return reject_malformed_result(reply);
             bytes = std::move(chunk);
             return 0;
         });

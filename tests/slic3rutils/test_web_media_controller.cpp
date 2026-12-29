@@ -160,8 +160,10 @@ TEST_CASE("Web media controller shows snapshots as the camera is mounted", "[Web
     controller.set_mode(CameraStreamMode::http_snapshot);
     controller.Load(wxURI("http://camera.example/frame.jpg"));
 
+    // Upright, the page has no orientation CSS; only the live script keeps the frame upright.
     controller.Play();
-    CHECK(view.page.find("transform") == std::string::npos);
+    CHECK(view.page.find("setCameraOrientation(0,0,0);") != std::string::npos);
+    CHECK(view.page.find("display:block;}</style>") != std::string::npos);
 
     CameraOrientation orientation;
     orientation.flip_horizontal = true;

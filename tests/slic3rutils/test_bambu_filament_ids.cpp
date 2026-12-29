@@ -1582,6 +1582,7 @@ TEST_CASE("External material-less slots keep the placeholder marker and vt_tray 
           "[BambuFilamentIds][BambuProjection]")
 {
     const ScopedRepoResourcesDir repo_resources;
+    const std::string             pla = orca_id_of("GFA00");
     BBLPrinterAgent               bbl;
 
     const json projection = ingest_status_projection(bbl, "dev-external", json::parse(R"({
@@ -1610,7 +1611,7 @@ TEST_CASE("External material-less slots keep the placeholder marker and vt_tray 
     REQUIRE(main_slot != nullptr);
     CHECK(*placeholder_slot == json{{"id", "254"}, {"rfid_state", "done"}, {"tray_slot_placeholder", "1"}});
     CHECK(main_slot->at("tray_type") == "PLA");
-    CHECK(main_slot->at("tray_info_idx") == "GFA00");
+    CHECK(main_slot->at("tray_info_idx") == pla);
     CHECK(main_slot->at("tray_color") == "FF0000FF");
     CHECK_FALSE(main_slot->contains("tray_slot_placeholder"));
 
