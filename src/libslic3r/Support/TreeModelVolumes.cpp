@@ -926,21 +926,19 @@ coord_t TreeModelVolumes::ceilRadius(const coord_t radius) const
 
 void TreeModelVolumes::RadiusLayerPolygonCache::allocate_layers(size_t num_layers)
 {
-    if (num_layers > m_data.size()) {
-        if (num_layers > m_data.capacity())
-            reserve_power_of_2(m_data, num_layers);
-        m_data.resize(num_layers, {});
-    }
+    if (num_layers > m_data.size())
+        m_data.resize(num_layers);
 }
 
 // For debugging purposes, sorted by layer index, then by radius.
 std::vector<std::pair<TreeModelVolumes::RadiusLayerPair, std::reference_wrapper<const Polygons>>> TreeModelVolumes::RadiusLayerPolygonCache::sorted() const
 {
     std::vector<std::pair<RadiusLayerPair, std::reference_wrapper<const Polygons>>> out;
+    LayerIndex layer_idx = 0;
     for (auto &layer : m_data) {
-        auto layer_idx = LayerIndex(&layer - m_data.data());
         for (auto &radius_polygons : layer)
             out.emplace_back(std::make_pair(radius_polygons.first, layer_idx), radius_polygons.second);
+        ++ layer_idx;
     }
     assert(std::is_sorted(out.begin(), out.end(), [](auto &l, auto &r){ return l.first.second < r.first.second || (l.first.second == r.first.second) && l.first.first < r.first.first; }));
     return out;
