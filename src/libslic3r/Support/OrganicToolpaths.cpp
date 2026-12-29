@@ -2123,12 +2123,97 @@ bool support_role_has_no_flow(const PrintObjectConfig &config, const ExtrusionRo
          (role == erSupportMaterialInterface && config.support_interface_flow_ratio == 0.));
 }
 
+Polygons OrganicLayerMaterial::unite(std::vector<Bead> beads)
+{
+    // United in groups of beads printed one after another, mostly beside each other, in parallel, and then together:
+    // the time of a union grows faster than its beads, and a large layer holds thousands.
+    constexpr size_t group_size = 32;
+    constexpr size_t none       = std::numeric_limits<size_t>::max();
+    // Where the beads of the last time are, by their first points.
+    using Place = std::tuple<Point, size_t, size_t>;
+    std::vector<Place> places;
+    for (size_t g = 0; g < m_groups.size(); ++ g)
+        for (size_t k = 0; k < m_groups[g].beads.size(); ++ k)
+            places.emplace_back(m_groups[g].beads[k].first.first_point(), g, k);
+    std::sort(places.begin(), places.end());
+    // The group of the last time a bead was in and its place there. A bead taken from there leaves its axis empty.
+    const auto place_of = [&](const Bead &bead) {
+        const Point &first = bead.first.first_point();
+        for (auto it = std::lower_bound(places.begin(), places.end(), Place(first, 0, 0));
+             it != places.end() && std::get<0>(*it) == first; ++ it)
+            if (const auto [point, g, k] = *it; m_groups[g].beads[k].second == bead.second &&
+                m_groups[g].beads[k].first.points == bead.first.points)
+                return std::make_pair(g, k);
+        return std::make_pair(none, none);
+    };
+    // A group takes beads of one group of the last time only. It is the same one where it takes all of them in turn.
+    struct Taken
+    {
+        size_t from = none;
+        bool   same = true;
+    };
+    std::vector<Group> groups;
+    std::vector<Taken> taken;
+    for (Bead &bead : beads) {
+        if (bead.first.points.empty())
+            continue;
+        const auto [from, place] = place_of(bead);
+        if (groups.empty() || groups.back().beads.size() == group_size ||
+            (from != none && taken.back().from != none && taken.back().from != from)) {
+            groups.emplace_back();
+            taken.emplace_back();
+        }
+        taken.back().same = taken.back().same && place == groups.back().beads.size();
+        if (from != none)
+            taken.back().from = from;
+        groups.back().beads.push_back(std::move(from != none ? m_groups[from].beads[place] : bead));
+    }
+    // The groups to unite, each with the place of its first bead among those to grow.
+    std::vector<std::pair<Group*, size_t>> changed;
+    std::vector<const Bead*>               grown;
+    for (size_t i = 0; i < groups.size(); ++ i)
+        if (taken[i].same && groups[i].beads.size() == m_groups[taken[i].from].beads.size())
+            groups[i].material = std::move(m_groups[taken[i].from].material);
+        else {
+            changed.emplace_back(&groups[i], grown.size());
+            for (const Bead &bead : groups[i].beads)
+                grown.push_back(&bead);
+        }
+    // Not kept: with their round ends the outlines take far more memory than the axes.
+    std::vector<Polygons> outlines(grown.size());
+    tbb::parallel_for(size_t(0), grown.size(), [&](const size_t i) {
+        outlines[i] = organic_bead(grown[i]->first, grown[i]->second);
+    });
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, changed.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++ i) {
+            const auto [group, first] = changed[i];
+            Polygons all;
+            for (size_t k = 0; k < group->beads.size(); ++ k)
+                append(all, std::move(outlines[first + k]));
+            group->material = union_(all);
+        }
+    });
+    m_united = changed.size();
+    m_groups = std::move(groups);
+    if (m_groups.size() == 1) {
+        // Nothing to keep: once one of its beads changes, all of them are united anew.
+        Polygons material = std::move(m_groups.front().material);
+        m_groups.clear();
+        return material;
+    }
+    Polygons covered;
+    for (const Group &group : m_groups)
+        append(covered, group.material);
+    return union_(covered);
+}
+
 // Use the same finite-width beads for anchoring and for removing floating support, including their round ends. Here,
 // for the cleanup and the warning, ironing, which smooths a contact with next to no material and runs out past it,
-// holds nothing up and joins nothing.
-static Polygons support_material(const ExtrusionEntity &fills, const PrintObject *object = nullptr, const bool first_layer = false)
+// holds nothing up and joins nothing. last holds what is kept of the same layer from the last time, if there is one.
+static Polygons support_material(const ExtrusionEntity &fills, const PrintObject *object = nullptr,
+    const bool first_layer = false, OrganicLayerMaterial *last = nullptr)
 {
-    std::vector<std::pair<Polyline, double>> beads;
+    std::vector<OrganicLayerMaterial::Bead> beads;
     for_each_extrusion_path(fills, [&](const ExtrusionPath &path) {
         if (path.role() == erIroning)
             return;
@@ -2142,28 +2227,8 @@ static Polygons support_material(const ExtrusionEntity &fills, const PrintObject
         }
         beads.emplace_back(path.as_polyline(), scale_(path.width));
     });
-    // United in groups of beads printed one after another, mostly beside each other, in parallel, and then together:
-    // the time of a union grows faster than its beads, and a large layer holds thousands.
-    constexpr size_t      group_size = 32;
-    std::vector<Polygons> outlines(beads.size());
-    tbb::parallel_for(size_t(0), beads.size(), [&](const size_t i) {
-        outlines[i] = organic_bead(beads[i].first, beads[i].second);
-    });
-    std::vector<Polygons> groups((beads.size() + group_size - 1) / group_size);
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, groups.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
-        for (size_t k = range.begin(); k < range.end(); ++ k) {
-            Polygons group;
-            for (size_t i = k * group_size; i < std::min(beads.size(), (k + 1) * group_size); ++ i)
-                append(group, std::move(outlines[i]));
-            groups[k] = union_(group);
-        }
-    });
-    if (groups.size() == 1)
-        return std::move(groups.front());
-    Polygons covered;
-    for (Polygons &group : groups)
-        append(covered, std::move(group));
-    return union_(covered);
+    OrganicLayerMaterial once;
+    return (last != nullptr ? *last : once).unite(std::move(beads));
 }
 
 // Runs task(i) for each support layer i of an object, side by side, the heaviest first by the points of its paths and
@@ -2194,15 +2259,18 @@ void parallel_for_heaviest_first(const std::vector<size_t> &weights, const std::
     }, tbb::simple_partitioner());
 }
 
-// The area the extrusions of each support layer of an object cover with their width.
-static std::vector<Polygons> support_covered(const PrintObject &object)
+// The area the extrusions of each support layer of an object cover with their width. materials, if set, holds what is
+// to be kept of each layer for the next time.
+static std::vector<Polygons> support_covered(const PrintObject &object,
+    std::vector<OrganicLayerMaterial> *materials = nullptr)
 {
     const auto            layers = object.support_layers();
     std::vector<Polygons> covered(layers.size());
-    for_support_layers(object, [&object, &layers, &covered](const size_t i) {
+    for_support_layers(object, [&object, &layers, &covered, materials](const size_t i) {
         throw_if_canceled(object);
         covered[i] = support_material(layers[i]->support_fills, &object,
-            layers[i]->id() == 0 && std::abs(layers[i]->bottom_z()) < EPSILON);
+            layers[i]->id() == 0 && std::abs(layers[i]->bottom_z()) < EPSILON,
+            materials != nullptr ? &(*materials)[i] : nullptr);
     });
     return covered;
 }
@@ -5055,9 +5123,11 @@ template<typename Task> static void parallel_in_order(const std::vector<std::vec
 // than one and a half widths of the stub, or a stub would stand by less than half, or more of them than of the stub
 // itself would lie over nothing. What went for lying beside such a stub stays gone unless it is needed as well. What a
 // stub hangs over is judged going up, where the stubs below are gone, and what needs it going down, where what stays
-// above is known. covered, the material of each layer, is brought up to date. Returns how many are dropped.
-static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &covered, ModelFootprints &model,
-    const coord_t base_span, const double contact_margin)
+// above is known. covered, the material of each layer, is brought up to date, with materials, what is kept of it.
+// Returns how many are dropped.
+static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &covered,
+    std::vector<OrganicLayerMaterial> &materials, ModelFootprints &model, const coord_t base_span,
+    const double contact_margin)
 {
     const PrintObjectConfig &config     = object.config();
     const SupportLayerPtrs  &layers     = object.support_layers();
@@ -5477,7 +5547,7 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
             return std::any_of(stubs.begin(), stubs.end(),
                 [&entity](const FlatBead &bead) { return bead.dropped && bead.entity == &entity; });
         });
-        covered[i] = support_material(fills, &object);
+        covered[i] = support_material(fills, &object, false, &materials[i]);
     });
     return std::accumulate(dropped.begin(), dropped.end(), size_t(0));
 }
@@ -5726,7 +5796,10 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         *read_model = false;
     if (on_belt(object))
         return 0;
-    std::vector<Polygons> covered   = support_covered(object);
+    // What is kept of the material of each layer until the passes are done with it. With a filled base next to none of
+    // it is found again.
+    std::vector<OrganicLayerMaterial> materials(object.support_layers().size());
+    std::vector<Polygons> covered   = support_covered(object, hollow_organic(object.config()) ? &materials : nullptr);
     size_t                removed   = 0;
     const coord_t         base_span = organic_base_span(object);
     const double          untold    = untold_share(object);
@@ -5776,7 +5849,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
     for (const Layer *layer : object.layers())
         contact_margin = std::max(contact_margin, layer->height);
     if (hollow_organic(object.config()))
-        removed += drop_hanging_stubs(object, covered, model, base_span, contact_margin);
+        removed += drop_hanging_stubs(object, covered, materials, model, base_span, contact_margin);
     // A larger floating base fragment may be a dead appendage that joins a bed-rooted
     // branch above. Prune it only if it carries no interface or model contact before
     // that join. Raising the area cutoff alone would also discard needed tips. The branch may also be a tongue, a part
@@ -6006,7 +6079,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             without_dots[i].reset(new WithoutDots{ object.support_layers()[i]->support_fills, {} });
             size_t at = 0;
             remove_extrusions_if(without_dots[i]->fills, [&](const ExtrusionEntity &) { return bool(dots[i][at ++]); });
-            without_dots[i]->covered = support_material(without_dots[i]->fills, &object);
+            without_dots[i]->covered = support_material(without_dots[i]->fills, &object, false, &materials[i]);
         });
     }
     // The layers the passes leave otherwise than they were checked, and whether any of them lies right below layer i.
@@ -6096,6 +6169,9 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         throw_if_canceled(object);
         const SupportLayer &layer = *object.support_layers()[i];
         ExtrusionEntityCollection &fills = object.support_layers()[i]->support_fills;
+        // Not needed after this layer. Until here it is kept for a layer settled too: found from the start, the
+        // material without the dots guessed could be a nanometre off the one it is compared with below.
+        OrganicLayerMaterial       last  = std::move(materials[i]);
         if (settled[i] && ! below_other(i)) {
             // The pass of dots drops the collections it leaves empty, those already empty too.
             size_t at = 0;
@@ -6117,7 +6193,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         ExPolygons     &kept    = cleaned->kept;
         GrazingIslands &grazing = cleaned->grazing;
         const auto      material = [&]() {
-            return support_material(fills, &object, layer.id() == 0 && std::abs(layer.bottom_z()) < EPSILON);
+            return support_material(fills, &object, layer.id() == 0 && std::abs(layer.bottom_z()) < EPSILON, &last);
         };
         bool            changed;
         // Whether the pass looks for dots and tongues: a dot or a tongue is one for its own axes and what lies below,

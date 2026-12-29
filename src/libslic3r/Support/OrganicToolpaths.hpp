@@ -73,6 +73,31 @@ Polygons organic_bead(const Polyline &axis, double width);
 // And of the paths thick_polyline_to_multi_path() makes of a middle, to within .05 mm of their widths.
 Polygons organic_bead(const ThickPolyline &middle);
 
+// The area the beads of a layer cover, found again once a few of them are gone or changed: the unions of groups of
+// beads that are all still there are kept from the last time. By the rounding of the unions it may be a nanometre off
+// the one found from the start.
+class OrganicLayerMaterial
+{
+public:
+    // An axis and its scaled width.
+    using Bead = std::pair<Polyline, double>;
+
+    // The union of the beads, in the order they are printed.
+    Polygons unite(std::vector<Bead> beads);
+    // How many groups the last unite() united, not having them from the time before.
+    size_t   united() const { return m_united; }
+
+private:
+    struct Group
+    {
+        std::vector<Bead> beads;
+        Polygons          material;
+    };
+
+    std::vector<Group> m_groups;
+    size_t             m_united = 0;
+};
+
 // The beads along the middle of the parts of Organic bodies the walls do not go round, with the widths they are printed
 // with, their spacing: a wall cannot go round a part narrower than two lines without running back over its own bead.
 // axis_regions are the regions half a line inside the bodies, which the first walls go round, and are left the parts of

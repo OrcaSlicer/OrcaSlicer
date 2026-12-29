@@ -95,6 +95,90 @@ TEST_CASE("Organic paths shorter than a bead leave an interface to its fill", "[
     CHECK_THAT(unscaled<double>(leaving.front().length()), Catch::Matchers::WithinAbs(.2, 1e-3));
 }
 
+TEST_CASE("Organic material of a layer found again is that of the beads it has by then", "[TreeSupport][Regression]")
+{
+    using namespace Slic3r;
+    using Beads = std::vector<OrganicLayerMaterial::Bead>;
+    const double width = scaled<double>(0.4);
+    const auto bead = [](const double x0, const double y0, const double x1, const double y1) {
+        return Polyline(Point::new_scale(x0, y0), Point::new_scale(x1, y1));
+    };
+    // A hundred beads: a comb of lines apart from each other, every tenth of them crossing the others. They are united
+    // in groups of 32, so in four.
+    Beads beads;
+    for (int i = 0; i < 100; ++ i)
+        beads.emplace_back(i % 10 == 9 ? bead(0.1 * i, -1., 0.1 * i, 51.) : bead(0., 0.5 * i, 10., 0.5 * i), width);
+    OrganicLayerMaterial material;
+    // Whether it covers what the beads do, each grown by itself, and how many groups were united for that. The same
+    // beads give the very same polygons again.
+    const auto check = [&material](const Beads &now, const size_t united) {
+        const Polygons found = material.unite(now);
+        Polygons       all;
+        for (const auto &[axis, width] : now)
+            append(all, organic_bead(axis, width));
+        all = union_(all);
+        CHECK(diff(found, offset(all, float(SCALED_EPSILON))).empty());
+        CHECK(diff(all, offset(found, float(SCALED_EPSILON))).empty());
+        CHECK(material.united() == united);
+        OrganicLayerMaterial again = material;
+        CHECK(again.unite(now) == found);
+    };
+    check(beads, 4);
+    check(beads, 0);
+    SECTION("where beads go") {
+        beads.erase(beads.begin() + 40);
+        check(beads, 1);
+        beads.erase(beads.begin() + 10, beads.begin() + 12);
+        beads.erase(beads.begin());
+        check(beads, 1);
+        // The last of what is left of the first group, and all of the second one.
+        beads.erase(beads.begin() + 28, beads.begin() + 60);
+        check(beads, 1);
+        check(beads, 0);
+        check({}, 0);
+        check(beads, 2);
+    }
+    SECTION("where few are left") {
+        // All in one group, the first one, which is not kept from then on.
+        beads.erase(beads.begin() + 32, beads.end());
+        check(beads, 0);
+        check(beads, 1);
+        beads.erase(beads.begin() + 5);
+        check(beads, 1);
+    }
+    SECTION("where a bead changes") {
+        beads[5].second *= 1.5;
+        check(beads, 1);
+        beads[70].first.points.back() = Point::new_scale(4., 35.);
+        check(beads, 1);
+        std::reverse(beads[20].first.points.begin(), beads[20].first.points.end());
+        beads[40].first.points.insert(beads[40].first.points.begin() + 1, Point::new_scale(5., 20.4));
+        check(beads, 2);
+        check(beads, 0);
+    }
+    SECTION("where beads come") {
+        beads.emplace_back(bead(11., 0., 11., 10.), width);
+        check(beads, 1);
+        beads.insert(beads.begin() + 50, { bead(12., 0., 12., 10.), width });
+        // The group it comes into has one bead too many.
+        check(beads, 2);
+        check(beads, 0);
+    }
+    SECTION("where a bead prints twice, and once again") {
+        beads.insert(beads.begin() + 3, beads[2]);
+        check(beads, 2);
+        check(beads, 0);
+        beads.erase(beads.begin() + 3);
+        check(beads, 1);
+    }
+    SECTION("where beads print in another order") {
+        std::swap(beads[33], beads[35]);
+        check(beads, 1);
+        std::reverse(beads.begin(), beads.end());
+        check(beads, 4);
+    }
+}
+
 TEST_CASE("Organic beads along the middle leave out only branches the longer ones cover", "[TreeSupport][Organic][Regression]")
 {
     using namespace Slic3r;
