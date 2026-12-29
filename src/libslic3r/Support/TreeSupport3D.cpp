@@ -2974,7 +2974,7 @@ static void create_layer_pathing(const TreeModelVolumes &volumes, const TreeSupp
             for (size_t i = 0; i < influence_areas.size(); ++ i)
                 if (SupportElementMerging &elem = influence_areas[i]; ! elem.areas.influence_areas.empty()) {
                     Polygons &new_area = new_areas[i];
-                    // The loop above is skipped where another object fails.
+                    // The loop above is skipped where a loop in parallel around all this is stopped.
                     if (new_area.empty())
                         new_area = safe_union(elem.areas.influence_areas);
                     if (area(new_area) < _tiny_area_threshold) {
@@ -4513,7 +4513,7 @@ static OrganicWholeBodies organic_whole_bodies(const SupportGeneratorLayersPtr &
             whole.clear();
             continue;
         }
-        // Both stay empty where another object failing stops the loops in parallel here too.
+        // Both stay empty where a loop in parallel around all this is stopped, which stops the loops here too.
         Islands parts, islands;
         if (from_below)
             islands = std::move(*from_below);

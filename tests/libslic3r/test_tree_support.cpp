@@ -5274,7 +5274,7 @@ static std::vector<SupportGeneratorLayer> run(const Add &add, const Passes &pass
 static void check(const Add &add, const Passes &passes, const std::function<std::optional<size_t>(size_t)> &tips,
     const bool widened)
 {
-    // Another object failing stops the loops in parallel of this one from the start: what the passes do outside of
+    // A loop in parallel around the passes, when stopped, stops their own ones from the start: what they do outside of
     // them, as organic_limit_hollow_bodies() does going over the layers, still ends without an error.
     bool                    failed = false;
     tbb::task_group_context context;

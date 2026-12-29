@@ -6245,7 +6245,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
     throw_if_canceled(object);
     if (floating != nullptr)
         for (std::optional<std::vector<coordf_t>> &found : settled)
-            // A layer has none where the slicing of another object failed, which stops the loops in parallel here too.
+            // A layer has none where a loop in parallel around all this is stopped, which stops the loops here too.
             if (found)
                 append(*floating, std::move(*found));
     // The paths of the model are read only into the footprints, see model_material().

@@ -3919,21 +3919,16 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
             for (size_t i = 0; i < m_objects.size(); ++i)
                 sup_was_done[i] = m_objects[i]->is_step_done(posSupportMaterial) ? 1 : 0;
 
-        tbb::parallel_for(tbb::blocked_range<int>(0, int(m_objects.size())),
-            [this, need_slicing_objects](const tbb::blocked_range<int>& range) {
-                for (int i = range.begin(); i < range.end(); i++) {
-                    PrintObject* obj = m_objects[i];
-                    if (need_slicing_objects.count(obj) != 0) {
-                        // The belt brim follows sequentially below.
-                        obj->generate_support_material(false);
-                    }
-                    else {
-                        if (obj->set_started(posSupportMaterial))
-                            obj->set_done(posSupportMaterial);
-                    }
-                }
-            }
-        );
+        // An object that fails cuts none of the others short: in a plain parallel_for its error would stop the loops
+        // in parallel within the others unseen, and their step would end as done with half of the support.
+        parallel_for_first_error(m_objects.size(), 1, [this, &need_slicing_objects](size_t i) {
+            PrintObject *obj = m_objects[i];
+            if (need_slicing_objects.count(obj) != 0)
+                // The belt brim follows sequentially below.
+                obj->generate_support_material(false);
+            else if (obj->set_started(posSupportMaterial))
+                obj->set_done(posSupportMaterial);
+        });
         // The belt brim keeps clear of every object's layers and support layers,
         // so it runs once no support step is rebuilding them any more.
         for (PrintObject *obj : m_objects)
