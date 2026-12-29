@@ -36,7 +36,6 @@
 #include "slic3r/GUI/CAD/DesignCardModel.hpp"
 #include "slic3r/GUI/CAD/DesignImGuiUi.hpp"
 #include "slic3r/GUI/CAD/DesignInteraction.hpp"   // CadLevel: what one Esc press means
-#include "slic3r/GUI/AuiMgr.hpp"
 #include "slic3r/GUI/Lazy.hpp"
 #include "slic3r/GUI/CAD/DesignOffer.hpp"
 #include <wx/stattext.h>
@@ -122,7 +121,6 @@ public:
     void on_sys_color_changed();
     void unbind_canvas_event_handlers();   // app close / language switch, from the plater's teardown
     void reset_canvas_volumes();
-    void shutdown();            // app close / language switch, from MainFrame: save the window layout
     void reset_window_layout(); // View > Reset Window Layout, with Prepare's
     void clear_document();      // New Project / Open Project: drop the document with the project
     // Rebuild off the UI thread (progress dialog only if it turns out to be slow), so a feature
@@ -690,8 +688,6 @@ private:
     void       refresh_mate_connectors(); // push connector frames so verse + polarity are visible
     void       update_reference_planes(); // the XY/XZ/YZ planes + axes: Origin row, plane choice, Plane tool
     void       toggle_origin();           // the Origin row's eye (and Ctrl+Shift+O): keep the reference planes up
-    void       toggle_toolbar();          // the Toolbar row's eye: show or hide the ribbon
-    void       apply_toolbar_visibility();
     void       toggle_bed();              // the Bed row's eye (and Ctrl+Shift+B): draw the printer bed, or not
     void       refresh_pinned();          // rebuild the Origin and Bed rows (their eyes and label colours)
     // Sketch: open a session on the picked face or plane, or with none picked, put the planes up
@@ -889,14 +885,10 @@ private:
     // Below the toolbar, m_form docks beside the viewport column like Prepare's sidebar: it can
     // move to the other side, float, be resized and be collapsed, and the layout is kept between
     // sessions.
-    AuiMgr   m_aui;
-    wxString m_default_layout;
     bool     m_sidebar_collapsed{false};
     bool     m_laid_out{false};   // the tab has been shown, so the panel has its size
-    void load_window_layout();
-    void load_default_layout();
     void collapse_sidebar(bool collapse);
-    void update_sidebar_pane(bool force_update = false);
+    void update_sidebar();
 
     // Top contextual toolbar (parented to the panel, above the form/viewport row).
     UiMode    m_ui_mode{UiMode::Feature};
@@ -941,32 +933,25 @@ private:
     void              apply_tree_events(const std::vector<TreeEvent>& evs);
     TreeView          build_tree_view() const;
     bool              m_imgui_tree{false};
-    // The ribbon (tabs -> groups -> tools) drawn on the canvas; the wx toolbar's tool groups hide
-    // while it is on (its Confirm/Cancel bar and document buttons stay).
-    void              set_imgui_ribbon(bool on);
-    // The row above the viewport (document actions, toolbox, Commit, Confirm / Cancel) drawn on the canvas with ImGui; the wx
-    // row hides while it is on. Off = the wx row, as before.
-    void              set_imgui_topbar(bool on);
-    // The left panel drawn with ImGui at the canvas's left edge: a view over this panel's wx form, which stays alive (hidden) as
-    // the model, so every handler runs as before (DesignSidebarMirror.cpp). Off = the wx pane, as before.
-    void              set_imgui_sidebar(bool on);
+    // The row above the viewport (document actions, toolbox, Commit, Confirm / Cancel), drawn on the canvas with ImGui in
+    // place of the wx row, which stays hidden and holds the grid and construction values.
+    void              wire_topbar();
+    // The left panel drawn with ImGui at the canvas's left edge: a view over this panel's wx form, which stays alive (hidden)
+    // as the model, so every handler runs as before (DesignSidebarMirror.cpp).
+    void              wire_sidebar();
     void              draw_sidebar_imgui();
     void              mirror_card(CardModel& card, SidebarCtx& cx);
-    bool              m_imgui_sidebar{false};
+    bool              m_sidebar_wired{false};
     DesignRowList*    m_sb_rename_list{nullptr};   // a row being renamed in the ImGui view
     int               m_sb_rename_row{-1};
     std::string       m_sb_rename_text;
     bool              m_sb_rename_focus{false};
-    bool              m_imgui_topbar{false};
     bool              action_bar_active() const;   // a tool or mode is open: the Confirm / Cancel pair shows
-    // Is this verb usable right now, and if not why: ONE rule for the ribbon, the palette and the offer.
-    DesignRibbonOverlay::VerbState verb_state(const struct DesignTool& v) const;
+    // Is this verb usable right now, and if not why: ONE rule for the top bar, the palette and the offer.
+    DesignTopBar::VerbState verb_state(const struct DesignTool& v) const;
     void              wire_palette();   // the Ctrl+K command box: items, runner, recents
     // The right-click offer as an ImGui popup instead of a wx menu (item 3). False = not handled:
     // the caller falls back to the wx menu (the Mate palette's hover ghosts live there).
-    bool              open_imgui_offer(const wxPoint& screen_pos);
-    bool              m_imgui_menu{false};
-    bool              m_imgui_ribbon{false};
     void              start_sketch3d();          // free 3D curve: click points, Tab cycles the working plane
     NumField* m_move_dx{nullptr};        // Move/Rotate card: world translation
     NumField* m_move_dy{nullptr};
@@ -999,9 +984,6 @@ private:
     // The Feature tree's Bed row: draws the printer bed and its plate grid. A view preference
     // (AppConfig "design_show_bed"), not part of the recipe.
     bool              m_show_bed{true};
-    // The Feature tree's Toolbar row: shows or hides the ribbon (or the wx tool groups). A view
-    // preference (AppConfig "design_show_toolbar", absent = shown). Confirm/Cancel are never hidden.
-    bool              m_show_toolbar{true};
     ChoiceField*         m_shape{nullptr};
     ChoiceField*         m_mode{nullptr};
     NumField* m_width{nullptr};

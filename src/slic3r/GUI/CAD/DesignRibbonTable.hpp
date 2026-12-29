@@ -1,11 +1,11 @@
 #ifndef slic3r_DesignRibbonTable_hpp_
 #define slic3r_DesignRibbonTable_hpp_
 
-// The ribbon's tab -> group -> tool table, DERIVED from the offer atlas (DesignOffer.hpp), not a
+// The top bar's tab -> group -> tool table, DERIVED from the offer atlas (DesignOffer.hpp), not a
 // second registry: every verb the atlas knows lands in exactly one group, in atlas order. Model
 // verbs are placed by the small id -> (tab, group) map below; a verb the map has never heard of
 // falls into Tools / More, so adding a verb to the atlas can never make it unreachable from the
-// ribbon. Sketch-mode verbs go to the Sketch tab, grouped by their family (Rectangle, Circle, ...)
+// top bar, which draws every tab's groups. Sketch-mode verbs go to the Sketch tab, grouped by their family (Rectangle, Circle, ...)
 // or, lacking one, by the atlas row. A group of two or more verbs is a split button: the main
 // button runs the last-used variant, the arrow opens the others.
 //

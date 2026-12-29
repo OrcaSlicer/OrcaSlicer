@@ -41,7 +41,6 @@
 #include <boost/filesystem/operations.hpp>
 #include <libslic3r/Utils.hpp>
 #include <boost/log/trivial.hpp>          // the offer/atlas join check reports on the log
-#include <wx/aui/framemanager.h>
 #include <wx/longlong.h>
 #include <wx/stopwatch.h>
 
@@ -272,7 +271,7 @@ static std::string commit_icon(bool bodies)
 // The icons on each Feature tree and Bodies row (DesignRowList::Action::id).
 enum RowAction { RowEdit, RowMove, RowVisibility, RowDelete, RowZoom };
 // The rows of the Feature tree's pinned block, above the features.
-static constexpr int kOriginRow = 0, kBedRow = 1, kToolbarRow = 2;
+static constexpr int kOriginRow = 0, kBedRow = 1;
 
 // A row's eye shows the state the row is in; its tip names what a click does.
 static DesignRowList::Action eye_action(bool shown)
@@ -287,10 +286,6 @@ static wxString origin_toggle_text(bool shown)
 }
 
 // What the Bed row's eye and its menu item do.
-static wxString toolbar_toggle_text(bool shown)
-{
-    return shown ? _L("Hide the toolbar") : _L("Show the toolbar");
-}
 static wxString bed_toggle_text(bool shown)
 {
     return shown ? _L("Hide the printer bed and its plate grid")
@@ -391,7 +386,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     // Left column: a slim feature-tree + docked tool-dialog column. All form
     // controls are parented to m_form so it can scroll independently of the
     // live GL viewport. The tool buttons live in the top toolbar (built below).
-    auto* body_panel = new wxPanel(this, wxID_ANY);   // below the toolbar, managed by m_aui
+    auto* body_panel = new wxPanel(this, wxID_ANY);   // below the toolbar, under the toolbar
     m_form = new wxScrolledWindow(body_panel, wxID_ANY);
     // Explicit token background in both themes, so a theme switch can move it (an inherited
     // colour stays whatever the theme was when the panel was built).
@@ -1809,6 +1804,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     tbrow->Add(m_tb_action,    0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, 5);
     tbrow->AddSpacer(8);
     m_toolbar->SetSizer(tbrow);
+    m_toolbar->Hide();   // the canvas top bar draws these actions; the row still holds the grid and construction values
     build_phase("toolbar");
     // Apply the body gates once now: an empty document is exactly the state the bug was reported
     // in, and feed_bodies() has not run yet on a fresh tab.
@@ -3029,7 +3025,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // The Origin and Bed switches sit on the card itself, above the features' own list: view switches, not history. A
         // list of their own so they stay put while the features scroll, and a non-selectable one because selecting them
         // would do nothing: only their eyes answer.
-        m_pinned = m_tree_box->make_rows(3, false);
+        m_pinned = m_tree_box->make_rows(2, false);
         // Sized to its rows, so a short history wastes no block, and scrolling past 9 features.
         m_tree = m_tree_box->make_rows(9);
         m_tree->filterable = true;
@@ -3040,19 +3036,15 @@ DesignPanel::DesignPanel(wxWindow* parent)
             toggle_bed();
         else if (row == kOriginRow)
             toggle_origin();
-        else if (row == kToolbarRow)
-            toggle_toolbar();
     };
     // Exactly what the eye does, named.
     m_pinned->on_menu = [this](int row, const wxPoint& screen) {
         wxMenu     menu;
         const int  id_toggle = wxWindow::NewControlId();
         menu.Append(id_toggle, row == kBedRow ? bed_toggle_text(m_show_bed)
-                             : row == kToolbarRow ? toolbar_toggle_text(m_show_toolbar)
                              : origin_toggle_text(m_show_origin));
         menu.Bind(wxEVT_MENU, [this, row](wxCommandEvent&) {
             if (row == kBedRow) toggle_bed();
-            else if (row == kToolbarRow) toggle_toolbar();
             else toggle_origin();
         }, id_toggle);
         popup_menu(*this, menu, ScreenToClient(screen));
@@ -4341,26 +4333,16 @@ DesignPanel::DesignPanel(wxWindow* parent)
     vcol->Add(m_viewport, 1, wxEXPAND);
     view_col->SetSizer(vcol);
 
-    // Onshape layout: top toolbar over [ slim left column | center viewport ], with the column
-    // docked like Prepare's sidebar: left by default, movable to the right or floating, resizable
-    // and collapsible.
-    m_aui.init(body_panel);
-    m_aui.AddPane(m_form, AuiMgr::sidebar_pane_info().MinSize(m_form->GetMinSize()));
-    m_aui.AddPane(view_col, wxAuiPaneInfo().Name("main").CenterPane().PaneBorder(false));
-    m_default_layout = m_aui.SavePerspective();
-    load_window_layout();
-    m_aui.track_docked_size(m_form);
-    // The collapse button sits on the canvas edge the sidebar is docked on, and is gone while it
-    // floats. A click arrives inside the canvas's mouse handler, so the relayout waits for it.
+    // The ImGui panel draws the left column on the canvas; the wx form behind it stays hidden and only takes its events.
+    m_form->Hide();
+    auto* body = new wxBoxSizer(wxHORIZONTAL);
+    body->Add(view_col, 1, wxEXPAND);
+    body_panel->SetSizer(body);
+    m_sidebar_collapsed = wxGetApp().app_config->get_bool("design_sidebar_collapsed");
+    // A collapsed panel is reopened by the button on the canvas; the open one has its own arrow. A click arrives inside the
+    // canvas's mouse handler, so the change waits for it.
     m_viewport->set_sidebar_collapse(
-        [this] {
-            if (m_imgui_sidebar)   // the ImGui sidebar has its own collapse arrow; only a collapsed one needs the canvas button
-                return m_sidebar_collapsed ? CollapseSide::Left : CollapseSide::None;
-            const wxAuiPaneInfo& sidebar = m_aui.GetPane(m_form);
-            if (!sidebar.IsOk() || sidebar.IsFloating())
-                return CollapseSide::None;
-            return sidebar.dock_direction == wxAUI_DOCK_RIGHT ? CollapseSide::Right : CollapseSide::Left;
-        },
+        [this] { return m_sidebar_collapsed ? CollapseSide::Left : CollapseSide::None; },
         [this] { CallAfter([this] { collapse_sidebar(!m_sidebar_collapsed); }); });
     collapse_sidebar(m_sidebar_collapsed);   // the button's tooltip
 
@@ -4406,7 +4388,6 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_show_origin = wxGetApp().app_config->get_bool("design_show_origin");
     // The tree on the canvas is applied once the viewport exists (see set_imgui_tree callers).
     m_show_bed    = wxGetApp().app_config->get_bool("design_show_bed");
-    m_show_toolbar = wxGetApp().app_config->get("design_show_toolbar") != "0";
     if (m_viewport) m_viewport->set_show_bed(m_show_bed);
     set_ui_mode(UiMode::Feature);
     // The Origin and Bed rows from the first paint: nothing else builds them before the first
@@ -4482,13 +4463,6 @@ void DesignPanel::set_ui_mode(UiMode m)
     // Sketch left it blank on the way in — no solve fires merely because the mode changed.
     if (m == UiMode::Constrain)
         apply_dof_status(m_dof_last, m_dof_last_ok, m_dof_last_has);
-    wxSizer* s = m_toolbar->GetSizer();
-    const bool wx_groups = !m_imgui_ribbon && m_show_toolbar;
-    s->Show(m_tb_feature,   wx_groups && m == UiMode::Feature, true);
-    s->Show(m_tb_sketch,    wx_groups && m == UiMode::Sketch,  true);
-    // Constraint buttons are live in BOTH Sketch and Constrain (Fase 4.2 live path); the
-    // Confirm/Cancel action bar (m_tb_action) is already mode-appropriate and stays untouched.
-    s->Show(m_tb_relations, wx_groups && (m == UiMode::Sketch || m == UiMode::Constrain), true);
     m_toolbar->Layout();
     m_toolbar->FitInside();   // refresh the horizontal scroll range for the new group widths
     fit_toolbar_height();
@@ -7413,103 +7387,8 @@ wxString DesignPanel::offer_header(int kind) const
     }
 }
 
-bool DesignPanel::open_imgui_offer(const wxPoint& screen_pos)
-{
-    if (!m_viewport) return false;
-    int connectors = 0;
-    for (const auto& f : m_doc.features) if (f.type == CadFeatureType::CoordSys && f.enabled) ++connectors;
-    if (connectors >= 2) return false;   // the Mate palette (hover ghosts) is a wx-menu feature
-
-    const int      kind = offer_selection_kind();
-    const uint32_t bit  = offer_bit(OfferSel(kind));
-    const bool     sketching = sketch_map_applies();
-    const int      bodies = int(m_doc.bodies.size());
-    int sketches = 0;
-    for (const auto& f : m_doc.features) if (f.type == CadFeatureType::Sketch) ++sketches;
-    bool sheet = false;
-    for (const auto& b : m_doc.bodies) if (CadDocument::is_sheet_shape(b.shape)) { sheet = true; break; }
-    auto applies = [&](const DesignTool& v) {
-        return (v.accepts & bit) && v.need_bodies <= bodies && v.need_sketches <= sketches && (!v.need_sheet || sheet);
-    };
-    auto tr = [](const char* s) { return std::string(wxGetTranslation(wxString::FromUTF8(s), SLIC3R_APP_KEY).ToUTF8()); };
-    auto name_of = [](const DesignTool& v) { return std::string(I18N::translate(v.name, "Design").ToUTF8()); };
-    auto item = [&](const DesignTool& v, bool enabled, const std::string& why) {
-        OfferNode n;
-        n.label = name_of(v); n.shortcut = v.key ? v.key : ""; n.enabled = enabled; n.why = why; n.verb = &v;
-        return n;
-    };
-
-    std::vector<int> rows;
-    for (const bool flat : {true, false})
-        for (int row = 0; row < kOfferRowCount; ++row)
-            if (kOfferRowFlat[row] == flat) rows.push_back(row);
-
-    std::vector<OfferNode> top;
-    bool flat_items = false;
-    for (const int row : rows) {
-        std::vector<const DesignTool*> live, family;
-        for (int i = 0; i < kDesignToolCount; ++i) {
-            const DesignTool& v = kDesignTools[i];
-            if (v.row != row || v.sketch_mode != sketching) continue;
-            family.push_back(&v);
-            if (applies(v)) live.push_back(&v);
-        }
-        if (family.empty()) continue;
-        if (kOfferRowFlat[row]) {
-            for (const DesignTool* v : family) {
-                if (!(v->accepts & bit)) continue;
-                top.push_back(item(*v, applies(*v) && v->action != nullptr, applies(*v) ? std::string() : (v->refusal ? tr(v->refusal) : std::string())));
-                flat_items = true;
-            }
-            continue;
-        }
-        const std::string fam = tr(kOfferRowNames[row]);
-        OfferNode node;
-        node.label = fam;
-        node.separator_before = flat_items;
-        flat_items = false;
-        if (live.empty()) {
-            // Disabled in place: the row stays, its reason on hover (a prefix would repeat on every row).
-            node.enabled = false;
-            for (const DesignTool* v : family) if ((v->accepts & bit) && v->refusal) { node.why = tr(v->refusal); break; }
-        } else if (live.size() == 1 && std::none_of(family.begin(), family.end(), [&](const DesignTool* v) { return (v->accepts & bit) && !applies(*v); })) {
-            OfferNode single = item(*live[0], live[0]->action != nullptr, std::string());
-            single.separator_before = node.separator_before;
-            top.push_back(std::move(single));
-            continue;
-        } else {
-            std::vector<std::pair<std::string, size_t>> groups;   // family name -> index into node.children
-            for (const DesignTool* v : family) {
-                const bool ok = applies(*v);
-                if (!ok && !(v->accepts & bit)) continue;
-                std::vector<OfferNode>* target = &node.children;
-                if (v->family && *v->family) {
-                    auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.first == v->family; });
-                    if (it == groups.end()) {
-                        OfferNode g; g.label = tr(v->family);
-                        node.children.push_back(std::move(g));
-                        groups.emplace_back(v->family, node.children.size() - 1);
-                        it = groups.end() - 1;
-                    }
-                    target = &node.children[it->second].children;
-                }
-                target->push_back(item(*v, ok && v->action != nullptr, ok ? std::string() : (v->refusal ? tr(v->refusal) : std::string())));
-            }
-        }
-        top.push_back(std::move(node));
-    }
-
-    m_viewport->offer_popup().run = [this](const DesignTool& v) {
-        const std::string action = v.action ? v.action : "";
-        CallAfter([this, action] { run_offer_action(action.c_str()); });
-    };
-    m_viewport->open_offer_popup(std::string(offer_header(kind).ToUTF8()), std::move(top), screen_pos);
-    return true;
-}
-
 void DesignPanel::show_offer_menu(const wxPoint& screen_pos)
 {
-    if (m_imgui_menu && open_imgui_offer(screen_pos)) return;
     const int      kind = offer_selection_kind();
     const uint32_t bit  = offer_bit(OfferSel(kind));
     // Which verb MAP applies is a question about the MODE, not about whether a session is
@@ -8174,7 +8053,7 @@ void DesignPanel::on_tab_hidden()
 {
     if (m_viewport)
         m_viewport->leave_viewport();   // hand the shared camera back to the editor tabs
-    update_sidebar_pane();
+    update_sidebar();
 }
 
 void DesignPanel::focus_viewport()
@@ -8198,19 +8077,14 @@ void DesignPanel::on_tab_shown()
     update_reference_planes();   // entering the Design tab
     // The persisted tree placement: on the canvas (ImGui) or in the side panel (wx).
     if (wxGetApp().app_config->get_bool("design_imgui_tree") != m_imgui_tree) set_imgui_tree(!m_imgui_tree);
-    {   // The ribbon is the default toolbar: a profile with no saved choice gets it, an explicit "off" is kept.
-        AppConfig* cfg = wxGetApp().app_config;
-        const bool want = cfg->get("design_imgui_ribbon").empty() ? true : cfg->get_bool("design_imgui_ribbon");
-        if (want != m_imgui_ribbon) set_imgui_ribbon(want);
-        const bool top = cfg->get("design_imgui_topbar").empty() ? true : cfg->get_bool("design_imgui_topbar");   // on unless a profile chose the wx row
-        if (top != m_imgui_topbar) set_imgui_topbar(top);
-        if (!m_imgui_sidebar) set_imgui_sidebar(true);   // the left panel is always the ImGui one: there is no wx form behind it to fall back to
+    if (!m_sidebar_wired) {   // the top bar and the left panel are ImGui overlays, wired to the panel once
+        wire_topbar();
+        wire_sidebar();
     }
-    m_imgui_menu = wxGetApp().app_config->get_bool("design_imgui_menu");
     if (show_clock.Time() > 100)   // a slow first show is what users report; the usual one is not news
         BOOST_LOG_TRIVIAL(info) << "Design tab shown: bed, project recipe and planes in " << show_clock.Time() << " ms";
     m_laid_out = true;
-    update_sidebar_pane();
+    update_sidebar();
     if (m_viewport) m_viewport->force_repaint();   // the page was just re-shown: paint it for real
     // The overlays (top bar, left panel) are ImGui: they exist only in a painted frame, and the first show can paint before the
     // canvas has its size or its ImGui context settled. Paint again once the page has laid out, so they are there without a click.
@@ -8257,7 +8131,6 @@ void DesignPanel::msw_rescale()
 
 void DesignPanel::on_sys_color_changed()
 {
-    m_aui.apply_color_mode();
     // Every chrome colour here was set from a DpToken in the theme that was current at the time.
     // Move each one, background and text, onto the same token in the new theme; any other colour
     // (the teal accents, the status colours) is the same in both and stays.
@@ -8322,86 +8195,30 @@ void DesignPanel::reset_canvas_volumes()
     if (m_viewport) m_viewport->reset_canvas_volumes();
 }
 
-void DesignPanel::shutdown()
-{
-    wxAuiPaneInfo& sidebar = m_aui.GetPane(m_form);
-    if (!sidebar.IsOk())   // shut down already, floating: a layout saved now would lack the sidebar
-        return;
-    // Saved hidden only when collapsed, whichever tab is shown.
-    sidebar.Show(!m_sidebar_collapsed);
-    wxGetApp().app_config->set("design_window_layout", m_aui.SavePerspective().utf8_string());
-    // A floating frame is a child of the managed panel and dereferences its manager when it is
-    // deleted, so it must not outlive m_aui, a member. Detaching queues the frame for deletion, which
-    // runs before the main frame destroys its children (~wxTopLevelWindowBase deletes pending child
-    // frames).
-    if (sidebar.IsFloating())
-        m_aui.DetachPane(m_form);
-}
-
 void DesignPanel::reset_window_layout()
 {
-    load_default_layout();
-    collapse_sidebar(false);
-    update_sidebar_pane(true);
-}
-
-// The sidebar where the user left it, collapsed if it was.
-void DesignPanel::load_window_layout()
-{
-    const wxString saved = wxString::FromUTF8(wxGetApp().app_config->get("design_window_layout"));
-    if (saved.empty() || !m_aui.LoadPerspective(saved, false)) {
-        if (!saved.empty())
-            BOOST_LOG_TRIVIAL(warning) << "Design tab: failed to restore the saved window layout";
-        load_default_layout();
+    if (m_viewport) {
+        m_viewport->sidebar_overlay().width_px = DesignSidebarOverlay().width_px;
+        wxGetApp().app_config->erase("app", "design_sidebar_width");
     }
-    wxAuiPaneInfo& sidebar = m_aui.GetPane(m_form);
-    m_sidebar_collapsed = !sidebar.IsShown();
-    if ((m_aui.GetFlags() & wxAUI_MGR_ALLOW_FLOATING) == 0)   // saved where windows can float
-        sidebar.Dock().Floatable(false);
-    update_sidebar_pane(true);
+    collapse_sidebar(false);
 }
 
-// Docked where Prepare's sidebar is, and as wide, so the canvas edge does not move between the tabs.
-void DesignPanel::load_default_layout()
-{
-    m_aui.LoadPerspective(m_default_layout, false);
-    Plater* plater = wxGetApp().plater();
-    const Sidebar::DockingState prepare = plater != nullptr ? plater->get_sidebar_docking_state() : Sidebar::None;
-    if (prepare == Sidebar::None)
-        return;
-    wxAuiPaneInfo& sidebar = m_aui.GetPane(m_form);
-    if (prepare == Sidebar::Right)
-        sidebar.Right();
-    const int width = plater->sidebar().GetSize().GetWidth();
-    if (width >= sidebar.min_size.GetWidth())   // Prepare's sidebar has been laid out
-        sidebar.BestSize(width, sidebar.best_size.GetHeight());
-}
-
-// The collapse button on the canvas and Shift+Tab, as in Prepare.
+// The collapse button on the canvas and Shift+Tab, as in Prepare. The choice is kept across restarts.
 void DesignPanel::collapse_sidebar(bool collapse)
 {
     m_sidebar_collapsed = collapse;
+    wxGetApp().app_config->set_bool("design_sidebar_collapsed", collapse);
     if (m_viewport)
         m_viewport->set_sidebar_collapse_tooltip(wxGetApp().shortcuts().with_key(
             (collapse ? _L("Expand sidebar") : _L("Collapse sidebar")).utf8_string(), Shortcut::CollapseSidebar));
-    update_sidebar_pane();
+    update_sidebar();
 }
 
-// The sidebar shows unless collapsed, and not before the tab is first shown: wxAUI caps a new dock at
-// the managed panel's width at that Update() and the dock keeps that size, while the panel is 20 px
-// wide until the page lays it out. A floating one also shows only while the tab is shown, since it is
-// a top-level window and does not hide with the page.
-void DesignPanel::update_sidebar_pane(bool force_update)
+// The panel shows unless collapsed, and not before the tab is first shown.
+void DesignPanel::update_sidebar()
 {
-    wxAuiPaneInfo& sidebar = m_aui.GetPane(m_form);
-    const bool     show    = !m_imgui_sidebar && !m_sidebar_collapsed && m_laid_out && (sidebar.IsDocked() || IsShownOnScreen());
-    if (m_viewport != nullptr) m_viewport->set_sidebar_overlay(m_imgui_sidebar && !m_sidebar_collapsed && m_laid_out);
-    if (sidebar.IsOk() && sidebar.IsShown() != show) {
-        sidebar.Show(show);
-        force_update = true;
-    }
-    if (force_update)
-        m_aui.Update();
+    if (m_viewport != nullptr) m_viewport->set_sidebar_overlay(!m_sidebar_collapsed && m_laid_out);
 }
 
 void DesignPanel::load_recipe(const std::string& blob)
@@ -12155,8 +11972,8 @@ static std::string toolbox_icon(const DesignTool* v)
     return v->icon;
 }
 
-// One button per group of the Solid / Surface / Sketch ribbon tabs. The button runs the group's last-used variant (the key
-// the ribbon saves under), the small arrow lists the others. The ribbon is only the table's second view: same verbs, same
+// One button per group of the Solid / Surface / Sketch tabs of the toolbox table. The button runs the group's last-used
+// variant (the key the top bar saves under), the small arrow lists the others: same verbs as the top bar, same
 // router (run_offer_action), same enable rule (verb_state).
 void DesignPanel::build_toolbox()
 {
@@ -13013,31 +12830,6 @@ void DesignPanel::set_origin_shown(bool on)
     refresh_pinned();   // the Origin row's eye
 }
 
-void DesignPanel::toggle_toolbar()
-{
-    m_show_toolbar = !m_show_toolbar;
-    wxGetApp().app_config->set("design_show_toolbar", m_show_toolbar ? "1" : "0");
-    apply_toolbar_visibility();
-    refresh_pinned();   // the Toolbar row's eye
-}
-
-// The ribbon follows `m_show_toolbar` on top of its own on/off (design_imgui_ribbon): the same
-// re-show the mode switch and set_imgui_ribbon do, without re-wiring the ribbon's callbacks.
-void DesignPanel::apply_toolbar_visibility()
-{
-    if (m_viewport) m_viewport->set_ribbon_overlay(false);
-    if (m_toolbar && m_toolbar->GetSizer()) {
-        wxSizer* s = m_toolbar->GetSizer();
-        const bool wx_groups = !m_imgui_ribbon && m_show_toolbar;
-        s->Show(m_tb_feature,   wx_groups && m_ui_mode == UiMode::Feature, true);
-        s->Show(m_tb_sketch,    wx_groups && m_ui_mode == UiMode::Sketch,  true);
-        s->Show(m_tb_relations, wx_groups && (m_ui_mode == UiMode::Sketch || m_ui_mode == UiMode::Constrain), true);
-        m_toolbar->Layout();
-        m_toolbar->FitInside();
-    }
-    if (m_viewport) m_viewport->Refresh();
-}
-
 void DesignPanel::toggle_origin() { set_origin_shown(!m_show_origin); }
 
 void DesignPanel::set_bed_shown(bool on)
@@ -13064,7 +12856,6 @@ void DesignPanel::refresh_pinned()
     // In kOriginRow / kBedRow order.
     add("design_plane", _L("Origin"), m_show_origin, origin_toggle_text(m_show_origin));
     add("design_bed",   _L("Bed"),    m_show_bed,    bed_toggle_text(m_show_bed));
-    add("design_edit",  _L("Toolbar"), m_show_toolbar, toolbar_toggle_text(m_show_toolbar));
     m_pinned->set_rows(std::move(rows));
 }
 
@@ -13283,7 +13074,7 @@ bool DesignPanel::offer_verb_opens_card(const DesignTool& v)
         || act.rfind("btn:pat", 0) == 0 || act.rfind("fly:", 0) == 0;
 }
 
-DesignRibbonOverlay::VerbState DesignPanel::verb_state(const DesignTool& v) const
+DesignTopBar::VerbState DesignPanel::verb_state(const DesignTool& v) const
 {
     // Same rule the right-click offer uses (show_offer_menu): the selection kind, the document
     // counts, and the mode; the reason shown is the verb's own refusal text.
@@ -13293,7 +13084,7 @@ DesignRibbonOverlay::VerbState DesignPanel::verb_state(const DesignTool& v) cons
     for (const auto& f : m_doc.features) if (f.type == CadFeatureType::Sketch) ++sketches;
     bool sheet = false;
     for (const auto& b : m_doc.bodies) if (CadDocument::is_sheet_shape(b.shape)) { sheet = true; break; }
-    DesignRibbonOverlay::VerbState st;
+    DesignTopBar::VerbState st;
     // A verb that works from a sketch profile opens on the last sketch when nothing is selected (its opener does that), so with
     // a sketch in the document it must not be greyed with "create a sketch first".
     const bool last_sketch = bit == offer_bit(OfferSel::None) && v.need_sketches > 0 && (v.accepts & offer_bit(OfferSel::SkLoop));
@@ -13315,7 +13106,7 @@ void DesignPanel::wire_palette()
         for (int i = 0; i < kDesignToolCount; ++i) {
             const DesignTool& v = kDesignTools[i];
             if (v.action == nullptr || *v.action == '\0') continue;   // no GUI path: nothing to run
-            const DesignRibbonOverlay::VerbState st = verb_state(v);
+            const DesignTopBar::VerbState st = verb_state(v);
             PaletteItem it;
             it.id       = v.id;
             it.label    = std::string(I18N::translate(v.name, "Design").ToUTF8());
@@ -13330,7 +13121,7 @@ void DesignPanel::wire_palette()
     };
     p.run = [this](const DesignTool& v) {
         const std::string action = v.action ? v.action : "";
-        CallAfter([this, action] { run_offer_action(action.c_str()); });   // the router the ribbon and the offer use
+        CallAfter([this, action] { run_offer_action(action.c_str()); });   // the router the top bar and the offer use
     };
     p.load_recents = [] {
         std::vector<std::string> r;
@@ -13345,38 +13136,9 @@ void DesignPanel::wire_palette()
     };
 }
 
-void DesignPanel::set_imgui_ribbon(bool on)
+void DesignPanel::wire_topbar()
 {
-    m_imgui_ribbon = on;
     AppConfig* cfg = wxGetApp().app_config;
-    cfg->set_bool("design_imgui_ribbon", on);
-    if (!m_viewport) return;
-    DesignRibbonOverlay& r = m_viewport->ribbon_overlay();
-    r.state = [this](const DesignTool& v) { return verb_state(v); };
-    r.run = [this](const DesignTool& v) {
-        const std::string action = v.action ? v.action : "";
-        CallAfter([this, action] { run_offer_action(action.c_str()); });   // the same router the offer menu uses
-    };
-    r.sketching = [this] { return sketch_map_applies(); };
-    r.load_last = [cfg](const std::string& group) { return cfg->get("design_ribbon_last_" + group); };
-    r.save_last = [cfg](const std::string& group, const std::string& id) { cfg->set("design_ribbon_last_" + group, id); };
-    m_viewport->set_ribbon_overlay(false);
-    if (m_toolbar && m_toolbar->GetSizer()) {
-        wxSizer* s = m_toolbar->GetSizer();
-        const bool wx_groups = !on && m_show_toolbar;
-        s->Show(m_tb_feature,   wx_groups && m_ui_mode == UiMode::Feature, true);
-        s->Show(m_tb_sketch,    wx_groups && m_ui_mode == UiMode::Sketch,  true);
-        s->Show(m_tb_relations, wx_groups && (m_ui_mode == UiMode::Sketch || m_ui_mode == UiMode::Constrain), true);
-        m_toolbar->Layout();
-        m_toolbar->FitInside();
-    }
-}
-
-void DesignPanel::set_imgui_topbar(bool on)
-{
-    m_imgui_topbar = on;
-    AppConfig* cfg = wxGetApp().app_config;
-    cfg->set_bool("design_imgui_topbar", on);
     if (!m_viewport) return;
     DesignTopBar& b = m_viewport->topbar_overlay();
     // ImGui only EMITS: every action runs on the next turn of the event loop, outside the frame, through the handlers the wx
@@ -13397,6 +13159,26 @@ void DesignPanel::set_imgui_topbar(bool on)
                           set_status(StatusKind::Info, m_grid_magnet ? _L("Snap to grid: on (Shift bypasses it for one click)") : _L("Snap to grid: off"));
                       }),
                       nullptr, [this] { return m_grid_magnet; }});
+    // The view actions of the wx row. In a sketch they are greyed, as the row hid them.
+    auto modelling = [this] { return !sketch_map_applies(); };
+    b.docs.push_back({"toolbar_flatten", _u8L("Place on Face (F) — lay the picked face on the bed"),
+                      later([this] { place_on_face(); }), modelling});
+    b.docs.push_back({"split_parts", _u8L("Section View — hide part of the model to see inside. "
+                                          "PageUp/PageDown move the plane; Delete removes it."),
+                      later([this] { toggle_section_view(); }), modelling, [this] { return m_section_on; }});
+    b.docs.push_back({"design_mirror", _u8L("Flip Section — show the opposite half"),
+                      later([this] { flip_section_view(); }), [this] { return m_section_on && !sketch_map_applies(); }});
+    b.grid_on       = [this] { return m_grid_snap && m_grid_snap->GetValue(); };
+    b.set_grid_on   = [this](bool v) { CallAfter([this, v] {
+        if (m_grid_snap) m_grid_snap->SetValue(v);
+        if (!v) m_grid_magnet = false;   // no snapping to a grid that is not there
+        push_grid_snap();
+    }); };
+    b.grid_step     = [this] { return m_grid_step ? m_grid_step->GetValue() : 1.0; };
+    b.set_grid_step = [this](double v) { CallAfter([this, v] {
+        if (m_grid_step && v > 0.) m_grid_step->SetValue(v);
+        push_grid_snap();
+    }); };
     b.commit_modes = {
         {_u8L("Commit to Plate"),            _u8L("All bodies become one object with a part per body, keeping their relative positions")},
         {_u8L("Commit to Plate (as bodies)"), _u8L("Each body becomes its own object, placed on its own")},
@@ -13420,17 +13202,12 @@ void DesignPanel::set_imgui_topbar(bool on)
     b.confirm_enabled = [this] { return confirm_enabled(); };
     b.confirm = later([this] { tool_confirm(); });
     b.cancel  = later([this] { tool_cancel(); });
-    m_viewport->set_topbar_overlay(on);
-    if (m_toolbar) {   // the wx row is the same actions: hidden while the bar is drawn on the canvas
-        m_toolbar->Show(!on);
-        if (wxWindow* p = m_toolbar->GetParent()) p->Layout();
-    }
+    m_viewport->set_topbar_overlay(true);
 }
 
-void DesignPanel::set_imgui_sidebar(bool on)
+void DesignPanel::wire_sidebar()
 {
-    m_imgui_sidebar = on;
-    if (on) m_sidebar_collapsed = false;   // a layout saved with the (hidden) wx pane reads back as collapsed: the panel opens shown
+    m_sidebar_wired = true;
     AppConfig* cfg = wxGetApp().app_config;
     if (m_viewport) {
         DesignSidebarOverlay& sb = m_viewport->sidebar_overlay();
@@ -13438,18 +13215,17 @@ void DesignPanel::set_imgui_sidebar(bool on)
         const std::string w = cfg->get("design_sidebar_width");
         if (!w.empty()) sb.width_px = float(std::clamp(std::atof(w.c_str()), 240.0, 900.0));
         sb.on_width = [cfg](float px) { cfg->set("design_sidebar_width", wxString::Format("%.0f", px).ToStdString()); };
-        if (on && m_imgui_tree) set_imgui_tree(false);   // the floating tree is this panel's tree: one of them
+        if (m_imgui_tree) set_imgui_tree(false);   // the floating tree is this panel's tree: one of them
         for (DesignRowList* l : {m_tree, m_parts}) {     // a rename opens in ImGui, not in the hidden wx list
             if (l == nullptr) continue;
             l->on_begin_rename = [this, l](int row, const wxString& text) {
-                if (!m_imgui_sidebar) return false;
                 m_sb_rename_list = l; m_sb_rename_row = row; m_sb_rename_text = text.utf8_string(); m_sb_rename_focus = true;
                 if (m_viewport) m_viewport->request_repaint();
                 return true;
             };
         }
     }
-    update_sidebar_pane(true);   // hides the wx pane (or shows it again) and shows the overlay
+    update_sidebar();
 }
 
 void DesignPanel::set_imgui_tree(bool on)

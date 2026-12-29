@@ -86,24 +86,19 @@ public:
     void set_sketch_tool(DesignSketchTool::Mode mode);
     void set_sketch_construction(bool c);
     // The feature tree drawn on the canvas with ImGui (see DesignImGuiUi.hpp). Off = the wx tree.
-    DesignOfferPopup& offer_popup() { return m_offer_popup; }
     // Open the right-click offer as an ImGui popup at a SCREEN position.
-    void open_offer_popup(std::string header, std::vector<OfferNode> nodes, const wxPoint& screen);
     DesignSidebarOverlay& sidebar_overlay() { return m_sidebar; }
     void set_sidebar_overlay(bool on) { m_sidebar_on = on; request_repaint(); }
     bool sidebar_overlay_on() const { return m_sidebar_on; }
     DesignTopBar& topbar_overlay() { return m_topbar; }
     void set_topbar_overlay(bool on) { m_topbar_on = on; request_repaint(); }
     bool topbar_overlay_on() const { return m_topbar_on; }
-    DesignRibbonOverlay& ribbon_overlay() { return m_ribbon; }
     // The body's dimensions drawn over the viewport (the Dimensions verb); the panel supplies the quotes and what a click on one does.
     DesignQuoteOverlay& quote_overlay() { return m_quotes; }
     bool quotes_on() const { return m_quotes_on; }
     void set_quotes_on(bool on) { m_quotes_on = on; request_repaint(); }
     DesignPalette&       palette() { return m_palette; }
     void                 open_palette();   // at the pointer if it is over the canvas, else the middle
-    void set_ribbon_overlay(bool on) { m_ribbon_on = on; request_repaint(); }
-    bool ribbon_overlay_on() const { return m_ribbon_on; }
     DesignTreeOverlay& tree_overlay() { return m_tree_overlay; }
     const std::string& readout() const { return m_hud_last; }   // the HUD chip text (rig)
     // The SELECT panel (which kinds a click takes, and whether re-clicking cycles): the checkbox centres of the last frame, in canvas pixels (rig)
@@ -521,8 +516,6 @@ private:
     // DesignPanel. Empty text draws nothing. They were top-level popups once; a popup does not
     // follow its frame, so it floated over other applications and outlived the tab.
     bool                m_ctx_over_ui{false};   // the right press landed on an ImGui window
-    DesignOfferPopup    m_offer_popup;
-    DesignRibbonOverlay m_ribbon;
     DesignTopBar        m_topbar;
     DesignQuoteOverlay  m_quotes;
     bool                m_quotes_on{false};
@@ -531,7 +524,6 @@ private:
     bool                m_topbar_on{false};
     DesignPalette       m_palette;
     DesignCandidateMenu m_other_menu;   // Select Other, opened by a press-hold on the solid
-    bool                m_ribbon_on{false};
     DesignTreeOverlay m_tree_overlay;
     std::vector<std::pair<float, float>> m_select_hits;
     bool              m_tree_overlay_on{false};

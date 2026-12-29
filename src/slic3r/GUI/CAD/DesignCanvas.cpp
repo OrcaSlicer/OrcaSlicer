@@ -216,9 +216,8 @@ DesignCanvas::DesignCanvas(wxWindow* parent)
         render_hud();
         ImGuiWrapper& imgui = *wxGetApp().imgui();
         const float   em    = imgui.get_style_scaling();
-        if (std::getenv("ORCA_CAD_UITRACE")) std::fprintf(stderr, "[UI] overlays ribbon=%d tree=%d em=%.2f\n", int(m_ribbon_on), int(m_tree_overlay_on), double(em));
+        if (std::getenv("ORCA_CAD_UITRACE")) std::fprintf(stderr, "[UI] overlays tree=%d em=%.2f\n", int(m_tree_overlay_on), double(em));
         float top = 0.f;
-        m_offer_popup.render(imgui, m_canvas->get_scale());
         m_palette.render(imgui, m_canvas->get_scale());
         {   // Select Other: a press held on the solid opens the list of everything under it
             int hx, hy;
@@ -284,16 +283,12 @@ DesignCanvas::DesignCanvas(wxWindow* parent)
             m_topbar.render(imgui, m_canvas->get_scale(), m_sidebar_on ? 0.f : left);
             top = m_topbar.height();
         }
-        if (m_sidebar_on) {       // the left panel, under the bar; the ribbon starts at its edge
+        if (m_sidebar_on) {       // the left panel, under the bar
             m_sidebar.render(imgui, m_canvas->get_scale(), top);
             left = m_sidebar.drawn_width();
         }
-        if (m_ribbon_on) {
-            m_ribbon.render(imgui, m_canvas->get_scale(), left, top);
-            top += m_ribbon.height();
-        }
         if (m_tree_overlay_on)
-            m_tree_overlay.render(imgui, m_canvas->get_scale(), m_sidebar_on ? left : 0.f, std::max(top, 0.f) + 34.f * em * ((m_ribbon_on || m_topbar_on) ? 0.f : 1.f));
+            m_tree_overlay.render(imgui, m_canvas->get_scale(), m_sidebar_on ? left : 0.f, std::max(top, 0.f) + 34.f * em * (m_topbar_on ? 0.f : 1.f));
         m_canvas->set_navigator_left_inset(m_sidebar_on ? m_sidebar.drawn_width() : 0.f);   // the navigator's left corner starts past the panel
         render_select_panel(std::max(top, 0.f) + (m_topbar_on ? 8.f : 34.f) * em);
     };
@@ -1308,15 +1303,8 @@ void DesignCanvas::open_palette()
     wxPoint p = m_canvas_widget->ScreenToClient(wxGetMousePosition());
     if (p.x < 0 || p.y < 0 || p.x >= sz.x || p.y >= sz.y) p = wxPoint(sz.x / 2 - 160, sz.y / 4);
     m_canvas_widget->SetFocus();
-    // ImGui is fed from the canvas: after a ribbon click focus is elsewhere and the box would take no text
+    // ImGui is fed from the canvas: after a click on a bar focus is elsewhere and the box would take no text
     m_palette.open(float(p.x), float(p.y));
-    request_repaint();
-}
-
-void DesignCanvas::open_offer_popup(std::string header, std::vector<OfferNode> nodes, const wxPoint& screen)
-{
-    const wxPoint p = m_canvas_widget ? m_canvas_widget->ScreenToClient(screen) : screen;
-    m_offer_popup.open(std::move(header), std::move(nodes), float(p.x), float(p.y));
     request_repaint();
 }
 

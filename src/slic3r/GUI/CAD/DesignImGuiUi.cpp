@@ -380,126 +380,6 @@ void* design_icon_texture(const std::string& name)
     return (void*) svg_texture(std::string("icon:") + name, { name });
 }
 
-void DesignRibbonOverlay::render(ImGuiWrapper& imgui, float scale, float inset_left, float inset_top)
-{
-    m_hovered = false;
-    if (m_tabs.empty()) m_tabs = build_ribbon_table();
-    const float  em = imgui.get_style_scaling();
-    const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    const bool   sk = sketching ? sketching() : false;
-
-    ImGuiWrapper::push_common_window_style(scale);
-    auto theme = std::make_unique<ThemeScope>();
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,  ImVec2(4.f * em, 2.f * em));   // compact
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.f * em, 3.f * em));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.f * em, 4.f * em));
-    ImGui::SetNextWindowPos(ImVec2(inset_left, inset_top), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(std::max(ds.x - inset_left, 100.f), 0.f), ImGuiCond_Always);
-    imgui.begin(std::string("##design_ribbon"),
-                ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
-                ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoCollapse);   // a narrow canvas scrolls instead of clipping
-    ImGui::SetWindowFontScale(ribbon_font_scale());
-    m_hovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_RootAndChildWindows);
-    if (std::getenv("ORCA_CAD_UITRACE")) {
-        const ImVec2 wp = ImGui::GetWindowPos(), wsz = ImGui::GetWindowSize();
-        std::fprintf(stderr, "[UI] ribbon window pos=%.0f,%.0f size=%.0f,%.0f tabs=%zu display=%.0fx%.0f\n", wp.x, wp.y, wsz.x, wsz.y, m_tabs.size(), ds.x, ds.y);
-    }
-
-    const bool switch_to_sketch = sk && !m_was_sketching;   // entering a session shows the Sketch tab once
-    m_was_sketching = sk;
-    if (ImGui::BeginTabBar("##ribbon_tabs", ImGuiTabBarFlags_None)) {
-        for (size_t ti = 0; ti < m_tabs.size(); ++ti) {
-            const RibbonTab& t = m_tabs[ti];
-            if (t.groups.empty()) continue;
-            ImGuiTabItemFlags tf = (switch_to_sketch && ti == 2) ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
-            if (!ImGui::BeginTabItem((tr_group(t.name) + "##tab").c_str(), nullptr, tf)) continue;
-            for (size_t gi = 0; gi < t.groups.size(); ++gi) {
-                const RibbonGroup& g = t.groups[gi];
-                if (gi > 0) { ImGui::SameLine(); ImGui::TextDisabled("|"); ImGui::SameLine(); }
-                ImGui::BeginGroup();
-                ImGui::PushID(int(ti * 100 + gi));
-                // The variant the main button runs: the last one used, else the first.
-                const DesignTool* main = g.verbs.front();
-                if (g.verbs.size() > 1 && load_last) {
-                    const std::string last = load_last(g.name);
-                    for (const DesignTool* v : g.verbs) if (last == v->id) { main = v; break; }
-                }
-                auto draw_verb_button = [&](const DesignTool& v, bool as_menu_item) {
-                    const VerbState st = state ? state(v) : VerbState{};
-                    const bool usable = st.enabled && v.action != nullptr;
-                    if (!usable) {   // ImGui 1.83: no BeginDisabled
-                        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
-                        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
-                    }
-                    const std::string label = tr_verb(v);
-                    const ImTextureID tex   = ribbon_icon_texture(v);
-                    bool clicked;
-                    if (as_menu_item) {
-                        if (tex) { ImGui::Image(tex, ImVec2(16.f * em, 16.f * em)); ImGui::SameLine(); }
-                        clicked = ImGui::MenuItem(label.c_str());
-                        wxGetApp().imgui()->record_named_item(label);   // named for automation, as the wx button was
-                    } else if (tex) {   // icon over a short label, the way FreeCAD / Onshape lay a toolbar out
-                        const float isz = 32.f * em;
-                        ImGui::BeginGroup();
-                        ImGui::PushID(v.id);
-                        clicked = ImGui::ImageButton(tex, ImVec2(isz, isz));
-                        wxGetApp().imgui()->record_named_item(label);   // an icon has no text: automation finds the button by this
-                        ImGui::PopID();
-                        const float bw  = isz + 2.f * ImGui::GetStyle().FramePadding.x;
-                        const std::string txt = fit_label(label, bw + 34.f * em);
-                        const float tw  = ImGui::CalcTextSize(txt.c_str()).x;
-                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.f, (bw - tw) * 0.5f));
-                        ImGui::TextUnformatted(txt.c_str());
-                        ImGui::EndGroup();
-                    } else {
-                        clicked = ImGui::Button(label.c_str());
-                    }
-                    if (!usable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
-                    if (!usable && ImGui::IsItemHovered()) {
-                        const std::string why = !st.why.empty() ? st.why : (v.refusal ? tr_group(v.refusal) : std::string());
-                        if (!why.empty()) ImGui::SetTooltip("%s", why.c_str());
-                    } else if (usable && ImGui::IsItemHovered()) {
-                        if (v.hint) ImGui::SetTooltip("%s\n%s", label.c_str(), tr_group(v.hint).c_str());
-                        else        ImGui::SetTooltip("%s", label.c_str());
-                    }
-                    return clicked && usable;
-                };
-                if (draw_verb_button(*main, false)) {
-                    if (save_last) save_last(g.name, main->id);
-                    if (run) run(*main);
-                }
-                if (g.verbs.size() > 1) {
-                    ImGui::SameLine(0.f, 1.f * em);
-                    // Half the size the stock arrow button had before the ribbon font was reduced.
-                    const float asz = 0.5f * (ImGui::GetFont()->FontSize * ImGui::GetIO().FontGlobalScale + 2.f * ImGui::GetStyle().FramePadding.y);
-                    if (ribbon_icon_texture(*main))
-                        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + std::max(0.f, (32.f * em - asz) * 0.5f));
-                    if (ImGui::ArrowButtonEx("##dd", ImGuiDir_Down, ImVec2(asz, asz))) ImGui::OpenPopup("##variants");
-                    if (ImGui::BeginPopup("##variants")) {   // Esc and a click away close it; nothing is armed
-                        ImGui::SetWindowFontScale(popup_font_scale());
-                        for (const DesignTool* v : g.verbs)
-                            if (draw_verb_button(*v, true)) {
-                                if (save_last) save_last(g.name, v->id);
-                                if (run) run(*v);
-                            }
-                        ImGui::EndPopup();
-                    }
-                }
-                ImGui::TextDisabled("%s", tr_group(g.name).c_str());
-                ImGui::PopID();
-                ImGui::EndGroup();
-            }
-            ImGui::EndTabItem();
-        }
-        ImGui::EndTabBar();
-    }
-    m_height = ImGui::GetWindowHeight();
-    imgui.end();
-    ImGui::PopStyleVar(3);
-    theme.reset();
-    ImGuiWrapper::pop_common_window_style();
-}
-
 // ---- top bar -----------------------------------------------------------------------------------------
 void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
 {
@@ -508,7 +388,6 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
     const float  em  = imgui.get_style_scaling();
     const ImVec2 ds  = ImGui::GetIO().DisplaySize;
     const float  isz = 33.f * em;   // the icons' size
-    using VerbState  = DesignRibbonOverlay::VerbState;
 
     ImGuiWrapper::push_common_window_style(scale);
     auto theme = std::make_unique<ThemeScope>();
@@ -607,8 +486,25 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
         ImGui::PopID();
     }
     bool any_tab = !docs.empty();
-    for (size_t ti : {size_t(0), size_t(1), size_t(2)}) {   // Solid, Surface, Sketch
-        if (ti >= m_tabs.size() || m_tabs[ti].groups.empty()) continue;
+    if (grid_on && grid_step) {
+        const std::string label  = _u8L("Grid snap");
+        const float       step_w = 56.f * em;
+        begin_item(ImGui::GetFrameHeight() + ImGui::CalcTextSize(label.c_str()).x + step_w + 3.f * style.ItemSpacing.x, true);
+        bool on = grid_on();
+        if (ImGui::Checkbox(label.c_str(), &on) && set_grid_on) set_grid_on(on);
+        wxGetApp().imgui()->record_named_item(label);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", _u8L("Place points on a grid. Hold Shift to bypass it for one click.").c_str());
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(step_w);
+        double step = grid_step();
+        if (ImGui::InputDouble("##grid_step", &step, 0.0, 0.0, "%g") && set_grid_step) set_grid_step(step);
+        wxGetApp().imgui()->record_named_item(_u8L("Grid step in mm"));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", _u8L("Grid step in mm").c_str());
+    }
+    for (size_t ti = 0; ti < m_tabs.size(); ++ti) {   // Solid, Surface, Sketch, Tools
+        if (m_tabs[ti].groups.empty()) continue;
         const RibbonTab& t = m_tabs[ti];
         for (size_t gi = 0; gi < t.groups.size(); ++gi) {
             const RibbonGroup& g = t.groups[gi];
@@ -761,58 +657,6 @@ void DesignSidebarOverlay::render(ImGuiWrapper& imgui, float scale, float inset_
     }
     imgui.end();
     ImGui::PopStyleVar(6);
-    theme.reset();
-    ImGuiWrapper::pop_common_window_style();
-}
-
-// ---- offer popup -------------------------------------------------------------------------------------
-void DesignOfferPopup::open(std::string header, std::vector<OfferNode> nodes, float x, float y)
-{
-    m_header = std::move(header);
-    m_nodes  = std::move(nodes);
-    m_x = x; m_y = y;
-    m_open = true;
-    m_opened_now = true;
-}
-
-void DesignOfferPopup::render(ImGuiWrapper& imgui, float scale)
-{
-    if (!m_open) return;
-    ImGuiWrapper::push_common_window_style(scale);
-    auto theme = std::make_unique<ThemeScope>();
-    ImGui::SetNextWindowPos(ImVec2(m_x, m_y), ImGuiCond_Always);
-    if (m_opened_now) { ImGui::OpenPopup("##design_offer"); m_opened_now = false; }
-
-    std::function<void(const std::vector<OfferNode>&)> draw = [&](const std::vector<OfferNode>& nodes) {
-        for (const OfferNode& n : nodes) {
-            if (n.separator_before) ImGui::Separator();
-            if (!n.children.empty()) {
-                if (ImGui::BeginMenu(n.label.c_str(), n.enabled)) { draw(n.children); ImGui::EndMenu(); }
-                continue;
-            }
-            const bool usable = n.enabled && n.verb != nullptr;
-            if (!usable) {   // ImGui 1.83: no BeginDisabled
-                ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
-                ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
-            }
-            const bool clicked = ImGui::MenuItem(n.label.c_str(), n.shortcut.empty() ? nullptr : n.shortcut.c_str());
-            if (!usable) { ImGui::PopStyleVar(); ImGui::PopItemFlag(); }
-            // The reason only on hover of a DISABLED item: a tooltip on every row is noise.
-            if (!usable && !n.why.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", n.why.c_str());
-            if (clicked && usable && run) { const DesignTool* v = n.verb; ImGui::CloseCurrentPopup(); run(*v); }
-        }
-    };
-
-    if (ImGui::BeginPopup("##design_offer", ImGuiWindowFlags_NoSavedSettings)) {
-        // One disabled header says WHAT the rows act on ("Nothing selected" included); the rows
-        // below it do not repeat the reason.
-        ImGui::TextDisabled("%s", m_header.empty() ? "" : m_header.c_str());
-        ImGui::Separator();
-        draw(m_nodes);
-        ImGui::EndPopup();
-    } else {
-        m_open = false;
-    }
     theme.reset();
     ImGuiWrapper::pop_common_window_style();
 }

@@ -13,8 +13,8 @@ namespace Slic3r { namespace GUI {
 
 class ImGuiWrapper;
 
-// The Design tab's navigation drawn on the canvas with ImGui (feature tree here, ribbon in
-// DesignRibbon). These classes own NO document state: they take a read-only view each frame and hand
+// The Design tab's navigation drawn on the canvas with ImGui: feature tree, top bar, left panel
+// and command palette. These classes own NO document state: they take a read-only view each frame and hand
 // back events, which DesignPanel applies on the next turn of the event loop through the very same
 // handlers the wx tree calls. That is what makes the two UIs behave identically.
 
@@ -76,39 +76,14 @@ private:
     std::vector<float> m_row_mid;      // screen y of each row centre, from the previous frame (the bar drag reads it)
 };
 
-// ---- ribbon ------------------------------------------------------------------------------------
-// Top-anchored tabs -> groups -> tools (DesignRibbonTable.hpp). One function draws it, so a TabCtrl
-// renderer could replace it without touching the table or the panel. A click only EMITS the verb;
-// the panel runs it through the offer's own action router, i.e. the state machine the wx toolbar
-// and the right-click menu already share (one Confirm/Cancel bar, Esc cancels).
-class DesignRibbonOverlay
-{
-public:
-    struct VerbState { bool enabled{true}; std::string why; };
-    std::function<VerbState(const DesignTool&)>                    state;
-    std::function<void(const DesignTool&)>                         run;
-    std::function<bool()>                                         sketching;   // live sketch mode: show the Sketch tab
-    std::function<std::string(const std::string& group)>          load_last;   // last-used variant of a split group
-    std::function<void(const std::string& group, const std::string& verb_id)> save_last;
-
-    void render(ImGuiWrapper& imgui, float scale, float inset_left, float inset_top);
-    float height() const { return m_height; }
-    bool  hovered() const { return m_hovered; }
-
-private:
-    std::vector<RibbonTab> m_tabs;
-    bool   m_hovered{false};
-    float  m_height{0.f};
-    bool   m_was_sketching{false};
-};
-
 // ---- top bar --------------------------------------------------------------------------------------------
-// The row above the viewport, drawn on the canvas: the document actions, one split button per toolbox group (the
-// ribbon's own groups and rules, as icon buttons), Commit to Plate and the active tool's Confirm / Cancel. Like the ribbon it
+// The row above the viewport, drawn on the canvas: the document actions, one split button per toolbox group
+// (DesignRibbonTable.hpp, as icon buttons), Commit to Plate and the active tool's Confirm / Cancel. It
 // owns no document state: a click only EMITS, and the panel runs it on the next turn of the event loop.
 class DesignTopBar
 {
 public:
+    struct VerbState { bool enabled{true}; std::string why; };
     // enabled: greys the button when it returns false; checked: draws it pressed (a toggle). Both optional.
     struct Doc    { std::string icon; std::string tip; std::function<void()> run; std::function<bool()> enabled = nullptr; std::function<bool()> checked = nullptr; };
     struct Commit { std::string label; std::string tip; };
@@ -118,13 +93,19 @@ public:
     std::function<int()>                                          commit_current;
     std::function<void(int)>                                      commit_choose;     // the ▾ list: select a mode
     std::function<void()>                                         commit_run;        // the face: commit in the current mode
-    std::function<DesignRibbonOverlay::VerbState(const DesignTool&)> state;
+    std::function<VerbState(const DesignTool&)>                    state;
     std::function<void(const DesignTool&)>                         run;
     std::function<std::string(const std::string& group)>          load_last;
     std::function<void(const std::string& group, const std::string& verb_id)> save_last;
     std::function<bool()>                                         action_active;     // a tool or mode is open: Confirm / Cancel show
     std::function<bool()>                                         confirm_enabled;   // would Confirm act right now
     std::function<void()>                                         confirm, cancel;
+
+    // The grid snap the sketch points land on, and its step in mm.
+    std::function<bool()>       grid_on;
+    std::function<void(bool)>   set_grid_on;
+    std::function<double()>     grid_step;
+    std::function<void(double)> set_grid_step;
 
     // `inset_left` keeps the bar clear of the canvas's corner collapse button.
     void  render(ImGuiWrapper& imgui, float scale, float inset_left);
@@ -159,34 +140,6 @@ private:
     bool   m_hovered{false};
     float  m_drawn_w{0.f};
     bool   m_dragging{false};
-};
-
-// ---- right-click offer menu as an ImGui popup (item 3) ----------------------------------------------
-// The same rows the wx offer builds (flat rows first, then one submenu per family), as plain data.
-struct OfferNode {
-    std::string            label;
-    std::string            shortcut;
-    bool                   enabled{true};
-    std::string            why;                 // tooltip, shown only while hovering a DISABLED item
-    const DesignTool*       verb{nullptr};       // null for a submenu
-    bool                   separator_before{false};
-    std::vector<OfferNode> children;            // non-empty = submenu
-};
-
-class DesignOfferPopup
-{
-public:
-    std::function<void(const DesignTool&)> run;   // the panel applies it next turn, through the offer's action router
-    void open(std::string header, std::vector<OfferNode> nodes, float x, float y);
-    void render(ImGuiWrapper& imgui, float scale);
-    bool is_open() const { return m_open; }
-
-private:
-    bool                   m_open{false};
-    bool                   m_opened_now{false};
-    float                  m_x{0.f}, m_y{0.f};
-    std::string            m_header;
-    std::vector<OfferNode> m_nodes;
 };
 
 // ---- command palette (Ctrl+K) ------------------------------------------------------------------------
