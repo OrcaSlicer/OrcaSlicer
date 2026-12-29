@@ -27,7 +27,7 @@ namespace {
 
 wxString slot_label(size_t index, const ClipboardFilament& slot)
 {
-    return wxString::Format("%zu — %s %s", index + 1, wxString::FromUTF8(slot.preset), wxString::FromUTF8(slot.colour));
+    return wxString::Format(L"%zu \u2014 %s %s", index + 1, wxString::FromUTF8(slot.preset), wxString::FromUTF8(slot.colour));
 }
 
 } // namespace
