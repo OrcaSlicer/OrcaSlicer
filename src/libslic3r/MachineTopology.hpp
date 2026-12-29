@@ -67,6 +67,8 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
+    // Whether the printer's one tool takes its nozzles from a rack.
+    bool is_one_tool_rack() const;
     // The number of nozzle positions on each tool.
     std::vector<int> tool_positions() const;
     // Whether a unit lists the tool of each lane, on a printer with more than one tool.
@@ -128,6 +130,17 @@ bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_fil
 
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
+
+// Whether the topology that a printer config describes is_one_tool_rack().
+bool is_one_tool_rack(const DynamicPrintConfig &printer_config);
+
+// Whether the slicer or the user can choose the tool of each filament: filament_map assigns the tools, and the printer's
+// lanes do not already fix them (lane_feeds).
+bool groups_filaments(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
+
+// Whether the GUI's filament map dialog fits the printer: it groups filaments, and the dialog has a zone for each of its
+// two tools or each hotend of its rack.
+bool shows_filament_map(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
 // The tool_positions() of the topology that a printer config describes.
 std::vector<int> toolhead_positions(const ConfigBase &printer_config);

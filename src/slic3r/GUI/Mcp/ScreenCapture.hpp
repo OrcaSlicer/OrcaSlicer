@@ -87,7 +87,8 @@ struct PopupCapture
 // Our popups shown now, bottom to top, for the captures that leave them out (not Capture::from_screen). Empty on
 // X11, whose captures read them from the screen. On macOS, where its window-server capture is unavailable, wx's
 // popups only: AppKit draws its menus and tooltips in windows of its own, which only the window server shows.
-// Windows reads them from the screen and leaves out those the screen shows mixed with another window.
+// Windows reads them from the screen, or has each draw itself on a desktop the screen does not show, and leaves
+// out those a window above covers in part.
 std::vector<PopupCapture> capture_popups();
 
 // The OS parts of capture_popups() on Windows and macOS. capture_native_popup() draws one of wx's popups from its

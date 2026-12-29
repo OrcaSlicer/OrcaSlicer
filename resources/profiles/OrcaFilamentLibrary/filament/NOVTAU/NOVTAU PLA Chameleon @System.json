@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PLA Chameleon @System",
+	"inherits": "NOVTAU PLA Chameleon @base",
+	"from": "system",
+	"setting_id": "97nBrlTXFkWrOVuA",
+	"instantiation": "true",
+	"compatible_printers": []
+}

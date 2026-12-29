@@ -19,6 +19,8 @@ bool MachineTopology::has_nozzle_rack() const
     return std::any_of(tools.begin(), tools.end(), [](const Tool &tool) { return tool.nozzle_positions > 1; });
 }
 
+bool MachineTopology::is_one_tool_rack() const { return tools.size() == 1 && has_nozzle_rack(); }
+
 std::vector<int> MachineTopology::tool_positions() const
 {
     std::vector<int> positions;
@@ -315,7 +317,7 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
 
 bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
-    return groups_filaments_onto_nozzles || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping ||
+    return groups_filaments_onto_nozzles || topology.is_one_tool_rack() || takes_filament_mapping ||
            topology.lanes_pick_tools();
 }
 
@@ -338,6 +340,31 @@ bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool g
     // The filament switcher changes only the extruder_ams_count units, which have no lane_feeds, so it does not change
     // the answer.
     return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
+}
+
+static size_t configured_tool_count(const DynamicPrintConfig &printer_config)
+{
+    const auto *nozzles = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+    return nozzles != nullptr ? nozzles->size() : 0;
+}
+
+bool is_one_tool_rack(const DynamicPrintConfig &printer_config)
+{
+    // The plate icons ask on every frame, so describe the topology only of a printer that can have such a rack.
+    return configured_tool_count(printer_config) == 1 && has_multi_nozzle_extruder(printer_config) &&
+           describe_printer_config(printer_config).is_one_tool_rack();
+}
+
+bool groups_filaments(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
+{
+    return filament_map_assigns_tools(printer_config, groups_filaments_onto_nozzles, takes_filament_mapping) &&
+           configured_lane_feeds(printer_config).empty();
+}
+
+bool shows_filament_map(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
+{
+    return groups_filaments(printer_config, groups_filaments_onto_nozzles, takes_filament_mapping) &&
+           (configured_tool_count(printer_config) == 2 || is_one_tool_rack(printer_config));
 }
 
 std::vector<int> toolhead_positions(const ConfigBase &printer_config)

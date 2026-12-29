@@ -8009,9 +8009,9 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
 
     glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
     glsafe(::glEnable(GL_DEPTH_TEST));
-    if (ban_light) {
-        glsafe(::glDisable(GL_BLEND));
-    }
+    // ORCA: the image keeps the alpha each fragment is drawn with. Blended over the clear background,
+    // a translucent filament would come out darker, with its opacity squared.
+    glsafe(::glDisable(GL_BLEND));
     const Transform3d &projection_matrix = camera.get_projection_matrix();
 
     if (for_picking) {
@@ -11178,6 +11178,7 @@ bool GLCanvas3D::apply_gcode_sliders()
 
 void GLCanvas3D::send_layer_ticks_changes()
 {
+    m_gcode_viewer.take_moves_slider_codes();
     IMSlider* layers_slider = m_gcode_viewer.get_layers_slider();
     if (layers_slider->is_need_post_tick_event()) {
         wxCommandEvent evt(EVT_CUSTOMEVT_TICKSCHANGED, m_canvas->GetId());

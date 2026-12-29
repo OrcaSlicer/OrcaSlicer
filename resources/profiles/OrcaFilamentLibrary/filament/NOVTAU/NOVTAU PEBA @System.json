@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PEBA @System",
+	"inherits": "NOVTAU PEBA @base",
+	"from": "system",
+	"setting_id": "ulnJ3w6A9mJlldLa",
+	"instantiation": "true",
+	"compatible_printers": []
+}
