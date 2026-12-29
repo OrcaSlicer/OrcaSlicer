@@ -8,6 +8,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgent.hpp"
 #include "NetworkAgentFactory.hpp"
+#include "PrinterAgentErrors.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
@@ -19,6 +20,7 @@
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include <cmath>
+#include <deque>
 #include <wx/app.h>
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"

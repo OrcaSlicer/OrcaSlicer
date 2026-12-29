@@ -6,6 +6,7 @@
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <mutex>
+#include <slic3r/GUI/Printer/BambuTunnel.h>
 #include <stdlib.h>
 
 #if defined(_MSC_VER) || defined(_WIN32)

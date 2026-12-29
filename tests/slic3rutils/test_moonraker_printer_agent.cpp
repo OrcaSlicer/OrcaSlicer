@@ -21,6 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <string>
 #include <string_view>
 #include <thread>

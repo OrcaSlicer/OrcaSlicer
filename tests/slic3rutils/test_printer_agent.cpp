@@ -23,6 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
 #include <thread>

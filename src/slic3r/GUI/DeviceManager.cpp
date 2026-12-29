@@ -1,3 +1,4 @@
+#include "PrinterAgentErrors.hpp"
 #include "PrinterNetworkTypes.hpp"
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"

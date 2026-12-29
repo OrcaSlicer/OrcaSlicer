@@ -5,6 +5,7 @@
 #include <slic3r/GUI/PrePrintChecker.hpp>
 #include <libslic3r/calib.hpp>
 #include <slic3r/GUI/DeviceCore/DevFirmware.h>
+#include <slic3r/Utils/PrinterAgentErrors.hpp>
 #ifdef WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN

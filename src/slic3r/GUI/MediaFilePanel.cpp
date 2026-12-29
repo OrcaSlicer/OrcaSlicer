@@ -1,5 +1,6 @@
 #include "MediaFilePanel.h"
 #include "IPrinterAgent.hpp"
+#include "IPrinterFileOperations.hpp"
 #include "ImageGrid.h"
 #include "I18N.hpp"
 #include "GUI_App.hpp"

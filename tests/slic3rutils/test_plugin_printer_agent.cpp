@@ -1,8 +1,11 @@
 #include <catch2/catch_all.hpp>
 
+#include "catch2/catch_message.hpp"
+#include "catch2/matchers/catch_matchers.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include <cstddef>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
 #include <slic3r/plugin/PythonPluginBridge.hpp>

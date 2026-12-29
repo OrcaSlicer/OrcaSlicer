@@ -7,6 +7,7 @@
 #include "../../Utils/PrinterCommLogger.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <ios>
 #include <nlohmann/json.hpp>
 #include <wx/log.h>
 #include <wx/string.h>

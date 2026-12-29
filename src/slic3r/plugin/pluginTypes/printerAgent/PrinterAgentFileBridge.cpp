@@ -8,9 +8,11 @@
 #include "slic3r/plugin/PyPluginTrampoline.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
 
+#include <atomic>
 #include <pybind11/cast.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
+#include <slic3r/plugin/PythonPluginInterface.hpp>
 #include <wx/app.h>
 
 #include <boost/log/trivial.hpp>

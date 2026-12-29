@@ -20,6 +20,7 @@
 #include "MsgDialog.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/Utils/Http.hpp"
+#include "slic3r/Utils/PrinterAgentErrors.hpp"
 #include "DeviceErrorDialog.hpp"
 
 #include "RecenterDialog.hpp"
@@ -2248,8 +2249,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     m_tempCtrl_filament_box->SetMinTemp(0);
     m_tempCtrl_filament_box->SetMinSize(TEMP_CTRL_MIN_SIZE_ALIGN_ONE_ICON);
     m_tempCtrl_filament_box->SetBorderWidth(FromDIP(2));
-    m_tempCtrl_filament_box->SetTextColor(tempinput_text_colour);
-    m_tempCtrl_filament_box->SetBorderColor(tempinput_border_colour);
+    set_temp_input_colors(m_tempCtrl_filament_box);
     sizer->Add(m_tempCtrl_filament_box, 0, wxEXPAND | wxALL, 1);
     m_line_filament_box->Hide();
     m_tempCtrl_filament_box->Hide();
