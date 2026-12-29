@@ -14,6 +14,10 @@ uniform float z_far;
 // expressed in view space, which is what tells a top surface from a wall.
 uniform mat4 inv_projection_matrix;
 uniform vec3 up_view;
+// The height in mm of the layers of the toolpaths, 0 to take their relief as any other. The steps
+// between layers a few pixels high are creases to this pass, which darkens some rows of pixels and
+// not others. See docs/HLSD/distant-layers.md.
+uniform float layer_height;
 
 in vec2 tex_coord;
 out vec4 frag_color;
@@ -41,6 +45,26 @@ vec3 view_normal(ivec2 pixel, vec3 p)
     return (len > 1e-8) ? n / len : vec3(0.0, 0.0, 1.0);
 }
 
+// How far apart the layers are at the given position: 1 where they are too thin for their relief to
+// be told from noise, 0 where it shows.
+float thin_layers(vec3 p)
+{
+    if (layer_height <= 0.0)
+        return 0.0;
+    bool ortho = inv_projection_matrix[2][3] == 0.0;
+    float pixel_size = 2.0 * inv_tex_size.y * inv_projection_matrix[1][1] * (ortho ? 1.0 : -p.z);
+    float up = dot(ortho ? vec3(0.0, 0.0, 1.0) : normalize(-p), up_view);
+    return 1.0 - smoothstep(4.0, 6.0, layer_height * sqrt(max(1.0 - up * up, 0.0)) / pixel_size);
+}
+
+// The direction of the surface between two opposite neighbours, given from the centre. One of them
+// may lie on something else in front or behind: it goes no further off the line of the other than relief.
+vec3 tangent(vec3 a, vec3 b, float relief)
+{
+    float slope = abs(a.z) < abs(b.z) ? a.z : -b.z;
+    return vec3(a.xy - b.xy, clamp(a.z, slope - relief, slope + relief) + clamp(-b.z, slope - relief, slope + relief));
+}
+
 void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -56,9 +80,6 @@ void main()
     vec3 center_pos = view_pos(pixel);
     float center_depth = -center_pos.z;
     vec3 normal_center = view_normal(pixel, center_pos);
-
-    // Calculate upward-facing factor (Z-up coordinate system)
-    float up_factor = clamp(dot(normal_center, up_view), 0.0, 1.0);
 
     // Adaptive radius in pixel space
     int radius = int(mix(2.0, 4.0, center_depth / z_far));
@@ -77,19 +98,38 @@ void main()
     const float SLOPE_MIN = 0.08;   // ~5 degrees, above the depth-buffer noise of a flat surface
     const float SLOPE_MAX = 0.60;   // ~37 degrees, a full crease
 
-    float occlusion = 0.0;
-
+    vec3 deltas[SAMPLE_COUNT];
     for (int i = 0; i < SAMPLE_COUNT; i++) {
         // No edge rejection: view_pos clamps, giving a near-zero delta and no occlusion.
         // Rejecting one side only would bias the denominator against the other.
-        ivec2 sample_pixel = pixel + offsets[i] * radius;
-        
-        vec3 delta = view_pos(sample_pixel) - center_pos;
+        deltas[i] = view_pos(pixel + offsets[i] * radius) - center_pos;
+    }
+
+    // Over thin layers, the surface is the one they form together, taken from the neighbours several
+    // layers away, and what rises out of it by less than an extrusion is their relief.
+    float thin = thin_layers(center_pos);
+    float relief = 0.0;
+    if (thin > 0.0) {
+        relief = thin * max(0.5, 2.5 * layer_height);
+        vec3 tx = tangent(deltas[0], deltas[1], relief) + tangent(deltas[8], deltas[9], relief);
+        vec3 ty = tangent(deltas[2], deltas[3], relief) + tangent(deltas[10], deltas[11], relief);
+        vec3 n = cross(tx, ty);
+        if (dot(n, n) > 1e-12)
+            normal_center = normalize(mix(normal_center, normalize(n), thin));
+    }
+
+    // Calculate upward-facing factor (Z-up coordinate system)
+    float up_factor = clamp(dot(normal_center, up_view), 0.0, 1.0);
+
+    float occlusion = 0.0;
+
+    for (int i = 0; i < SAMPLE_COUNT; i++) {
+        vec3 delta = deltas[i];
         float dist = length(delta);
         // How far the neighbour rises towards the viewer out of the centre's tangent plane. A
         // flat surface gives ~0 whatever its orientation, so this also subsumes the separate
         // planar test the normals were compared for.
-        float rise = (dist > 1e-6) ? dot(delta, normal_center) / dist : 0.0;
+        float rise = (dist > 1e-6) ? (dot(delta, normal_center) - relief) / dist : 0.0;
         
         float contribution = 0.0;
         if (rise > SLOPE_MIN) {

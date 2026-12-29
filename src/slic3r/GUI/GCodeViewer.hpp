@@ -702,6 +702,11 @@ public:
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
     // ORCA: shade layers too thin on screen to be told apart as a smooth surface
     void set_smooth_distant_layers(bool value) { m_viewer.set_smooth_distant_layers(value); }
+    // ORCA: the mean height of the layers shaded that way, 0 when none are
+    float get_smoothed_layer_height() const {
+        const size_t count = m_viewer.get_layers_count();
+        return count > 0 && m_viewer.is_smooth_distant_layers() ? m_viewer.get_layer_z(count - 1) / static_cast<float>(count) : 0.0f;
+    }
     // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
     void update_ranges_colors();
 

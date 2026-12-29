@@ -74,6 +74,26 @@ without a top shows the inner walls, and a gap as deep as the extrusion is wide 
 ridges stay where they were, so walls keep their outline. Translucent extrusions keep their shape, since
 their two passes have to agree on it and they write no depth.
 
+Shortly before the box is complete, a thin sloping strip is left between the side of an extrusion and the
+next one. It is much thinner than a pixel, so a pixel falls on it only every few layers, and any
+difference in its light shows as a stray line across the wall. Two things keep it like the side:
+
+- The top takes its own light only from the point on where the extrusion above no longer hides it in an
+  upright wall, which follows from the shape and the direction to the camera.
+- With multisampling, a pixel is shaded at its center even if the strip covers only a corner of it, and
+  what is interpolated across the strip is then far outside of its range. What the light depends on is
+  therefore interpolated with `centroid`, inside of the strip. So is the position, which would otherwise
+  seem to lie past the joint with the next segment, where the segment is cut, and leave a hole. These are
+  separate inputs that come in as the layers fade, so nothing changes with the option off.
+
+The box does not take away all relief: where the walls slope, the layers are still steps, and the strip is
+a groove. SSAO compares each pixel with neighbors a few pixels away, so it takes both for creases and
+darkens some rows and not others. `GLCanvas3D` gives it the mean layer height, and where the layers are
+less than 4 to 6 pixels high, `ssao.fs` finds the surface they form together from the neighbors it samples
+anyway, and leaves out what rises from it by less than about the width of an extrusion. What stays dark is
+where one part of the model is behind another. Fine creases of the model lose their shade as well, since at
+that size they cannot be told from the layers.
+
 Section view fills the cut of an extrusion from its formula, not from what is drawn, so the fragment shader
 takes the same shape for it, from the diamond to the box. A cut narrower than the drawn extrusion would
 leave holes to see through along the edge of a single wall.

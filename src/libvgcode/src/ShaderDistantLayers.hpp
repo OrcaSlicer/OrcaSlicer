@@ -27,9 +27,15 @@
 /* middle and the far edge */ \
 "out vec4 distant_lights;\n" \
 /* where on the box: 1 at the far edge of the top, 0 at the edge it shares with the side, -1 at the bottom; how far */ \
-/* the extrusion has turned into it; and whether its top is part of a surface */ \
-"out vec3 distant_face;\n" \
+/* the extrusion has turned into it; and how far onto the top its side still shows, -1 where the top is part of a */ \
+/* surface. centroid, as what is left of a face about to turn into the box is much thinner than a pixel: at the */ \
+/* center of the pixel, outside of the face, its light would be far darker or brighter than any of its corners */ \
+"centroid out vec3 distant_face;\n" \
 "out vec3 distant_color;\n" \
+/* color_direct and world_position, taken in the same way; they come in as the faces thin out, as their place in the */ \
+/* pixel shifts along them */ \
+"centroid out vec3 distant_direct;\n" \
+"centroid out vec3 distant_position;\n" \
 "float world_light(vec3 eye_position, vec3 normal) {\n" \
 "  vec3 eye_normal = mat3(view_matrix) * normal;\n" \
 "  return (alpha < 1.0 || gloss_strength > 0.0) ? diffuse_lighting(eye_normal) : direct_lighting(eye_position, eye_normal);\n" \
@@ -102,7 +108,7 @@
 "  distant_gloss = vec4(0.0);\n" \
 "  distant_lights = vec4(0.0);\n" \
 "  bool flat_top = flat_face || end_layer;\n" \
-"  distant_face = vec3(face, 0.0, flat_top ? 1.0 : 0.0);\n" \
+"  distant_face = vec3(face, 0.0, -1.0);\n" \
 "  if (distant_viewport_height <= 0.0)\n" \
 "    return;\n" \
 "  bool ortho = projection_matrix[3][3] == 1.0;\n" \
@@ -125,6 +131,14 @@
 "  float pitch = mix(wall.w, surface.w, steep);\n" \
 "  distant_gloss = vec4(flat_top ? mix(wall.z, surface.z, steep) : wall.z, 1.0 - smoothstep(GLOSS_FAR, GLOSS_NEAR, pitch), pitch, 1.0 / pixels_per_mm);\n" \
 "  distant_face.y = mix(wall.y, surface.y, steep);\n" \
+/* Until the extrusion is the whole box, its top slopes, and the start of it shows below the next extrusion even in */ \
+/* an upright wall, up to here. It belongs to the side: with the light of the top, a strip this thin is a line in the */ \
+/* few layers whose strip a pixel falls on. */ \
+"  if (!flat_top) {\n" \
+"    vec2 seen = vec2(half_height * dot(to_camera, right), half_width * dot(to_camera, up));\n" \
+"    float missing = max(1.0 - distant_face.y, 0.02);\n" \
+"    distant_face.z = missing * (seen.x + seen.y) / max(missing * seen.x + (2.0 - missing) * seen.y, 1e-6);\n" \
+"  }\n" \
 /* the translucent ones do not turn into the box, and have one light all over */ \
 "  if (alpha < 1.0)\n" \
 "    distant_lights = vec4(mix(wall.x, surface.x, steep));\n" \

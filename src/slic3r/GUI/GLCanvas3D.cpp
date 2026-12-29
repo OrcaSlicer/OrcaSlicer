@@ -9846,6 +9846,8 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
     shader->set_uniform("inv_projection_matrix", inv_projection_matrix);
     const Vec3d up_view = (camera.get_view_matrix().matrix().block<3, 3>(0, 0) * Vec3d::UnitZ()).normalized();
     shader->set_uniform("up_view", up_view);
+    const bool toolpaths = m_canvas_type == ECanvasType::CanvasPreview && m_render_preview;
+    shader->set_uniform("layer_height", toolpaths ? m_gcode_viewer.get_smoothed_layer_height() : 0.0f);
 
     glsafe(::glActiveTexture(GL_TEXTURE0));
     glsafe(::glBindTexture(GL_TEXTURE_2D, m_ssao_color_texture_id));
