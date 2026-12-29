@@ -5072,9 +5072,11 @@ void PrintObject::clip_fill_surfaces()
 
 // Projects the top / bottom area of a layer to one of its neighbor layers, where it turns internal infill into solid infill.
 // Trims the area for the next neighbor. Returns false if the search of further neighbors shall stop here.
-static bool project_horizontal_shell(const LayerRegion &layerm, LayerRegion &neighbor_layerm, Polygons &solid)
+// Only the slices of the other regions of the neighbor layer are read, and only with top_bottom_surfaces_all_regions.
+static bool project_horizontal_shell(const LayerRegion &layerm, LayerRegion &neighbor_layerm, Polygons &solid, const bool top_bottom_surfaces_all_regions)
 {
     const PrintRegionConfig &region_config = layerm.region().config();
+    const bool shell_follows_previous_layer = region_config.sparse_infill_density.value == 0 || region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly || region_config.ensure_vertical_shell_thickness.value == evstNone;
 
     // find intersection between neighbor and current layer's surfaces
     // intersections have contours and holes
@@ -5094,6 +5096,14 @@ static bool project_horizontal_shell(const LayerRegion &layerm, LayerRegion &nei
                 polygons_append(internal, to_polygons(surface.expolygon));
         new_internal_solid = intersection(solid, internal, ApplySafetyOffset::Yes);
     }
+    // The part crossing other regions carries on to the next layer.
+    Polygons solid_in_other_regions;
+    if (top_bottom_surfaces_all_regions && shell_follows_previous_layer) {
+        for (const LayerRegion *other : neighbor_layerm.layer()->regions())
+            if (other != &neighbor_layerm)
+                polygons_append(solid_in_other_regions, to_polygons(other->slices.surfaces));
+        solid_in_other_regions = intersection(solid, solid_in_other_regions);
+    }
     if (new_internal_solid.empty()) {
         // No internal solid needed on this layer. In order to decide whether to continue
         // searching on the next neighbor (thus enforcing the configured number of solid
@@ -5101,7 +5111,7 @@ static bool project_horizontal_shell(const LayerRegion &layerm, LayerRegion &nei
 
         // Orca: Also use the same strategy if the user has selected to further reduce
         // the amount of solid infill on walls.
-        if (region_config.sparse_infill_density.value == 0 || region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly || region_config.ensure_vertical_shell_thickness.value == evstNone) {
+        if (shell_follows_previous_layer && solid_in_other_regions.empty()) {
             // If user expects the object to be void (for example a hollow sloping vase),
             // don't continue the search. In this case, we only generate the external solid
             // shell if the object would otherwise show a hole (gap between perimeters of
@@ -5137,8 +5147,10 @@ static bool project_horizontal_shell(const LayerRegion &layerm, LayerRegion &nei
         Polygons too_narrow = diff(new_internal_solid,
                                    opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
         // Trim the regularized region by the original region.
-        if (!too_narrow.empty())
+        if (!too_narrow.empty()) {
             new_internal_solid = solid = diff(new_internal_solid, too_narrow);
+            polygons_append(solid, solid_in_other_regions);
+        }
     }
 
     // make sure the new internal solid is wide enough, as it might get collapsed
@@ -5205,8 +5217,11 @@ void PrintObject::discover_horizontal_shells()
 {
     BOOST_LOG_TRIVIAL(trace) << "discover_horizontal_shells()";
 
-    // The regions do not see each other here.
-    tbb::parallel_for(size_t(0), this->num_printing_regions(), [this](size_t region_id) {
+    // Without interface shells, a region also backs the top / bottom surfaces of the other regions, as in discover_vertical_shells().
+    const bool top_bottom_surfaces_all_regions = this->num_printing_regions() > 1 && ! m_config.interface_shells.value;
+
+    // One region after the other, as a region reads the fill surfaces of the others, which their own projections change.
+    for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         // Top areas to project to the layers below.
         struct TopShell
         {
@@ -5223,7 +5238,7 @@ void PrintObject::discover_horizontal_shells()
         std::vector<BottomShell> bottom_shells;
 
         // Collects the areas of a layer, once the layers below are projected to it.
-        auto collect_shells = [this, region_id, &top_shells, &bottom_shells](size_t i) {
+        auto collect_shells = [this, region_id, top_bottom_surfaces_all_regions, &top_shells, &bottom_shells](size_t i) {
             Layer 					*layer  = m_layers[i];
             LayerRegion             *layerm = layer->regions()[region_id];
             const PrintRegionConfig &region_config = layerm->region().config();
@@ -5261,13 +5276,17 @@ void PrintObject::discover_horizontal_shells()
                 // (not covered by a layer above / below).
                 // This does not contain the areas covered by perimeters!
                 Polygons solid;
-                for (const Surface &surface : layerm->slices.surfaces)
-                    if (surface.surface_type == type)
-                        polygons_append(solid, to_polygons(surface.expolygon));
-                // Infill areas (slices without the perimeters).
-                for (const Surface &surface : layerm->fill_surfaces.surfaces)
-                    if (surface.surface_type == type)
-                        polygons_append(solid, to_polygons(surface.expolygon));
+                for (const LayerRegion *source : layer->regions()) {
+                    if (source != layerm && ! top_bottom_surfaces_all_regions)
+                        continue;
+                    for (const Surface &surface : source->slices.surfaces)
+                        if (surface.surface_type == type)
+                            polygons_append(solid, to_polygons(surface.expolygon));
+                    // Infill areas (slices without the perimeters).
+                    for (const Surface &surface : source->fill_surfaces.surfaces)
+                        if (surface.surface_type == type)
+                            polygons_append(solid, to_polygons(surface.expolygon));
+                }
                 if (solid.empty())
                     continue;
 //                Slic3r::debugf "Layer %d has %s surfaces\n", $i, ($type == stTop) ? 'top' : 'bottom';
@@ -5288,7 +5307,7 @@ void PrintObject::discover_horizontal_shells()
             m_print->throw_if_canceled();
             if (step % 2 == 0 && step / 2 < m_layers.size())
                 collect_shells(step / 2);
-            tbb::parallel_for(size_t(0), bottom_shells.size(), [this, region_id, step, &bottom_shells](size_t idx) {
+            tbb::parallel_for(size_t(0), bottom_shells.size(), [this, region_id, step, top_bottom_surfaces_all_regions, &bottom_shells](size_t idx) {
                 auto &[layer_id, solids] = bottom_shells[idx];
                 const LayerRegion       *layerm        = m_layers[layer_id]->regions()[region_id];
                 const PrintRegionConfig &region_config = layerm->region().config();
@@ -5298,7 +5317,7 @@ void PrintObject::discover_horizontal_shells()
                     (int(distance) < region_config.bottom_shell_layers.value ||
                      m_layers[neighbor_id]->bottom_z() - m_layers[layer_id]->bottom_z() < region_config.bottom_shell_thickness.value - EPSILON);
                 for (Polygons &solid : solids)
-                    if (! solid.empty() && ! (in_reach && project_horizontal_shell(*layerm, *m_layers[neighbor_id]->regions()[region_id], solid)))
+                    if (! solid.empty() && ! (in_reach && project_horizontal_shell(*layerm, *m_layers[neighbor_id]->regions()[region_id], solid, top_bottom_surfaces_all_regions)))
                         solid.clear();
             });
             bottom_shells.erase(std::remove_if(bottom_shells.begin(), bottom_shells.end(),
@@ -5308,7 +5327,7 @@ void PrintObject::discover_horizontal_shells()
         // Scatter the top regions to the layers below. A layer takes them from the nearest layer above first, and nothing changes
         // the area of a layer but its own projections, so all projections over the same distance are independent.
         for (size_t distance = 1; ! top_shells.empty(); ++ distance) {
-            tbb::parallel_for(size_t(0), top_shells.size(), [this, region_id, distance, &top_shells](size_t idx) {
+            tbb::parallel_for(size_t(0), top_shells.size(), [this, region_id, distance, top_bottom_surfaces_all_regions, &top_shells](size_t idx) {
                 m_print->throw_if_canceled();
                 auto &[layer_id, solid] = top_shells[idx];
                 const LayerRegion       *layerm        = m_layers[layer_id]->regions()[region_id];
@@ -5316,12 +5335,12 @@ void PrintObject::discover_horizontal_shells()
                 if (distance > layer_id ||
                     (int(distance) >= region_config.top_shell_layers.value &&
                      m_layers[layer_id]->print_z - m_layers[layer_id - distance]->print_z >= region_config.top_shell_thickness.value - EPSILON) ||
-                    ! project_horizontal_shell(*layerm, *m_layers[layer_id - distance]->regions()[region_id], solid))
+                    ! project_horizontal_shell(*layerm, *m_layers[layer_id - distance]->regions()[region_id], solid, top_bottom_surfaces_all_regions))
                     solid.clear();
             });
             top_shells.erase(std::remove_if(top_shells.begin(), top_shells.end(), [](const TopShell &shell) { return shell.solid.empty(); }), top_shells.end());
         }
-    }); // for each region
+    } // for each region
 
 #ifdef SLIC3R_DEBUG_SLICE_PROCESSING
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++region_id) {
