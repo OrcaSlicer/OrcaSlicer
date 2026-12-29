@@ -955,6 +955,50 @@ TEST_CASE("Support bodies and interfaces use independent tool heights", "[Extrud
     check_support_heights(style, zero_gap, coarse_interface, mapped, fine_height, interface_count, staggered);
 }
 
+TEST_CASE("Support paths of different heights at one Z do not report an empty layer", "[ExtruderLayerHeight][SupportMaterial][Regression]")
+{
+    auto config = layer_config();
+    config.set_deserialize_strict({
+        {"extruder_layer_height", "0.25,0.15"}, {"initial_layer_print_height", "0.2"},
+        {"min_layer_height", "0.07,0.07"}, {"line_width", "0.45"}, {"outer_wall_line_width", "0.45"},
+        {"raft_layers", "2"}, {"raft_contact_distance", "0"}, {"support_bottom_z_distance", "0"},
+        {"enable_support", "1"}, {"support_type", "tree(auto)"}, {"support_style", "organic"},
+        {"support_on_build_plate_only", "1"}, {"support_top_z_distance", "0"},
+        {"support_filament", "1"}, {"support_interface_filament", "1"}, {"support_interface_spacing", "0"},
+        {"support_interface_top_layers", "3"}, {"independent_support_layer_height", "0"},
+        {"support_threshold_angle", "30"}, {"layer_change_gcode", "G92 E0\n"}
+    });
+    // The flange forces a tree above the raft. A thin edge can share its top Z with a taller pass.
+    TriangleMesh part = make_cube(6., 10., 1.2);
+    TriangleMesh flange = make_cube(14., 10., 1.);
+    flange.translate(-4.f, 0.f, 1.2f);
+    part.merge(flange);
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "2"}}};
+    Print print;
+    Model model;
+    init_print({part}, print, model, config, &overrides);
+    print.set_status_silent();
+    const auto error = print.validate();
+    INFO(error.string);
+    REQUIRE(error.string.empty());
+    print.process();
+    bool has_taller_path = false;
+    for (const SupportLayer *layer : print.objects().front()->support_layers()) {
+        std::vector<double> heights;
+        collect_heights(layer->support_fills, heights);
+        if (!heights.empty() && *std::max_element(heights.begin(), heights.end()) > layer->height + EPSILON) {
+            has_taller_path = true;
+            break;
+        }
+    }
+    REQUIRE(has_taller_path);
+    REQUIRE_FALSE(gcode(print).empty());
+    for (const auto &warning : print.step_state_with_warnings(psGCodeExport).warnings) {
+        INFO(warning.message);
+        CHECK(warning.message_id != PrintStateBase::SlicingEmptyGcodeLayers);
+    }
+}
+
 TEST_CASE("Organic support preserves per-tool heights and interface depth", "[ExtruderLayerHeight][SupportMaterial][OrganicMultiHeight]")
 {
     const auto style = GENERATE("organic", "default");
