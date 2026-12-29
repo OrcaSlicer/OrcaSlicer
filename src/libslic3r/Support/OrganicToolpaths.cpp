@@ -3787,6 +3787,15 @@ static SupportOnBed support_on_bed(const PrintObject &object)
     return layer == nullptr ? SupportOnBed() : support_on_bed(object, layer->support_fills);
 }
 
+// What the export multiplies the flow of the support base by on the first layer, but for the flow ratios of the print
+// and of the filament, see GCode::extrusion_mm3_per_mm().
+static double support_first_layer_flow_ratio(const PrintObject &object)
+{
+    const PrintObjectConfig &config = object.config();
+    return config.set_other_flow_ratios ?
+        config.support_flow_ratio.value * object.print()->default_region_config().first_layer_flow_ratio.value : 1.;
+}
+
 // An instance that prints support on the bed.
 struct InstanceOnBed
 {
@@ -3808,6 +3817,7 @@ struct InstanceOnBed
     bool prints_as(const InstanceOnBed &other) const
     {
         return support->solid->first_layer_flow == other.support->solid->first_layer_flow &&
+            support_first_layer_flow_ratio(object()) == support_first_layer_flow_ratio(other.object()) &&
             object().config().raft_first_layer_density == other.object().config().raft_first_layer_density &&
             filament == other.filament;
     }

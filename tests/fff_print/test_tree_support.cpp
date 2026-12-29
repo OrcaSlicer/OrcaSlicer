@@ -10216,14 +10216,16 @@ TEST_CASE("Organic flanges print as one only where the bed gets the same of both
 {
     // Two flanges that overlap, their filament left to the layer, which keeps off that of the interface of each: one
     // filament where the interfaces have one, and where the same one is flushed into both. Else, or at another
-    // density, the second one keeps its own.
-    enum class Second { Same, OtherInterface, Denser };
-    const Second second = GENERATE(Second::Same, Second::OtherInterface, Second::Denser);
+    // density or another flow, the second one keeps its own. The flow ratios count only where they are switched on.
+    enum class Second { Same, OtherInterface, Denser, OtherFlow, OtherFirstLayerFlow, UnusedFlow };
+    const Second second = GENERATE(Second::Same, Second::OtherInterface, Second::Denser, Second::OtherFlow,
+        Second::OtherFirstLayerFlow, Second::UnusedFlow);
     CAPTURE(int(second));
     DynamicPrintConfig settings = flange_settings("90%");
     settings.set_deserialize_strict({{"support_filament", 0}, {"support_interface_filament", 2},
         {"filament_diameter", "1.75,1.75"}, {"filament_colour", "#FF0000;#00FF00"},
-        {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 0}});
+        {"flush_volumes_matrix", "0,280,280,0"}, {"enable_prime_tower", 0}, {"set_other_flow_ratios", 0},
+        {"support_flow_ratio", 1.}, {"first_layer_flow_ratio", second == Second::OtherFirstLayerFlow ? .5 : 1.}});
     Model model;
     Print print;
     init_print(plates_with_flanges(), print, model, settings, nullptr, false);
@@ -10231,6 +10233,10 @@ TEST_CASE("Organic flanges print as one only where the bed gets the same of both
         model.objects.back()->config.set_key_value("support_interface_filament", new ConfigOptionInt(1));
     if (second == Second::Denser)
         model.objects.back()->config.set_key_value("raft_first_layer_density", new ConfigOptionPercent(100));
+    if (second == Second::OtherFlow || second == Second::OtherFirstLayerFlow)
+        model.objects.back()->config.set_key_value("set_other_flow_ratios", new ConfigOptionBool(true));
+    if (second == Second::OtherFlow || second == Second::UnusedFlow)
+        model.objects.back()->config.set_key_value("support_flow_ratio", new ConfigOptionFloat(.5));
     print.apply(model, settings);
     print.set_status_silent();
     print.process();
@@ -10238,10 +10244,13 @@ TEST_CASE("Organic flanges print as one only where the bed gets the same of both
     std::vector<const PrintInstance*> ordering;
     for (const PrintObject *object : print.objects())
         ordering.push_back(&object->instances().front());
+    const bool about_filament = second == Second::Same || second == Second::OtherInterface;
+    const bool own_flange = second == Second::Denser || second == Second::OtherFlow ||
+        second == Second::OtherFirstLayerFlow;
     // Nothing flushed into them, then the one filament into both where their interfaces differ, and different ones
     // where they do not.
     for (const bool flush : { false, true }) {
-        if (flush && second == Second::Denser)
+        if (flush && ! about_filament)
             continue;
         CAPTURE(flush);
         const OrganicFlushedFilament flushed = [&](const PrintObject &object, const ExtrusionRole role) {
@@ -10256,7 +10265,7 @@ TEST_CASE("Organic flanges print as one only where the bed gets the same of both
         // The second one gives way in any case, and the first one changes where it prints both or leaves out what the
         // second one, of another filament, stands on.
         CHECK(joined_with(1));
-        CHECK(joined_with(0) == (second != Second::Denser));
+        CHECK(joined_with(0) == ! own_flange);
     }
 }
 

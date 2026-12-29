@@ -244,13 +244,13 @@ using OrganicJoinedFlanges =
 
 // The support of an object is generated without knowing the other objects or where its instances stand, so the flanges
 // of supports close to each other overlap on the bed. Printing by layers, solid flanges that overlap print as one area,
-// with the first in the order given, where the filament, the first layer flow and the first layer density are the same.
-// Else an instance leaves out what the support of another one covers there: a base gives way to the interfaces of all
-// the others, and what is left to share goes to the first in the order given, but for a support of another style, which
-// is printed whole. Of two solid flanges of different filaments, each leaves out what stands on the other, but for a
-// raft of three layers or more, whose layers keep no islands. Printing by objects, only what is printed already can
-// take the place. A solid flange gets its outline along what it gives way to. flushed tells the filaments the layer on
-// the bed flushes into the supports of one or the other role, from 0, or -1.
+// with the first in the order given, where the filament, the first layer flow, the flow ratios in effect and the first
+// layer density are the same. Else an instance leaves out what the support of another one covers there: a base gives
+// way to the interfaces of all the others, and what is left to share goes to the first in the order given, but for a
+// support of another style, which is printed whole. Of two solid flanges of different filaments, each leaves out what
+// stands on the other, but for a raft of three layers or more, whose layers keep no islands. Printing by objects, only
+// what is printed already can take the place. A solid flange gets its outline along what it gives way to. flushed tells
+// the filaments the layer on the bed flushes into the supports of one or the other role, from 0, or -1.
 using OrganicFlushedFilament = std::function<int(const PrintObject &object, ExtrusionRole role)>;
 OrganicJoinedFlanges organic_join_flanges(const std::vector<const PrintInstance*> &ordering, bool by_object,
     const OrganicFlushedFilament &flushed = {});

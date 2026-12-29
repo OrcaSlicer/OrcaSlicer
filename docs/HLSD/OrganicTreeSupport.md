@@ -239,18 +239,18 @@ Each object makes its support alone, so the flanges of objects or copies close
 to each other may reach over each other. As the first layer of all of them is
 printed at one height, their lines would be printed twice there. The export
 therefore prints flanges that overlap as one area, with one outline and one
-fill, where the filament, the line and the density of the first layer are the
-same: cut along each other, each would keep its outline between them. The
-filament counts as set, or as flushed into the support. Left to the layer, which
-then keeps off the filament of the interface, it counts as the same where the
-interfaces have the same one. All of the area prints with the first of the
-objects: cancelled during the first layer, that object leaves the others without
-what of it is not printed yet. Only the parts of a flange that overlap another
-one are filled again. The interfaces and base interfaces keep their place, and
-so do the feet reserved in a flange, see "Bodies under interfaces", that no
-other flange reaches. The lines of such an area do not run where each object
-laid them, so only solid flanges are joined, whose lines lie no farther apart
-than what stands on them is wide.
+fill, where the filament, the line, the flow ratios in effect and the density of
+the first layer are the same: cut along each other, each would keep its outline
+between them. The filament counts as set, or as flushed into the support. Left
+to the layer, which then keeps off the filament of the interface, it counts as
+the same where the interfaces have the same one. All of the area prints with the
+first of the objects: cancelled during the first layer, that object leaves the
+others without what of it is not printed yet. Only the parts of a flange that
+overlap another one are filled again. The interfaces and base interfaces keep
+their place, and so do the feet reserved in a flange, see "Bodies under
+interfaces", that no other flange reaches. The lines of such an area do not run
+where each object laid them, so only solid flanges are joined, whose lines lie
+no farther apart than what stands on them is wide.
 
 Everything else on the first layer of Organic supports is cut by what the others
 print on the bed: the interfaces go first, as they hold a contact each, then the
