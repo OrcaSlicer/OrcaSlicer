@@ -396,6 +396,63 @@ TEST_CASE("A filament size stored with two decimals groups onto the hotend of th
     CHECK(nozzles[1] == 1); // the 0.6 filament on the 0.6 High Flow hotend
 }
 
+TEST_CASE("Pruning physical rack orders preserves the winning order and every AMS alternative", "[MultiNozzle][FilamentGroup][Exhaustive]")
+{
+    // Three identical hotends share the second extruder. Their physical order can still
+    // affect change time when the last filament on one layer starts the next.
+    FilamentGroupContext ctx{};
+    ctx.nozzle_info.nozzle_list = {{"0.4", nvtStandard, 0, 0}, {"0.4", nvtStandard, 1, 1},
+                                   {"0.4", nvtStandard, 1, 2}, {"0.4", nvtStandard, 1, 3}};
+    ctx.nozzle_info.extruder_nozzle_list = {{0, {0}}, {1, {1, 2, 3}}};
+    ctx.machine_info.master_extruder_id  = 1;
+    ctx.machine_info.max_group_size      = {5, 5};
+    ctx.machine_info.prefer_non_model_filament = {false, false};
+    ctx.machine_info.machine_filament_info.resize(2);
+    ctx.model_info.unprintable_filaments.resize(2);
+    ctx.model_info.filament_info.resize(5);
+    ctx.model_info.filament_ids.assign(5, "GFA00");
+    ctx.model_info.selected_nozzle_diameters.resize(5); // As in ToolOrdering with no diameter restrictions.
+    const std::vector<std::vector<float>> matrix = {
+        {0, 150, 250, 300, 450}, {100, 0, 200, 300, 350}, {150, 200, 0, 250, 300},
+        {400, 350, 300, 0, 150}, {500, 400, 250, 100, 0}};
+    ctx.model_info.flush_matrix = {matrix, matrix};
+    for (int i = 0; i < 5; ++i) {
+        ctx.model_info.layer_filaments.push_back({0, 1, 2, 3, 4});
+        ctx.model_info.layer_filaments.push_back({1, 2, 4});
+        ctx.model_info.layer_filaments.push_back({0, 2, 3});
+    }
+    ctx.group_info.total_filament_num = 5;
+    ctx.group_info.max_gap_threshold  = 0.01;
+    ctx.group_info.mode               = FGMode::FlushMode;
+    ctx.group_info.strategy           = FGStrategy::BestCost;
+    ctx.group_info.filament_volume_map.assign(5, int(nvtHybrid));
+    ctx.speed_info.change_time_params  = {14.5f, 14.5f, 29.f, 29.f};
+    ctx.speed_info.ams_preload_enabled = {false, false};
+
+    const bool pinned = GENERATE(false, true);
+    if (pinned) {
+        ctx.model_info.pinned_nozzles = {-1, 3};
+        ctx.model_info.selected_nozzle_diameters[2] = "0.4";
+        ctx.nozzle_info.per_nozzle_capacity = {2, 1, 1, 1};
+    }
+
+    // A custom sequence disables the bound. Decline every override so the full scorer
+    // evaluates the same problem, including the alternatives kept for AMS matching.
+    FilamentGroup reference(ctx);
+    reference.get_custom_seq = [](int, std::vector<int> &) { return false; };
+    REQUIRE(reference.count_exhaustive_groupings(false) == 4 * 4 * 4 * 4 * 4);
+    int reference_flush = 0;
+    const auto expected = reference.calc_filament_group(&reference_flush);
+    FilamentGroup pruned(ctx);
+    int flush = 0;
+    const auto result = pruned.calc_filament_group(&flush);
+    CHECK(result == expected);
+    CHECK(flush == reference_flush);
+    CHECK(pruned.get_memoryed_groups() == reference.get_memoryed_groups());
+    if (pinned)
+        CHECK(result.at(1) == 3);
+}
+
 TEST_CASE("A synced rack puts each hotend at the address the printer reports", "[MultiNozzle]")
 {
     using Hotend = MultiNozzleUtils::ReportedRackHotend;
