@@ -832,6 +832,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : { "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness", "detect_thin_wall", "detect_overhang_wall",
         "seam_position", "staggered_inner_seams", "wall_sequence", "outer_wall_line_width" })
         toggle_field(el, have_perimeters, -1, wall_loops_reason);
+    toggle_field("alternate_wall_width", config->opt_int("wall_loops") > 1, -1, _L("Set wall loops above one to use this setting."));
     toggle_line("first_layer_infill_first", config->opt_bool("is_infill_first"));
     for (auto el : { "inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_perimeter_threshold",
                      "inner_wall_volumetric_flow", "outer_wall_volumetric_flow" })

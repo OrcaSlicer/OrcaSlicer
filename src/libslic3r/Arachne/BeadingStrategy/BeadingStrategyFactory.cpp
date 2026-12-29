@@ -7,6 +7,7 @@
 #include <memory>
 #include <utility>
 
+#include "InnermostWallBeadingStrategy.hpp"
 #include "LimitedBeadingStrategy.hpp"
 #include "WideningBeadingStrategy.hpp"
 #include "DistributedBeadingStrategy.hpp"
@@ -29,7 +30,10 @@ BeadingStrategyPtr BeadingStrategyFactory::makeStrategy(const coord_t preferred_
                                                         const coord_t max_bead_count,
                                                         const coord_t outer_wall_offset,
                                                         const int     inward_distributed_center_wall_count,
-                                                        const double  minimum_variable_line_ratio)
+                                                        const double  minimum_variable_line_ratio,
+                                                        const coord_t preferred_bead_width_innermost,
+                                                        const double  innermost_split_middle_threshold,
+                                                        const double  innermost_add_middle_threshold)
 {
     // Handle a special case when there is just one external perimeter.
     // Because big differences in bead width for inner and other perimeters cause issues with current beading strategies.
@@ -50,6 +54,11 @@ BeadingStrategyPtr BeadingStrategyFactory::makeStrategy(const coord_t preferred_
         BOOST_LOG_TRIVIAL(trace) << "Applying the OuterWallOffset meta-strategy with offset = " << outer_wall_offset << ".";
         ret = std::make_unique<OuterWallInsetBeadingStrategy>(outer_wall_offset, std::move(ret));
     }
+
+    // Orca: with a single wall there is no innermost wall besides the outer one.
+    if (max_bead_count > 2 && preferred_bead_width_innermost > 0 && preferred_bead_width_innermost != preferred_bead_width_inner)
+        ret = std::make_unique<InnermostWallBeadingStrategy>(max_bead_count, preferred_bead_width_inner, preferred_bead_width_innermost,
+                                                             innermost_split_middle_threshold, innermost_add_middle_threshold, std::move(ret));
 
     // Apply the LimitedBeadingStrategy last, since that adds a 0-width marker wall which other beading strategies shouldn't touch.
     BOOST_LOG_TRIVIAL(trace) << "Applying the Limited Beading meta-strategy with maximum bead count = " << max_bead_count << ".";

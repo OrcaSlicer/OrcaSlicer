@@ -94,6 +94,10 @@ public:
     coordf_t                     slice_z;
     Flow                         perimeter_flow;
     Flow                         ext_perimeter_flow;
+    // ORCA: alternate_wall_width, the flow of the innermost wall where it is not the inner walls' one.
+    Flow                         innermost_perimeter_flow;
+    // ORCA: depth of the classic walls printed with innermost_perimeter_flow, -1 for none.
+    int                          innermost_wall_depth = -1;
     Flow                         overhang_flow;
     Flow                         solid_infill_flow;
     const PrintRegionConfig     *config;
@@ -111,6 +115,7 @@ public:
     std::vector<Polygons>       m_lower_polygons_series;
     std::vector<Polygons>       m_external_lower_polygons_series;
     std::vector<Polygons>       m_smaller_external_lower_polygons_series;
+    std::vector<Polygons>       m_innermost_lower_polygons_series;
 
     bool                                            has_fuzzy_skin = false;
     bool                                            has_fuzzy_hole = false;
@@ -141,7 +146,7 @@ public:
         //BBS
         ExPolygons*                 fill_no_overlap)
         : slices(slices), compatible_regions(compatible_regions), upper_slices(nullptr), lower_slices(nullptr), layer_height(layer_height),
-            slice_z(slice_z), layer_id(-1), perimeter_flow(flow), ext_perimeter_flow(flow),
+            slice_z(slice_z), layer_id(-1), perimeter_flow(flow), ext_perimeter_flow(flow), innermost_perimeter_flow(flow),
             overhang_flow(flow), solid_infill_flow(flow),
             config(config), object_config(object_config), print_config(print_config),
             m_spiral_vase(spiral_mode),
@@ -169,6 +174,8 @@ public:
 
 private:
     std::vector<Polygons>     generate_lower_polygons_series(float width);
+    // ORCA: alternate_wall_width, whether the outer and the innermost wall swap their line widths on this layer.
+    bool swaps_wall_widths() const;
     double one_wall_min_width() const;
     void split_top_surfaces(const ExPolygons &orig_polygons, ExPolygons &top_fills, ExPolygons &non_top_polygons, ExPolygons &fill_clip) const;
     void split_bottom_surfaces(const ExPolygons &orig_polygons, ExPolygons &bottom_fills, ExPolygons &fill_clip) const;
