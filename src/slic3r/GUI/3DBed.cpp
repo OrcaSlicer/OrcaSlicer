@@ -739,7 +739,18 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
                 //use -1 ad a invalid type
                 shader->set_uniform("print_volume.type", -1);
             }
+            // "Bed shows through" draws the Design tab's bed translucent, the model like the flat floor.
+            ColorRGBA color = m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR;
+            color.a(color.a() * g_design_bed_alpha);
+            m_model.set_color(color);
+            const bool translucent = color.a() < 1.0f;
+            if (translucent) {
+                glsafe(::glEnable(GL_BLEND));
+                glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+            }
             m_model.render();
+            if (translucent)
+                glsafe(::glDisable(GL_BLEND));
             shader->stop_using();
         }
     }
