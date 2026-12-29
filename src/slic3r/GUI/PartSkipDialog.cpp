@@ -2,6 +2,7 @@
 #include "GUI_App.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include <atomic>
 #include <memory>
 #include <ios>
 #include <vector>
@@ -459,7 +460,17 @@ void PartSkipDialog::DownloadOpcpPartsFile()
             OnPartsFilesRead(BAMBU_NETWORK_SUCCESS);
         });
     };
-    const int sent = agent->read_project_file(dev_id, m_target_paths[2], [this, current, write, read_pick](int result, std::string bytes) {
+    // A request the agent cannot send may answer its failure callback synchronously and also return
+    // the error, so report the failure only once for both paths.
+    const auto failure_reported = std::make_shared<std::atomic_bool>(false);
+    const auto report_failure = [this, current, failure_reported](int result) {
+        if (current.expired())
+            return;
+        if (!failure_reported->exchange(true, std::memory_order_acq_rel))
+            OnPartsFilesRead(result);
+    };
+    const int sent = agent->read_project_file(dev_id, m_target_paths[2],
+                                              [this, current, write, read_pick, report_failure](int result, std::string bytes) {
         if (current.expired())
             return;
         if (result == BAMBU_NETWORK_SUCCESS && !write(m_local_paths[2], bytes))
@@ -467,10 +478,10 @@ void PartSkipDialog::DownloadOpcpPartsFile()
         if (result == BAMBU_NETWORK_SUCCESS)
             read_pick();
         else
-            OnPartsFilesRead(result);
+            report_failure(result);
     });
     if (sent != BAMBU_NETWORK_SUCCESS)
-        OnPartsFilesRead(sent);
+        report_failure(sent);
 }
 
 void PartSkipDialog::OnPartsFilesRead(int result)

@@ -75,7 +75,7 @@
 #include <memory>
 #include "slic3r/GUI/Jobs/UpgradeNetworkJob.hpp"
 #include "slic3r/GUI/Jobs/SendJob.hpp"
-#include "slic3r/GUI/Printer/PrinterFileSystem.h"
+#include "slic3r/GUI/Printer/StaticBambuLib.hpp"
 #include <miniz.h>
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/OpenGLManager.hpp"
@@ -366,12 +366,6 @@ namespace fs = boost::filesystem;
 using namespace std::literals;
 namespace pt = boost::property_tree;
 using json = nlohmann::json;
-
-struct StaticBambuLib
-{
-    static void reset();
-    static void release();
-};
 
 namespace Slic3r {
 namespace GUI {

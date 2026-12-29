@@ -8,6 +8,8 @@ Background: `docs/HLSD/python-plugin-async-bridge.md`.
 | --- | --- |
 | Module import, `register_capabilities()` | the plugin-load worker |
 | Script `execute()` (sync or async) | one worker thread per invocation, with its own asyncio loop for `async def` |
+| `PrinterAgentBase.files_*` file hooks | the dedicated serial `PrinterAgentFileRuntime` worker (synchronous Python, no asyncio loop) |
+| `PrinterAgentBase.supports_feature()` | the caller/UI thread; keep it fast and free of locks or I/O |
 | SlicingPipeline `execute(ctx)` | the slicing worker |
 | Pages `on_message`, window `on_message`/`on_submit`/`on_close` | the UI thread |
 | `on_lifecycle_event` | the thread that raised the event (UI or slicing thread) |
@@ -60,6 +62,26 @@ Rule of thumb: call `orca.host.ui` only from a Script worker (or a thread it sta
 - Unload drains runs: do not start new work in `on_unload()`, and release references so the drain
   can finish.
 - Windows owned by a plugin are closed on unload; `on_close` is not fired on a forced teardown.
+
+## Printer file hooks
+
+- `PrinterAgentBase.files_list`, `files_thumbnail`, `files_read`, `files_delete`, `files_metadata`,
+  `files_read_project`, `files_move`, `files_mkdir` and `files_rmdir` are synchronous Python methods
+  on one FIFO file worker with at most 32 accepted jobs. They are not invoked by
+  `ScriptAsyncRuntime`; do not make them `async def` or return a coroutine.
+- One long hook blocks every other filesystem call until it returns. Do not block the file worker on
+  the UI thread (for example with a blocking UI-marshalling call): unload drains active Python work,
+  so that can deadlock. Use Python `threading` events only if the hook truly needs to wait, and keep
+  waits short; release them from `on_cancelled()`.
+- Non-read completions are delivered on the captured main-thread dispatcher; `files_read` chunk and
+  `done` callbacks run on the file worker. Keep callbacks short and do not touch wx objects from the
+  worker; host GUI callbacks already marshal to the main thread.
+- Unload cancels queued jobs by removing them from the execution queue and finishing their native
+  cancellation on the worker; active hooks observe cancellation before and after each Python call.
+  Disabled capabilities with active file work still receive `on_cancelled()` and cancellation.
+  Dispatcher clear/replace/reset claims pending main completions as cancelled.
+- File hooks run off the UI thread, so an undeclared filesystem or network event is denied on the
+  first attempt and queued for the user; retry after approval (see [permissions.md](permissions.md)).
 
 ## Slicing hooks
 

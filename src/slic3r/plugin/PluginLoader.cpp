@@ -11,6 +11,7 @@
 #include "PythonPluginBridge.hpp"
 #include "pluginTypes/resourceTexture/ResourceTexturePluginCapability.hpp"
 #include "pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp"
+#include "pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
@@ -447,6 +448,14 @@ bool load(const PluginDescriptor&                          descriptor,
                     instance->set_resolved_identity(found.name, type);
                     instance->set_enabled(enabled);
 
+                    // Preserve the aliasing control block that also owns the Python instance, so
+                    // asynchronous file jobs can hold the capability alive without a cycle.
+                    if (auto* printer_agent = dynamic_cast<PrinterAgentPluginCapability*>(instance.get())) {
+                        auto printer_alias = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(instance);
+                        if (printer_alias)
+                            printer_agent->set_file_runtime_self(printer_alias);
+                    }
+
                     // Cache has_config_ui() once, under this same GIL, so the GUI can pick the
                     // capability's custom UI vs. the host JSON editor without touching Python. It is
                     // optional and plugin-authored: a raising or non-bool override only costs this
@@ -560,6 +569,12 @@ bool load(const PluginDescriptor&                          descriptor,
         for (const auto& capability : plugin.capabilities) {
             ++lifecycle_count;
             capability->on_load();
+        }
+        // Cache which optional Python filesystem hooks exist once the plugin is loaded. The mask
+        // is immutable; each invocation still resolves the actual override under the GIL.
+        for (const auto& capability : plugin.capabilities) {
+            if (auto* printer_agent = dynamic_cast<PrinterAgentPluginCapability*>(capability.get()))
+                printer_agent->initialize_file_hooks();
         }
     } catch (const std::exception& ex) {
         teardown_capabilities(plugin.capabilities, lifecycle_count);

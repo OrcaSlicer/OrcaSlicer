@@ -2,6 +2,7 @@
 #define __ORCA_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "IPrinterFileOperations.hpp"
 #include "ICloudServiceAgent.hpp"
 #include "OrcaCloudServiceAgent.hpp"
 #include "OrcaMqttConnection.hpp"

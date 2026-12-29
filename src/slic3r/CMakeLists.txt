@@ -589,10 +589,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
-    GUI/Printer/OpcpFileTunnel.cpp
-    GUI/Printer/OpcpFileTunnel.hpp
+    GUI/Printer/AgentFileBackend.cpp
+    GUI/Printer/BambuFileBackend.cpp
+    GUI/Printer/IPrinterFileBackend.hpp
     GUI/Printer/PrinterFileSystem.cpp
     GUI/Printer/PrinterFileSystem.h
+    GUI/Printer/StaticBambuLib.cpp
+    GUI/Printer/StaticBambuLib.hpp
     GUI/PrinterWebView.cpp
     GUI/PrinterWebViewHandler.cpp
     GUI/PrinterWebViewHandler.hpp
@@ -869,6 +872,9 @@ set(SLIC3R_GUI_SOURCES
     plugin/PluginAuditManager.hpp
     plugin/PluginResolver.cpp
     plugin/PluginResolver.hpp
+    plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp
+    plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp
+    plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapabilityTrampoline.hpp
@@ -953,6 +959,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/NetworkAgentFactory.cpp
     Utils/ICloudServiceAgent.hpp
     Utils/IPrinterAgent.hpp
+    Utils/IPrinterFileOperations.hpp
+    Utils/PrinterAgentErrors.hpp
     Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp

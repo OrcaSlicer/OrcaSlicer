@@ -492,7 +492,8 @@ each command hands its agent, so moving a builder cannot change what a printer r
 
 The *Storage* page uses the agent's file operations when the device's agent reports the
 `printer_files` feature, and the Bambu file tunnel otherwise. Which session carries the file requests is
-the agent's choice.
+the agent's choice; Python printer agents implement them through the storage hooks described under
+[Python printer agents](#python-printer-agents).
 
 A build with the `ORCA_PRINTER_COMM_LOG` option, which is on by default, records what every agent
 exchanges with printers and clouds; see [Printer communication capture](printer-comm-log.md).
@@ -808,11 +809,15 @@ printer agent.
 When a plugin starts to unload, its capability is marked as unloading before its calls are drained and
 its module is released. From then on every `IPrinterAgent` method of the capability answers with the
 value of a missing agent instead of calling into Python, so the host can keep holding the agent, as a
-deferred deregistration or a discovery refresh does. The guard has two limits. A call that is already
-inside Python when the mark is set is waited for only 2 s before the module is released. And when the
-unload runs on a worker thread, the deregistration is deferred to the UI thread and runs after the
-mark, so the plugin never receives the `disconnect_printer()` or `start_discovery(False)` that
-deregistration sends; a plugin must not rely on them to release its connections or threads.
+deferred deregistration or a discovery refresh does. The guard has two separate limits. A synchronous
+call already inside Python when the mark is set is waited for only 2 s before the module is released,
+unless the capability has an active Script invocation or active printer-agent file work; those keep the
+drain open without a deadline until their workers and capability references settle. Disabled
+capabilities that still have active file work receive `on_cancelled()` and their file jobs are cancelled
+so that drain can finish. And when the unload runs on a worker thread, the deregistration is deferred to
+the UI thread and runs after the mark, so the plugin never receives the `disconnect_printer()` or
+`start_discovery(False)` that deregistration sends; a plugin must not rely on them to release its
+connections or threads.
 
 Python plugins must implement the core communication and lifecycle methods required by the interface,
 including agent metadata, printer connection, discovery callbacks, and the two message-send methods.
@@ -829,6 +834,66 @@ status is intentionally optional:
 The Python camera binding exposes HTTP, HTTPS, RTSP, and HTTP-snapshot modes. WebRTC remains a
 built-in C++ camera mode, but is not exposed as a Python mode because the current Python capability
 does not provide the corresponding cloud connection contract.
+
+### Printer storage hooks
+
+`supports_feature(dev_id, feature)` reports per-device feature support; for `"printer_files"` it
+selects the *Storage* tab's `AgentFileBackend` for that device. The default is `False`, keeping the
+native Bambu route. The host calls it on the caller/UI thread when the Storage view refreshes, so an
+override must answer from memory without network I/O, blocking or locks. An override that raises is
+logged and answered `False`.
+
+A Python printer agent may implement the optional synchronous file hooks on
+`orca.printer_agent.PrinterAgentBase`:
+
+- `files_list(dev_id, root, path, offset)` returns `(result, entries, truncated)`; `root` is
+  `PrinterFileRoot.GCodes` or `Timelapse`, and entries are `PrinterFileEntry(path, size, modified,
+  is_dir)` with a computed read-only `name` basename.
+- `files_thumbnail(dev_id, root, path)` returns `(result, bytes)`; empty bytes mean the file has no
+  picture.
+- `files_read(dev_id, root, path, offset, length)` returns `(result, bytes)` for the next range.
+- `files_delete(dev_id, root, path)` returns an int status.
+- `files_metadata(dev_id, path)` returns `(result, PrinterFileMetadata | None)`, where
+  `PrinterFileMetadata` carries `estimated_time`, `filament_total`, `filament_weight` and `plates`.
+- `files_read_project(dev_id, rel_path)` returns `(result, bytes)`.
+- `files_move(dev_id, path, to)`, `files_mkdir(dev_id, path)` and `files_rmdir(dev_id, path)` return
+  `PrinterFileChange(answered, result, reason)`.
+
+The Python DTO constructors and mutable properties use strict types: bool is not accepted as an
+integer, paths and reasons must be strings (not bytes), boolean fields require bool, and a
+`PrinterFileChange` whose `answered` is `False` cannot have `result == 0`. The hooks are optional;
+the bound defaults return `-7010` unsupported (and `supports_feature` defaults to `False`). Batch
+operations are not exposed to Python, so `AgentFileBackend` uses its sequential per-file fallback
+for a plugin capability.
+
+The hook return values are validated before reaching the host. Listing entries must be files or
+directories of the requested directory, with safe relative paths and basenames, int32 timestamps
+and sizes at most `INT64_MAX`. Mutation paths passed to `files_move`, `files_mkdir` and `files_rmdir`
+are also checked as safe nonempty relative paths before the hook runs. Metadata rejects negative time
+or filament, non-finite filament and plates that are not strictly ascending positive integers. Reads
+split the listed size into ranges
+of at most 2 MiB; a successful range must not be empty before the listed end and must not exceed
+the requested length. For a listed size of 0 the host asks for one byte and accepts only an empty
+success, so a file that grew after listing is reported as a stale listing. Nonzero-file growth is
+left to the plugin's `files_read` implementation. Python exceptions map as `FileNotFoundError`
+→ `-14`, `TimeoutError` → `-17`, `ConnectionError` → `-6020`, `NotImplementedError` → `-7010`,
+`InterruptedError`/`CancelledError` → `-18`, and audit denial or other exceptions → `-1`; malformed
+returns map to `-19`. An audited denial is cleared at each worker invocation boundary and fails
+closed even if the plugin catches its own `PermissionError`.
+
+The hooks are synchronous Python methods run on `PrinterAgentFileRuntime`'s single lazy serial
+worker, not on the caller thread and not by `ScriptAsyncRuntime` or an asyncio loop. The queue is
+FIFO and bounded to 32 accepted jobs. Each job holds a strong aliasing capability reference and a
+`RefCounter`; no Python object crosses the queue. Non-read completions are handed to the captured
+main-thread dispatcher, while read chunks and `done` run on the file worker. A job's terminal
+completion is one-shot. Replacing or clearing a dispatcher advances its generation and claims
+pending main completions as cancelled, rescheduling them through a valid mechanism; `reset()` also
+invalidates all generations. Queued cancellation removes matching jobs from the execution queue,
+releases their Python ownership immediately, and runs their native cancelled completion on the
+worker. Unloading waits for active Python work and capability references; disabled capabilities with
+active file work are still sent `on_cancelled()` and their jobs are cancelled before that wait. It does
+not wait for queued jobs already removed from the FIFO. `PluginManager::shutdown()` drains the file
+worker and its retired completions before interpreter finalization.
 
 ### Device panel capabilities
 
@@ -908,6 +973,9 @@ and the agent refuses the commands it cannot carry.
 - [`DeviceManager`](../../src/slic3r/GUI/DeviceCore/DevManager.cpp) — device ownership, filtering, and
   stale-response checks
 - [`PrinterAgentPluginCapability`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp)
-  — Python bindings
+  — Python bindings and file hook defaults
+- [`PrinterAgentFileRuntime`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp)
+  and [`PrinterAgentFileBridge`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp)
+  — native file worker and the `IPrinterFileOperations` bridge for Python file hooks
 - [`MediaPlayCtrl`](../../src/slic3r/GUI/MediaPlayCtrl.cpp) — camera backend selection and playback lifecycle
 - [`wxMediaCtrl3`](../../src/slic3r/GUI/wxMediaCtrl3.cpp) — frame renderer; FFmpeg and Bambu stream playback

@@ -661,8 +661,11 @@ The cache is forgotten when the agent connects to a printer, disconnects, loses 
 session, unbinds a printer, or changes the Cloud selection or transport. Until the next reply every gated
 command is refused and `print.set_bed_temp` is sent.
 
-The agent reports the `printer_files` feature for every printer, so the *Storage* tab always uses its
-file requests ([Message and command flow](printer-agent.md#message-and-command-flow)).
+The agent reports the `printer_files` feature through `supports_feature` for every printer, so the
+*Storage* tab uses its agent-backed file requests instead of the native Bambu tunnel
+([Message and command flow](printer-agent.md#message-and-command-flow)). Python printer-agent plugins
+can report the same feature per device and implement the same `IPrinterFileOperations` contract
+through their `PrinterAgentBase.files_*` hooks.
 
 ### Capability flags
 
@@ -1100,22 +1103,31 @@ other command's.
 
 ### The Storage tab
 
-The *Storage* tab is Bambu's file browser for every printer. Its `PrinterFileSystem` speaks Bambu's file
-protocol over a tunnel; for an OPCP printer the tunnel is `OpcpFileTunnel`, which answers that protocol
-with the agent's file calls, so the browser's listing, grouping, selection, download queue, *Play* and
-*Open Folder* work unchanged. Those calls send the `files` commands on the session the printer is selected
-by, its LAN session or the account's Cloud session. The bytes go over HTTP at the LAN session's origin with the
-access code as `X-Api-Key` ([File commands and transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)),
-or, through the Cloud, on the WebRTC connection to the printer, with the same requests and answers
-([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)). Without a session a request fails
-locally.
+The *Storage* tab is the file browser for every printer. `MediaFilePanel` holds its views and
+`PrinterFileSystem` owns the browser's model and scheduling: listing, grouping, selection, thumbnails,
+download and upload queues, and *Play* and *Open Folder*. The filesystem sends typed requests to an
+`IPrinterFileBackend`. A native printer uses `BambuFileBackend`, which drives Bambu's tunnel library
+directly. Any device whose live printer agent reports the `printer_files` feature through
+`supports_feature` uses `AgentFileBackend`, which answers the same typed requests from the live agent's
+`IPrinterFileOperations` without Bambu's tunnel. This is general agent-backed storage: `OrcaPrinterAgent`
+implements `IPrinterFileOperations` over OPCP, and a Python printer-agent plugin can implement the same
+interface through its `PrinterAgentBase.files_*` hooks on the native file worker.
+`MediaFilePanel` selects that route when it creates
+the filesystem and calls `PrinterFileSystem::SetAgentTarget` with the device id and an agent resolver; the
+resolver runs on each open on the filesystem's receive thread. For `OrcaPrinterAgent`, those calls send the
+`files` commands on the session the printer is selected by, its LAN session or the account's Cloud session.
+The bytes go over HTTP
+at the LAN session's origin with the access code as `X-Api-Key` ([File commands and
+transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)), or, through the Cloud, on
+the WebRTC connection to the printer, with the same requests and answers ([The connection to a Cloud
+printer](#the-connection-to-a-cloud-printer)). Without a session a request fails locally.
 
 The browser's *Timelapse* view is the top level of the `timelapse` root, its videos
 ([Timelapse](../OPCP/opcp/07-files-and-print-jobs.md#timelapse)). Its *Model* view shows one folder of
 `gcodes` at a time, the root first: its folders, then its `.gcode` and `.3mf` files, newest first. It names
 the folder shown above the cards; a folder card opens that folder and *Up* the one that holds it. Both views
 list with `files.list`, newest first (`sort` `modified`, `order` `desc`), so a page the Printer cuts short
-leaves out the oldest files. While a reply is `truncated`, the tunnel asks again from an `offset` raised by
+leaves out the oldest files. While a reply is `truncated`, the agent backend asks again from an `offset` raised by
 the entries received and shows the directory once it is whole, each path once, since files that change
 between pages can move an entry to the next one. It reads at most 5000 entries; a directory with more, a
 Printer that answers a later page with nothing new or a page that fails ends the listing as cut short, which
@@ -1124,7 +1136,7 @@ directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)). A card
 `/files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
 from `files.metadata`. The browser asks for both only for the file cards on screen. On a LAN session a
 Printer that reports the manifest flag `support_files_batch` `true` takes `paths` in `files.metadata` and
-`files.delete`: the tunnel sends several files' metadata in one request when a request names more than one,
+`files.delete`: the agent backend sends several files' metadata in one request when a request names more than one,
 and the selected files' deletion in requests of at most 20 metadata or 50 delete entries and 48 KiB of
 JSON-string paths, and asks again for the metadata entries the Printer defers. A batch `files.delete`
 reply's `failed` entries are kept on the card and the folder is listed again; the reply's `reason` is not
@@ -1475,5 +1487,13 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
 - [`StatusPanel`](../../src/slic3r/GUI/StatusPanel.cpp) and
   [`GcodeConsoleDialog`](../../src/slic3r/GUI/GcodeConsoleDialog.cpp) — the device page's OPCP controls
 - [`MediaFilePanel`](../../src/slic3r/GUI/MediaFilePanel.cpp) and
-  [`OpcpFileTunnel`](../../src/slic3r/GUI/Printer/OpcpFileTunnel.cpp) — the *Storage* tab's folders,
-  storage changes and *History* view
+  [`PrinterFileSystem`](../../src/slic3r/GUI/Printer/PrinterFileSystem.cpp) — the *Storage* tab's folders,
+  storage changes and *History* view, and its file-browser model and scheduler
+- [`IPrinterFileBackend`](../../src/slic3r/GUI/Printer/IPrinterFileBackend.hpp),
+  [`BambuFileBackend`](../../src/slic3r/GUI/Printer/BambuFileBackend.cpp) and
+  [`AgentFileBackend`](../../src/slic3r/GUI/Printer/AgentFileBackend.cpp) — the typed file backends behind
+  the *Storage* tab: native Bambu tunnel and agent-backed file operations
+- [`PrinterAgentFileRuntime`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp)
+  and [`PrinterAgentFileBridge`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp)
+  — the native file worker and Python `PrinterAgentBase.files_*` hook bridge used by plugin-backed
+  storage
