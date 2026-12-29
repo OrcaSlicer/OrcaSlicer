@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -44,6 +45,11 @@ constexpr double MIN_FIRST_LINE = 1.;
 constexpr double MIN_LAST_LINE  = 1.86;
 // Share of the line width that a line may overlap its neighbors, fiber or walls.
 constexpr double MAX_OVERLAP = 0.05;
+// A strand passes to the loop beside it on a length of 8 mm, which bends it to a radius of 13 mm, or shorter where there is no
+// room. The vendor's slicer does it within 1 to 3 mm.
+constexpr double CHANGE_LENGTHS[] = {8., 5.};
+constexpr int    CHANGE_STEPS     = 8;
+constexpr int    MAX_JOIN_TRIES   = 60;
 // Strips narrower than this are not filled with plastic.
 constexpr double MIN_PLASTIC_WIDTH = 0.3;
 
@@ -165,6 +171,86 @@ Points split_curves(const Points &loop, double min_chord)
     return out;
 }
 
+ExPolygons area_around(const Polyline &line, double distance)
+{
+    if (line.first_point() != line.last_point())
+        return union_ex(offset(line, float(distance), jtMiter, 3., etOpenButt));
+    const Polygon loop(Points(line.points.begin(), line.points.end() - 1));
+    return diff_ex(offset(loop, float(distance)), offset(loop, float(-distance)));
+}
+
+// A closed line that is addressed by the length along it.
+class Track
+{
+public:
+    // The last point repeats the first one.
+    explicit Track(const Polyline &loop)
+    {
+        for (const Point &point : loop.points) {
+            const Vec2d position = unscale(point);
+            m_lengths.push_back(m_points.empty() ? 0. : m_lengths.back() + (position - m_points.back()).norm());
+            m_points.push_back(position);
+        }
+    }
+
+    double length() const { return m_lengths.back(); }
+    double wrap(double at) const { return at - length() * std::floor(at / length()); }
+
+    Vec2d at(double position) const
+    {
+        position       = wrap(position);
+        const size_t i = std::clamp<size_t>(std::upper_bound(m_lengths.begin(), m_lengths.end(), position) - m_lengths.begin(), 1, m_points.size() - 1);
+        return m_points[i - 1] + (m_points[i] - m_points[i - 1]) * ((position - m_lengths[i - 1]) / (m_lengths[i] - m_lengths[i - 1]));
+    }
+
+    // Position closest to the point.
+    double project(const Vec2d &point) const
+    {
+        double best = std::numeric_limits<double>::max(), position = 0.;
+        for (size_t i = 1; i < m_points.size(); ++i) {
+            const Vec2d  side  = m_points[i] - m_points[i - 1];
+            const double along = std::clamp((point - m_points[i - 1]).dot(side) / side.squaredNorm(), 0., 1.);
+            const double away  = (m_points[i - 1] + side * along - point).squaredNorm();
+            if (away < best) {
+                best     = away;
+                position = m_lengths[i - 1] + along * (m_lengths[i] - m_lengths[i - 1]);
+            }
+        }
+        return position;
+    }
+
+    // Points from one position on to another one, both included. All the way round if they are the same.
+    std::vector<Vec2d> part(double from, double to) const
+    {
+        from                   = wrap(from);
+        const double   span    = to - from - length() * std::floor((to - from) / length());
+        const double   end     = from + (span < EPSILON ? length() : span);
+        std::vector<Vec2d> out{at(from)};
+        for (double turn : {0., length()})
+            for (size_t i = 0; i + 1 < m_points.size(); ++i)
+                if (m_lengths[i] + turn > from + MERGE_DISTANCE && m_lengths[i] + turn < end - MERGE_DISTANCE)
+                    out.push_back(m_points[i]);
+        out.push_back(at(end));
+        return out;
+    }
+
+    bool straight(double from, double to) const
+    {
+        const Vec2d a = at(from), b = at(to);
+        return std::abs((b - a).norm() - (to - from)) < 1e-4;
+    }
+
+private:
+    // Splitting a line this close to its end would leave a piece too short to have a direction.
+    static constexpr double MERGE_DISTANCE = 0.05;
+
+    std::vector<Vec2d>  m_points;
+    std::vector<double> m_lengths;
+};
+
+// Loops of one outline or hole that lie next to each other, by their index among the strands. The first is next to the wall.
+using LoopGroups = std::vector<std::vector<size_t>>;
+
 class Planner
 {
 public:
@@ -180,28 +266,40 @@ public:
     FiberPerimeters plan()
     {
         // Loops that follow the outline or a hole. The next loop goes along the previous one, further from the walls.
-        struct Chain { Polygon border; bool hole; };
+        struct Chain { Polygon border; bool hole; size_t group; };
         std::vector<Chain> chains;
         for (const ExPolygon &island : m_area) {
-            chains.push_back({island.contour, false});
+            chains.push_back({island.contour, false, m_groups.size()});
+            m_groups.emplace_back();
             for (const Polygon &hole : island.holes) {
                 Polygon outline = hole;
                 outline.make_counter_clockwise();
-                chains.push_back({std::move(outline), true});
+                chains.push_back({std::move(outline), true, m_groups.size()});
+                m_groups.emplace_back();
             }
         }
         for (int loop = 0; loop < m_settings.loops && !chains.empty(); ++loop) {
             const double       radius = std::max(MIN_CORNER_RADIUS, m_settings.corner_radius - loop * m_settings.line_width);
             std::vector<Chain> next;
-            for (const Chain &chain : chains)
+            for (const Chain &chain : chains) {
+                size_t branches = 0;
                 for (const Polygon &border : offset(chain.border, float(chain.hole ? m_width / 2. : -m_width / 2.)))
                     if (border.is_counter_clockwise())
-                        if (const std::optional<Points> strand = lay(border, chain.hole, radius))
+                        if (const std::optional<Points> strand = lay(border, chain.hole, radius)) {
+                            // Where the area parts, the first branch goes on with the group.
+                            const size_t group = branches++ == 0 ? chain.group : m_groups.size();
+                            if (group == m_groups.size())
+                                m_groups.emplace_back();
+                            m_groups[group].push_back(m_result.strands.size() - 1);
                             for (Polygon &inner : offset(Polygon(*strand), float(chain.hole ? m_width / 2. : -m_width / 2.)))
                                 if (inner.is_counter_clockwise())
-                                    next.push_back({std::move(inner), chain.hole});
+                                    next.push_back({std::move(inner), chain.hole, group});
+                        }
+            }
             chains = std::move(next);
         }
+        if (m_settings.join_loops || m_settings.seam >= 0)
+            join_loops();
         return std::move(m_result);
     }
 
@@ -213,6 +311,113 @@ private:
     ExPolygons                    m_allowed;
     ExPolygons                    m_resting;
     FiberPerimeters               m_result;
+    LoopGroups                    m_groups;
+
+    // Put the loops of each group into one strand, or as few as possible, and move the start of each strand.
+    void join_loops()
+    {
+        FiberPerimeters joined;
+        for (const std::vector<size_t> &group : m_groups)
+            for (size_t first = 0; first < group.size();) {
+                size_t                  count = m_settings.join_loops ? group.size() - first : 1;
+                std::optional<Polyline> strand;
+                for (; count > 0 && !strand; count -= strand ? 0 : 1)
+                    strand = join({group.begin() + first, group.begin() + first + count});
+                if (!strand) {
+                    strand = m_result.strands[group[first]];
+                    count  = 1;
+                }
+                first += count;
+                append(joined.covered, area_around(*strand, m_width / 2.));
+                joined.strands.push_back(std::move(*strand));
+            }
+        joined.covered = union_ex(joined.covered);
+        m_result       = std::move(joined);
+    }
+
+    // One strand along the loops, from the last one to the first one.
+    std::optional<Polyline> join(const std::vector<size_t> &loops) const
+    {
+        std::vector<Track> tracks;
+        ExPolygons         room;
+        for (size_t loop : loops) {
+            tracks.emplace_back(m_result.strands[loop]);
+            append(room, area_around(m_result.strands[loop], (0.5 + MAX_OVERLAP) * m_width));
+        }
+        room = union_ex(room);
+
+        // Places for the end of the strand on the first loop, those nearest to the wanted one first.
+        const Track        &outer  = tracks.front();
+        const double        golden = 0.6180339887498949;
+        const double        wanted = m_settings.seam < 0 ? 0. : outer.length() * (m_settings.seam * golden - std::floor(m_settings.seam * golden));
+        std::vector<double> places;
+        const int           steps  = std::max(1, int(outer.length() / 4.));
+        for (int i = 0; i <= steps; ++i)
+            for (int side : {1, -1})
+                if (i > 0 || side > 0)
+                    places.push_back(wanted + side * i * 0.5 * outer.length() / steps);
+        // On straight lines if there is room, and with a gentle change to the next loop.
+        int tries = 0;
+        for (bool straight : {true, false})
+            for (double change : CHANGE_LENGTHS)
+                for (double place : places) {
+                    const double length = tracks.size() > 1 ? change : 0.;
+                    if (straight != outer.straight(place - length - MIN_LAST_LINE - 0.1, place + MIN_FIRST_LINE + 0.1))
+                        continue;
+                    const std::optional<Polyline> strand = join_at(tracks, place, length);
+                    if (!strand)
+                        continue;
+                    if (++tries > MAX_JOIN_TRIES)
+                        return {};
+                    if (diff_ex(area_around(*strand, m_width / 2.), room).empty() && can_be_laid(*strand))
+                        return strand;
+                }
+        return {};
+    }
+
+    // The strand passes from loop to loop within `change` mm before the place on the next loop where that one begins.
+    std::optional<Polyline> join_at(const std::vector<Track> &tracks, double place, double change) const
+    {
+        const double        width = m_settings.line_width;
+        std::vector<double> begins{place};
+        for (size_t i = 1; i < tracks.size(); ++i)
+            begins.push_back(tracks[i].project(tracks[i - 1].at(begins.back())));
+
+        std::vector<Vec2d> path;
+        for (size_t i = tracks.size(); i-- > 1;) {
+            const Track       &from = tracks[i], &to = tracks[i - 1];
+            std::vector<Vec2d> crossing;
+            double             leave = 0.;
+            for (int step = 0; step <= CHANGE_STEPS; ++step) {
+                const double share   = double(step) / CHANGE_STEPS;
+                const Vec2d  target  = to.at(begins[i - 1] - change * (1. - share));
+                const double beside  = from.project(target);
+                const Vec2d  source  = from.at(beside);
+                // The loops have to be side by side here.
+                if (std::abs((target - source).norm() - width) > 0.1 * width)
+                    return {};
+                if (step == 0)
+                    leave = beside;
+                // Leave and arrive in the direction of the loops.
+                crossing.push_back(source + (target - source) * (share * share * (3. - 2. * share)));
+            }
+            const std::vector<Vec2d> loop = from.part(begins[i], leave);
+            path.insert(path.end(), loop.begin() + (path.empty() ? 0 : 1), loop.end());
+            path.insert(path.end(), crossing.begin() + 1, crossing.end());
+        }
+        const std::vector<Vec2d> loop = tracks.front().part(place, place - change);
+        path.insert(path.end(), loop.begin() + (path.empty() ? 0 : 1), loop.end());
+
+        // Longer lines at both ends, also on a curve.
+        while (path.size() > 3 && (path[1] - path[0]).norm() < MIN_FIRST_LINE)
+            path.erase(path.begin() + 1);
+        while (path.size() > 3 && (path.back() - path[path.size() - 2]).norm() < MIN_LAST_LINE + 0.01)
+            path.erase(path.end() - 2);
+        Polyline strand;
+        for (const Vec2d &point : path)
+            strand.points.emplace_back(scaled<coord_t>(point));
+        return strand;
+    }
 
     // Lay a strand along the loop, with the largest corner radius that works.
     std::optional<Points> lay(const Polygon &loop, bool hole, double corner_radius)

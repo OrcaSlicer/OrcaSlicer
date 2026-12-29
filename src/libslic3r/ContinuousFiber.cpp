@@ -111,6 +111,8 @@ void ContinuousFiberExtension::after_perimeters(Layer &layer) const
         settings.loops         = config.fiber_perimeters.value;
         settings.line_width    = config.fiber_line_width.value;
         settings.corner_radius = config.fiber_corner_radius.value;
+        settings.join_loops    = true;
+        settings.seam          = index;
         settings.strand        = fiber_strand_settings(print_config);
         FiberPerimeters fiber  = plan_fiber_perimeters(union_ex(layerm->fill_no_overlap_expolygons), &layer.lower_layer->lslices, settings);
         if (fiber.strands.empty())

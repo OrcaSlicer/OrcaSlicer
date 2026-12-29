@@ -71,7 +71,7 @@ struct FiberStrand
     std::vector<Vec2d> centerline;
     // Nozzle height while laying.
     double             print_z = 0.;
-    // The path ends where it starts, so the nozzle can iron the end over the beginning.
+    // The path ends where it starts, or beside it, so the nozzle can iron the end over the beginning.
     bool               closed = false;
 };
 

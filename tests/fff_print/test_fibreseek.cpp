@@ -123,8 +123,9 @@ TEST_CASE("A cube with fiber perimeters passes the G-code check", "[FibreSeek]")
     for (const FiberViolation &violation : check_fiber_gcode(gcode))
         FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
     // 20 layers without the 3 at the bottom and at the top, and the priming line.
-    CHECK(count(gcode, "M1001 L") == size_t(14 * loops + 1));
-    CHECK(count(gcode, "M2800") == size_t(14 * loops + 1));
+    // The loops of a layer are one strand.
+    CHECK(count(gcode, "M1001 L") == 14 + 1);
+    CHECK(count(gcode, "M2800") == 14 + 1);
     CHECK(count(gcode, "\nT0 ;") == 15);
     CHECK(count(gcode, "EXTENSION|") == 0);
 }
@@ -138,7 +139,7 @@ TEST_CASE("Fiber keeps clear of the top and bottom shells and takes the place of
     for (size_t i = 0; i < object.layer_count(); ++i) {
         const LayerRegion &region = *object.get_layer(int(i))->regions().front();
         INFO("layer " << i);
-        CHECK(region.fiber_strands.size() == (i >= 3 && i < 17 ? 2 : 0));
+        CHECK(region.fiber_strands.size() == (i >= 3 && i < 17 ? 1 : 0));
     }
 }
 

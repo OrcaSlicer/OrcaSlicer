@@ -15,14 +15,20 @@ struct FiberPerimeterSettings
     double line_width        = 0.8;
     // Corners are rounded to this radius where there is room, and to a smaller one where there is not.
     double corner_radius     = 5.;
+    // Lay loops that lie side by side as one strand, which passes from each loop to the next one towards the wall.
+    bool   join_loops        = false;
+    // Where along the loop strands start and end. Successive numbers, such as those of the layers, are far apart.
+    // Negative for a place that depends only on the shape.
+    int    seam              = -1;
     // How the head lays a strand, which limits its length and shape.
     FiberStrandSettings strand;
 };
 
 struct FiberPerimeters
 {
-    // Centerline of each strand. All of them are loops whose last point repeats the first one, which lies on the
-    // longest straight line of the loop. Strands closer to the walls come first.
+    // Centerline of each strand. The last point of a single loop repeats the first one. A strand of several loops starts on
+    // the one furthest from the walls and ends on the one closest to them, a little before it would come past its start.
+    // Strands closer to the walls come first.
     Polylines  strands;
     // Area the strands cover.
     ExPolygons covered;

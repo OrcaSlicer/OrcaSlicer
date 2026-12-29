@@ -336,7 +336,10 @@ private:
             // The nozzle already stands a little past the start. Go on from the closest point of the first turn.
             size_t next = 1;
             double best = (m_points.front() - m_nozzle).norm();
-            for (size_t i = 0; i < m_segments.size() && m_segments[i].begin < m_settings.finish_length; ++i) {
+            // A strand of several loops ends beside one of its first loops, anywhere along the path.
+            const bool   beside = (m_points.front() - m_points.back()).norm() > 0.5 * m_settings.contact_radius;
+            const double search = beside ? m_length - 2. * m_settings.finish_length : m_settings.finish_length;
+            for (size_t i = 0; i < m_segments.size() && m_segments[i].begin < search; ++i) {
                 const Segment &s      = m_segments[i];
                 const double   along  = std::clamp((m_nozzle - m_points[i]).dot(s.direction), 0., s.end - s.begin);
                 const double   offset = (m_points[i] + s.direction * along - m_nozzle).norm();
