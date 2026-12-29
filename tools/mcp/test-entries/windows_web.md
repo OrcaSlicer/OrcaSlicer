@@ -546,6 +546,37 @@ check below passes.
 **Strength:** Strong — row states, progress, the file name, the print flag and the exported steps are checked
 exactly against an independent stub, and each refusal by its code with the uploads and dialogs read back.
 
+## `test_printer_web_login`
+`test_printer_web_login.py` · Python
+
+**Tests:** The Device tab opens Prusa Connect after a printer whose web page uses an API key.
+Two loopback HTTP servers on different ports stand in for the printer page and the sign-in service.
+The service accepts a simple cross-origin GET and refuses preflight requests, so an extra
+`X-API-Key` prevents the page from reading the sign-in response.
+
+**Starts from:** `start(client)` on `KLIPPER` with `KLIPPER_STD`, one `GENERIC_PLA` slot and printer
+agents off. Each step sets the host type, loopback print and web addresses and a distinct dummy key
+on the edited printer. Read the settings back before contacting the host.
+
+**Leaves:** Unsaved connection settings on the printer, the Device tab open and any loopback machine
+records the app creates. The next `start()` discards the edits. Both servers stop when the test ends.
+
+**Decides by:** Check `app_state.tab` after switching to Prepare between hosts and to Device
+(`monitor`) for each host. Each page has its own path. Wait for requests from that page with `until()`.
+
+- PrusaLink must send its dummy key on a same-origin fetch. Wait for the keyed request because
+  installing the script reloads the page and the first load can send an unkeyed request.
+- Switch to Prusa Connect in the same app. `printer_test_host` must succeed and the stub must receive
+  the Connect key on `/api/version`. The web page must fetch without either key and read the sign-in
+  response from the second origin. Check the key on both GETs, the absence of a preflight and the
+  outcome reported by the page. A failed fetch must fail the check.
+- Switch to SimplyPrint. Its web requests and sign-in must pass the same checks as Connect.
+
+**Not checked:** Real accounts, cookies, uploads and printer firmware. The regression concerns the
+browser's requests and the separate API connection test. No external service or printer is needed.
+
+**Strength:** Strong — checks the headers received by the servers and the result seen by the page.
+
 ## `test_printer_job_error`
 `test_printer_job_error.py` · Python
 
