@@ -57,7 +57,7 @@
 namespace Slic3r {
 
 // Line spacing factor used by PrintObject::gradual_infill(); 0 where the feature does not apply.
-double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &rotate_template);
+double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &rotate_template, AdaptiveInfillMode adaptive_mode);
 
 class SlicingErrors;
 

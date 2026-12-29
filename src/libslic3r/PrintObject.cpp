@@ -5278,12 +5278,13 @@ void PrintObject::combine_infill()
 
 // Orca: line spacing = extrusion_width * fill_multiline * factor / density.
 // 0 means unsupported: doubling the density must keep the lines the layer below already prints.
-double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &rotate_template)
+double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &rotate_template, AdaptiveInfillMode adaptive_mode)
 {
+    // Adaptive density raises the density only next to the surfaces, the interior keeps its own.
+    if (adaptive_mode != AdaptiveInfillMode::Disabled && is_adaptive_infill_pattern(pattern))
+        return 0.;
     switch (pattern) {
-    case ipRectilinear:
-    case ipMonotonic:
-    case ipMonotonicLine: return rotate_template.empty() ? 1. : 0.; // a template can stack every layer at one angle
+    case ipRectilinear:   return rotate_template.empty() ? 1. : 0.; // a template can stack every layer at one angle
     case ipGrid:          return 2.;
     case ipTriangles:
     case ipCubic:         return 3.;
@@ -5304,7 +5305,8 @@ void PrintObject::gradual_infill()
         const double base     = 0.01 * config.sparse_infill_density.value;
         if (max_span <= 0. || base <= 0. || base >= 1.)
             continue;
-        const double factor = gradual_infill_spacing_factor(config.sparse_infill_pattern.value, config.sparse_infill_rotate_template.value);
+        const double factor = gradual_infill_spacing_factor(config.sparse_infill_pattern.value, config.sparse_infill_rotate_template.value,
+                                                            config.adaptive_infill_mode.value);
         if (factor <= 0.)
             continue;
 

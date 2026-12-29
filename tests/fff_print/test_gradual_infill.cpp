@@ -7,9 +7,13 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
+#include <string>
 #include <vector>
 
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -155,12 +159,50 @@ SCENARIO("Gradual infill below top shells", "[GradualInfill]") {
 }
 
 TEST_CASE("Gradual infill pattern support", "[GradualInfill]") {
+    const AdaptiveInfillMode off = AdaptiveInfillMode::Disabled;
     // Layers that keep their angle would lay the added lines beside the ones below, not across them.
-    CHECK(gradual_infill_spacing_factor(ipAlignedRectilinear, "") == 0.);
-    CHECK(gradual_infill_spacing_factor(ipLine, "") == 0.);
-    CHECK(gradual_infill_spacing_factor(ipRectilinear, "0") == 0.);
-    CHECK(gradual_infill_spacing_factor(ipRectilinear, "") > 0.);
-    CHECK(gradual_infill_spacing_factor(ipGrid, "0") > 0.);
+    CHECK(gradual_infill_spacing_factor(ipAlignedRectilinear, "", off) == 0.);
+    CHECK(gradual_infill_spacing_factor(ipLine, "", off) == 0.);
+    CHECK(gradual_infill_spacing_factor(ipRectilinear, "0", off) == 0.);
+    CHECK(gradual_infill_spacing_factor(ipRectilinear, "", off) > 0.);
+    CHECK(gradual_infill_spacing_factor(ipGrid, "0", off) > 0.);
+    CHECK(gradual_infill_spacing_factor(ipGyroid, "", AdaptiveInfillMode::Lobes) == 0.);
+    // The mode is left set on patterns which have no adaptive density.
+    CHECK(gradual_infill_spacing_factor(ipGrid, "", AdaptiveInfillMode::Lobes) > 0.);
+}
+
+// The widest circle no extrusion of the layer reaches into, within its sparse infill area, must stay under the limit.
+TEST_CASE("Gradual infill bounds the gap under the top shell in every supported pattern", "[GradualInfill]") {
+    const ConfigOptionDef &def = *print_config_def.get("sparse_infill_pattern");
+    int supported = 0;
+    for (const std::string &name : def.enum_values) {
+        const InfillPattern pattern = static_cast<InfillPattern>(def.enum_keys_map->at(name));
+        if (gradual_infill_spacing_factor(pattern, "", AdaptiveInfillMode::Disabled) <= 0.)
+            continue;
+        ++ supported;
+        CAPTURE(name);
+        Slic3r::Print print; Slic3r::Model model;
+        init_print({cube(20)}, print, model, {
+            { "sparse_infill_density",    10 },
+            { "sparse_infill_pattern",    name },
+            { "top_shell_layers",         3 },
+            { "max_infill_bridge_length", 2 },
+        });
+        print.process();
+        const std::vector<double> lengths = sparse_infill_length(print);
+        const auto last = std::find_if(lengths.rbegin(), lengths.rend(), [](double length) { return length > 0.; });
+        REQUIRE(last != lengths.rend());
+        const Layer &layer = *print.objects().front()->layers()[std::distance(last, lengths.rend()) - 1];
+        Polygons area, covered;
+        for (const LayerRegion *layerm : layer.regions()) {
+            polygons_append(area, to_polygons(layerm->fill_expolygons));
+            layerm->perimeters.polygons_covered_by_width(covered, 0.f);
+            layerm->fills.polygons_covered_by_width(covered, 0.f);
+        }
+        REQUIRE(! area.empty());
+        CHECK(offset_ex(diff_ex(area, covered), - float(scale_(2.1 / 2.))).empty());
+    }
+    CHECK(supported == 5);
 }
 
 TEST_CASE("Gradual infill leaves gyroid with adaptive density alone", "[GradualInfill]") {
