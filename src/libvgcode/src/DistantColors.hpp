@@ -20,7 +20,7 @@ namespace libvgcode {
 class DistantColors
 {
 public:
-    // How many layers above and below a vertex are averaged.
+    // How many layers above and below a vertex are averaged. As many in a row in one filament are not part of a mix.
     static constexpr size_t REACH = 8;
     // How often the filament has to change over those layers, for a color change or two to stay sharp.
     static constexpr size_t MIN_CHANGES = 3;

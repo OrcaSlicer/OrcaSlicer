@@ -38,10 +38,13 @@ struct Stretch
     uint8_t color_id{ 0 };
     float height{ 0.0f };
     uint32_t first_vertex{ 0 };
+    // counts the gaps between extrusions up to this one
+    uint32_t path{ 0 };
 
+    bool same_filament(const Stretch& other) const { return extruder_id == other.extruder_id && color_id == other.color_id; }
     bool same_path(const Stretch& other) const
     {
-        return (column >> 48) == (other.column >> 48) && z == other.z && extruder_id == other.extruder_id && color_id == other.color_id;
+        return path == other.path && (column >> 48) == (other.column >> 48) && z == other.z && same_filament(other);
     }
     bool same_stretch(const Stretch& other) const { return column == other.column && same_path(other); }
 };
@@ -54,13 +57,30 @@ bool is_sampled_role(EGCodeExtrusionRole role)
            role == EGCodeExtrusionRole::OverhangPerimeter || role == EGCodeExtrusionRole::WipeTower;
 }
 
-Stretch stretch_at(const PathVertex& v, const Vec3& position, uint32_t id)
+Stretch stretch_at(const PathVertex& v, const Vec3& position, uint32_t id, uint32_t path)
 {
     const auto cell = [](float coord) {
         return static_cast<uint64_t>(static_cast<int64_t>(std::floor(coord / COLUMN_SIZE)) + (1 << 23)) & 0xffffff;
     };
     return { (static_cast<uint64_t>(v.role) << 48) | (cell(position[0]) << 24) | cell(position[1]),
-             static_cast<int32_t>(std::lround(100.0f * v.position[2])), v.extruder_id, v.color_id, v.height, id };
+             static_cast<int32_t>(std::lround(100.0f * v.position[2])), v.extruder_id, v.color_id, v.height, id, path };
+}
+
+// Calls fn with a point in each of the columns the line from start to end crosses between its two ends.
+template<typename Fn> void for_each_column_between(const Vec3& start, const Vec3& end, std::vector<float>& crossings, const Fn& fn)
+{
+    // where the line passes from one column to the next, from 0 at its start to 1 at its end
+    crossings.clear();
+    for (size_t axis = 0; axis < 2; ++axis) {
+        const auto [low, high] = std::minmax(start[axis], end[axis]);
+        for (int64_t cell = static_cast<int64_t>(std::floor(low / COLUMN_SIZE)) + 1; static_cast<float>(cell) * COLUMN_SIZE < high; ++cell)
+            crossings.emplace_back((static_cast<float>(cell) * COLUMN_SIZE - start[axis]) / (end[axis] - start[axis]));
+    }
+    std::sort(crossings.begin(), crossings.end());
+    for (size_t i = 1; i < crossings.size(); ++i) {
+        const float t = 0.5f * (crossings[i - 1] + crossings[i]);
+        fn({ start[0] + t * (end[0] - start[0]), start[1] + t * (end[1] - start[1]), end[2] });
+    }
 }
 
 // The filament of a column at one height: the one of most of its stretches. On the prime tower, where the
@@ -90,20 +110,21 @@ void DistantColors::build(const std::vector<PathVertex>& vertices)
     std::vector<Stretch> stretches;
     // what the lines leave in the columns between their vertices, no vertex being drawn there
     std::vector<Stretch> samples;
+    std::vector<float> crossings;
+    uint32_t path = 0;
+    const PathVertex* last_extrusion = nullptr;
     for (size_t i = 0; i < vertices.size(); ++i) {
         if (!vertices[i].is_extrusion())
             continue;
         const PathVertex& v = vertices[i];
-        const Stretch stretch = stretch_at(v, v.position, static_cast<uint32_t>(i));
+        // a path starts where the last one ended, unless the nozzle traveled in between
+        if (last_extrusion != nullptr && !vertices[i - 1].is_extrusion() && last_extrusion->position != v.position)
+            ++path;
+        last_extrusion = &v;
+        const Stretch stretch = stretch_at(v, v.position, static_cast<uint32_t>(i), path);
         if (i > 0 && is_sampled_role(v.role) && vertices[i - 1].is_extrusion() && !stretches.empty() && stretch.same_path(stretches.back())) {
-            const Vec3& start = vertices[i - 1].position;
-            const float dx = v.position[0] - start[0];
-            const float dy = v.position[1] - start[1];
-            const int steps = static_cast<int>(std::sqrt(dx * dx + dy * dy) / COLUMN_SIZE);
-            for (int step = 1; step <= steps; ++step) {
-                const float t = static_cast<float>(step) / static_cast<float>(steps + 1);
-                samples.emplace_back(stretch_at(v, { start[0] + t * dx, start[1] + t * dy, v.position[2] }, 0));
-            }
+            for_each_column_between(vertices[i - 1].position, v.position, crossings,
+                [&samples, &v, path](const Vec3& position) { samples.emplace_back(stretch_at(v, position, 0, path)); });
         }
         if (stretches.empty() || !stretch.same_stretch(stretches.back()))
             stretches.emplace_back(stretch);
@@ -125,6 +146,8 @@ void DistantColors::build(const std::vector<PathVertex>& vertices)
     std::map<Mix, uint16_t> known_mixes;
     std::vector<Level> levels;
     std::vector<std::pair<size_t, size_t>> level_ranges;
+    // whether a level is in a run of one filament too long to be part of a mix
+    std::vector<bool> solid;
     for (size_t begin = 0; begin < order.size();) {
         // the levels of one column
         levels.clear();
@@ -140,7 +163,7 @@ void DistantColors::build(const std::vector<PathVertex>& vertices)
             while (end < order.size() && stretches[order[end]].column == column && stretches[order[end]].z == z) {
                 const Stretch& first = stretches[order[end]];
                 const size_t same_begin = end;
-                while (end < order.size() && stretches[order[end]].column == column && stretches[order[end]].same_path(first))
+                while (end < order.size() && stretches[order[end]].column == column && stretches[order[end]].z == z && stretches[order[end]].same_filament(first))
                     ++end;
                 if (end - same_begin > most) {
                     most = end - same_begin;
@@ -153,20 +176,34 @@ void DistantColors::build(const std::vector<PathVertex>& vertices)
             level_ranges.emplace_back(level_begin, end);
         }
 
+        // whether a level and the next one belong to the same stack
+        const auto stacked = [&levels](size_t i) {
+            return i + 1 < levels.size() && levels[i + 1].z - levels[i].z <= static_cast<int32_t>(100.0f * MAX_GAP);
+        };
+        solid.assign(levels.size(), false);
+        for (size_t i = 0; i < levels.size();) {
+            const size_t run_begin = i++;
+            while (i < levels.size() && stacked(i - 1) && levels[i].same_filament(levels[run_begin]))
+                ++i;
+            if (i - run_begin >= REACH)
+                std::fill(solid.begin() + run_begin, solid.begin() + i, true);
+        }
+
         for (size_t i = 0; i < levels.size(); ++i) {
-            // the levels around this one, up to the first gap
+            // the levels around this one, up to the first gap or to where the print goes on in one filament
             size_t from = i;
-            while (from > 0 && i - from < REACH && levels[from].z - levels[from - 1].z <= static_cast<int32_t>(100.0f * MAX_GAP))
+            while (from > 0 && i - from < REACH && stacked(from - 1) && !solid[from - 1])
                 --from;
             size_t to = i;
-            while (to + 1 < levels.size() && to - i < REACH && levels[to + 1].z - levels[to].z <= static_cast<int32_t>(100.0f * MAX_GAP))
+            while (to - i < REACH && stacked(to) && !solid[to + 1])
                 ++to;
             // too few to tell, as at a vertex in the middle of a straight wall that the other layers lack
-            if (to - from + 1 < REACH / 2)
+            const bool next_to_solid = (from > 0 && stacked(from - 1) && solid[from - 1]) || (stacked(to) && solid[to + 1]);
+            if (to - from + 1 < REACH / 2 && !solid[i] && !next_to_solid)
                 continue;
 
             size_t changes = 0;
-            for (size_t j = from + 1; j <= to; ++j)
+            for (size_t j = from + 1; !solid[i] && j <= to; ++j)
                 changes += levels[j].same_filament(levels[j - 1]) ? 0 : 1;
 
             uint16_t mix_id = 0;

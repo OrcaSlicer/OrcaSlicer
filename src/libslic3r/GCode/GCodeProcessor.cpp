@@ -4085,6 +4085,13 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
             }
 
             apply_config(config);
+
+            // The file does not say which of its mixed slots were used, only which there are.
+            m_result.used_mixed_filaments.clear();
+            if (const auto *is_mixed = config.opt<ConfigOptionBools>("filament_is_mixed"))
+                for (size_t i = 0; i < is_mixed->values.size(); ++i)
+                    if (is_mixed->values[i])
+                        m_result.used_mixed_filaments.emplace_back(static_cast<unsigned int>(i));
         }
         else if (m_producer == EProducer::Simplify3D)
             apply_config_simplify3d(filename);

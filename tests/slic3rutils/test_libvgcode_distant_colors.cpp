@@ -1,5 +1,7 @@
 // The colors the layers of a mixed filament make up once they are too thin on screen to be told apart.
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -157,6 +159,96 @@ TEST_CASE("A line across a column counts in it without a vertex there", "[Libvgc
     const DistantColors::Mix* mix = colors.get_mix(51);
     REQUIRE(mix != nullptr);
     CHECK(share_of(*mix, 1) == 32);
+}
+
+TEST_CASE("A diagonal line counts in every column it clips", "[Libvgcode]")
+{
+    // the walls of filament 0 have a vertex in a column whose corner those of filament 1 cut by a tenth of a mm
+    std::vector<PathVertex> vertices;
+    const auto add = [&vertices](float x, float y, size_t layer) {
+        PathVertex v = wall_at(x, layer, static_cast<uint8_t>(layer % 2));
+        v.position[1] = y;
+        vertices.emplace_back(v);
+    };
+    for (size_t i = 0; i < 40; ++i) {
+        add(1.0f, 1.1f, i);
+        if (i % 2 == 0)
+            add(49.95f, 50.05f, i);
+        add(101.0f, 101.1f, i);
+    }
+    DistantColors colors;
+    colors.build(vertices);
+    // layer 20, after ten pairs of layers of five vertices
+    REQUIRE(vertices[51].position[0] == 49.95f);
+    const DistantColors::Mix* mix = colors.get_mix(51);
+    REQUIRE(mix != nullptr);
+    CHECK(share_of(*mix, 1) == 32);
+}
+
+TEST_CASE("A mix and the single filament after it do not run into each other", "[Libvgcode]")
+{
+    // a filament of its own, or one of the mix
+    const uint8_t after = GENERATE(uint8_t(2), uint8_t(0));
+    CAPTURE(static_cast<int>(after));
+    DistantColors colors;
+    // layer 49 is the last of the mix, in filament 1
+    colors.build(wall(100, [after](size_t layer) { return layer < 50 ? static_cast<uint8_t>(layer % 2) : after; }));
+    for (const size_t layer : { size_t(48), size_t(49) }) {
+        CAPTURE(layer);
+        const DistantColors::Mix* mix = colors.get_mix(2 * layer);
+        REQUIRE(mix != nullptr);
+        CHECK(share_of(*mix, 2) == 0);
+        // half each, but for the odd layer
+        CHECK(share_of(*mix, 1) >= 30);
+        CHECK(share_of(*mix, 1) <= 36);
+    }
+    for (const size_t layer : { size_t(50), size_t(51), size_t(55) }) {
+        CAPTURE(layer);
+        CHECK(colors.get_mix(2 * layer) == nullptr);
+    }
+}
+
+TEST_CASE("A filament mixes in all the layers or, where it is too rare, in none", "[Libvgcode]")
+{
+    DistantColors colors;
+    colors.build(wall(100, [](size_t layer) { return static_cast<uint8_t>(layer % 8 == 0 ? 1 : 0); }));
+    for (size_t layer = 40; layer < 48; ++layer) {
+        CAPTURE(layer);
+        const DistantColors::Mix* mix = colors.get_mix(2 * layer);
+        REQUIRE(mix != nullptr);
+        CHECK(share_of(*mix, 1) == 8);
+    }
+
+    colors.build(wall(100, [](size_t layer) { return static_cast<uint8_t>(layer % 9 == 0 ? 1 : 0); }));
+    CHECK(colors.empty());
+}
+
+TEST_CASE("A path across a travel move does not take the mix of the one before it", "[Libvgcode]")
+{
+    // three layers of filament 0 next to a mixed wall, too few to tell a mix by themselves
+    std::vector<PathVertex> vertices;
+    std::vector<size_t> island;
+    for (size_t i = 0; i < 40; ++i) {
+        const uint8_t filament = static_cast<uint8_t>(i % 2);
+        vertices.emplace_back(wall_at(1.0f, i, filament));
+        vertices.emplace_back(wall_at(101.0f, i, filament));
+        if (i < 3) {
+            PathVertex travel = wall_at(201.0f, i, 0);
+            travel.type = EMoveType::Travel;
+            vertices.emplace_back(travel);
+            island.emplace_back(vertices.size());
+            vertices.emplace_back(wall_at(201.0f, i, 0));
+            vertices.emplace_back(wall_at(211.0f, i, 0));
+        }
+    }
+    DistantColors colors;
+    colors.build(vertices);
+    REQUIRE(colors.get_mix(0) != nullptr);
+    for (const size_t id : island) {
+        CAPTURE(id);
+        CHECK(colors.get_mix(id) == nullptr);
+        CHECK(colors.get_mix(id + 1) == nullptr);
+    }
 }
 
 TEST_CASE("Thicker layers weigh more in a mix", "[Libvgcode]")

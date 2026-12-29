@@ -73,7 +73,9 @@ their two passes have to agree on it and they write no depth.
 
 Only the views that color by filament need it, and only when the print uses a mixed filament
 (`GCodeProcessorResult::used_mixed_filaments`). No other print does any work or uses any memory for it,
-and neither does OpenGL ES, which shades distant layers but keeps their colors.
+and neither does OpenGL ES, which shades distant layers but keeps their colors. A project reopened with its
+G-code remembers the mixed filaments it used; a G-code file opened on its own counts as using all the mixed
+slots of the settings it carries.
 
 The G-code does not say which paths belong to a mixed filament, so `DistantColors` finds them. It sorts
 the extrusions into columns 2 mm wide, apart by role, and reads each column from the bottom up. Where the
@@ -81,16 +83,19 @@ filament changes at least three times within eight layers above and below, a pat
 those layers, weighted by their height. Consequences of that rule:
 
 - A color change, or a band of another color, is one or two changes, and stays sharp.
+- Eight layers in a row in one filament are not part of a mix. The average stops short of them, so a mix
+  ends in a sharp line where the print goes on in one filament.
 - A gradient needs no case of its own: the average follows it.
 - A painted area with a mix, next to one without, blends by itself, up to the 2 mm of a column.
 - A path whose filament is not part of the mix found in its column keeps its color.
 - On the prime tower, the filaments of a layer lie side by side and trade places, so there a column
   counts every filament of a layer, not just the one it has most of, and the tower blends as a whole.
-- A mix with a filament in fewer than about one layer in ten is left alone. Its layers are far enough
-  apart to be seen.
+- For the same reason a mix with a filament in fewer than one layer in eight is left alone. Its layers are
+  far enough apart to be seen.
 
 The long lines of the walls and of the prime tower count in every column they cross, not only where they
-have a vertex. A vertex that is still alone in its column takes the mix of the rest of its path.
+have a vertex. A vertex that is still alone in its column takes the mix of the rest of its path, which ends
+where the nozzle travels.
 
 The averages are computed once per load and kept as shares of each filament, so that a change of
 filament color or of view only looks the colors up again. They are averaged as light rather than as
