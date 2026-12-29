@@ -30,6 +30,7 @@
 #include "libslic3r/SurfaceCollection.hpp"
 #include <limits>
 #include <map>
+#include <numeric>
 #include <string>
 #include <utility>
 #include <vector>
@@ -2525,6 +2526,11 @@ std::map<std::pair<int, int>, double> walls_at_mid_height(const Print &print)
     return lengths;
 }
 
+double total_length(const std::map<std::pair<int, int>, double> &walls)
+{
+    return std::accumulate(walls.begin(), walls.end(), 0., [](double sum, const auto &wall) { return sum + wall.second; });
+}
+
 // Area in mm2 to be infilled on the same layer by the regions of the given infill density.
 double infill_area_at_mid_height(const Print &print, double density)
 {
@@ -2643,6 +2649,92 @@ TEST_CASE("A modifier with another filament keeps it on the outline", "[Perimete
         CHECK(walls.count({ 4, 2 }) == 0);
     if (! on_outline)
         CHECK_THAT(infill_area_at_mid_height(print, 50.), Catch::Matchers::WithinAbs(100., 0.5));
+}
+
+TEST_CASE("A modifier just short of the outline keeps its filament on it", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(make_cube(20., 20., 20.))->config.set_key_value("extruder", new ConfigOptionInt(1));
+    object.add_instance();
+    object.ensure_on_bed();
+
+    const float gap = GENERATE(0.01f, 0.05f);
+    CAPTURE(gap);
+    add_wall_modifier(object, 10., Vec3f(gap, 5.f, 5.f)).config.set_key_value("extruder", new ConfigOptionInt(2));
+
+    Print print;
+    apply_and_process(print, model, config);
+    CHECK(walls_at_mid_height(print)[{ 4, 2 }] > 40.);
+}
+
+TEST_CASE("The order of two modifiers does not decide which one has walls", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+
+    // A box of four walls across the outline, and inside it a box which only sets the outer wall speed.
+    enum class Inner { None, First, Last };
+    const auto wall_length = [&config](Inner inner) {
+        Model        model;
+        ModelObject &object = *model.add_object();
+        object.add_volume(make_cube(20., 20., 20.));
+        object.add_instance();
+        object.ensure_on_bed();
+        const auto add_inner = [&object]() {
+            ModelVolume &box = add_wall_modifier(object, 8., Vec3f(2.f, 6.f, 6.f));
+            box.config.erase("wall_loops");
+            box.config.erase("sparse_infill_density");
+            box.config.set_key_value("outer_wall_speed", new ConfigOptionFloats{ 20. });
+        };
+        if (inner == Inner::First)
+            add_inner();
+        add_wall_modifier(object, 14., Vec3f(-2.f, 3.f, 3.f));
+        if (inner == Inner::Last)
+            add_inner();
+        Print print;
+        apply_and_process(print, model, config);
+        return total_length(walls_at_mid_height(print));
+    };
+
+    const Inner inner = GENERATE(Inner::First, Inner::Last);
+    CAPTURE(inner == Inner::First);
+    CHECK_THAT(wall_length(inner), Catch::Matchers::WithinAbs(wall_length(Inner::None), 0.5));
+}
+
+TEST_CASE("Regions sharing walls count as one around a modifier", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(make_cube(20., 20., 20.));
+    // One part, or two which only differ in infill, with the modifiers across both.
+    const bool two_parts = GENERATE(false, true);
+    CAPTURE(two_parts);
+    if (two_parts) {
+        TriangleMesh right = make_cube(20., 20., 20.);
+        right.translate(20.f, 0.f, 0.f);
+        object.add_volume(std::move(right))->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(30));
+    }
+    object.add_instance();
+    object.ensure_on_bed();
+
+    Print plain;
+    apply_and_process(plain, model, config);
+
+    if (two_parts) {
+        add_wall_modifier(object, 10., Vec3f(15.f, 5.f, 5.f));
+    } else {
+        // A box of 50% infill, and across its side a box of four walls.
+        add_wall_modifier(object, 8., Vec3f(4.f, 6.f, 6.f)).config.erase("wall_loops");
+        add_wall_modifier(object, 6., Vec3f(9.f, 7.f, 7.f)).config.erase("sparse_infill_density");
+    }
+
+    Print print;
+    apply_and_process(print, model, config);
+    CHECK_THAT(total_length(walls_at_mid_height(print)), Catch::Matchers::WithinAbs(total_length(walls_at_mid_height(plain)), 0.5));
 }
 
 TEST_CASE("A modifier inside two parts leaves the walls of both unchanged", "[Perimeters][ModifierWalls]")
