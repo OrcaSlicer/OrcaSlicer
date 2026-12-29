@@ -50,13 +50,16 @@
 
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRep_Builder.hxx>
 #include <BRep_Tool.hxx>
+#include <BRepPrimAPI_MakeBox.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <Standard_Failure.hxx>
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopExp.hxx>
 #include <TopTools_IndexedMapOfShape.hxx>
 #include <TopoDS.hxx>
+#include <TopoDS_Compound.hxx>
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
@@ -6420,7 +6423,7 @@ TEST_CASE("body_print_check reports bed contact and overhangs of a body, changin
     CHECK_THAT(r.at("overhang_pct").get<double>(), WithinAbs(28.5714, 0.001));
     CHECK(r.at("overhang_angle") == 45.0);
     CHECK(r.at("solids") == 1);
-    CHECK(r.at("warnings").empty());
+    CHECK_FALSE(r.contains("warnings"));
     REQUIRE(r.at("overhang_levels").size() == 1);
     CHECK_THAT(r["overhang_levels"][0].at("z").get<double>(), WithinAbs(10.0, 1e-3));
     CHECK_THAT(r["overhang_levels"][0].at("area_mm2").get<double>(), WithinAbs(800.0, 0.01));
@@ -7395,6 +7398,24 @@ int add_thin_text(CadDocument& doc, double x, double z)
 
 TEST_CASE("the print check measures each warning kind", "[Mcp][CAD]")
 {
+    SECTION("disconnected_solids: a body in two pieces") {
+        CadDocument doc = print_block(10, 10, 10);
+        REQUIRE(doc.recompute());
+        TopoDS_Compound pieces;
+        BRep_Builder    builder;
+        builder.MakeCompound(pieces);
+        builder.Add(pieces, doc.bodies[0].shape);
+        builder.Add(pieces, BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 5, 5, 5).Shape());
+        const TriangleMesh mesh = make_cube(10, 10, 10);
+        const auto         gives = [&](const CadDocument& d) {
+            for (const PrintCheck::Note& n : PrintCheck::notes(d, 0, mesh, Transform3d::Identity()))
+                if (n.kind == "disconnected_solids") return n.warning && n.value == 2.0 && n.limit == 1.0;
+            return false;
+        };
+        CHECK_FALSE(gives(doc));
+        doc.bodies[0].shape = pieces;
+        CHECK(gives(doc));
+    }
     SECTION("floating_part") {
         TriangleMesh mesh = make_cube(10, 10, 10), above = make_cube(5, 5, 5);
         above.translate(20, 0, 8);

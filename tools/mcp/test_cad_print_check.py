@@ -132,7 +132,7 @@ def slant_part(client):
 def report(test, label, reply, height=None, footprint=None, bed=None, overhang=None, pct=None, angle=None):
     """The figures body_print_check gives for a body against the closed forms the entry writes out: the height, the
     footprint, the bed contact, the overhang area and its share of the surface, and the angle it measured at, each of
-    them when it is given, and always the solid count and the warnings."""
+    them when it is given, and always the solid count."""
     if height is not None:
         test.near(f"{label}: the height", reply["height_mm"], height, LEN_T)
     if footprint is not None:
@@ -146,7 +146,6 @@ def report(test, label, reply, height=None, footprint=None, bed=None, overhang=N
     if angle is not None:
         test.near(f"{label}: the angle it measured at", reply["overhang_angle"], angle, LEN_T)
     test.equal(f"{label}: the design holds one solid", reply["solids"], 1)
-    test.equal(f"{label}: it raises no warning", reply["warnings"], [])
 
 
 def level(test, label, reply, origin, z, area, span):

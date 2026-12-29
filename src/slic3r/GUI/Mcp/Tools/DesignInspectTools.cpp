@@ -659,8 +659,7 @@ json cad_print_check(const CadDocument& doc, const json& params, const Transform
     }
     return json{{"notes", std::move(notes)}, {"body", b}, {"height_mm", report.height}, {"footprint_mm", {report.footprint.x(), report.footprint.y()}},
                 {"bed_contact_mm2", report.bed_contact}, {"overhang_mm2", report.overhang}, {"overhang_pct", report.overhang_pct},
-                {"overhang_angle", ang}, {"overhang_levels", lv}, {"solids", report.solids},
-                {"warnings", report.solids > 1 ? json::array({"the body is " + std::to_string(report.solids) + " disconnected solids"}) : json::array()}};
+                {"overhang_angle", ang}, {"overhang_levels", lv}, {"solids", report.solids}};
 }
 
 bool cad_flag_arg(const json& params, const char* name, const char* command, bool fallback)

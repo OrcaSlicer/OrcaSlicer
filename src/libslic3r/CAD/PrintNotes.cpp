@@ -20,6 +20,8 @@
 #include <BRepExtrema_DistShapeShape.hxx>
 #include <BRepGProp.hxx>
 #include <GProp_GProps.hxx>
+#include <TopAbs_ShapeEnum.hxx>
+#include <TopExp_Explorer.hxx>
 #include <TopoDS_Face.hxx>
 
 #include "CadDocument.hpp"
@@ -939,6 +941,17 @@ std::string body_label(const CadDocument& doc, int b)
     return name.empty() ? number : number + " (" + name + ")";
 }
 
+// A body in pieces that do not touch or share a volume prints as that many parts.
+void disconnected_solids(const Part& p, const Out& out)
+{
+    int solids = 0;
+    for (TopExp_Explorer ex(p.doc.bodies[size_t(p.body)].shape, TopAbs_SOLID); ex.More(); ex.Next()) ++solids;
+    if (solids < 2) return;
+    Note& n = out.add(format(_u8L("The body is %1% disconnected solids"), solids));
+    n.value = solids;
+    n.limit = 1;
+}
+
 // Parts meant to fit each other need a gap: this body against the others, as the design places them.
 void tight_pair(const Part& p, const Out& out)
 {
@@ -988,6 +1001,7 @@ const Check    kChecks[] = {
     {{"orientation", kSuggestion}, orientation},
     {{"warp_risk", kWarning}, warp_risk},
     {{"mesh_integrity", kWarning}, mesh_integrity},
+    {{"disconnected_solids", kWarning}, disconnected_solids},
     {{"elephant_foot", kSuggestion}, elephant_foot},
     {{"shelf_underside", kSuggestion}, shelf_underside},
     {{"knife_edge", kWarning}, knife_edge},
