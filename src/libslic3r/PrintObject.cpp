@@ -646,7 +646,7 @@ void PrintObject::make_perimeters()
     this->set_done(posPerimeters);
 }
 
-// Orca: Slices the object between its layers where a region has a fine layer height and lets these layers
+// Orca: Slices the object between its layers where a region has fine layers and lets these layers
 // print their outer surface in thinner passes.
 void PrintObject::apply_fine_layers()
 {
@@ -673,7 +673,7 @@ void PrintObject::apply_fine_layers()
             continue;
         for (const LayerRegion *layerm : layer.regions())
             if (! layerm->slices.empty())
-                if (const int count = fine_layer_pass_count(layer.height, layerm->region().config().fine_layer_height.value); count > 1)
+                if (const int count = layerm->region().config().fine_layer_count.value; count > 1)
                     if (std::vector<size_t> &layer_ids = layers_by_count[count]; layer_ids.empty() || layer_ids.back() != layer_idx)
                         layer_ids.emplace_back(layer_idx);
     }
@@ -1904,7 +1904,7 @@ bool PrintObject::invalidate_state_by_config_options(
                opt_key == "outer_wall_line_width"
             || opt_key == "outer_wall_filament_id"
             || opt_key == "inner_wall_filament_id"
-            || opt_key == "fine_layer_height"
+            || opt_key == "fine_layer_count"
             || opt_key == "fine_layer_scarf_length"
             || opt_key == "fine_layer_joint_overlap"
             || opt_key == "fine_layer_min_step"

@@ -2775,6 +2775,26 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     raft_z + 0.5 * (layers[layers.size() - 2] + layers.back()) <= this->config().printable_height + EPSILON;
                 have_height          = true;
             }
+
+            // Orca: Any number of fine layers is printed as set, but very thin ones are pointed out. The first layer has none.
+            int fine_layer_count = 0;
+            for (const PrintRegion &region : print_object.all_regions())
+                fine_layer_count = std::max(fine_layer_count, region.config().fine_layer_count.value);
+            if (fine_layer_count > 1 && ! m_config.spiral_mode) {
+                constexpr double min_fine_layer_height = 0.02;
+                double           min_layer_height      = std::numeric_limits<double>::max();
+                for (size_t idx = print_object.config().raft_layers.value > 0 ? 0 : 2; idx + 1 < layers.size(); idx += 2)
+                    min_layer_height = std::min(min_layer_height, layers[idx + 1] - layers[idx]);
+                if (min_layer_height / fine_layer_count < min_fine_layer_height - EPSILON) {
+                    std::ostringstream height;
+                    height << std::fixed << std::setprecision(3) << min_layer_height / fine_layer_count;
+                    // TRN %1% is the object name, %2% a height in mm.
+                    warn(Slic3r::format(_u8L("The fine layers of the object %1% are only %2% mm high in its thinnest layers. Fine layers under "
+                                             "0.02 mm may not print well. Lower the number of fine layers per layer to make them higher."),
+                                        print_object.model_object()->name, height.str()),
+                         "fine_layer_count", &print_object);
+                }
+            }
         }
 
         if (!have_height)

@@ -9958,7 +9958,7 @@ double GCode::extrusion_mm3_per_mm(const ExtrusionPath &path, bool on_first_laye
     // Orca: The fine layer flow ratio applies in full to the fine layers and fades out over the wall of the layer that
     // rises over a scarf joint, so that the flow does not jump where the ramp reaches the layer height.
     if (const PrintRegionConfig *config = this->fine_layer_config(path); config != nullptr && config->fine_layer_flow_ratio.value != 1.) {
-        const double pass_height = m_layer->height / fine_layer_pass_count(m_layer->height, config->fine_layer_height.value);
+        const double pass_height = m_layer->height / std::max(1, config->fine_layer_count.value);
         const double fine_share  = m_layer->height - pass_height > EPSILON ?
             std::clamp((m_layer->height - path.height) / (m_layer->height - pass_height), 0., 1.) : 1.;
         _mm3_per_mm *= 1. + (config->fine_layer_flow_ratio.value - 1.) * fine_share;
@@ -10360,8 +10360,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (fine_layer && ! path.z_contoured && sloped == nullptr && fine_layer_config != &m_config &&
             fine_layer_config->fine_layer_joint_speed.value == FineLayerJointSpeed::FlowLimited) {
             const double layer_height = m_layer->height;
-            const double pass_height  = layer_height /
-                fine_layer_pass_count(layer_height, fine_layer_config->fine_layer_height.value);
+            const double pass_height  = layer_height / std::max(1, fine_layer_config->fine_layer_count.value);
             if (path.height > pass_height + EPSILON && layer_height > pass_height + EPSILON) {
                 // The section of a line of this width at a height, scaled to the flow of the wall of the layer, ratios
                 // included. A piece of the ramp has the flow of that wall scaled by its height (ramp_outer_wall()), so

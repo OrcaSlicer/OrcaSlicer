@@ -1665,7 +1665,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 separated_infills))
     ((ConfigOptionString,               extra_solid_infills))
     // Orca: Fine layers, see docs/HLSD/fine-layers.md
-    ((ConfigOptionFloat,                fine_layer_height))
+    ((ConfigOptionInt,                  fine_layer_count))
     ((ConfigOptionFloat,                fine_layer_flow_ratio))
     ((ConfigOptionFloat,                fine_layer_scarf_length))
     ((ConfigOptionFloat,                fine_layer_joint_overlap))

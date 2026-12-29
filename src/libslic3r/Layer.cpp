@@ -1198,7 +1198,7 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
         const bool fuzzy    = config.fuzzy_skin.value != FuzzySkinType::None && config.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy;
         const int  filament = config.outer_wall_filament_id.value;
         const int  count    = fuzzy || config.wall_loops.value < 1 || has_sub_layers(filament) ? 1 :
-            fine_layer_pass_count(height, config.fine_layer_height.value);
+            config.fine_layer_count.value;
         if (count < 2 || sub_slices.find(count) == sub_slices.end()) {
             append(unrefined, to_expolygons(layerm->slices.surfaces));
             unrefined_filaments.insert(filament);
@@ -1373,7 +1373,7 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
         // Only a wall of the same filament makes a joint, any other one ends where the fine layers do.
         const bool   joints     = unrefined_filaments.count(filament) > 0 || restricted;
         const double ramp       = joints ? config.fine_layer_scarf_length.value : 0.;
-        const double min_height = std::max(0.015, 0.4 * pass_height);
+        const double min_height = std::min(pass_height, std::max(0.015, 0.4 * pass_height));
         const auto   run_on     = [&config, ramp, min_height, pass_height, count](int pass) {
             double wedge = 0.;
             if (ramp > 0. && pass + 1 < count)

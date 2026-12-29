@@ -321,34 +321,6 @@ bool ConfigManipulation::check_layer_height(DynamicPrintConfig* config)
     return false;
 }
 
-// Orca: A whole number of fine layers fills each layer, so the fine layer height is rounded to the height they really
-// get, and the user is told, as for a value out of range.
-bool ConfigManipulation::check_fine_layer_height(DynamicPrintConfig* config)
-{
-    if (! config->has("fine_layer_height") || ! config->has("layer_height"))
-        return false;
-    const double fine_height  = config->opt_float("fine_layer_height");
-    const double layer_height = config->opt_float("layer_height");
-    const double rounded      = fine_layer_rounded_height(layer_height, fine_height);
-    if (std::abs(rounded - fine_height) < 1e-4)
-        return false;
-
-    const int      count    = int(std::lround(layer_height / rounded));
-    // TRN: %1% is the rounded fine layer height, %2% the number of fine layers in a layer, %3% the layer height, both heights in mm.
-    const wxString msg_text = format_wxstr(_L_PLURAL("A whole number of fine layers must fill each layer. The fine layer height was set to %1% mm, so that %2% fine layer fills a layer of %3% mm.",
-                                                     "A whole number of fine layers must fill each layer. The fine layer height was set to %1% mm, so that %2% fine layers fill a layer of %3% mm.",
-                                                     count),
-                                           double_to_string(rounded, 4), count, double_to_string(layer_height, 4));
-    MessageDialog      dialog(m_msg_dlg_parent, msg_text, "", wxICON_WARNING | wxOK);
-    DynamicPrintConfig new_conf = *config;
-    is_msg_dlg_already_exist    = true;
-    dialog.ShowModal();
-    new_conf.set_key_value("fine_layer_height", new ConfigOptionFloat(rounded));
-    apply(config, &new_conf);
-    is_msg_dlg_already_exist = false;
-    return true;
-}
-
 bool ConfigManipulation::layer_height_out_of_range_dialog(DynamicPrintConfig* config, double clamp_to)
 {
     wxString msg_text = _(L("Layer height is outside the limits set in Printer Settings -> Extruder -> Layer height limits, "
@@ -1355,8 +1327,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
                              "fine_layer_travel_without_retraction", "fine_layer_flow_ratio", "fine_layer_wall_overlap",
                              "fine_layer_z_from_above", "fine_layer_chain_passes", "fine_layer_helical",
                              "fine_layer_joint_speed"})
-        toggle_line(key, config->opt_float("fine_layer_height") > 0., -1,
-                    _L("Set a fine layer height to use this setting."));
+        toggle_line(key, config->opt_int("fine_layer_count") > 1, -1,
+                    _L("Set at least 2 fine layers per layer to use this setting."));
 
     // Get the current fuzzy skin state
     bool has_fuzzy_skin = config->opt_enum<FuzzySkinType>("fuzzy_skin") != FuzzySkinType::Disabled_fuzzy;

@@ -150,7 +150,7 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"zaa_minimize_perimeter_height", "", 2},
        {"zaa_dont_alternate_fill_direction", "", 3},
        {"zaa_min_z", "", 4},
-       {"fine_layer_height", "", 15},
+       {"fine_layer_count", "", 15},
        {"fine_layer_flow_ratio", "", 16},
        {"fine_layer_min_step", "", 17},
        {"fine_layer_scarf_length", "", 18},

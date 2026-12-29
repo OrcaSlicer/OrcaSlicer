@@ -12,7 +12,6 @@
 #include <vector>
 #include <cstddef>
 #include <algorithm>
-#include <cmath>
 #include <map>
 #include <string>
 #include <functional>
@@ -45,32 +44,6 @@ namespace FillLightning {
 namespace sla {
     class IndexedMesh;
 };
-
-// Orca: Number of passes a layer of `layer_height` is refined into for the fine layer height `pass_height`,
-// 1 when the layer is not refined. See docs/HLSD/fine-layers.md.
-inline int fine_layer_pass_count(double layer_height, double pass_height)
-{
-    // Thinner passes cannot be extruded reliably.
-    constexpr double min_pass_height = 0.02;
-    // Tolerates the rounding of layer heights such as 0.06 / 0.02 = 2.999...
-    constexpr double tolerance = 1e-6;
-    if (pass_height <= 0. || layer_height < 2. * min_pass_height - tolerance)
-        return 1;
-    return std::clamp(int(std::lround(layer_height / pass_height)), 1, int(layer_height / min_pass_height + tolerance));
-}
-
-// Orca: The fine layer height `pass_height` as the fine layers of a layer of `layer_height` really get it: the layer
-// height divided by their number, to three decimals where that gives as many fine layers. A height too large for two
-// fine layers per layer is lowered to half the layer height. Returns `pass_height` where no layer can be refined.
-inline double fine_layer_rounded_height(double layer_height, double pass_height)
-{
-    if (pass_height <= 0. || fine_layer_pass_count(layer_height, layer_height / 2.) < 2)
-        return pass_height;
-    const int    count   = std::max(2, fine_layer_pass_count(layer_height, pass_height));
-    const double exact   = layer_height / count;
-    const double rounded = std::round(exact * 1000.) / 1000.;
-    return fine_layer_pass_count(layer_height, rounded) == count ? rounded : exact;
-}
 
 class LayerRegion
 {
@@ -264,7 +237,7 @@ public:
     // True if any region on this layer is in spiral vase mode (global or per-height-range).
     bool                    any_spiral_vase_active() const;
     void                    make_perimeters();
-    // Orca: Replaces the outer surface of the regions with a fine layer height by thinner passes. `sub_slices`
+    // Orca: Replaces the outer surface of the regions with fine layers by thinner passes. `sub_slices`
     // maps a pass count to the outlines of the object at the middle of each pass, lowest first.
     void                    apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_slices);
     // Phony version of make_fills() without parameters for Perl integration only.

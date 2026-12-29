@@ -41,8 +41,8 @@ constexpr double layer_height = 0.2;
 constexpr double pass_height  = 0.05;
 constexpr int    pass_count   = 4;
 
-// Slices one mesh at 0.2 mm with 2 walls, with the given fine layer height and further settings.
-void slice(Print &print, TriangleMesh mesh, double fine_layer_height, std::initializer_list<ConfigBase::SetDeserializeItem> more = {})
+// Slices one mesh at 0.2 mm with 2 walls, with the given number of fine layers per layer and further settings.
+void slice(Print &print, TriangleMesh mesh, int fine_layer_count, std::initializer_list<ConfigBase::SetDeserializeItem> more = {})
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
@@ -50,7 +50,7 @@ void slice(Print &print, TriangleMesh mesh, double fine_layer_height, std::initi
         {"initial_layer_print_height", std::to_string(layer_height)},
         {"wall_loops", "2"},
         {"sparse_infill_density", "15%"},
-        {"fine_layer_height", std::to_string(fine_layer_height)},
+        {"fine_layer_count", std::to_string(fine_layer_count)},
     });
     config.set_deserialize_strict(more);
     Test::init_and_process_print({std::move(mesh)}, print, config);
@@ -143,42 +143,69 @@ const Layer &middle_layer(const Print &print)
 }
 } // namespace
 
-TEST_CASE("A fine layer height is snapped to a whole number of passes per layer", "[FineLayers]")
+TEST_CASE("Every layer gets the set number of fine layers, whatever its height", "[FineLayers]")
 {
-    CHECK(fine_layer_pass_count(0.2, 0.) == 1);
-    CHECK(fine_layer_pass_count(0.2, 0.05) == 4);
-    CHECK(fine_layer_pass_count(0.2, 0.06) == 3);
-    CHECK(fine_layer_pass_count(0.2, 0.1) == 2);
-    // A pass as high as the layer, or higher, is the layer itself.
-    CHECK(fine_layer_pass_count(0.2, 0.2) == 1);
-    CHECK(fine_layer_pass_count(0.2, 0.3) == 1);
-    // Passes are never thinner than 0.02 mm.
-    CHECK(fine_layer_pass_count(0.2, 0.001) == 10);
-    // A layer height that is not exactly a multiple of 0.02 mm in floating point still gets every pass.
-    CHECK(fine_layer_pass_count(0.06, 0.02) == 3);
+    // The last one is 0.01 mm high, under what is known to print well: it is still made.
+    const auto [height, count] = GENERATE(table<double, int>({{0.2, 2}, {0.16, 3}, {0.12, 4}, {0.3, 7}, {0.2, 20}}));
+    CAPTURE(height, count);
+    Print print;
+    slice(print, Test::cube(20), count, {{"layer_height", std::to_string(height)}});
+    const Layer &layer = middle_layer(print);
+    const LayerPaths paths = paths_of(layer);
+    REQUIRE(paths.pass_z_offsets.size() == size_t(count));
+    for (int pass = 0; pass < count; ++ pass)
+        CHECK_THAT(paths.pass_z_offsets[pass], WithinAbs(- (count - 1 - pass) * height / count, 1e-6));
+    CHECK(count_paths(paths.under, erExternalPerimeter, height / count) >= size_t(count));
 }
 
-TEST_CASE("A fine layer height is rounded to the height the fine layers really get", "[FineLayers]")
+TEST_CASE("Fine layers follow a layer height that changes over the object", "[FineLayers]")
 {
-    CHECK_THAT(fine_layer_rounded_height(0.2, 0.05), WithinAbs(0.05, 1e-9));
-    // Three fine layers of 0.0667 mm, written to three decimals.
-    CHECK_THAT(fine_layer_rounded_height(0.2, 0.07), WithinAbs(0.067, 1e-9));
-    CHECK_THAT(fine_layer_rounded_height(0.2, 0.12), WithinAbs(0.1, 1e-9));
-    // Too high for two fine layers per layer: half the layer height.
-    CHECK_THAT(fine_layer_rounded_height(0.2, 0.15), WithinAbs(0.1, 1e-9));
-    CHECK_THAT(fine_layer_rounded_height(0.2, 0.5), WithinAbs(0.1, 1e-9));
-    // Rounded heights give as many fine layers as the exact ones, and at least two.
-    for (const double layer : {0.12, 0.16, 0.2, 0.24, 0.28, 0.3})
-        for (const double fine : {0.03, 0.04, 0.05, 0.07, 0.09})
-            CHECK(fine_layer_pass_count(layer, fine_layer_rounded_height(layer, fine)) == std::max(2, fine_layer_pass_count(layer, fine)));
-    // Disabled stays disabled.
-    CHECK(fine_layer_rounded_height(0.2, 0.) == 0.);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"wall_loops", "2"},
+        {"fine_layer_count", "4"},
+    });
+    DynamicPrintConfig range_config;
+    range_config.set_deserialize_strict({{"layer_height", "0.1"}});
+    Model model;
+    Print print;
+    Test::init_print({Test::cube(20)}, print, model, config);
+    model.objects.front()->layer_config_ranges[{8., 12.}].assign_config(range_config);
+    print.apply(model, config);
+    print.process();
+
+    size_t thin_layers = 0;
+    const auto &layers = print.objects().front()->layers();
+    for (size_t idx = 1; idx < layers.size(); ++ idx) {
+        CHECK(paths_of(*layers[idx]).pass_z_offsets.size() == 4);
+        thin_layers += layers[idx]->height < 0.11;
+    }
+    CHECK(thin_layers > 30);
 }
 
-TEST_CASE("Layers are not refined without a fine layer height", "[FineLayers]")
+TEST_CASE("Only fine layers under 0.02 mm are warned about", "[FineLayers]")
+{
+    // In a layer of 0.2 mm, 10 fine layers are 0.02 mm high, 11 are thinner.
+    const auto [height, count, warned] = GENERATE(table<const char *, const char *, bool>(
+        {{"0.2", "0", false}, {"0.2", "10", false}, {"0.2", "11", true}, {"0.08", "4", false}, {"0.08", "5", true}}));
+    CAPTURE(height, count);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // The first layer has no fine layers, so its height does not count.
+    config.set_deserialize_strict({{"layer_height", height}, {"initial_layer_print_height", "0.1"}, {"fine_layer_count", count}});
+    Model model;
+    Print print;
+    Test::init_print({Test::cube(20)}, print, model, config);
+    std::vector<StringObjectException> warnings;
+    CHECK(print.validate(&warnings).string.empty());
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) { return w.opt_key == "fine_layer_count"; }) == warned);
+}
+
+TEST_CASE("Layers are not refined without fine layers", "[FineLayers]")
 {
     Print print;
-    slice(print, Test::cube(20), 0.);
+    slice(print, Test::cube(20), 0);
     for (const Layer *layer : print.objects().front()->layers()) {
         const LayerPaths paths = paths_of(*layer);
         CHECK(paths.under.empty());
@@ -189,7 +216,7 @@ TEST_CASE("Layers are not refined without a fine layer height", "[FineLayers]")
 TEST_CASE("An upright wall is refined into fine outer walls in front of the walls of the layer", "[FineLayers]")
 {
     Print print;
-    slice(print, Test::cube(20), pass_height);
+    slice(print, Test::cube(20), pass_count);
     const LayerPaths paths = paths_of(middle_layer(print));
 
     // The top pass at print_z, the others under it, each a pass height lower.
@@ -210,7 +237,7 @@ TEST_CASE("An upright wall is refined into fine outer walls in front of the wall
 TEST_CASE("The first layer is not refined", "[FineLayers]")
 {
     Print print;
-    slice(print, Test::cube(20), pass_height);
+    slice(print, Test::cube(20), pass_count);
     const LayerPaths paths = paths_of(*print.objects().front()->layers().front());
     CHECK(paths.under.empty());
     CHECK(count_paths(paths.at_print_z, erExternalPerimeter, pass_height) == 0);
@@ -219,16 +246,16 @@ TEST_CASE("The first layer is not refined", "[FineLayers]")
 TEST_CASE("Refining an upright wall extrudes the same volume", "[FineLayers]")
 {
     Print coarse;
-    slice(coarse, Test::cube(20), 0.);
+    slice(coarse, Test::cube(20), 0);
     Print refined;
-    slice(refined, Test::cube(20), pass_height);
+    slice(refined, Test::cube(20), pass_count);
     CHECK_THAT(volume_of(refined), WithinRel(volume_of(coarse), 0.02));
 }
 
 TEST_CASE("A feature too thin for a wall behind the fine one is printed by the passes alone", "[FineLayers]")
 {
     Print print;
-    slice(print, make_cube(0.7, 0.7, 5.), pass_height);
+    slice(print, make_cube(0.7, 0.7, 5.), pass_count);
     const LayerPaths paths = paths_of(middle_layer(print));
     CHECK(paths.pass_z_offsets.size() == size_t(pass_count));
     CHECK(count_paths(paths.under, erExternalPerimeter, pass_height) == size_t(pass_count));
@@ -242,7 +269,7 @@ TEST_CASE("A slope is refined over more than its outer wall", "[FineLayers]")
     // passes of a layer spread 0.75 mm apart, further than one wall.
     Print print;
     slice(print, TriangleMesh({ {10, 10, 2}, {0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0} },
-                              { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} }), pass_height);
+                              { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} }), pass_count);
     const LayerPaths paths = paths_of(middle_layer(print));
     CHECK(count_paths(paths.under, erExternalPerimeter, pass_height) >= size_t(pass_count - 1));
     CHECK(count_paths(paths.under, erPerimeter, pass_height) > 0);
@@ -262,7 +289,7 @@ TEST_CASE("A partially refined shallow slope keeps the lowest pass outside the l
     TriangleMesh mask = make_cube(31., 62., 10.);
     mask.translate(-1.f, -1.f, -1.f);
     ModelVolume *modifier = object->add_volume(std::move(mask), ModelVolumeType::PARAMETER_MODIFIER);
-    modifier->config.set("fine_layer_height", pass_height);
+    modifier->config.set("fine_layer_count", pass_count);
     object->add_instance()->set_offset(Vec3d(100., 100., 0.));
     object->ensure_on_bed();
     Print print;
@@ -288,9 +315,9 @@ TEST_CASE("A partially refined shallow slope keeps the lowest pass outside the l
     CHECK(found);
 }
 
-// Slices a 20 mm cube with 2 walls at 0.2 mm, with a modifier over its side at x = 0 only that sets the fine layer
-// layer height, if any, the scarf length and further settings of its own, with further settings for the whole print.
-static void slice_one_side_fine(Print &print, double fine_layer_height, double scarf_length,
+// Slices a 20 mm cube with 2 walls at 0.2 mm, with a modifier over its side at x = 0 only that sets the number of
+// fine layers, if any, the scarf length and further settings of its own, with further settings for the whole print.
+static void slice_one_side_fine(Print &print, int fine_layer_count, double scarf_length,
                                    std::initializer_list<ConfigBase::SetDeserializeItem>   more          = {},
                                    std::initializer_list<std::pair<const char *, double>>   modifier_more = {})
 {
@@ -300,7 +327,7 @@ static void slice_one_side_fine(Print &print, double fine_layer_height, double s
         {"initial_layer_print_height", std::to_string(layer_height)},
         {"wall_loops", "2"},
         {"sparse_infill_density", "15%"},
-        {"fine_layer_height", "0"},
+        {"fine_layer_count", "0"},
     });
     config.set_deserialize_strict(more);
     Model        model;
@@ -309,7 +336,7 @@ static void slice_one_side_fine(Print &print, double fine_layer_height, double s
     TriangleMesh modifier_mesh = make_cube(10., 30., 30.);
     modifier_mesh.translate(-5.f, -5.f, -5.f);
     ModelVolume *modifier = object->add_volume(std::move(modifier_mesh), ModelVolumeType::PARAMETER_MODIFIER);
-    modifier->config.set("fine_layer_height", fine_layer_height);
+    modifier->config.set("fine_layer_count", fine_layer_count);
     modifier->config.set("fine_layer_scarf_length", scarf_length);
     for (const auto &[key, value] : modifier_more)
         modifier->config.set(key, value);
@@ -322,7 +349,7 @@ static void slice_one_side_fine(Print &print, double fine_layer_height, double s
 TEST_CASE("A modifier refines only the walls inside it", "[FineLayers]")
 {
     Print print;
-    slice_one_side_fine(print, pass_height, 0.);
+    slice_one_side_fine(print, pass_count, 0.);
 
     const Layer &layer           = middle_layer(print);
     size_t       refined_regions = 0;
@@ -342,7 +369,7 @@ TEST_CASE("A modifier refines only the walls inside it", "[FineLayers]")
 TEST_CASE("A scarf joint ramps the wall of the layer over a wedge of the passes under it", "[FineLayers]")
 {
     Print print;
-    slice_one_side_fine(print, pass_height, 3.);
+    slice_one_side_fine(print, pass_count, 3.);
     const LayerPaths paths = paths_of(middle_layer(print));
     // The top line rises from the height of a pass to that of the layer over the ramp.
     size_t ramped = 0;
@@ -365,7 +392,7 @@ TEST_CASE("An outer wall past a scarf joint keeps its full height", "[FineLayers
     const double scarf_length = GENERATE(2.0, 2.025, 2.05, 2.075, 2.1, 2.125, 2.15, 2.175);
     CAPTURE(scarf_length);
     Print print;
-    slice_one_side_fine(print, pass_height, scarf_length);
+    slice_one_side_fine(print, pass_count, scarf_length);
 
     const LayerPaths paths = paths_of(middle_layer(print));
     size_t long_outer_walls = 0;
@@ -387,7 +414,7 @@ TEST_CASE("A fine layer scarf stays on the contour that meets the fine zone", "[
         {"layer_height", std::to_string(layer_height)},
         {"initial_layer_print_height", std::to_string(layer_height)},
         {"wall_loops", "2"},
-        {"fine_layer_height", "0"},
+        {"fine_layer_count", "0"},
     });
 
     // Two islands are closer than the scarf length. Only the left island is refined.
@@ -401,7 +428,7 @@ TEST_CASE("A fine layer scarf stays on the contour that meets the fine zone", "[
     TriangleMesh modifier_mesh = make_cube(12.2, 14., 9.);
     modifier_mesh.translate(-2.f, -2.f, -2.f);
     ModelVolume *modifier = object->add_volume(std::move(modifier_mesh), ModelVolumeType::PARAMETER_MODIFIER);
-    modifier->config.set("fine_layer_height", pass_height);
+    modifier->config.set("fine_layer_count", pass_count);
     modifier->config.set("fine_layer_scarf_length", 2.);
     object->add_instance()->set_offset(Vec3d(100., 100., 0.));
     object->ensure_on_bed();
@@ -429,7 +456,7 @@ TEST_CASE("A fine layer scarf stays on the contour that meets the fine zone", "[
 TEST_CASE("The top line of a layer runs through the fine and the coarse wall in one", "[FineLayers]")
 {
     Print print;
-    slice_one_side_fine(print, pass_height, 3.);
+    slice_one_side_fine(print, pass_count, 3.);
     const Layer &layer = middle_layer(print);
     // The outer wall of the layer is one loop holding both the top pass and the wall at the layer height.
     size_t mixed_loops = 0;
@@ -457,9 +484,9 @@ TEST_CASE("The top line of a layer runs through the fine and the coarse wall in 
 TEST_CASE("The top pass spliced into the wall of an unrefined region prints as a fine layer", "[FineLayers]")
 {
     Print print;
-    slice_one_side_fine(print, pass_height, 3.);
+    slice_one_side_fine(print, pass_count, 3.);
     const std::string gcode = Test::gcode(print);
-    // The region the top pass is spliced into has no fine layer height of its own. Its wall at the height of a pass is
+    // The region the top pass is spliced into has no fine layers of its own. Its wall at the height of a pass is
     // still a fine layer, with the speed, fan and overhang judgement of the passes under it.
     std::istringstream lines(gcode);
     std::string        role;
@@ -485,9 +512,9 @@ TEST_CASE("The top pass spliced into the wall of an unrefined region prints as a
 TEST_CASE("A scarf joint extrudes the same volume", "[FineLayers]")
 {
     Print coarse;
-    slice_one_side_fine(coarse, 0., 0.);
+    slice_one_side_fine(coarse, 0, 0.);
     Print scarfed;
-    slice_one_side_fine(scarfed, pass_height, 3.);
+    slice_one_side_fine(scarfed, pass_count, 3.);
     CHECK_THAT(volume_of(scarfed), WithinRel(volume_of(coarse), 0.02));
 }
 
@@ -515,18 +542,18 @@ TEST_CASE("The passes are printed under the layer in the G-code", "[FineLayers]"
         {"initial_layer_print_height", std::to_string(layer_height)},
         {"wall_loops", "2"},
         {"z_hop", "0"},
-        {"fine_layer_height", std::to_string(pass_height)},
+        {"fine_layer_count", std::to_string(pass_count)},
     });
     CHECK(moves_to_pass_height(Test::slice({Test::cube(20)}, config)));
 
-    config.set_deserialize_strict({{"fine_layer_height", "0"}});
+    config.set_deserialize_strict({{"fine_layer_count", "0"}});
     CHECK_FALSE(moves_to_pass_height(Test::slice({Test::cube(20)}, config)));
 }
 
 TEST_CASE("A minimum step leaves upright walls at the layer height", "[FineLayers]")
 {
     Print print;
-    slice(print, Test::cube(20), pass_height, {{"fine_layer_min_step", "0.1"}});
+    slice(print, Test::cube(20), pass_count, {{"fine_layer_min_step", "0.1"}});
     for (const Layer *layer : print.objects().front()->layers())
         CHECK(paths_of(*layer).under.empty());
 }
@@ -544,7 +571,7 @@ TEST_CASE("A minimum step still refines a slope that steps further than it", "[F
 TEST_CASE("A helical fine layer prints the passes of a loop as one rising helix", "[FineLayers]")
 {
     Print print;
-    slice(print, Test::cube(20), pass_height, {{"fine_layer_helical", "1"}});
+    slice(print, Test::cube(20), pass_count, {{"fine_layer_helical", "1"}});
     const Layer &layer = middle_layer(print);
     size_t       helices = 0;
     for (const LayerRegion *region : layer.regions())
@@ -566,9 +593,9 @@ TEST_CASE("A helical fine layer prints the passes of a loop as one rising helix"
 TEST_CASE("A helical fine layer extrudes the same volume", "[FineLayers]")
 {
     Print coarse;
-    slice(coarse, Test::cube(20), 0.);
+    slice(coarse, Test::cube(20), 0);
     Print helical;
-    slice(helical, Test::cube(20), pass_height, {{"fine_layer_helical", "1"}});
+    slice(helical, Test::cube(20), pass_count, {{"fine_layer_helical", "1"}});
     // The ramps of the first and the closing turn make up for the extra turn.
     CHECK_THAT(volume_of(helical), WithinRel(volume_of(coarse), 0.02));
 }
@@ -581,7 +608,7 @@ static std::string two_island_gcode(std::initializer_list<ConfigBase::SetDeseria
         {"layer_height", std::to_string(layer_height)},
         {"initial_layer_print_height", std::to_string(layer_height)},
         {"wall_loops", "2"},
-        {"fine_layer_height", std::to_string(pass_height)},
+        {"fine_layer_count", std::to_string(pass_count)},
     });
     config.set_deserialize_strict(more);
     TriangleMesh mesh = make_cube(10., 10., 10.);
@@ -631,7 +658,7 @@ TEST_CASE("A fine layer acceleration is set for the passes", "[FineLayers]")
             {"gcode_flavor", "marlin2"},
             {"default_acceleration", "1000"},
             {"outer_wall_acceleration", "1000"},
-            {"fine_layer_height", std::to_string(pass_height)},
+            {"fine_layer_count", std::to_string(pass_count)},
             {"fine_layer_acceleration", acceleration},
         });
         return Test::slice({Test::cube(20)}, config);
@@ -649,7 +676,7 @@ TEST_CASE("Inner walls keep the layer height where only one side of a layer move
     slice(print, TriangleMesh({ {0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0}, {0, 0, 5}, {30, 0, 5}, {30, 20, 5}, {0, 20, 5} },
                               { {0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7}, {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
                                 {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7} }),
-          pass_height);
+          pass_count);
     const LayerPaths paths = paths_of(middle_layer(print));
     double inner_wall_length = 0.;
     for (const ExtrusionPath *path : paths.at_print_z)
@@ -684,7 +711,7 @@ TEST_CASE("A refined layer keeps its top surfaces ironed", "[FineLayers]")
     tower.translate(5.f, 5.f, 0.f);
     mesh.merge(tower);
     Print print;
-    slice(print, std::move(mesh), pass_height, {{"ironing_type", "top"}});
+    slice(print, std::move(mesh), pass_count, {{"ironing_type", "top"}});
     size_t ironing = 0;
     for (const Layer *layer : print.objects().front()->layers())
         if (std::abs(layer->print_z - 10.) < 0.01)
@@ -710,7 +737,7 @@ TEST_CASE("All passes of a layer get the same speed on an overhang", "[FineLayer
         {"slow_down_for_layer_cooling", "0"},
         // No extrusion rate smoothing, which changes the speeds along the passes.
         {"fine_layer_joint_speed", "separate"},
-        {"fine_layer_height", std::to_string(pass_height)},
+        {"fine_layer_count", std::to_string(pass_count)},
         {"fine_layer_helical", helical},
     });
     const std::string gcode = Test::slice({TriangleMesh({ {0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0}, {0, 0, 5}, {30, 0, 5}, {30, 20, 5}, {0, 20, 5} },
@@ -783,7 +810,7 @@ TEST_CASE("A pass ending in a scarf wedge retracts at its tip before the nozzle 
     // down. Even with short travels allowed to go without a retraction, the tip retracts, and the nozzle rises, also to
     // approach the next pass from above, only after that.
     Print print;
-    slice_one_side_fine(print, pass_height, 3.,
+    slice_one_side_fine(print, pass_count, 3.,
                            {{"fine_layer_travel_without_retraction", "50"}, {"fine_layer_z_from_above", "1"}});
     const std::string  gcode = Test::gcode(print);
     std::istringstream lines(gcode);
@@ -836,7 +863,7 @@ TEST_CASE("The wall of a layer rises fuller where it leaves a fine zone than it 
     // layer height and back down over the other ramp. Leaving the fine zone, it is pre-pressurised (u^0.8 with a bump),
     // entering it, linear: its mean height is the larger on the rise, whichever way the line is printed.
     Print print;
-    slice_one_side_fine(print, pass_height, 3.);
+    slice_one_side_fine(print, pass_count, 3.);
     double rising_height = 0., rising_length = 0., falling_height = 0., falling_length = 0.;
     for (const LayerRegion *region : middle_layer(print).regions()) {
         std::vector<const ExtrusionPath*> paths;
@@ -868,7 +895,7 @@ TEST_CASE("The joint speed sets how the speed follows the ramp of a scarf joint"
                             Case{"flow_limited", 150., 40.}, Case{"flow_limited", 150., 150.});
     CAPTURE(c.mode, c.fine_speed, c.wall_speed);
     Print print;
-    slice_one_side_fine(print, pass_height, 3.,
+    slice_one_side_fine(print, pass_count, 3.,
                            {{"fine_layer_speed", std::to_string(c.fine_speed)},
                             {"outer_wall_speed", std::to_string(c.wall_speed)},
                             {"filament_max_volumetric_speed", "100"},
@@ -919,7 +946,7 @@ TEST_CASE("All fine layers of a layer take the fine layer speed of the refined r
     // the layer over the ramp belong to the region of the print, but are printed at 20 mm/s as the passes are. The joint
     // speed is separate, which leaves out the extrusion rate smoothing that changes the speeds along the walls.
     Print print;
-    slice_one_side_fine(print, pass_height, 3.,
+    slice_one_side_fine(print, pass_count, 3.,
                            {{"fine_layer_speed", "60"},
                             {"outer_wall_speed", "100"},
                             {"filament_max_volumetric_speed", "100"},
@@ -960,7 +987,7 @@ TEST_CASE("The fine layer flow ratio scales the flow of the fine layers only", "
     // Extrusion of the fine layers at the height of a pass, and of all other extrusions.
     const auto extrusion = [](const char *flow_ratio) {
         Print print;
-        slice(print, Test::cube(20), pass_height, {{"fine_layer_flow_ratio", flow_ratio}, {"use_relative_e_distances", "1"}});
+        slice(print, Test::cube(20), pass_count, {{"fine_layer_flow_ratio", flow_ratio}, {"use_relative_e_distances", "1"}});
         const std::string  gcode = Test::gcode(print);
         std::istringstream lines(gcode);
         std::string        role;
@@ -1017,25 +1044,25 @@ TEST_CASE("Fine layers print at the volumetric speed of the wall they replace", 
         }
         return out;
     };
-    const auto gcode = [](double fine_layer_height, const char *fine_layer_speed) {
+    const auto gcode = [](int fine_layer_count, const char *fine_layer_speed) {
         Print print;
-        slice(print, Test::cube(20), fine_layer_height,
+        slice(print, Test::cube(20), fine_layer_count,
               {{"fine_layer_speed", fine_layer_speed}, {"enable_volumetric_speeds", "1"},
                {"outer_wall_volumetric_flow", "4"}, {"filament_max_volumetric_speed", "20"},
                {"slow_down_for_layer_cooling", "0"}, {"slow_down_layers", "0"}, {"enable_overhang_speed", "0"},
                {"small_perimeter_threshold", "0"}, {"use_relative_e_distances", "1"}});
         return Test::gcode(print);
     };
-    const std::set<long> wall = speeds(gcode(0., "0"), "Outer wall");
+    const std::set<long> wall = speeds(gcode(0, "0"), "Outer wall");
     REQUIRE(wall.size() == 1);
-    const std::set<long> fine = speeds(gcode(pass_height, "0"), "Fine layer");
+    const std::set<long> fine = speeds(gcode(pass_count, "0"), "Fine layer");
     REQUIRE_FALSE(fine.empty());
     // A thin line is a little fuller than its share of a thick one, but nowhere near four times as fast.
     for (const long speed : fine)
         CHECK_THAT(double(speed), WithinRel(double(*wall.begin()), 0.2));
 
     // A fine layer speed is used as it is set.
-    CHECK(speeds(gcode(pass_height, "25"), "Fine layer") == std::set<long>{25});
+    CHECK(speeds(gcode(pass_count, "25"), "Fine layer") == std::set<long>{25});
 }
 
 TEST_CASE("The spiral vase of a height range is not refined", "[FineLayers]")
@@ -1047,7 +1074,7 @@ TEST_CASE("The spiral vase of a height range is not refined", "[FineLayers]")
         {"wall_loops", "1"},
         {"top_shell_layers", "0"},
         {"sparse_infill_density", "0"},
-        {"fine_layer_height", std::to_string(pass_height)},
+        {"fine_layer_count", std::to_string(pass_count)},
     });
     DynamicPrintConfig range_config;
     range_config.set_deserialize_strict({{"range_spiral_mode", "1"}, {"layer_height", std::to_string(layer_height)}});
@@ -1072,9 +1099,9 @@ TEST_CASE("The spiral vase of a height range is not refined", "[FineLayers]")
     CHECK(refined_layers > 0);
 }
 
-// Slices `mesh` at 0.2 mm with 2 walls and the given fine layer heights, printed with filament 1 where x is below
-// `border` and with `filament` past it. A fine layer height of 0 keeps the layer height on that side.
-static void slice_two_sides(Print &print, TriangleMesh mesh, double border, int filament, double fine_layer_height, double fine_layer_height_past,
+// Slices `mesh` at 0.2 mm with 2 walls and the given numbers of fine layers, printed with filament 1 where x is below
+// `border` and with `filament` past it. 0 fine layers keep the layer height on that side.
+static void slice_two_sides(Print &print, TriangleMesh mesh, double border, int filament, int fine_layer_count, int fine_layer_count_past,
                             std::initializer_list<ConfigBase::SetDeserializeItem> more = {})
 {
     DynamicPrintConfig config = Test::multifilament_config(3, {
@@ -1085,7 +1112,7 @@ static void slice_two_sides(Print &print, TriangleMesh mesh, double border, int 
         {"enable_prime_tower", "0"},
         {"outer_wall_filament_id", "1"},
         {"inner_wall_filament_id", "1"},
-        {"fine_layer_height", std::to_string(fine_layer_height)},
+        {"fine_layer_count", std::to_string(fine_layer_count)},
         {"fine_layer_scarf_length", "2"},
     });
     config.set_deserialize_strict(more);
@@ -1097,7 +1124,7 @@ static void slice_two_sides(Print &print, TriangleMesh mesh, double border, int 
     ModelVolume *modifier = object->add_volume(std::move(mask), ModelVolumeType::PARAMETER_MODIFIER);
     modifier->config.set("outer_wall_filament_id", filament);
     modifier->config.set("inner_wall_filament_id", filament);
-    modifier->config.set("fine_layer_height", fine_layer_height_past);
+    modifier->config.set("fine_layer_count", fine_layer_count_past);
     object->add_instance()->set_offset(Vec3d(100., 100., 0.));
     object->ensure_on_bed();
     print.apply(model, config);
@@ -1130,7 +1157,7 @@ TEST_CASE("Each filament prints the fine layers of its own walls", "[FineLayers]
     const int  first   = swapped ? 2 : 1;
     const int  second  = swapped ? 1 : 2;
     Print print;
-    slice_two_sides(print, Test::cube(20), 10., second, pass_height, pass_height,
+    slice_two_sides(print, Test::cube(20), 10., second, pass_count, pass_count,
                     {{"outer_wall_filament_id", std::to_string(first)}, {"inner_wall_filament_id", std::to_string(first)}});
 
     const Layer &layer  = middle_layer(print);
@@ -1171,7 +1198,7 @@ TEST_CASE("Each filament prints the fine layers of its own walls", "[FineLayers]
 TEST_CASE("Fine layers end at the wall of another filament without a joint", "[FineLayers][MultiFilament]")
 {
     Print print;
-    slice_two_sides(print, Test::cube(20), 10., 2, pass_height, 0.);
+    slice_two_sides(print, Test::cube(20), 10., 2, pass_count, 0);
 
     const Layer &layer  = middle_layer(print);
     const double border = get_extents(layer.lslices).center().x();
@@ -1203,7 +1230,7 @@ TEST_CASE("Two filaments leave no gap in the fine layers of a slope they share",
         const TriangleMesh pyramid({ {30, 30, 6}, {0, 0, 0}, {60, 0, 0}, {60, 60, 0}, {0, 60, 0} },
                                    { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} });
         Print print;
-        slice_two_sides(print, pyramid, 30., filament, pass_height, pass_height);
+        slice_two_sides(print, pyramid, 30., filament, pass_count, pass_count);
         std::vector<const ExtrusionPath*> paths;
         for (const LayerRegion *region : middle_layer(print).regions())
             for (const LayerRegion::FineLayerPass &pass : region->fine_layer_passes)
@@ -1221,7 +1248,7 @@ TEST_CASE("Walls printed in sub-layers of a mixed filament keep the layer height
 {
     const bool sub_layers = GENERATE(false, true);
     Print print;
-    slice_two_sides(print, Test::cube(20), 10., 3, pass_height, pass_height,
+    slice_two_sides(print, Test::cube(20), 10., 3, pass_count, pass_count,
                     {{"filament_is_mixed", "0,0,1"},
                      {"filament_mixed_components", ";;1,2"},
                      {"filament_mixed_sublayer_ratios", ";;0.6,0.4"},
@@ -1260,8 +1287,8 @@ TEST_CASE("Thin features keep their walls and their volume in fine layers", "[Fi
         SUCCEED("Not printable without fine layers either");
         return;
     }
-    const auto slice_fin = [&](Print &print, double fine_layer_height) {
-        slice(print, make_cube(length, width, 4.), fine_layer_height,
+    const auto slice_fin = [&](Print &print, int fine_layer_count) {
+        slice(print, make_cube(length, width, 4.), fine_layer_count,
               {{"wall_generator", walls == "arachne" ? "arachne" : "classic"},
                {"detect_thin_wall", walls == "thin" ? "1" : "0"},
                {"outer_wall_line_width", "0.42"},
@@ -1277,9 +1304,9 @@ TEST_CASE("Thin features keep their walls and their volume in fine layers", "[Fi
         return volume;
     };
     Print coarse;
-    slice_fin(coarse, 0.);
+    slice_fin(coarse, 0);
     Print fine;
-    slice_fin(fine, pass_height);
+    slice_fin(fine, pass_count);
     CHECK_THAT(middle_volume(fine), WithinAbs(middle_volume(coarse), 0.08 * middle_volume(coarse)));
     if (middle_volume(coarse) > 0.)
         CHECK_FALSE(paths_of(middle_layer(fine)).under.empty());
@@ -1291,7 +1318,7 @@ TEST_CASE("Z contouring leaves the thinned walls of a fine layer joint alone", "
     TriangleMesh pyramid({ {30, 30, 7.5}, {0, 0, 0}, {60, 0, 0}, {60, 60, 0}, {0, 60, 0} },
                          { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} });
     Print print;
-    slice_two_sides(print, std::move(pyramid), 30., 1, pass_height, 0., {{"zaa_enabled", "1"}});
+    slice_two_sides(print, std::move(pyramid), 30., 1, pass_count, 0, {{"zaa_enabled", "1"}});
     size_t contoured = 0, thinned = 0;
     for (const Layer *layer : print.objects().front()->layers()) {
         const LayerPaths paths = paths_of(*layer);
@@ -1334,7 +1361,7 @@ TEST_CASE("A side of a box in another filament gets its fine layers from that fi
         {"initial_layer_print_height", std::to_string(layer_height)},
         {"wall_loops", "2"},
         {"enable_prime_tower", "0"},
-        {"fine_layer_height", std::to_string(pass_height)},
+        {"fine_layer_count", std::to_string(pass_count)},
     });
     Print print;
     Model model;

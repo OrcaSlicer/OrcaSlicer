@@ -5360,20 +5360,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionEnum<FuzzySkinType>(FuzzySkinType::Disabled_fuzzy));
 
-    def = this->add("fine_layer_height", coFloat);
-    def->label = L("Fine layer height");
+    def = this->add("fine_layer_count", coInt);
+    def->label = L("Fine layers per layer");
     def->category = L("Quality");
     def->tooltip = L("Prints the outer surface in several fine layers per layer, each following the model at its own height, "
                      "while inner walls and infill keep the normal layer height. This reduces visible layer lines without "
                      "the print time of a fully fine print.\n\n"
-                     "The value is the target height of one fine layer. It is rounded so that a whole number of fine layers fills "
-                     "each layer. Set it on a part, a modifier or a painted modifier to use fine layers only there.\n\n"
+                     "The fine layers share the layer height evenly: 4 fine layers in a layer of 0.2 mm are 0.05 mm high each. "
+                     "Fine layers under 0.02 mm may not print well. Set the number on a part, a modifier or a painted modifier "
+                     "to use fine layers only there.\n\n"
                      "Set to 0 to disable. This feature is experimental.");
-    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
-    def->max = 1;
+    def->max = 50;
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionFloat(0.));
+    def->set_default_value(new ConfigOptionInt(0));
 
     def = this->add("fine_layer_flow_ratio", coFloat);
     def->label = L("Fine layer flow ratio");

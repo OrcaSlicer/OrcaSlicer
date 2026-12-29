@@ -2943,11 +2943,6 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             wxGetApp().plater()->update();
     }
 
-    if (opt_key == "layer_height" || opt_key == "fine_layer_height") {
-        if (m_config_manipulation.check_fine_layer_height(m_config))
-            wxGetApp().plater()->update();
-    }
-
     std::string opt_key_without_idx = opt_key.substr(0, opt_key.find('#'));
 
     if (opt_key_without_idx == "long_retractions_when_cut") {
@@ -3475,7 +3470,7 @@ void TabPrint::build()
 
         // Orca: Fine layers, see docs/HLSD/fine-layers.md
         optgroup = page->new_optgroup(L("Fine layers"), L"param_layer_height");
-        optgroup->append_single_option_line("fine_layer_height");
+        optgroup->append_single_option_line("fine_layer_count");
         optgroup->append_single_option_line("fine_layer_flow_ratio");
         optgroup->append_single_option_line("fine_layer_min_step");
         optgroup->append_single_option_line("fine_layer_scarf_length");
@@ -4118,7 +4113,18 @@ void TabPrint::toggle_options()
             _L("The selected printer does not support multiple bed types."));
     }
 
-    Field *field = m_active_page->get_field("support_style");
+    Field *field = m_active_page->get_field("fine_layer_count");
+    // Orca: The field shows the height the fine layers get next to their number, as in "4 × 0.05 mm".
+    if (auto spin = field == nullptr ? nullptr : dynamic_cast<SpinInput *>(field->getWindow())) {
+        wxString  height;
+        const int count = m_config->opt_int("fine_layer_count");
+        if (count > 1 && ! spin->GetTextCtrl()->GetValue().IsEmpty())
+            height = wxString::FromUTF8("\xC3\x97 ") + double_to_string(m_config->opt_float("layer_height") / count, 3) + " " + _L("mm");
+        if (spin->GetLabel() != height)
+            spin->SetLabel(height);
+    }
+
+    field = m_active_page->get_field("support_style");
     auto   support_type = m_config->opt_enum<SupportType>("support_type");
     if (auto choice = dynamic_cast<Choice*>(field)) {
         auto def = print_config_def.get("support_style");

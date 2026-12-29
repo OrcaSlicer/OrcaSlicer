@@ -1298,7 +1298,7 @@ static std::vector<std::string> s_Preset_print_options{
     "support_ironing_flow",
     "support_ironing_spacing",
     "max_travel_detour_distance",
-    "fine_layer_height", "fine_layer_flow_ratio", "fine_layer_scarf_length", "fine_layer_joint_overlap", "fine_layer_min_step", "fine_layer_acceleration", "fine_layer_speed", "fine_layer_joint_speed", "fine_layer_travel_without_retraction", "fine_layer_wall_overlap", "fine_layer_z_from_above", "fine_layer_chain_passes", "fine_layer_helical",
+    "fine_layer_count", "fine_layer_flow_ratio", "fine_layer_scarf_length", "fine_layer_joint_overlap", "fine_layer_min_step", "fine_layer_acceleration", "fine_layer_speed", "fine_layer_joint_speed", "fine_layer_travel_without_retraction", "fine_layer_wall_overlap", "fine_layer_z_from_above", "fine_layer_chain_passes", "fine_layer_helical",
     "fuzzy_skin", "fuzzy_skin_thickness", "fuzzy_skin_point_distance", "fuzzy_skin_first_layer", "fuzzy_skin_noise_type", "fuzzy_skin_mode", "fuzzy_skin_scale", "fuzzy_skin_octaves", "fuzzy_skin_persistence", "fuzzy_skin_ripples_per_layer", "fuzzy_skin_ripple_offset", "fuzzy_skin_layers_between_ripple_offset",
     "max_volumetric_extrusion_rate_slope", "max_volumetric_extrusion_rate_slope_segment_length","extrusion_rate_smoothing_external_perimeter_only",
     "inner_wall_speed", "outer_wall_speed", "sparse_infill_speed", "internal_solid_infill_speed",
