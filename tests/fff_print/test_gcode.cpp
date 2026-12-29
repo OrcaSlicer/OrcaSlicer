@@ -16,6 +16,7 @@
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/PlaceholderParser.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -94,6 +95,38 @@ TEST_CASE("Kobra 2 layer-change templates do not emit numeric commands", "[GCode
             CHECK_FALSE(std::isdigit(static_cast<unsigned char>(command.front())));
         }
     });
+}
+
+TEST_CASE("Sovol M1D tool changes lift from the current Z only as far as the print limit", "[GCode][M1D][Regression]")
+{
+    const std::string path = std::string(PROFILES_DIR) + "/Sovol/machine/fdm_sovol_m1d.json";
+    if (!boost::filesystem::exists(path))
+        SKIP("shipped profile not present: " << path);
+
+    DynamicPrintConfig machine;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    std::map<std::string, std::string> metadata;
+    std::string reason;
+    machine.load_from_json(path, substitutions, false, metadata, reason);
+    INFO(reason);
+    REQUIRE(machine.has("change_filament_gcode"));
+    REQUIRE(machine.has("printable_height"));
+    const double limit = machine.opt_float("printable_height");
+    const double clearance = GENERATE(5., 0.96, 0.);
+    PlaceholderParser parser;
+    parser.apply_config(machine);
+    parser.set("position", new ConfigOptionFloats(std::vector<double>{0., 0., limit - clearance}));
+    const auto &script = machine.opt_string("change_filament_gcode");
+    double z = 0.;
+    parser.set("toolchange_count", 1);
+    CHECK_FALSE(GCodeProcessor::get_last_z_from_gcode(parser.process(script), z));
+    parser.set("toolchange_count", 2);
+    const std::string change = parser.process(script);
+    INFO(change);
+    REQUIRE(GCodeProcessor::get_last_z_from_gcode(change, z));
+    if (change.find("G91") < change.find("G1 Z"))
+        z += limit - clearance;
+    CHECK_THAT(z, Catch::Matchers::WithinAbs(limit - clearance + std::min(2., clearance), 1e-6));
 }
 
 TEST_CASE("ORCA_SOURCE_DATE_EPOCH makes custom G-code print the same time and random numbers on every export", "[GCode]")
