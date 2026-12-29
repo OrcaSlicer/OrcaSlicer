@@ -3733,6 +3733,14 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     print.update_object_placeholders(m_placeholder_parser_integration.parser.config_writable(), ".gcode");
 
     // Get optimal tool ordering to minimize tool switches of a multi-exruder print.
+    // Startup placeholders describe the whole plate. Sequential slicing replaces
+    // tool_ordering on every object, so collect each plan before advancing.
+    std::vector<unsigned char> is_extruder_used(std::max(size_t(MAXIMUM_EXTRUDER_NUMBER), print.config().filament_diameter.size()), 0);
+    auto mark_used_filaments = [&](const ToolOrdering &ordering) {
+        for (unsigned int filament : ordering.all_extruders())
+            is_extruder_used.at(filament) = true;
+    };
+
     // For a print by objects, find the 1st printing object.
     ToolOrdering tool_ordering;
     unsigned int initial_extruder_id = (unsigned int)-1;
@@ -3772,6 +3780,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
                 tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
             }
+            mark_used_filaments(tool_ordering);
             // Each instance prints the object's layers separately.
             m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*print_object_instance_sequential_active)->print_object}, tool_ordering);
             float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
@@ -4009,10 +4018,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("num_extruders", int(print.config().nozzle_diameter.values.size()));
     this->placeholder_parser().set("retract_length", new ConfigOptionFloats(print.config().retraction_length));
 
-    //Orca: support max MAXIMUM_EXTRUDER_NUMBER extruders/filaments
-    std::vector<unsigned char> is_extruder_used(std::max(size_t(MAXIMUM_EXTRUDER_NUMBER), print.config().filament_diameter.size()), 0);
-    for (unsigned int extruder : tool_ordering.all_extruders())
-        is_extruder_used[extruder] = true;
+    if (print.config().print_sequence != PrintSequence::ByObject)
+        mark_used_filaments(tool_ordering);
 
     // Orca IMEX: mark the LOGICAL filament slot each active SECONDARY carriage
     // will load during the print.  is_extruder_used is logical-slot indexed
@@ -4878,6 +4885,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                         }
 
                         file.write(this->set_extruder(initial_extruder_id, initial_layer_print_height, true));
+                        // This change bypasses CoolingBuffer. Stop the parked fan now.
+                        // After reset, the first layer sets the new carriage's own speed.
+                        file.write(this->switch_carriage_fans(0, initial_extruder_id));
                         prime_extruder = true;
                     } else {
                         file.write(this->retract());

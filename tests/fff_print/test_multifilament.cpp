@@ -1802,9 +1802,13 @@ TEST_CASE("A layer slider tool change counts as a color in a parallel mode", "[M
 
 TEST_CASE("A tool change transfers cooling to its new carriage", "[MultiFilament][IMEX]")
 {
+    const bool sequential = GENERATE(false, true);
+    CAPTURE(sequential);
     DynamicPrintConfig config = multifilament_config(7);
     imex_7x4_printer(config);
     config.set_deserialize_strict({
+        { "print_sequence", sequential ? "by object" : "by layer" },
+        { "machine_start_gcode", "; active tools: {num_printing_extruders} {if is_extruder_used[0]}T0{endif} {if is_extruder_used[6]}T6{endif}" },
         { "physical_extruder_map", "0,1,2,3,4,5,6" },
         { "imex_carriage_map", "0,1,1,1,1,1,1" },
         { "imex_carriage_fans", "fan0;fan1" },
@@ -1817,7 +1821,22 @@ TEST_CASE("A tool change transfers cooling to its new carriage", "[MultiFilament
         { "close_fan_the_first_x_layers", "0,0,0,0,0,0,0" },
         { "full_fan_speed_layer", "0,0,0,0,0,0,0" },
     });
-    const std::string gcode = slice_with_object_overrides({cube(10), cube(10)}, config, {{{"extruder", 1}}, {{"extruder", 7}}});
+    const std::string gcode = slice_with_object_overrides({cube(5), cube(5), cube(5)}, config,
+                                                         {{{"extruder", 1}}, {{"extruder", 7}}, {{"extruder", 1}}});
+    CHECK(gcode.find("; active tools: 2 T0 T6") != std::string::npos);
+    if (sequential) {
+        const auto right = gcode.find("\nT6");
+        REQUIRE(right != std::string::npos);
+        const auto left = gcode.find("\nT0", right);
+        REQUIRE(left != std::string::npos);
+        const auto parked_left = gcode.find("SET_FAN_SPEED FAN=fan0 SPEED=0\n", right);
+        REQUIRE(parked_left < left);
+        CHECK(gcode.find("M106 S127", parked_left) < left);
+        const auto parked_right = gcode.find("SET_FAN_SPEED FAN=fan1 SPEED=0\n", left);
+        REQUIRE(parked_right != std::string::npos);
+        CHECK(gcode.find("M106 S127", parked_right) != std::string::npos);
+        return;
+    }
     const auto check_transfer = [&](const std::string& tool, const std::string& commands) {
         const auto fans = gcode.find(commands);
         REQUIRE(fans != std::string::npos);
