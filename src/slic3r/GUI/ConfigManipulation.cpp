@@ -1485,16 +1485,16 @@ void ConfigManipulation::toggle_overhang_speed_options(const DynamicPrintConfig*
 
     for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
                     "overhang_4_4_speed", "overhang_totally_speed", "enable_overhang_speed_model",
-                    "overhang_speed_model", "slowdown_for_curled_perimeters", "allow_overhang_speedup"})
+                    "slowdown_for_curled_perimeters", "allow_overhang_speedup"})
         toggle_line(el, has_overhang_speed, variant_index, overhang_speed_reason);
 
-    // The separate speeds and the model's curve take turns: the ones not in use are disabled, not hidden, so that the
-    // rows stay in place when the model is turned on or off.
+    // The model replaces the separate speeds. They are disabled, not hidden, so that the rows stay in place when the
+    // model is turned on or off. The button that edits its curve is the last line and shows only while it is on.
     for (auto el : {"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
                     "overhang_4_4_speed", "overhang_totally_speed"})
         toggle_field(el, !has_overhang_speed || !has_model, variant_index, model_reason);
-    toggle_field("overhang_speed_model", !has_overhang_speed || has_model, variant_index,
-                 _L("Enable the overhang speed model to edit it."));
+    toggle_line("overhang_speed_model", has_overhang_speed && has_model, variant_index,
+                has_overhang_speed ? _L("Enable the overhang speed model to edit it.") : overhang_speed_reason);
 }
 
 void ConfigManipulation::toggle_print_sla_options(DynamicPrintConfig* config)

@@ -6,6 +6,7 @@
 #include "libslic3r/Config.hpp"
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string>
 
@@ -165,23 +166,26 @@ TEST_CASE("SLA dependency rules explain restrictions and clear them when prerequ
     CHECK_FALSE(registry.disabled_reason("pad_object_gap")->empty());
 }
 
-TEST_CASE("The overhang speed model and the separate overhang speeds take turns without hiding", "[OptionStateRegistry][OverhangSpeedModel]")
+TEST_CASE("The overhang speed model and the separate overhang speeds take turns", "[OptionStateRegistry][OverhangSpeedModel]")
 {
     const std::set<std::string> speeds{"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed",
                                        "overhang_3_4_speed", "overhang_4_4_speed", "overhang_totally_speed"};
     const std::set<std::string> model{"enable_overhang_speed_model", "overhang_speed_model"};
     std::set<std::string> hidden, disabled, seen;
     std::set<int> indices;
-    const auto record = [&seen, &indices](std::set<std::string>& off) {
-        return [&seen, &indices, &off](const std::string& key, bool on, int index, const wxString& reason) {
+    std::map<std::string, wxString> reasons;
+    const auto record = [&seen, &indices, &reasons](std::set<std::string>& off) {
+        return [&seen, &indices, &reasons, &off](const std::string& key, bool on, int index, const wxString& reason) {
             INFO(key);
             CHECK((on || !reason.empty()));
             seen.insert(key);
             indices.insert(index);
             if (on)
                 off.erase(key);
-            else
+            else {
                 off.insert(key);
+                reasons[key] = reason;
+            }
         };
     };
     Slic3r::GUI::ConfigManipulation manipulation(nullptr, record(disabled), record(hidden), nullptr);
@@ -199,9 +203,11 @@ TEST_CASE("The overhang speed model and the separate overhang speeds take turns 
         CHECK(indices == std::set<int>{column});
     };
 
+    // The button of a model that is off is hidden, the speeds it replaces stay in view.
     toggle(0);
-    CHECK(hidden.empty());
-    CHECK(disabled == std::set<std::string>{"overhang_speed_model"});
+    CHECK(hidden == std::set<std::string>{"overhang_speed_model"});
+    CHECK(disabled.empty());
+    const wxString model_off = reasons["overhang_speed_model"];
 
     toggle(1);
     CHECK(hidden.empty());
@@ -213,6 +219,11 @@ TEST_CASE("The overhang speed model and the separate overhang speeds take turns 
         toggle(column);
         CHECK(hidden == seen);
         CHECK(disabled.empty());
+        for (const std::string& key : hidden) {
+            INFO(key);
+            CHECK(reasons[key] == reasons["enable_overhang_speed_model"]);
+        }
+        CHECK(reasons["overhang_speed_model"] != model_off);
     }
     CHECK(std::includes(seen.begin(), seen.end(), speeds.begin(), speeds.end()));
     CHECK(std::includes(seen.begin(), seen.end(), model.begin(), model.end()));

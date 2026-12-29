@@ -187,12 +187,12 @@ button calls `OptionsGroup::edit_curve`, which opens the editor for all variants
 
 The two are the last lines of the group, below the bridge speeds, so that the separate speeds, the
 usual way, come first. `ConfigManipulation::toggle_overhang_speed_options()` shows the separate
-speeds and the model while Slow down for overhang is on. The model replaces the separate speeds, so
-their fields are disabled while the flag is on, and the button while it is off. They are not hidden,
-so the rows stay in place when the flag changes, and the values the model stands in for can still be
-read. That includes a flag that is on with an empty model, where the separate speeds still apply:
-turning the flag off makes them editable. The tooltip of a disabled speed names the model as the
-reason, because below Expert mode the model itself is not shown.
+speeds and the flag while Slow down for overhang is on, and the button while the flag is on too. The
+model replaces the separate speeds, so their fields are disabled while the flag is on. They are not
+hidden, so the rows stay in place when the flag changes, and the values the model stands in for can
+still be read. That includes a flag that is on with an empty model, where the separate speeds still
+apply: turning the flag off makes them editable. The tooltip of a disabled speed names the model as
+the reason, because below Expert mode the model itself is not shown.
 
 **Filling an empty model.** Turning the flag on fills an empty variant with the curve of its separate
 speeds, so the user starts from what slices now. The tab remembers that curve (`TabPrint` and
