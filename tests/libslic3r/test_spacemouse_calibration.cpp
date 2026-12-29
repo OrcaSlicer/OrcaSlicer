@@ -719,14 +719,27 @@ TEST_CASE("A failed solve shows the error and restart returns to the intro", "[S
     CHECK(wiz.stage() == Stage::Intro);
 }
 
-TEST_CASE("The wizard fails when the device is not still during the rest stage", "[SpaceMouseCalibration][Wizard]")
+TEST_CASE("An axis moving during the rest stage fails the wizard", "[SpaceMouseCalibration][Wizard]")
+{
+    Wizard wiz;
+    wiz.start(0.);
+    for (int i = 0; i <= 160; ++i)
+        wiz.feed(Raw{i % 2 != 0 ? 200 : -200, 0, 0, 0, 0, 0}, i * 0.01);
+    CHECK(wiz.stage() == Stage::Failed);
+    CHECK_FALSE(wiz.can_confirm());
+}
+
+TEST_CASE("The rest stage keeps measuring until it has enough readings", "[SpaceMouseCalibration][Wizard]")
 {
     Wizard wiz;
     wiz.start(0.);
     wiz.feed(Raw{}, 0.);
-    wiz.feed(Raw{}, 1.6); // only two samples in the rest stage
-    CHECK(wiz.stage() == Stage::Failed);
-    CHECK(wiz.result().error == Error::NoRest);
+    wiz.feed(Raw{}, 1.6); // the rest time is over, but two readings are not enough
+    CHECK(wiz.stage() == Stage::Rest);
+    CHECK_FALSE(wiz.can_confirm());
+    for (int i = 0; i < MinRestSamples; ++i)
+        wiz.feed(Raw{}, 1.7 + i * 0.01);
+    CHECK(wiz.can_confirm());
 }
 
 TEST_CASE("The rest stage waits for Confirm", "[SpaceMouseCalibration][Wizard]")
