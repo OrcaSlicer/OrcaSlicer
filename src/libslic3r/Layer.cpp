@@ -27,6 +27,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <set>
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
@@ -455,84 +456,200 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
     collection.entities = std::move(kept);
 }
 
-// Orca: The regions each modifier region is clipped from, by print_object_region_id, nearest first.
-static std::vector<std::vector<int>> modifier_hosts(const PrintObjectRegions &shared)
+// Orca: Which parts each region is clipped from, and whether only modifiers make it, by print_object_region_id.
+struct RegionOrigin
 {
-    std::vector<std::vector<int>> hosts(shared.all_regions.size());
-    for (const PrintObjectRegions::LayerRangeRegions &range : shared.layer_ranges)
-        for (const PrintObjectRegions::VolumeRegion &volume_region : range.volume_regions) {
-            if (! volume_region.model_volume->is_modifier() || volume_region.region == nullptr)
-                continue;
-            std::vector<int> &out = hosts[volume_region.region->print_object_region_id()];
-            for (int i = volume_region.parent; i >= 0; i = range.volume_regions[i].parent)
-                if (const PrintRegion *parent = range.volume_regions[i].region; parent != nullptr && parent != volume_region.region &&
-                    std::find(out.begin(), out.end(), parent->print_object_region_id()) == out.end())
-                    out.emplace_back(parent->print_object_region_id());
-        }
-    return hosts;
-}
-
-// Orca: An island of a modifier region walled as part of the region it sits in.
-struct LentIsland
-{
-    int       from;
-    int       to;
-    ExPolygon island;
+    std::vector<int> parts;
+    bool             modifier = false;
+    bool             part     = false;
 };
 
-// Orca: A modifier inside a part has no walls of its own: move each of its islands which does not reach the outline of the
-// object or its holes to the region around it, in the slices the walls are generated from.
-static std::vector<LentIsland> lend_interior_modifier_islands(const Layer &layer, std::vector<SurfaceCollection> &slices,
-                                                              std::vector<ExPolygons> &raw_slices)
+static std::vector<RegionOrigin> region_origins(const PrintObjectRegions &shared)
 {
-    std::vector<LentIsland> lent;
-    const PrintObjectRegions *shared = layer.object()->shared_regions();
-    if (shared == nullptr || layer.regions().size() < 2)
-        return lent;
-    const std::vector<std::vector<int>> hosts = modifier_hosts(*shared);
-    // A region is lent its islands before the modifiers inside it look for the region around them.
-    std::vector<int> order;
-    for (int id = 0; id < int(slices.size()); ++ id)
-        if (! hosts[id].empty() && ! slices[id].empty())
-            order.emplace_back(id);
-    if (order.empty())
-        return lent;
-    std::stable_sort(order.begin(), order.end(), [&hosts](int l, int r) { return hosts[l].size() < hosts[r].size(); });
-
-    const ExPolygons inside = offset_ex(layer.lslices, - float(scale_(0.001)));
-    const float      touch  = float(scale_(0.01));
-    for (const int id : order) {
-        const LayerRegion &modifier = *layer.regions()[id];
-        // A contact shorter than a wall is a corner, not a region around the island.
-        const double min_contact = double(touch) * modifier.flow(frExternalPerimeter).scaled_width();
-        Surfaces     kept;
-        ExPolygons   moved;
-        for (const Surface &surface : slices[id].surfaces) {
-            int around = -1;
-            int count  = 0;
-            if (diff_ex(surface.expolygon, inside).empty())
-                for (const int host : hosts[id])
-                    if (! slices[host].empty() &&
-                        area(intersection_ex(offset_ex(surface.expolygon, touch), to_expolygons(slices[host].surfaces))) > min_contact) {
-                        around = host;
-                        ++ count;
-                    }
-            // Compatible regions are walled together anyway.
-            if (count != 1 || layer.is_perimeter_compatible(*layer.object()->print(), modifier.region(), layer.regions()[around]->region())) {
-                kept.emplace_back(surface);
+    std::vector<RegionOrigin> origins(shared.all_regions.size());
+    for (const PrintObjectRegions::LayerRangeRegions &range : shared.layer_ranges)
+        for (const PrintObjectRegions::VolumeRegion &volume_region : range.volume_regions) {
+            if (volume_region.region == nullptr)
                 continue;
-            }
-            slices[around].surfaces.emplace_back(surface);
-            moved.emplace_back(surface.expolygon);
-            lent.push_back({ id, around, surface.expolygon });
+            RegionOrigin &origin = origins[volume_region.region->print_object_region_id()];
+            (volume_region.model_volume->is_modifier() ? origin.modifier : origin.part) = true;
+            const PrintObjectRegions::VolumeRegion *top = &volume_region;
+            while (top->parent >= 0)
+                top = &range.volume_regions[top->parent];
+            if (const int id = top->region->print_object_region_id(); std::find(origin.parts.begin(), origin.parts.end(), id) == origin.parts.end())
+                origin.parts.emplace_back(id);
         }
-        if (moved.empty())
-            continue;
-        slices[id].surfaces = std::move(kept);
-        raw_slices[id]      = diff_ex(raw_slices[id], moved);
+    return origins;
+}
+
+// Orca: The islands of one modifier region walled as part of another region.
+using LentIslands = std::map<std::pair<int, int>, ExPolygons>; // { from, to } => islands
+
+// Orca: A connected area of the slices of regions sharing their walls.
+struct WallIsland
+{
+    int                                 group;
+    ExPolygon                           area;
+    BoundingBox                         bbox;
+    std::vector<std::pair<int, size_t>> surfaces; // region, index in its slices
+    std::vector<int>                    parts;
+    std::vector<BoundingBox>            ring_bboxes;
+    Polygons                            rings;
+    bool                                lendable = true;
+    bool                                anchored = false;
+};
+
+// Orca: A modifier inside a part has no walls of its own. In the slices the walls are generated from, move each island of
+// modifier regions which does not reach the outline of the object or its holes to the regions around it, if those share
+// their walls. `groups` names, by region, the regions walled together.
+static LentIslands lend_interior_modifier_islands(const Layer &layer, const std::vector<int> &groups,
+                                                  std::vector<SurfaceCollection> &slices, std::vector<ExPolygons> &raw_slices)
+{
+    LentIslands lent;
+    const PrintObjectRegions *shared = layer.object()->shared_regions();
+    // Nothing to lend with all regions walled together.
+    size_t group_count = 0;
+    for (size_t id = 0; id < groups.size(); ++ id)
+        group_count += groups[id] == int(id);
+    if (shared == nullptr || group_count < 2)
+        return lent;
+    const std::vector<RegionOrigin> origins = region_origins(*shared);
+
+    std::vector<WallIsland> islands;
+    for (int group = 0; group < int(groups.size()); ++ group) {
+        Polygons polygons;
+        for (int id = group; id < int(groups.size()); ++ id)
+            if (groups[id] == group)
+                polygons_append(polygons, to_polygons(slices[id].surfaces));
+        const size_t first = islands.size();
+        for (ExPolygon &area : union_ex(polygons)) {
+            WallIsland &island = islands.emplace_back();
+            island.group = group;
+            island.bbox  = get_extents(area);
+            island.area  = std::move(area);
+        }
+        for (int id = group; id < int(groups.size()); ++ id) {
+            if (groups[id] != group)
+                continue;
+            for (size_t i = 0; i < slices[id].surfaces.size(); ++ i) {
+                const ExPolygon  &surface = slices[id].surfaces[i].expolygon;
+                const BoundingBox bbox    = get_extents(surface);
+                std::vector<size_t> candidates;
+                for (size_t n = first; n < islands.size(); ++ n)
+                    if (islands[n].bbox.overlap(bbox))
+                        candidates.emplace_back(n);
+                if (candidates.empty())
+                    continue;
+                size_t best = candidates.front();
+                if (candidates.size() > 1) {
+                    double best_area = 0.;
+                    for (const size_t n : candidates)
+                        if (const double common = area(intersection_ex(surface, islands[n].area)); common > best_area) {
+                            best      = n;
+                            best_area = common;
+                        }
+                }
+                WallIsland &island = islands[best];
+                island.surfaces.emplace_back(id, i);
+                island.lendable &= origins[id].modifier && ! origins[id].part;
+                append(island.parts, origins[id].parts);
+            }
+        }
     }
-    for (const LentIsland &l : lent)
-        raw_slices[l.to] = union_ex(raw_slices[l.to], ExPolygons{ l.island });
+
+    // Islands which keep their walls: all but the modifier ones which stay clear of the outline by an outer wall width.
+    std::map<coord_t, ExPolygons> insides;
+    for (WallIsland &island : islands) {
+        sort_remove_duplicates(island.parts);
+        island.rings = to_polygons(island.area);
+        for (const Polygon &ring : island.rings)
+            island.ring_bboxes.emplace_back(get_extents(ring));
+        island.lendable &= ! island.surfaces.empty();
+        if (island.lendable) {
+            const coord_t width = layer.regions()[island.surfaces.front().first]->flow(frExternalPerimeter).scaled_width();
+            auto it = insides.find(width);
+            if (it == insides.end())
+                it = insides.emplace(width, offset_ex(layer.lslices, - float(width))).first;
+            island.anchored = ! diff_ex(island.area, it->second).empty();
+        } else
+            island.anchored = true;
+    }
+
+    // Work inwards from the islands which keep their walls, so that nested modifiers end up with the walls around them.
+    const float                       touch = float(scale_(0.01));
+    std::vector<int>                 target(islands.size(), -1); // the group to lend the island to
+    for (bool progress = true; progress;) {
+        std::vector<std::pair<size_t, int>> reached; // island, the only group around it or -1
+        for (size_t c = 0; c < islands.size(); ++ c) {
+            const WallIsland &island = islands[c];
+            if (island.anchored)
+                continue;
+            // A contact shorter than a wall is a corner, not a region around the island.
+            const double min_contact = double(touch) *
+                layer.regions()[island.surfaces.front().first]->flow(frExternalPerimeter).scaled_width();
+            const Polygons grown = offset(island.area, touch);
+            BoundingBox    bbox  = island.bbox;
+            bbox.offset(2. * touch);
+            std::set<int> around; // groups
+            for (const WallIsland &other : islands) {
+                if (! other.anchored || other.surfaces.empty() || ! other.bbox.overlap(bbox) || around.count(other.group) != 0 ||
+                    std::find_first_of(other.parts.begin(), other.parts.end(), island.parts.begin(), island.parts.end()) == other.parts.end())
+                    continue;
+                // Only the rings near the island, as a region around many islands has a hole for each.
+                Polygons near;
+                for (size_t i = 0; i < other.rings.size(); ++ i)
+                    if (other.ring_bboxes[i].overlap(bbox))
+                        near.emplace_back(other.rings[i]);
+                if (! near.empty() && area(intersection_ex(grown, near)) > min_contact)
+                    around.insert(other.group);
+            }
+            if (! around.empty())
+                reached.emplace_back(c, around.size() == 1 ? *around.begin() : -1);
+        }
+        progress = ! reached.empty();
+        for (const auto &[c, host] : reached) {
+            islands[c].anchored = true;
+            if (host >= 0 && host != islands[c].group) {
+                target[c]        = host;
+                islands[c].group = host;
+            }
+        }
+    }
+
+    std::vector<std::vector<int>> moved_to(slices.size());
+    for (size_t id = 0; id < slices.size(); ++ id)
+        moved_to[id].assign(slices[id].surfaces.size(), -1);
+    for (size_t c = 0; c < islands.size(); ++ c)
+        if (target[c] >= 0)
+            for (const auto &[id, i] : islands[c].surfaces)
+                // A group is named by its first region, which takes the island.
+                moved_to[id][i] = target[c];
+
+    std::vector<Surfaces>   received(slices.size());
+    std::vector<ExPolygons> removed(slices.size()), added(slices.size());
+    for (int id = 0; id < int(slices.size()); ++ id) {
+        Surfaces kept;
+        for (size_t i = 0; i < slices[id].surfaces.size(); ++ i) {
+            const Surface &surface = slices[id].surfaces[i];
+            if (const int to = moved_to[id][i]; to >= 0) {
+                received[to].emplace_back(surface);
+                removed[id].emplace_back(surface.expolygon);
+                added[to].emplace_back(surface.expolygon);
+                lent[{ id, to }].emplace_back(surface.expolygon);
+            } else
+                kept.emplace_back(surface);
+        }
+        slices[id].surfaces = std::move(kept);
+    }
+    for (size_t id = 0; id < slices.size(); ++ id) {
+        append(slices[id].surfaces, std::move(received[id]));
+        if (! removed[id].empty())
+            raw_slices[id] = diff_ex(raw_slices[id], removed[id]);
+        if (! added[id].empty()) {
+            append(added[id], std::move(raw_slices[id]));
+            raw_slices[id] = union_ex(added[id]);
+        }
+    }
     return lent;
 }
 
@@ -559,7 +676,49 @@ void Layer::make_perimeters()
         slices.emplace_back(layerm->slices);
         raw_slices.emplace_back(layerm->raw_slices);
     }
-    const std::vector<LentIsland> lent = lend_interior_modifier_islands(*this, slices, raw_slices);
+
+    // Orca: The regions sharing their walls, named by the first of them; -1 for a region with nothing to wall.
+    std::vector<int> groups(m_regions.size(), -1);
+    for (size_t first = 0; first < m_regions.size(); ++ first) {
+        if (slices[first].empty() || groups[first] >= 0)
+            continue;
+        groups[first] = int(first);
+        const PrintRegion &this_region = m_regions[first]->region();
+        LayerRegionPtrs    members{ m_regions[first] };
+        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
+        // an earlier group stays there. is_perimeter_compatible() leaves out settings where they change nothing, so
+        // a region may share walls with two regions that cannot share them with each other. In a group with all
+        // three, the walls of one of the two could be generated with the settings of the other; in both of their
+        // groups, the region would get its walls twice, or lose them.
+        for (size_t other = first + 1; other < m_regions.size(); ++ other) {
+            if (slices[other].empty() || groups[other] >= 0)
+                continue;
+            const PrintRegion &other_region = m_regions[other]->region();
+            // Per-part gradient tags a region with its owning ModelVolume; merging two
+            // differently-tagged regions would collapse volumes that need independent
+            // gradient runs. Both tags are invalid unless per-part gradient is on, so
+            // this is a no-op for every other configuration.
+            if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
+                continue;
+            // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
+            // equality, so a member with the same speed-up settings as the candidate can share walls with it,
+            // as both can with the first region. Only members whose speed-up settings differ are checked in
+            // full.
+            const PrintRegionConfig &other_config = other_region.config();
+            const auto can_share_walls = [&](const LayerRegion *member) {
+                const PrintRegionConfig &config = member->region().config();
+                return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
+                        config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
+                    is_perimeter_compatible(*m_object->print(), member->region(), other_region);
+            };
+            if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&
+                std::all_of(members.begin() + 1, members.end(), can_share_walls)) {
+                members.push_back(m_regions[other]);
+                groups[other] = int(first);
+            }
+        }
+    }
+    const LentIslands lent = lend_interior_modifier_islands(*this, groups, slices, raw_slices);
 
     for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm)
     	if (slices[layerm - m_regions.begin()].empty()) {
@@ -575,45 +734,15 @@ void Layer::make_perimeters()
 	            continue;
 	        BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << ", region " << region_id;
 	        done[region_id] = true;
-	        const PrintRegion &this_region = (*layerm)->region();
-
-	        // find compatible regions
+	        // Orca: The regions of its group which still have something to wall.
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
-	        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
-	        // an earlier group stays there. is_perimeter_compatible() leaves out settings where they change nothing, so
-	        // a region may share walls with two regions that cannot share them with each other. In a group with all
-	        // three, the walls of one of the two could be generated with the settings of the other; in both of their
-	        // groups, the region would get its walls twice, or lose them.
-	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
-            if (! slices[it - m_regions.begin()].empty() && ! done[it - m_regions.begin()]) {
-		            LayerRegion* other_layerm = *it;
-		            const PrintRegion &other_region = other_layerm->region();
-                    // Per-part gradient tags a region with its owning ModelVolume; merging two
-                    // differently-tagged regions would collapse volumes that need independent
-                    // gradient runs. Both tags are invalid unless per-part gradient is on, so
-                    // this is a no-op for every other configuration.
-                    if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
-                        continue;
-                    // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
-                    // equality, so a member with the same speed-up settings as the candidate can share walls with it,
-                    // as both can with the first region. Only members whose speed-up settings differ are checked in
-                    // full.
-                    const PrintRegionConfig &other_config = other_region.config();
-                    const auto can_share_walls = [&](const LayerRegion *member) {
-                        const PrintRegionConfig &config = member->region().config();
-                        return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
-                                config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
-                            is_perimeter_compatible(*m_object->print(), member->region(), other_region);
-                    };
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&
-                        std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
-                    {
-                        clear_generated_extrusions(other_layerm);
-                        layerms.push_back(other_layerm);
-                        done[it - m_regions.begin()] = true;
-                    }
-		        }
+	        for (size_t other = region_id + 1; other < m_regions.size(); ++ other)
+	            if (groups[other] == groups[region_id] && ! slices[other].empty() && ! done[other]) {
+	                clear_generated_extrusions(m_regions[other]);
+	                layerms.push_back(m_regions[other]);
+	                done[other] = true;
+	            }
 
 	        // Orca: The walls of these regions are generated over the neighbours along their bridges and over the strips they
 	        // handed to bridges of other regions to anchor on, then removed from there.
@@ -624,7 +753,7 @@ void Layer::make_perimeters()
 	        bool lent_to_group = false;
 	        for (const LayerRegion *l : layerms) {
 	            const int id = l->region().print_object_region_id();
-	            lent_to_group |= std::any_of(lent.begin(), lent.end(), [id](const LentIsland &island) { return island.to == id; });
+	            lent_to_group |= std::any_of(lent.begin(), lent.end(), [id](const auto &islands) { return islands.first.second == id; });
 	            if (to_expolygons(slices[id].surfaces) != raw_slices[id])
 	                // A strip handed to a region of this group keeps the walls they share.
 	                append(clipped, diff_ex(raw_slices[id], group_slices));
@@ -711,10 +840,9 @@ void Layer::make_perimeters()
 	    }
 
     // Orca: Hand the infill of the lent islands back to their modifiers.
-    for (const LentIsland &island : lent) {
-        LayerRegion      &host = *m_regions[island.to];
-        LayerRegion      &own  = *m_regions[island.from];
-        const ExPolygons  area{ island.island };
+    for (const auto &[regions, area] : lent) {
+        LayerRegion &own  = *m_regions[regions.first];
+        LayerRegion &host = *m_regions[regions.second];
         if (! host.fill_surfaces.empty()) {
             const Surface surface = host.fill_surfaces.surfaces.front();
             own.fill_surfaces.append(intersection_ex(host.fill_surfaces.surfaces, area), surface);
