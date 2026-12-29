@@ -258,6 +258,8 @@ public:
 
     // slots
     int   GetSlotCount() const;
+    // The sidebar keeps four entries per ordinary AMS, but rack units can have more than four slots.
+    int   GetSidebarTrayId(int slot_id) const { return IsRackAms() ? GetTrayId(slot_id) : std::stoi(m_ams_id) * 4 + slot_id; }
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -478,6 +480,7 @@ public:
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
     // reverse of GetTrayIndexMap; -1 when not found
     int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
+    int GetCalibrationTrayId(int ams_id, int slot_id);
 
     // extruder
     int  GetExtruderIdByAmsId(const std::string& ams_id) const;
@@ -528,6 +531,13 @@ public:
 
 public:
     static bool IsBBL_Filament(std::string tag_uid);
+
+    // For a printer that reports an external spool per hotend (spools besides main and deputy, e.g. 247 to 255 on a
+    // direct-connected rack): the ids of the spools that feed a hotend now, by the feed the printer reports for each
+    // hotend, highest id first (255 belongs to hotend 1). A spool no hotend is fed from is left out, as Bambu Studio
+    // does. A printer without a direct-connected rack that still reports extra spools gets all of them.
+    // std::nullopt when the printer reports only main and deputy spools.
+    std::optional<std::vector<std::string>> GetMappableExtSpoolIds() const;
 
 private:
     MachineObject* m_owner;

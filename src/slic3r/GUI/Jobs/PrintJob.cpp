@@ -43,6 +43,7 @@
 #include <boost/nowide/convert.hpp>
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include <wx/event.h>
+#include <wx/app.h>
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -545,7 +546,26 @@ void PrintJob::process(Ctl &ctl)
     MachineObject* obj = dev->get_selected_machine();
     const bool     through_orca_cloud = obj != nullptr && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID && this->connection_type != "lan";
 
-    auto update_fn = [this, &ctl,
+    // Errors arrive on a network callback thread; marshal the UI update and, for calibration jobs,
+    // route it to the originating wizard token instead of the current tab selection.
+    auto report_error = [this, &ctl](int code, std::string error_msg, std::string extra) {
+        Plater* const plater             = m_plater;
+        const bool    is_calibration     = m_is_calibration_task;
+        const int     job_target_id      = m_calibration_job_target_id;
+        ctl.call_on_main_thread([plater, is_calibration, job_target_id, code, error_msg, extra]() {
+            if (wxTheApp == nullptr || wxGetApp().is_closing())
+                return;
+            Plater* const current_plater = wxGetApp().plater();
+            if (current_plater == nullptr || current_plater != plater)
+                return;
+            if (is_calibration)
+                current_plater->update_calibration_print_error_info(job_target_id, code, error_msg, extra);
+            else
+                current_plater->update_print_error_info(code, error_msg, extra);
+        });
+    };
+
+    auto update_fn = [this, &ctl, &report_error,
         through_orca_cloud,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
@@ -614,7 +634,7 @@ void PrintJob::process(Ctl &ctl)
                                 msg = _u8L("Successfully sent.");
                             } else {
                                 msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
-                                if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
+                                if (m_is_calibration_task || m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
                                     msg = format(_u8L("Successfully sent. Will automatically jump to the next page in %ss"), info);
                                 }
                             }
@@ -642,15 +662,15 @@ void PrintJob::process(Ctl &ctl)
                         if (code > 100 || code < 0 || stage == SendingPrintJobStage::PrintingStageERROR) {
                             error_info_reported = true;
                             if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
-                                m_plater->update_print_error_info(code, desc_file_too_large, info);
+                                report_error(code, desc_file_too_large, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST){
-                                m_plater->update_print_error_info(code, desc_fail_not_exist, info);
+                                report_error(code, desc_fail_not_exist, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || code == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
-                                m_plater->update_print_error_info(code, desc_upload_ftp_failed, info);
+                                report_error(code, desc_upload_ftp_failed, info);
                             }else if (const std::string refusal = upload_refusal_message(code); !refusal.empty()) {
-                                m_plater->update_print_error_info(code, refusal, info);
+                                report_error(code, refusal, info);
                             }else {
-                                m_plater->update_print_error_info(code, desc_network_error, info);
+                                report_error(code, desc_network_error, info);
                             }
                         }
                         else {
@@ -897,12 +917,8 @@ void PrintJob::process(Ctl &ctl)
             evt->SetString(m_completed_evt_data);
         else
             evt->SetString(m_dev_id);
-        if (m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
-            int sel = wxGetApp().mainframe->get_calibration_curr_tab();
-            if (sel >= 0) {
-                evt->SetInt(sel);
-            }
-        }
+        if (m_is_calibration_task)
+            evt->SetInt(m_calibration_job_target_id);
         wxQueueEvent(m_plater, evt);
         m_job_finished = true;
         m_lifecycle_success = true;

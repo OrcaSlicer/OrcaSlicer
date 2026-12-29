@@ -517,6 +517,44 @@ TEST_CASE("Outgoing calibration rows resolve rack unit model bits",
     CHECK(rows.at(1).at("tray_id") == 42);
 }
 
+TEST_CASE("Raw rack tray exist bits follow the rack unit models", "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    BBLPrinterAgent bbl;
+    const json projection = ingest_status_projection(bbl, "dev-rack-mask", {
+        {"ams", {
+            {"ams_exist_bits", "6000"},
+            {"tray_exist_bits", "83000000000"},
+            {"ams", json::array({
+                {{"id", "32"}, {"info", "6"}, {"tray", json::array({
+                    {{"id", "4"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FF0000FF"}},
+                    {{"id", "8"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "00FF00FF"}},
+                })}},
+                {{"id", "33"}, {"info", "7"}, {"tray", json::array({
+                    {{"id", "0"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "0000FFFF"}},
+                    {{"id", "6"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FFFF00FF"}},
+                })}},
+            })},
+        }},
+    });
+    const json& units = projection.at("ams").at("ams");
+    REQUIRE(units.size() == 2);
+    const auto tray = [](const json& unit, const char* id) {
+        for (const json& item : unit.at("tray"))
+            if (item.at("id") == id)
+                return item;
+        return json();
+    };
+    // AMS-3H (type 6) tray 4 is bit 28 + 4, clear in the mask, so its material is dropped.
+    const json absent = tray(units.at(0), "4");
+    CHECK_FALSE(absent.contains("tray_type"));
+    CHECK_FALSE(absent.contains("tray_color"));
+    // Trays 8 (28 + 8 = 36), 0 (37 + 0 = 37) and 6 (37 + 6 = 43) are set and keep their material.
+    CHECK(tray(units.at(0), "8").at("tray_type") == "PLA");
+    CHECK(tray(units.at(1), "0").at("tray_type") == "PLA");
+    CHECK(tray(units.at(1), "6").at("tray_type") == "PLA");
+}
+
 TEST_CASE("A print start names Bambu's tray ids for every kind of AMS", "[BambuFilamentIds][BambuOutbound]")
 {
     const ScopedRepoResourcesDir repo_resources;

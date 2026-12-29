@@ -136,6 +136,8 @@ public:
 
     // Print Job Operations
     bool supports_upload_directories() const override { return true; }
+    // The real upload goes over HTTP and reports a wrong address or API key itself
+    bool requires_upload_check() const override { return false; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -183,6 +185,26 @@ public:
                                               const std::string&           chamber_sensor = {},
                                               MoonrakerToolSelectTracker*  tool_select    = nullptr,
                                               std::optional<double>        estimated_time = std::nullopt);
+    // A Klipper heater whose target temperature the Device tab sets
+    struct DeviceHeater
+    {
+        std::string object;       // Klipper object (full name, "heater_generic chamber"), or empty for none
+        int         max_temp = 0; // the highest target it takes
+        int         min_temp = 0; // the lowest target it takes, besides the 0 that turns it off
+        std::string gcode;        // sets it when followed by the target ("M141 S"), or empty for SET_HEATER_TEMPERATURE
+    };
+    // The status report's "filament_box_heaters" from the cached Klipper heaters: those the printer has, each with its
+    // index in `heaters` as id. `status` keeps the last values of a heater that is gone, so `objects`, the printer's
+    // current ones, decides; an empty `objects` (the object list could not be read) leaves it to `status`.
+    static nlohmann::json filament_box_report(const nlohmann::json&            status,
+                                              const std::set<std::string>&     objects,
+                                              const std::vector<DeviceHeater>& heaters);
+    // The status report's fields that show the chamber's target temperature and let the Device tab set it, or that stop it
+    // while the printer does not have the heater. Empty for an agent without one.
+    static nlohmann::json chamber_heater_report(const nlohmann::json& status, const std::set<std::string>& objects, const DeviceHeater& heater);
+    // The lowest target besides 0 that Klipper takes for a heater, from configfile's "settings": the higher of min_temp and
+    // the target_min_temp of Qidi's Klipper, never below 0. 0 when they are not there.
+    static int heater_min_target(const nlohmann::json& settings, const std::string& object);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
@@ -194,11 +216,15 @@ public:
     // Whether the agent takes this command ("print.set_fan") at all, whatever the printer has.
     bool supports_command(const std::string& /*dev_id*/, const std::string& command) const override
     {
-        return MoonrakerOpcp::supports_command(command);
+        return (command == "print.set_filament_box_temp" && !filament_box_heaters().empty()) ||
+               MoonrakerOpcp::supports_command(command);
     }
     // "printer_identity": this is the connected printer, and it has told what it is, so that a manifest without a
     // model means that it has none.
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
+    // Those of `names` that `status` holds, or null when it lacks one that `available` lists or holds none of them. An empty
+    // `available` (the object list could not be read) asks only for what `status` holds.
+    static nlohmann::json pick_objects(const nlohmann::json& status, const std::set<std::string>& available, const std::set<std::string>& names);
 
     // Called by the fetch-thread RAII guard when a background filament fetch finishes.
     // Serialized with the reservation so shutdown()'s wait cannot miss the transition to 0.
@@ -206,7 +232,8 @@ public:
     // Runs work(apply_inline) inline for pull mode and hands the device over, or on a detached worker for
     // subscription mode after reserving the in-flight slot shutdown waits on. Returns false for a mismatched mode.
     // Everything a read asks the printer belongs in `work`, so that it counts for the connection of its start.
-    bool dispatch_filament_fetch(FilamentSyncMode sync_mode, std::function<bool(bool)> work);
+    // `started`, when given, tells whether the work was handed to the worker (not merely dropped as already busy).
+    bool dispatch_filament_fetch(FilamentSyncMode sync_mode, std::function<bool(bool)> work, bool* started = nullptr);
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -223,6 +250,11 @@ protected:
         bool        use_ssl = false;
         std::string ca_file;
     };
+    // GETs the lane_data database item, giving up once `cancelled` returns true. `lane_data` is null when the printer has
+    // none, as without AFC; false, also with null, when it could not be read.
+    bool fetch_lane_data(const ConnectionSettings&    connection,
+                         const std::function<bool()>& cancelled,
+                         nlohmann::json&              lane_data) const;
 
     struct MoonrakerDeviceInfo
     {
@@ -261,6 +293,7 @@ protected:
         std::chrono::milliseconds heartbeat{std::chrono::seconds(10)};      // Silence before the cached status is sent again
         std::chrono::milliseconds reconnect_delay{std::chrono::seconds(1)}; // First wait, doubling per consecutive failure up to 32x
         std::chrono::milliseconds storage_check{std::chrono::seconds(30)};  // How often the free space of the gcodes root is re-read
+        std::chrono::milliseconds filament_retry{std::chrono::seconds(10)}; // Wait before a failed lane_data read is tried again
     } ws_timings;
 
     // How long a command may take. Http takes whole seconds, and 0 as no limit.
@@ -283,10 +316,10 @@ protected:
     // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
     // material among `filaments` when given. False when the response lists no lane.
     static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // The lanes of a lane_data answer when one of them holds filament, which then describe the printer's filament
+    static bool lane_filament_trays(const nlohmann::json& lane_data, const PresetCollection* filaments, std::vector<AmsTrayData>& lanes, int& max_lane_index);
     // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
     void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
-    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
-    bool fetch_lane_filament_info();
 
     // A slot reported its filament level, so status reports keep the level display on
     std::atomic<bool> reports_filament_level{false};
@@ -329,7 +362,7 @@ protected:
     static std::string combine_filament_type(const std::string& type, const std::string& sub_type);
     // Reads the filament from the systems Moonraker knows, stores what the first of them has, and returns whether
     // there was one. The work of dispatch_filament_fetch().
-    bool read_filament_systems(bool apply_inline);
+    bool read_filament_systems(bool apply_inline, const std::function<bool()>& cancelled = {});
     // The system that writes Moonraker's lane data, told by its Klipper object; empty when the printer lists none of them.
     std::string lane_system() const;
     // Notes that the printer answered a request, be it with an error
@@ -355,6 +388,20 @@ protected:
                                                   const std::function<bool()>& cancelled) const;
     // Takes the cameras a connection found, keeping the user's camera selected when it is among them
     void set_cameras(std::vector<CameraInfo> found);
+
+    // JSON-RPC requests (method and params) to send over the status websocket now. Asked after every message the stream
+    // reads, which is at least every second while Moonraker sends its notify_proc_stat_update.
+    virtual std::vector<nlohmann::json> take_ws_requests() { return {}; }
+    // Klipper objects that describe the loaded filament: subscribed, and a change re-reads the filament info
+    virtual std::set<std::string> filament_objects() const { return {}; }
+    // A new status stream connection is about to subscribe; stream thread only
+    virtual void on_status_stream_connected() {}
+    // The status stream's copy of those of `names` the printer has, or null until it reported each of them
+    nlohmann::json cached_objects(const std::set<std::string>& names) const;
+    // The heaters of the printer's chamber and filament boxes, which the Device tab sets while the printer has them. The
+    // chamber's min_temp is read from the printer.
+    virtual DeviceHeater              chamber_heater() const { return {}; }
+    virtual std::vector<DeviceHeater> filament_box_heaters() const { return {}; }
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const PrinterConnectionParams& params);
@@ -472,12 +519,14 @@ private:
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key,
                              uint64_t generation);
 
-    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
+    // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true. `http_status`, when
+    // given, is set to the status of the answer, or 0 without one.
     bool get_json(const ConnectionSettings&    connection,
                   const std::string&           url,
                   const std::function<bool()>& cancelled,
                   nlohmann::json&              json,
-                  std::string&                 error) const;
+                  std::string&                 error,
+                  unsigned*                    http_status = nullptr) const;
     bool fetch_object_list(const ConnectionSettings&    connection,
                            std::set<std::string>&       objects,
                            std::string&                 error,
@@ -489,7 +538,12 @@ private:
     // Re-reads the printer's objects and config, which change when Klipper restarts, and returns whether both were
     // read. What cannot be read stays as it was.
     bool refresh_config(const ConnectionSettings& connection, const std::function<bool()>& cancelled);
-    bool fetch_has_free_storage(const ConnectionSettings& connection, bool& has_free, std::string& error) const;
+    // chamber_heater() with the lowest target read from the printer
+    DeviceHeater connected_chamber_heater() const;
+    bool fetch_has_free_storage(const ConnectionSettings&    connection,
+                                bool&                        has_free,
+                                std::string&                 error,
+                                const std::function<bool()>& cancelled) const;
     bool query_printer_status(const ConnectionSettings&    connection,
                               nlohmann::json&              status,
                               std::string&                 error,
@@ -553,6 +607,10 @@ private:
     // Ends a pull: when the printer answered or its filament was found, puts its version, model and state in the device
     // before the caller reads them there. Returns `found`. For the main thread, with no lock held.
     bool finish_pull(bool found);
+    // The printer objects to query and subscribe to, including agent-defined lights, sensors, heaters and filament objects
+    std::set<std::string> selected_status_objects() const;
+    // Capabilities with the agent's heater range; payload_mutex held
+    nlohmann::json build_capabilities_locked() const;
     // The manifest when it is not the last one sent, then the status. Whoever builds a report delivers it.
     std::vector<std::string> build_report();
     // A text of Klipper's print_stats, empty when there is none. With payload_mutex held.
@@ -573,7 +631,8 @@ private:
 
     // System-specific filament fetch methods
     bool fetch_hh_filament_info(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
-    bool fetch_moonraker_filament_data(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    bool fetch_moonraker_filament_data(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index,
+                                       const std::function<bool()>& cancelled = {}, bool* read_failed = nullptr);
     // Creality Hi exposes CFS slots as a Moonraker box printer object.
     bool fetch_creality_cfs_data(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
     // Snapmaker/maker firmware reports one direct spool per physical extruder in print_task_config.
@@ -609,6 +668,8 @@ private:
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
 
+    bool filaments_changed = false; // a filament object changed and is not re-read yet; stream thread only
+    uint64_t filaments_changed_seq = 0; // bumped with it, so a read in flight does not clear a newer change
     // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
     // job_estimated_time; false when its metadata could not be read
     std::future<bool>  job_thumbnail_task;    // the read of job_thumbnail_pending, waited for when the stream ends
@@ -651,7 +712,7 @@ private:
     static constexpr uint64_t WEBCAM_INFO_REFRESH_INTERVAL_MS = 30000;
     static constexpr uint64_t WEBCAM_INFO_FAILURE_BACKOFF_MS  = 60000;
 
-    std::atomic<int>       next_jsonrpc_id{1};
+    std::atomic<int>       next_jsonrpc_id{2};
     std::atomic<bool>      sync_subscription{false}; // Snapshotted from use_printer_agents on the GUI thread
 
     std::atomic<bool>   ws_stop{false};

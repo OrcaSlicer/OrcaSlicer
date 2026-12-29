@@ -57,6 +57,7 @@ public:
     // probe would only leave a stray "verify_job" file on the printer.
     bool requires_upload_check() const override { return false; }
     // Stock firmware may offer no Moonraker status, and then only a filament pull makes the printer ready.
+    // Readiness is driven by the AMS payload this agent only produces on request.
     bool needs_status_pull_before_ready() const override { return true; }
     // command_ams_refresh_rfid() is not implemented here.
     bool supports_ams_slot_refresh() const override { return false; }

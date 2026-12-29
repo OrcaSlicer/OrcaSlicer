@@ -25,6 +25,7 @@
 #include <optional>
 #include "libvgcode/include/PathVertex.hpp"
 #include <libvgcode/include/Types.hpp>
+#include "libvgcode/include/Viewer.hpp"
 
 #include <array>
 #include <cassert>
@@ -51,6 +52,7 @@ enum class UIColorSet : unsigned char; // GUI_Colors.hpp
 
 class PartPlateList;
 class OpenGLManager;
+class ImGuiWrapper;
 
 static const float GCODE_VIEWER_SLIDER_SCALE = 0.6f;
 static const float SLIDER_DEFAULT_RIGHT_MARGIN  = 10.0f;
@@ -58,6 +60,7 @@ static const float SLIDER_DEFAULT_BOTTOM_MARGIN = 10.0f;
 // ORCA: match right margin to the vertical slider window width to prevent overlap.
 static inline const float SLIDER_RIGHT_MARGIN = IMSlider::vertical_slider_window_width();
 static const float SLIDER_BOTTOM_MARGIN = 64.0f;
+
 class GCodeViewer
 {
 public:
@@ -141,6 +144,33 @@ public:
 
         class GCodeWindow
         {
+            friend class GCodeViewer;
+            friend struct GCodeTextViewTestAccess;
+
+            // Source lines are one-based. Browsing is independent of the preview's current line.
+            class GCodeTextView
+            {
+            public:
+                void update(uint64_t line_count, uint64_t visible_count, uint64_t current_line);
+                void scroll_to(uint64_t first_line);
+                void scroll(int lines);
+
+                void resume_following() { m_following = true; }
+                void reset() { *this = GCodeTextView(); }
+                bool following() const { return m_following; }
+                uint64_t first_line() const { return m_first_line; }
+                uint64_t last_line() const { return m_visible_count == 0 ? 0 : m_first_line + m_visible_count - 1; }
+                uint64_t visible_count() const { return m_visible_count; }
+
+            private:
+                uint64_t max_first_line() const { return m_visible_count == 0 ? 1 : m_line_count - m_visible_count + 1; }
+
+                uint64_t m_line_count{0};
+                uint64_t m_visible_count{0};
+                uint64_t m_first_line{1};
+                bool m_following{true};
+            };
+
             struct Line
             {
                 std::string command;
@@ -148,8 +178,12 @@ public:
                 std::string comment;
             };
             bool m_is_dark = false;
-            uint64_t m_selected_line_id{ 0 };
-            size_t m_last_lines_size{ 0 };
+            GCodeTextView m_viewport;
+            uint64_t m_cached_first_line{0};
+            uint64_t m_selected_line_id{0};
+            uint64_t m_load_revision{0};
+            std::optional<uint64_t> m_requested_line;
+            uint64_t m_click_first_line_with_top_pin{0};
             std::string m_filename;
             boost::iostreams::mapped_file_source m_file;
             // map for accessing data in file by line number
@@ -157,12 +191,23 @@ public:
             // current visible lines
             std::vector<Line> m_lines;
 
+            void on_navigation_succeeded(uint64_t current_line);
+
         public:
             float m_scale = 1.0f;
             GCodeWindow() = default;
             ~GCodeWindow() { stop_mapping_file(); }
             void load_gcode(const std::string& filename, const std::vector<size_t> &lines_ends);
+            void reset_view() {
+                m_viewport.reset();
+                m_cached_first_line = 0;
+                m_selected_line_id = 0;
+                m_requested_line.reset();
+                m_click_first_line_with_top_pin = 0;
+                ++m_load_revision;
+            }
             void reset() {
+                reset_view();
                 stop_mapping_file();
                 m_lines_ends.clear();
                 m_lines_ends.shrink_to_fit();
@@ -172,9 +217,9 @@ public:
                 m_filename.shrink_to_fit();
             }
 
-            //BBS: GUI refactor: add canvas size
-            //void render(float top, float bottom, uint64_t curr_line_id) const;
-            void render(float top, float bottom, float right, uint64_t curr_line_id) const;
+            void render(ImGuiWrapper& imgui, float top, float bottom, float right, uint64_t curr_line_id);
+            void resume_following() { m_viewport.resume_following(); }
+            std::optional<uint64_t> take_requested_line() { return std::exchange(m_requested_line, std::nullopt); }
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
 
             void stop_mapping_file();
@@ -222,10 +267,13 @@ private:
     std::vector<int> m_plater_extruder;
     bool m_gl_data_initialized{ false };
     unsigned int m_last_result_id{ 0 };
+    bool m_gcode_ids_sorted{true};
     // Belt printers: the view the loaded result was converted for (see load_as_gcode).
     bool m_last_belt_show_designed{ true };
-    // Belt printers: the print Z of each viewer layer, in the viewer's layer numbering.
-    std::vector<double> m_belt_layer_zs;
+    // The print Z of each viewer layer, in the viewer's layer numbering. Empty when the G-code does not tell it.
+    std::vector<double> m_layer_print_zs;
+    // From the shown toolpaths to the coordinates of the slicer, from the plate's origin.
+    Transform3d m_view_to_plate{ Transform3d::Identity() };
     //BBS: save m_gcode_result as well
     const GCodeProcessorResult* m_gcode_result{ nullptr };
     bool m_has_overhang_metadata{ false };
@@ -508,10 +556,10 @@ public:
     const BoundingBoxf3& get_max_bounding_box() const { return m_max_bounding_box; }
     const BoundingBoxf3& get_shell_bounding_box() const { return m_shell_bounding_box; }
     std::vector<double> get_layers_zs() const {
-        // Belt printers: the layer Z the slider labels and the colour-change ticks
-        // use is the layer's print Z (see load_as_gcode), not a toolpath height.
-        if (! m_belt_layer_zs.empty())
-            return m_belt_layer_zs;
+        // The layer Z the slider labels and the colour-change ticks use is the
+        // layer's print Z (see load_as_gcode), not a toolpath height.
+        if (! m_layer_print_zs.empty())
+            return m_layer_print_zs;
         const std::vector<float> zs = m_viewer.get_layers_zs();
         std::vector<double> ret;
         std::transform(zs.begin(), zs.end(), std::back_inserter(ret), [](float z) { return static_cast<double>(z); });
@@ -531,6 +579,10 @@ public:
 
     const SequentialView& get_sequential_view() const { return m_sequential_view; }
     void update_sequential_view_current(unsigned int first, unsigned int last);
+    void resume_gcode_text_following() { m_sequential_view.gcode_window.resume_following(); }
+    void reset_gcode_text_view() { m_sequential_view.gcode_window.reset_view(); }
+    std::optional<uint64_t> take_gcode_line_request() { return m_sequential_view.gcode_window.take_requested_line(); }
+    bool navigate_to_gcode_line(uint64_t line_id);
 
     /* BBS IMSlider */
     IMSlider *get_moves_slider() { return m_moves_slider; }
@@ -543,6 +595,8 @@ public:
     void show_layer_range(std::optional<int> low, int high);
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
+    // Hands the codes edited on the moves slider to the layers slider, which keeps all the codes of the plate.
+    void take_moves_slider_codes();
     void update_layers_slider_mode();
 
     const libvgcode::Interval& get_gcode_view_full_range() const { return m_viewer.get_view_full_range(); }
@@ -708,6 +762,13 @@ private:
     void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin);
     void render_legend_color_arr_recommen(float window_padding);
     void render_slider(int canvas_width, int canvas_height);
+
+    // The codes inside the layers of the moves slider: their marks, layers and places.
+    void show_codes_on_moves_slider();
+    uint32_t first_layer_on_moves_slider() const;
+    // Index of the first layer at or above this height, when the moves slider has its moves.
+    std::optional<uint32_t> layer_on_moves_slider(const std::vector<double>& layers_zs, double print_z) const;
+    std::vector<libvgcode::CodePlace> layer_code_places(uint32_t layer) const;
 };
 
 } // namespace GUI

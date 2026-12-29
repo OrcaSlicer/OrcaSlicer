@@ -216,7 +216,10 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             // check loc
             if (!slot.empty())
             {
-                bool is_virtual_slot = devPrinterUtil::IsVirtualSlot(check_info.ams_id);
+                DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
+                const MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+                // an external spool: main/deputy, or any other the printer reports (one per rack hotend)
+                bool is_virtual_slot = obj ? obj->is_vt_slot_id(std::to_string(check_info.ams_id)) : devPrinterUtil::IsVirtualSlot(check_info.ams_id);
                 bool check_virtual_slot = (slot == "ext");
                 bool check_ams_slot = (slot == "ams");
                 if (is_virtual_slot && !check_virtual_slot)

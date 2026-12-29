@@ -62,6 +62,7 @@ class TempInput : public wxNavigationEnabled<StaticBox>
     wxString      m_badge_text;        // TEMP_OF_TOOLHEAD_NOZZLE_TYPE only
     bool          m_badge_active{false};
     int           m_extruder_id{0};
+    wxString      m_settled_text; // the target last shown or sent; the text differs while the user is typing another
 
     // Badge shown over the round icon: L/R for Bambu's main/deputy nozzle, or the explicit tool id.
     wxString badge_text() const;
@@ -128,6 +129,8 @@ public:
 
     bool AllisNum(std::string str);
     void SetFinish();
+    // Whether the user has typed a target that is not sent yet, which a status update must not overwrite
+    bool IsEditing() const { return text_ctrl->HasFocus() && text_ctrl->GetValue() != m_settled_text; }
     void Warning(bool warn, WarningType type = WARNING_UNKNOWN);
     void SetIconActive();
     void SetIconNormal();
@@ -143,6 +146,7 @@ public:
     wxString GetTagTemp() { return text_ctrl->GetValue(); }
     wxString GetCurrTemp() { return GetLabel(); }
     int get_max_temp() { return max_temp; }
+    int get_min_temp() const { return min_temp; }
     void SetLabel(const wxString &label) override;
     // Tool identity shown in the round badge (for printers with more than two toolheads).
     void SetDisplayIdText(const wxString &text);

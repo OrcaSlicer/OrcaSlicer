@@ -86,6 +86,7 @@
 #include "fast_float/fast_float.h"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevFilamentBoxHeater.h"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/DevExtensionTool.h"
 #include "DeviceCore/DevExtruderSystem.h"
@@ -136,15 +137,6 @@ float string_to_float(const std::string& str_value) {
     float value = 0.0;
     fast_float::from_chars(str_value.c_str(), str_value.c_str() + str_value.size(), value);
     return value;
-}
-
-int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
-{
-    if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-        return ams_id;
-    } else {
-        return ams_id * 4 + slot_id;
-    }
 }
 
 namespace {
@@ -364,10 +356,48 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Measuring Surface");
     case 58:
         return _L("Thermal Preconditioning for first layer optimization");
+    case 59:
+        return _L("Homing Blade Holder");
+    case 60:
+        return _L("Calibrating Camera Offset");
+    case 61:
+        return _L("Calibrating Blade Holder Position");
+    case 62:
+        return _L("Hotend Pick and Place Test");
+    case 63:
+        return _L("Waiting for the Chamber temperature to equalize");
+    case 64:
+        return _L("Preparing Hotend");
     case 65:
         return _L("Calibrating the detection position of nozzle clumping"); // N7
     case 66:
         return _L("Purifying the chamber air");
+    case 67:
+        return _L("Measuring Rotary Attachment");
+    case 68:
+        return _L("The toolhead moves above the purge chute");
+    case 69:
+        return _L("Cooling down the nozzle");
+    case 70:
+        return _L("The toolhead moves to the center of the heatbed");
+    case 71:
+        return _L("Active Arc Fitting");
+    case 72:
+        return _L("Hotend Type Detection");
+    case 73:
+        return _L("Build plate alignment detection");
+    case 74:
+        return _L("Heatbed surface foreign object detection");
+    case 75:
+        return _L("Heatbed underside foreign object detection");
+    case 76:
+        return _L("Pre-extrusion before printing");
+    case 77:
+        return _L("Preparing AMS");
+    case 82:
+        // Not named by Bambu. The H3C reports it before Flow Dynamics calibration lines: a timed
+        // countdown with the nozzle and bed held at a fixed temperature and the toolhead still.
+        return _L("Waiting for temperatures to settle");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
@@ -1435,29 +1465,54 @@ void MachineObject::parse_external_slots(const json& print, bool key_field_only)
     };
 
     try {
-        const auto vir_slot_it = print.find("vir_slot");
-        const bool has_vir_slots = vir_slot_it != print.end() && vir_slot_it->is_array();
-        if (!has_vir_slots) {
+        const auto vir = print.find("vir_slot");
+        const bool has_standard = vir != print.end() && vir->is_array();
+        const auto ext = opcp_extension_state("orca.rack_feeds");
+        const std::shared_ptr<DevNozzleRack> rack =
+            m_nozzle_system ? m_nozzle_system->GetNozzleRack() : nullptr;
+        const auto* topo =
+            ext && rack && ext->contains("rack_id") &&
+            ext->at("rack_id").is_string()
+                ? rack->FindTopologyRack(ext->at("rack_id").get<std::string>())
+                : nullptr;
+
+        std::set<std::size_t> reported;
+        const auto read_slots = [&](const json& entries, bool additional) {
+            for (const json& tray_json : entries) {
+                try {
+                    int tray_id = 0;
+                    if (!parse_slot_id(tray_json, tray_id))
+                        continue;
+                    const int pos = VIRTUAL_TRAY_MAIN_ID - tray_id;
+                    const auto index = static_cast<std::size_t>(pos);
+                    if (additional &&
+                        (tray_id < 241 || is_opcp_spool_holder(tray_id) ||
+                         !topo || !topo->direct || !topo->positions.count(pos) ||
+                         reported.count(index)))
+                        continue;
+
+                    const auto vslot = read_entry(tray_json);
+                    if (!vslot)
+                        continue;
+                    grow_virtual_tray_slots(vt_slot,
+                                            static_cast<std::size_t>(tray_id));
+                    vt_slot[index] = *vslot;
+                    reported.insert(index);
+                } catch (...) {
+                    continue;
+                }
+            }
+        };
+
+        if (has_standard)
+            read_slots(*vir, false);
+        if (ext && ext->contains("holders") && ext->at("holders").is_array())
+            read_slots(ext->at("holders"), true);
+
+        if (!has_standard && reported.empty()) {
             ams_support_virtual_tray = false;
             vt_slot.clear();
             return;
-        }
-        std::set<std::size_t> reported;
-        for (const auto& tray_json : *vir_slot_it) {
-            try {
-                int tray_id = 0;
-                if (!parse_slot_id(tray_json, tray_id))
-                    continue;
-                const auto vslot = read_entry(tray_json);
-                if (!vslot)
-                    continue;
-                grow_virtual_tray_slots(vt_slot, static_cast<std::size_t>(tray_id));
-                const auto index = static_cast<std::vector<DevAmsTray>::size_type>(VIRTUAL_TRAY_MAIN_ID - tray_id);
-                vt_slot[index] = *vslot;
-                reported.insert(index);
-            } catch (...) {
-                continue;
-            }
         }
         const std::size_t keep = reported.empty() ? 1 : *reported.rbegin() + 1;
         if (vt_slot.size() > keep)
@@ -2090,6 +2145,17 @@ int MachineObject::command_set_chamber(int temp)
     return this->publish_json(j, 1);
 }
 
+int MachineObject::command_set_filament_box(int id, int temp)
+{
+    json j;
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["command"]     = "set_filament_box_temp";
+    j["print"]["id"]          = id;
+    j["print"]["temp"]        = temp;
+
+    return this->publish_json(j, 1);
+}
+
 bool MachineObject::resume_only_at_printer() const
 {
     return jobState_ > 1;
@@ -2107,6 +2173,24 @@ bool MachineObject::is_opcp_spool_holder(int ams_id) const
 {
     const int tools = std::max(1, m_extder_system->GetTotalExtderCount());
     return ams_id <= VIRTUAL_TRAY_MAIN_ID && ams_id >= VIRTUAL_TRAY_MAIN_ID + 1 - tools;
+}
+
+// A calibration slot address that names an external spool: an ordinary tool holder or an
+// additional holder a direct-connected rack reports. Box slots keep their (ams_id, slot_id) pair.
+static bool is_calibration_external_slot(const MachineObject* obj, int ams_id)
+{
+    if (!obj)
+        return false;
+    if (obj->is_opcp_spool_holder(ams_id))
+        return true;
+    if (ams_id < 241 || ams_id > VIRTUAL_TRAY_MAIN_ID)
+        return false;
+    const DevNozzleSystem* nozzle_system = obj->GetNozzleSystem();
+    const auto             rack          = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
+    if (!rack || !rack->IsDirectConnectedRack())
+        return false;
+    const DevAmsTray* tray = obj->get_vt_slot(std::to_string(ams_id));
+    return tray && !tray->is_slot_placeholder;
 }
 
 std::set<int> MachineObject::opcp_slot_tools(int ams_id, int slot_id) const
@@ -2539,7 +2623,7 @@ int MachineObject::command_set_pa_calibration(const std::vector<PACalibResult> &
             int slot_id = pa_calib_values[i].slot_id;
             if ((ams_id < 0 || slot_id < 0) && pa_calib_values[i].tray_id >= 0) {
                 const int tray_id = pa_calib_values[i].tray_id;
-                if (is_opcp_spool_holder(tray_id)) {
+                if (is_calibration_external_slot(this, tray_id)) {
                     ams_id  = tray_id;
                     slot_id = 0;
                 } else {
@@ -5288,6 +5372,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
             BOOST_LOG_TRIVIAL(warning) << "parse_json: axis/chamber parse failed";
         }
         DevBed::ParseOpcp(jj, m_bed);
+        m_filament_box_heaters = DevFilamentBoxHeater::Parse(jj);
         if (jj.contains("frame_temper") && jj["frame_temper"].is_number())
             frame_temp = jj["frame_temper"].get<float>();
         // device.extruder reports whole degrees, and the flat fields add tool 0's decimals.
@@ -5637,7 +5722,7 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
     const auto calibration_tray_id = [this](int ams_id, int slot_id) {
         if (ams_id < 0 || slot_id < 0)
             return -1;
-        return is_opcp_spool_holder(ams_id) ? ams_id : opcp_slot_key(ams_id, slot_id);
+        return is_calibration_external_slot(this, ams_id) ? ams_id : opcp_slot_key(ams_id, slot_id);
     };
     if (command == "ams_filament_setting" && !key_field_only) {
         handle_ams_filament_setting_ack(jj);
@@ -6394,7 +6479,10 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
         vt_tray.is_remain_measured = vtray.contains("remain_measured") && vtray["remain_measured"].is_boolean()
                                          ? vtray["remain_measured"].get<bool>()
                                          : false;
-        vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"), !vtray.contains("tray_slot_placeholder"));
+        const bool configured = vtray.contains("tray_info_idx") &&
+                                vtray.contains("tray_type");
+        vt_tray.UpdateEmptyState(configured, !vt_tray.is_slot_placeholder);
+        vt_tray.is_exists = configured && !vt_tray.is_slot_placeholder;
     }
 
     return vt_tray;
@@ -6554,14 +6642,25 @@ void MachineObject::apply_manifest_info(const json& info)
     // result 0 is a usable manifest.
     if (!OPCP::reply_succeeded(info))
         return;
+    const bool had_rack_feeds =
+        opcp_extension_state("orca.rack_feeds").has_value();
     static const json none     = json::object();
     const auto capabilities_it = info.find("capabilities");
     parse_opcp_manifest(capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none);
     parse_opcp_extensions(info);
     apply_capability_manifest(info);
     const json& merged = print_json.merged();
-    if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object())
+    if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object()) {
         parse_opcp_capability_flags(*print_it);
+        if (had_rack_feeds ||
+            m_opcp_extension_capabilities.count("orca.rack_feeds")) {
+            if (!m_nozzle_system->GetOpcpNozzles().empty())
+                DevNozzleSystemParser::MountOpcp(
+                    m_nozzle_system, m_extder_system->GetOpcpMountedNozzles());
+            parse_external_slots(*print_it, false);
+            ensure_external_virtual_tray_slots();
+        }
+    }
 }
 
 void MachineObject::apply_capability_manifest(const json& info)
