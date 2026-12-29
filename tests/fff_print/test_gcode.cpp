@@ -635,6 +635,39 @@ TEST_CASE("The G-code header names the first layer temperatures of the filament 
     }
 }
 
+TEST_CASE("Prusa CORE One HF heats and purges the first printing filament", "[GCode][Prusa][Regression]")
+{
+    const std::string path = std::string(PROFILES_DIR) + "/Prusa/machine/Prusa CORE One HF 0.4 nozzle.json";
+    if (!boost::filesystem::exists(path))
+        SKIP("shipped profile not present: " << path);
+
+    DynamicPrintConfig machine;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+    std::map<std::string, std::string> metadata;
+    std::string reason;
+    machine.load_from_json(path, substitutions, false, metadata, reason);
+    INFO(reason);
+    REQUIRE(machine.has("machine_start_gcode"));
+
+    // Only the second filament prints. A TPU in slot one would also slow down the purge.
+    auto config = Test::multifilament_config(2, {
+        {"filament_self_index", "1,2"},
+        {"filament_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+        {"filament_type", "TPU;PETG"},
+        {"nozzle_temperature_initial_layer", "230,245"},
+        {"enable_prime_tower", 0},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+    });
+    config.set_key_value("machine_start_gcode", machine.option("machine_start_gcode")->clone());
+    const std::string gcode = Test::slice_with_object_overrides({Test::cube(2)}, config, {{{"extruder", "2"}}});
+    const size_t purge = gcode.find("\nG0 E5 X235 Z0.2 F500");
+    REQUIRE(purge != std::string::npos);
+    CHECK(gcode.find("\nM104 S245") < purge);
+    CHECK(gcode.find("\nM109 S245") < purge);
+    CHECK(gcode.find("\nM109 S230") == std::string::npos);
+}
+
 // Printing by object reassigns the initial filament to each object's first filament while it emits the objects, so
 // the header must still name the filament the print starts with: the firmware heats the bed for the first object.
 TEST_CASE("The G-code header names the first object's filament when printing by object", "[GCode]")
