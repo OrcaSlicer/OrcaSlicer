@@ -452,6 +452,34 @@ TEST_CASE("M486 object cancellation leaves tool changes outside the object", "[M
     CHECK(printing);
 }
 
+TEST_CASE("M486 closes the finished object before a sequential tool change", "[MultiFilament][Regression]")
+{
+    const std::string gcode = slice_with_object_overrides({cube(5), cube(5)}, multifilament_config(2, {
+        { "gcode_flavor",               "marlin2" },
+        { "exclude_object",             "1" },
+        { "enable_prime_tower",         "0" },
+        { "print_sequence",             "by object" },
+        { "use_relative_e_distances",   "1" },
+        { "retract_length_toolchange",  "10" },
+        { "change_filament_gcode",      "T[next_extruder]\nG1 X77 F5000 ; station purge\n" },
+    }), {{{"extruder", 1}}, {{"extruder", 2}}});
+
+    const auto purge = gcode.find("\nT1\nG1 X77 ");
+    REQUIRE(purge != std::string::npos);
+    const auto retract = gcode.rfind("\nG1 E-10 ", purge);
+    REQUIRE(retract != std::string::npos);
+    const auto end = gcode.rfind("\nM486 S", retract);
+    REQUIRE(end != std::string::npos);
+    CHECK(gcode.find("\nM486 S-1\n", end) == end);
+    const auto first = gcode.rfind("\nM486 S", end - 1);
+    REQUIRE(first != std::string::npos);
+    CHECK(gcode.find("\nM486 S0\n", first) == first);
+    const auto start = gcode.find("\nM486 S", retract);
+    REQUIRE(start != std::string::npos);
+    CHECK(start > purge);
+    CHECK(gcode.find("\nM486 S1\n", start) == start);
+}
+
 // The override must survive tool ordering: object 1's walls print on their filament's
 // tool, object 0 stays on the first. If dropped, every wall prints on tool 0.
 TEST_CASE("Per-object wall filament override is honored", "[MultiFilament]")
