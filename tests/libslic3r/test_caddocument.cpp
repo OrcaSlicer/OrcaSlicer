@@ -1,6 +1,5 @@
 #include <BRepCheck_Analyzer.hxx>
 #include <BOPAlgo_Options.hxx>
-#include <cstdlib>
 #include <locale>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -105,22 +104,11 @@ TEST_CASE("CadDocument profile sketch -> extrude -> solid", "[CadDocument]")
     REQUIRE(doc.display_mesh.facets_count() > 0);
 }
 
-// OCCT's booleans and defeaturing run in parallel once the CAD engine has been used, unless ORCA_CAD_PARALLEL=0.
 // BOPAlgo_Options' global default is false in OCCT itself, so this fails if the engine stops setting it.
-TEST_CASE("CadDocument sets OCCT parallel mode unless ORCA_CAD_PARALLEL=0", "[CadDocument]")
+TEST_CASE("CadDocument turns OCCT parallel mode on", "[CadDocument]")
 {
     CadDocument doc;
-    SketchProfile sp;
-    sp.points = { Vec2d(-10, -10), Vec2d(10, -10), Vec2d(10, 10), Vec2d(-10, 10) };
-    sp.closed = true;
-    const int sk_idx = doc.add_sketch_profile(sp, SketchPlane::XY(), "SquareProfile");
-    REQUIRE(sk_idx >= 0);
-    doc.add_extrude(sk_idx, 5.0, false, BooleanMode::New, "Extrude1");
-    REQUIRE(doc.recompute());
-
-    const char* env = std::getenv("ORCA_CAD_PARALLEL");
-    const bool  off = env != nullptr && std::string(env) == "0";
-    CHECK(BOPAlgo_Options::GetParallelMode() == !off);
+    CHECK(BOPAlgo_Options::GetParallelMode());
 }
 
 // Fillets, chamfers, drafts and datums name their faces and edges by index (GeometryEngine::face_by_index, edge_index_of), so a
@@ -173,10 +161,7 @@ bool same_topo_order(const TopoOrder& a, const TopoOrder& b)
 
 TEST_CASE("CadDocument face and edge order is the same with OCCT parallel mode off and on", "[CadDocument]")
 {
-    {   // the engine sets the mode once per process, on the first recompute: let that happen before the mode is switched by hand
-        CadDocument warm = face_order_doc();
-        REQUIRE(warm.recompute());
-    }
+    CadDocument first;   // the first document of a process sets the mode: before it is switched by hand
     const bool before = BOPAlgo_Options::GetParallelMode();
     struct Restore { bool v; ~Restore() { BOPAlgo_Options::SetParallelMode(v); } } restore{ before };
 
