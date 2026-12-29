@@ -59,6 +59,7 @@
 #include "PrintHost.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/format.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
@@ -539,24 +540,24 @@ int64_t epoch_now()
 const char *printer_error_text(const std::string &code)
 {
     static const std::map<std::string, const char *> texts = {
-        {"E0001", "The printer move out of range. Please go home again!"},
-        {"E0002", "Lost communication with MCU eboard"},
-        {"E0003", "TMC reports error: GSTAT"},
-        {"E0004", "Unable to read tmc"},
-        {"E0005", "MCU eboard: Unable to connect"},
-        {"E0006", "Nozzle temperature error."},
-        {"E0007", "Extruder not heating at expected. Please check extruder."},
-        {"E0009", "Platform not heating at expected. Please check platform."},
-        {"E0010", "Chamber not heating at expected. Please check chamber."},
-        {"E0011", "Host error, please restart!"},
-        {"E0012", "Z-Axis go home error."},
-        {"E0013", "Y-Axis go home error."},
-        {"E0014", "X-Axis go home error."},
-        {"E0015", "Extruder temperature error!"},
-        {"E0016", "Platform temperature error!"},
-        {"E0017", "Move queue overflow"},
-        {"E0018", "No filament"},
-        {"E0115", "Lidar focus failure detected. Please check the Lidar."}};
+        {"E0001", L("The printer move out of range. Please go home again!")},
+        {"E0002", L("Lost communication with MCU eboard")},
+        {"E0003", L("TMC reports error: GSTAT")},
+        {"E0004", L("Unable to read tmc")},
+        {"E0005", L("MCU eboard: Unable to connect")},
+        {"E0006", L("Nozzle temperature error.")},
+        {"E0007", L("Extruder not heating at expected. Please check extruder.")},
+        {"E0009", L("Platform not heating at expected. Please check platform.")},
+        {"E0010", L("Chamber not heating at expected. Please check chamber.")},
+        {"E0011", L("Host error, please restart!")},
+        {"E0012", L("Z-Axis go home error.")},
+        {"E0013", L("Y-Axis go home error.")},
+        {"E0014", L("X-Axis go home error.")},
+        {"E0015", L("Extruder temperature error!")},
+        {"E0016", L("Platform temperature error!")},
+        {"E0017", L("Move queue overflow")},
+        {"E0018", L("No filament")},
+        {"E0115", L("Lidar focus failure detected. Please check the Lidar.")}};
     const auto it = texts.find(code);
     return it == texts.end() ? nullptr : it->second;
 }
@@ -635,7 +636,10 @@ void log_state_change_locked(AlertMonitor &m, int64_t now)
 std::string fmt_minutes(int64_t s)
 {
     const int64_t m = std::max<int64_t>(0, s) / 60;
-    return m >= 60 ? (std::to_string(m / 60) + " h " + std::to_string(m % 60) + " min") : (std::to_string(m) + " min");
+    // TRN A duration: %1% hours and %2% minutes.
+    return m >= 60 ? Slic3r::format(_u8L("%1% h %2% min"), m / 60, m % 60) :
+                     // TRN A duration in minutes.
+                     Slic3r::format(_u8L("%1% min"), m);
 }
 
 // Work out the alert from the latest console sample and /detail reply. Lock held.
@@ -655,32 +659,37 @@ void evaluate_alert_locked(AlertMonitor &m, int64_t now)
         kind = "error";
         code = dcode;
         if (dcode == "E0018") {
-            title   = "Filament ran out";
-            message = "The printer reports E0018 (No filament) and has stopped. Load filament, then resume the print on the "
-                      "printer's screen or with Resume on the Device tab.";
+            title   = _u8L("Filament ran out");
+            message = _u8L("The printer reports E0018 (No filament) and has stopped. Load filament, then resume the print on the "
+                           "printer's screen or with Resume on the Device tab.");
         } else {
             const char *text = printer_error_text(dcode);
-            title   = "Printer error " + dcode;
-            message = text ? std::string(text) : std::string("The printer reports this error code. Check the printer's screen.");
+            // TRN %1% is the printer's error code, for example E0007.
+            title   = Slic3r::format(_u8L("Printer error %1%"), dcode);
+            message = text ? _u8L(text) : _u8L("The printer reports this error code. Check the printer's screen.");
         }
     } else if (in_job && (dstatus == "pause" || dstatus == "pausing" || (console_fresh && m.paused))) {
         kind  = "paused";
-        title = "Print paused";
+        title = _u8L("Print paused");
         popup = now - m.pause_requested > 120; // no popup for a pause sent from the Device tab
-        message = popup ? "The print was paused on the printer. Check its screen: it pauses for a filament runout, "
-                          "an open door or other prompts."
-                        : "Paused from the Device tab.";
+        message = popup ? _u8L("The print was paused on the printer. Check its screen: it pauses for a filament runout, "
+                               "an open door or other prompts.")
+                        : _u8L("Paused from the Device tab.");
     } else if (m.stall_min > 0 && console_fresh && m.printing && m.progress_changed > 0 &&
                now - m.progress_changed >= int64_t(m.stall_min) * 60) {
         kind    = "stall";
-        title   = "No progress";
+        title   = _u8L("No progress");
         since   = m.progress_changed;
-        message = "The printer reports it is printing, but the layer and progress have not changed for " +
-                  fmt_minutes(now - m.progress_changed) +
-                  ". It may be waiting on its screen: filament runout, a prompt or an error.";
-        if (!m.local_api)
-            message += " Orca can read the printer's error codes (E0018 = no filament) only when the check code is set: "
-                       "Printer settings > Connection > API Key / Password.";
+        // TRN %1% is a duration, for example "15 min" or "1 h 5 min".
+        message = m.local_api ?
+                      Slic3r::format(_u8L("The printer reports it is printing, but the layer and progress have not changed for %1%. "
+                                          "It may be waiting on its screen: filament runout, a prompt or an error."),
+                                     fmt_minutes(now - m.progress_changed)) :
+                      Slic3r::format(_u8L("The printer reports it is printing, but the layer and progress have not changed for %1%. "
+                                          "It may be waiting on its screen: filament runout, a prompt or an error. "
+                                          "Orca can read the printer's error codes (E0018 = no filament) only when the check code is set: "
+                                          "Printer settings > Connection > API Key / Password."),
+                                     fmt_minutes(now - m.progress_changed));
     }
 
     if (kind.empty()) {
@@ -1092,17 +1101,21 @@ void show_alert_dialog(const json &alert)
     std::string context;
     const std::string file = alert.value("file", std::string());
     if (!file.empty())
-        context += "File: " + file + "\n";
+        // TRN %1% is the name of the file the printer is printing.
+        context += Slic3r::format(_u8L("File: %1%"), file) + "\n";
     const int layer = alert.value("layer", -1), total = alert.value("layer_total", 0), pct = alert.value("pct", -1);
     if (total > 0)
-        context += "Layer " + std::to_string(std::max(0, layer)) + " / " + std::to_string(total) +
-                   (pct >= 0 ? " (" + std::to_string(pct) + " %)" : std::string()) + "\n";
+        // TRN Print progress: layer %1% of %2% layers, %3% percent done.
+        context += (pct >= 0 ? Slic3r::format(_u8L("Layer %1% / %2% (%3% %%)"), std::max(0, layer), total, pct) :
+                               // TRN Print progress: layer %1% of %2% layers.
+                               Slic3r::format(_u8L("Layer %1% / %2%"), std::max(0, layer), total)) + "\n";
     const int64_t since = alert.value("since", int64_t(0));
     if (since > 0)
-        context += "Since " + utf8_of(wxDateTime(static_cast<time_t>(since)).Format("%H:%M")) + "\n";
+        // TRN %1% is the time of day (hours:minutes) the alert started.
+        context += Slic3r::format(_u8L("Since %1%"), utf8_of(wxDateTime(static_cast<time_t>(since)).Format("%H:%M"))) + "\n";
     if (!context.empty())
         text += "\n\n" + context;
-    MessageDialog dlg(frame, wxString::FromUTF8(text.c_str()), wxString::FromUTF8(alert.value("title", std::string("Printer")).c_str()),
+    MessageDialog dlg(frame, wxString::FromUTF8(text.c_str()), wxString::FromUTF8(alert.value("title", _u8L("Printer")).c_str()),
                       wxYES_NO | wxICON_WARNING);
     dlg.SetButtonLabel(wxID_YES, _L("Open Device tab"));
     dlg.SetButtonLabel(wxID_NO, _L("Close"));

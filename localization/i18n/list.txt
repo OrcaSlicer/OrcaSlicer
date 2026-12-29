@@ -336,6 +336,7 @@ src/slic3r/GUI/FilamentMapPanel.cpp
 src/slic3r/Utils/Obico.cpp
 src/slic3r/Utils/SimplyPrint.cpp
 src/slic3r/Utils/Flashforge.cpp
+src/slic3r/Utils/FlashforgeDeviceServer.cpp
 src/slic3r/Utils/ElegooLink.cpp
 src/slic3r/Utils/CrealityPrint.cpp
 src/slic3r/Utils/PrintHost.cpp
