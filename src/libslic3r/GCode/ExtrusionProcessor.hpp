@@ -18,6 +18,8 @@
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Line.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "../Circle.hpp"
+#include "libslic3r/GCode/OverhangMetadata.hpp"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -153,7 +155,8 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
     // added to a path can therefore only change the G-code where it prints at a different speed or fan state from the
     // points either side of it, and the passes below add points there and nowhere else.
     const float width_inv = 1.f / flow_width;
-    // Whether an overhang distance turns the overhang fan on. The overlap test check_overhang_fan applies in GCode.cpp.
+    // Whether an overhang distance turns the overhang fan on. The overlap test that overhang_fan_active() applies in
+    // GCode.cpp.
     auto fan_on = [fan_overlap_threshold, width_inv](float distance) {
         return fan_overlap_threshold >= 0.f && 1.f - distance * width_inv <= fan_overlap_threshold;
     };
@@ -329,19 +332,27 @@ std::vector<ExtendedPoint<L::Dim>> estimate_points_properties(const POINTS&     
                         if (keep[1])
                             keep[1] = !same_speed_and_fan(cut[1].distance, keep[0] ? cut[0].distance : curr.distance) ||
                                       !same_speed_and_fan(cut[1].distance, next.distance);
-                        // Two cuts closer together than min_spacing would leave a micro segment between them, so only the
-                        // first is kept. Where either speeds up, the one that matters more is kept instead, whichever
-                        // way the line runs: one that slows down or turns the fan on, then the faster speed-up.
+                        // Two cuts closer together than min_spacing would leave a micro segment between them, so only
+                        // one is kept: the one that matters more, so that the line prints the same whichever way it
+                        // runs. First comes a cut that slows down or turns the fan on, and of two such the one that
+                        // turns the fan on, then the slower one; then a speed-up, the faster of two. Of two that print
+                        // alike, the first is kept.
                         if (keep[0] && keep[1] && (cut[1].position - cut[0].position).norm() <= min_spacing) {
                             auto rank = [&](float distance) {
-                                return slower_or_cooled(distance, 0.f) ? 2 : speeds_up(distance) ? 1 : 0;
+                                return slower_or_cooled(distance, 0.f) ? 2 :
+                                       preserve_speedups && speeds_up(distance) ? 1 : 0;
                             };
-                            const int rank0 = rank(cut[0].distance);
-                            const int rank1 = rank(cut[1].distance);
-                            if (preserve_speedups && (rank0 == 1 || rank1 == 1) &&
-                                (rank1 > rank0 ||
-                                 (rank1 == rank0 &&
-                                  distance_to_speed(cut[1].distance) > distance_to_speed(cut[0].distance) + 1.f))) {
+                            const int   rank0  = rank(cut[0].distance);
+                            const int   rank1  = rank(cut[1].distance);
+                            const bool  fan0   = fan_on(cut[0].distance);
+                            const bool  fan1   = fan_on(cut[1].distance);
+                            const float speed0 = distance_to_speed(cut[0].distance);
+                            const float speed1 = distance_to_speed(cut[1].distance);
+                            const bool  second_matters_more =
+                                rank1 != rank0 ? rank1 > rank0 :
+                                rank1 == 2     ? (fan1 != fan0 ? fan1 : speed1 < speed0 - 1.f) :
+                                                 rank1 == 1 && speed1 > speed0 + 1.f;
+                            if (second_matters_more) {
                                 keep[0] = false;
                                 // Without the first cut, the second lies between the line's two ends.
                                 keep[1] = !same_speed_and_fan(cut[1].distance, curr.distance) ||
@@ -476,18 +487,46 @@ struct PrecomputedOverhangLayer
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     lower_boundaries;
     std::shared_ptr<const AABBTreeLines::LinesDistancer<CurledLine>> lower_curled_lines;
     std::unordered_map<Point3, double, Point3Hash>                   distances;
+    // Orca: The printed footprint of the layer below, for surface and external bridge overhang metadata.
+    std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     lower_infill_footprint;
+    // Orca: The outline of the layer itself, for the opt-in wall overhang metadata.
+    std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     boundaries;
 };
 
-// `layer` must have a layer below it; leave out `curled_lines` only when no region of `layer` slows down for curled
-// perimeters.
-inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true)
+// The printed footprint of `layer`: all of it, or with `measured` the part that layer's surfaces and external bridges
+// can reach.
+std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(
+    const Layer *layer, bool allow_arcs, const Layer *measured = nullptr);
+
+// `layer` must have a layer below it. `speed_data` computes what the speed and fan estimate needs: the distances, and
+// the curled-edge tree unless `curled_lines` says no region of `layer` slows down for curled perimeters. `metadata`
+// computes what overhang metadata needs: the layer's own outline and the printed footprint below it.
+inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true,
+                                                          bool metadata = false, bool speed_data = true, bool allow_arcs = true)
 {
+    using Boundaries = AABBTreeLines::LinesDistancer<Linef3>;
+    // Only top and bottom surfaces and external bridges need the expensive union of printed beads, including sparse infill.
+    bool needs_footprint = false;
+    if (metadata)
+        for (const LayerRegion *region : layer.regions()) {
+            for_each_extrusion_path(region->fills, [&](const ExtrusionPath &path) {
+                needs_footprint |= overhang_uses_printed_footprint(path.role());
+            });
+            if (needs_footprint)
+                break;
+        }
     PrecomputedOverhangLayer out{object, &layer,
-                                 std::make_shared<const AABBTreeLines::LinesDistancer<Linef3>>(to_unscaled_linesf3(layer.lower_layer->lslices)),
-                                 curled_lines ? std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
-                                                nullptr,
-                                 {}};
-    const AABBTreeLines::LinesDistancer<Linef3> &lower = *out.lower_boundaries;
+                                 std::make_shared<const Boundaries>(to_unscaled_linesf3(layer.lower_layer->lslices)),
+                                 speed_data && curled_lines ?
+                                     std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
+                                     nullptr,
+                                 {},
+                                 needs_footprint ?
+                                     infill_support_footprint(layer.lower_layer, allow_arcs, &layer) : nullptr,
+                                 metadata ? std::make_shared<const Boundaries>(to_unscaled_linesf3(layer.lslices)) : nullptr};
+    if (!speed_data)
+        return out;
+    const Boundaries &lower = *out.lower_boundaries;
     auto add_path = [&out, &lower](const ExtrusionPath &path) {
         if (!is_bridge(path.role()) && !is_perimeter(path.role()))
             return;
@@ -517,10 +556,14 @@ class ExtrusionQualityEstimator
     using Boundaries   = AABBTreeLines::LinesDistancer<Linef3>;
     using CurledLines  = AABBTreeLines::LinesDistancer<CurledLine>;
     std::unordered_map<const PrintObject*, std::shared_ptr<const Boundaries>>  prev_layer_boundaries;
+    std::unordered_map<const PrintObject*, std::shared_ptr<const Boundaries>>  next_layer_boundaries;
     std::unordered_map<const PrintObject*, std::shared_ptr<const CurledLines>> prev_curled_extrusions;
-    // The layers the trees above are built from.
+    // The layers the lower trees are built from, and the layers prepared for metadata.
     std::unordered_map<const PrintObject*, const Layer*>                      prev_layer_sources;
+    std::unordered_map<const PrintObject*, const Layer*>                      last_prepared_layers;
     std::vector<PrecomputedOverhangLayer>                                     precomputed_layers;
+    // Orca: Infill support footprints by the layer they describe, built at most once per printed layer.
+    std::unordered_map<const Layer*, std::shared_ptr<const Boundaries>>        infill_footprints;
     const PrintObject                                                        *current_object;
 
     const PrecomputedOverhangLayer *precomputed_for(const PrintObject *object) const
@@ -534,6 +577,205 @@ class ExtrusionQualityEstimator
     {
         static const T empty;
         return tree ? *tree : empty;
+    }
+
+    // Return the lower outline, building it lazily if needed.
+    const Boundaries &lower_outline()
+    {
+        auto &tree = prev_layer_boundaries[current_object];
+        const Layer *lower = prev_layer_sources[current_object];
+        if (!tree && lower != nullptr)
+            tree = std::make_shared<const Boundaries>(to_unscaled_linesf3(lower->lslices));
+        return or_empty(tree);
+    }
+
+    // Build the current contour only when opt-in preview metadata needs it.
+    const Boundaries &current_boundaries()
+    {
+        auto &tree = next_layer_boundaries[current_object];
+        const Layer *layer = last_prepared_layers[current_object];
+        if (!tree && layer != nullptr)
+            tree = std::make_shared<const Boundaries>(to_unscaled_linesf3(layer->lslices));
+        return or_empty(tree);
+    }
+
+    struct BoundaryProjection
+    {
+        double signed_distance;
+        size_t line_id;
+        Vec3d position;
+    };
+
+    // Project onto the contour, favoring segments parallel to the extrusion at corners.
+    BoundaryProjection boundary_projection_at(const AABBTreeLines::LinesDistancer<Linef3> &boundaries,
+                                               const Vec3d &position, float width,
+                                               const Vec2d &path_direction)
+    {
+        auto [signed_distance, line_id, boundary_position] =
+            boundaries.distance_from_lines_extra<true>(position);
+        constexpr size_t no_line = size_t(-1);
+        const double direction_length = path_direction.norm();
+        if (line_id == no_line || direction_length <= EPSILON)
+            return {signed_distance, line_id, boundary_position};
+
+        const Vec2d unit_direction = path_direction / direction_length;
+        double best_score = std::numeric_limits<double>::infinity();
+        const int side = boundaries.outside(position);
+        for (const size_t candidate_id : boundaries.all_lines_in_radius(position, 1.1 * width)) {
+            const Linef3 &line = boundaries.get_line(candidate_id);
+            const Vec2d line_direction = (line.b - line.a).head<2>();
+            const double line_length = line_direction.norm();
+            if (line_length <= EPSILON)
+                continue;
+            const double alignment = std::abs(unit_direction.dot(line_direction / line_length));
+            Vec3d candidate_position;
+            const double candidate_distance =
+                std::sqrt(line_alg::distance_to_squared(line, position, &candidate_position));
+            const double score = candidate_distance + width * (1.0 - alignment);
+            if (score < best_score) {
+                best_score = score;
+                signed_distance = candidate_distance * side;
+                line_id = candidate_id;
+                boundary_position = candidate_position;
+            }
+        }
+        return {signed_distance, line_id, boundary_position};
+    }
+
+    // Whether the wall's inward normal meets its lower edge before leaving the current material.
+    bool has_own_lower_edge(size_t line_id, const Vec3d &position, float width)
+    {
+        const Vec3d direction = current_boundaries().get_line(line_id).unit_vector();
+        const Vec3d inward(-direction.y(), direction.x(), 0.);
+        const Linef3 reach(position + inward * (1e-3 * width),
+                           position + inward * (0.01 * MAX_OVERHANG_PERCENTAGE * width));
+        const auto lower = lower_outline().intersections_with_line<true>(reach);
+        if (lower.empty())
+            return false;
+        const auto current = current_boundaries().intersections_with_line<true>(reach);
+        return current.empty() || (current.front().first - reach.a).squaredNorm() >= (lower.front().first - reach.a).squaredNorm();
+    }
+
+    // Percentage of the bead's cross-section at position with no printed material below it.
+    float unsupported_cross_section_percentage(const Vec3d &position, float width, const Vec2d &path_direction)
+    {
+        const Boundaries &lower = lower_outline();
+        const Vec2d along = path_direction.normalized();
+        const Vec2d across(-along.y(), along.x());
+        const std::vector<size_t> near_lines = lower.all_lines_in_radius(position, 0.5 * width + EPSILON);
+        // Tolerance for endpoints on the cross-section.
+        constexpr double on_outline = 1e-9;
+        // Shift off the outline's nanometre grid.
+        constexpr double hair = 1e-7;
+        // Ignore edge overlap within rounding tolerance of the section's ends.
+        const double end_band = hair / width;
+        // Crossings and endpoints, parameterized from 0 to 1.
+        std::vector<double> cuts;
+        size_t longest = 0;
+        Vec3d middle;
+        for (double behind = 0.;; behind = hair) {
+            const Vec2d start = position.head<2>() - across * (0.5 * width) - along * behind;
+            cuts.assign(1, 0.);
+            bool along_segment   = false;
+            bool ends_on_segment = false;
+            for (const size_t line_id : near_lines) {
+                const Linef3 &line = lower.get_line(line_id);
+                const double side_a = cross2(across, Vec2d(line.a.head<2>() - start));
+                const double side_b = cross2(across, Vec2d(line.b.head<2>() - start));
+                const bool a_on_line = std::abs(side_a) < on_outline;
+                const bool b_on_line = std::abs(side_b) < on_outline;
+                if (a_on_line || b_on_line) {
+                    const double t_a        = (line.a.head<2>() - start).dot(across) / width;
+                    const double t_b        = (line.b.head<2>() - start).dot(across) / width;
+                    const double first      = a_on_line ? t_a : t_b;
+                    const double last       = b_on_line ? t_b : t_a;
+                    const bool   on_segment = std::max(first, last) > end_band && std::min(first, last) < 1. - end_band;
+                    if (a_on_line && b_on_line)
+                        along_segment |= on_segment;
+                    else
+                        ends_on_segment |= on_segment;
+                }
+                if ((side_a > 0.) == (side_b > 0.))
+                    continue;
+                const Vec2d crossing = line.a.head<2>() + (line.b - line.a).head<2>() * (side_a / (side_a - side_b));
+                const double t = (crossing - start).dot(across) / width;
+                if (t > 0. && t < 1.)
+                    cuts.push_back(t);
+            }
+            cuts.push_back(1.);
+            std::sort(cuts.begin(), cuts.end());
+            longest = 0;
+            for (size_t i = 1; i + 1 < cuts.size(); ++i)
+                if (cuts[i + 1] - cuts[i] > cuts[longest + 1] - cuts[longest])
+                    longest = i;
+            const Vec2d point = start + across * (0.5 * (cuts[longest] + cuts[longest + 1]) * width);
+            middle = Vec3d(point.x(), point.y(), 0.);
+            // Resolve ambiguous crossings or a midpoint on the boundary by shifting the whole section.
+            const auto middle_on_outline = [&]() {
+                return std::any_of(near_lines.begin(), near_lines.end(), [&](size_t id) {
+                    return line_alg::distance_to_squared(lower.get_line(id), middle) < on_outline * on_outline;
+                });
+            };
+            if (behind > 0. || !(along_segment || (ends_on_segment && middle_on_outline())))
+                break;
+        }
+        const bool longest_unsupported = lower.outside(middle) > 0;
+        double unsupported_share = 0.;
+        for (size_t i = 0; i + 1 < cuts.size(); ++i)
+            if (((i + longest) % 2 == 0) == longest_unsupported)
+                unsupported_share += cuts[i + 1] - cuts[i];
+        return float(100. * unsupported_share);
+    }
+
+    // Unsupported bead width as a percentage, corrected for wall placement relative to its own contour.
+    float overhang_percentage_at(Vec3d position, float width, const Vec2d &path_direction,
+                                 bool associate_current_contour, double outer_wall_tolerance)
+    {
+        constexpr double max_widths = 0.01 * MAX_OVERHANG_PERCENTAGE;
+        // Measure in XY even on Z-contoured paths.
+        position.z() = 0.0;
+        if (!associate_current_contour && path_direction.squaredNorm() > 0.)
+            return unsupported_cross_section_percentage(position, width, path_direction);
+        const auto [previous_distance, previous_line_id, previous_position] =
+            lower_outline().distance_from_lines_extra<true>(position);
+        // A move with no direction has no cross-section: the nearest lower edge alone gives its unsupported part.
+        if (!associate_current_contour)
+            return float(100.0 * std::clamp((previous_distance + 0.5 * width) / width, 0.0, 1.0));
+        const BoundaryProjection current = boundary_projection_at(
+            current_boundaries(), position, width, path_direction);
+        constexpr size_t no_line = size_t(-1);
+        // Opposite-facing lower edges belong to the far side of a hole or thin wall.
+        if (current.line_id != no_line && previous_line_id != no_line) {
+            const Linef3 &current_line = current_boundaries().get_line(current.line_id);
+            const Linef3 &previous_line = lower_outline().get_line(previous_line_id);
+            if ((current_line.b - current_line.a).dot(previous_line.b - previous_line.a) < 0.0) {
+                // Keep placement correction without the contour displacement cap.
+                const double current_distance = current_boundaries().distance_from_lines<true>(position);
+                const double inset_error = std::isfinite(current_distance) ?
+                    std::max(0.0, current_distance + 0.5 * width) : 0.0;
+                const double widths = (previous_distance + 0.5 * width - inset_error) / width;
+                return widths >= 1.0 ? MAX_OVERHANG_PERCENTAGE : float(100.0 * std::max(0.0, widths));
+            }
+        }
+        // Correct paths closer than half a bead to the current contour.
+        const double current_inset_error = std::isfinite(current.signed_distance) ?
+            std::max(0.0, current.signed_distance + 0.5 * width) : 0.0;
+        double unsupported_width = previous_distance + 0.5 * width - current_inset_error;
+        // An outer wall chord can sit too far inside the slice by the simplification tolerance.
+        // Measure the contour displacement directly there, but keep the depth of recessed walls.
+        const bool follow_contour = outer_wall_tolerance > 0. &&
+            current.signed_distance >= -0.5 * width - outer_wall_tolerance;
+        if (current.line_id != no_line && std::isfinite(current.signed_distance) &&
+            (follow_contour || current.signed_distance >= -0.55 * width)) {
+            const BoundaryProjection previous = boundary_projection_at(
+                lower_outline(), current.position, width, path_direction);
+            if (std::isfinite(previous.signed_distance))
+                unsupported_width = follow_contour ? previous.signed_distance : std::min(unsupported_width, previous.signed_distance);
+            // Without a lower edge of its own, a fully unsupported wall reads horizontal.
+            if (unsupported_width >= width && !has_own_lower_edge(current.line_id, current.position, width))
+                return MAX_OVERHANG_PERCENTAGE;
+        }
+        return float(100.0 * std::clamp(unsupported_width / width, 0.0, max_widths));
     }
 
 public:
@@ -561,6 +803,90 @@ public:
             prev_layer_boundaries[object]  = std::make_shared<const Boundaries>(to_unscaled_linesf3(prev->lslices));
             prev_curled_extrusions[object] = std::make_shared<const CurledLines>(prev->curled_lines);
         }
+    }
+
+    // Prepare preview-only outlines for the layer, reusing precomputed ones when available.
+    void prepare_for_lower_layer(const PrintObject *object, const Layer *layer,
+                                 std::shared_ptr<const Boundaries> lower_boundaries = nullptr,
+                                 std::shared_ptr<const Boundaries> boundaries = nullptr)
+    {
+        if (layer == nullptr) return;
+        last_prepared_layers[object] = layer;
+        next_layer_boundaries[object] = std::move(boundaries);
+        prev_layer_sources[object] = layer->lower_layer;
+        prev_layer_boundaries[object] = layer->lower_layer == nullptr ? nullptr : std::move(lower_boundaries);
+    }
+
+    // The data the generator computed ahead for `layer` of `object`, if any.
+    const PrecomputedOverhangLayer *precomputed_layer(const PrintObject *object, const Layer *layer) const
+    {
+        const PrecomputedOverhangLayer *precomputed = precomputed_for(object);
+        return precomputed != nullptr && precomputed->layer == layer ? precomputed : nullptr;
+    }
+
+    // Measure infill against the cached printed footprint of its support layer.
+    void prepare_for_infill_layer(const PrintObject *object, const Layer *support_layer,
+                                  std::shared_ptr<const Boundaries> footprint = nullptr, bool allow_arcs = true)
+    {
+        std::shared_ptr<const Boundaries> &cached = infill_footprints[support_layer];
+        if (footprint)
+            cached = std::move(footprint);
+        else if (!cached)
+            cached = infill_support_footprint(support_layer, allow_arcs);
+        prev_layer_boundaries[object] = cached;
+        // Keep no layer source: lazy rebuilding would substitute the slice outline.
+        prev_layer_sources[object] = nullptr;
+    }
+
+    void select_infill_support(const Layer *support_layer, bool allow_arcs)
+    {
+        prepare_for_infill_layer(current_object, support_layer, nullptr, allow_arcs);
+    }
+
+    void forget_infill_footprints() { infill_footprints.clear(); }
+
+    // Keep infill sampling fine enough to resolve short gaps on both lines and fitted arcs.
+    static double overhang_sample_spacing(float width, bool perimeter)
+    {
+        return perimeter ? std::max(0.1, double(width)) : std::max(0.05, 0.25 * width);
+    }
+
+    // Sample equal-length preview cells without splitting the printer move.
+    std::vector<float> estimate_overhang_line_percentages(const Vec3d &start, const Vec3d &end, float width,
+                                                          size_t intervals, bool associate_current_contour,
+                                                          double outer_wall_tolerance = 0.)
+    {
+        if (width <= EPSILON || intervals == 0)
+            return {};
+        std::vector<float> percentages(intervals);
+        const Vec2d direction = (end - start).head<2>();
+        for (size_t i = 0; i < intervals; ++i)
+            percentages[i] = overhang_percentage_at(start + (end - start) * ((double(i) + 0.5) / intervals),
+                width, direction, associate_current_contour, outer_wall_tolerance);
+        return percentages;
+    }
+
+    // Sample the fitted arc uniformly, including both endpoints, without changing its geometry.
+    std::vector<float> estimate_overhang_arc_percentages(const ArcSegment &arc, float width, size_t intervals,
+                                                         bool associate_current_contour,
+                                                         double outer_wall_tolerance = 0.)
+    {
+        if (!arc.is_valid() || width <= EPSILON || intervals == 0)
+            return {};
+        std::vector<float> percentages(intervals + 1);
+        const Vec2d center = unscaled(arc.center);
+        const double radius = arc.radius * SCALING_FACTOR;
+        // Derive the sweep from length: arc salvage can leave angle_radians stale.
+        const double sweep = (arc.direction == ArcDirection::Arc_Dir_CW ? -1.0 : 1.0) * arc.length / arc.radius;
+        // The direction of travel, which an infill sample on an edge of the material below looks behind along.
+        const double turn = sweep < 0. ? -1. : 1.;
+        for (size_t i = 0; i <= intervals; ++i) {
+            const double angle = arc.polar_start_theta + sweep * (double(i) / intervals);
+            const Vec3d position(center.x() + radius * std::cos(angle), center.y() + radius * std::sin(angle), 0.0);
+            const Vec2d tangent = turn * Vec2d(-std::sin(angle), std::cos(angle));
+            percentages[i] = overhang_percentage_at(position, width, tangent, associate_current_contour, outer_wall_tolerance);
+        }
+        return percentages;
     }
 
     std::vector<ProcessedPoint> estimate_extrusion_quality(const ExtrusionPath                &path,
@@ -690,7 +1016,7 @@ public:
         if (const PrecomputedOverhangLayer *precomputed = precomputed_for(current_object);
             precomputed != nullptr && precomputed->layer->lower_layer == prev_layer_sources[current_object])
             known = &precomputed->distances;
-        const Boundaries  &prev_boundaries = or_empty(prev_layer_boundaries[current_object]);
+        const Boundaries  &prev_boundaries = lower_outline();
         const CurledLines &prev_curled     = or_empty(prev_curled_extrusions[current_object]);
         auto known_distance = [known](const Point3 &point) -> const double * {
             if (known == nullptr)

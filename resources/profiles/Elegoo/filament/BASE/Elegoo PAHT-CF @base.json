@@ -6,13 +6,10 @@
 	"filament_id": "OFqykxni",
 	"instantiation": "false",
 	"filament_density": [
-		"1.25"
+		"1.08"
 	],
 	"filament_max_volumetric_speed": [
 		"16"
-	],
-	"cool_plate_temp": [
-		"35"
 	],
 	"eng_plate_temp": [
 		"0"
@@ -20,14 +17,23 @@
 	"textured_plate_temp": [
 		"60"
 	],
-	"cool_plate_temp_initial_layer": [
-		"35"
+	"supertack_plate_temp": [
+		"0"
+	],
+	"textured_cool_plate_temp": [
+		"0"
 	],
 	"eng_plate_temp_initial_layer": [
 		"0"
 	],
 	"textured_plate_temp_initial_layer": [
 		"60"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"0"
+	],
+	"textured_cool_plate_temp_initial_layer": [
+		"0"
 	],
 	"nozzle_temperature_initial_layer": [
 		"220"
@@ -64,12 +70,6 @@
 	],
 	"fan_min_speed": [
 		"50"
-	],
-	"hot_plate_temp": [
-		"60"
-	],
-	"hot_plate_temp_initial_layer": [
-		"60"
 	],
 	"slow_down_layer_time": [
 		"8"

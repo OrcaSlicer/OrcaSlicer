@@ -81,6 +81,19 @@ jobs:
           for branch in "${branches[@]}"; do
             echo "::group::$branch"
 
+            # Staging release branches can sit at the previous release's version
+            # until their release PR merges. Skip them until version.inc matches
+            # the branch version, so they do not publish a duplicate OFL asset.
+            if [[ "$branch" == release/v* ]]; then
+              branch_ver="${branch#release/v}"
+              raw="$(git show "origin/$branch:version.inc" | sed -nE 's/^set\(SoftFever_VERSION "([^"]+)".*/\1/p' | head -1)"
+              if [[ "$raw" != "$branch_ver" && "$raw" != "$branch_ver-"* ]]; then
+                echo "::warning::skipping $branch because version.inc says '${raw:-<none>}', expected ${branch_ver}"
+                echo "::endgroup::"
+                continue
+              fi
+            fi
+
             if [ -z "$since" ]; then
               echo "No prior successful OFL cron run; checking $branch through $SCAN_UNTIL."
               changed_files="$(git log --until="$SCAN_UNTIL" --name-only --pretty=format: "origin/$branch" -- \

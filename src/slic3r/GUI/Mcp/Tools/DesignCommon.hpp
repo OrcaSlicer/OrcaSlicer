@@ -60,6 +60,13 @@ nlohmann::json plane_json(const SketchPlane& p, const Vec3d& modeling_origin);
 // inspection calls keep answering meanwhile, while the rebuild refuses every Design call.
 nlohmann::json add_feature(DesignPanel* panel, const char* index_key, const std::function<int()>& add, bool slow = false);
 
+// A change to the document that says what it did, as add_feature does for one that adds. `change` makes it (the checkpoint,
+// the edit, a rollback when it is rejected) and returns the reply, whose `ok` (true when it has none) says whether it held;
+// a change that held gets cad_edit_effect() of the bodies as they were before. Then the panel refreshes, as
+// mcp_after_change(ok), unless `refresh` is false: a `change` whose panel call refreshes itself (delete, undo).
+// `change` that throws leaves the refresh to itself.
+nlohmann::json edit_feature(DesignPanel* panel, const std::function<nlohmann::json()>& change, bool refresh = true);
+
 // A file the call reads, checked as every path the MCP server takes: absolute UTF-8 (a relative
 // one would resolve against the GUI's working directory) and existing. Returns its UTF-8 form.
 std::string input_path(const nlohmann::json& value, const std::string& what);

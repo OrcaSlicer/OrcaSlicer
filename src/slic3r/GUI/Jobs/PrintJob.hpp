@@ -51,6 +51,7 @@ class PrintJob : public Job
     bool                m_lifecycle_success{ false };
     int                 m_print_job_completed_id = 0;
     wxString            m_completed_evt_data;
+    int                 m_calibration_job_target_id = 0;
     std::function<void()> m_enter_ip_address_fun_fail{ nullptr };
     std::function<void()> m_enter_ip_address_fun_success{ nullptr };
     Plater *m_plater;
@@ -143,6 +144,7 @@ public:
     wxString get_http_error_msg(unsigned int status, std::string body);
     std::string truncate_string(const std::string& str, size_t maxLength);
     void set_calibration_task(bool is_calibration);
+    void set_calibration_job_target_id(int job_target_id) { m_calibration_job_target_id = job_target_id; }
 
 };
 

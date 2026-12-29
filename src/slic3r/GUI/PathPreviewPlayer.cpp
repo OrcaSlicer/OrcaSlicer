@@ -296,9 +296,11 @@ void PathPreviewPlayer::render_timeline(const IMSlider& moves, float rail_high)
     const ImVec2 rail_min = moves.rail_min();
     const ImVec2 rail_max = moves.rail_max();
 
-    // The strip spans the rail and sits a gap above it, inside the slider's own strip of the canvas.
+    // The strip spans the rail and sits a gap above it, inside the slider's own strip of the canvas. On a layer
+    // with codes inside it their labels take that place, so it moves up as GCodeViewer's position window does.
+    const float  labels_high = moves.GetTicks().empty() ? 0.0f : IMSlider::TICK_LABELS_HEIGHT * scale;
     const float  strip_high = StripToRail * rail_high;
-    const float  center_y   = rail_min.y - GapToRail * rail_high - 0.5f * strip_high;
+    const float  center_y   = rail_min.y - labels_high - GapToRail * rail_high - 0.5f * strip_high;
     const ImVec2 strip_min(rail_min.x, center_y - 0.5f * strip_high);
     const ImVec2 strip_max(rail_max.x, center_y + 0.5f * strip_high);
     // The track runs between the round ends, so the playhead stays inside the strip.

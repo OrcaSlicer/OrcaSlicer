@@ -40,6 +40,15 @@ endif()
 # loader does not search the executable's directory and the CI unit-test runner
 # only receives the tests artifact (no deps install).
 function(orcaslicer_copy_test_dlls)
+    # Optional first arg: the target to patch, for directories that define more than one
+    # test executable. Defaults to ${_TEST_NAME}_tests so existing single-executable
+    # callers don't need to pass it.
+    if (ARGC GREATER 0)
+        set(_target ${ARGV0})
+    else()
+        set(_target ${_TEST_NAME}_tests)
+    endif()
+
     if (WIN32)
         set(_configs ${CMAKE_CONFIGURATION_TYPES})
         if (NOT _configs)
@@ -58,16 +67,6 @@ function(orcaslicer_copy_test_dlls)
         # into it). Copy them next to the executable and give it an $ORIGIN
         # rpath so the loader finds them when the tests run on the CI unit-test
         # runner, which only receives this build/tests tree.
-        #
-        # Optional first arg: the target to patch, for directories that define
-        # more than one test executable. Defaults to ${_TEST_NAME}_tests so
-        # existing single-executable callers don't need to pass it.
-        if (ARGC GREATER 0)
-            set(_target ${ARGV0})
-        else()
-            set(_target ${_TEST_NAME}_tests)
-        endif()
-
         get_target_property(_linked_libs ${_target} LINK_LIBRARIES)
         if (NOT "libslic3r_gui" IN_LIST _linked_libs)
             return()
@@ -81,6 +80,28 @@ function(orcaslicer_copy_test_dlls)
         foreach(_cfg IN LISTS _configs)
             orcaslicer_copy_sos(${_target} "${_cfg}" "" _unused_sos)
         endforeach()
+    elseif (APPLE)
+        # Only test executables that link libslic3r_gui pull in the Sparkle framework.
+        # libslic3r_gui links it by @rpath and puts @executable_path/../Frameworks on the
+        # executable's link line, which resolves inside the .app the tests are built into
+        # (CMAKE_MACOSX_BUNDLE is on for macOS). The CI unit-test runner receives only the
+        # tests tree, not the deps install, so the framework has to travel with the
+        # binary. ditto, not copy_directory: the framework is a versioned bundle whose
+        # symlinks and signature must survive the copy.
+        get_target_property(_linked_libs ${_target} LINK_LIBRARIES)
+        if (NOT "libslic3r_gui" IN_LIST _linked_libs)
+            return()
+        endif()
+
+        orca_find_sparkle_framework()
+        if (CMAKE_MACOSX_BUNDLE AND ORCA_SPARKLE_FRAMEWORK)
+            add_custom_command(TARGET ${_target} POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory
+                    "$<TARGET_BUNDLE_CONTENT_DIR:${_target}>/Frameworks"
+                COMMAND ditto "${ORCA_SPARKLE_FRAMEWORK}"
+                    "$<TARGET_BUNDLE_CONTENT_DIR:${_target}>/Frameworks/Sparkle.framework"
+                COMMENT "Copying Sparkle.framework beside ${_target}")
+        endif()
     endif()
 endfunction()
 
