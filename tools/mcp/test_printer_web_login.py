@@ -5,11 +5,13 @@ See test_printer_web_login in test-entries/windows_web.md. Run after orca_mcp.py
 
 import contextlib
 import http.server
+import os
 import sys
 import threading
 
-import orca_mcp
-from checks import GENERIC_PLA, KLIPPER, KLIPPER_STD, Checks, reached, run, start, until, values, wait
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import orca_mcp  # noqa: E402
+from checks import GENERIC_PLA, KLIPPER, KLIPPER_STD, Checks, reached, run, start, until, values  # noqa: E402
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -25,25 +27,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
     def do_OPTIONS(self):
-        self.server.preflights.append(self.path)
+        with self.server.lock:
+            self.server.preflights.append(self.path)
         self.send_error(403)
 
     def do_GET(self):
-        self.server.requests.append((self.path, self.headers.get("X-API-Key")))
+        with self.server.lock:
+            self.server.requests.append((self.path, self.headers.get("X-API-Key")))
         if self.path == "/api/version":
             self.reply('{"api":"0.1","text":"OctoPrint 1.10.0"}', "application/json")
         elif self.path.endswith("/login"):
             self.reply("signed in")
         elif self.path == "/prusalink/":
             self.reply("<script>fetch('check')</script>", "text/html")
-        elif self.path in ("/prusaconnect/", "/simplyprint/"):
+        elif self.path in ("/prusaconnect/", "/prusaconnect/next/", "/simplyprint/", "/simplyprint/next/"):
             # Report back only after the browser has read the cross-origin response.
             self.reply(f"""<script>
-                fetch('check')
+                window.addEventListener('load', () => fetch('check')
                     .then(() => fetch('{self.server.login}{self.path}login'))
                     .then(response => response.text())
                     .then(text => fetch(text === 'signed in' ? 'success' : 'failure'))
-                    .catch(() => fetch('failure'))
+                    .catch(() => fetch('failure')))
             </script>""", "text/html")
         else:
             self.reply("ok")
@@ -53,6 +57,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def serve():
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         server.url = f"http://127.0.0.1:{server.server_port}"
+        server.lock = threading.Lock()
         server.requests = []
         server.preflights = []
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -85,26 +90,39 @@ def main():
                 return t.exit_code()
             if host == "prusaconnect":
                 t.equal("Connect API test succeeds", client.call("printer_test_host")["ok"], True)
-                t.equal("Connect API uses the upload key", [k for p, k in printer.requests if p == "/api/version"], [key])
+                with printer.lock:
+                    keys = [k for p, k in printer.requests if p == "/api/version"]
+                t.equal("Connect API uses the upload key", keys, [key])
 
             run(client, "view_set", tab="device")
             t.equal(f"Device for {host}", client.call("app_state")["tab"], "monitor")
             if host == "prusalink":
                 # The initial load can fetch before Orca installs its script and reloads the page.
-                t.check("PrusaLink web page uses its key",
-                        reached(lambda: (path + "check", key) in printer.requests, "PrusaLink fetch with its API key"))
+                def keyed():
+                    with printer.lock:
+                        return (path + "check", key) in printer.requests
+
+                t.check("PrusaLink web page uses its key", reached(keyed, "PrusaLink fetch with its API key"))
                 continue
 
-            def outcomes():
-                return {p for p, _ in printer.requests if p in (path + "success", path + "failure")}
+            def reported(page):
+                with printer.lock:
+                    return any(p in (page + "success", page + "failure") for p, _ in printer.requests)
 
-            until(outcomes, f"{host} sign-in result")
-            wait(client, "idle")
-            t.equal(f"{host} web page fetches without a key",
-                    {k for p, k in printer.requests if p == path + "check"}, {None})
-            t.equal(f"{host} sign-in needs no preflight", [p for p in login.preflights if p == path + "login"], [])
-            t.equal(f"{host} sign-in receives no key", {k for p, k in login.requests if p == path + "login"}, {None})
-            t.equal(f"{host} page reads the sign-in response", outcomes(), {path + "success"})
+            until(lambda: reported(path), f"{host} sign-in result")
+            # A user script added on load only runs in the next document. App idle does not wait for WebView.
+            run(client, "webview_run_javascript", code="location.replace('next/'); true")
+            until(lambda: reported(path + "next/"), f"{host} second sign-in result")
+            with printer.lock, login.lock:
+                requests = printer.requests.copy()
+                logins = login.requests.copy()
+                preflights = login.preflights.copy()
+            for page in (path, path + "next/"):
+                t.equal(f"{page} fetches without a key", {k for p, k in requests if p == page + "check"}, {None})
+                t.equal(f"{page} needs no preflight", [p for p in preflights if p == page + "login"], [])
+                t.equal(f"{page} sign-in receives no key", {k for p, k in logins if p == page + "login"}, {None})
+                outcomes = {p for p, _ in requests if p in (page + "success", page + "failure")}
+                t.equal(f"{page} reads the sign-in response", outcomes, {page + "success"})
     return t.exit_code()
 
 

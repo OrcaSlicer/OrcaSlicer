@@ -568,8 +568,10 @@ records the app creates. The next `start()` discards the edits. Both servers sto
   installing the script reloads the page and the first load can send an unkeyed request.
 - Switch to Prusa Connect in the same app. `printer_test_host` must succeed and the stub must receive
   the Connect key on `/api/version`. The web page must fetch without either key and read the sign-in
-  response from the second origin. Check the key on both GETs, the absence of a preflight and the
-  outcome reported by the page. A failed fetch must fail the check.
+  response from the second origin. After the first page reports its result, navigate to `next/`
+  in the same web view and wait for that document's own result. A script installed when the first
+  page finishes loading only takes effect on a subsequent navigation. For each path, check that
+  neither GET carries a key, there is no preflight and the page reports success and no failure.
 - Switch to SimplyPrint. Its web requests and sign-in must pass the same checks as Connect.
 
 **Not checked:** Real accounts, cookies, uploads and printer firmware. The regression concerns the
