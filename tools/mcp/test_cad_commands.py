@@ -1547,8 +1547,8 @@ def rung_confirm_refused_add():
     gui.keys("Escape", target=CANVAS)
     nothing_open("confirm_refused_add")
 
-    # The Thicken card opened on a face, whose preview passed, keeps its Confirm on when a click on a committed
-    # sketch's loop lets go of the face: its add refuses, with no face to thicken. The sketch is a square on the plane
+    # The Thicken card opened on a face, whose preview passed, turns its Confirm off when a click on a committed
+    # sketch's loop lets go of the face, and the status line says to pick one. The sketch is a square on the plane
     # of the box's top face, beside the box, where a click picks it and nothing else.
     gui.new_design()
     gui.cad("solid_extrude", distance=10, width=20, height=20)
@@ -1574,7 +1574,8 @@ def rung_confirm_refused_add():
     gui.check("confirm_refused_add: the card's Confirm, off with no face picked, is refused as disabled, with no undo step and nothing added",
               "disabled" in refusal and undo_depth() == depth and features() == count, [refusal, depth, undo_depth(), count, features()])
     kept = card_open()
-    gui.check("confirm_refused_add: the Thicken card stays open", kept, kept)
+    gui.check("confirm_refused_add: the Thicken card stays open, and the status line says why Confirm is off",
+              kept and status_says("Pick a solid face to thicken first"), kept)
     if kept:
         gui.cancel()
 
