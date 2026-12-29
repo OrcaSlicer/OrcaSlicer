@@ -1,10 +1,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "libslic3r/GCode/FiberGCodeCheck.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <boost/nowide/fstream.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <iterator>
 #include <set>
 #include <string>
@@ -44,7 +46,7 @@ std::vector<std::pair<double, double>> polygon_of_radius(double radius, int corn
 {
     std::vector<std::pair<double, double>> points;
     for (int i = 0; i < corners; ++i)
-        points.emplace_back(radius * std::cos(2. * M_PI * i / corners), radius * std::sin(2. * M_PI * i / corners));
+        points.emplace_back(radius * std::cos(2. * PI * i / corners), radius * std::sin(2. * PI * i / corners));
     return points;
 }
 

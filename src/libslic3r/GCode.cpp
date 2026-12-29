@@ -111,6 +111,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/beast/core/detail/base64.hpp>
 
+#include <boost/nowide/fstream.hpp>
 #include <boost/nowide/iostream.hpp>
 #include <boost/nowide/cstdio.hpp>
 #include <boost/nowide/cstdlib.hpp>

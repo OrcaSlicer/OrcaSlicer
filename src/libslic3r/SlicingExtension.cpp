@@ -2,10 +2,12 @@
 
 #include "ContinuousFiber.hpp"
 #include "Exception.hpp"
+#include "ExtrusionEntity.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
 #include "Print.hpp"
+#include "PrintBase.hpp"
 #include "PrintConfig.hpp"
 #include "format.hpp"
 

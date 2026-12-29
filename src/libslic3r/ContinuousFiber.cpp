@@ -1,6 +1,8 @@
 #include "ContinuousFiber.hpp"
 
 #include "BoundingBox.hpp"
+#include "ClipperUtils.hpp"
+#include "Config.hpp"
 #include "Exception.hpp"
 #include "ExPolygon.hpp"
 #include "ExtrusionEntity.hpp"
@@ -14,7 +16,9 @@
 #include "Point.hpp"
 #include "Polyline.hpp"
 #include "Print.hpp"
+#include "PrintBase.hpp"
 #include "PrintConfig.hpp"
+#include "SlicingExtension.hpp"
 #include "Surface.hpp"
 #include "format.hpp"
 #include "libslic3r.h"

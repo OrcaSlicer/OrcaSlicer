@@ -1,17 +1,26 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/FiberPerimeters.hpp"
 #include "libslic3r/GCode/FiberGCodeCheck.hpp"
 #include "libslic3r/GCode/FiberStrandEmitter.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Polyline.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <cmath>
+#include <cstddef>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Slic3r;
@@ -31,7 +40,7 @@ Polygon circle(double radius, Vec2d center = Vec2d::Zero(), int corners = 180)
 {
     Polygon polygon;
     for (int i = 0; i < corners; ++i)
-        polygon.points.emplace_back(scaled<coord_t>(Vec2d(center + radius * Vec2d(std::cos(2. * M_PI * i / corners), std::sin(2. * M_PI * i / corners)))));
+        polygon.points.emplace_back(scaled<coord_t>(Vec2d(center + radius * Vec2d(std::cos(2. * PI * i / corners), std::sin(2. * PI * i / corners)))));
     return polygon;
 }
 
@@ -154,12 +163,12 @@ TEST_CASE("Whatever is laid on random shapes can be laid", "[FiberPerimeters]")
         double       amplitude[5], phase[5];
         for (int k = 0; k < 5; ++k) {
             amplitude[k] = 0.35 * unit(random) / (k + 1);
-            phase[k]     = 2. * M_PI * unit(random);
+            phase[k]     = 2. * PI * unit(random);
         }
         const int corners = shape % 3 == 0 ? 9 : 200;
         Polygon   polygon;
         for (int i = 0; i < corners; ++i) {
-            const double angle  = 2. * M_PI * i / corners;
+            const double angle  = 2. * PI * i / corners;
             double       radius = size;
             for (int k = 0; k < 5; ++k)
                 radius += size * amplitude[k] * std::cos((k + 2) * angle + phase[k]);
