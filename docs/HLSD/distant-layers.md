@@ -73,6 +73,10 @@ without a top shows the inner walls, and a gap as deep as the extrusion is wide 
 ridges stay where they were, so walls keep their outline. Translucent extrusions keep their shape, since
 their two passes have to agree on it and they write no depth.
 
+Section view fills the cut of an extrusion from its formula, not from what is drawn, so the fragment shader
+takes the same shape for it, from the diamond to the box. A cut narrower than the drawn extrusion would
+leave holes to see through along the edge of a single wall.
+
 ## Color
 
 Only the views that color by filament need it, and only when the print uses a mixed filament

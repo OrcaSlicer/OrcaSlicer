@@ -426,7 +426,8 @@ static const char* Segments_Fragment_Shader =
 "  return 1.0 - shadow_intensity * (sum / 25.0);\n"
 "}\n"
 // ORCA: section view - where the view ray meets the plane, if inside the extrusion's diamond section
-"bool find_cut(out vec3 cut) {\n"
+// box: how far the extrusion has turned from its diamond into the box around it, see VGCODE_DISTANT_LAYERS_GLSL
+"bool find_cut(float box, out vec3 cut) {\n"
 // parallel rays for an orthographic projection
 "  vec3 ray = projection_matrix[3][3] == 1.0 ? -vec3(view_matrix[0][2], view_matrix[1][2], view_matrix[2][2]) :\n"
 "                                             normalize(world_position - camera_position);\n"
@@ -445,7 +446,8 @@ static const char* Segments_Fragment_Shader =
 "  vec3 offset = cut - pos_a - along * line;\n"
 "  vec2 half_height_width = 0.5 * mix(texelFetch(height_width_angle_tex, segment_id).xy,\n"
 "                                     texelFetch(height_width_angle_tex, segment_id + 1).xy, along);\n"
-"  return abs(dot(offset, right_dir)) / half_height_width.y + abs(dot(offset, cross(right_dir, line_dir))) / half_height_width.x <= 1.0;\n"
+"  vec2 across = abs(vec2(dot(offset, right_dir), dot(offset, cross(right_dir, line_dir)))) / half_height_width.yx;\n"
+"  return max(max(across.x, across.y), (across.x + across.y) / (1.0 + box)) <= 1.0;\n"
 "}\n"
 // ORCA: two segments of a path overlap at their joint, which blending would draw twice and the highlight of
 // realistic view shows on opaque ones too, so each is cut at the bisector plane of its joints: whether the
@@ -492,7 +494,7 @@ static const char* Segments_Fragment_Shader =
 "    discard;\n"
 "  if (oit_pass == 1) {\n"
 "    vec3 cut;\n"
-"    if (dot(vec4(world_position, 1.0), clipping_plane) < 0.0 && !find_cut(cut))\n"
+"    if (dot(vec4(world_position, 1.0), clipping_plane) < 0.0 && !find_cut(0.0, cut))\n"
 "      discard;\n"
 "    fragment_color = vec4(gl_FragCoord.z);\n"
 "    return;\n"
@@ -514,7 +516,7 @@ static const char* Segments_Fragment_Shader =
 "    c = color + direct * shade;\n"
 "  }\n"
 "  else {\n"
-"    if (!find_cut(position))\n"
+"    if (!find_cut(alpha == 1.0 ? distant_face.y : 0.0, position))\n"
 "      HIDE_FRAGMENT;\n"
 "    cut_face = true;\n"
 "    normal = mat3(view_matrix) * -clipping_plane.xyz;\n"
