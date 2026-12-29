@@ -227,7 +227,8 @@ calm:
   there widen to the radius of the largest circle that fits, if that closes the pocket between them and it is not just a
   small bump in the thickness. Corners keep their width, as a wider wall there would close the mouth of the part beside
   it. If the wider walls would split a loop in the narrowest part of a joint, the area keeps the walls it has without
-  this rule.
+  this rule. The largest circle anywhere in the joint decides whether the pocket is small enough, by up to 0.4 of a
+  widest wall, as its sides must all widen or none: one side alone would leave a hole with a small loop in it.
 - Around a sharp corner between thin parts, the centerline runs out to a point that the round line does not reach, which
   leaves a small gap before the next wall. Such a corner is cut flat, by two corners 4 um apart in its place. The walls
   on the other side then have more to fill, so only corners with inner walls that have width to spare are tried, and

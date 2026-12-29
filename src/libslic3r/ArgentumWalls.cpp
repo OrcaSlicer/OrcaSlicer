@@ -611,8 +611,11 @@ void bridge_corners(Samples &samples, double room_from, double min_step)
     }
 }
 
+// The middles of the joints too wide for the widest walls, for each wall count.
+using WideJoints = std::vector<std::optional<AABBTreeLines::LinesDistancer<Line>>>;
+
 // Widens the walls in the joints of thin parts if that closes the pocket between them. Returns whether it did.
-bool fill_joints(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
+bool fill_joints(Samples &samples, const Sharing &sharing, const ExPolygon &area, const AABBTreeLines::LinesDistancer<Line> &contours, WideJoints &wide_joints)
 {
     bool         filled = false;
     const size_t n      = samples.size();
@@ -626,17 +629,28 @@ bool fill_joints(Samples &samples, const Sharing &sharing, const AABBTreeLines::
         const Sample &from = samples[i], &to = samples[(i + count) % n];
         if (from.level > sharing.loops || from.level != to.level || from.room || to.room)
             continue;
-        const double        most = 2. * from.level * sharing.width.max;
+        const double        most  = 2. * from.level * sharing.width.max;
+        const double        limit = most + 0.4 * sharing.width.max;
         std::vector<double> circles(count, 0.);
         double              widest = 0.;
-        for (size_t k = 1; k < count && widest <= 1.1 * most; ++k)
+        for (size_t k = 1; k < count; ++k)
             // At a corner a wider wall would close the thin part beside it.
             if (const Sample &sample = samples[(i + k) % n]; sample.normal != Vec2d::Zero()) {
-                circles[k] = inscribed_circle(sample.point, sample.normal, contours, 1.2 * most);
+                circles[k] = inscribed_circle(sample.point, sample.normal, contours, limit);
                 widest     = std::max(widest, circles[k]);
             }
-        // Otherwise there is no pocket, or infill has room in it.
-        if (widest < 1.15 * 2. * from.level * std::max(from.width, to.width) || widest > 1.1 * most)
+        // Otherwise there is no pocket.
+        if (widest < 1.15 * 2. * from.level * std::max(from.width, to.width))
+            continue;
+        // The circles at the samples can miss the widest place, and then the sides of a joint would disagree.
+        std::optional<AABBTreeLines::LinesDistancer<Line>> &wide = wide_joints[from.level];
+        if (! wide)
+            wide.emplace(to_lines(offset_ex(area, -0.5f * float(limit), jtRound, scaled<double>(0.002))));
+        // Infill has room in it.
+        bool too_wide = false;
+        for (size_t k = 1; k < count && ! too_wide && ! wide->get_lines().empty(); ++k)
+            too_wide = wide->distance_from_lines<false>(samples[(i + k) % n].point) < 0.5 * limit + 0.1 * sharing.width.nominal;
+        if (too_wide)
             continue;
         for (size_t k = 1; k < count; ++k)
             samples[(i + k) % n].width = std::max(samples[(i + k) % n].width, std::min(circles[k], most) / (2. * from.level));
@@ -926,12 +940,13 @@ public:
         }
 
         out.area.holes.resize(area.holes.size());
+        WideJoints wide_joints(sharing.loops + 1);
         for (size_t i = 0; i < all.size(); ++i) {
             Samples &samples = all[i];
             extend_thin_ends(samples, thin_ends, sharing);
             smooth_widths(samples, nominal);
             if (allow_filling_joints)
-                out.joints_filled |= fill_joints(samples, sharing, contours);
+                out.joints_filled |= fill_joints(samples, sharing, area, contours, wide_joints);
             Points      &points = out.area.contour_or_hole(i).points;
             const size_t n      = samples.size();
             std::vector<size_t> kept;

@@ -919,6 +919,28 @@ TEST_CASE("Argentum walls widen in the pockets of a crossing without splitting",
         CHECK(area_mm2(walls.inner_area) < 0.1);
 }
 
+TEST_CASE("Argentum walls agree in a joint just too wide for them, whatever its direction", "[ArgentumWalls]")
+{
+    // The ends of a snowflake's arms. Unless all the sides of a joint widen, or none, a small loop is left in it.
+    const double degrees = GENERATE(0., 17., 30., 60.);
+    CAPTURE(degrees);
+    const auto arm = [](double x, double length, double thickness, double angle) {
+        Polygon out = box(0., -0.5 * thickness, length, 0.5 * thickness);
+        out.rotate(angle * PI / 180.);
+        out.translate(Point::new_scale(x, 0.));
+        return out;
+    };
+    Polygons shape;
+    for (const double turn : { 0., 180. })
+        for (Polygon part : { arm(0., 19.97854, 1.857078, 0.), arm(14., 4.478, 1.50706, 60.), arm(14., 4.478, 1.50706, -60.), arm(9.6, 6., 1.2, 60.), arm(9.6, 6., 1.2, -60.) }) {
+            part.rotate((turn + degrees) * PI / 180.);
+            shape.push_back(std::move(part));
+        }
+    ArgentumWallsParams params = default_params();
+    params.wall_count = 3;
+    CHECK(wall_count(generate_argentum_walls(union_ex(shape), params)) == 2);
+}
+
 TEST_CASE("Argentum cuts the wall at a sharp corner only where the other walls fill the space", "[ArgentumWalls]")
 {
     auto [degrees, thickness, cut] = GENERATE(table<double, double, bool>({ { 60., 1.3, true }, { 45., 1.6, false } }));
