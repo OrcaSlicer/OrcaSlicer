@@ -1,10 +1,18 @@
 #include "FiberPerimeters.hpp"
 
 #include "ClipperUtils.hpp"
+#include "ExPolygon.hpp"
 #include "GCode/FiberGCodeCheck.hpp"
+#include "GCode/FiberStrandEmitter.hpp"
+#include "Geometry.hpp"
+#include "Point.hpp"
+#include "Polygon.hpp"
+#include "Polyline.hpp"
+#include "libslic3r.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <utility>
 #include <vector>

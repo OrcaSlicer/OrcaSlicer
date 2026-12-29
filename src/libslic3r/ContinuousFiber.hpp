@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PrintBase.hpp"
 #include "SlicingExtension.hpp"
 
 #include <cstddef>

@@ -3,6 +3,7 @@
 
 #include "FiberStrandEmitter.hpp"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 

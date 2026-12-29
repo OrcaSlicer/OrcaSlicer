@@ -1,8 +1,10 @@
 #include "FibreSeekGCode.hpp"
 
+#include "FiberStrandEmitter.hpp"
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,6 +13,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -686,12 +689,12 @@ private:
         double a1 = std::atan2(ty - cy, tx - cx);
         double sweep = a1 - a0;
         if (ccw) {
-            while (sweep <= 0.0) sweep += 2.0 * M_PI;
+            while (sweep <= 0.0) sweep += 2.0 * PI;
         } else {
-            while (sweep >= 0.0) sweep -= 2.0 * M_PI;
+            while (sweep >= 0.0) sweep -= 2.0 * PI;
         }
         const double tol = std::max(m_opt.arc_tolerance, 1e-4);
-        const double dmax = (tol >= r) ? M_PI : 2.0 * std::acos(1.0 - tol / r);
+        const double dmax = (tol >= r) ? PI : 2.0 * std::acos(1.0 - tol / r);
         const int n = std::max(2, static_cast<int>(std::ceil(std::abs(sweep) / std::max(dmax, 1e-9))));
 
         const double start_z = m_cur_z;
