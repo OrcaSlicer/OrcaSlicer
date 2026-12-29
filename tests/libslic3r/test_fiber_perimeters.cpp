@@ -1,0 +1,211 @@
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/FiberPerimeters.hpp"
+#include "libslic3r/GCode/FiberGCodeCheck.hpp"
+#include "libslic3r/GCode/FiberStrandEmitter.hpp"
+
+#include <cmath>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+Polygon rectangle(double width, double depth, Vec2d center = Vec2d::Zero())
+{
+    Polygon polygon;
+    for (const Vec2d &corner : {Vec2d(-0.5, -0.5), Vec2d(0.5, -0.5), Vec2d(0.5, 0.5), Vec2d(-0.5, 0.5)})
+        polygon.points.emplace_back(scaled<coord_t>(Vec2d(center + corner.cwiseProduct(Vec2d(width, depth)))));
+    return polygon;
+}
+
+Polygon circle(double radius, Vec2d center = Vec2d::Zero(), int corners = 180)
+{
+    Polygon polygon;
+    for (int i = 0; i < corners; ++i)
+        polygon.points.emplace_back(scaled<coord_t>(Vec2d(center + radius * Vec2d(std::cos(2. * M_PI * i / corners), std::sin(2. * M_PI * i / corners)))));
+    return polygon;
+}
+
+ExPolygon rounded_box(double size, double radius)
+{
+    return offset_ex(ExPolygon(rectangle(size - 2. * radius, size - 2. * radius)), scaled<float>(radius), jtRound, scaled<double>(0.005)).front();
+}
+
+ExPolygon with_hole(ExPolygon area, Polygon hole)
+{
+    hole.make_clockwise();
+    area.holes.push_back(std::move(hole));
+    return area;
+}
+
+FiberPerimeterSettings loops(int count)
+{
+    FiberPerimeterSettings settings;
+    settings.loops = count;
+    return settings;
+}
+
+FiberPerimeters plan(const ExPolygon &area, int count = 1) { return plan_fiber_perimeters({area}, nullptr, loops(count)); }
+
+double mm2(double scaled_area) { return scaled_area * SCALING_FACTOR * SCALING_FACTOR; }
+
+// What every plan has to fulfil: the strands can be laid, stay inside the area and do not run over each other.
+void check_plan(const FiberPerimeters &fiber, const ExPolygons &area)
+{
+    const FiberPerimeterSettings settings;
+    double                       length = 0.;
+    for (const Polyline &strand : fiber.strands) {
+        REQUIRE(strand.size() > 3);
+        CHECK(strand.first_point() == strand.last_point());
+        CHECK(unscale<double>(strand.length()) >= settings.strand.min_strand_length());
+        length += unscale<double>(strand.length());
+
+        FiberStrand path;
+        path.print_z = 1.;
+        path.closed  = true;
+        for (const Point &point : strand.points)
+            path.centerline.push_back(unscale(point));
+        std::string gcode = "; LAYER:5 [1.000]\nT0\n" + emit_fiber_strand(path, {}).gcode;
+        for (const FiberViolation &violation : check_fiber_gcode(gcode))
+            FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
+    }
+    CHECK(diff_ex(fiber.covered, offset_ex(area, scaled<float>(0.05 * settings.line_width + 0.01))).empty());
+    // Lines that overlap cover less than their length asks for.
+    CHECK(mm2(Slic3r::area(fiber.covered)) >= 0.95 * length * settings.line_width);
+}
+
+} // namespace
+
+TEST_CASE("Fiber follows the outline and holes at half its width", "[FiberPerimeters]")
+{
+    const ExPolygon area = GENERATE(rounded_box(50., 8.), ExPolygon(rectangle(50., 50.)), with_hole(ExPolygon(rectangle(90., 60.)), circle(14.)));
+    const FiberPerimeters fiber = plan(area);
+
+    REQUIRE(fiber.strands.size() == area.num_contours());
+    check_plan(fiber, {area});
+    // On the straight lines nothing is left between the walls and the fiber.
+    const ExPolygons rest = diff_ex(ExPolygons{area}, fiber.covered);
+    const ExPolygons rim  = intersection_ex(rest, diff_ex(ExPolygons{area}, offset_ex(area, scaled<float>(-0.5))));
+    CHECK(mm2(Slic3r::area(rim)) < 25.);
+}
+
+TEST_CASE("More loops lie side by side", "[FiberPerimeters]")
+{
+    const ExPolygon       area  = rounded_box(60., 10.);
+    const FiberPerimeters fiber = plan(area, 3);
+
+    REQUIRE(fiber.strands.size() == 3);
+    check_plan(fiber, {area});
+    for (size_t i = 0; i < 3; ++i) {
+        const BoundingBox box = fiber.strands[i].bounding_box();
+        CHECK_THAT(unscale<double>(box.size().x()), WithinAbs(60. - 0.8 - 1.6 * double(i), 0.1));
+    }
+}
+
+TEST_CASE("Loops stop where they no longer fit", "[FiberPerimeters]")
+{
+    const ExPolygon       area  = rounded_box(30., 5.);
+    const FiberPerimeters fiber = plan(area, 20);
+
+    CHECK(fiber.strands.size() > 2);
+    CHECK(fiber.strands.size() < 20);
+    check_plan(fiber, {area});
+}
+
+TEST_CASE("Loops around a hole and along the outline do not overlap", "[FiberPerimeters]")
+{
+    const ExPolygon       area  = with_hole(ExPolygon(rectangle(60., 60.)), circle(24.));
+    const FiberPerimeters fiber = plan(area, 6);
+
+    CHECK(fiber.strands.size() >= 4);
+    check_plan(fiber, {area});
+}
+
+TEST_CASE("Curved loops without a straight line can be laid", "[FiberPerimeters]")
+{
+    // Both loops are longer than the shortest strand. The length decides where the cut falls and how the chords come out.
+    const double radius  = GENERATE(range(13.6, 30., 0.37));
+    const double stretch = GENERATE(1., 1.7);
+    Polygon      ellipse = circle(radius);
+    for (Point &point : ellipse.points)
+        point.x() = coord_t(double(point.x()) * stretch);
+    const ExPolygon       area(ellipse);
+    const FiberPerimeters fiber = plan(area, 2);
+    CHECK(fiber.strands.size() == 2);
+    check_plan(fiber, {area});
+}
+
+TEST_CASE("Whatever is laid on random shapes can be laid", "[FiberPerimeters]")
+{
+    std::mt19937                           random(7);
+    std::uniform_real_distribution<double> unit(0., 1.);
+    size_t                                 strands = 0;
+    for (int shape = 0; shape < 150; ++shape) {
+        const double size = 12. + 35. * unit(random);
+        double       amplitude[5], phase[5];
+        for (int k = 0; k < 5; ++k) {
+            amplitude[k] = 0.35 * unit(random) / (k + 1);
+            phase[k]     = 2. * M_PI * unit(random);
+        }
+        const int corners = shape % 3 == 0 ? 9 : 200;
+        Polygon   polygon;
+        for (int i = 0; i < corners; ++i) {
+            const double angle  = 2. * M_PI * i / corners;
+            double       radius = size;
+            for (int k = 0; k < 5; ++k)
+                radius += size * amplitude[k] * std::cos((k + 2) * angle + phase[k]);
+            polygon.points.emplace_back(scaled<coord_t>(Vec2d(radius * std::cos(angle), radius * std::sin(angle))));
+        }
+        const ExPolygons      area  = union_ex(Polygons{polygon});
+        const FiberPerimeters fiber = plan_fiber_perimeters(area, nullptr, loops(3));
+        INFO("shape " << shape);
+        check_plan(fiber, area);
+        strands += fiber.strands.size();
+    }
+    CHECK(strands > 200);
+}
+
+TEST_CASE("Shapes that fiber cannot follow stay plastic", "[FiberPerimeters]")
+{
+    SECTION("a cylinder too small for the shortest strand") { CHECK(plan(ExPolygon(circle(7.5))).strands.empty()); }
+    SECTION("a strip narrower than two lines") { CHECK(plan(ExPolygon(rectangle(100., 1.4)), 3).strands.empty()); }
+    SECTION("a strip whose ends are too tight") { CHECK(plan(ExPolygon(rectangle(100., 3.)), 3).strands.empty()); }
+    SECTION("a sharp wedge") { CHECK(plan(ExPolygon(Polygon({{0, 0}, {scaled<coord_t>(100.), 0}, {0, scaled<coord_t>(8.)}}))).strands.empty()); }
+    SECTION("nothing") { CHECK(plan_fiber_perimeters({}, nullptr, loops(1)).strands.empty()); }
+}
+
+TEST_CASE("Fiber is laid only on top of plastic", "[FiberPerimeters]")
+{
+    const ExPolygon  area(rectangle(50., 50.));
+    const ExPolygons same{area};
+    const ExPolygons smaller{ExPolygon(rectangle(48., 50.))};
+    CHECK(plan_fiber_perimeters({area}, &same, loops(1)).strands.size() == 1);
+    CHECK(plan_fiber_perimeters({area}, &smaller, loops(1)).strands.empty());
+}
+
+TEST_CASE("The same area gives the same strands", "[FiberPerimeters]")
+{
+    const ExPolygon       area = with_hole(rounded_box(70., 9.), circle(16.));
+    const FiberPerimeters a = plan(area, 3), b = plan(area, 3);
+    REQUIRE(a.strands.size() == b.strands.size());
+    for (size_t i = 0; i < a.strands.size(); ++i)
+        CHECK(a.strands[i].points == b.strands[i].points);
+}
+
+TEST_CASE("Plastic fills what the fiber leaves", "[FiberPerimeters]")
+{
+    const ExPolygon       area  = rounded_box(50., 8.);
+    const FiberPerimeters fiber = plan(area, 2);
+    const ExPolygons      rest  = without_fiber({area}, fiber.covered);
+    CHECK(intersection_ex(rest, offset_ex(fiber.covered, scaled<float>(-0.01))).empty());
+    CHECK_THAT(mm2(Slic3r::area(rest) + Slic3r::area(fiber.covered)), WithinAbs(mm2(area.area()), 5.));
+}

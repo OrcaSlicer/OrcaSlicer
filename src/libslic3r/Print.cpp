@@ -289,6 +289,11 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "reduce_crossing_wall",
         "max_travel_detour_distance",
         "printable_area",
+        "fibreseek_restart_feed",
+        "fibreseek_contact_radius",
+        "fibreseek_matrix_prime",
+        "fibreseek_retract_length",
+        "fibreseek_toolchange_retract_length",
         "thumbnail_size",
         "before_layer_change_gcode",
         "enable_pressure_advance",
@@ -652,6 +657,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             //BBS: when enable arc fitting, we must re-generate perimeter
             || opt_key == "enable_arc_fitting"
             || opt_key == "print_order"
+            // These decide where continuous fiber can be laid.
+            || opt_key == "fibreseek_fiber_diameter"
+            || opt_key == "fibreseek_cut_distance"
+            || opt_key == "fibreseek_contact_radius_after_cut"
             || opt_key == "wall_sequence") {
             osteps.emplace_back(posPerimeters);
             osteps.emplace_back(posEstimateCurledExtrusions);
@@ -5974,6 +5983,7 @@ void Print::reload_gcode_moves(GCodeProcessorResult* result) const
     // The moves' profile ids index the edited file's line profiles, and the script may have removed the metadata.
     result->overhang_line_profiles = std::move(reloaded.overhang_line_profiles);
     result->has_overhang_metadata  = reloaded.has_overhang_metadata;
+    result->fiber_length           = reloaded.fiber_length;
 }
 
 int Print::object_skirt_loops(const Polygon *hull) const
@@ -6198,6 +6208,7 @@ const std::string PrintStatistics::TotalFilamentUsedWipeTowerValueMask = "; tota
 #define JSON_LAYER_REGION_FILL_EXPOLYGONS             "fill_expolygons"
 #define JSON_LAYER_REGION_FILL_SURFACES               "fill_surfaces"
 #define JSON_LAYER_REGION_FILL_NO_OVERLAP             "fill_no_overlap_expolygons"
+#define JSON_LAYER_REGION_FIBER_STRANDS               "fiber_strands"
 #define JSON_LAYER_REGION_UNSUPPORTED_BRIDGE_EDGES    "unsupported_bridge_edges"
 #define JSON_LAYER_REGION_PERIMETERS                  "perimeters"
 #define JSON_LAYER_REGION_FILLS                  "fills"
@@ -6459,6 +6470,14 @@ static void to_json(json& j, const LayerRegion& layer_region) {
         fill_no_overlap_expolygons_json.push_back(std::move(fill_no_overlap_expolygon_json));
     }
     j.push_back({JSON_LAYER_REGION_FILL_NO_OVERLAP, std::move(fill_no_overlap_expolygons_json)});
+
+    //fiber_strands
+    json fiber_strands_json = json::array();
+    for (const Polyline &strand : layer_region.fiber_strands) {
+        json strand_json = strand;
+        fiber_strands_json.push_back(std::move(strand_json));
+    }
+    j.push_back({JSON_LAYER_REGION_FIBER_STRANDS, std::move(fiber_strands_json)});
 
     //unsupported_bridge_edges
     for (const Polyline& poly_line : layer_region.unsupported_bridge_edges)
@@ -6752,6 +6771,14 @@ static void convert_layer_region_from_json(const json& j, LayerRegion& layer_reg
         polygon = j[JSON_LAYER_REGION_FILL_NO_OVERLAP][fill_no_overlap_expolygons_index];
         layer_region.fill_no_overlap_expolygons.push_back(std::move(polygon));
     }
+
+    //fiber_strands, missing in files written by older versions
+    if (const auto strands = j.find(JSON_LAYER_REGION_FIBER_STRANDS); strands != j.end())
+        for (const json &strand_json : *strands) {
+            Polyline strand;
+            strand = strand_json;
+            layer_region.fiber_strands.push_back(std::move(strand));
+        }
 
     //unsupported_bridge_edges
     int unsupported_bridge_edges_count = j[JSON_LAYER_REGION_UNSUPPORTED_BRIDGE_EDGES].size();

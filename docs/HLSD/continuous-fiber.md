@@ -1,0 +1,48 @@
+# Continuous fiber
+
+Some printers have a second head that lays an endless fiber wrapped in plastic. OrcaSlicer prints it as closed loops
+inside the plastic walls ("fiber perimeters"). The mode is a [slicing extension](slicing-extensions.md) and exists only on
+printers whose profile selects it. The FibreSeeker 3 is the one supported printer.
+
+## What the head demands
+
+- The fiber touches down behind the nozzle. The nozzle has to run ahead of the wanted path and swing around the
+  touchdown point at corners.
+- The blade sits upstream of the nozzle. After a cut the head still holds a piece of fiber that nothing can feed. It has
+  to be laid along the rest of the path, so the cut comes long before the end of a strand.
+- After a cut the next strand first needs enough fiber to bring its end back to the nozzle.
+
+A strand therefore has a minimum length and a minimum corner radius, and has to be planned as a whole. It cannot be made
+from finished extrusion moves.
+
+## Parts
+
+| Part | File | Task |
+|---|---|---|
+| `ContinuousFiberExtension` | `ContinuousFiber.*` | Hooks and settings common to printers with such a head |
+| `FibreSeekExtension` | `ContinuousFiber.*` | Tools, dialect and final check of the FibreSeeker 3 |
+| `plan_fiber_perimeters()` | `FiberPerimeters.*` | Loops inside an area, without those that cannot be laid |
+| `emit_fiber_strand()` | `GCode/FiberStrandEmitter.*` | Moves of one strand |
+| `fibreseek_transform_gcode()` | `GCode/FibreSeekGCode.*` | Tool changes, fans and comments the printer expects |
+| `check_fiber_gcode()` | `GCode/FiberGCodeCheck.*` | Rules R1 to R13 on the finished file |
+
+Strands are kept in `LayerRegion::fiber_strands` and their area is taken out of the infill. Loops that do not fit are left to
+the infill, so the part stays closed. The layers of the top and bottom shells contain no fiber.
+
+## Safety
+
+The check reads only the finished G-code. It works out where the fiber ends up and knows nothing about how the strands were
+planned, so that an error in the planner or the emitter does not hide itself. An export that breaks a rule writes no file.
+`scripts/fibre_check.py` holds the same rules for use on any file. Keep the two in step.
+
+Plastic that is assigned to the fiber tool is refused, and so are fiber perimeters on a printer without the extension.
+
+## Preview
+
+The strands have their own line type, `erFiberPerimeter`. `GCodeProcessor` reads the U (fiber) and V (plastic) feeds between
+`M1001 L` and `M1002`, which also works for files of the vendor's slicer. The length of the fiber is shown in the legend.
+
+## Another printer
+
+Derive from `ContinuousFiberExtension` with the tool numbers of the printer, write `finish_gcode()` for its dialect, and check the
+finished file there.

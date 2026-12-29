@@ -1560,6 +1560,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "inner_wall_line_width"
             // Overhanging walls are as wide as the bridge lines.
             || opt_key == "bridge_line_width"
+            || opt_key == "fiber_perimeters"
+            || opt_key == "fiber_line_width"
+            || opt_key == "fiber_corner_radius"
             || opt_key == "infill_wall_overlap"
             || opt_key == "top_bottom_infill_wall_overlap"
             || opt_key == "seam_gap"
@@ -1906,6 +1909,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_totally_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "fiber_speed"
+            || opt_key == "fiber_corner_speed"
             || opt_key == "wave_bridge_speed"
             || opt_key == "support_interface_volumetric_flow"
             || opt_key == "bridge_volumetric_flow"

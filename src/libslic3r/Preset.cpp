@@ -1205,6 +1205,7 @@ bool Preset::has_cali_lines(PresetBundle* preset_bundle)
 }
 
 static std::vector<std::string> s_Preset_print_options{
+    "fiber_perimeters", "fiber_line_width", "fiber_corner_radius", "fiber_speed", "fiber_corner_speed",
     "layer_height",
     "initial_layer_print_height",
     "wall_loops",
@@ -1679,6 +1680,8 @@ static std::vector<std::string> s_Preset_printer_options {
     "enable_belt_purge_tower",
     "bed_exclude_volumes", "bed_exclude_volume_mode", "extruder_bed_exclude_volumes",
     "gcode_flavor", "gcode_skip_config_block", "slicing_extension",
+    "fibreseek_fiber_diameter", "fibreseek_restart_feed", "fibreseek_cut_distance", "fibreseek_contact_radius",
+    "fibreseek_contact_radius_after_cut", "fibreseek_matrix_prime", "fibreseek_retract_length", "fibreseek_toolchange_retract_length",
     "fan_kickstart", "part_cooling_fan_min_pwm", "fan_speedup_time", "fan_speedup_overhangs",
     "single_extruder_multi_material", "lane_feeds", "manual_filament_change", "file_start_gcode", "machine_start_gcode", "machine_end_gcode", "before_layer_change_gcode", "printing_by_object_gcode", "layer_change_gcode", "time_lapse_gcode", "wrapping_detection_gcode", "change_filament_gcode", "change_extrusion_role_gcode",
     "printer_model", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",

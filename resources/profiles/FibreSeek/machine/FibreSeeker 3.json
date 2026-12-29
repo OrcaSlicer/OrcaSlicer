@@ -1,0 +1,13 @@
+{
+  "type": "machine_model",
+  "name": "FibreSeeker 3",
+  "machine_tech": "FFF",
+  "family": "FibreSeek",
+  "url": "",
+  "host_type": "moonraker",
+  "model_id": "fibreseek-fibreseeker-3",
+  "default_materials": "CFC PETG @FibreSeeker 3;PETG Plastic @FibreSeeker 3;Generic PLA @System;Generic PETG @System",
+  "bed_model": "",
+  "bed_texture": "",
+  "nozzle_diameter": "0.7+0.4"
+}

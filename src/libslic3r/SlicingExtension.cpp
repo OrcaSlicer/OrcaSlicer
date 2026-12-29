@@ -1,5 +1,6 @@
 #include "SlicingExtension.hpp"
 
+#include "ContinuousFiber.hpp"
 #include "Exception.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "I18N.hpp"
@@ -42,8 +43,11 @@ std::optional<std::string> SlicingExtension::finish_gcode(const Print &, const S
 
 static std::vector<std::unique_ptr<const SlicingExtension>>& registry()
 {
-    // Built-in extensions are added here.
-    static std::vector<std::unique_ptr<const SlicingExtension>> extensions;
+    static std::vector<std::unique_ptr<const SlicingExtension>> extensions = [] {
+        std::vector<std::unique_ptr<const SlicingExtension>> built_in;
+        built_in.push_back(std::make_unique<FibreSeekExtension>());
+        return built_in;
+    }();
     return extensions;
 }
 

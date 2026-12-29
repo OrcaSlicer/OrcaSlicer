@@ -266,6 +266,8 @@ src/libslic3r/Format/3mf.cpp
 src/libslic3r/Format/bbs_3mf.cpp
 src/libslic3r/miniz_extension.cpp
 src/libslic3r/IMEXHelpers.cpp
+src/libslic3r/ContinuousFiber.cpp
+src/libslic3r/GCode/FibreSeekGCode.cpp
 src/libslic3r/Preset.cpp
 src/libslic3r/Print.cpp
 src/libslic3r/BeltPurge.cpp

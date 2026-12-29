@@ -132,6 +132,7 @@
 #endif // WIN32
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <unordered_set>
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -3690,6 +3691,11 @@ void TabPrint::build()
         optgroup->append_single_option_line("separated_infills", "strength_settings_infill#separated-infills");
         optgroup->append_single_option_line("infill_wall_overlap", "strength_settings_infill#infill-wall-overlap");
 
+        optgroup = page->new_optgroup(L("Continuous fiber"), L"param_advanced");
+        optgroup->append_single_option_line("fiber_perimeters");
+        optgroup->append_single_option_line("fiber_line_width");
+        optgroup->append_single_option_line("fiber_corner_radius");
+
         optgroup = page->new_optgroup(L("Advanced"), L"param_advanced");
         optgroup->append_single_option_line("align_infill_direction_to_model", "strength_settings_advanced#align-directions-to-model");
         optgroup->append_single_option_line("extra_solid_infills", "strength_settings_infill#extra-solid-infill");
@@ -3729,6 +3735,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("gap_infill_speed", "speed_settings_other_layers_speed#gap-infill", 0);
         optgroup->append_single_option_line("gap_infill_volumetric_flow", "speed_settings_other_layers_speed#gap-infill", 0);
         optgroup->append_single_option_line("ironing_speed", "speed_settings_other_layers_speed#ironing-speed");
+        optgroup->append_single_option_line("fiber_speed");
+        optgroup->append_single_option_line("fiber_corner_speed");
         optgroup->append_single_option_line("support_speed", "speed_settings_other_layers_speed#support", 0);
         optgroup->append_single_option_line("support_volumetric_flow", "speed_settings_other_layers_speed#support", 0);
         optgroup->append_single_option_line("support_interface_speed", "speed_settings_other_layers_speed#support-interface", 0);
@@ -6042,6 +6050,12 @@ void TabPrinter::build()
     m_printer_technology == ptSLA ? build_sla() : build_fff();
 }
 
+// Geometry of the composite head, see FiberStrandSettings.
+static constexpr std::array<const char*, 8> FIBRESEEK_HEAD_OPTIONS = {
+    "fibreseek_fiber_diameter", "fibreseek_restart_feed", "fibreseek_cut_distance", "fibreseek_contact_radius",
+    "fibreseek_contact_radius_after_cut", "fibreseek_matrix_prime", "fibreseek_retract_length", "fibreseek_toolchange_retract_length"
+};
+
 void TabPrinter::build_fff()
 {
     if (!m_pages.empty())
@@ -6081,6 +6095,10 @@ void TabPrinter::build_fff()
         optgroup->append_single_option_line("best_object_pos", "printer_basic_information_printable_space#best-object-position");
         optgroup->append_single_option_line("z_offset", "printer_basic_information_printable_space#z-offset");
         optgroup->append_single_option_line("preferred_orientation", "printer_basic_information_printable_space#preferred-orientation");
+
+        optgroup = page->new_optgroup(L("Continuous fiber"), L"param_advanced");
+        for (const char *key : FIBRESEEK_HEAD_OPTIONS)
+            optgroup->append_single_option_line(key);
 
         optgroup = page->new_optgroup(L("Advanced"), L"param_advanced");
 

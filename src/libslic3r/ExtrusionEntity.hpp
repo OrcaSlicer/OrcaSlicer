@@ -47,6 +47,8 @@ enum ExtrusionRole : uint8_t {
     erCustom,
     // Extrusion role for a collection with multiple extrusion roles.
     erMixed,
+    // Continuous fiber with its matrix filament, laid by a composite head.
+    erFiberPerimeter,
     erCount
 };
 

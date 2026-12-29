@@ -117,6 +117,8 @@ set(lisbslic3r_sources
     CommonDefs.hpp
     Config.cpp
     Config.hpp
+    ContinuousFiber.cpp
+    ContinuousFiber.hpp
     ConnectedBodies.cpp
     ConnectedBodies.hpp
     ContourZ.cpp
@@ -149,6 +151,8 @@ set(lisbslic3r_sources
     Extruder.hpp
     ExtrusionEntityCollection.cpp
     ExtrusionEntityCollection.hpp
+    FiberPerimeters.cpp
+    FiberPerimeters.hpp
     ExtrusionEntity.cpp
     ExtrusionEntity.hpp
     ExtrusionSimulator.cpp
@@ -281,6 +285,12 @@ set(lisbslic3r_sources
     GCode/TimelapsePosPicker.hpp
     GCode.cpp
     GCode/ExtrusionProcessor.hpp
+    GCode/FiberGCodeCheck.cpp
+    GCode/FiberGCodeCheck.hpp
+    GCode/FiberStrandEmitter.cpp
+    GCode/FiberStrandEmitter.hpp
+    GCode/FibreSeekGCode.cpp
+    GCode/FibreSeekGCode.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
     GCode/GCodeProcessor.cpp

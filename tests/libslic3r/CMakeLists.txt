@@ -40,6 +40,10 @@ add_executable(${_TEST_NAME}_tests
     test_drop_oldest_queue.cpp
     test_frame_pacer.cpp
     test_gcodereader.cpp
+    test_fiber_gcode_check.cpp
+    test_fiber_perimeters.cpp
+    test_fiber_strand_emitter.cpp
+    test_fibreseek_gcode.cpp
     test_toolordering_nozzle_group.cpp
     test_parallel_for_first_error.cpp
     test_parallel_resolve.cpp
