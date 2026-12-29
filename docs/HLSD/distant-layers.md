@@ -26,6 +26,10 @@ the camera. Seen from higher up, the lower face is hidden, and the upper one sho
 extrusion above lets it. The average is that of the visible part, so a wall keeps its brightness
 while zooming, and it is the same at each vertex of the visible face, which leaves nothing to alias.
 
+Translucent extrusions do not hide each other, so there both faces count in full from any height. Without
+that, the lines of the infill seen end on would have only the light of their sides, and stand out inside
+the part as dark planes.
+
 Where the walls slope, as on a sphere, the top of each layer shows as well, by a strip that starts at
 one of its edges: the near one in front, the far one at the back. How wide it is depends on the slope,
 which the shader does not know, so the top has no mean to take. It keeps its light across, from the

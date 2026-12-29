@@ -64,6 +64,18 @@
 "  float pitch = max(2.0 * ha * sqrt(max(1.0 - va * va, 0.0)) * pixels_per_mm, 0.01);\n" \
 "  float distant = 1.0 - smoothstep(DISTANT_FAR, DISTANT_NEAR, pitch);\n" \
 "  bool gloss = gloss_strength > 0.0 && pitch < GLOSS_NEAR;\n" \
+/* translucent extrusions do not hide each other, so both faces turned to the camera show in full; steeply seen, they */ \
+/* are the ones that meet at a rather than at b */ \
+"  if (alpha < 1.0 && hb * va > ha * vb) {\n" \
+"    vec3 ridge_dir = a;\n" \
+"    a = b;\n" \
+"    b = ridge_dir;\n" \
+"    vec4 sizes = vec4(hb, ha, vb, va);\n" \
+"    ha = sizes.x;\n" \
+"    hb = sizes.y;\n" \
+"    va = sizes.z;\n" \
+"    vb = sizes.w;\n" \
+"  }\n" \
 "  float ridge = world_light(eye_position, b);\n" \
 "  float near = world_light(eye_position, a);\n" \
 "  float light;\n" \
