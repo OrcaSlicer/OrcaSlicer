@@ -17,6 +17,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include <algorithm>
@@ -1303,4 +1304,59 @@ TEST_CASE("Z contouring leaves the thinned walls of a fine layer joint alone", "
     }
     CHECK(contoured > 0);
     CHECK(thinned > 0);
+}
+
+// How often the passes of `layer` cover the middle of each side of its outline, in the order left, right, front, back.
+static std::vector<size_t> passes_along_sides(const Layer &layer, int filament)
+{
+    const BoundingBox box    = get_extents(layer.lslices);
+    const Point       center = box.center();
+    const Points      sides { { box.min.x(), center.y() }, { box.max.x(), center.y() }, { center.x(), box.min.y() }, { center.x(), box.max.y() } };
+    std::vector<size_t> out(sides.size(), 0);
+    for (const ExtrusionPath *path : passes_of_filament(layer, filament))
+        for (const Line &line : path->polyline.to_polyline().lines())
+            for (size_t side = 0; side < sides.size(); ++ side)
+                if (line.distance_to(sides[side]) < scale_(0.5))
+                    ++ out[side];
+    return out;
+}
+
+TEST_CASE("A side of a box in another filament gets its fine layers from that filament alone", "[FineLayers][MultiFilament]")
+{
+    // The corners of the box lie in the regions of both filaments, only the edge between them does not.
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"layer_height", std::to_string(layer_height)},
+        {"initial_layer_print_height", std::to_string(layer_height)},
+        {"wall_loops", "2"},
+        {"enable_prime_tower", "0"},
+        {"fine_layer_height", std::to_string(pass_height)},
+    });
+    Print print;
+    Model model;
+    Test::init_print({Test::cube(20)}, print, model, config);
+    ModelVolume *volume = model.objects.front()->volumes.front();
+    // Paint the side facing +X.
+    TriangleSelector  selector(volume->mesh());
+    const auto       &its = volume->mesh().its;
+    const double      max = volume->mesh().bounding_box().max.x();
+    size_t            painted = 0;
+    for (size_t facet = 0; facet < its.indices.size(); ++ facet) {
+        bool on_side = true;
+        for (int corner = 0; corner < 3; ++ corner)
+            on_side = on_side && std::abs(its.vertices[its.indices[facet][corner]].x() - max) < 1e-3;
+        if (on_side) {
+            selector.set_facet(int(facet), EnforcerBlockerType::Extruder2);
+            ++ painted;
+        }
+    }
+    REQUIRE(painted == 2);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    print.apply(model, config);
+    print.process();
+
+    const Layer              &layer = middle_layer(print);
+    const std::vector<size_t> own { pass_count, 0, pass_count, pass_count };
+    const std::vector<size_t> past { 0, pass_count, 0, 0 };
+    CHECK(passes_along_sides(layer, 1) == own);
+    CHECK(passes_along_sides(layer, 2) == past);
 }

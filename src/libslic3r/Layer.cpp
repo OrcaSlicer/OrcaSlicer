@@ -8,6 +8,7 @@
 #include "ExtrusionEntityCollection.hpp"
 #include "Exception.hpp"
 #include "Flow.hpp"
+#include "Line.hpp"
 #include "Polyline.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
@@ -621,16 +622,35 @@ void Layer::make_perimeters()
 // Orca: Appends the runs of the closed `loop` inside `zone` to `out`, as a loop if all of it is inside.
 static void append_fine_layer_loop(const Polygon &loop, const ExPolygons &zone, const ExtrusionPath &templ, ExtrusionEntityCollection &out)
 {
+    const Polygons zone_polygons = to_polygons(zone);
     // Start the loop outside the zone if it leaves it, so that no run is cut at the first point.
     const auto outside = std::find_if(loop.points.begin(), loop.points.end(), [&zone](const Point &point) {
         return std::none_of(zone.begin(), zone.end(), [&point](const ExPolygon &expoly) { return expoly.contains(point); });
     });
-    const Polyline source = outside == loop.points.end() ? loop.split_at_first_point() : loop.split_at_index(int(outside - loop.points.begin()));
-    Polylines      runs   = intersection_pl(source, to_polygons(zone));
+    Polyline source = outside == loop.points.end() ? loop.split_at_first_point() : loop.split_at_index(int(outside - loop.points.begin()));
+    bool     whole  = false;
+    if (outside == loop.points.end()) {
+        // All points are inside, but an edge between two of them may still leave the zone, as along a side of a box
+        // painted in another filament. Start there then: taken for a whole loop, the run would be closed across that side.
+        const Polylines gaps = diff_pl(source, zone_polygons);
+        const auto      gap  = std::max_element(gaps.begin(), gaps.end(), [](const Polyline &l, const Polyline &r) { return l.length() < r.length(); });
+        whole = gap == gaps.end() || gap->length() < scale_(0.01);
+        if (! whole) {
+            const Point start   = (gap->points[0] + gap->points[1]) / 2;
+            size_t      nearest = 0;
+            for (size_t idx = 1; idx + 1 < source.size(); ++ idx)
+                if (Line::distance_to_squared(start, source.points[idx], source.points[idx + 1]) <
+                    Line::distance_to_squared(start, source.points[nearest], source.points[nearest + 1]))
+                    nearest = idx;
+            Polygon rotated = loop;
+            rotated.points.insert(rotated.points.begin() + nearest + 1, start);
+            source = rotated.split_at_index(int(nearest + 1));
+        }
+    }
+    Polylines runs = whole ? Polylines{ source } : intersection_pl(source, zone_polygons);
     if (runs.empty())
         return;
-    const bool whole = outside == loop.points.end() && runs.size() == 1;
-    if (! whole && outside != loop.points.end())
+    if (! whole)
         restore_source_path_order(source, runs);
     for (const Polyline &run : runs) {
         // A stub no longer than it is wide would only leave a blob.
