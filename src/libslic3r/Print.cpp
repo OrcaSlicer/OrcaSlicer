@@ -3279,7 +3279,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("One or more object were assigned an extruder that the printer does not have.")};
 #endif
 
-        auto validate_extrusion_width = [this, min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
+        auto validate_extrusion_width = [this](const ConfigBase &config, const char *opt_key, double layer_height,
+                                              double min_nozzle_diameter, double max_nozzle_diameter, std::string &err_msg) -> bool {
             double extrusion_width_min = config.get_abs_value(opt_key, min_nozzle_diameter);
             double extrusion_width_max = config.get_abs_value(opt_key, max_nozzle_diameter);
             if (m_config.multi_nozzle_diameter_mode.value) {
@@ -3394,27 +3395,59 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             if (layer_height > min_nozzle_diameter)
                 return {L("Layer height cannot exceed nozzle diameter."), object, "layer_height"};
 
-            // Validate extrusion widths.
+            // For per-tool heights the grid is only a slicing increment. Compare each
+            // width (including a default inherited from the object) with the bead
+            // deposited by that role's nozzle, using that same nozzle for percentages.
+            const bool per_tool = has_extruder_layer_heights(*object);
+            const double base_height = object->config().layer_height.value;
+            const double reference_nozzle = object->slicing_parameters().automatic_reference_nozzle;
             std::string err_msg;
-            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))
-            	return {err_msg, object, "line_width"};
-            if (object->has_support() || object->has_raft()) {
-                if (!validate_extrusion_width(object->config(), "support_line_width", layer_height, err_msg))
-                    return {err_msg, object, "support_line_width"};
+            auto invalid_width = [&](const ConfigBase &config, const char *key, unsigned int filament, double height,
+                                     bool inherit = true) -> const char * {
+                if (!per_tool)
+                    return validate_extrusion_width(config, key, layer_height, min_nozzle_diameter, max_nozzle_diameter, err_msg) ? nullptr : key;
+                const double nozzle = nozzle_diameter_for_filament(m_config, filament, filament_map_assigns_tools());
+                if (inherit && config.option<ConfigOptionFloatOrPercent>(key)->value == 0.)
+                    return validate_extrusion_width(object->config(), "line_width", height, nozzle, nozzle, err_msg) ? nullptr : "line_width";
+                return validate_extrusion_width(config, key, height, nozzle, nozzle, err_msg) ? nullptr : key;
+            };
+            if (!per_tool && invalid_width(object->config(), "line_width", 0, layer_height))
+                return {err_msg, object, "line_width"};
+            if (object->has_support_material()) {
+                for (int filament : {object->config().support_filament.value, object->config().support_interface_filament.value}) {
+                    const double height = per_tool ? extruder_layer_height_for_filament(m_config, filament, base_height, reference_nozzle) : layer_height;
+                    if (const char *key = invalid_width(object->config(), "support_line_width", filament, height))
+                        return {err_msg, object, key};
+                }
             }
-            for (const char *opt_key : { "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width", "top_surface_line_width"})
-				for (const PrintRegion &region : object->all_regions())
-                    if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
-		            	return  {err_msg, object, opt_key};
-            // Only the Locked Zag sparse infill prints skin and skeleton lines.
-            for (const PrintRegion &region : object->all_regions())
-                if (region.config().sparse_infill_pattern == ipLockedZag)
-                    for (const char *opt_key : { "skin_infill_line_width", "skeleton_infill_line_width" })
-                        if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
-                            return {err_msg, object, opt_key};
 
             const bool allow_thin_bridge_width = object->config().thick_bridges && object->config().thick_internal_bridges;
             for (const PrintRegion &region : object->all_regions()) {
+                const auto &config = region.config();
+                const auto role_height = [&](FlowRole role) {
+                    return per_tool ? region_layer_height_for_filament(m_config, config, region.extruder(role), base_height, reference_nozzle) : layer_height;
+                };
+                const bool sparse = config.sparse_infill_density.value > 0.;
+                const bool solid = sparse || config.top_shell_layers > 0 || config.bottom_shell_layers > 0;
+                const struct { const char *key; FlowRole role; bool used; } widths[] = {
+                    {"inner_wall_line_width", frPerimeter, config.wall_loops > 1},
+                    {"outer_wall_line_width", frExternalPerimeter, config.wall_loops > 0},
+                    {"sparse_infill_line_width", frInfill, sparse},
+                    {"internal_solid_infill_line_width", frSolidInfill, solid},
+                    {"top_surface_line_width", frTopSolidInfill, config.top_shell_layers > 0}
+                };
+                for (const auto &width : widths) {
+                    if (per_tool && !width.used)
+                        continue;
+                    if (const char *key = invalid_width(config, width.key, region.extruder(width.role), role_height(width.role)))
+                        return {err_msg, object, key};
+                }
+                // Only the Locked Zag sparse infill prints skin and skeleton lines.
+                if (config.sparse_infill_pattern == ipLockedZag && (!per_tool || sparse))
+                    for (const char *key : {"skin_infill_line_width", "skeleton_infill_line_width"})
+                        if (invalid_width(config, key, region.extruder(frInfill), role_height(frInfill), false))
+                            return {err_msg, object, key};
+
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
                     const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->filament_map_assigns_tools());
@@ -3426,7 +3459,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                         return { err_msg, object, "bridge_line_width" };
                     }
                     // A bridge as wide as the layer is tall is a round strand, the same as a thick bridge.
-                    if (!allow_thin_bridge_width && bridge_width < layer_height) {
+                    if (!allow_thin_bridge_width && bridge_width < role_height(bridge_role)) {
                         err_msg = L("Line width too small");
                         return { err_msg, object, "bridge_line_width" };
                     }
