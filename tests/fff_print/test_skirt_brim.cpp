@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -1155,6 +1156,134 @@ TEST_CASE("Belt brim of each object precedes its perimeters on its own filament"
         REQUIRE(peri_first.count(tool) == 1);
         CHECK(brim_first.at(tool) < peri_first.at(tool));
     }
+}
+
+TEST_CASE("Belt brim of an object with a mixed filament prints with one of its components", "[SkirtBrim][belt][Regression]")
+{
+    const std::string sequence  = GENERATE(as<std::string>{}, "by layer", "by object");
+    const int         sublayers = GENERATE(0, 1);
+    CAPTURE(sequence, sublayers);
+    // Two cubes along the belt: by layer, the bands below the first layer of the second one print on layers of the
+    // first.
+    const auto slice_with = [&](int filament) {
+        // Filament 3 is a mix of filaments 1 and 2.
+        DynamicPrintConfig config = belt_brim_multifilament_config(3, {
+            { "print_sequence",                   sequence },
+            { "brim_type",                        "outer_only" },
+            { "brim_width",                       10 },
+            { "leading_brim_length",              30 },
+            { "brim_object_gap",                  0 },
+            { "filament_is_mixed",                "0,0,1" },
+            { "filament_mixed_components",        ";;1,2" },
+            { "filament_mixed_sublayer_ratios",   ";;0.5,0.5" },
+            { "filament_mixed_gradient",          "0,0,0" },
+            { "filament_mixed_gradient_range",    ";;" },
+            { "filament_mixed_gradient_curve",    ";;" },
+            { "filament_mixed_gradient_per_part", "0,0,0" },
+            { "enable_mixed_color_sublayer",      sublayers },
+            { "outer_wall_filament_id",           filament },
+            { "inner_wall_filament_id",           filament },
+            { "sparse_infill_filament_id",        filament },
+            { "internal_solid_filament_id",       filament },
+            { "top_surface_filament_id",          filament },
+            { "bottom_surface_filament_id",       filament },
+        });
+        std::vector<TriangleMesh> meshes { cube(10), cube(10) };
+        meshes.back().translate(0.f, 40.f, 0.f);
+        const std::vector<Slic3r::ConfigBase::SetDeserializeItem> all_on { { "extruder", filament } };
+        const std::vector<std::vector<Slic3r::ConfigBase::SetDeserializeItem>> overrides { all_on, all_on };
+        Print print;
+        Model model;
+        init_print(std::move(meshes), print, model, config, &overrides, /*arrange=*/false);
+        print.process();
+        for (const PrintObject *object : print.objects()) {
+            REQUIRE(nonempty_belt_brim_layers(*object) > 0);
+            REQUIRE(belt_brim_apron_bands(*object) > 0);
+        }
+        return gcode(print);
+    };
+    // The length of the brim lines of each tool.
+    const auto brim_lengths = [](const std::string &gc) {
+        std::vector<double> lengths(3, 0.);
+        size_t              tool = 0;
+        GCodeReader reader;
+        reader.parse_buffer(gc, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            const std::string cmd(line.cmd());
+            if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit((unsigned char) cmd[1]))
+                tool = std::stoul(cmd.substr(1));
+            else if (line.extruding(self) && line.comment().find("brim") != std::string_view::npos)
+                lengths.at(tool) += line.dist_XY(self);
+        });
+        return lengths;
+    };
+
+    const std::vector<double> plain = brim_lengths(slice_with(1));
+    const std::string         gc    = slice_with(3);
+    const std::vector<double> mixed = brim_lengths(gc);
+    REQUIRE(plain[0] > 0.);
+    // Every band is there, once.
+    CHECK_THAT(mixed[0] + mixed[1], Catch::Matchers::WithinRel(plain[0], 1e-6));
+    CHECK(mixed[2] == 0.);
+    // Only the first layer is not split into sublayers. On the others the brim takes the filament of the top one.
+    if (sublayers)
+        CHECK(mixed[0] < 0.05 * mixed[1]);
+    CHECK(belt_tools_for_role(gc, "perimeter") == std::set<int>{ 0, 1 });
+}
+
+TEST_CASE("Belt brim needs no filament change beyond those of the tool ordering", "[SkirtBrim][belt][Regression]")
+{
+    // The brim of the first cube does not print with its walls: its filament is a chosen one, or the walls are on
+    // filament 4, a mix of filaments 1 and 2 split into sublayers. The second cube has filament 3 on the same layers.
+    const bool mixed = GENERATE(false, true);
+    CAPTURE(mixed);
+    DynamicPrintConfig config = belt_brim_multifilament_config(4, {
+        { "print_sequence",                   "by layer" },
+        { "brim_type",                        "outer_only" },
+        { "brim_width",                       4 },
+        { "brim_object_gap",                  0 },
+        { "filament_is_mixed",                "0,0,0,1" },
+        { "filament_mixed_components",        ";;;1,2" },
+        { "filament_mixed_sublayer_ratios",   ";;;0.5,0.5" },
+        { "filament_mixed_gradient",          "0,0,0,0" },
+        { "filament_mixed_gradient_range",    ";;;" },
+        { "filament_mixed_gradient_curve",    ";;;" },
+        { "filament_mixed_gradient_per_part", "0,0,0,0" },
+        { "enable_mixed_color_sublayer",      1 },
+    });
+    const auto all_on = [](int filament) {
+        std::vector<Slic3r::ConfigBase::SetDeserializeItem> items { { "extruder", filament } };
+        for (const char *key : { "outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+                "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id" })
+            items.emplace_back(key, filament);
+        return items;
+    };
+    std::vector<std::vector<Slic3r::ConfigBase::SetDeserializeItem>> overrides { all_on(mixed ? 4 : 1), all_on(3) };
+    if (! mixed)
+        overrides.front().emplace_back("brim_filament_id", 2);
+    std::vector<TriangleMesh> meshes { cube(10), cube(10) };
+    meshes.back().translate(30.f, 0.f, 0.f);
+    Print print;
+    Model model;
+    init_print(std::move(meshes), print, model, config, &overrides, /*arrange=*/false);
+    print.process();
+    const std::string gc = gcode(print);
+    REQUIRE(belt_tools_for_role(gc, "brim").count(1) == 1);
+
+    std::vector<int> planned;
+    for (const LayerTools &layer : print.tool_ordering())
+        for (const unsigned int extruder : layer.extruders)
+            if (planned.empty() || planned.back() != int(extruder))
+                planned.emplace_back(int(extruder));
+    std::vector<int> printed;
+    GCodeReader reader;
+    reader.parse_buffer(gc, [&printed](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit((unsigned char) cmd[1]))
+            if (const int tool = std::stoi(cmd.substr(1)); printed.empty() || printed.back() != tool)
+                printed.emplace_back(tool);
+    });
+    REQUIRE(planned.size() > 10);
+    CHECK(printed == planned);
 }
 
 // D - the belt-brim predicate must not fire on a request that produces no belt brim.

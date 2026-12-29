@@ -2393,6 +2393,22 @@ void GCode::PlaceholderParserIntegration::validate_output_vector_variables()
     }
 }
 
+// 0-based filament that prints the belt brim of an object on a layer. For a mixed filament it is a component, the one
+// printed last where the layer is split into sublayers: no lower one then prints beside a brim line of full height.
+static unsigned int belt_brim_extruder(const PrintObject &object, const LayerTools &layer_tools)
+{
+    const unsigned int filament = object.belt_brim_filament() - 1; // 1-based there
+    const LayerTools::MixedSubLayerGroup *group = layer_tools.mixed_group_by_slot(filament);
+    return group != nullptr ? group->components_0based.back() : layer_tools.resolve_mixed(filament);
+}
+
+// Whether a band of the object's belt brim prints on an object layer.
+static bool has_belt_brim_band(const PrintObject &object, const Layer &object_layer)
+{
+    const std::vector<ExtrusionEntityCollection> &by_layer = object.belt_brim_by_layer();
+    return object_layer.id() < by_layer.size() && ! by_layer[object_layer.id()].empty();
+}
+
 // Collect pairs of object_layer + support_layer sorted by print_z.
 // object_layer & support_layer are considered to be on the same print_z, if they are not further than EPSILON.
 // Belt printers: whether an object layer writes anything, its own extrusions or a belt
@@ -2400,15 +2416,7 @@ void GCode::PlaceholderParserIntegration::validate_output_vector_variables()
 // that do not) and the layer count.
 static bool belt_object_layer_prints_something(const PrintObject &object, const Layer &layer)
 {
-    if (layer.has_extrusions())
-        return true;
-    if (object.has_belt_brim()) {
-        const auto  &by_layer = object.belt_brim_by_layer();
-        const size_t id       = layer.id();
-        if (id < by_layer.size() && ! by_layer[id].empty())
-            return true;
-    }
-    return false;
+    return layer.has_extrusions() || (object.has_belt_brim() && has_belt_brim_band(object, layer));
 }
 
 std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObject& object, bool skip_empty_first_layer)
@@ -3719,6 +3727,9 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         print_object_instance_sequential_active = print_object_instances_ordering.begin();
         first_has_extrude_print_object          = print_object_instance_sequential_active;
         bool find_fist_non_support_filament = false;
+        // The filaments assigned in the print, with the components of a mixed filament instead of its slot.
+        std::vector<unsigned int> writer_filaments = expand_mixed_filaments(print.extruders(),
+            print.config().filament_is_mixed.values, print.config().filament_mixed_components.values);
         for (; print_object_instance_sequential_active != print_object_instances_ordering.end(); ++ print_object_instance_sequential_active) {
             auto cached_ordering = use_seq_dynamic_cache ? seq_dynamic_orderings.find((*print_object_instance_sequential_active)->print_object) : seq_dynamic_orderings.end();
             if (cached_ordering != seq_dynamic_orderings.end()) {
@@ -3727,6 +3738,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 tool_ordering = ToolOrdering(*(*print_object_instance_sequential_active)->print_object, initial_extruder_id);
                 tool_ordering.sort_and_build_data(*(*print_object_instance_sequential_active)->print_object,initial_extruder_id);
             }
+            append(writer_filaments, tool_ordering.all_extruders());
             // Each instance prints the object's layers separately.
             m_layer_count += count_printed_layers(std::vector<const PrintObject *>{(*print_object_instance_sequential_active)->print_object}, tool_ordering);
             float temp_max_additional_fan = tool_ordering.cal_max_additional_fan(print.config());
@@ -3746,17 +3758,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
             // No object to print was found, cancel the G-code export.
             throw Slic3r::SlicingError(_(L("No object can be printed. It may be too small.")));
         // We don't allow switching of extruders per layer by Model::custom_gcode_per_print_z in sequential mode.
-        // Use the extruder IDs collected from Regions.
-        auto writer_filaments = print.extruders();
-        if (std::any_of(print.objects().begin(), print.objects().end(),
-                [](const PrintObject *object) { return organic_support_needs_final_check(*object); })) {
-            // Organic's resolved footing check requires the same physical components in the writer.
-            // A virtual slot in this inventory can otherwise alias a missing component in Release.
-            // TODO: a temporary limit to Organic. Any sequential print with a mixed filament can miss a component
-            // here, whatever its support; expand them for every support type once each is tested with it.
-            writer_filaments = expand_mixed_filaments(writer_filaments, print.config().filament_is_mixed.values,
-                print.config().filament_mixed_components.values);
-        }
+        // Use the extruder IDs collected from Regions and those of the tool orderings, which can also print the prime
+        // tower's own filament or the slot of a mixed filament that lost a component. The list has to hold every filament
+        // printed: the writer takes the next one for one missing there, or reads past the end.
+        sort_remove_duplicates(writer_filaments);
         this->set_extruders(writer_filaments);
 
         has_wipe_tower = print.has_wipe_tower() && tool_ordering.has_wipe_tower();
@@ -5902,8 +5907,10 @@ void GCode::_print_first_layer_extruder_temperatures(GCodeOutputStream &file, Pr
             if (temp > 0)
                 file.write(m_writer.set_temperature(temp, wait, first_printing_extruder_id));
         } else {
-            // Set temperatures of all the printing extruders.
-            for (unsigned int tool_id : print.extruders()) {
+            // Set temperatures of all the printing extruders: those the writer knows. Print::extruders() also has the
+            // slot of a mixed filament, which is no tool, and filaments that print nothing. When the writer knows only
+            // filament 1 it names no tool, so that filament 1 would take their temperature.
+            for (unsigned int tool_id : m_writer.extruder_ids()) {
                 int temp = print.config().nozzle_temperature_initial_layer.get_at(get_filament_config_index((int)tool_id));
                 if (m_ooze_prevention.enable && tool_id != first_printing_extruder_id) {
                     if (print.config().idle_temperature.get_at(tool_id) == 0)
@@ -6384,11 +6391,7 @@ std::string GCode::generate_object_brim(
     // layer are emitted here; those below the object's first layer are apron and go
     // through process_belt_brim_layer() instead.
     if (object.has_belt_brim()) {
-        if (object_layer == nullptr)
-            return {};
-        const std::vector<ExtrusionEntityCollection> &by_layer = object.belt_brim_by_layer();
-        const size_t layer_idx = object_layer->id();
-        if (layer_idx >= by_layer.size() || by_layer[layer_idx].empty())
+        if (object_layer == nullptr || ! has_belt_brim_band(object, *object_layer))
             return {};
         std::string gcode;
         // The band geometry is in the object's local slicing frame, exactly like its
@@ -6405,7 +6408,7 @@ std::string GCode::generate_object_brim(
         this->set_origin(unscale(offset));
         this->on_set_origin(&object, offset);
         m_avoid_crossing_perimeters.use_external_mp();
-        for (const ExtrusionEntity *ee : by_layer[layer_idx].entities)
+        for (const ExtrusionEntity *ee : object.belt_brim_by_layer()[object_layer->id()].entities)
             if (ee != nullptr)
                 gcode += this->extrude_entity(*ee, "brim");
         m_avoid_crossing_perimeters.use_external_mp(false);
@@ -6593,7 +6596,7 @@ LayerResult GCode::process_belt_brim_layer(
     for (const unsigned int brim_extruder : layer_tools.extruders) {
         if (m_writer.filament() == nullptr || m_writer.filament()->id() != brim_extruder)
             gcode += this->set_extruder(brim_extruder, print_z);
-        gcode += this->emit_belt_brim_bands(print, layers, single_object_instance_idx, brim_extruder);
+        gcode += this->emit_belt_brim_bands(print, layers, layer_tools, single_object_instance_idx, brim_extruder);
     }
 
     result.gcode = std::move(gcode);
@@ -6608,6 +6611,7 @@ LayerResult GCode::process_belt_brim_layer(
 // object layer, takes the ordinary path, and the band would be silently dropped.
 std::string GCode::emit_belt_brim_bands(const Print                     &print,
                                         const std::vector<LayerToPrint> &layers,
+                                        const LayerTools                &layer_tools,
                                         const size_t                     single_object_instance_idx,
                                         const unsigned int               extruder_id)
 {
@@ -6617,8 +6621,7 @@ std::string GCode::emit_belt_brim_bands(const Print                     &print,
         if (band == nullptr || band->fills.empty() || ltp.original_object == nullptr)
             continue;
         const PrintObject &object = *ltp.original_object;
-        // belt_brim_filament() is 1-based.
-        if (! object.has_belt_brim() || static_cast<unsigned int>(object.belt_brim_filament() - 1) != extruder_id)
+        if (! object.has_belt_brim() || belt_brim_extruder(object, layer_tools) != extruder_id)
             continue;
         // Speeds, flow and retraction all read m_config.
         m_config.apply(print.default_region_config());
@@ -7873,8 +7876,39 @@ LayerResult GCode::process_layer(
     // object/support layer) whose brim filament is this pass's extruder, so each band
     // prints in the correct tool's pass (Finding B).  extruder_id is 0-based (the
     // reindexed tool domain).
-    auto emit_belt_brim_for_extruder = [this, &print, &layers, single_object_instance_idx](unsigned int extruder_id) -> std::string {
-        return this->emit_belt_brim_bands(print, layers, single_object_instance_idx, extruder_id);
+    auto emit_belt_brim_for_extruder = [this, &print, &layers, &layer_tools,
+                                        single_object_instance_idx](unsigned int extruder_id) -> std::string {
+        return this->emit_belt_brim_bands(print, layers, layer_tools, single_object_instance_idx, extruder_id);
+    };
+
+    // Emit the coincident bands that no InstanceVisit printed, each once: those extruder_id prints, or all of them.
+    // A visit misses the band of an object that prints nothing else with the brim filament: a lead-in slice without
+    // extrusions, a chosen brim filament, or a mixed filament split into sublayers, whose visits are kept by its slot.
+    auto emit_left_belt_brims = [&](std::optional<unsigned int> extruder_id) -> std::string {
+        std::string brims;
+        const Vec2d saved_origin = m_origin;
+        for (const LayerToPrint &ltp : layers) {
+            const PrintObject *obj = ltp.original_object;
+            if (obj == nullptr || ! obj->has_belt_brim() || ltp.object_layer == nullptr ||
+                ! has_belt_brim_band(*obj, *ltp.object_layer))
+                continue;
+            const size_t       ltp_idx = size_t(&ltp - layers.data());
+            const unsigned int brim0   = belt_brim_extruder(*obj, layer_tools);
+            if (extruder_id && *extruder_id != brim0)
+                continue;
+            const size_t       i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
+            const size_t       i_end   = std::min(obj->instances().size(),
+                                                  single_object_instance_idx == size_t(-1) ? size_t(-1) : i_begin + 1);
+            for (size_t instance_id = i_begin; instance_id < i_end; ++ instance_id) {
+                if (! belt_brim_emitted.insert({ ltp_idx, instance_id }).second)
+                    continue;
+                if (m_writer.filament() == nullptr || m_writer.filament()->id() != brim0)
+                    brims += this->set_extruder(brim0, print_z);
+                brims += generate_object_brim(print, *obj, instance_id, first_layer, brim0, ltp.object_layer);
+            }
+        }
+        this->set_origin(saved_origin);
+        return brims;
     };
 
     for (unsigned int extruder_id : layer_extruders)
@@ -8041,10 +8075,9 @@ LayerResult GCode::process_layer(
                     const PrintObject &vobj = instance_to_print.print_object;
                     if (vobj.has_belt_brim()) {
                         // Coincident belt brim: emit once, only in this object's brim-filament
-                        // pass (extruder_id and belt_brim_filament()-1 are both 0-based here),
-                        // and dedup on the LayerToPrint index (not Layer::id()) so the orphan
+                        // pass, and dedup on the LayerToPrint index (not Layer::id()) so the orphan
                         // sweep below never re-emits it.
-                        if (extruder_id == (unsigned int)(vobj.belt_brim_filament() - 1) &&
+                        if (extruder_id == belt_brim_extruder(vobj, layer_tools) &&
                             belt_brim_emitted.insert({ instance_to_print.layer_id, instance_to_print.instance_id }).second)
                             gcode += generate_object_brim(print, vobj, instance_to_print.instance_id, first_layer, extruder_id,
                                                           layer_to_print.object_layer);
@@ -8533,41 +8566,18 @@ LayerResult GCode::process_layer(
             m_need_change_layer_lift_z = true;
         }
 
+        // In the pass of their filament: after the last one they would need a change the tool ordering does not plan.
+        if (print.has_belt_brim() && layer_tools.in_layer_extruders.empty())
+            gcode += emit_left_belt_brims(extruder_id);
     }
 
     // The codes that come after the last extrusion of the layer.
     while (m_in_layer.layer_tools != nullptr)
         gcode += this->emit_in_layer_code(false);
 
-    // Belt brim orphan sweep (Finding C).  A coincident belt_brim_by_layer band lives on
-    // an object layer, but that layer can yield no InstanceVisit above - a zero-extrusion
-    // lead-in slice with no coinciding support - so the in-visit emit never fired and the
-    // band would be dropped.  Emit any such band exactly once here, keyed the same way as
-    // the in-visit emit so already-printed bands are skipped.  These orphan layers carry
-    // no object material, so ending on the brim's position is harmless; we still save and
-    // restore m_origin, and only toolchange when the brim filament differs from the active
-    // one - a no-op on single-extruder prints, keeping their output unchanged.
-    if (print.has_belt_brim()) {
-        const Vec2d saved_origin = m_origin;
-        for (const LayerToPrint &ltp : layers) {
-            const PrintObject *obj = ltp.original_object;
-            if (obj == nullptr || ! obj->has_belt_brim() || ltp.object_layer == nullptr)
-                continue;
-            const size_t       ltp_idx = size_t(&ltp - layers.data());
-            const unsigned int brim0   = (unsigned int)(obj->belt_brim_filament() - 1);
-            const size_t       i_begin = single_object_instance_idx == size_t(-1) ? 0 : single_object_instance_idx;
-            const size_t       i_end   = single_object_instance_idx == size_t(-1) ? obj->instances().size()
-                                                                                 : single_object_instance_idx + 1;
-            for (size_t instance_id = i_begin; instance_id < i_end && instance_id < obj->instances().size(); ++ instance_id) {
-                if (! belt_brim_emitted.insert({ ltp_idx, instance_id }).second)
-                    continue;
-                if (m_writer.filament() == nullptr || m_writer.filament()->id() != brim0)
-                    gcode += this->set_extruder(brim0, print_z);
-                gcode += generate_object_brim(print, *obj, instance_id, first_layer, brim0, ltp.object_layer);
-            }
-        }
-        this->set_origin(saved_origin);
-    }
+    // Belt brim orphan sweep: the bands left by a layer that changes filaments inside its only pass.
+    if (print.has_belt_brim())
+        gcode += emit_left_belt_brims(std::nullopt);
 
     if (first_layer) {
         for (auto iter = by_extruder.begin(); iter != by_extruder.end(); ++iter) {

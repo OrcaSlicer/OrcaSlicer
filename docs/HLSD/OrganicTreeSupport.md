@@ -1390,12 +1390,9 @@ heights where the arcs fitted to the paths stand on nothing and the raw paths do
 not, or the other way round. The exception is switching mixed filaments off
 altogether, which regenerates every such support: the final check puts the tops
 a mixed filament prints at the heights of its sublayers, so the warning it
-leaves may not be the one generation finds. For a sequential job requiring this
-check, the writer's filament inventory also expands virtual mixed slots to their
-physical components. Otherwise a component selected by the plan may be absent
-from the writer and inherit a different slot's flow calibration. Merged layers
-use the same first object layer as the exporter when indexing the published
-nozzle grouping. Contoured paths use their actual printed Z, including paths
+leaves may not be the one generation finds. Merged layers use the same first
+object layer as the exporter when indexing the published nozzle grouping.
+Contoured paths use their actual printed Z, including paths
 displaced out of their nominal layer's height band. Sloped segments are clipped
 to the root's Z gap before projecting their finite-width material onto XY.
 Actual height bounds and planar footprints are cached for each check; model

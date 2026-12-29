@@ -531,6 +531,7 @@ protected:
     std::string emit_belt_brim_bands(
         const Print                     &print,
         const std::vector<LayerToPrint> &layers,
+        const LayerTools                &layer_tools,
         const size_t                     single_object_instance_idx,
         const unsigned int               extruder_id);
 
