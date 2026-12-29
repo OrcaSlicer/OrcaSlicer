@@ -50,6 +50,10 @@ public:
     bool get_storage(wxArrayString &storage_path, wxArrayString &storage_name) const override;
     const std::string& get_apikey() const { return m_apikey; }
     const std::string& get_cafile() const { return m_cafile; }
+    // The URL of `path` (no leading slash) on this host.
+    std::string url(const std::string &path) const { return make_url(path); }
+    // A request to `path` with this host's credentials, a POST if there is a JSON body to send.
+    Http request(const std::string &path, const std::string &json_body = {}) const;
 
 protected:
     std::string m_host;

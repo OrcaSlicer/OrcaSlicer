@@ -58,6 +58,18 @@ void Moonraker::set_auth(Http &http) const
         http.ca_file(m_cafile);
 }
 
+Http Moonraker::request(const std::string &path, const std::string &json_body) const
+{
+    auto http = json_body.empty() ? Http::get(make_url(path)) : Http::post(make_url(path));
+    set_auth(http);
+    if (!json_body.empty())
+        http.header("Content-Type", "application/json").set_post_body(json_body);
+#ifdef WIN32
+    http.ssl_revoke_best_effort(m_ssl_revoke_best_effort);
+#endif
+    return http;
+}
+
 bool Moonraker::test(wxString &msg) const
 {
     //ORCA: Moonraker's /server/info returns
