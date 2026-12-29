@@ -38,6 +38,7 @@ add_executable(${_TEST_NAME}_tests
     test_ams_item.cpp
     test_device_manager_integration.cpp
     test_device_answers.cpp
+    bambu_reports.hpp
     moonraker_agent_access.hpp
     test_agent_file_backend.cpp
     test_web_media_controller.cpp
