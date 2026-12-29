@@ -9846,8 +9846,15 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
     shader->set_uniform("inv_projection_matrix", inv_projection_matrix);
     const Vec3d up_view = (camera.get_view_matrix().matrix().block<3, 3>(0, 0) * Vec3d::UnitZ()).normalized();
     shader->set_uniform("up_view", up_view);
-    const bool toolpaths = m_canvas_type == ECanvasType::CanvasPreview && m_render_preview;
-    shader->set_uniform("layer_height", toolpaths ? m_gcode_viewer.get_smoothed_layer_height() : 0.0f);
+    // The unit is set in any case, as a sampler of another type must not be left on that of the color texture.
+    Vec3f heights_origin = Vec3f::Zero();
+    Vec3f heights_cell_size = Vec3f::Zero();
+    if (m_canvas_type == ECanvasType::CanvasPreview && m_render_preview)
+        m_gcode_viewer.bind_layer_heights(2, heights_origin, heights_cell_size);
+    shader->set_uniform("layer_heights", 2);
+    shader->set_uniform("layer_heights_origin", heights_origin);
+    shader->set_uniform("layer_heights_cell_size", heights_cell_size);
+    shader->set_uniform("inv_view_matrix", Matrix4d(camera.get_view_matrix().matrix().inverse()));
 
     glsafe(::glActiveTexture(GL_TEXTURE0));
     glsafe(::glBindTexture(GL_TEXTURE_2D, m_ssao_color_texture_id));
@@ -9865,6 +9872,9 @@ void GLCanvas3D::_render_ssao_pass(unsigned int width, unsigned int height)
         glsafe(::glDisable(GL_STENCIL_TEST));
         glsafe(::glStencilMask(0xFF));
     }
+    glsafe(::glActiveTexture(GL_TEXTURE2));
+    glsafe(::glBindTexture(GL_TEXTURE_3D, 0));
+    glsafe(::glActiveTexture(GL_TEXTURE1));
     glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
     glsafe(::glActiveTexture(GL_TEXTURE0));
     glsafe(::glBindTexture(GL_TEXTURE_2D, 0));

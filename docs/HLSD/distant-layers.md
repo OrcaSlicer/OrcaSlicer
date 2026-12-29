@@ -88,11 +88,18 @@ difference in its light shows as a stray line across the wall. Two things keep i
 
 The box does not take away all relief: where the walls slope, the layers are still steps, and the strip is
 a groove. SSAO compares each pixel with neighbors a few pixels away, so it takes both for creases and
-darkens some rows and not others. `GLCanvas3D` gives it the mean layer height, and where the layers are
-less than 4 to 6 pixels high, `ssao.fs` finds the surface they form together from the neighbors it samples
-anyway, and leaves out what rises from it by less than about the width of an extrusion. What stays dark is
+darkens some rows and not others. `ssao.fs` therefore finds the surface the layers form together from the
+neighbors it samples anyway, and with the height of the layers there, how far apart the extrusions are: a
+layer on a wall, the width of a line on a top surface. Where that is less than 4 to 6 pixels, it leaves out
+what rises from the surface by less than about the width of an extrusion. What stays dark is
 where one part of the model is behind another. Fine creases of the model lose their shade as well, since at
 that size they cannot be told from the layers.
+
+A pass over the finished picture only knows where a pixel is, not what extrusion it shows, and one height
+does not do for a whole print: objects and supports may each have their own, and variable layer height
+changes it along an object. `LayerHeights` therefore keeps the lowest height in each cell of a coarse grid
+over the print, 4 x 4 x 1 mm or larger, which `ssao.fs` reads from a 3D texture. It is made the first time
+SSAO needs it.
 
 Section view fills the cut of an extrusion from its formula, not from what is drawn, so the fragment shader
 takes the same shape for it, from the diamond to the box. A cut narrower than the drawn extrusion would

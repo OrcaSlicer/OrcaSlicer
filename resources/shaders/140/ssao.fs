@@ -14,10 +14,13 @@ uniform float z_far;
 // expressed in view space, which is what tells a top surface from a wall.
 uniform mat4 inv_projection_matrix;
 uniform vec3 up_view;
-// The height in mm of the layers of the toolpaths, 0 to take their relief as any other. The steps
-// between layers a few pixels high are creases to this pass, which darkens some rows of pixels and
-// not others. See docs/HLSD/distant-layers.md.
-uniform float layer_height;
+// The height in mm of the layers of the toolpaths around each point, a cell size of 0 to take their
+// relief as any other. The steps between layers a few pixels high are creases to this pass, which
+// darkens some rows of pixels and not others. See docs/HLSD/distant-layers.md.
+uniform sampler3D layer_heights;
+uniform vec3 layer_heights_origin;
+uniform vec3 layer_heights_cell_size;
+uniform mat4 inv_view_matrix;
 
 in vec2 tex_coord;
 out vec4 frag_color;
@@ -45,16 +48,34 @@ vec3 view_normal(ivec2 pixel, vec3 p)
     return (len > 1e-8) ? n / len : vec3(0.0, 0.0, 1.0);
 }
 
-// How far apart the layers are at the given position: 1 where they are too thin for their relief to
-// be told from noise, 0 where it shows.
-float thin_layers(vec3 p)
+// The height of the layers around the given position, 0 where there are none to smooth.
+float get_layer_height(vec3 p)
 {
-    if (layer_height <= 0.0)
+    if (layer_heights_cell_size.x <= 0.0)
         return 0.0;
+    vec3 cell = floor(((inv_view_matrix * vec4(p, 1.0)).xyz - layer_heights_origin) / layer_heights_cell_size);
+    if (any(lessThan(cell, vec3(0.0))) || any(greaterThanEqual(cell, vec3(textureSize(layer_heights, 0)))))
+        return 0.0;
+    return texelFetch(layer_heights, ivec3(cell), 0).r;
+}
+
+// Whether the extrusions of a surface are too close on screen for their relief to be told from noise,
+// 1, or wide enough for it to show, 0. n is the normal of the surface and width that of an extrusion.
+float thin_extrusions(vec3 p, vec3 n, float layer_height, float width)
+{
     bool ortho = inv_projection_matrix[2][3] == 0.0;
     float pixel_size = 2.0 * inv_tex_size.y * inv_projection_matrix[1][1] * (ortho ? 1.0 : -p.z);
-    float up = dot(ortho ? vec3(0.0, 0.0, 1.0) : normalize(-p), up_view);
-    return 1.0 - smoothstep(4.0, 6.0, layer_height * sqrt(max(1.0 - up * up, 0.0)) / pixel_size);
+    vec3 to_camera = ortho ? vec3(0.0, 0.0, 1.0) : normalize(-p);
+    float up = dot(n, up_view);
+    float tilt = sqrt(max(1.0 - up * up, 0.0));
+    // One layer after the other up a wall, further apart the more it slopes, until they are the lines
+    // side by side of a top surface.
+    float spacing = min(layer_height / max(tilt, 1e-3), width);
+    // How much of it the view leaves: along the slope, or on a top surface, whose lines may run in any
+    // direction, along the one it shortens the most.
+    float along = dot(to_camera, up_view - up * n) / max(tilt, 1e-3);
+    float shown = mix(abs(dot(n, to_camera)), sqrt(max(1.0 - along * along, 0.0)), smoothstep(0.2, 0.4, tilt));
+    return 1.0 - smoothstep(4.0, 6.0, spacing * shown / pixel_size);
 }
 
 // The direction of the surface between two opposite neighbours, given from the centre. One of them
@@ -105,17 +126,21 @@ void main()
         deltas[i] = view_pos(pixel + offsets[i] * radius) - center_pos;
     }
 
-    // Over thin layers, the surface is the one they form together, taken from the neighbours several
-    // layers away, and what rises out of it by less than an extrusion is their relief.
-    float thin = thin_layers(center_pos);
+    // Over thin extrusions, the surface is the one they form together, taken from the neighbours several
+    // of them away, and what rises out of it by less than an extrusion is their relief.
     float relief = 0.0;
-    if (thin > 0.0) {
-        relief = thin * max(0.5, 2.5 * layer_height);
-        vec3 tx = tangent(deltas[0], deltas[1], relief) + tangent(deltas[8], deltas[9], relief);
-        vec3 ty = tangent(deltas[2], deltas[3], relief) + tangent(deltas[10], deltas[11], relief);
+    float layer_height = get_layer_height(center_pos);
+    if (layer_height > 0.0) {
+        float width = max(0.5, 2.5 * layer_height);
+        vec3 tx = tangent(deltas[0], deltas[1], width) + tangent(deltas[8], deltas[9], width);
+        vec3 ty = tangent(deltas[2], deltas[3], width) + tangent(deltas[10], deltas[11], width);
         vec3 n = cross(tx, ty);
-        if (dot(n, n) > 1e-12)
-            normal_center = normalize(mix(normal_center, normalize(n), thin));
+        if (dot(n, n) > 1e-12) {
+            n = normalize(n);
+            float thin = thin_extrusions(center_pos, n, layer_height, width);
+            relief = thin * width;
+            normal_center = normalize(mix(normal_center, n, thin));
+        }
     }
 
     // Calculate upward-facing factor (Z-up coordinate system)

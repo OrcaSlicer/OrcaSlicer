@@ -4,6 +4,7 @@
 ///|/
 #include "ViewerImpl.hpp"
 #include "../include/GCodeInputData.hpp"
+#include "LayerHeights.hpp"
 #ifndef ENABLE_OPENGL_ES
 #include "SegmentCulling.hpp"
 #endif // ENABLE_OPENGL_ES
@@ -1062,6 +1063,8 @@ void ViewerImpl::reset()
     delete_textures(m_distant_colors_tex_id);
     delete_buffers(m_distant_colors_buf_id);
     m_distant_colors_tex_size = 0;
+    delete_textures(m_layer_heights_tex_id);
+    m_layer_heights_tex_size = 0;
     delete_textures(m_colors_tex_id);
     delete_buffers(m_colors_buf_id);
     delete_textures(m_heights_widths_angles_tex_id);
@@ -1625,6 +1628,36 @@ void ViewerImpl::update_distant_colors()
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
 }
 #endif // ENABLE_OPENGL_ES
+
+bool ViewerImpl::bind_layer_heights(int texture_unit, Vec3& origin, Vec3& cell_size)
+{
+#ifdef ENABLE_OPENGL_ES
+    return false;
+#else
+    if (!m_settings.smooth_distant_layers || m_vertices.empty())
+        return false;
+
+    glsafe(glActiveTexture(GL_TEXTURE0 + texture_unit));
+    if (m_layer_heights_tex_id == 0) {
+        LayerHeights heights;
+        heights.build(m_vertices);
+        const std::array<size_t, 3>& size = heights.get_size();
+        m_layer_heights_origin = heights.get_origin();
+        m_layer_heights_cell_size = heights.get_cell_size();
+        m_layer_heights_tex_size = heights.get_heights().size() * sizeof(float);
+        glsafe(glGenTextures(1, &m_layer_heights_tex_id));
+        glsafe(glBindTexture(GL_TEXTURE_3D, m_layer_heights_tex_id));
+        glsafe(glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
+        glsafe(glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
+        glsafe(glTexImage3D(GL_TEXTURE_3D, 0, GL_R32F, static_cast<GLsizei>(size[0]), static_cast<GLsizei>(size[1]),
+                            static_cast<GLsizei>(size[2]), 0, GL_RED, GL_FLOAT, heights.get_heights().data()));
+    }
+    glsafe(glBindTexture(GL_TEXTURE_3D, m_layer_heights_tex_id));
+    origin = m_layer_heights_origin;
+    cell_size = m_layer_heights_cell_size;
+    return m_layer_heights_tex_size > 0;
+#endif // ENABLE_OPENGL_ES
+}
 
 void ViewerImpl::LayerColorsUniforms::init(unsigned int shader_id)
 {
@@ -2349,6 +2382,7 @@ size_t ViewerImpl::get_used_gpu_memory() const
     ret += m_height_width_angle_tex_size;
     ret += m_colors_tex_size;
     ret += m_distant_colors_tex_size;
+    ret += m_layer_heights_tex_size;
     ret += m_enabled_segments_tex_size;
     ret += m_enabled_options_tex_size;
     ret += m_enabled_segments_reduced_tex_size;

@@ -189,6 +189,11 @@ void Viewer::set_smooth_distant_layers(bool value)
     m_impl->set_smooth_distant_layers(value);
 }
 
+bool Viewer::bind_layer_heights(int texture_unit, Vec3& origin, Vec3& cell_size)
+{
+    return m_impl->bind_layer_heights(texture_unit, origin, cell_size);
+}
+
 void Viewer::set_reduced_detail_mode(EReducedDetailMode mode)
 {
     m_impl->set_reduced_detail_mode(mode);

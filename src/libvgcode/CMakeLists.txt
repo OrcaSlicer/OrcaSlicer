@@ -33,6 +33,8 @@ set(LIBVGCODE_SOURCES
 	src/ExtrusionRoles.hpp
 	src/ExtrusionRoles.cpp
 	src/GCodeInputData.cpp
+	src/LayerHeights.hpp
+	src/LayerHeights.cpp
 	src/Layers.hpp
 	src/Layers.cpp
 	src/OpenGLUtils.hpp
