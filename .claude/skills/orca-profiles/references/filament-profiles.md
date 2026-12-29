@@ -355,8 +355,8 @@ picks one of six keys, each with an `_initial_layer` twin: `cool_plate_temp`, `e
 `hot_plate_temp`, `textured_plate_temp`, `textured_cool_plate_temp` and `supertack_plate_temp`.
 
 `textured_cool_plate_temp` is the one most often forgotten. A non-BBL printer with
-`support_multi_bed_types` off hides the plate selector and uses the printer preset's `default_bed_type`
-(High Temp Plate, `hot_plate_temp`, when unset or invalid), but a loaded project or a CLI config can
+`support_multi_bed_types` off hides the plate selector and uses the `default_bed_type` of the printer preset
+or its model (High Temp Plate, `hot_plate_temp`, when unset or invalid), but a loaded project or a CLI config can
 still carry another plate. So set every plate the printer plausibly has, as the sibling presets in the
 bundle do.
 
