@@ -6,6 +6,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 #include <string>
+#include <tuple>
 #include <cctype>
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstddef>
@@ -1043,27 +1044,28 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         m_filament_presets_sizer->Clear(true);
         m_filament_preset.clear();
 
-        // Each printer must be listed exactly once. A preset with an empty "compatible_printers" list (e.g. the
-        // "@System" one of the filament library) matches every visible printer, so a printer that also has a
-        // dedicated preset with the same filament_id used to be listed twice.
-        // Keep one base preset per printer: a preset that names the printer explicitly wins over a generic one,
-        // and ties are resolved by preset name so that the result does not depend on the iteration order.
-        std::map<std::string, std::pair<Preset *, bool>> printer_to_base_preset; // printer name -> (preset, names the printer explicitly)
-        auto add_printer_preset = [&printer_to_base_preset](const std::string &printer_name, Preset *preset, bool is_printer_specific) {
-            auto res = printer_to_base_preset.emplace(printer_name, std::make_pair(preset, is_printer_specific));
-            if (res.second) return;
-            std::pair<Preset *, bool> &current = res.first->second;
-            const bool is_better = is_printer_specific != current.second ? is_printer_specific : preset->name < current.first->name;
-            if (!is_better) return;
-            BOOST_LOG_TRIVIAL(info) << "create filament: printer " << printer_name << " uses preset " << preset->name << " instead of "
-                                    << current.first->name;
-            current = std::make_pair(preset, is_printer_specific);
-        };
-
         std::vector<std::pair<std::string, Preset *>> printer_name_to_filament_preset;
         if (iter != m_filament_choice_map.end()) {
             std::unordered_map<std::string, float> nozzle_diameter = nozzle_diameter_map;
-            for (Preset* preset : iter->second) {
+            // List each printer once: the first preset to reach a printer keeps it.
+            // Order: selected filament first (a user preset detached from a system one shares its filament_id),
+            // then printer-specific presets, then generic ones (empty "compatible_printers" list), preset name settles the rest
+            auto filament_name = [](const Preset *preset) { return preset->name.substr(0, preset->name.find(" @")); };
+            // Combo box entry is filament name, followed by "_N" if another filament_id has the same name
+            // (e.g. a user preset from cloud or one saved before system filament ids were changed)
+            std::string selected_name = into_u8(filament_type);
+            if (std::none_of(iter->second.begin(), iter->second.end(), [&](const Preset *preset) { return filament_name(preset) == selected_name; }))
+                selected_name = selected_name.substr(0, selected_name.rfind('_'));
+            auto rank = [&selected_name, &filament_name](Preset *preset) {
+                auto compatible_printers = preset->config.option<ConfigOptionStrings>("compatible_printers");
+                bool is_other_filament   = filament_name(preset) != selected_name;
+                bool is_generic          = !compatible_printers || compatible_printers->values.empty();
+                return std::tuple<bool, bool, const std::string &>(is_other_filament, is_generic, preset->name);
+            };
+            std::vector<Preset *> presets = iter->second;
+            std::sort(presets.begin(), presets.end(), [&rank](Preset *a, Preset *b) { return rank(a) < rank(b); });
+            std::set<std::string> listed_printers;
+            for (Preset* preset : presets) {
                 auto compatible_printers = preset->config.option<ConfigOptionStrings>("compatible_printers", true);
                 if (!compatible_printers || compatible_printers->values.empty()) {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "there is a preset has no compatible printers and the preset name is: " << preset->name;
@@ -1075,8 +1077,11 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
                                 << __FUNCTION__ << " compatible printer nozzle encounter exception and name is: " << visible_printer;
                             continue;
                         }
-                        // Generic preset: only a fallback for printers without a dedicated preset
-                        add_printer_preset(visible_printer, preset, false);
+                        if (!listed_printers.insert(visible_printer).second) continue;
+                        // Add to the list of available printer-preset pairs
+                        printer_name_to_filament_preset.push_back(std::make_pair(visible_printer, preset));
+                        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "show compatible printer name: " << visible_printer
+                                                << " and preset name is: " << preset->name;
                     }
                     
                     continue;
@@ -1092,13 +1097,10 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " compatible printer nozzle encounter exception and name is: " << compatible_printer_name;
                         continue;
                     }
-                    add_printer_preset(compatible_printer_name, preset, true);
+                    if (!listed_printers.insert(compatible_printer_name).second) continue;
+                    printer_name_to_filament_preset.push_back(std::make_pair(compatible_printer_name,preset));
+                    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "show compatible printer name: " << compatible_printer_name << "and preset name is: " << preset;
                 }
-            }
-            for (const auto &printer_and_preset : printer_to_base_preset) {
-                printer_name_to_filament_preset.push_back(std::make_pair(printer_and_preset.first, printer_and_preset.second.first));
-                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " show compatible printer name: " << printer_and_preset.first
-                                        << " and preset name is: " << printer_and_preset.second.first->name;
             }
         } else {
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " not find filament_id corresponding to the type: and the type is" << filament_type;
