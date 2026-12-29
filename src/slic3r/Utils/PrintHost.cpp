@@ -135,6 +135,17 @@ std::string PrintHost::get_print_host_webui(DynamicPrintConfig* config)
     return webui_url;
 }
 
+std::string PrintHost::get_webui_api_key(const DynamicPrintConfig& config)
+{
+    // These sites handle sign-in themselves. Adding the upload key to fetch requests breaks cross-origin login.
+    const auto* host_type = config.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    if (host_type && (host_type->value == htPrusaConnect || host_type->value == htSimplyPrint))
+        return {};
+
+    const auto* key = config.option<ConfigOptionString>("printhost_apikey");
+    return key ? key->value : std::string{};
+}
+
 namespace {
 
 // Moonraker (Klipper's API server) reports a raised exception as { "error": { "code", "message", "traceback" } }

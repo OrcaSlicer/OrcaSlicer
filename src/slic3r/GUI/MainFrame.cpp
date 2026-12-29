@@ -5004,13 +5004,8 @@ void MainFrame::refresh_printer_url()
         }
     }
     wxString url = from_u8(PrintHost::get_print_host_webui(&cfg));
-    wxString apikey;
-    const auto host_type = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
-    if (cfg.has("printhost_apikey") && host_type != htSimplyPrint)
-        apikey = cfg.opt_string("printhost_apikey");
-    if (!url.empty()) {
-        set_printer_url(url, apikey);
-    }
+    if (!url.empty())
+        set_printer_url(url, from_u8(PrintHost::get_webui_api_key(cfg)));
 }
 
 bool MainFrame::is_printer_view() const { return m_tabpanel->GetSelectedPageName() == TAB_ID_MONITOR; }

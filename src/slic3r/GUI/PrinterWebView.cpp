@@ -306,7 +306,9 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     m_host_type = host_type;
     // WebView2 drops the zoom the user set on the page when it navigates.
     save_zoom();
-    m_apikey_sent = false;
+    // User scripts survive navigation. Discard the previous printer's fetch override before loading another page.
+    if (m_apikey_sent)
+        reset_browser();
     m_url_loaded = false;
     m_handler = create_printer_webview_handler(*this);
 
