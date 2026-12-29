@@ -3773,14 +3773,18 @@ static SupportOnBed support_on_bed(const PrintObject &object, const ExtrusionEnt
     return out;
 }
 
-static SupportOnBed support_on_bed(const PrintObject &object)
+const SupportLayer* support_layer_on_bed(const PrintObject &object)
 {
     if (object.support_layers().empty() || on_belt(object))
-        return {};
+        return nullptr;
     const SupportLayer &layer = *object.support_layers().front();
-    if (layer.print_z > object.print()->config().initial_layer_print_height.value + EPSILON)
-        return {};
-    return support_on_bed(object, layer.support_fills);
+    return layer.print_z > object.print()->config().initial_layer_print_height.value + EPSILON ? nullptr : &layer;
+}
+
+static SupportOnBed support_on_bed(const PrintObject &object)
+{
+    const SupportLayer *layer = support_layer_on_bed(object);
+    return layer == nullptr ? SupportOnBed() : support_on_bed(object, layer->support_fills);
 }
 
 // An instance that prints support on the bed.

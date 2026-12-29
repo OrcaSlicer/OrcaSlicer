@@ -267,11 +267,19 @@ where the gaps between their lines are too narrow for an outline, and beside a
 solid flange filled again base interfaces as well. Pieces shorter than a line is
 wide are left out. Printed by object, no flanges are joined, and a support gives
 way only to those printed before it. Supports of the other styles are printed
-whole, and the Organic ones give way to them. The rest of the supports stand
-apart, as only the flange is wider than the bodies on it. A flange keeps the
-first layer gap from its own object only, and may come nearer to the wall of
-another: a support is made without the other objects, and not made again when
-one of them is moved.
+whole, and the Organic ones give way to them. The layers above are printed as
+made: the bodies are narrower than their flange and mostly stand apart, but
+those of objects placed closer than that overlap. A flange keeps the first layer
+gap from its own object only, and may come nearer to the wall of another: a
+support is made without the other objects, and not made again when one of them
+is moved.
+
+The check for conflicts of the paths of objects runs before the export, on the
+supports as each object made them. So on the bed it passes over the lines of two
+supports on each other where one of them is Organic, or, printed by object,
+where both are, as it does not look at the order. Above the bed it hardly
+reports supports that overlap, of any style: there only lines that run along
+each other count.
 
 A recovered roof is the
 part of the branch slice that the element sweeps since the layer below. The

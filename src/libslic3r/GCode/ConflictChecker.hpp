@@ -21,13 +21,19 @@ namespace Slic3r { class ExtrusionEntityCollection; }
 
 namespace Slic3r {
 
+// Which support a line on the bed belongs to. Where one of two such supports is Organic, the export keeps their lines
+// off each other, see organic_join_flanges(). Other styles are set only when printing by layer.
+enum class BedSupport : unsigned char { No, OtherStyle, Organic };
+
 struct LineWithID
 {
     Line          _line;
     const void *  _id;
     ExtrusionRole _role;
+    BedSupport    _on_bed;
 
-    LineWithID(const Line &line, const void* id, ExtrusionRole role) : _line(line), _id(id), _role(role) {}
+    LineWithID(const Line &line, const void* id, ExtrusionRole role, BedSupport on_bed)
+        : _line(line), _id(id), _role(role), _on_bed(on_bed) {}
 };
 
 using LineWithIDs = std::vector<LineWithID>;
@@ -38,6 +44,7 @@ struct ExtrusionLayer
     const Layer *  layer;
     float          bottom_z;
     float          height;
+    BedSupport     on_bed = BedSupport::No;
 };
 
 enum class ExtrusionLayersType { INFILL, PERIMETERS, SUPPORT, WIPE_TOWER };
@@ -99,7 +106,7 @@ public:
                     Polyline check_polyline = path.polyline.to_polyline();
                     check_polyline.translate(_offset);
                     Lines tmpLines = check_polyline.lines();
-                    for (const Line &line : tmpLines) { lines.emplace_back(line, _id, path.role()); }
+                    for (const Line &line : tmpLines) { lines.emplace_back(line, _id, path.role(), _piles[i].on_bed); }
                 }
             }
         }

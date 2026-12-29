@@ -254,6 +254,10 @@ using OrganicJoinedFlanges =
 using OrganicFlushedFilament = std::function<int(const PrintObject &object, ExtrusionRole role)>;
 OrganicJoinedFlanges organic_join_flanges(const std::vector<const PrintInstance*> &ordering, bool by_object,
     const OrganicFlushedFilament &flushed = {});
+// The layer of the support of an object that lies on the bed, or null. Where those of two objects overlap,
+// organic_join_flanges() lets an Organic one give way to what is printed before it, or to any other style printed by
+// layer.
+const SupportLayer* support_layer_on_bed(const PrintObject &object);
 
 // Saved diagnostics of completed support steps, including slices reused from cache.
 std::vector<PrintBase::SlicingStatus> organic_support_warning_statuses(const Print &print);
