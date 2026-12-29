@@ -12,6 +12,7 @@
 #include "GCode/SpiralVase.hpp"
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
+#include "GCode/SpareBlocks.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 #include "CustomGCode.hpp"

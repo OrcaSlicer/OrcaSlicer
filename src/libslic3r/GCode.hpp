@@ -22,6 +22,7 @@
 #include "GCode/ToolOrdering.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/SeamPlacer.hpp"
+#include "GCode/SpareBlocks.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "GCodeReader.hpp"
 #include "GCode/ThumbnailData.hpp"

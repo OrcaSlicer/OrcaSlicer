@@ -25,6 +25,7 @@
 #include "libslic3r/I18N.hpp"
 #include "libslic3r_version.h"
 #include "GCodeProcessor.hpp"
+#include "SpareBlocks.hpp"
 
 #include <algorithm>
 #include <array>

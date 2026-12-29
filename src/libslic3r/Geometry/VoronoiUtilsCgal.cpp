@@ -15,6 +15,7 @@
 #include <iterator>
 #include <vector>
 #include <cassert>
+#include <cstddef>
 
 #include "libslic3r/Geometry/Voronoi.hpp"
 #include "libslic3r/Geometry/VoronoiUtils.hpp"
