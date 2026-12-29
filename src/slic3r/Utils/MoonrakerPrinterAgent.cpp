@@ -722,24 +722,6 @@ std::string command_name(const nlohmann::json& request)
     return "a request without a command";
 }
 
-std::string map_moonraker_state(std::string state)
-{
-    boost::algorithm::to_lower(state);
-    if (state == "printing") {
-        return "RUNNING";
-    }
-    if (state == "paused") {
-        return "PAUSE";
-    }
-    if (state == "complete") {
-        return "FINISH";
-    }
-    if (state == "error" || state == "cancelled") {
-        return "FAILED";
-    }
-    return "IDLE";
-}
-
 // An index of a lane_data entry: AFC writes "lane" as a numeric string and "extruder_index" as a number, and documents
 // both as strings. -1 when it is missing or not a number.
 int lane_data_index(const nlohmann::json& lane, const char* key)
@@ -1760,25 +1742,6 @@ std::vector<CameraInfo> MoonrakerPrinterAgent::parse_webcams(const nlohmann::jso
         found.push_back(std::move(info));
     }
     return found;
-}
-
-std::string MoonrakerPrinterAgent::find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred)
-{
-    if (preferred.empty() || objects.count(preferred) != 0) {
-        return preferred;
-    }
-    for (const std::string& object : objects) {
-        const auto space = object.find(' ');
-        if (space == std::string::npos) {
-            continue;
-        }
-        const std::string type = object.substr(0, space);
-        if ((type == "temperature_sensor" || type == "temperature_fan" || type == "heater_generic") &&
-            boost::algorithm::icontains(object.substr(space + 1), "chamber")) {
-            return object;
-        }
-    }
-    return {};
 }
 
 
@@ -3606,9 +3569,6 @@ std::set<std::string> MoonrakerPrinterAgent::selected_status_objects() const
     const std::string     light   = chamber_light();
     if (!light.empty() && m_printer.available.count(light) != 0)
         objects.insert(light);
-    if (const std::string sensor = find_chamber_sensor(m_printer.available, chamber_sensor());
-        !sensor.empty() && sensor.find("protection") == std::string::npos)
-        objects.insert(sensor);
     const std::set<std::string> filaments = filament_objects();
     if (m_printer.available.empty()) {
         objects.insert(filaments.begin(), filaments.end());
@@ -4445,47 +4405,12 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
     if (MoonrakerOpcp::fault(m_printer) != m_printer.dismissed) {
         m_printer.dismissed = {};
     }
-
-    // The chamber light's reported state: an output pin's value or any lit LED channel
-    if (const std::string light = chamber_light(); !light.empty() && m_printer.objects.contains(light)) {
-        const auto& object = m_printer.objects[light];
-        bool        lit    = object.contains("value") && object["value"].is_number() && object["value"].get<double>() > 0.0;
-        if (object.contains("color_data") && object["color_data"].is_array()) {
-            for (const auto& element : object["color_data"]) {
-                for (const auto& channel : element.is_array() ? element : nlohmann::json::array()) {
-                    lit = lit || (channel.is_number() && channel.get<double>() > 0.0);
-                }
-            }
-        }
-        m_printer.light_on = lit;
-    }
-
-    // The legacy status report reads the same fields from a flat cache
-    status_cache = m_printer.objects;
 }
 
 std::string MoonrakerPrinterAgent::print_stats_text(const char* key) const
 {
     const auto stats = m_printer.objects.find("print_stats");
     return stats != m_printer.objects.end() && stats->is_object() ? safe_json_string(*stats, key) : std::string();
-}
-
-nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
-{
-    nlohmann::json payload = build_print_payload(status_cache, m_printer.available, m_printer.has_storage || !queries_free_space(),
-                                                 chamber_light(),
-                                                 find_chamber_sensor(m_printer.available, chamber_sensor()), &tool_select_tracker,
-                                                 job_estimated_time);
-    payload["print"]["thumbnail_url"] = job_thumbnail_url;
-    if (auto boxes = filament_box_report(m_printer.objects, m_printer.available, filament_box_heaters()); !boxes.empty()) {
-        payload["print"]["filament_box_heaters"] = std::move(boxes);
-    }
-    payload["print"].update(chamber_heater_report(m_printer.objects, m_printer.available, connected_chamber_heater()));
-    // Every push also sets the filament level display from home_flag bit 7, so it has to stay on here.
-    if (reports_filament_level.load()) {
-        payload["print"]["home_flag"] = payload["print"]["home_flag"].get<int>() | (1 << 7);
-    }
-    return payload;
 }
 
 // A temperature field of a cached Klipper heater in whole degrees, or empty while the printer does not have or report it
@@ -4583,15 +4508,8 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
     std::string state;
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        if (status_cache.contains("print_stats") && status_cache["print_stats"].is_object()) {
-            const auto& stats = status_cache["print_stats"];
-            if (stats.contains("filename") && stats["filename"].is_string()) {
-                filename = stats["filename"].get<std::string>();
-            }
-            if (stats.contains("state") && stats["state"].is_string()) {
-                state = stats["state"].get<std::string>();
-            }
-        }
+        filename = print_stats_text("filename");
+        state    = print_stats_text("state");
     }
     // A new job can print a file sliced again under the same name, so its thumbnail is read again.
     const bool new_job = state == "printing" && job_thumbnail_state != "printing" && job_thumbnail_state != "paused";
@@ -4603,8 +4521,6 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
         job_thumbnail_file.clear();
         job_thumbnail_failed.clear();
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        job_thumbnail_url.clear();
-        job_estimated_time.reset();
         m_printer.thumbnail_url.clear();
         m_printer.estimated_time.reset();
     }
@@ -4636,8 +4552,6 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
     if (filename.empty()) {
         job_thumbnail_file = filename;
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        job_thumbnail_url.clear();
-        job_estimated_time.reset();
         m_printer.thumbnail_url.clear();
         m_printer.estimated_time.reset();
         return;
@@ -4661,8 +4575,6 @@ void MoonrakerPrinterAgent::clear_job_thumbnail()
     job_thumbnail_file.clear();
     job_thumbnail_failed.clear();
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-    job_thumbnail_url.clear();
-    job_estimated_time.reset();
     m_printer.thumbnail_url.clear();
     m_printer.estimated_time.reset();
 }
@@ -4708,9 +4620,7 @@ bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, con
     if (job_thumbnail_generation.load() != generation) {
         return true; // The job changed while the metadata was read; its result is dropped.
     }
-    job_thumbnail_url       = thumbnail;
-    job_estimated_time      = estimated_time;
-    m_printer.thumbnail_url = thumbnail;
+    m_printer.thumbnail_url  = thumbnail;
     m_printer.estimated_time = estimated_time;
     return read;
 }
@@ -4734,31 +4644,6 @@ nlohmann::json MoonrakerPrinterAgent::cached_objects(const std::set<std::string>
 {
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
     return pick_objects(m_printer.objects, m_printer.available, names);
-}
-
-int MoonrakerPrinterAgent::speed_percent_for_level(int level)
-{
-    // As Bambu printers: silent, standard, sport, ludicrous
-    switch (level) {
-    case 1: return 50;
-    case 2: return 100;
-    case 3: return 124;
-    case 4: return 166;
-    default: return 0;
-    }
-}
-
-int MoonrakerPrinterAgent::speed_level_for_factor(double speed_factor)
-{
-    // The level whose percent is nearest the printer's factor; a tie goes to the level nearer standard
-    const long percent = std::lround(speed_factor * 100.0);
-    int        best    = 2;
-    for (int level = 1; level <= 4; ++level) {
-        if (std::labs(percent - speed_percent_for_level(level)) < std::labs(percent - speed_percent_for_level(best))) {
-            best = level;
-        }
-    }
-    return best;
 }
 
 uint64_t MoonrakerToolSelectTracker::start()
@@ -4799,279 +4684,6 @@ void MoonrakerToolSelectTracker::reset()
     m_failed  = false;
     ++m_latest;
 }
-
-std::vector<std::pair<int, const nlohmann::json*>> MoonrakerPrinterAgent::collect_extruder_status(const nlohmann::json& status)
-{
-    std::vector<std::pair<int, const nlohmann::json*>> found;
-    if (!status.is_object()) {
-        return found;
-    }
-    for (const auto& item : status.items()) {
-        const std::string& name = item.key();
-        if (!item.value().is_object() || name.rfind("extruder", 0) != 0) {
-            continue;
-        }
-        const std::string digits = name.substr(8);
-        // "extruder" is the first; "extruder_stepper ..." and the like are no toolheads
-        if (!digits.empty() && (digits.size() > 2 || digits.front() == '0' ||
-                                !std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))) {
-            continue;
-        }
-        const int index = digits.empty() ? 0 : std::stoi(digits);
-        if (index < MAX_TOOLHEADS) {
-            found.emplace_back(index, &item.value());
-        }
-    }
-    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    return found;
-}
-
-nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json&        status_cache,
-                                                         const std::set<std::string>& available_objects,
-                                                         bool                         storage,
-                                                         const std::string&           chamber_light,
-                                                         const std::string&           chamber_sensor,
-                                                         MoonrakerToolSelectTracker*  tool_select,
-                                                         std::optional<double>        estimated_time)
-{
-    nlohmann::json payload;
-    payload["print"]["command"]            = "push_status";
-    payload["print"]["msg"]                = 0;
-    payload["print"]["support_mqtt_alive"] = true;
-
-    std::string state = "IDLE";
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("state") &&
-        status_cache["print_stats"]["state"].is_string()) {
-        state = map_moonraker_state(status_cache["print_stats"]["state"].get<std::string>());
-    }
-    payload["print"]["gcode_state"] = state;
-
-    // Map Moonraker state to Bambu stage numbers
-    int mc_print_stage = 0;
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("state")) {
-        std::string mr_state = status_cache["print_stats"]["state"].get<std::string>();
-        if (mr_state == "printing")
-            mc_print_stage = 1;
-        else if (mr_state == "paused")
-            mc_print_stage = 2;
-        else if (mr_state == "complete")
-            mc_print_stage = 3;
-        else if (mr_state == "error")
-            mc_print_stage = 4;
-    }
-    payload["print"]["mc_print_stage"] = mc_print_stage;
-
-    // Leave mc_print_error_code and print_error at 0
-    // UI expects numeric HMS codes - setting to 1 shows generic error dialog
-    // Only set if real mapping from Moonraker error strings to HMS codes is defined
-    payload["print"]["mc_print_error_code"] = 0;
-    payload["print"]["print_error"]         = 0;
-
-    // Map homed axes to bit field: X=bit0, Y=bit1, Z=bit2
-    // WARNING: Apart from the storage state (and the filament level, set by build_print_payload_locked), this clears the support flags (bit 3+)
-    // Bit 3 = 220V voltage, bit 4 = auto recovery, etc.
-    // This is acceptable for Moonraker (no AMS, different feature set)
-    // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
-    // so both must report it or the send dialog blocks.
-    payload["print"]["sdcard"] = storage;
-    int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
-    if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {
-        std::string homed = status_cache["toolhead"]["homed_axes"].get<std::string>();
-        if (homed.find('X') != std::string::npos)
-            home_flag |= 1; // bit 0
-        if (homed.find('Y') != std::string::npos)
-            home_flag |= 2; // bit 1
-        if (homed.find('Z') != std::string::npos)
-            home_flag |= 4; // bit 2
-    }
-    payload["print"]["home_flag"] = home_flag;
-
-    // Moonraker doesn't provide temperature ranges via API - use hardcoded defaults
-    payload["print"]["nozzle_temp_range"] = {100, 370}; // Typical Klipper range
-    payload["print"]["bed_temp_range"]    = {0, 120};   // Typical bed range
-
-    payload["print"]["support_send_to_sd"] = true;
-    // Detect bed_leveling support from available objects (bed_mesh or probe)
-    // Default to 0 (not supported) if neither object exists
-    bool has_bed_leveling                    = (available_objects.count("bed_mesh") != 0 || available_objects.count("probe") != 0);
-    payload["print"]["support_bed_leveling"] = has_bed_leveling ? 1 : 0;
-
-    const nlohmann::json* extruder = nullptr;
-    // The active extruder of a printer with several, else the first one
-    std::string active_extruder = "extruder";
-    if (status_cache.contains("toolhead") && status_cache["toolhead"].is_object() && status_cache["toolhead"].contains("extruder") &&
-        status_cache["toolhead"]["extruder"].is_string() && !status_cache["toolhead"]["extruder"].get<std::string>().empty()) {
-        active_extruder = status_cache["toolhead"]["extruder"].get<std::string>();
-    }
-    if (status_cache.contains(active_extruder) && status_cache[active_extruder].is_object()) {
-        extruder = &status_cache[active_extruder];
-    } else if (status_cache.contains("extruder") && status_cache["extruder"].is_object()) {
-        extruder = &status_cache["extruder"];
-    } else {
-        for (const auto& item : status_cache.items()) {
-            if (item.value().is_object() && item.key().rfind("extruder", 0) == 0) {
-                extruder = &item.value();
-                break;
-            }
-        }
-    }
-
-    if (extruder) {
-        if (extruder->contains("temperature") && (*extruder)["temperature"].is_number()) {
-            payload["print"]["nozzle_temper"] = (*extruder)["temperature"].get<float>();
-        }
-        if (extruder->contains("target") && (*extruder)["target"].is_number()) {
-            payload["print"]["nozzle_target_temper"] = (*extruder)["target"].get<float>();
-        }
-    }
-
-    // Every toolhead of a printer with several, for the Device tab's toolhead list and selector. The extruder system
-    // keeps one extruder for these printers, so the send dialog maps filaments to a single pool as before.
-    if (const auto toolheads = collect_extruder_status(status_cache); toolheads.size() >= 2) {
-        const auto degrees = [](const nlohmann::json& object, const char* key) {
-            return object.contains(key) && object[key].is_number() ? std::max(0L, std::lround(object[key].get<double>())) : 0L;
-        };
-        int            active = toolheads.front().first;
-        nlohmann::json list   = nlohmann::json::array();
-        for (const auto& [index, object] : toolheads) {
-            if ((index == 0 ? std::string("extruder") : "extruder" + std::to_string(index)) == active_extruder) {
-                active = index;
-            }
-            list.push_back({{"id", index}, {"temp", degrees(*object, "temperature")}, {"target", degrees(*object, "target")}});
-        }
-        auto& report = payload["print"]["toolheads"];
-        report["list"]   = std::move(list);
-        report["active"] = active;
-        report["switch_state"] = tool_select ? static_cast<int>(tool_select->next_state()) : static_cast<int>(ES_IDLE);
-    }
-
-    if (status_cache.contains("heater_bed") && status_cache["heater_bed"].is_object()) {
-        const auto& bed = status_cache["heater_bed"];
-        if (bed.contains("temperature") && bed["temperature"].is_number()) {
-            payload["print"]["bed_temper"] = bed["temperature"].get<float>();
-        }
-        if (bed.contains("target") && bed["target"].is_number()) {
-            payload["print"]["bed_target_temper"] = bed["target"].get<float>();
-        }
-    }
-
-    // Handle fan speed - only if Moonraker provides "fan" object (standard API)
-    if (status_cache.contains("fan") && status_cache["fan"].is_object() && !status_cache["fan"].empty()) {
-        const auto& fan = status_cache["fan"];
-        if (fan.contains("speed") && fan["speed"].is_number()) {
-            double speed = fan["speed"].get<double>();
-            int    pwm   = 0;
-            if (speed <= 1.0) {
-                pwm = static_cast<int>(speed * 255.0 + 0.5);
-            } else {
-                pwm = static_cast<int>(speed + 0.5);
-            }
-            pwm                          = std::clamp(pwm, 0, 255);
-            payload["print"]["fan_gear"] = pwm;
-        } else if (fan.contains("power") && fan["power"].is_number()) {
-            double power                 = fan["power"].get<double>();
-            int    pwm                   = static_cast<int>(power * 255.0 + 0.5);
-            pwm                          = std::clamp(pwm, 0, 255);
-            payload["print"]["fan_gear"] = pwm;
-        }
-    }
-    // If "fan" object doesn't exist, don't include fan_gear in payload
-
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("filename") &&
-        status_cache["print_stats"]["filename"].is_string()) {
-        payload["print"]["subtask_name"] = status_cache["print_stats"]["filename"].get<std::string>();
-    }
-
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("filename")) {
-        payload["print"]["gcode_file"] = status_cache["print_stats"]["filename"];
-    }
-
-    int mc_percent = -1;
-    if (status_cache.contains("virtual_sdcard") && status_cache["virtual_sdcard"].contains("progress") &&
-        status_cache["virtual_sdcard"]["progress"].is_number()) {
-        const double progress = status_cache["virtual_sdcard"]["progress"].get<double>();
-        if (progress >= 0.0) {
-            mc_percent = std::clamp(static_cast<int>(progress * 100.0 + 0.5), 0, 100);
-        }
-    }
-    if (mc_percent >= 0) {
-        payload["print"]["mc_percent"] = mc_percent;
-    }
-
-    // Estimated from the slicer's estimate and display_status.progress, which M73 sets, when both are known; else from
-    // the time spent printing and the file progress, as the web frontends do. total_duration less print_duration is
-    // the time spent paused or preparing, not the time left. A purge counts as time spent printing while the file
-    // progress stands still, which would make the time left climb, so the estimate is preferred.
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("print_duration") &&
-        status_cache["print_stats"]["print_duration"].is_number() && status_cache.contains("virtual_sdcard") &&
-        status_cache["virtual_sdcard"].contains("progress") && status_cache["virtual_sdcard"]["progress"].is_number()) {
-        const double elapsed  = status_cache["print_stats"]["print_duration"].get<double>();
-        const double progress = status_cache["virtual_sdcard"]["progress"].get<double>();
-        // Not yet known, as while a new job heats up, is sent as -1: the Device tab shows N/A rather than the time
-        // left of the job before, or "Almost complete"
-        int remaining = -1;
-        if (progress >= 1.0) {
-            remaining = 0;
-        } else if (elapsed > 0.0) {
-            const nlohmann::json* display = status_cache.contains("display_status") && status_cache["display_status"].is_object() &&
-                                                    status_cache["display_status"].contains("progress") &&
-                                                    status_cache["display_status"]["progress"].is_number() ?
-                                                &status_cache["display_status"]["progress"] :
-                                                nullptr;
-            const double disp_progress = display != nullptr ? display->get<double>() : -1.0;
-            if (estimated_time && std::isfinite(*estimated_time) && *estimated_time > 0.0 && std::isfinite(disp_progress) &&
-                disp_progress >= 0.0) {
-                remaining = std::max(0, static_cast<int>(*estimated_time * (1.0 - std::clamp(disp_progress, 0.0, 1.0)) / 60.0));
-            } else if (progress > 0.0) {
-                remaining = std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0));
-            }
-        }
-        payload["print"]["mc_remaining_time"] = remaining;
-    }
-
-    // Layers as the slicer's SET_PRINT_STATS_INFO reports them; without a total the Device tab hides the layer count
-    if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("info") && status_cache["print_stats"]["info"].is_object()) {
-        const auto& info = status_cache["print_stats"]["info"];
-        if (info.contains("total_layer") && info["total_layer"].is_number_integer()) {
-            payload["print"]["total_layer_num"] = info["total_layer"].get<int>();
-            payload["print"]["layer_num"] = info.contains("current_layer") && info["current_layer"].is_number_integer() ?
-                                                info["current_layer"].get<int>() : 0;
-        }
-    }
-
-    // Shown only for a printer that reports it
-    if (!chamber_sensor.empty() && status_cache.contains(chamber_sensor) && status_cache[chamber_sensor].contains("temperature") &&
-        status_cache[chamber_sensor]["temperature"].is_number()) {
-        payload["print"]["chamber_temper"]               = status_cache[chamber_sensor]["temperature"].get<float>();
-        payload["print"]["support_chamber_temp_display"] = true;
-    }
-
-    if (status_cache.contains("gcode_move") && status_cache["gcode_move"].contains("speed_factor") &&
-        status_cache["gcode_move"]["speed_factor"].is_number()) {
-        payload["print"]["spd_lvl"] = speed_level_for_factor(status_cache["gcode_move"]["speed_factor"].get<double>());
-    }
-
-    // Klipper reports an output pin's value, and an LED's colour per chain element as [r, g, b, w], each 0..1: on when any is lit
-    if (!chamber_light.empty() && status_cache.contains(chamber_light)) {
-        const auto& light = status_cache[chamber_light];
-        bool        lit   = light.contains("value") && light["value"].is_number() && light["value"].get<double>() > 0.0;
-        if (light.contains("color_data") && light["color_data"].is_array()) {
-            for (const auto& element : light["color_data"]) {
-                for (const auto& channel : element.is_array() ? element : nlohmann::json::array()) {
-                    lit = lit || (channel.is_number() && channel.get<double>() > 0.0);
-                }
-            }
-        }
-        payload["print"]["lights_report"] = nlohmann::json::array({{{"node", "chamber_light"}, {"mode", lit ? "on" : "off"}}});
-    }
-
-    const auto now_ms = static_cast<uint64_t>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
-    payload["t_utc"] = now_ms;
-
-    return payload;
-}
-
 
 std::vector<std::string> MoonrakerPrinterAgent::build_report()
 {

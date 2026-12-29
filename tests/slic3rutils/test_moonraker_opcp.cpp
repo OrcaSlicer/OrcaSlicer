@@ -267,6 +267,30 @@ TEST_CASE("A report uses the file's estimated print time and marks measured fila
     CHECK(print["ams"]["ams"][0]["tray"][0]["remain_measured"] == true);
 }
 
+TEST_CASE("The time left follows the slicer's estimate and M73 progress when the printer has them", "[MoonrakerOpcp]")
+{
+    const auto remaining = [](double duration, double file_progress, std::optional<double> display_progress,
+                              std::optional<double> estimated_time) {
+        PrinterState state              = printer();
+        state.objects["print_stats"]    = {{"state", "printing"}, {"print_duration", duration}};
+        state.objects["virtual_sdcard"] = {{"progress", file_progress}};
+        if (display_progress)
+            state.objects["display_status"] = {{"progress", *display_progress}};
+        state.estimated_time = estimated_time;
+        return report(state)["print_remain_time"].get<int>();
+    };
+    CHECK(remaining(414., 0.017, 0.017, 1871.) == 30);
+    // Without M73 progress, or with no usable estimate, it is the file progress over the time spent
+    CHECK(remaining(600., 0.25, std::nullopt, 1871.) == 30);
+    CHECK(remaining(600., 0.25, 0.5, std::nullopt) == 30);
+    CHECK(remaining(600., 0.25, 0.5, 0.) == 30);
+    CHECK(remaining(600., 0.25, 0.5, std::numeric_limits<double>::infinity()) == 30);
+    CHECK(remaining(600., 0.25, -1., 1871.) == 30);
+    // A finished file has none left, and neither has M73 progress past the end
+    CHECK(remaining(600., 1., 0.5, 1871.) == 0);
+    CHECK(remaining(600., 0.5, 1.5, 1871.) == 0);
+}
+
 TEST_CASE("The states of a job", "[MoonrakerOpcp]")
 {
     const auto [klipper, opcp] = GENERATE(table<const char*, const char*>({{"standby", "IDLE"},
