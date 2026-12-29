@@ -89,6 +89,11 @@ void Viewer::set_clipping_plane(const std::array<float, 4>& plane)
     m_impl->set_clipping_plane(plane);
 }
 
+void Viewer::set_clipping_box(const std::array<float, 4>& box)
+{
+    m_impl->set_clipping_box(box);
+}
+
 EViewType Viewer::get_view_type() const
 {
     return m_impl->get_view_type();
