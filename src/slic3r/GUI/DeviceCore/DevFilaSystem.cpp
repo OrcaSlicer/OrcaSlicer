@@ -369,7 +369,10 @@ int DevFilaSystem::GetExtruderIdByAmsId(const std::string& ams_id) const
     {
         return it->second->GetExtruderId();
     }
-    else if (stoi(ams_id) == VIRTUAL_TRAY_MAIN_ID)
+    if (m_owner && !m_owner->is_multi_extruders())
+        return MAIN_EXTRUDER_ID;
+
+    if (stoi(ams_id) == VIRTUAL_TRAY_MAIN_ID)
     {
         return MAIN_EXTRUDER_ID;
     }
@@ -445,6 +448,13 @@ int DevFilaSystem::GetTrayIdByAmsSlotId(int ams_id, int slot_id)
         return -1;
 }
 
+int DevFilaSystem::GetCalibrationTrayId(int ams_id, int slot_id)
+{
+    const int tray_id = GetTrayIdByAmsSlotId(ams_id, slot_id);
+    // A result can arrive before the printer has reported its AMS units.
+    return tray_id == -1 ? ams_id * 4 + slot_id : tray_id;
+}
+
 bool DevFilaSystem::IsAmsSettingUp() const
 {
     int setting_up_stat = DevUtil::get_flag_bits(m_ams_cali_stat, 0, 8);
@@ -454,6 +464,49 @@ bool DevFilaSystem::IsAmsSettingUp() const
     }
 
     return false;
+}
+
+std::optional<std::vector<std::string>> DevFilaSystem::GetMappableExtSpoolIds() const
+{
+    if (!m_owner) return std::nullopt;
+
+    std::vector<std::pair<int, std::string>> reported; // id, as the printer spells it
+    bool                                     has_other = false;
+    for (const auto& spool : m_owner->vt_slot) {
+        int id = -1;
+        try {
+            id = std::stoi(spool.id);
+        } catch (...) {
+            continue;
+        }
+        if (id < 0) continue;
+        has_other |= !devPrinterUtil::IsVirtualSlot(id);
+        reported.emplace_back(id, spool.id);
+    }
+    // On a direct-connected rack, keep the spools a hotend is fed from, by the feed the printer reports for it. A
+    // rack with two hotends reports only 255 and 254, and still needs this: the old slots hide 254 on one extruder.
+    const DevNozzleSystem* nozzle_system = m_owner->GetNozzleSystem();
+    const auto             rack          = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
+    const bool             direct_rack   = rack && rack->IsDirectConnectedRack();
+    if (!has_other && !direct_rack) return std::nullopt;
+
+    if (direct_rack) {
+        std::set<int> fed;
+        for (int addr = 0; addr < rack->GetTotalRackNozzleCount(); ++addr) {
+            const std::optional<DevNozzle> nozzle = nozzle_system->GetNozzleByAddrId(addr);
+            if (!nozzle) continue;
+            const std::optional<DevAmsSlotId> slot = nozzle_system->GetBindAmsSlot(*nozzle);
+            if (slot && m_owner->get_vt_slot(std::to_string(slot->first)) != nullptr) fed.insert(slot->first);
+        }
+        reported.erase(std::remove_if(reported.begin(), reported.end(), [&fed](const auto& r) { return fed.count(r.first) == 0; }),
+                       reported.end());
+    }
+
+    std::sort(reported.begin(), reported.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<std::string> ids;
+    for (const auto& [id, id_str] : reported)
+        if (ids.empty() || ids.back() != id_str) ids.push_back(id_str);
+    return ids;
 }
 
 bool DevFilaSystem::IsBBL_Filament(std::string tag_uid)

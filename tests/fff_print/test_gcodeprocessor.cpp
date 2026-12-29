@@ -11,6 +11,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
@@ -338,6 +339,30 @@ TEST_CASE("A pause keeps the moves around it in order and on their own layers", 
         }
         previous = &move;
     }
+}
+
+TEST_CASE("Disabling M73 leaves none in G-code with several pauses", "[GCodeProcessor][Regression]")
+{
+    const bool disable_m73 = GENERATE(false, true);
+    CAPTURE(disable_m73);
+    DynamicPrintConfig config = Test::multifilament_config(1, {
+        { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 },
+        { "machine_pause_gcode", "M601" }, { "disable_m73", disable_m73 },
+    });
+    Print print;
+    Model model;
+    Test::init_print({ Test::cube(20) }, print, model, config);
+    CustomGCode::Info &custom = model.plates_custom_gcodes[model.curr_plate_index];
+    custom.mode = CustomGCode::SingleExtruder;
+    for (const double z : { 5., 10., 15. })
+        custom.gcodes.push_back({ z, CustomGCode::PausePrint, 1, "", "" });
+    print.apply(model, print.full_print_config());
+    const std::string gcode = Test::gcode(print);
+
+    REQUIRE_THAT(gcode, Catch::Matchers::ContainsSubstring("\nM601\n"));
+    // With M73 enabled, every pause but the last gets an M73 C with a fraction of a minute.
+    CHECK((gcode.find("\nM73 C0.") == std::string::npos) == disable_m73);
+    CHECK((gcode.find("\nM73 ") == std::string::npos) == disable_m73);
 }
 
 TEST_CASE("Line ends of the exported G-code mark every newline in the file", "[GCodeProcessor]")
@@ -1574,6 +1599,47 @@ TEST_CASE("Two processors with different machines write their own time lines", "
     CHECK(bambu_out.find("; estimated printing time (normal mode) = ") == std::string::npos);
     CHECK(generic_out.find("; estimated printing time (normal mode) = ") != std::string::npos);
     CHECK(generic_out.find("; model printing time: ") == std::string::npos);
+}
+
+TEST_CASE("Remaining time runs down to the end when arcs follow a move that is not a G1 line", "[GCodeProcessor][ArcFitting][Regression]")
+{
+    // The M73 lines are placed by counting moves, and an arc counts once per chord. A move the estimate makes
+    // up for another command has no G1 line, so counting it would shift every arc after it.
+    const auto [flavor, not_g1] = GENERATE(table<GCodeFlavor, std::string>({
+        { gcfMarlinLegacy, "" },
+        { gcfMarlinLegacy, ";VG1 E4 F200\n" },
+        { gcfMarlinLegacy, "G10\nG11\n" },
+        { gcfKlipper, "SAVE_GCODE_STATE NAME=park\nG1 X50 Y50 F3000\nRESTORE_GCODE_STATE NAME=park MOVE=1\n" },
+    }));
+    CAPTURE(not_g1);
+
+    // Half circles with a varying number of straight moves between them, ending with an arc.
+    const std::string arc   = "G2 X20 Y0 I10 J0 E1 F1200\n";
+    std::string       gcode = "G90\nM83\nG1 X10 Y10 Z0.2 F3000\n" + not_g1 + "G91\n";
+    for (int i = 0; i < 60; ++i) {
+        gcode += arc;
+        for (int line = 0; line < i % 7; ++line)
+            gcode += "G1 X-10 E0.5\n";
+    }
+    gcode += arc;
+
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << gcode;
+    FullPrintConfig config;
+    config.gcode_flavor.value = flavor;
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(flavor != gcfKlipper));
+    processor.apply_config(config);
+    processor.initialize(file.string());
+    processor.initialize_result_moves();
+    processor.process_buffer(gcode);
+    processor.finalize(true);
+
+    const std::string out  = read_text_file(file.string());
+    const size_t      last = out.rfind("M73 P");
+    REQUIRE(last != std::string::npos);
+    // The last arc ends the print. The percentage is rounded down.
+    CHECK(std::stoi(out.substr(last + 5)) >= 99);
 }
 
 TEST_CASE("A processor nobody configured answers as a Bambu printer", "[GCodeProcessor][Machine]")

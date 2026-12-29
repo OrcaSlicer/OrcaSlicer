@@ -7,6 +7,7 @@
 #include "3DScene.hpp"
 #include "GLShader.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "GUI_Colors.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
@@ -120,6 +121,14 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA &colors)
         return {grey, grey, grey, alpha};
     }
     return {colors.r(), colors.g(), colors.b(), alpha};
+}
+
+// The opacity that a filament of opacity `alpha` has in a thumbnail, for a dialog that recolors one.
+// thumbnail.fs draws with the same rule, keep the two in step.
+float thumbnail_opacity(float alpha)
+{
+    const float min_opacity = 0.2f;
+    return min_opacity + (1.0f - min_opacity) * alpha;
 }
 
 namespace Slic3r {
@@ -1532,8 +1541,8 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     if (object_results && (extruder_count > 1))
     {
         object_results->mode = curr_plate->get_real_filament_map_mode(plate_project_config);
-        // Only Bambu printers regroup filaments; check the others against the map they print with.
-        const bool supports_filament_grouping = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+        // Only some printers regroup filaments; check the others against the map they print with.
+        const bool supports_filament_grouping = GUI::selected_printer_groups_filaments();
         if (!supports_filament_grouping && object_results->mode < FilamentMapMode::fmmManual)
             object_results->mode = FilamentMapMode::fmmManual;
         if (object_results->mode < FilamentMapMode::fmmManual)

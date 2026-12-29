@@ -359,6 +359,44 @@ TEST_CASE("A printer config that no print has applied answers from the topology 
     CHECK(filament_map_assigns_tools(rack, false, false));
 }
 
+TEST_CASE("An empty lane_feeds stands for a lane per toolhead only where filament N prints on toolhead N", "[MachineTopology]")
+{
+    const DynamicPrintConfig toolchanger = dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2"}});
+    const std::vector<LaneFeed> one_lane_each{{1, 0}, {2, 0}, {3, 0}, {4, 0}};
+    CHECK(default_lane_feeds(toolchanger, false, false) == one_lane_each);
+    CHECK(default_lane_feeds(toolchanger, true, false).empty());
+    CHECK(default_lane_feeds(toolchanger, false, true).empty());
+
+    const DynamicPrintConfig one_toolhead_rack = dynamic_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "9"}});
+    CHECK(default_lane_feeds(one_toolhead_rack, false, false).empty());
+
+    const DynamicPrintConfig two_toolheads_one_rack = dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"extruder_max_nozzle_count", "1,6"}, {"single_extruder_multi_material", "0"}});
+    CHECK(default_lane_feeds(two_toolheads_one_rack, false, false) == std::vector<LaneFeed>{{1, 0}, {2, 0}});
+    CHECK(default_lane_feeds(two_toolheads_one_rack, true, false).empty());
+    CHECK(toolhead_positions(two_toolheads_one_rack) == std::vector<int>{1, 6});
+}
+
+TEST_CASE("A printer config answers as the topology it describes does, for each kind of printer", "[MachineTopology]")
+{
+    // The config version leaves out the topology where it cannot change the answer, which has to stay true of the rule.
+    const DynamicPrintConfig config = GENERATE(
+        dynamic_config({{"nozzle_diameter", "0.4"}}),                                                 // one tool
+        dynamic_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "nil"}}),           // no count given
+        dynamic_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "9"}}),             // a rack on its one tool, as the H3C
+        dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"extruder_max_nozzle_count", "1,1"}}),       // two tools, as the H2D
+        dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"extruder_max_nozzle_count", "1,6"}}),       // a rack on one of two tools, as the H2C
+        dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}),                                     // a toolchanger
+        // two tools and a toolchanger, whose lanes pick the tools
+        dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2"}}),
+        dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2,3,4"}}));
+    const bool groups_filaments_onto_nozzles = GENERATE(false, true);
+    const bool takes_filament_mapping        = GENERATE(false, true);
+    CAPTURE(config.opt_serialize("nozzle_diameter"), config.has("lane_feeds"), groups_filaments_onto_nozzles, takes_filament_mapping);
+
+    CHECK(filament_map_assigns_tools(config, groups_filaments_onto_nozzles, takes_filament_mapping) ==
+          filament_map_assigns_tools(describe(config), groups_filaments_onto_nozzles, takes_filament_mapping));
+}
+
 TEST_CASE("A filament's nozzle is its mapped tool's where the map assigns tools", "[MachineTopology]")
 {
     PrintConfig config = h2d_config();
@@ -696,6 +734,32 @@ TEST_CASE("The lane_feeds of an IDEX or IQEX printer does not pick its tools", "
 
     CHECK(configured_lane_feeds(config).empty());
     CHECK_FALSE(filament_map_assigns_tools(describe(config), false, false));
+}
+
+TEST_CASE("The filament map dialog is for two tools or a one-tool rack, unless the lanes fix the tools", "[MachineTopology]")
+{
+    // The nozzle diameters, the positions of the tools, lane_feeds, whether the slicer groups filaments onto nozzles, and
+    // whether the dialog shows.
+    const auto [diameters, positions, lanes, groups, shows] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
+        {"0.4,0.4", "1", "", true, true},           // two tools
+        {"0.4,0.4", "1", "1,2", true, false},       // two tools with a lane for each
+        {"0.4,0.4", "1,6", "", true, true},         // a rack on one of two tools
+        {"0.4,0.4", "1,6", "1,2:1", true, false},   // the same with lanes that pick the tools
+        {"0.4,0.4", "1", "", false, false},         // a toolchanger
+        {"0.4,0.4", "1", "1,2", false, false},      // a toolchanger with a lane for each tool
+        {"0.4", "9", "", false, true},              // a one-tool rack
+        {"0.4", "9", H3C_LANE_FEEDS, true, true},   // a one-tool rack with a lane for each hotend
+        {"0.4", "1", "", true, false},              // one tool with one nozzle
+        {"0.4,0.4,0.4,0.4", "1", "", true, false},  // four tools
+    }));
+    CAPTURE(diameters, positions, lanes, groups);
+    DynamicPrintConfig config;
+    config.apply(printer_config({{"nozzle_diameter", diameters},
+                                 {"extruder_max_nozzle_count", positions},
+                                 {"single_extruder_multi_material", "0"},
+                                 {"lane_feeds", lanes}}));
+
+    CHECK(shows_filament_map(config, groups, false) == shows);
 }
 
 TEST_CASE("A list of plain entries on a one-toolhead rack gives lanes that name no nozzle", "[MachineTopology]")
