@@ -13654,6 +13654,7 @@
       ]
      },
      "flip": {
+      "default": null,
       "description": "extrude against the sketch plane's normal; leave it out of a cut to have it go into the material",
       "type": "boolean"
      },
