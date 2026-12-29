@@ -120,6 +120,11 @@ static int s_dry_left_time(const DevAms* ams)
     const DevAms::DevAmsZone* zone = s_dry_zone(ams);
     return zone ? zone->left_dry_time : ams->GetLeftDryTime();
 }
+// A Printer may dry without reporting dry_time (OPCP 06, Units): the window then shows no countdown.
+static bool s_dry_has_time(const DevAms* ams)
+{
+    return s_dry_zone(ams) != nullptr || ams->HasDryTime();
+}
 static std::optional<std::vector<DevAms::CannotDryReason>> s_dry_cannot_reasons(const DevAms* ams)
 {
     const DevAms::DevAmsZone* zone = s_dry_zone(ams);
@@ -1466,7 +1471,11 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
             m_original_page->Layout();
         }
 
-        if (m_ams_info.m_left_dry_time != s_dry_left_time(dev_ams)) {
+        if (!s_dry_has_time(dev_ams)) {
+            if (!m_time_data_label->GetLabel().empty())
+                m_time_data_label->SetLabel(wxString());
+            m_ams_info.m_left_dry_time = -1;
+        } else if (m_ams_info.m_left_dry_time != s_dry_left_time(dev_ams)) {
             updated += 1;
             m_ams_info.m_left_dry_time = s_dry_left_time(dev_ams);
             m_time_data_label->SetLabel(wxString::Format("%02d : %02d",

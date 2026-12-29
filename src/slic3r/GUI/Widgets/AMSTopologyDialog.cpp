@@ -554,7 +554,7 @@ protected:
             return;
         const ScalableBitmap& hum_icon = hum_icons[static_cast<std::size_t>(idx - 1)];
         const wxSize hum_size = logical_bmp_size(hum_icon);
-        const ScalableBitmap& sun_icon = unit.left_dry_time > 0 ? m_drying_icon : m_sun_icon;
+        const ScalableBitmap& sun_icon = unit.is_drying ? m_drying_icon : m_sun_icon;
         const wxSize sun_size = logical_bmp_size(sun_icon);
 
         wxString num_text, pct_text;
@@ -608,7 +608,7 @@ protected:
         if (unit.humidity_display_idx - 1 >= static_cast<int>(hum_icons.size()))
             return 0;
         const wxSize hum_size = logical_bmp_size(hum_icons[static_cast<std::size_t>(unit.humidity_display_idx - 1)]);
-        const wxSize sun_size = logical_bmp_size(unit.left_dry_time > 0 ? m_drying_icon : m_sun_icon);
+        const wxSize sun_size = logical_bmp_size(unit.is_drying ? m_drying_icon : m_sun_icon);
         wxSize num_size, pct_size;
         if (has_raw) {
             dc.SetFont(Label::Body_12);

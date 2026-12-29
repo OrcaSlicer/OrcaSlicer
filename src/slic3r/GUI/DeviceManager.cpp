@@ -2078,6 +2078,9 @@ int MachineObject::command_set_nozzle_new(int nozzle_id, int temp)
 }
 
 int MachineObject::command_refresh_nozzle(){
+    // print.refresh_nozzle is gated on support_refresh_nozzle (OPCP 05, print.refresh_nozzle).
+    if (is_opcp() && !is_support_refresh_nozzle)
+        return -1;
     json j = OPCP::print::refresh_nozzle(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
@@ -2897,6 +2900,10 @@ int MachineObject::command_xcam_control_ai_monitoring(bool on_off, std::string l
 int MachineObject::command_xcam_control_spaghetti_detection(bool on_off, std::string lvl)
 {
 
+    // OPCP gives spaghetti_detector no signal and offers it from nowhere (OPCP 08, Camera AI
+    // modules); on the OPCP path its status is read onto xcam_ai_monitoring instead.
+    if (is_opcp())
+        return -1;
     xcam_spaghetti_detection       = on_off;
     xcam_ai_monitoring_hold_start  = time(nullptr);
     xcam_spaghetti_detection_sensitivity = lvl;
@@ -4978,7 +4985,8 @@ void MachineObject::parse_opcp_capability_flags(const json& jj)
             member = jj[key].get<bool>();
     };
     read_bool("support_build_plate_marker_detect", is_support_build_plate_marker_detect);
-    read_bool("support_ai_monitoring", is_support_spaghetti_detection);
+    // support_ai_monitoring gates printing_monitor, not spaghetti_detector, which OPCP gives no signal
+    // for (OPCP 08, Camera AI modules). DevConfig reads the flag for the AI monitoring row.
     read_bool("support_send_to_sd", is_support_send_to_sdcard);
     read_bool("support_filament_backup", is_support_filament_backup);
     read_bool("support_update_remain", is_support_update_remain);
@@ -5357,7 +5365,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
     // into keeps it through the diffs, so a status without it, or with a list that leaves
     // chamber_light out, has no chamber light to switch, and it is off (OPCP 04, Fans, speed and lights).
     if (!key_field_only) {
-        bool listed = false, second_listed = false;
+        bool listed = false, second_listed = false, toolhead_listed = false, work_listed = false;
         const auto lights_it = jj.find("lights_report");
         const bool has_lights_report = lights_it != jj.end() && lights_it->is_array();
         if (has_lights_report)
@@ -5367,12 +5375,16 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
                     listed = true;
                     m_lamp->SetChamberLight(opcp_string(light, "mode"));
                 }
-                second_listed = second_listed || node == "chamber_light2";
+                second_listed    = second_listed || node == "chamber_light2";
+                toolhead_listed  = toolhead_listed || node == "toolhead_light";
+                work_listed      = work_listed || node == "work_light";
             }
         if (!listed)
             m_lamp->SetChamberLight(DevLamp::LIGHT_EFFECT_OFF);
         m_lamp->SetChamberLightListed(listed);
         m_lamp->SetChamberLight2Listed(second_listed);
+        m_lamp->SetToolheadLightListed(toolhead_listed);
+        m_lamp->SetWorkLightListed(work_listed);
     }
 
     parse_opcp_upgrade_state(jj);
@@ -5547,7 +5559,9 @@ void MachineObject::parse_opcp_camera_state(json& jj)
         const bool refined_detector_support =
             is_support_spaghetti_detection || is_support_purgechutepileup_detection ||
             is_support_nozzleclumping_detection || is_support_airprinting_detection;
-        xcam_disable_ai_detection_display = xcam != nullptr && refined_detector_support;
+        // OPCP gives each detector its own gate and has no "refined" mode: the AI monitoring switch
+        // stays where its own flag puts it (OPCP 08, Camera AI modules).
+        xcam_disable_ai_detection_display = !is_opcp() && xcam != nullptr && refined_detector_support;
 
         if (xcam) {
             const json& xcam_json = *xcam;
@@ -5631,6 +5645,16 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
         cali_version = *version;
     if (command == "gcode_line") {
         parse_opcp_console_reply(jj);
+        return;
+    }
+    // A start the printer refuses starts nothing; the refusal is the only thing that tells the user
+    // (OPCP 07, Reply).
+    if (command == "project_file" || command == "gcode_file") {
+        if (OPCP::reply_failure(jj) < 0) {
+            const wxString notice = opcp_refusal_notice("print." + command, opcp_string(jj, "reason"));
+            if (!notice.empty())
+                notify_command_refused(notice, wxString(), feedback);
+        }
         return;
     }
     // The id the calibration pages key a slot by: a spool holder's own id, else the slot's pair.
@@ -6641,7 +6665,8 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_internal_storage_print", is_support_print_with_emmc);
     parse_bool("support_pa_profile_mode", is_support_pa_mode);
     parse_bool("support_external_change_assist", is_support_ext_change_assist);
-    parse_bool("support_ai_monitoring", is_support_spaghetti_detection);
+    // support_ai_monitoring gates printing_monitor, never spaghetti_detector (OPCP 08, Camera AI
+    // modules).
     parse_bool("support_xcam_pileup_detector", is_support_purgechutepileup_detection);
     parse_bool("support_xcam_clump_detector", is_support_nozzleclumping_detection);
     parse_bool("support_xcam_airprint_detector", is_support_airprinting_detection);

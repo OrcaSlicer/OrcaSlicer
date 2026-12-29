@@ -305,7 +305,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `print.gcode_line` | Yes | The device page's *Console* ([The device page's own controls](#the-device-pages-own-controls)) |
 | `print.print_speed` | Yes | Speed menu |
 | `print.print_option` | Gated | One flag per switch ([Capability flags](#capability-flags)) |
-| `system.ledctrl` | Yes | Lamp switch, shown while status `lights_report` lists `chamber_light`; a toggle sends `chamber_light`, and then `chamber_light2` when `lights_report` lists it ([Temperatures, lights and parts](#temperatures-lights-and-parts)) |
+| `system.ledctrl` | Yes | Lamp switch, shown while status `lights_report` lists `chamber_light`; a toggle sends `chamber_light`, and then each of `chamber_light2`, `toolhead_light` and `work_light` that `lights_report` lists ([Temperatures, lights and parts](#temperatures-lights-and-parts)) |
 | `print.calibration` | Yes | Calibration dialog while not printing; each step by its flag, the vibration step always |
 | `print.extrusion_cali_get` | Gated | Status `cali_version` ≥ 0: each change of it reads the whole table in one request, or one per nozzle diameter from a Printer whose table does not fit a reply ([Calibration](#calibration)) |
 | `print.extrusion_cali_del` | Gated | Status `cali_version` ≥ 0: deleting an entry of the result history |
@@ -862,7 +862,9 @@ filament's softening temperature as the one the unit cools below before it ends.
 drying values, as the presets of Orca's own filament library, gives its softening temperature
 (`temperature_vitrification`) for both. The window offers *Stop* while the unit reports checking, drying or
 a drying error. The unit's `dry_status`, `dry_sub_status`, `dry_setting`, `dry_time` and `dry_sf_reason` come
-with the slot group, so each one a report leaves out is cleared. The window shows no drying picture for such
+with the slot group, and a report that leaves one out folds it to zero. A Printer may now dry without
+`dry_time` or `dry_setting` ([Drying](../OPCP/opcp/06-filament.md#units)), so `dry_status` decides whether a unit
+dries and the window shows no countdown when `dry_time` is absent. The window shows no drying picture for such
 a unit, since Bambu's pictures are drawn for its own boxes: the unit keeps its humidity picture, and the
 status label reads "Drying" while it dries without naming a step.
 

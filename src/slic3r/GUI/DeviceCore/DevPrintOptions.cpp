@@ -265,6 +265,10 @@ int DevPrintOptions::command_set_snapshot_control(int on_off, MachineObject *obj
 
 int DevPrintOptions::command_smart_nozzle_blob_detect_mode(int mode)
 {
+    // nozzle_blob_detect_v2 is a print_option field OPCP does not define (OPCP 05,
+    // print.print_option): a protocol printer answers it -19.
+    if (m_obj && m_obj->is_opcp())
+        return -1;
     json j = OPCP::print::print_option(MachineObject::m_sequence_id++, "nozzle_blob_detect_v2", mode);
     m_smart_nozzle_blob_detection.current_detect_value = mode;
     m_smart_nozzle_blob_detection.detect_hold_start    = time(nullptr);

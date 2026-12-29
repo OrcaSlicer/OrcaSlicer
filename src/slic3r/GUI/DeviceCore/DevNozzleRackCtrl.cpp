@@ -26,6 +26,10 @@ void DevNozzleRack::CtrlRackPosMove(RackPos new_pos) const
         return;
     }
 
+    // nozzle_holder_ctrl is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return;
+
     int action_id = -1;
     if (new_pos == RACK_POS_A_TOP)
     {
@@ -53,6 +57,10 @@ void DevNozzleRack::CtrlRackPosGoHome() const
     {
         return;
     }
+
+    // nozzle_holder_ctrl is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return;
 
     json j;
     j["print"]["command"] = "nozzle_holder_ctrl";
@@ -86,6 +94,9 @@ bool DevNozzleRack::CheckRackMoveWarningDlg() const
 
 void DevNozzleRack::CtrlRackConfirmNozzle(int rack_nozzle_id) const
 {
+    // nozzle_info_confirm is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return;
     json j;
     j["print"]["command"] = "nozzle_info_confirm";
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
@@ -95,6 +106,9 @@ void DevNozzleRack::CtrlRackConfirmNozzle(int rack_nozzle_id) const
 
 void DevNozzleRack::CtrlRackConfirmAll() const
 {
+    // nozzle_info_confirm is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return;
     json j;
     j["print"]["command"] = "nozzle_info_confirm";
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
@@ -104,6 +118,10 @@ void DevNozzleRack::CtrlRackConfirmAll() const
 
 void DevNozzleRack::CrtlRackReadNozzle(int rack_nozzle_id) const
 {
+    // holder_nozzle_refresh is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it
+    // -19. print.refresh_nozzle replaces both.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return;
     json j;
     j["print"]["command"] = "holder_nozzle_refresh";
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
@@ -163,6 +181,10 @@ bool DevNozzleRack::CtrlCanReadAll() const
 
 void DevNozzleRack::CtrlRackReadAll(bool gui_check) const
 {
+    // holder_nozzle_refresh is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it
+    // -19. print.refresh_nozzle replaces both.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return;
     if (gui_check && wxThread::IsMain())
     {
 #if 0
@@ -254,6 +276,9 @@ int DevNozzleRack::CtrlRackUpgradeAll() const
 
 int DevNozzleRack::CtrlRackUpgrade(const std::string& module_str) const
 {
+    // wtm_upgrade is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
+    if (m_nozzle_system->GetOwner()->is_opcp())
+        return -1;
     if (wxThread::IsMain())
     {
         if (GetReadingCount() > 0)
