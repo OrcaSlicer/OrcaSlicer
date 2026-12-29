@@ -1166,6 +1166,19 @@ TEST_CASE("Organic footing near a box is taken whole where offset() does not gro
     NearPolygons footing;
     footing.append({ contour, crossing, touching });
     CHECK(organic_footing_near_box(footing, box, 200200.f, jtRound) == Polygons{ contour, crossing, touching });
+    // Nor where the hole has the larger area: a ring 0.3 mm wide with a corner of it in the box. Of the contour the cut
+    // would leave out the corner to the right, which takes more off its area than the ring has.
+    const Polygon outer{ {5500000, 4500000}, {5500000, 5500000}, {-5500000, 5500000}, {-5500000, -1500000},
+        {-5500000, -3500000}, {-5500000, -5500000}, {-3500000, -5500000}, {-1500000, -5500000}, {500000, -5500000},
+        {5500000, -5500000} };
+    const Polygon inner{ {-5200000, 5200000}, {5200000, 5200000}, {5200000, -5200000}, {-1200000, -5200000},
+        {-3200000, -5200000}, {-5200000, -5200000}, {-5200000, -3200000}, {-5200000, -1200000} };
+    REQUIRE(outer.is_counter_clockwise());
+    REQUIRE_FALSE(inner.is_counter_clockwise());
+    NearPolygons ring;
+    ring.append({ outer, inner });
+    CHECK(organic_footing_near_box(ring, BoundingBox(Point(-5700000, -5700000), Point(-4500000, -4500000)), 200200.f,
+        jtRound) == Polygons{ outer, inner });
 }
 
 TEST_CASE("Organic footing near a box keeps the points whose chord would come near an edge meeting the box", "[TreeSupport][Regression]")

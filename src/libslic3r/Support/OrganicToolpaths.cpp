@@ -3105,30 +3105,6 @@ static bool segments_within(const Point &a, const Point &b, const Point &c, cons
     return turn(a, b, c) * turn(a, b, d) < 0. && turn(c, d, a) * turn(c, d, b) < 0.;
 }
 
-// An outline as offset_as_group() takes it: the area, by the sign of which offset() takes it for a contour or a hole,
-// and its box.
-struct OutlineShape {
-    double      area;
-    BoundingBox box;
-};
-
-// Whether offset() grows the outlines as one group, as c2_offset_as_group() decides it from their paths: only if the
-// box of each hole lies strictly inside the box of a contour. Otherwise it grows them one by one and unites them
-// again, which rounds otherwise where they cross.
-static bool offset_as_group(const std::vector<OutlineShape> &outlines)
-{
-    std::vector<const BoundingBox*> contours;
-    for (const OutlineShape &outline : outlines)
-        if (outline.area > 0.)
-            contours.push_back(&outline.box);
-    return std::all_of(outlines.begin(), outlines.end(), [&contours](const OutlineShape &hole) {
-        return hole.area >= 0. || std::any_of(contours.begin(), contours.end(), [&hole](const BoundingBox *contour) {
-            return contour->min.x() < hole.box.min.x() && contour->max.x() > hole.box.max.x() &&
-                contour->min.y() < hole.box.min.y() && contour->max.y() > hole.box.max.y();
-        });
-    });
-}
-
 // offset() grows each piece of an outline, an edge or the join at a point, within reach of it: delta for a round join,
 // the miter limit times delta for a mitered one. It unites what it grows and rounds the points where grown pieces
 // cross, and what grows into the box farther from its sides than the reach grows from the edges meeting the box,
@@ -3233,10 +3209,12 @@ Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox
     // that set the joins offset() places at them: the corner of a miter, and for any join the crossing of both edges
     // grown, where offset() cuts a concave corner if the edges are long enough, see OffsetConcaveCrossing() in
     // Clipper2.
-    Polygons                  near;
-    std::vector<OutlineShape> whole_shapes, near_shapes;
-    std::vector<char>         keep;
-    std::vector<size_t>       kept;
+    Polygons            near;
+    // The outlines as offset_as_group() takes them.
+    std::vector<double> whole_areas, near_areas;
+    BoundingBoxes       whole_boxes, near_boxes;
+    std::vector<char>   keep;
+    std::vector<size_t> kept;
     near.reserve(thinned.size());
     for (size_t k = 0; k < thinned.size(); ++ k) {
         const Polygon &outline = thinned[k];
@@ -3302,17 +3280,19 @@ Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox
         for (const size_t i : kept)
             cut.points.push_back(points[i]);
         const double area = outline.area();
-        whole_shapes.push_back({ area, extent });
+        whole_areas.push_back(area);
+        whole_boxes.push_back(extent);
         // An outline that does not reach into the box lies all out of it.
         if (! close && ! reaches_into(cut, box))
             continue;
         const double cut_area = cut.area();
         if (cut_area == 0. || (cut_area > 0.) != (area > 0.))
             return whole;
-        near_shapes.push_back({ cut_area, get_extents(cut) });
+        near_areas.push_back(cut_area);
+        near_boxes.push_back(get_extents(cut));
         near.push_back(std::move(cut));
     }
-    return ! offset_as_group(whole_shapes) || ! offset_as_group(near_shapes) ||
+    return ! offset_as_group(whole_areas, whole_boxes) || ! offset_as_group(near_areas, near_boxes) ||
         count_points(offset_input(near, delta)) < count_points(near) ? whole : near;
 }
 

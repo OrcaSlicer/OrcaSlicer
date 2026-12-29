@@ -365,6 +365,9 @@ Slic3r::Polygons   offset(const Slic3r::Polygons &polygons, const float delta, J
 // ClipperOffsetShortestEdgeFactor * |delta| to the last one kept is dropped, and so are the last points as close to the first;
 // a polygon left with fewer than three points is dropped.
 Slic3r::Polygons   offset_input(const Slic3r::Polygons &polygons, const float delta);
+// Whether offset() takes polygons as one group, by the area of each as offset_input() leaves it, that of a hole negative, and
+// its box. If not, or if a hole has no vertex inside a contour, it unites them offset one by one, which may round differently.
+bool               offset_as_group(const std::vector<double> &areas, const BoundingBoxes &boxes);
 Slic3r::Polygons   offset(const Slic3r::ExPolygon &expolygon, const float delta, JoinType joinType = DefaultJoinType, double miterLimit = DefaultMiterLimit);
 Slic3r::Polygons   offset(const Slic3r::ExPolygons &expolygons, const float delta, JoinType joinType = DefaultJoinType, double miterLimit = DefaultMiterLimit);
 Slic3r::Polygons   offset(const Slic3r::Surfaces &surfaces, const float delta, JoinType joinType = DefaultJoinType, double miterLimit = DefaultMiterLimit);

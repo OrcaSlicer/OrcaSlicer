@@ -134,7 +134,7 @@ Polygons organic_islands_in_walls(const Polygons &islands, const ExtrusionEntity
 // the box than the offset reaches from an outline, delta or mitered DefaultMiterLimit times delta: each edge of them
 // meeting the box kept as it is, each point offset() keeps of them kept by offset() as it keeps it from footing, and
 // nothing changed that comes within reach of such an edge grown. The polygons of footing may overlap; offset() is
-// taken to grow them as one group, see c2_offset_as_group(), as it grows those of footing near the box.
+// taken to grow them as one group, see offset_as_group(), as it grows those of footing near the box.
 Polygons organic_footing_near_box(const NearPolygons &footing, const BoundingBox &box, float delta, JoinType join);
 
 // Runs task(i) for each of the weights side by side, the heaviest first: the heaviest layers of a support lie one over
