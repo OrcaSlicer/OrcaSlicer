@@ -55,8 +55,8 @@ make a difference. The outer walls of a part with no room for others fill it in 
   small patch of solid infill, or stay empty. Teeth on a thin rim are an example: the walls close the rim, but the tooth
   is a little too thick. The walls, with the outer one, widen up to the maximum there, if that closes the pocket
   everywhere it is wide enough for infill and the sides that face each other hold at least half of its area. A pocket in
-  a corner has sides that wider walls do not close, so it is a room for more inner walls instead (below). Changing that
-  setting therefore generates the walls again.
+  a corner has sides that wider walls do not close, so it keeps its infill. Changing that setting therefore generates
+  the walls again.
 - **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
   that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
   much narrower walls beside it.
@@ -135,14 +135,6 @@ make a difference. The outer walls of a part with no room for others fill it in 
   corners open. A hole narrower than a line stays open, as it is not worth the travel move, and a longer one is a strip
   for gap infill. Without gap infill the holes stay open too. So do those between outer walls generated on their own,
   where the inner walls are not known yet.
-- **Small rooms.** What the walls do not close, and is smaller than `minimum_sparse_infill_area` or narrower than two
-  lines of solid infill, would print as many short lines of solid infill, or as a few pieces of sparse infill in a
-  strip. It gets inner walls up to its middle instead, generated like the others, and the short ones are joined (below).
-  A single line shorter than three spacings is left out there, as at a tip. Some rooms are left to infill: at the top or
-  bottom of the part, where the surface pattern belongs or a bridge has to span what is below, on top of sparse infill,
-  which walls would sag into, in a hollow part, and in one with a single wall. The walls of the layer below are
-  generated at the same time, so its infill is taken to start where nominal walls end. What is too narrow for infill is
-  no room but a gap.
 - **Regions.** Regions that share their walls, such as a part and a modifier with another infill density, use the
   `minimum_sparse_infill_area` of the one with the densest infill. Walls that end at the border of a modifier would be
   worse than that.
@@ -155,9 +147,8 @@ left.
 Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take
 longer to get to than to print. An inner wall shorter than `argentum_min_inner_wall_length` that runs along a longer one
 becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is
-2000% of the nozzle diameter, 8 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. The outermost
-loop of a room too small for infill can be longer than that and then prints on its own. At 0 every wall prints on its
-own, and small rooms get infill.
+2000% of the nozzle diameter, 8 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. At 0 every wall
+prints on its own. It adds no walls: an area they do not close gets infill, however small it is.
 
 - **The joint.** Both walls leave out a stretch as long as the two links between them are wide, which is the mean width
   of both walls. So the links take the place of what is left out, and the space filled and the plastic used do not

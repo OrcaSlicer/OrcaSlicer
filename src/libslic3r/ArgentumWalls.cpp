@@ -2132,26 +2132,6 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
 }
 
-ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
-{
-    ExPolygons rooms = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
-    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&params](const ExPolygon &room) {
-        return area(offset_ex(room, float(params.infill_overlap))) < params.min_infill_area; }), rooms.end());
-    return rooms;
-}
-
-ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
-{
-    const ExPolygons large = argentum_infill_rooms(inner_area, params);
-    // Something narrower than this is a gap.
-    const double gap = params.max_gap > 0 ? params.max_gap : 0.5 * params.narrow_infill;
-    if (area(inner_area) - area(large) < Slic3r::sqr(gap))
-        return {};
-    ExPolygons rooms = large.empty() ? inner_area : opening_ex(diff_ex(inner_area, large, ApplySafetyOffset::Yes), 0.05f * float(params.inner.nominal));
-    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [gap](const ExPolygon &room) { return offset_ex(room, -0.5f * float(gap)).empty(); }), rooms.end());
-    return rooms;
-}
-
 ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits)
 {
     ArgentumWallsParams params;

@@ -10082,7 +10082,6 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. Instead, the longer wall turns aside "
                      "and runs around the short one on its way, which saves starts and stops. "
                      "If expressed as a %, it will be computed over the nozzle diameter.\n\n"
-                     "Areas smaller than the minimum sparse infill threshold, or too narrow for infill, are then filled with inner walls too, except on top and bottom surfaces.\n\n"
                      "Set it to 0 to print every inner wall on its own.");
     def->sidetext = L("mm or %");
     def->ratio_over = "nozzle_diameter";

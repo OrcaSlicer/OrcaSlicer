@@ -1627,18 +1627,3 @@ TEST_CASE("Argentum walls print the same area once they are joined", "[ArgentumW
         CHECK(std::adjacent_find(wall.junctions.begin(), wall.junctions.end(), [](const auto &a, const auto &b) { return a.p == b.p; }) == wall.junctions.end());
     });
 }
-
-TEST_CASE("Argentum finds the rooms too small for infill", "[ArgentumWalls]")
-{
-    ArgentumWallsParams params  = default_params();
-    params.min_infill_area = 15. * Slic3r::sqr(scaled<double>(1.));
-    const auto rooms = [&params](const Polygons &area) { return area_mm2(argentum_small_rooms(union_ex(area), params)); };
-
-    CHECK_THAT(rooms({ box(0., 0., 3., 4.) }), WithinAbs(12., 0.01));
-    CHECK(rooms({ box(0., 0., 4., 4.) }) == 0.);
-    // Too narrow for two lines of solid infill, and for more than one of gap fill.
-    CHECK_THAT(rooms({ box(0., 0., 30., 0.7) }), WithinAbs(21., 0.01));
-    CHECK(rooms({ box(0., 0., 30., 0.5) }) == 0.);
-    // Beside a large room, with the neck between both.
-    CHECK_THAT(rooms({ box(0., 0., 10., 10.), box(9.9, 4., 13., 4.7), box(13., 3., 16., 6.) }), WithinAbs(9. + 3. * 0.7, 0.05));
-}
