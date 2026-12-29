@@ -480,6 +480,9 @@ public:
     std::vector<std::vector<DynamicPrintConfig>> get_extruder_filament_info() const;
 
     std::set<std::string> get_printer_names_by_printer_type_and_nozzle(const std::string &printer_type, std::string nozzle_diameter_str, bool system_only = true);
+    // The uniform printer for a mixed U1's assigned nozzle. Other printers keep their normal compatibility.
+    const Preset* filament_printer_for_slot(size_t slot, const DynamicPrintConfig *plate = nullptr) const;
+    bool is_filament_compatible_for_slot(const Preset& filament, const Preset* slot_printer) const;
     // Orca: the root filament presets a connected machine can use, resolved with the rule the rest
     // of the app applies (is_compatible_with_printer): an empty compatible_printers means every
     // printer, minus the alias shadowing exclusions the Orca Filament Library records in
@@ -781,6 +784,7 @@ public:
         const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* failed = nullptr);
 
 private:
+    void restore_filament_selections();
     std::optional<MultiNozzleRackSlots> m_synced_multi_nozzle_rack;
 
     // Move the presets and vendor profiles of `others` into this bundle, in one pass

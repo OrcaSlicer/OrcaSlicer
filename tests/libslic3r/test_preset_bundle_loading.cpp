@@ -3158,6 +3158,66 @@ TEST_CASE("Filaments offered for a machine follow the app's compatibility rule",
 }
 
 
+TEST_CASE("Mixed U1 presets use the PLA flow limit of each assigned nozzle", "[Preset][Bundle][U1][Regression]")
+{
+    ScopedPresetDataDir data;
+    PresetBundle bundle;
+    const fs::path profiles(PROFILES_DIR);
+    const auto loaded = bundle.load_vendors({{PresetBundle::ORCA_FILAMENT_LIBRARY, profiles}, {"Snapmaker", profiles}},
+                                            ForwardCompatibilitySubstitutionRule::EnableSilent, false);
+    INFO(loaded.second);
+    REQUIRE(loaded.second.empty());
+    for (const std::string sizes : {"0.2+0.4", "0.2+0.6", "0.4+0.6", "0.4+0.8", "0.6+0.8", "0.2+0.4+0.6", "0.4+0.6+0.8"}) {
+        CAPTURE(sizes);
+        REQUIRE(bundle.printers.select_preset_by_name("Snapmaker U1 (" + sizes + " nozzle)", true));
+        const auto &printer = bundle.printers.get_edited_preset().config;
+        REQUIRE(bundle.prints.select_preset_by_name(printer.opt_string("default_print_profile"), true));
+        const auto *diameters = printer.option<ConfigOptionFloats>("nozzle_diameter");
+        REQUIRE(diameters);
+        REQUIRE(diameters->size() == 4);
+        bundle.update_compatible(PresetSelectCompatibleType::Never);
+        std::vector<std::string> selections;
+        for (size_t slot = 0; slot < diameters->size(); ++slot) {
+            CAPTURE(slot);
+            const Preset *uniform = bundle.filament_printer_for_slot(slot);
+            REQUIRE(uniform);
+            CHECK_THAT(uniform->config.opt_float("nozzle_diameter", 0), Catch::Matchers::WithinAbs(diameters->values[slot], 1e-6));
+            for (const std::string size : {"0.2", "0.4", "0.6", "0.8"}) {
+                const auto *material = bundle.filaments.find_preset("Generic PLA @U1 " + size + " nozzle", false);
+                REQUIRE(material);
+                const bool matches = uniform->config.opt_string("printer_variant") == size;
+                CHECK(bundle.is_filament_compatible_for_slot(*material, uniform) == matches);
+                if (matches)
+                    selections.push_back(material->name);
+            }
+        }
+        REQUIRE(selections.size() == 4);
+        bundle.filament_presets = selections;
+        bundle.update_compatible(PresetSelectCompatibleType::Always);
+        CHECK(bundle.filament_presets == selections);
+    }
+    REQUIRE(bundle.printers.select_preset_by_name("Snapmaker U1 (0.2+0.6 nozzle)", true));
+    REQUIRE(bundle.prints.select_preset_by_name("Multi-height Balanced @Snapmaker U1 (0.2+0.6 nozzle)", true));
+    bundle.filament_presets = {"Generic PLA @U1 0.2 nozzle"};
+    bundle.set_num_filaments(4);
+    const auto check_limits = [&](std::initializer_list<double> limits) {
+        const auto config = bundle.full_config();
+        const auto *speeds = config.option<ConfigOptionFloats>("filament_max_volumetric_speed");
+        REQUIRE(speeds);
+        check_double_vector(speeds->values, limits);
+    };
+    check_limits({1.6, 1.6, 12., 12.});
+
+    // A manual mapping moves the large tools to the first two filament slots.
+    bundle.project_config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    bundle.project_config.set_key_value("filament_map", new ConfigOptionInts{3, 4, 1, 2});
+    bundle.update_compatible(PresetSelectCompatibleType::Always);
+    check_limits({12., 12., 1.6, 1.6});
+
+    REQUIRE(bundle.printers.select_preset_by_name("Snapmaker U1 (0.6 nozzle)", true));
+    CHECK(bundle.filament_printer_for_slot(0) == nullptr);
+}
+
 namespace {
 
 const char *kMixedKeys[] = {

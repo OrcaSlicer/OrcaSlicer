@@ -13856,7 +13856,15 @@ void Sidebar::select_filament_preset(size_t slot_index, const std::string& prese
 void Plater::priv::filament_preset_picked(int idx, const std::string& preset_name, PlaterPresetComboBox* combo, int item, bool switch_tab)
 {
     const bool was_support = is_support_filament(idx);
-    wxGetApp().preset_bundle->set_filament_preset(idx, preset_name);
+    PresetBundle &bundle = *wxGetApp().preset_bundle;
+    // The combo can offer an installed product's calibration for a different nozzle.
+    if (idx >= 0 && bundle.filament_printer_for_slot(idx)) {
+        if (Preset *filament = bundle.filaments.find_preset(preset_name, false, true); filament && filament->is_system && !filament->is_visible) {
+            wxGetApp().app_config->set(AppConfig::SECTION_FILAMENTS, filament->name, "true");
+            filament->is_visible = true;
+        }
+    }
+    bundle.set_filament_preset(idx, preset_name);
     wxGetApp().plater()->update_project_dirty_from_presets();
     wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
     sidebar->update_dynamic_filament_list();

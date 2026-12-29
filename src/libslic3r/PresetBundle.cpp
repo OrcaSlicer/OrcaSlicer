@@ -4190,6 +4190,97 @@ static void load_mixed_filament_settings(DynamicPrintConfig &project_config, App
     }
 }
 
+const Preset* PresetBundle::filament_printer_for_slot(size_t slot, const DynamicPrintConfig *plate) const
+{
+    const Preset &printer = printers.get_edited_preset();
+    const auto *diameters = printer.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (!diameters || diameters->size() < 2)
+        return nullptr;
+    // A project may overlay a renamed model on the selected system preset.
+    const Preset *base = printer.is_system && printers.get_selected_idx() < printers.size() ?
+        &printers.get_selected_preset() : printers.get_preset_base(printer);
+    if (!base || base->config.opt_string("printer_model") != "Snapmaker U1")
+        return nullptr;
+
+    // The automatic map starts as all ones. Unless the lanes are wired to tools or
+    // the user explicitly mapped a multi-height process, slot n prints on tool n.
+    const auto lanes = configured_lane_feeds(printer.config);
+    const auto *mode = plate ? plate->option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode") : nullptr;
+    if (!mode || mode->value == fmmDefault)
+        mode = project_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
+    const auto *heights = prints.get_edited_preset().config.option<ConfigOptionFloats>("extruder_layer_height");
+    if (slot < lanes.size() && lanes[slot] > 0)
+        slot = size_t(lanes[slot] - 1);
+    else if (mode && (mode->value == fmmManual || mode->value == fmmNozzleManual) && heights &&
+             std::any_of(heights->values.begin(), heights->values.end(), [](double h) { return h > 0.; })) {
+        const auto *map = plate ? plate->option<ConfigOptionInts>("filament_map") : nullptr;
+        if (!map || map->empty())
+            map = project_config.option<ConfigOptionInts>("filament_map");
+        if (map && slot < map->size() && map->values[slot] > 0 && size_t(map->values[slot]) <= diameters->size())
+            slot = size_t(map->values[slot] - 1);
+    }
+    if (slot >= diameters->size())
+        return nullptr;
+    const double diameter = diameters->values[slot];
+    const auto same_diameter = [diameter](double value) { return std::abs(value - diameter) < EPSILON; };
+    if (std::all_of(diameters->values.begin(), diameters->values.end(), same_diameter) &&
+        printer.config.opt_string("printer_variant").find('+') == std::string::npos)
+        return nullptr;
+
+    // The uniform sibling identifies the calibration even after swapping two toolheads.
+    for (const Preset &candidate : printers) {
+        if (!candidate.is_system || candidate.config.opt_string("printer_model") != "Snapmaker U1")
+            continue;
+        const auto *nozzles = candidate.config.option<ConfigOptionFloats>("nozzle_diameter");
+        if (nozzles && !nozzles->empty() && std::all_of(nozzles->values.begin(), nozzles->values.end(), same_diameter))
+            return &candidate;
+    }
+    return nullptr;
+}
+
+bool PresetBundle::is_filament_compatible_for_slot(const Preset& filament, const Preset* slot_printer) const
+{
+    if (!slot_printer)
+        return filament.is_compatible;
+    const auto material = filaments.get_preset_with_vendor_profile(filament);
+    const auto printer = printers.get_edited_preset_with_vendor_profile();
+    if (!is_compatible_with_print(material, prints.get_edited_preset_with_vendor_profile(), printer))
+        return false;
+    if (is_compatible_with_printer(material, printers.get_preset_with_vendor_profile(*slot_printer)))
+        return true;
+
+    // A U1 calibration naming a uniform size also lists mixed machines on which it
+    // is the default. That does not make it a match for every nozzle on the machine.
+    const auto *names = filament.config.option<ConfigOptionStrings>("compatible_printers");
+    if (!filament.is_compatible || !names || names->empty())
+        return false;
+    for (const auto &name : names->values) {
+        const Preset *candidate = printers.find_preset(name, false);
+        if (candidate && candidate->is_system && candidate->config.opt_string("printer_model") == "Snapmaker U1" &&
+            candidate->config.opt_string("printer_variant").find('+') == std::string::npos)
+            return false;
+    }
+    return true;
+}
+
+// Reuse a product's calibration when adding a slot or changing nozzle layouts.
+// Keep user edits and unrelated products out of automatic calibration changes.
+static const Preset *calibrated_filament(const PresetBundle &bundle, const Preset &source, const Preset *slot_printer)
+{
+    if (!slot_printer || !source.is_system || source.is_dirty || source.filament_id.empty() ||
+        bundle.is_filament_compatible_for_slot(source, slot_printer))
+        return nullptr;
+    for (const Preset &candidate : bundle.filaments) {
+        if (!candidate.is_system || !candidate.is_visible || candidate.filament_id != source.filament_id || candidate.alias != source.alias)
+            continue;
+        const auto *names = candidate.config.option<ConfigOptionStrings>("compatible_printers");
+        if (names && std::find(names->values.begin(), names->values.end(), slot_printer->name) != names->values.end() &&
+            bundle.is_filament_compatible_for_slot(candidate, slot_printer))
+            return &candidate;
+    }
+    return nullptr;
+}
+
 void PresetBundle::update_selections(AppConfig &config, bool keep_project_filaments)
 {
     const bool keep = keep_project_filaments && !this->filament_presets.empty();
@@ -4294,19 +4385,26 @@ void PresetBundle::update_selections(AppConfig &config, bool keep_project_filame
     // exist.
     this->update_compatible(PresetSelectCompatibleType::Always);
     this->update_multi_material_filament_presets();
+    restore_filament_selections();
+}
 
-    std::string first_visible_filament_name;
-    for (auto & fp : filament_presets) {
+void PresetBundle::restore_filament_selections()
+{
+    const Preset *fallback = nullptr;
+    for (size_t slot = 0; slot < filament_presets.size(); ++slot) {
+        std::string &fp = filament_presets[slot];
+        const Preset *slot_printer = filament_printer_for_slot(slot);
         // Orca: also match the ORCA_DEFAULT_FILAMENT_PLACEHOLDER placeholder. update_compatible_internal
         // iterates from m_num_default_presets, so the placeholder's is_compatible flag
         // stays true and the not-found/visible/compatible predicate alone would miss it.
-        if (auto it = filaments.find_preset_internal(fp); fp == ORCA_DEFAULT_FILAMENT_PLACEHOLDER || it == filaments.end() || !it->is_visible || !it->is_compatible) {
-            if (first_visible_filament_name.empty())
-                first_visible_filament_name = filaments.first_compatible().name;
-            fp = first_visible_filament_name;
+        if (auto it = filaments.find_preset_internal(fp); fp == ORCA_DEFAULT_FILAMENT_PLACEHOLDER || it == filaments.end() ||
+            !it->is_visible || !is_filament_compatible_for_slot(*it, slot_printer)) {
+            if (!fallback)
+                fallback = &filaments.first_compatible();
+            const Preset *match = calibrated_filament(*this, *fallback, slot_printer);
+            fp = match ? match->name : fallback->name;
         }
     }
-
 }
 
 // Load selections (current print, current filaments, current printer) from config.ini
@@ -4474,15 +4572,7 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
         }
     }
 
-    std::string first_visible_filament_name;
-    for (auto & fp : filament_presets) {
-        // Orca: also match the ORCA_DEFAULT_FILAMENT_PLACEHOLDER placeholder — see update_selections.
-        if (auto it = filaments.find_preset_internal(fp); fp == ORCA_DEFAULT_FILAMENT_PLACEHOLDER || it == filaments.end() || !it->is_visible || !it->is_compatible) {
-            if (first_visible_filament_name.empty())
-                first_visible_filament_name = filaments.first_compatible().name;
-            fp = first_visible_filament_name;
-        }
-    }
+    restore_filament_selections();
 
     const Preset& current_printer = printers.get_selected_preset();
     const Preset* base_printer = printers.get_preset_base(current_printer);
@@ -4628,6 +4718,10 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
             --source_slot;
         const std::string source_preset = filament_presets[source_slot];
         filament_presets.resize(n, source_preset);
+        if (const Preset *source = filaments.find_preset(source_preset, false))
+            for (size_t slot = old_filament_count; slot < n; ++slot)
+                if (const Preset *match = calibrated_filament(*this, *source, filament_printer_for_slot(slot)))
+                    filament_presets[slot] = match->name;
     } else {
         filament_presets.resize(n);
     }
@@ -9425,20 +9519,30 @@ void PresetBundle::update_compatible(PresetSelectCompatibleType select_other_pri
         if (select_other_filament_if_incompatible != PresetSelectCompatibleType::Never) {
             // Verify validity of the current filament presets.
             const std::string prefered_filament_profile = prefered_filament_profiles.empty() ? std::string() : prefered_filament_profiles.front();
-            if (this->filament_presets.size() == 1) {
-                // The compatible profile should have been already selected for the preset editor. Just use it.
-            	if (select_other_filament_if_incompatible == PresetSelectCompatibleType::Always || filament_preset_was_compatible.front())
-                	this->filament_presets.front() = this->filaments.get_edited_preset().name;
-            } else {
-                for (size_t idx = 0; idx < this->filament_presets.size(); ++ idx) {
-                    std::string &filament_name = this->filament_presets[idx];
-                    Preset      *preset = this->filaments.find_preset(filament_name, false);
-                    if (preset == nullptr || (! preset->is_compatible && (select_other_filament_if_incompatible == PresetSelectCompatibleType::Always || filament_preset_was_compatible[idx])))
-                        // Pick a compatible profile. If there are prefered_filament_profiles, use them.
-                        filament_name = this->filaments.first_compatible(
-                            PreferedFilamentProfileMatch(preset,
-                                (idx < prefered_filament_profiles.size()) ? prefered_filament_profiles[idx] : prefered_filament_profile)).name;
+            for (size_t idx = 0; idx < filament_presets.size(); ++idx) {
+                std::string &filament_name = filament_presets[idx];
+                const Preset *preset = filaments.find_preset(filament_name, false);
+                const Preset *slot_printer = filament_printer_for_slot(idx);
+                const bool single = filament_presets.size() == 1;
+                if (slot_printer && preset) {
+                    // A single filament is sliced from the editor, so keep it in sync with the slot.
+                    if (const Preset *match = calibrated_filament(*this, *preset, slot_printer))
+                        preset = match;
+                    if (preset->is_visible && is_filament_compatible_for_slot(*preset, slot_printer)) {
+                        filament_name = preset->name;
+                        if (single && filament_name != filaments.get_edited_preset().name)
+                            filaments.select_preset_by_name(filament_name, true);
+                        continue;
+                    }
                 }
+                const bool replace = select_other_filament_if_incompatible == PresetSelectCompatibleType::Always ||
+                                     filament_preset_was_compatible[idx];
+                if (single) {
+                    if (replace)
+                        filament_name = filaments.get_edited_preset().name;
+                } else if (!preset || (!preset->is_compatible && replace))
+                    filament_name = filaments.first_compatible(PreferedFilamentProfileMatch(
+                        preset, idx < prefered_filament_profiles.size() ? prefered_filament_profiles[idx] : prefered_filament_profile)).name;
             }
         }
 		break;
