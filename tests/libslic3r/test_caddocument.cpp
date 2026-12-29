@@ -59,6 +59,7 @@
 #include <set>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
+#include <BRep_TEdge.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <TopExp_Explorer.hxx>
@@ -12194,7 +12195,7 @@ TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule 
     CHECK(doc.repeats_of(h3).empty());
 }
 
-TEST_CASE("interference: pairs run in parallel unless ORCA_CAD_PAR_INTERFERENCE=0, same ordered result", "[CadDocument][interference]")
+TEST_CASE("interference: pairs come back in body order and the bodies are left as they were", "[CadDocument][interference]")
 {
     // Four 20x20x10 boxes, each lifted 6 mm above the previous: consecutive ones overlap by 1600 mm^3, others only touch or miss.
     CadDocument doc;
@@ -12208,10 +12209,15 @@ TEST_CASE("interference: pairs run in parallel unless ORCA_CAD_PAR_INTERFERENCE=
         doc.add_transform(i, Vec3d(0, 0, 6.0 * i), Vec3d(0, 0, 1), Vec3d(0, 0, 0), 0.0, false, "Lift" + std::to_string(i));
     REQUIRE(doc.recompute());
 
-    const char* e = std::getenv("ORCA_CAD_PAR_INTERFERENCE");
-    const bool off = e && std::string(e) == "0";
-    INFO("switch state must follow ORCA_CAD_PAR_INTERFERENCE");
-    CHECK(CadDocument::interference_parallel() == !off);
+    // The boolean stores new curves on the edges it is handed, so the count shows it was given copies.
+    const auto edge_curves = [&doc] {
+        int count = 0;
+        for (const auto& body : doc.bodies)
+            for (TopExp_Explorer ex(body.shape, TopAbs_EDGE); ex.More(); ex.Next())
+                count += Handle(BRep_TEdge)::DownCast(ex.Current().TShape())->Curves().Size();
+        return count;
+    };
+    const int curves_before = edge_curves();
 
     const auto hits = doc.check_interference();
     INFO("consecutive boxes overlap, got " << hits.size() << " pairs");
@@ -12222,4 +12228,5 @@ TEST_CASE("interference: pairs run in parallel unless ORCA_CAD_PAR_INTERFERENCE=
         CHECK((hits[k].body_a == want[k][0] && hits[k].body_b == want[k][1]));
         CHECK_THAT(hits[k].volume, Catch::Matchers::WithinAbs(1600.0, 1e-3));
     }
+    CHECK(edge_curves() == curves_before);
 }

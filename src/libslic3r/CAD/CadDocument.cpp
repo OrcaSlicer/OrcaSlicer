@@ -11,7 +11,6 @@
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopAbs_State.hxx>
 #include <Standard_Failure.hxx>
-#include <BRepAlgoAPI_Common.hxx>
 #include <exception>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
@@ -27,8 +26,6 @@
 #include <STEPControl_Writer.hxx>
 #include <STEPControl_StepModelType.hxx>
 #include <IFSelect_ReturnStatus.hxx>
-#include <BRepGProp.hxx>
-#include <GProp_GProps.hxx>
 #include <cmath>
 #include <gp_XY.hxx>
 #include <memory>
