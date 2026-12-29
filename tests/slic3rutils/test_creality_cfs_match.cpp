@@ -373,3 +373,46 @@ TEST_CASE("A CFS slot with no RFID tag has no known filament level", "[CFS][Crea
     CHECK(slots[0].remain == -1);
     CHECK(slots[1].remain == 13);
 }
+
+TEST_CASE("Loaded CFS slots become the trays of every box, with the other slots empty", "[CFS][Creality]")
+{
+    std::vector<CrealityPrintAgent::CFSSlot> slots(2);
+    slots[0].box_id        = 1; // The second box, listed first
+    slots[0].slot_id       = 2;
+    slots[0].color_hex     = "#1E90FF";
+    slots[0].filament_type = "PETG";
+    slots[0].vendor        = "Creality";
+    slots[1].box_id        = 0;
+    slots[1].slot_id       = 1;
+    slots[1].color_hex     = "#FF8000";
+    slots[1].filament_type = "PLA Silk";
+    slots[1].brand_name    = "Hyper PLA";
+    slots[1].vendor        = "Creality";
+    slots[1].remain        = 40;
+
+    FilamentTestCollection filaments;
+    VendorProfile          vendor("Creality");
+    VendorProfile          library(PresetBundle::ORCA_FILAMENT_LIBRARY);
+    vendor.name  = "Creality";
+    library.name = PresetBundle::ORCA_FILAMENT_LIBRARY;
+    populate(filaments, k2_stock_nozzle, vendor, library);
+
+    const bool with_presets = GENERATE(true, false);
+    CAPTURE(with_presets);
+    const auto trays = CrealityPrintAgent::cfs_trays(slots, 2, with_presets ? &filaments : nullptr);
+
+    REQUIRE(trays.size() == 8);
+    for (int i = 0; i < 8; ++i) {
+        CAPTURE(i);
+        CHECK(trays[i].slot_index == i);
+        CHECK(trays[i].has_filament == (i == 1 || i == 6));
+    }
+    CHECK(trays[1].tray_type == "PLA"); // The base type, which presets are found by
+    CHECK(trays[1].tray_color == "#FF8000");
+    CHECK(trays[1].remain == 40);
+    CHECK(trays[1].tray_info_idx == (with_presets ? "PLA-HYPER" : ""));
+    CHECK(trays[6].tray_type == "PETG");
+    CHECK(trays[6].tray_color == "#1E90FF");
+    CHECK(trays[6].remain == -1); // Not measured
+    CHECK(trays[6].tray_info_idx == (with_presets ? "PETG-GENERIC" : ""));
+}

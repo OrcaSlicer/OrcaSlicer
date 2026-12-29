@@ -17,6 +17,7 @@
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/OrcaPrinterAgent.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
+#include "bambu_reports.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -51,17 +52,11 @@ std::string orca_id_of(const std::string& bambu_id)
 
 void ingest_report(BBLPrinterAgent& bbl, const std::string& dev_id, const std::string& name)
 {
-    boost::nowide::ifstream file(std::string(TEST_DATA_DIR) + "/device_reports/" + name + ".json");
-    REQUIRE(file.good());
-    json report;
-    file >> report;
-    if (report.contains("printer_type") && report.at("printer_type").is_string())
-        bbl.set_device_identity(dev_id, report.at("printer_type").get<std::string>());
-    for (const json& message : report.at("messages")) {
-        const auto result = bbl.ingest_opcp(dev_id, "lan", message.dump());
-        REQUIRE(result.status == 0);
-        REQUIRE(result.accepted);
-    }
+    const json report = test::bambu_report(name);
+    bbl.set_device_identity(dev_id, report.at("printer_type").get<std::string>());
+    const auto result = bbl.ingest_opcp(dev_id, "lan", json{{"print", report.at("print")}}.dump());
+    REQUIRE(result.status == 0);
+    REQUIRE(result.accepted);
 }
 
 json ingest_status_projection(BBLPrinterAgent& bbl, const std::string& dev_id, json print_fields)
@@ -339,7 +334,7 @@ TEST_CASE("Outbound payload rewrite leaves unrelated, malformed and wire payload
     CHECK(BBLPrinterAgent::from_orca_payload(mapping) == R"([{"ams":0,"filamentId":"GFB00","filamentType":"ABS"}])");
 }
 
-TEST_CASE("Outgoing calibration rows resolve tray ids from recorded Bambu printer topology",
+TEST_CASE("Outgoing calibration rows resolve tray ids from the reported Bambu printer topology",
           "[BambuFilamentIds][BambuOutbound]")
 {
     const ScopedRepoResourcesDir repo_resources;
