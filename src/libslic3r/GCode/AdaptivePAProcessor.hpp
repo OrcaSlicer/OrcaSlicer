@@ -48,12 +48,11 @@ public:
     std::string process_layer(std::string &&gcode);
     
     /**
-     * @brief Manually sets adaptive PA internal value.
+     * @brief Makes the next PA_CHANGE tag write its pressure advance even if it equals the last predicted one.
      *
-     * This method manually sets the adaptive PA internally held value.
-     * Call this when changing tools or in any other case where the internally assumed last PA value may be incorrect
+     * The G-code generator must not call this while the export pipeline runs process_layer() on another thread.
      */
-    void resetPreviousPA(double PA){ m_last_predicted_pa = PA; };
+    void resetPreviousPA() { m_last_config_index = -1; }
     
     /**
      * @brief Validates an adaptive pressure advance model string.
@@ -86,7 +85,7 @@ private:
     double m_next_feedrate; ///< First feed rate (speed) for the upcomming island.
     double m_current_feedrate; ///< Current, latest feedrate.
     double m_modal_feedrate; ///< Feedrate the last move with an F word set, travels and wipes included: what an extrusion without its own G1 F runs at.
-    int m_last_config_index; ///< Filament config index of the last PA_CHANGE tag.
+    int m_last_config_index; ///< Filament config index of the last PA_CHANGE tag, or -1 when the next tag must write its pressure advance.
     bool m_enabled{false}; ///< Whether any filament config index has both PA and adaptive PA on, the only ones that emit PA_CHANGE tags.
 
     std::regex m_pa_change_pattern; ///< Regular expression to detect PA_CHANGE pattern.

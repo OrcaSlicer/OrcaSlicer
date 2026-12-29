@@ -314,6 +314,41 @@ TEST_CASE("The pressure advance tower emits the firmware's advance command from 
         CHECK(values[i] >= values[i - 1] - 1e-6);
 }
 
+TEST_CASE("The pressure advance tower prints at its own values when the filament uses adaptive pressure advance", "[Calib]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(1, {
+        {"gcode_flavor", "klipper"},
+        {"enable_pressure_advance", "1"},
+        {"pressure_advance", "0.021"},
+        {"adaptive_pressure_advance", "1"},
+        {"adaptive_pressure_advance_overhangs", "1"},
+        {"initial_layer_print_height", "0.2"},
+        {"layer_height", "0.2"},
+        {"wall_loops", 2},
+        // the change in flow between the walls writes an adaptive tag on every layer
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+        {"belt_printer", 0},
+    });
+    config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = {
+        "0.012,1,1000\n0.012,500,1000\n0.012,1,100000\n0.012,500,100000"};
+    Print print;
+    Model model;
+    Test::init_print({Test::cube(10)}, print, model, config);
+    Calib_Params params;
+    params.mode  = CalibMode::Calib_PA_Tower;
+    params.start = 0.1;
+    params.end   = 0.2;
+    params.step  = 0.01;
+    print.set_calib_params(params);
+
+    const std::string gcode = Test::gcode(print);
+    CHECK(gcode.find("SET_PRESSURE_ADVANCE ADVANCE=0.1 ") != std::string::npos);
+    CHECK(gcode.find("SET_PRESSURE_ADVANCE ADVANCE=0.012 ") == std::string::npos);
+}
+
 TEST_CASE("The temperature tower sets each layer's temperature with the firmware's non-blocking command", "[Calib]")
 {
     const std::string flavor = GENERATE(std::string("marlin2"), std::string("klipper"), std::string("reprapfirmware"));

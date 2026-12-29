@@ -76,6 +76,8 @@ public:
     // vendor forks read only the first, current Klipper only the second, and 0.13 prefers the second.
     static void append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor);
     std::string set_junction_deviation(double junction_deviation); 
+    // Ends every set_pressure_advance() line, and AdaptivePAProcessor recognizes the line by it.
+    static constexpr const char *PRESSURE_ADVANCE_COMMENT = "; Override pressure advance value";
     std::string set_pressure_advance(double pa, int tool = -1) const;
     std::string set_input_shaping(char axis, float damp, float freq, std::string type) const;
     std::string reset_e(bool force = false);

@@ -7,6 +7,7 @@
 #include "libslic3r/GCode/AdaptivePAInterpolator.hpp"
 #include "libslic3r/libslic3r.h"
 #include "AdaptivePAProcessor.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <memory>
 #include <cstddef>
 #include <cstdlib>
@@ -132,6 +133,10 @@ std::string AdaptivePAProcessor::process_layer(std::string &&gcode) {
         // feedrate change command after the PA change tag.
         m_next_feedrate = 0;
         
+        // This line, from a filament change or custom G-code, replaces the last predicted pressure advance
+        if (boost::algorithm::ends_with(line, GCodeWriter::PRESSURE_ADVANCE_COMMENT))
+            resetPreviousPA();
+
         // Check for PA_CHANGE pattern in the line
         // We will only find this pattern for extruders where adaptive PA is enabled.
         // If there is mixed extruders in the layer (i.e. with adaptive PA on and off

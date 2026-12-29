@@ -3,6 +3,8 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <cctype>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -13,6 +15,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "test_helpers.hpp"
 
 using namespace Slic3r;
@@ -168,4 +171,82 @@ TEST_CASE("Slicing names the second filament when its adaptive pressure advance 
     REQUIRE(warnings.size() == 1);
     CHECK(warnings.front().find("filament 2") != std::string::npos);
     CHECK(warnings.front().find("Line 2") != std::string::npos);
+}
+
+// The pressure advance values the first filament of a Klipper G-code extrudes with, and in `visits` how
+// often the G-code changes to that filament.
+static std::set<std::string> first_filament_pressure_advances(const std::string &gcode, int &visits)
+{
+    const std::string token = "SET_PRESSURE_ADVANCE ADVANCE=";
+    std::set<std::string> values;
+    std::string current;
+    bool active = false;
+    visits = 0;
+    std::istringstream stream(gcode);
+    for (std::string line; std::getline(stream, line);) {
+        if (line.size() > 1 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1]))) {
+            active = line[1] == '0';
+            visits += active;
+        } else if (line.rfind(token, 0) == 0)
+            current = line.substr(token.size(), line.find(" ;") - token.size());
+        else if (active && line.rfind("G1 X", 0) == 0 && line.find(" E") != std::string::npos)
+            values.insert(current);
+    }
+    return values;
+}
+
+// Filament 1 prints the walls with adaptive pressure advance, which predicts 0.012 at any speed, and filament 2
+// the infill without it.
+static std::string slice_two_filament_walls_and_infill(const std::string &pressure_advance, const std::string &print_sequence = "by layer",
+                                                       const std::string &role_change_gcode = "")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "gcode_flavor",                        "klipper" },
+        { "print_sequence",                      print_sequence },
+        { "change_extrusion_role_gcode",         role_change_gcode },
+        { "layer_height",                        0.2 },
+        { "initial_layer_print_height",          0.2 },
+        { "enable_pressure_advance",             "1,1" },
+        { "pressure_advance",                    pressure_advance },
+        { "adaptive_pressure_advance",           "1,0" },
+        { "outer_wall_filament_id",              1 },
+        { "inner_wall_filament_id",              1 },
+        { "sparse_infill_filament_id",           2 },
+        { "internal_solid_filament_id",          2 },
+        { "top_surface_filament_id",             2 },
+        { "bottom_surface_filament_id",          2 },
+        { "enable_prime_tower",                  0 },
+        { "skirt_loops",                         0 },
+        { "brim_type",                           "no_brim" },
+        // the pressure equalizer holds back one layer, so adaptive pressure advance always runs behind the generator
+        { "max_volumetric_extrusion_rate_slope", 10 },
+    });
+    const std::string constant_model = "0.012,1,1000\n0.012,500,1000\n0.012,1,100000\n0.012,500,100000";
+    config.option<ConfigOptionStrings>("adaptive_pressure_advance_model")->values = { constant_model, constant_model };
+    return slice({ make_cube(20, 20, 0.6), make_cube(20, 20, 0.6) }, config);
+}
+
+TEST_CASE("A filament returning after another one prints with its adaptive pressure advance again", "[AdaptivePressureAdvance]")
+{
+    const std::string print_sequence = GENERATE("by layer", "by object");
+    DYNAMIC_SECTION("printed " << print_sequence) {
+        int visits = 0;
+        const std::set<std::string> values =
+            first_filament_pressure_advances(slice_two_filament_walls_and_infill("0.021,0.043", print_sequence), visits);
+        REQUIRE(visits > 1);
+        CHECK(values == std::set<std::string>{ "0.012" });
+    }
+}
+
+TEST_CASE("Adaptive pressure advance replaces a value custom G-code sets", "[AdaptivePressureAdvance]")
+{
+    // the filament's own pressure advance equals the predicted one
+    const std::string gcode = slice_two_filament_walls_and_infill("0.012,0.043", "by layer",
+        "SET_PRESSURE_ADVANCE ADVANCE=0.05 ; Override pressure advance value");
+    REQUIRE(gcode.find("SET_PRESSURE_ADVANCE ADVANCE=0.05 ;") != std::string::npos);
+
+    int visits = 0;
+    const std::set<std::string> values = first_filament_pressure_advances(gcode, visits);
+    REQUIRE(visits > 1);
+    CHECK(values == std::set<std::string>{ "0.012" });
 }

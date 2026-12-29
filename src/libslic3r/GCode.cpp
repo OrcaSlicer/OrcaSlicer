@@ -4829,6 +4829,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                         }
 
                         file.write(this->set_extruder(initial_extruder_id, initial_layer_print_height, true));
+                        // Adaptive PA runs inside process_layers(), so it does not see this filament change.
+                        m_pa_processor->resetPreviousPA();
                         prime_extruder = true;
                     } else {
                         file.write(this->retract());
@@ -10514,14 +10516,14 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // If adaptive PA is enabled, by default evaluate PA on all extrusion moves
     // The PA settings and the PA_CHANGE tags use the filament config index of the filament's extruder variant
     const unsigned int pa_config_index = (unsigned int) get_filament_config_index(m_writer.filament()->id());
-    const bool adaptive_pa = m_config.adaptive_pressure_advance.get_at(pa_config_index) && m_config.enable_pressure_advance.get_at(pa_config_index);
-    const bool adaptive_pa_overhangs = adaptive_pa && m_config.adaptive_pressure_advance_overhangs.get_at(pa_config_index);
     bool is_pa_calib = m_curr_print->calib_mode() == CalibMode::Calib_PA_Line ||
                        m_curr_print->calib_mode() == CalibMode::Calib_PA_Pattern ||
                        m_curr_print->calib_mode() == CalibMode::Calib_PA_Tower;
+    const bool adaptive_pa = !is_pa_calib && m_config.adaptive_pressure_advance.get_at(pa_config_index) && m_config.enable_pressure_advance.get_at(pa_config_index);
+    const bool adaptive_pa_overhangs = adaptive_pa && m_config.adaptive_pressure_advance_overhangs.get_at(pa_config_index);
     bool evaluate_adaptive_pa = false;
     bool role_change = (m_last_extrusion_role != path.role());
-    if (!is_pa_calib && adaptive_pa) {
+    if (adaptive_pa) {
         evaluate_adaptive_pa = true;
         // If we have already emmited a PA change because the m_multi_flow_segment_path_pa_set is set
         // skip re-issuing the PA change tag.
@@ -12380,9 +12382,6 @@ std::string GCode::set_filament_pressure_advance(unsigned int filament_id, int t
     const size_t fi = get_filament_config_index(filament_id);
     if (!m_config.enable_pressure_advance.get_at(fi))
         return {};
-    // Orca: Adaptive PA
-    // Reset Adaptive PA processor last PA value
-    m_pa_processor->resetPreviousPA(m_config.pressure_advance.get_at(fi));
     // tool >= 0 addresses one IMEX carriage explicitly; -1 omits the qualifier, so every
     // caller that does not pass one emits exactly what it did before.
     return m_writer.set_pressure_advance(m_config.pressure_advance.get_at(fi), tool);

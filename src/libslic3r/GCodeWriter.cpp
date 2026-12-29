@@ -603,7 +603,7 @@ std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
         return gcode.str();
     if (m_is_bbl_printers) {
         // SoftFever: set L1000 to use linear model
-        gcode << "M900 K" << std::setprecision(4) << pa << " L1000 M10 ; Override pressure advance value\n";
+        gcode << "M900 K" << std::setprecision(4) << pa << " L1000 M10 ";
     } else if (FLAVOR_IS(gcfKlipper)) {
         // Klipper routes PA by extruder name, not active tool.
         // Convention: first extruder is "extruder", subsequent are "extruder1", "extruder2", etc.
@@ -614,28 +614,28 @@ std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
             gcode << " EXTRUDER=extruder";
         // Keep the space before ';': Anycubic's Klipper port otherwise reads the value as "0.04;"
         // and sets pressure advance to 0.
-        gcode << " ; Override pressure advance value\n";
+        gcode << " ";
     } else if (FLAVOR_IS(gcfRepRapFirmware)) {
         // RRF: M572 D<n> targets a specific extruder; a bare M572 applies to whatever tool is
         // currently selected and errors when there isn't one. Callers with no tool index keep
         // the historical D0 rather than the bare form: PA would otherwise depend on
         // tool-selection state for every RRF user, none of whom are asking for IMEX.
         gcode << "M572 D" << (tool >= 0 ? tool : 0)
-              << " S" << std::setprecision(4) << pa << "; Override pressure advance value\n";
+              << " S" << std::setprecision(4) << pa;
     } else if (FLAVOR_IS(gcfRepetier)) {
         // Repetier M233: X is quadratic (K), Y is linear (L).
         // Applying the value to both parameters simultaneously.
-        gcode << "M233 X" << std::setprecision(4) << pa << " Y" << std::setprecision(4) << pa << " ; Override pressure advance value\n";
+        gcode << "M233 X" << std::setprecision(4) << pa << " Y" << std::setprecision(4) << pa << " ";
     } else if (FLAVOR_IS(gcfMarlinFirmware)) {
         // Marlin 2.x supports T parameter for per-extruder LA
         gcode << "M900 K" << std::setprecision(4) << pa;
         if (tool >= 0)
             gcode << " T" << tool;
-        gcode << "; Override pressure advance value\n";
     } else {
         // Marlin Legacy and everything else: single-extruder M900, no tool parameter
-        gcode << "M900 K" << std::setprecision(4) << pa << "; Override pressure advance value\n";
+        gcode << "M900 K" << std::setprecision(4) << pa;
     }
+    gcode << PRESSURE_ADVANCE_COMMENT << '\n';
     return gcode.str();
 }
 
