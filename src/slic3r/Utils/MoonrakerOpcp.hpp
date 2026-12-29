@@ -121,6 +121,8 @@ nlohmann::json version(const PrinterState&, const std::string& sequence_id = {})
 // Acknowledges a request; the reason goes only with a result other than 0.
 nlohmann::json reply(const nlohmann::json& request, int result, const std::string& reason = {});
 bool           is_light_name(const std::string& name);        // Whether a pin, LED or macro is named as a light
+std::string    light_object(const std::set<std::string>& available); // The pin or LED light_gcode switches; empty when it runs a macro
+std::optional<bool> light_reading(const nlohmann::json& object);  // Whether a pin's or LED's reading is lit; empty when it does not say
 std::string    light_gcode(const PrinterState&, bool on);     // Empty without a switchable light
 
 // What a request asks of the printer. Nothing is sent here.

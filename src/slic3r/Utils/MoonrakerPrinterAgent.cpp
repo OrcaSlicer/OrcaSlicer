@@ -3563,7 +3563,8 @@ std::set<std::string> MoonrakerPrinterAgent::status_objects(const std::set<std::
         objects.insert(tool.extruder);
         objects.insert(tool.part_fan);
     }
-    objects.insert({config.aux_fan, config.chamber_fan, config.chamber_heater, config.chamber_sensor});
+    objects.insert({config.aux_fan, config.chamber_fan, config.chamber_heater, config.chamber_sensor,
+                    MoonrakerOpcp::light_object(available)});
     objects.erase(std::string()); // What the printer does not have
 
     if (!available.empty()) {
@@ -4433,6 +4434,11 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
         } else {
             target = item.value();
         }
+    }
+
+    // The light may be switched at the printer too
+    if (const auto light = updates.find(MoonrakerOpcp::light_object(m_printer.available)); light != updates.end()) {
+        m_printer.light_on = MoonrakerOpcp::light_reading(*light).value_or(m_printer.light_on);
     }
 
     // A dismissal is for one error, and the same one can come back later

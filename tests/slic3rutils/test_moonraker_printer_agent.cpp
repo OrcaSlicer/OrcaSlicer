@@ -4780,11 +4780,45 @@ TEST_CASE("The status objects follow what the printer lists", "[MoonrakerPrinter
                  {{"extruder", {{"nozzle_diameter", 0.4}}}, {"heater_generic chamber_heater", {{"max_temp", 60}}}}) ==
           std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "fan_generic aux_fan", "fan_generic chamber_fan",
                                 "heater_generic chamber_heater", "temperature_sensor chamber"});
+    // The light the Device tab switches, unless a macro switches it: Klipper has no state for one
+    CHECK(picked({"extruder", "output_pin beeper", "output_pin caselight"}, nullptr) ==
+          std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "output_pin caselight"});
+    CHECK(picked({"extruder", "gcode_macro LIGHT_ON", "neopixel case_led"}, nullptr) ==
+          std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "neopixel case_led"});
+    CHECK(picked({"extruder", "gcode_macro LIGHT_ON"}, nullptr) ==
+          std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder"});
     // Klipper does not have what it does not list
     CHECK(picked({"extruder"}, nullptr) == std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder"});
     // No list to go by, so the objects most printers have
     CHECK(picked({}, nullptr) == std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "heater_bed", "toolhead",
                                                        "fan", "gcode_move"});
+}
+
+TEST_CASE("The light follows what Klipper reports", "[MoonrakerPrinterAgent][Status]")
+{
+    using Access = MoonrakerPrinterAgentTestAccess;
+    const auto mode = [](const MoonrakerPrinterAgent& agent) { return Access::opcp_status(agent)["lights_report"].at(0).at("mode"); };
+
+    MoonrakerPrinterAgent pin("");
+    Access::describe(pin, {"output_pin beeper", "output_pin caselight"}, nullptr);
+    CHECK(mode(pin) == "off");
+    // Switched at the printer
+    Access::report(pin, "printer", {{"output_pin caselight", {{"value", 1.0}}}});
+    CHECK(mode(pin) == "on");
+    // Neither another pin nor a reading without a value says anything about it
+    Access::report(pin, "printer", {{"output_pin beeper", {{"value", 0.0}}}, {"output_pin caselight", {{"value", nullptr}}}});
+    CHECK(mode(pin) == "on");
+    Access::report(pin, "printer", {{"output_pin caselight", {{"value", 0.0}}}});
+    CHECK(mode(pin) == "off");
+
+    // An LED is on when any channel of any of its elements is lit
+    const std::string     object = GENERATE("led case_led", "neopixel case_led");
+    MoonrakerPrinterAgent led("");
+    Access::describe(led, {object}, nullptr);
+    Access::report(led, "printer", {{object, {{"color_data", {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.5}}}}}});
+    CHECK(mode(led) == "on");
+    Access::report(led, "printer", {{object, {{"color_data", {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.0, 0.0, 0.0}}}}}});
+    CHECK(mode(led) == "off");
 }
 
 TEST_CASE("AFC's lanes are read with their filament and the toolhead each one feeds", "[MoonrakerPrinterAgent][LaneData]")
