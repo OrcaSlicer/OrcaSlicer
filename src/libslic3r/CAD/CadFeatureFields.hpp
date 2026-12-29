@@ -172,16 +172,14 @@ template<class V, class F> void cad_fields_of_all_groups(V& v, F& f)
 // Visitors. Save and Load wrap a cereal archive; Refs hands every features[] index to a callback.
 template<class Archive> struct CadSaveVisitor {
     Archive& ar;
-    bool for_key = false;   // true: a solid without what meshing changes in it (replay-cache keys)
-    // The feature being written, so the key path can reuse its memoised BRep text instead of
-    // serialising an imported solid again. Never used for a saved recipe (for_key is false there).
-    const CadFeature* feature = nullptr;
+    bool for_key = false;                 // true: write a solid as its replay-cache key text
+    const CadFeature* feature = nullptr;  // the feature being written, which keeps that text; set when for_key
     template<class T> void operator()(const T& x) { ar(x); }
     template<class T> void ref(const T& x)        { ar(x); }
     void brep(const TopoDS_Shape& s)
     {
-        if (for_key && feature) ar(feature->imported_key_text());
-        else                    ar(brep_to_string(s, for_key));
+        if (for_key) ar(feature->key_text(s));
+        else         ar(brep_to_string(s));
     }
 };
 template<class Archive> struct CadLoadVisitor {

@@ -14,7 +14,6 @@
 #include <atomic>
 #include <exception>
 #include <cstdint>
-#include <cereal/details/helpers.hpp>
 #include <BRepAdaptor_Surface.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <TopoDS_Face.hxx>
@@ -33,8 +32,6 @@
 #include <set>
 #include <stdexcept>
 #include <algorithm>
-#include <sstream>
-#include <cereal/archives/binary.hpp>
 #include <string>
 #include <vector>
 #include <utility>
@@ -42,7 +39,6 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include <cstdlib>
 #include <ratio>
-#include "libslic3r/CAD/CadFeatureFields.hpp"
 
 namespace Slic3r {
 
@@ -274,7 +270,6 @@ bool CadDocument::recompute()
         fp = fnv_chain(fp, modeling_origin.data(), 3 * sizeof(double));
         fp = fnv_chain(fp, &auto_close_loops, sizeof auto_close_loops);
         std::map<uint64_t, std::vector<CadBody>> seen_now;
-        const bool stable_key = stable_cache_key();
         auto own_hash = [&prof](const CadFeature& f) {
             const auto th = Prof::clock::now();
             const uint64_t h = feature_key(f);
@@ -418,12 +413,7 @@ bool CadDocument::recompute()
             auto note = [&]() { if (solid_feature) seen_now[own_hash(features[fi])] = std::move(before); };
             {   // chain: this feature's bytes (fields already bound to the variables) on top of everything before it
                 const auto th = Prof::clock::now();
-                std::ostringstream fos;
-                // cad_save_feature, not fa(features[fi]): that is the frozen legacy list, blind to every field added since v7,
-                // so a changed xf_scale (or any newer field) hit the cache entry of the old value.
-                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi], stable_key); }
-                const std::string fb = fos.str();
-                fp = fnv_chain(fp, fb.data(), fb.size());
+                fp = feature_key(features[fi], fp);
                 prof.hash_ms += Prof::since(th);
             }
             if (replay_is_trivial(features[fi])) { replay_feature(fi, built); continue; }

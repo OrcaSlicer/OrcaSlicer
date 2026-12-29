@@ -17,18 +17,24 @@
 #include <BRepTools.hxx>
 #include <TopTools_FormatVersion.hxx>
 #include <string>
-#include <cstdlib>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/CAD/CadFeatureFields.hpp"
 
 namespace Slic3r {
 
-std::string brep_to_string(const TopoDS_Shape& s, bool for_key)
+std::string brep_to_string(const TopoDS_Shape& s)
 {
     if (s.IsNull()) return {};
     std::ostringstream oss;
-    BRepTools::Write(s, oss, !for_key, false, TopTools_FormatVersion_CURRENT);
-    if (!for_key) return oss.str();
+    BRepTools::Write(s, oss);
+    return oss.str();
+}
+
+std::string brep_key_text(const TopoDS_Shape& s)
+{
+    if (s.IsNull()) return {};
+    std::ostringstream oss;
+    BRepTools::Write(s, oss, false, false, TopTools_FormatVersion_CURRENT);
     // Meshing a face also clears its TShape's Checked flag (BRep_Builder::UpdateFace -> Modified): drop the flag line of every
     // entry in the TShapes section too (seven 0/1 digits on a line of their own).
     std::istringstream in(oss.str());
