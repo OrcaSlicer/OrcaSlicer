@@ -2079,11 +2079,11 @@ void SkeletalTrapezoidation::connectJunctions(ptr_vector_t<LineJunctions>& edge_
             }
 
             // Where the walls fill the gap, join the unmatched zero-width marker to the skeleton to close the inner contour.
-            if (junction_delta == 1 && !from_junctions.empty() && from_junctions.front().w == 0)
+            if (junction_delta == 1 && from_junctions.front().w == 0)
             {
                 pending_caps.push_back({from_junctions.front(), ExtrusionJunction(quad_start->to->p, 0, from_junctions.front().perimeter_index)});
             }
-            else if (junction_delta == -1 && !to_junctions.empty() && to_junctions.front().w == 0)
+            else if (junction_delta == -1 && to_junctions.front().w == 0)
             {
                 pending_caps.push_back({ExtrusionJunction(quad_end->from->p, 0, to_junctions.front().perimeter_index), to_junctions.front()});
             }
