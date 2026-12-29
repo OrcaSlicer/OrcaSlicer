@@ -5129,6 +5129,124 @@ TEST_CASE("Organic hollow bodies limited in growing and shrinking side by side c
     CHECK(contains(side_by_side[5], Point::new_scale(23., 1.)) == islands);
 }
 
+// Whether passes ends without an error in a loop in parallel that is stopped, which stops the loops in it from the
+// start: what it does outside of them still goes on.
+static bool ends_in_stopped_loop(const std::function<void()> &passes)
+{
+    bool                    failed = false;
+    tbb::task_group_context context;
+    tbb::parallel_for(0, 1, [&](int) {
+        context.cancel_group_execution();
+        try {
+            passes();
+        } catch (...) {
+            failed = true;
+        }
+    }, context);
+    return ! failed;
+}
+
+TEST_CASE("Organic bodies kept whole while the holes below are filled come out as kept whole after that", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rect = [](double x0, double y0, double x1, double y1) {
+        return Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+            Point::new_scale(x0, y1) });
+    };
+    // Two trunks merging on layer 24, 0.6 mm apart, but 0.3 mm below layer 18, narrower than two lines: the trunks
+    // above do not cover that, but the body kept whole between them does. One has a hole, which is filled, as the body
+    // above covers it. The model on the bed beside them keeps 0.5 mm off the first layer, a gap the layers above cross
+    // in ten, slower than a body may grow: it cuts the trunks there, and what is kept whole between them on all the
+    // layers. Of the other two trunks, merging as well, one wider at its foot, the feet lie all in that gap: they stay,
+    // and the gap goes round them. Or the first layer has no body at first, and gets one once its gap is cut, and with
+    // it more of the model, between the trunks.
+    enum class First { Cut, Kept, Late };
+    const First  first      = GENERATE(First::Cut, First::Kept, First::Late);
+    // By as many threads as there are, or one, which goes from layer to layer in its own order.
+    const int    threads    = GENERATE(int(tbb::task_arena::automatic), 1);
+    CAPTURE(int(first), threads);
+    const size_t   num_layers = 30, merged = 24, narrow = 18;
+    const double   height     = 0.04;
+    const coord_t  width = scaled<coord_t>(0.2), move = scaled<coord_t>(0.02), rate = scaled<coord_t>(0.05);
+    const coord_t  gap   = scaled<coord_t>(0.5);
+    const Polygons first_model{ rect(0., 2.2, 5., 3.5), rect(10., 2.2, 15., 3.5) };
+    // Whether the filling alone fills the hole, as the limits after it would do too.
+    bool           filled = false;
+    const auto limited = [&](const bool following, const std::function<void()> &throw_on_cancel) {
+        std::vector<SupportGeneratorLayer>     storage(num_layers);
+        std::vector<SupportGeneratorLayersPtr> roof_layers(num_layers + 1);
+        std::vector<Polygons>                  roofs(num_layers + 1), model(num_layers + 1);
+        SupportGeneratorLayersPtr              bodies(num_layers + 1, nullptr);
+        for (size_t i = 0; i < num_layers; ++ i) {
+            SupportGeneratorLayer &layer = storage[i];
+            layer.bottom_z = height * double(i);
+            layer.print_z  = layer.bottom_z + height;
+            layer.height   = height;
+            Polygon hole   = rect(0.5, 0.5, 1.2, 1.2);
+            hole.reverse();
+            layer.polygons = i >= merged ? Polygons{ rect(0., 0., 5., 2.) } :
+                Polygons{ rect(0., 0., 2., 2.), hole, rect(i < narrow ? 2.3 : 2.6, 0., 5., 2.) };
+            if (first == First::Kept)
+                append(layer.polygons, i < merged ? Polygons{ rect(10., 1.72, i < narrow ? 12. : 11., 2.18),
+                    rect(13., 1.72, 15., 2.18) } : Polygons{ rect(10., 1.72, 15., 2.18) });
+            if (i < 4)
+                model[i] = first_model;
+            bodies[i] = &layer;
+        }
+        if (first == First::Late) {
+            bodies.front() = nullptr;
+            model.front().clear();
+        }
+        std::optional<OrganicWholeBodies> whole;
+        if (following) {
+            whole.emplace(bodies, organic_whole_move(move, width), width, throw_on_cancel);
+            organic_fill_covered_holes(bodies, model, width, true, {},
+                [&] { whole->start(model, first_model, gap, rate); }, [&](const size_t i) { whole->go_down_to(i); });
+        } else {
+            organic_fill_covered_holes(bodies, model, width, true);
+            filled = contains(storage[narrow].polygons, Point::new_scale(0.85, 0.85));
+        }
+        append(model.front(), organic_keep_off_first_layer_gap(bodies, roof_layers, roofs, {}, first_model, gap, width,
+            rate, width, scaled<coord_t>(height), 0, true));
+        if (first == First::Late) {
+            bodies.front() = &storage.front();
+            append(model.front(), Polygons{ rect(2., 0., 2.6, 0.3) });
+        }
+        organic_limit_hollow_bodies(bodies, roofs, model, true, width, move, width / 2, 0, {}, {}, {},
+            whole ? &*whole : nullptr);
+        // The layers and the feet kept in the gap.
+        std::vector<Polygons> out;
+        for (SupportGeneratorLayer &layer : storage)
+            out.push_back(std::move(layer.polygons));
+        out.push_back(std::move(storage.front().feet_in_gap));
+        return out;
+    };
+    std::vector<Polygons> after, beside;
+    std::atomic<size_t>   asked = 0;
+    bool                  ends  = false;
+    tbb::task_arena(threads).execute([&] {
+        after  = limited(false, {});
+        beside = limited(true, [&asked] { ++ asked; });
+        ends   = ends_in_stopped_loop([&] { limited(true, {}); });
+    });
+    CHECK(beside == after);
+    CHECK(ends);
+    // It goes over the model of all the layers and down over them, and starts again only where the first layer comes
+    // out otherwise than told at the start.
+    CAPTURE(asked.load());
+    CHECK((asked == 2 * num_layers + 1) == (first == First::Cut));
+    CHECK(after.back().empty() == (first != First::Kept));
+    // The hole is filled, and the body kept whole between the trunks but for the gap of the first layer, with nothing
+    // else between them.
+    CHECK(filled);
+    CHECK_FALSE(contains(after[narrow - 1], Point::new_scale(2.15, 0.05)));
+    const Polygons &body = after[narrow];
+    CHECK(contains(body, Point::new_scale(2.3, 1.)));
+    CHECK_FALSE(contains(body, Point::new_scale(2.3, 1.75)));
+    CHECK(contains(body, Point::new_scale(2.3, 0.2)) == (first != First::Late));
+}
+
 TEST_CASE("Organic passes over the bodies stop at the next layer when the slicing is cancelled",
     "[TreeSupport][Regression]")
 {
@@ -5155,6 +5273,13 @@ TEST_CASE("Organic passes over the bodies stop at the next layer when the slicin
         { "fill covered holes", 2 * num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
                 organic_fill_covered_holes(bodies, none, width, true, cancel); }, true },
+        // The second of them going over the model of the layers first, then down behind the filling.
+        { "fill covered holes and keep merged bodies whole", 4 * num_layers,
+            [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
+                OrganicWholeBodies whole(bodies, move, width, cancel);
+                organic_fill_covered_holes(bodies, none, width, true, cancel, [&] { whole.start(none); },
+                    [&whole](const size_t i) { whole.go_down_to(i); });
+                whole.finish(none); }, true },
         { "keep merged bodies whole", 3 * num_layers,
             [&](SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &none, const Cancel &cancel) {
                 organic_keep_merged_bodies_whole(bodies, none, move, width, 0, cancel); } },
@@ -5304,19 +5429,9 @@ static std::vector<SupportGeneratorLayer> run(const Add &add, const Passes &pass
 static void check(const Add &add, const Passes &passes, const std::function<std::optional<size_t>(size_t)> &tips,
     const bool widened)
 {
-    // A loop in parallel around the passes, when stopped, stops their own ones from the start: what they do outside of
-    // them, as organic_limit_hollow_bodies() does going over the layers, still ends without an error.
-    bool                    failed = false;
-    tbb::task_group_context context;
-    tbb::parallel_for(0, 1, [&](int) {
-        context.cancel_group_execution();
-        try {
-            run(add, passes, 0, count);
-        } catch (...) {
-            failed = true;
-        }
-    }, context);
-    CHECK_FALSE(failed);
+    // organic_limit_hollow_bodies() goes over the layers outside of the loops in parallel, so it still does when these
+    // are stopped.
+    CHECK(ends_in_stopped_loop([&] { run(add, passes, 0, count); }));
     const std::vector<SupportGeneratorLayer> together = run(add, passes, 0, count);
     // The trees and the walls of each layer under trees.
     std::vector<Polygons>                    holding(roof_layer);
@@ -7780,6 +7895,55 @@ TEST_CASE("Organic contacts of another filament stay beside a leaning branch", "
         // But for the hairs clipping leaves along the edges.
         CHECK(opening(diff(layer->polygons, offset(expected, tolerance)), tolerance).empty());
     }
+}
+
+TEST_CASE("Organic roofs inside branches go by the bodies as they were before a pass beside changes them", "[TreeSupport][Interface][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    // A branch 4 mm wide going up through forty layers, and on all but the top one a sparse roof half in it, half
+    // beside it. The half in the branch goes. The pass running beside has the bodies to itself from the start.
+    const size_t num_layers = 40;
+    const auto rectangle = [](double x0, double y0, double x1, double y1) {
+        return Polygons{ Polygon({ Point::new_scale(x0, y0), Point::new_scale(x1, y0), Point::new_scale(x1, y1),
+            Point::new_scale(x0, y1) }) };
+    };
+    const auto roofs_left = [&](const std::function<void(std::vector<SupportGeneratorLayer> &)> &beside) {
+        std::vector<SupportGeneratorLayer> storage(num_layers), roofs(num_layers - 1);
+        SupportGeneratorLayersPtr          bodies, tops, interfaces, base_interfaces;
+        for (std::vector<SupportGeneratorLayer> *layers : { &storage, &roofs })
+            for (size_t i = 0; i < layers->size(); ++ i) {
+                SupportGeneratorLayer &layer = (*layers)[i];
+                const bool             roof  = layers == &roofs;
+                layer.layer_type = roof ? SupporLayerType::TopInterface : SupporLayerType::Base;
+                layer.bottom_z   = .1 * double(i);
+                layer.print_z    = .1 * double(i + 1);
+                layer.height     = .1;
+                layer.polygons   = roof ? rectangle(0., 0., 6., 3.) : rectangle(-1., -1., 3., 4.);
+                (roof ? interfaces : bodies).push_back(&layer);
+            }
+        std::function<void()> pass;
+        if (beside)
+            pass = [&] { beside(storage); };
+        organic_remove_roofs_inside_branches(tops, interfaces, base_interfaces, bodies, scaled<coord_t>(.4), true,
+            false, pass);
+        std::vector<Polygons> left;
+        for (const SupportGeneratorLayer &roof : roofs)
+            left.push_back(roof.polygons);
+        return left;
+    };
+    const std::vector<Polygons> alone = roofs_left({});
+    for (const Polygons &roof : alone)
+        CHECK_THAT(unscaled(unscaled(area(roof))), Catch::Matchers::WithinAbs(9., .05));
+    size_t called = 0;
+    CHECK(roofs_left([&called](std::vector<SupportGeneratorLayer> &bodies) {
+        ++ called;
+        for (SupportGeneratorLayer &body : bodies)
+            body.polygons = {};
+    }) == alone);
+    CHECK(called == 1);
+    CHECK_THROWS_AS(roofs_left([](std::vector<SupportGeneratorLayer> &) { throw CanceledException(); }),
+        CanceledException);
 }
 
 TEST_CASE("Organic bodies take the place of a base interface over the model that prints nothing", "[TreeSupport][Interface][Regression]")
