@@ -29,6 +29,12 @@ void set_title_colour_after_set_title(void * window);
 void keep_window_above(void * window, void * parent, bool keep);
 // Turns AppKit's window open and close animations off while the screens sleep. Called once, at startup.
 void pause_window_animations_while_screens_sleep();
+// Registers NSWorkspace system sleep/wake observers on the shared workspace notification center.
+// `on_will_sleep` runs synchronously on the posting main thread so callers can tear down network
+// sockets before macOS suspends; `on_did_wake` runs on the main queue after wake. Pass the
+// returned opaque token to unregister_system_sleep_observers() during shutdown.
+void* register_system_sleep_observers(std::function<void()> on_will_sleep, std::function<void()> on_did_wake);
+void  unregister_system_sleep_observers(void* observers);
 void initGestures(void * view,  wxEvtHandler * handler);
 void openFolderForFile(wxString const & file);
 void StaticGroup_layoutBadge(void * group, void * badge);

@@ -381,6 +381,13 @@ private:
     std::string m_update_notified_identity;
     // Polls the cache while a prefetch runs, so the notification follows without a restart.
     wxTimer*    m_update_ready_timer { nullptr };
+    // Delays reconnecting a sleep-suspended LAN printer after system wake so Wi-Fi/DHCP can recover.
+    wxTimer*    m_wake_reconnect_timer { nullptr };
+    bool        m_system_sleeping { false };
+    bool        m_resume_refresher_after_wake { false };
+#ifdef __APPLE__
+    void*       m_sleep_observers { nullptr };
+#endif
     // True while show_update_dialog() is modal. A check that completes meanwhile must not
     // replace or clear the candidate the user is looking at.
     bool        m_update_dialog_open { false };
@@ -678,6 +685,11 @@ public:
     // Polls download_is_verified() while a prefetch runs and notifies when it is done.
     void            start_update_ready_timer();
     void            on_update_ready_timer(wxTimerEvent& event);
+    // Suspends an online LAN printer before system sleep and reconnects it after wake.
+    void            on_system_will_sleep();
+    void            on_system_did_wake();
+    void            on_wake_reconnect_timer(wxTimerEvent& event);
+    void            cleanup_sleep_handling();
     // Cleans up after an install that happened while this build was being replaced.
     void            finish_pending_update();
     // Offers to migrate user filament presets made against an older release that lost printers their parent

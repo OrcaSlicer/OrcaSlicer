@@ -1283,6 +1283,7 @@ void GUI_App::shutdown()
     if (m_is_recreating_gui) return;
     stop_http_server();
     set_closing(true);
+    cleanup_sleep_handling();
     Slic3r::PluginManager::instance().set_shutting_down();
 
     if (m_agent)
@@ -2428,17 +2429,19 @@ void GUI_App::init_networking_callbacks()
 
                         if (obj->is_lan_mode_printer()) {
                             if (state == ConnectStatus::ConnectStatusOk) {
+                                obj->set_lan_mode_connection_state(false);
+                                if (!m_device_manager->restore_lan_selection_on_reconnect(dev_id))
+                                    return;
                                 obj->command_request_push_all(true);
                                 obj->command_get_version();
                                 event.SetInt(0);
                                 event.SetString(obj->get_dev_id());
-
-                                obj->set_online_state(true);
                             } else if (state == ConnectStatus::ConnectStatusFailed) {
+                                obj->set_lan_mode_connection_state(false);
                                 // Orca: only update status if same device id
-                                if (m_device_manager->selected_machine != dev_id) return;
+                                if (!m_device_manager->clear_lan_selection_on_disconnect(dev_id, false))
+                                    return;
 
-                                m_device_manager->set_selected_machine("");
                                 wxString text;
                                 if (msg == "5") {
                                     obj->set_access_code("");
@@ -2455,20 +2458,18 @@ void GUI_App::init_networking_callbacks()
                                     wxGetApp().show_dialog(text);
                                 }
                                 event.SetInt(-1);
-
-                                obj->set_online_state(false);
                             } else if (state == ConnectStatus::ConnectStatusLost) {
-                                m_device_manager->set_selected_machine("");
-                                event.SetInt(-1);
+                                obj->set_lan_mode_connection_state(false);
                                 BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = lost";
+                                if (!m_device_manager->clear_lan_selection_on_disconnect(dev_id, true))
+                                    return;
 
-                                obj->set_online_state(false);
+                                event.SetInt(-1);
                             } else {
                                 event.SetInt(-1);
                                 BOOST_LOG_TRIVIAL(info) << "set_on_local_connect_fn: state = " << state;
+                                obj->set_lan_mode_connection_state(false);
                             }
-
-                            obj->set_lan_mode_connection_state(false);
                         }
                         else {
                             if (state == ConnectStatus::ConnectStatusOk) {
@@ -2582,6 +2583,8 @@ GUI_App::~GUI_App()
         delete m_update_ready_timer;
         m_update_ready_timer = nullptr;
     }
+
+    cleanup_sleep_handling();
 
     if (m_agent)
         m_agent->set_printer_agent(nullptr);
@@ -2938,6 +2941,7 @@ bool GUI_App::OnInit()
 
 int GUI_App::OnExit()
 {
+    cleanup_sleep_handling();
     destroy_automation();
     stop_http_server();
     stop_sync_user_preset();
@@ -2999,6 +3003,7 @@ int GUI_App::OnExit()
 
 void GUI_App::CleanUp()
 {
+    cleanup_sleep_handling();
     // OnExit() does not run when OnInit() fails, and m_agent is then still set. Stop the check before
     // wxApp::CleanUp() resets wxTheApp, which a result posted from the worker would still be using.
     stop_orca_health_check(m_agent);
@@ -3257,6 +3262,9 @@ bool GUI_App::on_init_inner()
     // working after the wxWidgets 3.3.2 upgrade on macOS (#13119).
     register_mac_deep_link_handler();
     pause_window_animations_while_screens_sleep();
+    m_sleep_observers = register_system_sleep_observers(
+        [this] { on_system_will_sleep(); },
+        [this] { on_system_did_wake(); });
 #endif
 #if BBL_RELEASE_TO_PUBLIC
     wxLog::SetLogLevel(wxLOG_Message);
@@ -3354,6 +3362,7 @@ bool GUI_App::on_init_inner()
     // Stop the Orca Cloud health check as OnExit() does, so no request is in flight while exit() tears down.
     wxGetApp().Bind(wxEVT_END_SESSION, [this](wxCloseEvent &e) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "received wxEVT_END_SESSION";
+        cleanup_sleep_handling();
         stop_automation();
         stop_sync_user_preset();
         stop_orca_health_check(m_agent);
@@ -7672,6 +7681,87 @@ void GUI_App::on_update_ready_timer(wxTimerEvent&)
     m_prefetching_artifact.clear();
     m_update_ready_timer->Stop();
     notify_update_ready();
+}
+
+void GUI_App::on_system_will_sleep()
+{
+    if (is_closing())
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": system entering sleep";
+    m_system_sleeping = true;
+
+    if (m_wake_reconnect_timer && m_wake_reconnect_timer->IsRunning())
+        m_wake_reconnect_timer->Stop();
+
+    if (m_device_manager) {
+        if (m_device_manager->is_refresher_running()) {
+            m_resume_refresher_after_wake = true;
+            m_device_manager->stop_refresher();
+        }
+        try {
+            m_device_manager->suspend_lan_for_sleep();
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to suspend LAN printer: " << e.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to suspend LAN printer: unknown error";
+        }
+    }
+}
+
+void GUI_App::on_system_did_wake()
+{
+    if (is_closing())
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": system woke from sleep";
+    m_system_sleeping = false;
+
+    if (!m_device_manager)
+        return;
+
+    // Wait briefly after wake for macOS Wi-Fi / DHCP routes to recover before reconnecting.
+    if (m_wake_reconnect_timer == nullptr) {
+        m_wake_reconnect_timer = new wxTimer(this, wxID_ANY);
+        Bind(wxEVT_TIMER, &GUI_App::on_wake_reconnect_timer, this, m_wake_reconnect_timer->GetId());
+    }
+    m_wake_reconnect_timer->Start(3000, wxTIMER_ONE_SHOT);
+}
+
+void GUI_App::on_wake_reconnect_timer(wxTimerEvent&)
+{
+    if (is_closing() || m_system_sleeping || !m_device_manager)
+        return;
+
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": resuming device manager after wake";
+    if (std::exchange(m_resume_refresher_after_wake, false) && (!mainframe || mainframe->IsShown()))
+        m_device_manager->start_refresher();
+
+    try {
+        m_device_manager->resume_lan_after_sleep();
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to resume LAN printer: " << e.what();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": failed to resume LAN printer: unknown error";
+    }
+}
+
+void GUI_App::cleanup_sleep_handling()
+{
+    if (m_wake_reconnect_timer != nullptr) {
+        m_wake_reconnect_timer->Stop();
+        Unbind(wxEVT_TIMER, &GUI_App::on_wake_reconnect_timer, this, m_wake_reconnect_timer->GetId());
+        delete m_wake_reconnect_timer;
+        m_wake_reconnect_timer = nullptr;
+    }
+#ifdef __APPLE__
+    if (m_sleep_observers != nullptr) {
+        unregister_system_sleep_observers(m_sleep_observers);
+        m_sleep_observers = nullptr;
+    }
+#endif
+    m_system_sleeping = false;
+    m_resume_refresher_after_wake = false;
 }
 
 void GUI_App::finish_pending_update()

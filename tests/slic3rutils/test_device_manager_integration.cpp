@@ -86,7 +86,14 @@ public:
 
     int connect_printer(const PrinterConnectionParams& params) override
     {
+        ++connects;
         connected_ca_file = params.ca_file;
+        return 0;
+    }
+
+    int disconnect_printer() override
+    {
+        ++disconnects;
         return 0;
     }
 
@@ -100,6 +107,8 @@ public:
     json published_message;
     std::string connected_ca_file;
     int reply = 0; // what a send returns: 0 when the printer took the message
+    int connects{0};
+    int disconnects{0};
     int selections{0};
 
 private:
@@ -782,4 +791,216 @@ TEST_CASE("Only an unbound or another preset's LAN entry moves to the active pri
     machine.dev_connection_type = connection;
 
     CHECK(DeviceManager::local_machine_needs_rebind(machine, "snapmaker") == expected);
+}
+
+TEST_CASE("A lost or failed Bambu LAN connection clears selection without disconnecting the plugin or forgetting the printer", "[DeviceManager][integration][Regression]")
+{
+    const bool connection_lost = GENERATE(true, false);
+    CAPTURE(connection_lost);
+
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "bambu-lan-device";
+    machine.dev_name     = "Bambu LAN printer";
+    machine.dev_ip       = "192.0.2.30";
+    machine.printer_type = "C11";
+
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    REQUIRE(manager.set_selected_machine(machine.dev_id));
+    REQUIRE(manager.restore_lan_selection_on_reconnect(machine.dev_id));
+    REQUIRE(manager.get_selected_machine() == object);
+    REQUIRE(manager.get_user_last_machine() == machine.dev_id);
+
+    agent->disconnects = 0;
+    CHECK(manager.clear_lan_selection_on_disconnect(machine.dev_id, connection_lost));
+    CHECK(agent->disconnects == 0);
+    CHECK(manager.get_selected_machine() == nullptr);
+    CHECK_FALSE(object->is_online());
+    CHECK_FALSE(object->get_lan_mode_connection_state());
+    CHECK(manager.get_user_last_machine() == machine.dev_id);
+}
+
+TEST_CASE("A lost non-Bambu LAN connection still disconnects its printer agent", "[DeviceManager][integration][Regression]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(MOONRAKER_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id   = "192.0.2.31:7125";
+    machine.dev_name = "Moonraker LAN printer";
+    machine.dev_ip   = "192.0.2.31:7125";
+
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    REQUIRE(manager.set_selected_machine(machine.dev_id));
+    REQUIRE(manager.restore_lan_selection_on_reconnect(machine.dev_id));
+
+    agent->disconnects = 0;
+    CHECK(manager.clear_lan_selection_on_disconnect(machine.dev_id, true));
+    CHECK(agent->disconnects == 1);
+    CHECK(manager.get_selected_machine() == nullptr);
+    CHECK(manager.get_user_last_machine() == machine.dev_id);
+}
+
+TEST_CASE("A stale LAN disconnect event for another printer leaves the selected printer alone", "[DeviceManager][integration][Regression]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine active;
+    active.dev_id       = "bambu-active";
+    active.dev_name     = "Active printer";
+    active.dev_ip       = "192.0.2.32";
+    active.printer_type = "C11";
+
+    BBLocalMachine other;
+    other.dev_id       = "bambu-other";
+    other.dev_name     = "Other printer";
+    other.dev_ip       = "192.0.2.33";
+    other.printer_type = "C11";
+
+    MachineObject* active_obj = manager.insert_local_device(active, "lan", "free", "", "access-code");
+    REQUIRE(active_obj != nullptr);
+    REQUIRE(manager.insert_local_device(other, "lan", "free", "", "access-code") != nullptr);
+    REQUIRE(manager.set_selected_machine(active.dev_id));
+    REQUIRE(manager.restore_lan_selection_on_reconnect(active.dev_id));
+
+    agent->disconnects = 0;
+    CHECK_FALSE(manager.clear_lan_selection_on_disconnect(other.dev_id, true));
+    CHECK(agent->disconnects == 0);
+    CHECK(manager.get_selected_machine() == active_obj);
+    CHECK(active_obj->is_online());
+}
+
+TEST_CASE("An automatic LAN reconnect restores a lost printer without starting a second connect", "[DeviceManager][integration][Regression]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine first;
+    first.dev_id       = "bambu-first";
+    first.dev_name     = "First printer";
+    first.dev_ip       = "192.0.2.34";
+    first.printer_type = "C11";
+
+    BBLocalMachine second;
+    second.dev_id       = "bambu-second";
+    second.dev_name     = "Second printer";
+    second.dev_ip       = "192.0.2.35";
+    second.printer_type = "C11";
+
+    MachineObject* first_obj  = manager.insert_local_device(first, "lan", "free", "", "access-code");
+    MachineObject* second_obj = manager.insert_local_device(second, "lan", "free", "", "access-code");
+    REQUIRE(first_obj != nullptr);
+    REQUIRE(second_obj != nullptr);
+
+    REQUIRE(manager.set_selected_machine(first.dev_id));
+    REQUIRE(manager.restore_lan_selection_on_reconnect(first.dev_id));
+    REQUIRE(manager.clear_lan_selection_on_disconnect(first.dev_id, true));
+    REQUIRE(manager.get_selected_machine() == nullptr);
+
+    agent->connects = 0;
+    CHECK(manager.restore_lan_selection_on_reconnect(first.dev_id));
+    CHECK(agent->connects == 0);
+    CHECK(manager.get_selected_machine() == first_obj);
+    CHECK(first_obj->is_online());
+
+    // A manual selection supersedes the lost printer, so a late reconnect must not take over.
+    REQUIRE(manager.clear_lan_selection_on_disconnect(first.dev_id, true));
+    REQUIRE(manager.set_selected_machine(second.dev_id));
+    CHECK_FALSE(manager.restore_lan_selection_on_reconnect(first.dev_id));
+    CHECK(manager.get_selected_machine() == second_obj);
+}
+
+TEST_CASE("Suspending for sleep disconnects an online Bambu LAN printer and resumes it after wake", "[DeviceManager][integration][Regression]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "bambu-sleep-device";
+    machine.dev_name     = "Bambu sleep printer";
+    machine.dev_ip       = "192.0.2.36";
+    machine.printer_type = "C11";
+
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    REQUIRE(manager.set_selected_machine(machine.dev_id));
+
+    // While the initial connect is still in flight, suspending must not call disconnect_printer().
+    agent->disconnects = 0;
+    manager.suspend_lan_for_sleep();
+    CHECK(agent->disconnects == 0);
+    CHECK(manager.get_selected_machine() == object);
+
+    // Once ConnectStatusOk has arrived, sleep cleanly disconnects and preserves the remembered printer.
+    REQUIRE(manager.restore_lan_selection_on_reconnect(machine.dev_id));
+    manager.suspend_lan_for_sleep();
+    CHECK(agent->disconnects == 1);
+    CHECK(manager.get_selected_machine() == nullptr);
+    CHECK_FALSE(object->is_online());
+    CHECK(manager.get_user_last_machine() == machine.dev_id);
+
+    // A stale ConnectStatusOk arriving while suspended must not override the suspended state.
+    CHECK_FALSE(manager.restore_lan_selection_on_reconnect(machine.dev_id));
+    CHECK(manager.get_selected_machine() == nullptr);
+
+    // A second sleep before wake completes leaves the remembered sleep target intact.
+    manager.suspend_lan_for_sleep();
+    CHECK(agent->disconnects == 1);
+
+    agent->connects = 0;
+    manager.resume_lan_after_sleep();
+    CHECK(agent->connects == 1);
+    CHECK(manager.get_selected_machine() == object);
+    CHECK(object->get_lan_mode_connection_state());
+}
+
+TEST_CASE("Manual selection before wake finishes cancels the pending sleep resume", "[DeviceManager][integration][Regression]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine first;
+    first.dev_id       = "bambu-sleep-a";
+    first.dev_name     = "Printer A";
+    first.dev_ip       = "192.0.2.37";
+    first.printer_type = "C11";
+
+    BBLocalMachine second;
+    second.dev_id       = "bambu-sleep-b";
+    second.dev_name     = "Printer B";
+    second.dev_ip       = "192.0.2.38";
+    second.printer_type = "C11";
+
+    MachineObject* first_obj  = manager.insert_local_device(first, "lan", "free", "", "access-code");
+    MachineObject* second_obj = manager.insert_local_device(second, "lan", "free", "", "access-code");
+    REQUIRE(first_obj != nullptr);
+    REQUIRE(second_obj != nullptr);
+
+    REQUIRE(manager.set_selected_machine(first.dev_id));
+    REQUIRE(manager.restore_lan_selection_on_reconnect(first.dev_id));
+    manager.suspend_lan_for_sleep();
+    REQUIRE(manager.get_selected_machine() == nullptr);
+
+    REQUIRE(manager.set_selected_machine(second.dev_id));
+    agent->connects = 0;
+    manager.resume_lan_after_sleep();
+    CHECK(agent->connects == 0);
+    CHECK(manager.get_selected_machine() == second_obj);
 }

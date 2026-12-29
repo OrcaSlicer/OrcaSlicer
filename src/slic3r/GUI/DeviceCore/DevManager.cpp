@@ -241,6 +241,9 @@ namespace Slic3r
         // load_local_machines_from_config().
         const bool first_real_agent = (m_agent == nullptr && agent != nullptr);
         m_agent = agent;
+        m_connected_lan_machine.clear();
+        m_lost_lan_machine.clear();
+        m_sleep_suspended_machine.clear();
 
         std::lock_guard<std::mutex> lock(listMutex);
         for (auto& it : localMachineList) {
@@ -272,6 +275,8 @@ namespace Slic3r
         const std::string agent_id = get_current_printer_agent_id();
         if (!agent_id.empty())
             return agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER;
+        if (!wxTheApp)
+            return "";
         return GUI::wxGetApp().get_printer_cloud_provider();
     }
 
@@ -283,6 +288,7 @@ namespace Slic3r
 
     void DeviceManager::start_refresher() { if (m_refresher) m_refresher->Start(); }
     void DeviceManager::stop_refresher() { if (m_refresher) m_refresher->Stop(); }
+    bool DeviceManager::is_refresher_running() const { return m_refresher != nullptr && m_refresher->IsRunning(); }
 
 
     void DeviceManager::keep_alive()
@@ -700,6 +706,11 @@ namespace Slic3r
                 record_user_last_machine("");
             selected_machine = "";
             local_selected_machine = "";
+            if (!keep_local_selection) {
+                m_connected_lan_machine.clear();
+                m_lost_lan_machine.clear();
+                m_sleep_suspended_machine.clear();
+            }
         }
 
         OnSelectedMachineChanged(previous_selected_machine, selected_machine);
@@ -736,7 +747,7 @@ namespace Slic3r
                                 << " found=" << (it != my_machine_list.end())
                                 << " my_machine_count=" << my_machine_list.size()
                                 << " current_agent=" << get_current_printer_agent_id()
-                                << " provider=" << GUI::wxGetApp().get_printer_cloud_provider();
+                                << " provider=" << get_current_cloud_provider();
         if (it != my_machine_list.end() && it->second) {
             BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: target machine dev_id=" << it->second->get_dev_id()
                                     << " printer_agent_id=" << it->second->printer_agent_id
@@ -747,13 +758,18 @@ namespace Slic3r
             return false;
         }
 
+        m_lost_lan_machine.clear();
+        m_sleep_suspended_machine.clear();
+
         // disconnect last if dev_id difference from previous one
         auto last_selected = my_machine_list.find(selected_machine);
         if (last_selected != my_machine_list.end() && selected_machine != dev_id)
         {
             if (last_selected->second->connection_type() == "lan")
             {
-                m_agent->disconnect_printer();
+                if (m_agent)
+                    m_agent->disconnect_printer();
+                m_connected_lan_machine.clear();
             }
             else if (last_selected->second->connection_type() == "cloud") {
                 const int result = m_agent->set_user_selected_machine("");
@@ -805,6 +821,7 @@ namespace Slic3r
                     if (m_agent)
                     {
                         m_agent->disconnect_printer();
+                        m_connected_lan_machine.clear();
                         it->second->reset();
 
                         it->second->connect();
@@ -829,6 +846,7 @@ namespace Slic3r
                     else
                     {
                         BOOST_LOG_TRIVIAL(info) << "set_selected_machine: select new lan machine, dev_id =" << dev_id;
+                        m_connected_lan_machine.clear();
                         it->second->reset();
                         it->second->connect();
                         it->second->set_lan_mode_connection_state(true);
@@ -859,11 +877,152 @@ namespace Slic3r
         return true;
     }
 
+    bool DeviceManager::clear_lan_selection_on_disconnect(const std::string& dev_id, bool connection_lost)
+    {
+        if (m_connected_lan_machine == dev_id)
+            m_connected_lan_machine.clear();
+
+        if (dev_id.empty() || selected_machine != dev_id)
+            return false;
+
+        MachineObject* obj = get_my_machine(dev_id);
+        const std::string agent_id = (obj && !obj->printer_agent_id.empty())
+            ? obj->printer_agent_id
+            : get_current_printer_agent_id();
+        const bool is_bbl = (agent_id == BBL_PRINTER_AGENT_ID);
+
+        // Do not call disconnect_printer() into the Bambu network plugin once the LAN MQTT
+        // session is already down: its local_disconnect_mqtt() skips disconnect()->wait() when
+        // !is_connected(), yet frees its callback object while Paho's automatic reconnect timer
+        // is still active, causing a use-after-free crash in mqtt::async_client::remove_token.
+        if (!is_bbl && m_agent && (!obj || obj->is_lan_mode_printer()))
+            m_agent->disconnect_printer();
+
+        const std::string prev = selected_machine;
+        if (obj) {
+            obj->set_online_state(false);
+            obj->set_lan_mode_connection_state(false);
+        }
+
+        if (connection_lost)
+            m_lost_lan_machine = prev;
+        else if (m_lost_lan_machine == prev)
+            m_lost_lan_machine.clear();
+        m_sleep_suspended_machine.clear();
+
+        OnSelectedMachineChanged(prev, "");
+        selected_machine.clear();
+        refresh_printer_web_view();
+
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": dev_id=" << dev_id
+                                << ", connection_lost=" << connection_lost
+                                << ", is_bbl=" << is_bbl;
+        return true;
+    }
+
+    bool DeviceManager::restore_lan_selection_on_reconnect(const std::string& dev_id)
+    {
+        if (dev_id.empty())
+            return false;
+
+        if (selected_machine == dev_id) {
+            m_connected_lan_machine = dev_id;
+            m_lost_lan_machine.clear();
+            if (MachineObject* obj = get_my_machine(dev_id)) {
+                obj->set_online_state(true);
+                obj->set_lan_mode_connection_state(false);
+            }
+            return true;
+        }
+
+        if (!selected_machine.empty() || m_lost_lan_machine != dev_id)
+            return false;
+
+        auto my_machine_list = get_my_machine_list(get_current_printer_agent_id());
+        auto it = my_machine_list.find(dev_id);
+        if (it == my_machine_list.end() || !it->second || !it->second->is_lan_mode_printer()) {
+            m_lost_lan_machine.clear();
+            return false;
+        }
+
+        it->second->set_online_state(true);
+        it->second->set_lan_mode_connection_state(false);
+        m_connected_lan_machine = dev_id;
+        m_lost_lan_machine.clear();
+        m_sleep_suspended_machine.clear();
+        selected_machine = dev_id;
+        OnSelectedMachineChanged("", dev_id);
+        refresh_printer_web_view();
+
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": restored LAN selection dev_id=" << dev_id;
+        return true;
+    }
+
+    void DeviceManager::suspend_lan_for_sleep()
+    {
+        if (selected_machine.empty())
+            return;
+
+        auto my_machine_list = get_my_machine_list(get_current_printer_agent_id());
+        auto it = my_machine_list.find(selected_machine);
+        if (it == my_machine_list.end() || !it->second || !it->second->is_lan_mode_printer())
+            return;
+
+        MachineObject* obj = it->second;
+        const std::string prev = selected_machine;
+        const std::string agent_id = !obj->printer_agent_id.empty()
+            ? obj->printer_agent_id
+            : get_current_printer_agent_id();
+        const bool is_bbl = (agent_id == BBL_PRINTER_AGENT_ID);
+
+        if (is_bbl) {
+            const bool connect_in_flight = obj->get_lan_mode_connection_state() &&
+                (std::chrono::steady_clock::now() - m_lan_connect_started < std::chrono::seconds(60));
+            if (connect_in_flight || m_connected_lan_machine != prev) {
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": skipping disconnect for Bambu LAN dev_id=" << prev
+                                        << " (in_flight=" << connect_in_flight
+                                        << ", connected=" << (m_connected_lan_machine == prev) << ")";
+                return;
+            }
+        }
+
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": suspending LAN machine dev_id=" << prev;
+        if (m_agent)
+            m_agent->disconnect_printer();
+
+        m_connected_lan_machine.clear();
+        m_lost_lan_machine.clear();
+        m_sleep_suspended_machine = prev;
+
+        obj->set_online_state(false);
+        obj->set_lan_mode_connection_state(false);
+        OnSelectedMachineChanged(prev, "");
+        selected_machine.clear();
+        refresh_printer_web_view();
+    }
+
+    void DeviceManager::resume_lan_after_sleep()
+    {
+        if (m_sleep_suspended_machine.empty())
+            return;
+
+        const std::string dev_id = std::exchange(m_sleep_suspended_machine, std::string{});
+        if (!selected_machine.empty())
+            return;
+
+        auto my_machine_list = get_my_machine_list(get_current_printer_agent_id());
+        if (my_machine_list.find(dev_id) == my_machine_list.end())
+            return;
+
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": reconnecting LAN machine dev_id=" << dev_id;
+        set_selected_machine(dev_id);
+    }
+
     MachineObject* DeviceManager::get_selected_machine()
     {
         if (selected_machine.empty()) return nullptr;
 
-        MachineObject* obj = get_user_machine(selected_machine, GUI::wxGetApp().get_printer_cloud_provider());
+        MachineObject* obj = get_user_machine(selected_machine, get_current_cloud_provider());
         if (obj)
             return obj;
 
@@ -1293,9 +1452,11 @@ namespace Slic3r
             ctx.code = LifecycleEvtCode::Ok;
             fire_lifecycle_event(LifecycleEvent::DeviceSelected, ctx);
         }
+        if (!wxTheApp || !GUI::wxGetApp().plater())
+            return;
         if (MachineObject* obj_ = get_selected_machine()) {
             GUI::wxGetApp().sidebar().update_sync_status(obj_);
-            if(m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription)
+            if (m_agent && m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription)
             {
                 GUI::wxGetApp().sidebar().load_ams_list(obj_);
             }
