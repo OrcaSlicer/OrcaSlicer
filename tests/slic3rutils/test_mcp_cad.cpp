@@ -1186,7 +1186,7 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
     // move, rotate and face, and sketch_set_grid_snap's step, among them.
-    CHECK(admitting == 87);
+    CHECK(admitting == 88);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
