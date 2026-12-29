@@ -307,14 +307,17 @@ ExtrudeEnd extrude_end_arg(const json& params)
 
 // The end condition and the options that go with it, as the card's Confirm carries them onto the
 // new feature (on_add_extrude). apply_feature reads extrude_end, not the kernel's `symmetric` flag;
-// up_to_face is a face id of the target body.
-void set_extrude_options(CadFeature& fe, const json& params, ExtrudeEnd end, double d)
+// up_to_face is a face id of the target body. The mode and target_body are set before this.
+void set_extrude_options(const CadDocument& doc, CadFeature& fe, const json& params, ExtrudeEnd end, double d)
 {
     fe.flip        = params.value("flip", false);
     fe.taper_deg   = params.value("taper", 0.0);
     fe.extrude_end = end;
     if (end == ExtrudeEnd::TwoSided) fe.distance2  = params.value("distance2", d);
     if (end == ExtrudeEnd::UpToFace) fe.up_to_face = params.value("up_to_face", -1);
+    // No flip given: a cut goes into the material, as the card does.
+    if (fe.mode == BooleanMode::Cut && !params.contains("flip"))
+        fe.flip = doc.default_cut_flip(fe);
 }
 
 // The sketch is the profile and fixes its plane, so these would be ignored; refusing them shows the
@@ -604,8 +607,8 @@ std::function<int(const std::string&, const std::string&)> cad_plane_extrude(Cad
         const int touching = mode ? -1 : doc.body_touching_sketch(s);
         const BooleanMode m = mode.value_or(touching >= 0 ? BooleanMode::Add : BooleanMode::New);
         const int e = doc.add_extrude(s, d, /*symmetric*/false, m, name);
-        set_extrude_options(doc.features[e], params, end, d);
         doc.features[e].target_body = body >= 0 ? body : touching;
+        set_extrude_options(doc, doc.features[e], params, end, d);
         return e;
     };
 }
@@ -630,11 +633,8 @@ std::function<int(const std::string&)> cad_sketch_extrude(CadDocument& doc, cons
     return [&doc, params, si, d, end, body, m, by_loop = !loop.is_null(), subset](const std::string& name) {
         const SketchPlane plane = doc.features[si].plane;
         const int e = by_loop ? doc.add_extrude_entities(subset, plane, d, false, m, name) : doc.add_extrude(si, d, false, m, name);
-        set_extrude_options(doc.features[e], params, end, d);
         doc.features[e].target_body = body;
-        // No flip given: a cut goes into the material, as the card does.
-        if (m == BooleanMode::Cut && !params.contains("flip"))
-            doc.features[e].flip = doc.default_cut_flip(doc.features[e]);
+        set_extrude_options(doc, doc.features[e], params, end, d);
         return e;
     };
 }
