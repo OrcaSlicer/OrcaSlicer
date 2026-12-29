@@ -5651,7 +5651,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         if (m_forced_height > 0.0f)
             m_height = m_forced_height;
         else if (origin == G1DiscretizationOrigin::G1) {
-            if (m_end_position[Z] > m_extruded_last_z + EPSILON)
+            // Belt printers: G-code Z is belt travel, not a layer height
+            if (m_result.belt_tilt_angle == 0.f && m_end_position[Z] > m_extruded_last_z + EPSILON)
                 m_height = m_end_position[Z] - m_extruded_last_z;
         }
 
@@ -6110,7 +6111,7 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
         return type;
         };
 
-    ++m_g1_line_id;
+    // A virtual move has no G1 line in the exported G-code, so it is not counted in m_g1_line_id.
 
     // enable processing of lines M201/M203/M204/M205
     m_time_processor.machine_envelope_processing_enabled = true;
@@ -7160,6 +7161,8 @@ void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& l
             // No usable MOVE_SPEED: keep the restored speed.
         }
         m_global_positioning_type = EPositioningType::Absolute;
+        // Decrement the G1 count, as process_G1() increments it and this travel is not a G1 line.
+        --m_g1_line_id;
         process_G1({ double(state.position[X]) - m_origin[X], double(state.position[Y]) - m_origin[Y],
                      double(state.position[Z]) - m_origin[Z], std::nullopt },
                    double(speed) / MMMIN_TO_MMSEC);

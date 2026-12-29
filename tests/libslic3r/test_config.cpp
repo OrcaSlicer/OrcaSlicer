@@ -841,6 +841,31 @@ TEST_CASE("save_to_json writes the same document to a stream as to a file", "[Co
     CHECK(nlohmann::json::parse(strict.str())["machine_start_gcode"] == "G28\nG1 Z5");
 }
 
+TEST_CASE("text settings keep their backslashes and line breaks through save_to_json and load_from_json", "[Config][Regression]") {
+    const std::map<std::string, std::string> texts = {
+        {"sparse_infill_rotate_template", R"(0D50%D-40%\100%)"},
+        {"machine_start_gcode", "M117 a\\b\nM118 \"\\n\"\r\n\tG28\n\\"},
+        {"bed_custom_texture", R"(C:\new\root\bed.svg)"},
+    };
+    DynamicPrintConfig config;
+    for (const auto &[key, text] : texts)
+        config.set_key_value(key, new ConfigOptionString(text));
+
+    ScopedTemporaryFile tmp(".json");
+    config.save_to_json(tmp.string(), "test_preset", "User", "1.0.0.0");
+
+    DynamicPrintConfig reloaded;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reason.empty());
+    for (const auto &[key, text] : texts) {
+        CAPTURE(key);
+        CHECK(reloaded.opt_string(key) == text);
+    }
+}
+
 TEST_CASE("save_to_json replaces invalid UTF-8 in a stream only when asked", "[Config]") {
     DynamicPrintConfig config;
     config.set_key_value("machine_start_gcode", new ConfigOptionString("G28 ; \xff"));
