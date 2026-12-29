@@ -82,14 +82,6 @@ bool trim_process_memory()
         trimmed = true;
 #endif
 
-#ifdef WIN32
-    HANDLE hProcess = GetCurrentProcess();
-    if (SetProcessWorkingSetSize(hProcess, (SIZE_T)-1, (SIZE_T)-1))
-        trimmed = true;
-    else if (EmptyWorkingSet(hProcess))
-        trimmed = true;
-#endif
-
 #ifdef __APPLE__
     malloc_zone_pressure_relief(nullptr, 0);
     trimmed = true;

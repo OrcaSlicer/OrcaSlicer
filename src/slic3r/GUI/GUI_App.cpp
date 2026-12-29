@@ -4023,18 +4023,17 @@ bool GUI_App::on_init_inner()
         if (m_post_initialized && app_config->dirty() && app_config->save_due())
             app_config->save();
 
+    });
+
+    auto* idle_memory_trim_timer = new wxTimer();
+    idle_memory_trim_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
         if (m_post_initialized && this->input_idle_ms() >= 10000) {
-            static auto last_idle_trim = std::chrono::steady_clock::now();
-            auto now = std::chrono::steady_clock::now();
-            if (std::chrono::duration_cast<std::chrono::seconds>(now - last_idle_trim).count() >= 30) {
-                last_idle_trim = now;
-                if (!plater_ || !plater_->is_background_process_slicing()) {
-                    Slic3r::trim_process_memory();
-                }
+            if (!plater_ || !plater_->is_slicing_any()) {
+                Slic3r::trim_process_memory();
             }
         }
-
     });
+    idle_memory_trim_timer->Start(30000);
 
     m_initialized = true;
 
