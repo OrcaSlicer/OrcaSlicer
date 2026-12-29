@@ -222,7 +222,8 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
   the unit of the defaults, so that a reset saves them as they are.
 - Import and paste take the string of a variant as it is saved, besides the table's CSV
   (`complete_points()`): the point at 0% is added when it is missing, and speeds that end with `%` are
-  converted when the editor shows mm/s. Speeds without it are in the unit shown.
+  converted when the editor shows mm/s. Speeds without it are in the unit shown. A mix of both is
+  refused, as slicing refuses such a string.
 - The contour error is hatched on the graph and named in a note above it.
 
 ## Constraints

@@ -45,6 +45,8 @@ public:
     // Labels, the reference line and the shaded range. The plot is laid out again for the new labels.
     void set_appearance(const CurveEditorAppearance& appearance);
     const CurveEditorView& view() const { return m_view; }
+    // Whether the view shows every point, as it does when there are none.
+    bool all_points_visible() const;
     void select_point(int row);
     void finish_drag();
     void set_touchpad_controls(bool enabled);

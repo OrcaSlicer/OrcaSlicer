@@ -514,17 +514,19 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    // Other than for the overhang speed-up and speed model settings, is_perimeter_compatible()
-                    // compares regions for equality, so a member with the same such settings as the candidate can
-                    // share walls with it, as both can with the first region. Only members whose such settings differ
-                    // are checked in full.
+                    // Other than for the overhang speed-up and speed model settings, and the outer wall speed at the
+                    // inner wall's nozzle, is_perimeter_compatible() compares regions for equality, so a member with
+                    // the same such settings as the candidate can share walls with it, as both can with the first
+                    // region. Only members whose such settings differ are checked in full.
                     const PrintRegionConfig &other_config = other_region.config();
                     const auto can_share_walls = [&](const LayerRegion *member) {
                         const PrintRegionConfig &config = member->region().config();
                         return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
                                 config.overhang_0_4_speed == other_config.overhang_0_4_speed &&
                                 config.enable_overhang_speed_model == other_config.enable_overhang_speed_model &&
-                                config.overhang_speed_model == other_config.overhang_speed_model) ||
+                                config.overhang_speed_model == other_config.overhang_speed_model &&
+                                config.outer_wall_speed == other_config.outer_wall_speed &&
+                                config.outer_wall_volumetric_flow == other_config.outer_wall_volumetric_flow) ||
                             is_perimeter_compatible(*m_object->print(), member->region(), other_region);
                     };
                     if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&

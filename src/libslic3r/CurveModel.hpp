@@ -113,8 +113,8 @@ public:
 
 protected:
     // Completes the points read_csv() read, at least one, before it validates them. A model may rewrite their texts
-    // and add points in front.
-    virtual void complete_points(Rows&) const {}
+    // and add points in front, or refuse them with an error at a row.
+    virtual const char* complete_points(Rows&, int& /*row*/) const { return nullptr; }
     // Takes the mode of rows of the history, as rows_mode() gave it, without converting anything.
     virtual void set_rows_mode(int) {}
 

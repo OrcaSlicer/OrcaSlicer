@@ -120,8 +120,9 @@ std::string overhang_speed_model_for_flag(const std::string& model, bool on, con
 
 // Edits the overhang speed models that an object overrides those of the process with, or a part or a height range those
 // of its object, and tells whether the override changed. Strings have no nil entry, so an override holds the models of
-// all variants: edit gets those the object has, and the process's for the others. An override that ends up equal to the
-// process's models is dropped, because it would not follow them.
+// all variants: edit gets those the object has, and the process's for the others. An override with one model has it for
+// all variants, as in slicing. An override that ends up equal to the process's models is dropped, because it would not
+// follow them.
 bool edit_overhang_speed_model_override(ModelConfig& object, const ConfigOptionStrings& process,
                                         const std::function<void(std::vector<std::string>&)>& edit);
 
@@ -172,8 +173,9 @@ public:
     static double maximum_speed(OverhangSpeedUnit unit);
 
 protected:
-    // So that a saved value pastes: adds the point at 0% it leaves out, and reads speeds in % in either unit.
-    void complete_points(Rows& rows) const override;
+    // So that a saved value pastes: adds the point at 0% it leaves out, and reads speeds in % in either unit. As in
+    // slicing, either all speeds end with % or none.
+    const char* complete_points(Rows& rows, int& row) const override;
     void set_rows_mode(int mode) override { m_unit = OverhangSpeedUnit(mode); }
 
 private:

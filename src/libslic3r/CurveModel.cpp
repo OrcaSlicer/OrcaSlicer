@@ -345,7 +345,11 @@ const char* CurveModel::read_csv(const std::string& text, Rows& rows, int& line)
     line = 0;
     if (candidate.empty() && !header) return L("The CSV file contains no points.");
     if (const size_t points_read = candidate.size(); points_read > 0) {
-        complete_points(candidate);
+        int row = -1;
+        if (const char* error = complete_points(candidate, row)) {
+            if (row >= 0) line = line_numbers[row];
+            return error;
+        }
         // An error in a point added in front names the first line read.
         const int first_line = line_numbers.front();
         line_numbers.insert(line_numbers.begin(), candidate.size() - points_read, first_line);

@@ -39,6 +39,9 @@ constexpr double speed_sample_tolerance   = 0.25;
 // another one for every line width.
 constexpr size_t maximum_kept_samples = 256;
 
+// xgettext:no-c-format, no-boost-format
+const char* mixed_units_message() { return L("All speeds must be in % or all in mm/s."); }
+
 const char* finite_number_message() { return L("Enter a finite number in each cell."); }
 
 const char* wall_point_message()
@@ -195,8 +198,7 @@ const char* read_overhang_speed_curve(const std::string& value, OverhangSpeedCur
         if (i == 0)
             result.unit = unit;
         else if (unit != result.unit)
-            // xgettext:no-c-format, no-boost-format
-            return L("All speeds must be in % or all in mm/s.");
+            return mixed_units_message();
         result.x.push_back(x);
         result.y.push_back(y);
     }
@@ -455,8 +457,10 @@ bool edit_overhang_speed_model_override(ModelConfig& object, const ConfigOptionS
 {
     const auto* own = dynamic_cast<const ConfigOptionStrings*>(object.option("overhang_speed_model"));
     std::vector<std::string> models = process.values;
-    for (size_t column = 0; own != nullptr && column < std::min(own->size(), models.size()); ++column)
-        models[column] = own->values[column];
+    // An object's one model is for every variant, as in slicing: get_at() returns it for each column.
+    for (size_t column = 0; own != nullptr && column < models.size(); ++column)
+        if (column < own->size() || own->size() == 1)
+            models[column] = own->get_at(column);
     const std::vector<std::string> before = models;
     edit(models);
     if (models == before && (own == nullptr || models != process.values)) return false;
@@ -568,14 +572,26 @@ bool OverhangSpeedModel::convert_rows(Rows& rows, OverhangSpeedUnit unit)
     return true;
 }
 
-void OverhangSpeedModel::complete_points(Rows& rows) const
+const char* OverhangSpeedModel::complete_points(Rows& rows, int& row) const
 {
-    for (Row& row : rows) {
-        if (row.second.empty() || row.second.back() != '%') continue;
-        std::string speed = boost::algorithm::trim_right_copy(row.second.substr(0, row.second.size() - 1));
-        if (m_unit == OverhangSpeedUnit::Percent || convert_speed(speed, m_unit)) row.second = std::move(speed);
+    std::optional<bool> percent;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        // A missing speed has no unit: the validation reports it.
+        if (rows[i].second.empty()) continue;
+        const bool in_percent = rows[i].second.back() == '%';
+        if (percent.value_or(in_percent) != in_percent) {
+            row = int(i);
+            return mixed_units_message();
+        }
+        percent = in_percent;
+    }
+    for (Row& point : rows) {
+        if (point.second.empty() || point.second.back() != '%') continue;
+        std::string speed = boost::algorithm::trim_right_copy(point.second.substr(0, point.second.size() - 1));
+        if (m_unit == OverhangSpeedUnit::Percent || convert_speed(speed, m_unit)) point.second = std::move(speed);
     }
     if (!is_wall_point(rows.front().first)) rows.insert(rows.begin(), {"0", anchor_text()});
+    return nullptr;
 }
 
 const char* OverhangSpeedModel::validate_points(const std::vector<double>& x, const std::vector<double>& y,
@@ -599,7 +615,8 @@ CurveView OverhangSpeedModel::fitted_view(const std::vector<double>&, const std:
     double top = anchor();
     for (double speed : y)
         if (std::isfinite(speed)) top = std::max(top, speed);
-    top = std::clamp(top * 1.1, limits.minimum_span, limits.bounds.max_y);
+    // Not top * 1.1, which gives 220.00000000000003 for 200.
+    top = std::clamp(top * 11. / 10., limits.minimum_span, limits.bounds.max_y);
     return {0., maximum_overhang, 0., top};
 }
 

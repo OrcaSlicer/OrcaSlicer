@@ -608,6 +608,13 @@ bool CurveEditorPanel::point_visible(double x, double y) const
     return x >= m_view.min_x && x <= m_view.max_x && y >= m_view.min_y && y <= m_view.max_y;
 }
 
+bool CurveEditorPanel::all_points_visible() const
+{
+    for (size_t i = 0; i < m_x.size(); ++i)
+        if (!point_visible(m_x[i], m_y[i])) return false;
+    return true;
+}
+
 wxRect CurveEditorPanel::chart_rect(const wxReadOnlyDC* paint_dc) const
 {
     const wxSize size = GetClientSize();

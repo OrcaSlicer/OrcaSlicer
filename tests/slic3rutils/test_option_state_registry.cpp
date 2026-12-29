@@ -177,7 +177,8 @@ TEST_CASE("The overhang speed model and the separate overhang speeds take turns"
     const auto record = [&seen, &indices, &reasons](std::set<std::string>& off) {
         return [&seen, &indices, &reasons, &off](const std::string& key, bool on, int index, const wxString& reason) {
             INFO(key);
-            CHECK((on || !reason.empty()));
+            if (!on)
+                CHECK_FALSE(reason.empty());
             seen.insert(key);
             indices.insert(index);
             if (on)
@@ -225,6 +226,8 @@ TEST_CASE("The overhang speed model and the separate overhang speeds take turns"
         }
         CHECK(reasons["overhang_speed_model"] != model_off);
     }
-    CHECK(std::includes(seen.begin(), seen.end(), speeds.begin(), speeds.end()));
-    CHECK(std::includes(seen.begin(), seen.end(), model.begin(), model.end()));
+    std::set<std::string> group{"slowdown_for_curled_perimeters", "allow_overhang_speedup"};
+    group.insert(speeds.begin(), speeds.end());
+    group.insert(model.begin(), model.end());
+    CHECK(seen == group);
 }

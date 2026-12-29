@@ -543,7 +543,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     m_reset = add_button(_L("Reset to defaults"), "reset_gray", [this](wxCommandEvent&) {
         finish_edit();
         load_points(m_model->default_rows());
-        update_preview();
+        update_replaced_preview();
     });
     actions->Add(reset_view, 0, wxALIGN_CENTER_VERTICAL);
     actions->Add(help_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(12));
@@ -960,7 +960,7 @@ void CurveEditorDialog::step_history(CurveEditorUtils::HistoryStep step)
         on_mode_changed();
         fit_chart();
     } else {
-        update_preview();
+        update_replaced_preview();
     }
 }
 
@@ -1028,16 +1028,21 @@ void CurveEditorDialog::update_preview()
     auto rows = read_rows();
     // Every edit ends here, and so does a point drag as a whole.
     m_model->record_rows(rows);
-    m_remove_point->Enable(!rows.empty());
+    // A button disabled by its own click would keep or lose the focus, and the undo keys would no longer work.
+    const auto enable = [this](Button* button, bool on) {
+        if (!on && button->HasFocus()) m_chart->SetFocus();
+        button->Enable(on);
+    };
+    enable(m_remove_point, !rows.empty());
     // Enable Add point only when it can seed an empty table or insert a valid point.
     int row = 0;
-    m_add_point->Enable(rows.empty() ? m_model->seed_rows().size() <= m_model->maximum_point_count()
+    enable(m_add_point, rows.empty() ? m_model->seed_rows().size() <= m_model->maximum_point_count()
                                      : m_model->insert_point(rows, row));
     std::vector<double> x, y;
     const bool valid = read_points(x, y);
     // OK and Export CSV accept only valid rows; show them disabled while the status reports an error.
-    m_ok->Enable(valid);
-    m_export_csv->Enable(valid);
+    enable(m_ok, valid);
+    enable(m_export_csv, valid);
     if (!valid) {
         x.clear();
         y.clear();
@@ -1045,6 +1050,15 @@ void CurveEditorDialog::update_preview()
     // read_points() lays out only for a new status; also fit the table to added or removed rows.
     if (m_grid->GetMinSize().y != grid_height()) layout_content();
     refresh_chart_data(x, y);
+}
+
+void CurveEditorDialog::update_replaced_preview()
+{
+    // A view of a part of the curve, such as one zoomed into, stays. So does the view of rows that did not read, which
+    // disable OK: the graph has no points then, as for an empty table, but the curve is not known to be in view.
+    const bool showed_curve = m_ok->IsEnabled() && m_chart->all_points_visible();
+    update_preview();
+    if (showed_curve && !m_chart->all_points_visible()) fit_chart();
 }
 
 void CurveEditorDialog::move_point(int row, double proposed_x, double proposed_y)

@@ -706,6 +706,24 @@ TEST_CASE("Repeated reciprocal pinch gestures do not move the pointer anchor", "
     CHECK_THAT(f.panel->view().max_y, WithinAbs(.8, 1e-5));
 }
 
+TEST_CASE("The graph tells whether its view shows every point", "[CurveEditorGUI][RequiresDisplay]")
+{
+    Fixture f;
+    const auto show = [&f](const std::vector<double>& x, const std::vector<double>& y) {
+        f.panel->set_data(x, y, std::vector<wxString>(x.size()), {});
+        return f.panel->all_points_visible();
+    };
+    // The view is 20 to 40 by 0.2 to 0.8, its edges included.
+    CHECK(show({}, {}));
+    CHECK(show({20, 30, 40}, {.2, .5, .8}));
+    CHECK_FALSE(show({19, 30, 40}, {.2, .5, .8}));
+    CHECK_FALSE(show({20, 30, 41}, {.2, .5, .8}));
+    CHECK_FALSE(show({20, 30, 40}, {.1, .5, .8}));
+    CHECK_FALSE(show({20, 30, 40}, {.2, .9, .8}));
+    f.panel->set_view({20, 40, .2, .9});
+    CHECK(f.panel->all_points_visible());
+}
+
 TEST_CASE("Changing curve bounds leaves the plot geometry and cursor fractions stable", "[CurveEditorGUI][RequiresDisplay][Regression]")
 {
     Fixture f;

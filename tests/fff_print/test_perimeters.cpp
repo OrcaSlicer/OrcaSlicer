@@ -420,12 +420,12 @@ TEST_CASE("Regions with an overhang speed model compare the outer wall speed at 
     CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)) == (use != "model"));
 }
 
-// Slices a 30 x 30 x 4 mm box on two nozzles, a filament on each, with one wall loop, the outer wall on the first
-// nozzle and the inner wall on the second, where alone overhang speed is on. Its part and the modifiers over x from 10
-// to 20 and from 20 past its side at 30 get the settings in `regions` in turn.
+// Slices a 30 x 30 x 4 mm box on two nozzles, the first two filaments on the first one, with one wall loop, the outer
+// wall on the first nozzle and the inner wall on the second, where alone overhang speed is on. Its part and the
+// modifiers over x from 10 to 20 and from 20 past its side at 30 get the settings in `regions` in turn.
 static void slice_three_regions(Print &print, Model &model, const std::vector<DynamicPrintConfig> &regions)
 {
-    DynamicPrintConfig config = multifilament_config(2, {
+    DynamicPrintConfig config = multifilament_config(3, {
         { "nozzle_diameter",                "0.4,0.4" },
         { "printer_extruder_id",            "1,2" },
         { "printer_extruder_variant",       "Direct Drive Standard;Direct Drive Standard" },
@@ -437,7 +437,7 @@ static void slice_three_regions(Print &print, Model &model, const std::vector<Dy
         { "print_extruder_id",              "1,2" },
         { "print_extruder_variant",         "Direct Drive Standard;Direct Drive Standard" },
         { "outer_wall_filament_id",         1 },
-        { "inner_wall_filament_id",         2 },
+        { "inner_wall_filament_id",         3 },
         { "wall_loops",                     1 },
         { "enable_overhang_speed",          "0,1" },
         // 20 layers, with every wall loop on the top one too, so that the odd ones have the extra wall.
@@ -445,7 +445,7 @@ static void slice_three_regions(Print &print, Model &model, const std::vector<Dy
         { "initial_layer_print_height",     0.2 },
         { "only_one_wall_top",              0 },
     });
-    config.set_key_value("filament_map", new ConfigOptionInts({ 1, 2 }));
+    config.set_key_value("filament_map", new ConfigOptionInts({ 1, 1, 2 }));
     size_flush_to_nozzles(config);
     config.apply(regions[0]);
     init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
@@ -478,7 +478,8 @@ static int wall_groups(const Layer &layer)
 }
 
 // Sets the given overhang speed-up or speed model setting to the default or, if `other`, to another value at the inner
-// wall's nozzle. The model has points there, which count once it is switched on, and other ones while it is on.
+// wall's nozzle. The model has points there, which count once it is switched on, and other ones while it is on. It is
+// also on for the outer wall speed settings, which only then matter to the overhang walls among the inner walls.
 static void set_speedup_setting(DynamicPrintConfig &config, const std::string &option, bool other)
 {
     if (option == "allow_overhang_speedup")
@@ -486,10 +487,14 @@ static void set_speedup_setting(DynamicPrintConfig &config, const std::string &o
     else if (option == "overhang_0_4_speed")
         config.set_deserialize_strict({ { "overhang_0_4_speed", other ? "0,50" : "0,0" } });
     else {
-        const bool model_on = other || option == "overhang_speed_model";
+        const bool model_on = other || option != "enable_overhang_speed_model";
         config.set_deserialize_strict({ { "enable_overhang_speed_model", model_on ? "0,1" : "0,0" } });
         const std::string points = other && option == "overhang_speed_model" ? "10,80%;100,25%" : "10,50%;100,25%";
         config.set_key_value("overhang_speed_model", new ConfigOptionStrings({ "", points }));
+        if (option == "outer_wall_speed")
+            config.set_deserialize_strict({ { "outer_wall_speed", other ? "60,80" : "60,60" } });
+        else if (option == "outer_wall_volumetric_flow")
+            config.set_deserialize_strict({ { "outer_wall_volumetric_flow", other ? "0,5" : "0,0" } });
     }
 }
 
@@ -508,7 +513,8 @@ TEST_CASE("A region that can share walls with two regions that cannot share them
     // and with region 1 there is no inner wall, while overhang speed is off at the outer wall's nozzle.
     const std::vector<int> regions = GENERATE(from_range(region_orders));
     const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed",
-                                              "enable_overhang_speed_model", "overhang_speed_model");
+                                              "enable_overhang_speed_model", "overhang_speed_model",
+                                              "outer_wall_speed", "outer_wall_volumetric_flow");
     // Region 2's infill. The walls of a group are generated in its region with the densest infill, the first on a tie,
     // so with the densest one region 2 holds the walls of its group, which a second group cleared.
     const int shared_infill = GENERATE(15, 20);
@@ -555,7 +561,8 @@ TEST_CASE("A region joins a wall group only if it can share walls with each regi
     // both others. Region 1 has the densest infill, no extra wall and another overhang speed-up setting at the inner
     // wall's nozzle. Region 2 has an extra wall and infill, so it cannot share walls with region 1.
     const std::vector<int> regions = GENERATE(from_range(region_orders));
-    const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed",
+                                              "outer_wall_speed", "outer_wall_volumetric_flow");
     CAPTURE(regions, option);
     const auto region_config = [&option](int region) {
         DynamicPrintConfig config;

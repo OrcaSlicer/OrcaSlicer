@@ -133,7 +133,12 @@ so each model has its own and `swap_model()` brings it along. The dialog records
 `update_preview()`, which every edit ends in; rows that differ only in spaces or a decimal comma
 are no edit. A step also holds the model's `rows_mode()`, a state that changes along with the rows,
 such as the unit of their numbers: undoing a unit switch brings the unit back, and the derived
-dialog's controls follow in `on_mode_changed()`. The graph keeps its view unless the mode changes.
+dialog's controls follow in `on_mode_changed()`, and the graph fits its view to the curve. Otherwise it
+keeps the view, unless the view showed the whole curve and a point of the restored rows is outside it, as
+after undoing an import. A reset does the same.
+
+A button that disables itself, such as Remove point with the last row, passes the focus to the graph, so
+the keys go on working.
 
 **CSV and paste.** Export writes a header with the model's column names and the values as typed,
 with a decimal point. Import accepts comma or semicolon as the separator (a semicolon file may use
@@ -141,8 +146,8 @@ decimal commas), quoted cells, an optional header (the model's column names, or 
 byte order mark. It also accepts the setting's own text form, `x,y;x,y;`, with or without the last
 semicolon. Two pairs on the only line, `x,y;x,y`, could also be one semicolon row of two decimal
 comma numbers; they are read as two pairs unless that one row is a valid curve of the model by
-itself. A model can complete the points before they are validated (`complete_points()`), as the
-overhang speed model adds the point at 0% that its saved text leaves out. A file that does not
+itself. A model can complete the points before they are validated, or refuse them (`complete_points()`),
+as the overhang speed model adds the point at 0% that its saved text leaves out. A file that does not
 parse, breaks validation or has more points than the limit is rejected as a whole with the number
 of the offending line, and the current points stay. Paste (the button, or Ctrl/Cmd+V with the graph
 focused) reads the clipboard through the same parser, and says so when the clipboard's text cannot be

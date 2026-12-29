@@ -667,6 +667,15 @@ TEST_CASE("An empty overhang speed model takes the unit of its defaults", "[Over
     CHECK(model.value() == defaults);
 }
 
+TEST_CASE("The fitted view of an overhang speed curve ends at a short number", "[OverhangSpeedModel]")
+{
+    // The editor shows it in the fields of the visible range.
+    const auto [top, end] = GENERATE(table<double, std::string>({{200., "220"}, {150., "165"}, {95., "104.5"}}));
+    CAPTURE(top);
+    const OverhangSpeedModel model("10,50;100,50", 40.);
+    CHECK(CurveModel::format_number(model.fitted_view({0., 10., 100.}, {40., top, 50.}).max_y) == end);
+}
+
 TEST_CASE("The saved text of an overhang speed model pastes into its table", "[OverhangSpeedModel]")
 {
     // The saved text leaves out the point at 0%. Speeds without % are in the unit of the table.
@@ -697,7 +706,9 @@ TEST_CASE("A text that does not paste into an overhang speed table names its lin
             {200., "10,180\n5,100\n100,50", "Overhangs must strictly increase.", 2},
             {200., "0,150\n100,50", "The first point is the wall speed at 0% overhang and cannot be changed.", 1},
             {200., "10,180\n90,50", "The last overhang must be 100%.", 2},
-            {0., "10,180\n100,50%", "Enter a finite number in each cell.", 2},
+            {0., "10,90%\n100,50%", "Enter a finite number in each cell.", 1},
+            {200., "10,180\n50,90\n100,50%", "All speeds must be in % or all in mm/s.", 3},
+            {200., "10,90%\n100,50", "All speeds must be in % or all in mm/s.", 2},
         }));
     INFO(text);
     const OverhangSpeedModel model("50,9;100,5", wall_speed);
@@ -789,11 +800,18 @@ TEST_CASE("An object overrides the process's overhang speed models only while it
         CHECK(edit(process.values));
         CHECK_FALSE(object.has(key));
     }
-    SECTION("an override with fewer variants takes the process's models for the others") {
+    SECTION("an override with one model holds it for every variant, as in slicing") {
         override_with({other});
-        CHECK(edit({"", second}));
-        CHECK(shown == std::vector<std::string>{other, second});
-        CHECK(overrides() == std::vector<std::string>{"", second});
+        CHECK(edit({other, second}));
+        CHECK(shown == std::vector<std::string>{other, other});
+        CHECK(overrides() == std::vector<std::string>{other, second});
+    }
+    SECTION("an override with fewer variants takes the process's models for the others") {
+        const ConfigOptionStrings wider(std::vector<std::string>{first, second, first});
+        override_with({other, other});
+        CHECK_FALSE(edit_overhang_speed_model_override(object, wider,
+                                                       [&](std::vector<std::string>& own) { shown = own; }));
+        CHECK(shown == std::vector<std::string>{other, other, first});
     }
 }
 

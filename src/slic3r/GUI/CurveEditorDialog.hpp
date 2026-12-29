@@ -86,6 +86,8 @@ private:
     // Undoes, or redoes, the last edit of the table.
     void step_history(CurveEditorUtils::HistoryStep step);
     void update_preview();
+    // update_preview() after the rows were replaced: fits the view if it showed the whole curve and no longer does.
+    void update_replaced_preview();
     void refresh_chart_data(const std::vector<double>& x, const std::vector<double>& y);
     void move_point(int row, double x, double y);
     void fit_chart();
