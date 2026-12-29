@@ -2922,6 +2922,43 @@ TEST_CASE("Argentum fills the strips of top and bottom surfaces up to a width of
         }
 }
 
+// Two 2mm plates on top of each other, each with a filament of its own. The walls leave the same 38mm long strip on every layer.
+TEST_CASE("Argentum leaves the strip under an interface shell open once the shells are turned on", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",             "0.4,0.4" },
+        { "filament_diameter",           "1.75,1.75" },
+        { "outer_wall_line_width",       0.4 },
+        { "inner_wall_line_width",       0.4 },
+        { "wall_loops",                  2 },
+        { "gap_infill_speed",            "50" },
+        { "filter_out_gap_fill",         0 },
+        { "argentum_max_line_width",     "100%" },
+        { "argentum_max_gap_fill_width", "160%" },
+        { "interface_shells",            false },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(40., 2., 2.) }, print, model, config, nullptr, false);
+    TriangleMesh upper = make_cube(40., 2., 2.);
+    upper.translate(0.f, 0.f, 2.f);
+    model.objects.front()->add_volume(std::move(upper), ModelVolumeType::MODEL_PART, false)->config.set("extruder", 2);
+    print.apply(model, config);
+    print.process();
+    const auto gap_fill = [&print](size_t i) { return gap_fill_length(*print.objects().front()->layers()[i]); };
+    REQUIRE(print.objects().front()->layer_count() == 20);
+    CHECK(gap_fill(9) > 35.);
+    CHECK(gap_fill(19) < 1.);
+
+    config.set_deserialize_strict("interface_shells", "1");
+    print.apply(model, config);
+    print.process();
+    CHECK(gap_fill(5) > 35.);
+    CHECK(gap_fill(9) < 1.);
+    CHECK(gap_fill(19) < 1.);
+}
+
 // The walls leave a strip 0.7mm wide in the 2.3mm plate, 9mm2 in all, which would get solid infill.
 TEST_CASE("Argentum walls take the place of small solid infill areas", "[Perimeters]")
 {
