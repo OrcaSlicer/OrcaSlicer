@@ -17,6 +17,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <cmath>
 #include <functional>
@@ -705,6 +706,7 @@ TEST_CASE("Unused nozzle heights do not constrain a single used tool", "[Extrude
 TEST_CASE("Changes in used tools invalidate the shared slicing grid", "[ExtruderLayerHeight]")
 {
     auto config = layer_config();
+    config.set_deserialize_strict("gcode_comments", "1");
     config.set_deserialize_strict("extruder_layer_height", GENERATE("0.1,0.2", "0.1,0"));
     Print print;
     Model model;
@@ -713,6 +715,8 @@ TEST_CASE("Changes in used tools invalidate the shared slicing grid", "[Extruder
     };
     init_print({make_cube(8., 8., 1.1), make_cube(8., 8., 1.1)}, print, model, config, &overrides);
     print.set_status_silent();
+    // Warm the slicing parameters with an identical apply before editing the other object.
+    print.apply(model, config);
     print.process();
     REQUIRE_THAT(print.objects()[1]->slicing_parameters().layer_height, WithinAbs(0.1, 1e-6));
     model.objects[0]->config.set_key_value("extruder", new ConfigOptionInt(2));
@@ -720,6 +724,86 @@ TEST_CASE("Changes in used tools invalidate the shared slicing grid", "[Extruder
     REQUIRE_THAT(print.objects()[1]->slicing_parameters().layer_height, WithinAbs(0.2, 1e-6));
     print.process();
     REQUIRE(print.objects()[1]->layer_count() == 6);
+
+    Print fresh;
+    fresh.set_status_silent();
+    fresh.apply(model, config);
+    fresh.process();
+    const auto &layers = print.objects()[1]->layers();
+    const auto &expected = fresh.objects()[1]->layers();
+    REQUIRE(layers.size() == expected.size());
+    for (size_t i = 0; i < layers.size(); ++i)
+        CHECK_THAT(layers[i]->print_z, WithinAbs(expected[i]->print_z, 1e-6));
+}
+
+TEST_CASE("Automatic supports follow changes to a part's filament", "[ExtruderLayerHeight][SupportMaterial]")
+{
+    const bool fixed_interface = GENERATE(false, true);
+    const bool second_height = GENERATE(false, true);
+    auto config = layer_config();
+    config.set_deserialize_strict({{"gcode_comments", "1"}, {"enable_support", "1"}, {"support_filament", "0"},
+        {"support_interface_filament", fixed_interface ? "1" : "0"},
+        {"extruder_layer_height", second_height ? "0.1,0.2" : "0.1,0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.1)}, print, model, config);
+    print.process();
+    print.apply(model, config);
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+    REQUIRE(print.objects().front()->config().support_filament.value == 1);
+
+    model.objects.front()->volumes.front()->config.set_key_value("extruder", new ConfigOptionInt(2));
+    print.apply(model, config);
+    const auto &object = *print.objects().front();
+    // Once the only tool with a height override is gone, restore Auto.
+    const int automatic = fixed_interface || second_height ? 2 : 0;
+    CHECK(object.config().support_filament.value == automatic);
+    CHECK(object.config().support_interface_filament.value == (fixed_interface ? 1 : automatic));
+    CHECK_THAT(object.slicing_parameters().layer_height, WithinAbs(fixed_interface ? 0.1 : 0.2, 1e-6));
+}
+
+TEST_CASE("Line widths follow the deposited height and nozzle of each role", "[ExtruderLayerHeight]")
+{
+    const std::string key = GENERATE("outer_wall_line_width", "inner_wall_line_width", "line_width", "bridge_line_width",
+                                     "support_line_width", "internal_solid_infill_line_width", "top_surface_line_width",
+                                     "sparse_infill_line_width", "skin_infill_line_width", "skeleton_infill_line_width");
+    CAPTURE(key);
+    auto config = layer_config();
+    // The object and interface print 0.3 mm layers. Only the support body prints at 0.1 mm.
+    config.set_deserialize_strict({{"nozzle_diameter", "0.25,0.6"}, {"filament_map", "2,1"},
+        {"extruder_layer_height", "0.1,0.3"}, {"sparse_infill_pattern", "lockedzag"},
+        {"enable_support", "1"}, {"support_type", "normal(auto)"}, {"support_filament", "2"},
+        {"support_interface_filament", "1"}, {"layer_change_gcode", "G92 E0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.)}, print, model, config);
+    REQUIRE_THAT(print.objects().front()->slicing_parameters().layer_height, WithinAbs(0.1, 1e-6));
+    config.set_deserialize_strict(key, "0.25");
+    print.apply(model, config);
+    CHECK(print.validate().opt_key == key);
+    config.set_deserialize_strict(key, "100%");
+    print.apply(model, config);
+    CHECK(print.validate().string.empty());
+    if (key == "sparse_infill_line_width") {
+        config.set_deserialize_strict({{"sparse_infill_filament_id", "2"}, {"sparse_infill_line_width", "0.18"}});
+        print.apply(model, config);
+        CHECK(print.validate().string.empty());
+    }
+}
+
+TEST_CASE("A height range can make an otherwise valid wall width too thin", "[ExtruderLayerHeight]")
+{
+    auto config = layer_config();
+    config.set_deserialize_strict({{"outer_wall_line_width", "0.25"}, {"layer_change_gcode", "G92 E0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.)}, print, model, config);
+    REQUIRE(print.validate().string.empty());
+    DynamicPrintConfig range;
+    range.set_deserialize_strict({{"layer_height", "0.1"}, {"range_extruder_layer_height", "0.3,nil"}});
+    model.objects.front()->layer_config_ranges[{0.1, 0.7}].assign_config(std::move(range));
+    print.apply(model, config);
+    CHECK(print.validate().opt_key == "outer_wall_line_width");
 }
 
 namespace {
