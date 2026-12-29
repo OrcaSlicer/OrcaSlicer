@@ -881,9 +881,6 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
 
     const double zhop_config_value = m_config.option<ConfigOptionFloats>("z_hop")->get_at(m_extruder_idx);
     const auto accel = accel_perimeter();
-    // The writer is reused across generations. Both acceleration requests can clamp to
-    // the same machine limit, so a cached value could suppress them both on the next slice.
-    m_writer->invalidate_acceleration();
 
     // Draw pressure advance pattern
     // pattern uses outer wall speed, label it as such
@@ -952,6 +949,10 @@ CustomGCode::Info CalibPressureAdvancePattern::generate_custom_gcodes(const Dyna
             to_x += shrink * std::sin(to_radians(90) - to_radians(m_corner_angle) / 2);
             to_y += line_spacing_first_layer() * (wall_count() - 1) + (line_width_first_layer() * (1 - m_encroachment));
         } else {
+            // The plater interleaves patterns by layer. Reissue the limit on each layer
+            // even when both acceleration requests clamp to it.
+            m_writer->invalidate_acceleration();
+
             // Briefly lower speed and acceleration so the writer reissues the pattern settings.
             // A target below 1 mm/s² truncates to zero, so the writer cannot restore it after a temporary override.
             if (accel >= 1.)

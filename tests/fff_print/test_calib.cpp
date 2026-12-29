@@ -166,7 +166,10 @@ TEST_CASE("Regenerating a PA pattern reissues the machine-limited acceleration",
         config.opt_float("outer_wall_acceleration", 0) = requests[i];
         const auto info = pattern.generate_custom_gcodes(config, false, object, origin);
         REQUIRE(info.gcodes.size() > 1);
-        check_pattern_acceleration(info.gcodes[1].extra, std::min(requests[i], limit));
+        for (size_t layer = 1; layer < info.gcodes.size(); ++layer) {
+            CAPTURE(layer);
+            check_pattern_acceleration(info.gcodes[layer].extra, std::min(requests[i], limit));
+        }
     }
 }
 
