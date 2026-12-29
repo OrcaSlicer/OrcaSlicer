@@ -26,8 +26,14 @@ constexpr double MIN_CORNER_RADIUS = 3.2;
 // Deviation of rounded corners from a circle before and after splitting them into chords.
 constexpr double ARC_TOLERANCE   = 0.002;
 constexpr double CHORD_TOLERANCE = 0.03;
-// The nozzle swings at each joint, so curves are laid in chords that are not too short.
-constexpr double MIN_CHORD = 1.1;
+// The nozzle swings at each joint. The vendor's slicer turns 9 degrees there, up to 10, whatever the radius is, so that a
+// chord is 0.157 radii long: 0.37 mm at a radius of 2.4 mm, 0.9 mm at 5.7 mm and 1.84 mm at 11.7 mm. On wider curves the
+// deviation from the circle is what limits the chord.
+constexpr double CHORD_TURN     = 9. * PI / 180.;
+constexpr double MAX_CHORD_TURN = 10. * PI / 180.;
+constexpr double MIN_CHORD      = 0.3;
+// Longer chords smooth the bumps of an uneven outline that would bend the fiber too tightly.
+constexpr double SMOOTHING_CHORD = 1.1;
 constexpr double MAX_CHORD = 3.5;
 // Lines at least this long are straight. A sharper turn between shorter ones is a corner and not part of a curve.
 constexpr double MIN_STRAIGHT = 4.;
@@ -92,7 +98,7 @@ Points start_on_longest_line(const Points &loop)
 }
 
 // Replace the many short lines of each curve by equal chords. `loop` starts on a line, and corners stay.
-Points split_curves(const Points &loop)
+Points split_curves(const Points &loop, double min_chord)
 {
     const size_t count    = loop.size();
     const auto   at       = [&](size_t i) -> const Point & { return loop[i % count]; };
@@ -112,30 +118,45 @@ Points split_curves(const Points &loop)
         if (end == count)
             curve.append(loop.front());
         // The curve that closes the loop ends with a longer line.
-        const bool is_last = end == count && end > begin + 1 && curve.length() > scale_(MIN_LAST_LINE + MIN_CHORD);
+        const bool is_last = end == count && end > begin + 1 && curve.length() > scale_(MIN_LAST_LINE + min_chord);
         if (is_last)
             curve.clip_end(scale_(MIN_LAST_LINE + 0.05));
         const double length = curve.length();
         if (end > begin + 1 && turn > 0.) {
             const double radius = unscale<double>(length) / turn;
-            const double chord  = std::clamp(std::sqrt(8. * radius * CHORD_TOLERANCE), MIN_CHORD, MAX_CHORD);
-            const size_t most   = std::max<size_t>(1, size_t(unscale<double>(length) / MIN_CHORD));
-            // Where the curvature varies, the average radius asks for too few chords.
-            for (size_t chords = std::min(most, std::max<size_t>(1, size_t(unscale<double>(length) / chord))); chords <= most; ++chords) {
-                Polyline split{curve.first_point()};
+            const double chord  = std::clamp(std::min(std::sqrt(8. * radius * CHORD_TOLERANCE), radius * CHORD_TURN), min_chord, MAX_CHORD);
+            const size_t most   = std::max<size_t>(1, size_t(unscale<double>(length) / min_chord));
+            // Where the curvature varies, the average radius asks for too few chords. Take the first division that is close to
+            // the curve and turns evenly. If there is none, the curve is uneven itself, and being close to it has to do.
+            const auto close = [&piece](const Polyline &split) {
+                return std::all_of(piece.begin(), piece.end(), [&split](const Point &point) {
+                    return (foot_pt(split.points, point).second - point).cast<double>().norm() < scale_(1.3 * CHORD_TOLERANCE);
+                });
+            };
+            const auto even = [](const Polyline &split) {
+                for (size_t i = 2; i < split.size(); ++i)
+                    if (turn_at(split.points[i - 2], split.points[i - 1], split.points[i]) > MAX_CHORD_TURN)
+                        return false;
+                return true;
+            };
+            Polyline best;
+            for (size_t chords = std::min(most, std::max<size_t>(1, size_t(std::ceil(unscale<double>(length) / chord - EPSILON)))); chords <= most;
+                 chords = chords == most ? most + 1 : std::min(most, chords + std::max<size_t>(1, chords / 10))) {
+                Polyline     split{curve.first_point()};
                 const Points points = curve.equally_spaced_points(length / double(chords));
                 for (size_t i = 1; i < points.size() && i < chords; ++i)
                     split.append(points[i]);
                 split.append(curve.last_point());
                 if (is_last)
                     split.append(loop.front());
-                if (chords == most || std::all_of(piece.begin(), piece.end(), [&split](const Point &point) {
-                        return (foot_pt(split.points, point).second - point).cast<double>().norm() < scale_(1.3 * CHORD_TOLERANCE);
-                    })) {
-                    out.insert(out.end(), split.points.begin() + 1, split.points.end() - 1);
+                if (close(split) && even(split)) {
+                    best = std::move(split);
                     break;
                 }
+                if (best.empty() && (chords == most || close(split)))
+                    best = std::move(split);
             }
+            out.insert(out.end(), best.points.begin() + 1, best.points.end() - 1);
         }
         if (end < count)
             out.push_back(loop[end]);
@@ -233,7 +254,15 @@ private:
         return true;
     }
 
-    std::optional<Points> try_strand(Polygon loop)
+    std::optional<Points> try_strand(const Polygon &loop)
+    {
+        for (double min_chord : {MIN_CHORD, SMOOTHING_CHORD})
+            if (std::optional<Points> strand = try_strand(loop, min_chord))
+                return strand;
+        return {};
+    }
+
+    std::optional<Points> try_strand(Polygon loop, double min_chord)
     {
         // Merge lines that are straight up to rounding errors.
         const Polygons simplified = loop.simplify(scale_(ARC_TOLERANCE));
@@ -242,7 +271,7 @@ private:
         loop = simplified.front();
         if (unscale<double>(loop.length()) < m_settings.strand.min_strand_length() + 0.1 || bends_too_tightly(loop.points))
             return {};
-        const Points points = split_curves(start_on_longest_line(loop.points));
+        const Points points = split_curves(start_on_longest_line(loop.points), min_chord);
         const Polygon path(points);
         if (points.size() < 4 || unscale<double>(path.length()) < m_settings.strand.min_strand_length() + 0.1 || bends_too_tightly(points))
             return {};

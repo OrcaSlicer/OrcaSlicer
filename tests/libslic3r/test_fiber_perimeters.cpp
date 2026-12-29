@@ -139,6 +139,30 @@ TEST_CASE("Loops around a hole and along the outline do not overlap", "[FiberPer
     check_plan(fiber, {area});
 }
 
+TEST_CASE("Curves are laid in short chords", "[FiberPerimeters]")
+{
+    const ExPolygon area = GENERATE(ExPolygon(rectangle(50., 50.)), rounded_box(50., 5.), ExPolygon(circle(20.)), with_hole(ExPolygon(rectangle(90., 60.)), circle(14.)));
+    const FiberPerimeters fiber = plan(area, 3);
+    REQUIRE(fiber.strands.size() >= 3);
+
+    size_t chords = 0;
+    for (const Polyline &strand : fiber.strands) {
+        const auto side = [&strand](size_t i) { return Vec2d(unscale(strand.points[i + 1]) - unscale(strand.points[i])); };
+        const auto turn = [&side](size_t i) { return std::atan2(cross2(side(i - 1), side(i)), side(i - 1).dot(side(i))); };
+        for (size_t i = 1; i + 2 < strand.size(); ++i) {
+            const double before = turn(i), after = turn(i + 1);
+            // Right angles around the outside of a hole stay sharp.
+            if (before * after <= 0. || std::max(std::abs(before), std::abs(after)) > M_PI / 6.)
+                continue;
+            ++chords;
+            // The vendor's slicer turns 9 or 10 degrees at each joint of a curve.
+            CHECK(std::abs(before) < 10.5 * M_PI / 180.);
+            CHECK(std::abs(after) < 10.5 * M_PI / 180.);
+        }
+    }
+    CHECK(chords > 50);
+}
+
 TEST_CASE("Curved loops without a straight line can be laid", "[FiberPerimeters]")
 {
     // Both loops are longer than the shortest strand. The length decides where the cut falls and how the chords come out.

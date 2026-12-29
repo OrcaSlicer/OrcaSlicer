@@ -145,7 +145,8 @@ private:
         const double   turn      = angle_between(a.direction, b.direction);
         if (turn < EPSILON)
             return max_speed;
-        const double chord  = 0.5 * (std::min(a.end - a.begin, MAX_CURVE_CHORD) + std::min(b.end - b.begin, MAX_CURVE_CHORD));
+        // Where a curve begins or ends, the straight line beside it says nothing about its radius.
+        const double chord  = std::min({a.end - a.begin, b.end - b.begin, MAX_CURVE_CHORD});
         const double radius = chord / turn;
         double       speed  = std::max(m_settings.curve_speed * radius / m_settings.curve_radius, m_settings.min_speed);
         if (turn > SHARP_TURN)
