@@ -500,8 +500,7 @@ void LlmPanel::on_tool(const LlmEvent& e)
         append(wxString::FromUTF8("  \xE2\x80\xA2 ") + words(n) + "\n", LlmLineKind::Tool, is_read_only(n));
         m_status->SetLabel(words(n) + "...");
     }
-    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(e.text) + "
-", LlmLineKind::Tool, true, true);   // not saved: arguments can hold paths
+    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(e.text) + "\n", LlmLineKind::Tool, true, true);   // not saved: arguments can hold paths
 }
 
 void LlmPanel::new_chat()
