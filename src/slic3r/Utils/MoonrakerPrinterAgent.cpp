@@ -2667,71 +2667,6 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     }
 
-    const ConnectionSettings action_connection = get_connection_settings();
-    const bool              no_state          = m_printer.available.empty() && m_printer.config.tools.empty();
-    // The Device tab's chamber light and toolhead commands may come before any status, or for a light the
-    // agent knows by name rather than from Klipper's objects.
-    if (request.contains("system") && request["system"].contains("command") &&
-        request["system"]["command"].is_string() && request["system"]["command"].get<std::string>() == "ledctrl") {
-        const auto& system = request["system"];
-        const auto text = [&](const char* key) {
-            return system.contains(key) && system[key].is_string() ? system[key].get<std::string>() : std::string();
-        };
-        const std::string node = text("led_node");
-        const std::string light = chamber_light();
-        if (node == "chamber_light" && !light.empty()) {
-            const std::string mode  = text("led_mode");
-            const auto        space = light.find(' ');
-            if (space == std::string::npos || (mode != "on" && mode != "off"))
-                return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-            const std::string name  = light.substr(space + 1);
-            const std::string level = mode == "on" ? "1" : "0";
-            if (light.compare(0, space, "output_pin") == 0)
-                send_gcode_async(action_connection, "SET_PIN PIN=" + name + " VALUE=" + level, {});
-            else
-                send_gcode_async(action_connection, "SET_LED LED=" + name + " RED=" + level + " GREEN=" + level + " BLUE=" + level + " WHITE=" + level, {});
-            return BAMBU_NETWORK_SUCCESS;
-        }
-        if (no_state) {
-            if (node == "chamber_light")
-                return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-            return BAMBU_NETWORK_SUCCESS;
-        }
-    }
-    if (no_state && request.contains("print") && request["print"].contains("command") &&
-        request["print"]["command"].is_string()) {
-        const std::string cmd = request["print"]["command"].get<std::string>();
-        if (cmd == "set_nozzle_temp" && request["print"].contains("target_temp") && request["print"]["target_temp"].is_number()) {
-            const int         temp         = request["print"]["target_temp"].get<int>();
-            const int         extruder_idx = request["print"].contains("extruder_index") && request["print"]["extruder_index"].is_number()
-                                                 ? request["print"]["extruder_index"].get<int>()
-                                                 : 0;
-            const std::string heater = extruder_idx == 0 ? "extruder" : "extruder" + std::to_string(extruder_idx);
-            send_gcode_async(action_connection, "SET_HEATER_TEMPERATURE HEATER=" + heater + " TARGET=" + std::to_string(temp), {});
-            return BAMBU_NETWORK_SUCCESS;
-        }
-        if (cmd == "select_extruder") {
-            const auto& print = request.at("print");
-            const auto  index = print.find("extruder_index");
-            if (index == print.end() || !index->is_number_integer() ||
-                index->get<long long>() < 0 ||
-                index->get<long long>() >= MAX_TOOLHEADS)
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            const int      toolhead = index->get<int>();
-            const uint64_t selected = tool_select_tracker.start();
-            dispatch_status(dev_id);
-            send_gcode_async(action_connection, "T" + std::to_string(toolhead),
-                             [this, guard = callback_guard, dev_id, selected, generation = connect_generation.load()](const Outcome& outcome) {
-                                 std::lock_guard<std::mutex> lock(guard->mutex);
-                                 if (!guard->alive || connect_generation.load() != generation)
-                                     return;
-                                 tool_select_tracker.finish(selected, outcome.kind == Outcome::accepted);
-                                 dispatch_status(dev_id);
-                             });
-            return BAMBU_NETWORK_SUCCESS;
-        }
-    }
-
     MoonrakerOpcp::Action action;
     uint64_t              generation = 0; // What the command changes later belongs to the printer it is sent to
     {
@@ -3566,9 +3501,6 @@ std::set<std::string> MoonrakerPrinterAgent::selected_status_objects() const
 {
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
     std::set<std::string> objects = status_objects(m_printer.available, m_printer.config);
-    const std::string     light   = chamber_light();
-    if (!light.empty() && m_printer.available.count(light) != 0)
-        objects.insert(light);
     const std::set<std::string> filaments = filament_objects();
     if (m_printer.available.empty()) {
         objects.insert(filaments.begin(), filaments.end());

@@ -173,8 +173,6 @@ public:
     // flip_vertical and rotation give the orientation. A webcam without a name has an empty one, for the Device tab to
     // number; one without a uid is known by its name, or by its position when it has neither.
     static std::vector<CameraInfo> parse_webcams(const nlohmann::json& webcams, const std::string& base_url);
-    // The most toolheads the status report lists
-    static constexpr int MAX_TOOLHEADS = DevAgentToolheads::MAX_TOOLHEADS;
     // A Klipper heater whose target temperature the Device tab sets
     struct DeviceHeater
     {
@@ -361,9 +359,6 @@ protected:
     // A printer that accepts uploads without implementing the directory listing cannot
     // report free space, and must not be published as having no storage at all.
     virtual bool queries_free_space() const { return true; }
-    // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
-    // pin ("output_pin caselight"); empty for none
-    virtual std::string chamber_light() const { return {}; }
     // The printer's cameras, read once per connection; an override must give up once `cancelled` returns true
     virtual std::vector<CameraInfo> fetch_cameras(const std::string&           base_url,
                                                   const std::string&           api_key,
@@ -587,7 +582,7 @@ private:
     // Ends a pull: when the printer answered or its filament was found, puts its version, model and state in the device
     // before the caller reads them there. Returns `found`. For the main thread, with no lock held.
     bool finish_pull(bool found);
-    // The printer objects to query and subscribe to, including agent-defined lights, sensors, heaters and filament objects
+    // The printer objects to query and subscribe to, including agent-defined heaters and filament objects
     std::set<std::string> selected_status_objects() const;
     // Capabilities with the agent's heater range; payload_mutex held
     nlohmann::json build_capabilities_locked() const;
