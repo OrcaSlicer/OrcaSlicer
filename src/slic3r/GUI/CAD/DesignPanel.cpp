@@ -5272,17 +5272,52 @@ void DesignPanel::on_import_step()
 // shared topology, then coplanar neighbours are merged so the result has pickable CAD faces
 // rather than one face per triangle. Lands in the same CadFeatureType::Import as a STEP, so
 // every downstream feature tool (fillet / cut / shell / face-extrude) works on it unchanged.
+// One planar face per triangle before merging, so the cost is driven by the triangle count. A dense organic scan has few
+// coplanar neighbours to merge away and stays heavy afterwards: ask before freezing the CAD kernel on every recompute.
+bool DesignPanel::confirm_large_mesh(size_t triangles)
+{
+    if (triangles <= MESH_IMPORT_TRIANGLE_WARN)
+        return true;
+    const int n_tris = int(triangles);
+    const wxString q = wxString::Format(
+        _L_PLURAL("This mesh has %d triangle. Every triangle becomes a B-rep face before coplanar "
+                  "merging, so importing it may take a long time and leave a body that is slow to "
+                  "edit. Decimating the mesh first is usually better.\n\nImport anyway?",
+                  "This mesh has %d triangles. Every triangle becomes a B-rep face before coplanar "
+                  "merging, so importing it may take a long time and leave a body that is slow to "
+                  "edit. Decimating the mesh first is usually better.\n\nImport anyway?", n_tris),
+        n_tris);
+    MessageDialog dlg(this, q, _L("Large mesh"), wxYES_NO | wxICON_WARNING);
+    return dlg.ShowModal() == wxID_YES;
+}
+
 void DesignPanel::import_mesh_parts(const std::vector<TriangleMesh>& parts, const wxString& label)
 {
     auto fail = [this](const wxString& msg) { set_status(StatusKind::Error, msg); };
+    size_t triangles = 0;
+    for (const TriangleMesh& m : parts)
+        triangles += m.its.indices.size();
+    if (!confirm_large_mesh(triangles))
+        return;
     std::vector<TopoDS_Shape> shapes;
+    GeometryEngine::MeshBrepStats open{};   // the pieces that are not closed solids, added up
+    int open_pieces = 0;
     wxBusyCursor busy3;
     try {
         for (const TriangleMesh& m : parts) {
             if (m.its.indices.empty()) continue;
             GeometryEngine::MeshBrepStats st;
             TopoDS_Shape sh = GeometryEngine::mesh_to_brep(m.its, MESH_IMPORT_TOLERANCE, MESH_IMPORT_MERGE_ANGLE_DEG, st);
-            if (!sh.IsNull()) shapes.push_back(sh);
+            if (sh.IsNull())
+                continue;
+            shapes.push_back(sh);
+            if (!st.is_solid) {
+                ++open_pieces;
+                open.boundary_edges    += st.boundary_edges;
+                open.nonmanifold_edges += st.nonmanifold_edges;
+                open.kept_tris         += st.kept_tris;
+                open.faces_final       += st.faces_final;
+            }
         }
     } catch (const std::exception& e) {
         fail(wxString::Format(_L("Mesh conversion failed: %s"), kernel_error_text(e.what())));
@@ -5305,7 +5340,21 @@ void DesignPanel::import_mesh_parts(const std::vector<TriangleMesh>& parts, cons
     refresh_tree();
     set_tree_selection(m_doc.last_added);
     set_status_ok();
-    set_status(StatusKind::Info, wxString::Format(_L_PLURAL("Imported %d body, centred on the bed", "Imported %d bodies, centred on the bed", unsigned(shapes.size())), int(shapes.size())));
+    if (open_pieces > 0)
+        warn_open_shell(open);
+    else
+        set_status(StatusKind::Info, wxString::Format(_L_PLURAL("Imported %d body, centred on the bed", "Imported %d bodies, centred on the bed", unsigned(shapes.size())), int(shapes.size())));
+}
+
+// Never dress an open shell up as a solid: say it is not watertight and why, a defect of the source mesh the user
+// needs to know about before cutting features into it.
+void DesignPanel::warn_open_shell(const GeometryEngine::MeshBrepStats& stats)
+{
+    set_status(StatusKind::Warning, wxString::Format(
+        _L("Imported as an open shell (not watertight). Boundary edges: %d, non-manifold "
+           "edges: %d, triangles: %d → faces: %d. The source mesh has holes or duplicated "
+           "geometry; boolean features may fail on it"),
+        stats.boundary_edges, stats.nonmanifold_edges, stats.kept_tris, stats.faces_final));
 }
 
 void DesignPanel::on_import_mesh()
@@ -5361,23 +5410,8 @@ void DesignPanel::on_import_mesh()
     if (mesh.its.indices.empty()) { fail(_L("The mesh contains no triangles")); return; }
     if (std::vector<TriangleMesh> pieces = mesh.split(); pieces.size() > 1) { import_parts(pieces, _L("Mesh")); return; }
 
-    // One planar face per triangle before merging, so the cost is driven by the triangle count.
-    // A dense organic scan has few coplanar neighbours to merge away and stays heavy afterwards;
-    // warn rather than silently freezing the CAD kernel on every subsequent recompute.
-    if (mesh.its.indices.size() > MESH_IMPORT_TRIANGLE_WARN) {
-        const int n_tris = int(mesh.its.indices.size());
-        const wxString q = wxString::Format(
-            _L_PLURAL("This mesh has %d triangle. Every triangle becomes a B-rep face before coplanar "
-                      "merging, so importing it may take a long time and leave a body that is slow to "
-                      "edit. Decimating the mesh first is usually better.\n\nImport anyway?",
-                      "This mesh has %d triangles. Every triangle becomes a B-rep face before coplanar "
-                      "merging, so importing it may take a long time and leave a body that is slow to "
-                      "edit. Decimating the mesh first is usually better.\n\nImport anyway?", n_tris),
-            n_tris);
-        MessageDialog dlg(this, q, _L("Large mesh"), wxYES_NO | wxICON_WARNING);
-        if (dlg.ShowModal() != wxID_YES)
-            return;
-    }
+    if (!confirm_large_mesh(mesh.its.indices.size()))
+        return;
 
     wxBusyCursor busy;
     GeometryEngine::MeshBrepStats stats;
@@ -5410,20 +5444,14 @@ void DesignPanel::on_import_mesh()
     set_tree_selection(m_doc.last_added);
     set_status_ok();
 
-    // Report what the mesh actually was, never dress an open shell up as a solid: if it is not
-    // watertight, say so and say why (boundary vs non-manifold edges) — that is a defect in the
-    // source mesh the user needs to know about before they start cutting features into it.
+    // Report what the mesh actually was.
     if (stats.is_solid) {
         set_status(StatusKind::Info, wxString::Format(
             _L("Imported solid — triangles: %d → faces: %d, volume %.2f mm³. Pick a face or edge, "
                "then Fillet / Cut / Shell to modify"),
             stats.kept_tris, stats.faces_final, stats.volume));
     } else {
-        set_status(StatusKind::Warning, wxString::Format(
-            _L("Imported as an open shell (not watertight). Boundary edges: %d, non-manifold "
-               "edges: %d, triangles: %d → faces: %d. The source mesh has holes or duplicated "
-               "geometry; boolean features may fail on it"),
-            stats.boundary_edges, stats.nonmanifold_edges, stats.kept_tris, stats.faces_final));
+        warn_open_shell(stats);
     }
     m_status->Refresh();
 }

@@ -29,6 +29,7 @@
 #include <optional>
 
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "libslic3r/CAD/GeometryEngine.hpp"   // MeshBrepStats
 #include "libslic3r/CAD/Quotes.hpp"
 #include "libslic3r/CAD/SketchImport.hpp"         // ImportRegions: Text and SVG outlines
 #include "libslic3r/CAD/Quotes.hpp"
@@ -482,6 +483,8 @@ private:
     int  push_text_feature(CadFeature outlined, const SketchPlane& plane, int face_body, const Vec2d& position);
     void on_import_svg();
     void on_import_step();   // STEP -> editable B-rep body (keeps the OCCT solid, not a mesh)
+    bool       confirm_large_mesh(size_t triangles);   // asks before converting a dense mesh
+    void       warn_open_shell(const GeometryEngine::MeshBrepStats& stats);
     void on_import_mesh();   // STL/OBJ -> B-rep body via GeometryEngine::mesh_to_brep
     bool place_on_face();    // Prepare's Place on Face (F): lay the selected body face on the bed
     bool place_on_face(int body, int face);   // ...of that body's face; false for a face it lacks or with no normal
