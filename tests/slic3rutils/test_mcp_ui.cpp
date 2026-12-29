@@ -42,6 +42,7 @@
 #include <wx/menu.h>
 #include <wx/menuitem.h>
 #include <wx/panel.h>
+#include <wx/textctrl.h>
 #include <wx/window.h>
 
 #include <cmath>
@@ -586,6 +587,34 @@ TEST_CASE("a key goes to the hooks of the target and its parents before the targ
         allow_next = true;
         inspector.key(&target, "Escape", "");
         CHECK(seen == std::vector<std::string>{"panel hook", "key down"});
+    }
+}
+
+TEST_CASE("a listing of the window shows no password or access code", "[Mcp]")
+{
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
+    if (wxTheApp == nullptr)
+        wxApp::SetInstance(new wxApp);
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    {
+        wxFrame frame(nullptr, wxID_ANY, "secrets");
+        auto*   panel = new wxPanel(&frame);
+        new wxTextCtrl(panel, wxID_ANY, "SECRET-PW", wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
+        auto* code = new wxTextCtrl(panel, wxID_ANY, "SECRET-CODE", wxPoint(0, 40));
+        code->SetName(kSecretField);
+        new wxTextCtrl(panel, wxID_ANY, "http://user:SECRET-URL@printer.local", wxPoint(0, 80), wxSize(300, -1));
+        frame.Show();
+
+        ModalTracker      modals;
+        UiInspector       inspector(modals, [] { return uint64_t(1); });
+        const std::string tree = inspector.snapshot({})["tree"].get<std::string>();
+        CHECK(tree.find("******") != std::string::npos);
+        CHECK(tree.find("printer.local") != std::string::npos);
+        CHECK(tree.find("SECRET") == std::string::npos);
     }
 }
 
