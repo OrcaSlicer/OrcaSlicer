@@ -1070,3 +1070,179 @@ TEST_CASE("The spiral vase of a height range is not refined", "[FineLayers]")
     CHECK(spiral_layers > 0);
     CHECK(refined_layers > 0);
 }
+
+// Slices `mesh` at 0.2 mm with 2 walls and the given fine layer heights, printed with filament 1 where x is below
+// `border` and with `filament` past it. A fine layer height of 0 keeps the layer height on that side.
+static void slice_two_sides(Print &print, TriangleMesh mesh, double border, int filament, double fine_layer_height, double fine_layer_height_past,
+                            std::initializer_list<ConfigBase::SetDeserializeItem> more = {})
+{
+    DynamicPrintConfig config = Test::multifilament_config(3, {
+        {"layer_height", std::to_string(layer_height)},
+        {"initial_layer_print_height", std::to_string(layer_height)},
+        {"wall_loops", "2"},
+        {"sparse_infill_density", "15%"},
+        {"enable_prime_tower", "0"},
+        {"outer_wall_filament_id", "1"},
+        {"inner_wall_filament_id", "1"},
+        {"fine_layer_height", std::to_string(fine_layer_height)},
+        {"fine_layer_scarf_length", "2"},
+    });
+    config.set_deserialize_strict(more);
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(std::move(mesh));
+    TriangleMesh mask = make_cube(100., 100., 100.);
+    mask.translate(float(border), -20.f, -20.f);
+    ModelVolume *modifier = object->add_volume(std::move(mask), ModelVolumeType::PARAMETER_MODIFIER);
+    modifier->config.set("outer_wall_filament_id", filament);
+    modifier->config.set("inner_wall_filament_id", filament);
+    modifier->config.set("fine_layer_height", fine_layer_height_past);
+    object->add_instance()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    print.process();
+}
+
+// The lines of the passes of the regions of `layer` with the outer wall filament `filament`.
+static std::vector<const ExtrusionPath*> passes_of_filament(const Layer &layer, int filament)
+{
+    std::vector<const ExtrusionPath*> out;
+    for (const LayerRegion *region : layer.regions())
+        if (region->region().config().outer_wall_filament_id.value == filament)
+            for (const LayerRegion::FineLayerPass &pass : region->fine_layer_passes)
+                collect_paths(pass.extrusions, out);
+    return out;
+}
+
+static double length_of(const std::vector<const ExtrusionPath*> &paths)
+{
+    double length = 0.;
+    for (const ExtrusionPath *path : paths)
+        length += unscale<double>(path->length());
+    return length;
+}
+
+TEST_CASE("Each filament prints the fine layers of its own walls", "[FineLayers][MultiFilament]")
+{
+    // The filament past the border comes after or before the one in front of it.
+    const bool swapped = GENERATE(false, true);
+    const int  first   = swapped ? 2 : 1;
+    const int  second  = swapped ? 1 : 2;
+    Print print;
+    slice_two_sides(print, Test::cube(20), 10., second, pass_height, pass_height,
+                    {{"outer_wall_filament_id", std::to_string(first)}, {"inner_wall_filament_id", std::to_string(first)}});
+
+    const Layer &layer  = middle_layer(print);
+    const double border = get_extents(layer.lslices).center().x();
+    const auto   front  = passes_of_filament(layer, first);
+    const auto   past   = passes_of_filament(layer, second);
+    REQUIRE_FALSE(front.empty());
+    REQUIRE_FALSE(past.empty());
+    for (const ExtrusionPath *path : front)
+        for (const auto &point : path->polyline.points)
+            CHECK(point.x() < border + scale_(0.05));
+    for (const ExtrusionPath *path : past)
+        for (const auto &point : path->polyline.points)
+            CHECK(point.x() > border - scale_(0.05));
+    // Together they go once around the cube in every pass, half of it each.
+    const double half = pass_count * 2. * (20. - 0.45);
+    CHECK_THAT(length_of(front), WithinRel(half, 0.02));
+    CHECK_THAT(length_of(past), WithinRel(half, 0.02));
+
+    // The G-code prints them with both tools.
+    std::istringstream    lines(Test::gcode(print));
+    std::string           role;
+    int                   tool = 0;
+    std::map<int, size_t> fine_moves;
+    for (std::string line; std::getline(lines, line);) {
+        if (line.size() >= 2 && line[0] == 'T' && line[1] >= '0' && line[1] <= '9')
+            tool = std::atoi(line.c_str() + 1);
+        else if (line.rfind(";TYPE:", 0) == 0)
+            role = line.substr(6);
+        else if (role == "Fine layer" && line.rfind("G1 X", 0) == 0 && line.find(" E") != std::string::npos)
+            ++ fine_moves[tool];
+    }
+    CHECK(fine_moves[0] > 0);
+    CHECK(fine_moves[1] > 0);
+    CHECK(fine_moves.size() == 2);
+}
+
+TEST_CASE("Fine layers end at the wall of another filament without a joint", "[FineLayers][MultiFilament]")
+{
+    Print print;
+    slice_two_sides(print, Test::cube(20), 10., 2, pass_height, 0.);
+
+    const Layer &layer  = middle_layer(print);
+    const double border = get_extents(layer.lslices).center().x();
+    const auto   passes = passes_of_filament(layer, 1);
+    REQUIRE_FALSE(passes.empty());
+    for (const ExtrusionPath *path : passes) {
+        CHECK_FALSE(path->z_contoured);
+        for (const auto &point : path->polyline.points)
+            CHECK(point.x() < border + scale_(0.05));
+    }
+    // The other filament keeps its walls whole, at the layer height.
+    CHECK(passes_of_filament(layer, 2).empty());
+    std::vector<const ExtrusionPath*> walls;
+    for (const LayerRegion *region : layer.regions())
+        if (region->region().config().outer_wall_filament_id.value == 2)
+            collect_paths(region->perimeters, walls);
+    REQUIRE_FALSE(walls.empty());
+    for (const ExtrusionPath *path : walls) {
+        CHECK_THAT(path->height, WithinAbs(layer_height, 1e-4));
+        for (const auto &point : path->polyline.points)
+            CHECK(point.x() > border - scale_(0.05));
+    }
+}
+
+TEST_CASE("Two filaments leave no gap in the fine layers of a slope they share", "[FineLayers][MultiFilament]")
+{
+    // The lowest pass lies 0.375 mm outside the outline of its layer, where neither filament has a region.
+    const auto lowest_outer_length = [](int filament) {
+        const TriangleMesh pyramid({ {30, 30, 6}, {0, 0, 0}, {60, 0, 0}, {60, 60, 0}, {0, 60, 0} },
+                                   { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} });
+        Print print;
+        slice_two_sides(print, pyramid, 30., filament, pass_height, pass_height);
+        std::vector<const ExtrusionPath*> paths;
+        for (const LayerRegion *region : middle_layer(print).regions())
+            for (const LayerRegion::FineLayerPass &pass : region->fine_layer_passes)
+                if (std::abs(pass.z_offset + (pass_count - 1) * pass_height) < EPSILON)
+                    collect_paths(pass.extrusions, paths);
+        paths.erase(std::remove_if(paths.begin(), paths.end(), [](const ExtrusionPath *path) { return path->role() != erExternalPerimeter; }), paths.end());
+        return length_of(paths);
+    };
+    const double one_filament = lowest_outer_length(1);
+    REQUIRE(one_filament > 0.);
+    CHECK_THAT(lowest_outer_length(2), WithinAbs(one_filament, 0.1));
+}
+
+TEST_CASE("Walls printed in sub-layers of a mixed filament keep the layer height", "[FineLayers][MixedFilament]")
+{
+    const bool sub_layers = GENERATE(false, true);
+    Print print;
+    slice_two_sides(print, Test::cube(20), 10., 3, pass_height, pass_height,
+                    {{"filament_is_mixed", "0,0,1"},
+                     {"filament_mixed_components", ";;1,2"},
+                     {"filament_mixed_sublayer_ratios", ";;0.6,0.4"},
+                     {"filament_mixed_gradient", "0,0,0"},
+                     {"filament_mixed_gradient_range", ";;"},
+                     {"filament_mixed_gradient_curve", ";;"},
+                     {"filament_mixed_gradient_per_part", "0,0,0"},
+                     {"enable_mixed_color_sublayer", sub_layers ? "1" : "0"}});
+
+    const Layer &layer = middle_layer(print);
+    CHECK_FALSE(passes_of_filament(layer, 1).empty());
+    CHECK(passes_of_filament(layer, 3).empty() == sub_layers);
+    // Its outer wall is still there where the passes do not replace it.
+    if (sub_layers) {
+        std::vector<const ExtrusionPath*> walls;
+        for (const LayerRegion *region : layer.regions())
+            if (region->region().config().outer_wall_filament_id.value == 3)
+                collect_paths(region->perimeters, walls);
+        const double side = get_extents(layer.lslices).max.x() - scale_(0.5);
+        CHECK(std::any_of(walls.begin(), walls.end(), [side](const ExtrusionPath *path) {
+            return path->role() == erExternalPerimeter &&
+                   std::any_of(path->polyline.points.begin(), path->polyline.points.end(), [side](const auto &point) { return point.x() > side; });
+        }));
+    }
+}

@@ -31,6 +31,7 @@
 #include <map>
 #include <memory>
 #include <numeric>
+#include <set>
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
@@ -646,21 +647,41 @@ static void append_fine_layer_loop(const Polygon &loop, const ExPolygons &zone, 
 
 // Orca: Follow the coarse contour away from each fine-to-coarse junction. An
 // unrestricted offset of the fine zone would also reach nearby parallel walls.
-static Polygons fine_layer_joint_areas(const Polygons &outline, const Polygons &zone, float width, double length)
+// The contour is not followed into `foreign`, the regions of other filaments: the fine layers end square where they
+// meet one, as a line cannot run on in another filament.
+static Polygons fine_layer_joint_areas(const Polygons &outline, const Polygons &zone, const Polygons &foreign, float width, double length)
 {
+    Polygons blocked = zone;
+    if (! foreign.empty())
+        // Closes the rounding gaps between regions, which would pass for a stretch of coarse wall.
+        polygons_append(blocked, offset(foreign, float(scale_(0.01))));
+    const AABBTreeLines::LinesDistancer<Line> zone_distancer(to_lines(zone));
+    const auto at_zone = [&foreign, &zone_distancer](const Point &end) {
+        return foreign.empty() || std::abs(zone_distancer.distance_from_lines<false>(end)) < scale_(0.02);
+    };
     Polylines approaches;
-    for (const Polyline &run : diff_pl(offset(outline, -0.5f * width), zone)) {
+    for (const Polyline &run : diff_pl(offset(outline, -0.5f * width), blocked)) {
         if (run.first_point() == run.last_point())
             continue;
+        const bool   from_zone = at_zone(run.first_point());
+        const bool   to_zone   = at_zone(run.last_point());
         const double remainder = run.length() - length;
-        approaches.push_back(run);
-        if (remainder > 0.) {
+        if (remainder <= 0.) {
+            if (from_zone || to_zone)
+                approaches.push_back(run);
+            continue;
+        }
+        if (from_zone) {
+            approaches.push_back(run);
             approaches.back().clip_end(remainder);
+        }
+        if (to_zone) {
             approaches.push_back(run);
             approaches.back().clip_start(remainder);
         }
     }
-    return union_(offset(approaches, 0.5f * width, jtRound, DefaultLineMiterLimit, etOpenRound));
+    Polygons areas = union_(offset(approaches, 0.5f * width, jtRound, DefaultLineMiterLimit, etOpenRound));
+    return foreign.empty() ? areas : diff(areas, foreign);
 }
 
 // Orca: Distance of a point to a fine zone, 0 inside it. The joints of a fine layer ramp over this distance.
@@ -1064,26 +1085,39 @@ static void make_fine_layer_helices(FineLayerIslands &pass_islands, double pass_
 // alone.
 void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_slices)
 {
-    // Regions refined into the same number of passes are refined as one, with the settings of the first of them.
+    // Regions refined into the same number of passes with the same outer wall filament are refined as one, with the
+    // settings of the first of them.
     struct Group
     {
         LayerRegion *layerm { nullptr };
         ExPolygons   area;
     };
-    std::map<int, Group> groups;
-    ExPolygons           unrefined;
+    // By pass count and outer wall filament.
+    std::map<std::pair<int, int>, Group> groups;
+    ExPolygons                           unrefined;
+    // The outer wall filaments of the unrefined regions.
+    std::set<int>                        unrefined_filaments;
+    // The parts of a layer printed in sub-layers of the components of a mixed filament cannot hold passes as well.
+    const PrintConfig &print_config   = this->object()->print()->config();
+    const auto         has_sub_layers = [&print_config](int filament) {
+        const auto &is_mixed = print_config.filament_is_mixed.values;
+        return print_config.enable_mixed_color_sublayer.value && filament > 0 && size_t(filament) <= is_mixed.size() && is_mixed[filament - 1];
+    };
     for (LayerRegion *layerm : m_regions) {
         if (layerm->slices.empty())
             continue;
         const PrintRegionConfig &config = layerm->region().config();
         // A fuzzy wall keeps the layer height, and so does a region without walls.
-        const bool fuzzy   = config.fuzzy_skin.value != FuzzySkinType::None && config.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy;
-        const int  count   = fuzzy || config.wall_loops.value < 1 ? 1 : fine_layer_pass_count(height, config.fine_layer_height.value);
+        const bool fuzzy    = config.fuzzy_skin.value != FuzzySkinType::None && config.fuzzy_skin.value != FuzzySkinType::Disabled_fuzzy;
+        const int  filament = config.outer_wall_filament_id.value;
+        const int  count    = fuzzy || config.wall_loops.value < 1 || has_sub_layers(filament) ? 1 :
+            fine_layer_pass_count(height, config.fine_layer_height.value);
         if (count < 2 || sub_slices.find(count) == sub_slices.end()) {
             append(unrefined, to_expolygons(layerm->slices.surfaces));
+            unrefined_filaments.insert(filament);
             continue;
         }
-        Group &group = groups[count];
+        Group &group = groups[{ count, filament }];
         if (group.layerm == nullptr)
             group.layerm = layerm;
         append(group.area, to_expolygons(layerm->slices.surfaces));
@@ -1106,7 +1140,50 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
     // The open stretches of the top passes, spliced with the walls of the layer they meet into one line.
     std::vector<std::pair<LayerRegion*, std::pair<int, std::unique_ptr<ExtrusionPath>>>> top_stretches;
 
-    for (auto &[count, group] : groups) {
+    // How far the area of a region grows outwards for the passes of a slope, which lie past the outline of the layer.
+    const auto outward_reach = [this](const LayerRegion &layerm) {
+        return float(std::max(layerm.flow(frExternalPerimeter).scaled_width(), coord_t(scale_(3. * height))));
+    };
+    // What each group may cover past the outline where several of them meet on a slope: they grow in small steps, taking
+    // turns at going first, so that they meet halfway and leave no gap between their passes.
+    std::map<std::pair<int, int>, Polygons> shares;
+    if (groups.size() > 1) {
+        Polygons covered;
+        float    reach = 0.f;
+        for (const auto &[key, group] : groups) {
+            for (const ExPolygons &slices : sub_slices.find(key.first)->second)
+                polygons_append(covered, to_polygons(slices));
+            reach = std::max(reach, outward_reach(*group.layerm));
+        }
+        covered = union_(covered);
+        if (! diff(covered, offset(outline, float(scale_(0.01)))).empty()) {
+            if (! diff(covered, offset(outline, reach)).empty())
+                reach = std::max(reach, float(scale_(2.)));
+            std::vector<Polygons*> order;
+            for (const auto &[key, group] : groups) {
+                Polygons &share = shares[key];
+                share           = union_(to_polygons(group.area));
+                order.emplace_back(&share);
+            }
+            const int   steps = std::max(1, int(std::ceil(reach / scale_(0.1))));
+            const float step  = reach / float(steps);
+            for (int idx = 0; idx < steps; ++ idx) {
+                for (Polygons *share : order) {
+                    Polygons taken;
+                    for (const Polygons *other : order)
+                        if (other != share)
+                            polygons_append(taken, *other);
+                    *share = diff(offset(*share, step), taken);
+                }
+                std::reverse(order.begin(), order.end());
+            }
+        }
+    }
+
+    for (auto &[key, group] : groups) {
+        // Copies, as a structured binding cannot be captured.
+        const int                      count       = key.first;
+        const int                      filament    = key.second;
         LayerRegion                   &layerm      = *group.layerm;
         const std::vector<ExPolygons> &pass_slices = sub_slices.find(count)->second;
         const PrintRegionConfig       &config      = layerm.region().config();
@@ -1124,21 +1201,6 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
         const coord_t wall_step  = flow.scaled_spacing();
         const int     wall_loops = config.wall_loops.value;
 
-        const ExPolygons area = union_ex(group.area);
-        // The outlines of the passes on a slope lie past the outline of the layer: grow the area outwards only.
-        const float reach     = float(std::max(ext_flow.scaled_width(), coord_t(scale_(3. * height))));
-        // It grows only in front of the region, not along the wall past its ends into the regions next to it.
-        // make_slices() expands multi-region outlines by ClipperSafetyOffset. Subtracting the region from
-        // that outline would leave a rim around the painted side and block even its own outward growth.
-        Polygons others = to_polygons(unrefined);
-        for (const auto &[other_count, other] : groups)
-            if (other_count != count)
-                polygons_append(others, to_polygons(other.area));
-        const auto outward = [&area, &outline, &others](float distance) {
-            return diff(diff(offset(area, distance), outline), offset(others, distance));
-        };
-        Polygons zone_area = union_(to_polygons(area), outward(reach));
-
         // What all the passes cover, and what any of them covers.
         Polygons common = to_polygons(pass_slices.front());
         Polygons all    = common;
@@ -1148,6 +1210,26 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
             polygons_append(all, slices);
         }
         all = union_(all);
+
+        const ExPolygons area = union_ex(group.area);
+        // The outlines of the passes on a slope lie past the outline of the layer: grow the area outwards only.
+        const float reach     = outward_reach(layerm);
+        // It grows only in front of the region, not along the wall past its ends into the regions next to it.
+        // make_slices() expands multi-region outlines by ClipperSafetyOffset. Subtracting the region from
+        // that outline would leave a rim around the painted side and block even its own outward growth.
+        Polygons others = to_polygons(unrefined);
+        // Refined regions share what lies in front of both of them.
+        const auto share = shares.find(key);
+        if (share == shares.end())
+            for (const auto &[other_key, other] : groups)
+                if (other_key != key)
+                    polygons_append(others, to_polygons(other.area));
+        const Polygons *own_share = share == shares.end() ? nullptr : &share->second;
+        const auto      outward   = [&area, &outline, &others, own_share](float distance) {
+            const Polygons grown = own_share == nullptr ? offset(area, distance) : intersection(offset(area, distance), *own_share);
+            return diff(diff(grown, outline), offset(others, distance));
+        };
+        Polygons zone_area = union_(to_polygons(area), outward(reach));
 
         // Near a dome's crown even the first line centre can be farther out than reach. Extend only
         // the distant part, up to the flat-surface threshold, keeping the mask near joints unchanged.
@@ -1201,20 +1283,23 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
         // pass to its own, and under it the lower passes run on as a wedge thinning out towards the end of the ramp, the
         // lowest the furthest. The passes also run on by the joint overlap. The run-on is measured from the fine zone,
         // not from the region: only past the ends of the fine layer along the wall.
-        const bool   joints     = ! unrefined.empty() || restricted;
+        // Only a wall of the same filament makes a joint, any other one ends where the fine layers do.
+        const bool   joints     = unrefined_filaments.count(filament) > 0 || restricted;
         const double ramp       = joints ? config.fine_layer_scarf_length.value : 0.;
         const double min_height = std::max(0.015, 0.4 * pass_height);
-        // A copy, as a structured binding cannot be captured.
-        const int    num_passes = count;
-        const auto   run_on     = [&config, ramp, min_height, pass_height, num_passes](int pass) {
+        const auto   run_on     = [&config, ramp, min_height, pass_height, count](int pass) {
             double wedge = 0.;
-            if (ramp > 0. && pass + 1 < num_passes)
-                wedge = std::clamp(ramp * ((num_passes - pass - 1) - min_height / pass_height) / (num_passes - 1), 0., ramp);
+            if (ramp > 0. && pass + 1 < count)
+                wedge = std::clamp(ramp * ((count - pass - 1) - min_height / pass_height) / (count - 1), 0., ramp);
             return float(scale_(config.fine_layer_joint_overlap.value + wedge));
         };
         const double joint_reach = std::max(double(scale_(ramp)), double(run_on(0)));
-        const Polygons joint_areas = joint_reach > 0. ?
-            fine_layer_joint_areas(outline, zone, float(ext_flow.scaled_width()), joint_reach) : Polygons{};
+        Polygons foreign;
+        for (const LayerRegion *other : m_regions)
+            if (other->region().config().outer_wall_filament_id.value != filament)
+                polygons_append(foreign, to_polygons(other->slices.surfaces));
+        const Polygons joint_areas = joints && joint_reach > 0. ?
+            fine_layer_joint_areas(outline, zone, foreign, float(ext_flow.scaled_width()), joint_reach) : Polygons{};
         if (ramp > 0. && ! joint_areas.empty())
             ramps.push_back({ zone, joint_areas, ramp, pass_height });
 
@@ -1302,22 +1387,32 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
     // The top line of each layer runs through fine and coarse in one. The
     // stretches that meet no wall stay a pass of their own, printed at print_z with the others.
     if (! top_stretches.empty()) {
-        std::vector<std::unique_ptr<ExtrusionPath>> stretches;
-        for (auto &[layerm, stretch] : top_stretches)
-            stretches.emplace_back(std::move(stretch.second));
-        splice_top_passes(m_regions, stretches);
-        for (size_t idx = 0; idx < stretches.size(); ++ idx) {
-            if (! stretches[idx])
+        // Only lines of one filament are spliced.
+        std::map<int, std::vector<LayerRegion*>> regions_by_filament;
+        for (LayerRegion *layerm : m_regions)
+            regions_by_filament[layerm->region().config().outer_wall_filament_id.value].emplace_back(layerm);
+        for (auto &[filament, regions] : regions_by_filament) {
+            std::vector<std::unique_ptr<ExtrusionPath>> stretches(top_stretches.size());
+            for (size_t idx = 0; idx < top_stretches.size(); ++ idx)
+                if (top_stretches[idx].first->region().config().outer_wall_filament_id.value == filament)
+                    stretches[idx] = std::move(top_stretches[idx].second.second);
+            splice_top_passes(regions, stretches);
+            for (size_t idx = 0; idx < stretches.size(); ++ idx)
+                if (stretches[idx])
+                    top_stretches[idx].second.second = std::move(stretches[idx]);
+        }
+        for (auto &[region, stretch] : top_stretches) {
+            if (! stretch.second)
                 continue;
-            LayerRegion &layerm = *top_stretches[idx].first;
+            LayerRegion &layerm = *region;
             auto it = std::find_if(layerm.fine_layer_passes.begin(), layerm.fine_layer_passes.end(),
                                    [](const LayerRegion::FineLayerPass &pass) { return pass.turn_offsets.empty() && std::abs(pass.z_offset) < EPSILON; });
             if (it == layerm.fine_layer_passes.end()) {
                 layerm.fine_layer_passes.push_back({ 0. });
                 it = std::prev(layerm.fine_layer_passes.end());
             }
-            it->islands.emplace_back(top_stretches[idx].second.first);
-            it->extrusions.entities.emplace_back(stretches[idx].release());
+            it->islands.emplace_back(stretch.first);
+            it->extrusions.entities.emplace_back(stretch.second.release());
         }
     }
 

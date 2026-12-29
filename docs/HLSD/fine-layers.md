@@ -93,9 +93,16 @@ A line of a pass takes the place of a wall of the layer: it is as wide as that
 wall's spacing plus the mean overlap of a thin and a thick line, which keeps the
 outer face on the outline and the inner face against the first wall of the core.
 
-Regions refined into the same number of passes are refined as one, with the
-flows of the first of them. The pass count of a layer is decided per region, but
-the depth of the core is decided per layer for all of these regions together.
+Regions refined into the same number of passes with the same outer wall filament
+are refined as one, with the flows of the first of them. The pass count of a
+layer is decided per region, but the depth of the core is decided per layer for
+all of these regions together.
+
+Regions of different filaments are refined separately, each with passes of its
+own, so that every colour of a multi-material part prints its own fine layers.
+Where two of them meet on a slope, they share the steps in front of the outline
+halfway. A region whose outer wall filament is a mixed one printed in sub-layers
+keeps its layer height, as a layer cannot be split both ways.
 
 ### Joints
 
@@ -105,6 +112,9 @@ fine lines and the thick wall meet in a joint. The fine lines can run
 gap its rounded end leaves next to the thin passes. The overlap and scarf
 extensions are confined to the stretches of the coarse contour that meet the
 fine zone.
+
+Only walls of the same outer wall filament are joined. At the border to another
+filament, the fine lines and the walls both end square, as at any colour border.
 
 With `fine_layer_scarf_length` above 0 (2 mm by default), the joint is a
 scarf:
@@ -247,7 +257,9 @@ through the top and bottom shells.
 - The feature is experimental until the strength of the joints is measured.
 - Supports are generated from the layers, not from the passes.
 - With several filaments on one object, a filament printed before the outer
-  wall filament may lay thick walls next to where the lower passes follow.
+  wall filament may lay thick walls next to where the lower passes follow. This
+  goes for every colour border: the passes of the second colour are printed when
+  the first colour already stands at `print_z`.
 - A fine zone that is not a whole number of lines deep leaves up to half a line
   of gap or overlap at the core.
 - A flat top or bottom inside a layer, where the outline of one pass lies more
