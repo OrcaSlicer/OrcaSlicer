@@ -9,6 +9,7 @@
 
 #include <wx/dataview.h>
 #include <wx/gdicmn.h>
+#include <wx/mousestate.h>
 #include <wx/weakref.h>
 #include <wx/window.h>
 
@@ -135,7 +136,11 @@ public:
     UiInspector(ModalTracker& modals, std::function<uint64_t()> ui_generation)
         : m_modals(modals), m_ui_generation(std::move(ui_generation))
     {}
-    ~UiInspector() { capture_menus(false); }
+    ~UiInspector()
+    {
+        release_click_pointer();
+        capture_menus(false);
+    }
     UiInspector(const UiInspector&)            = delete;
     UiInspector& operator=(const UiInspector&) = delete;
 
@@ -181,8 +186,38 @@ public:
     // running it, which a held press belongs to (see release_held()). It throws before the first
     // event when a point does not resolve; the caller ends a press held from before then.
     nlohmann::json mouse(GLCanvas3D& canvas, const nlohmann::json& gesture, const std::string& owner);
+    struct GestureStep
+    {
+        std::function<void()> run;
+        // Whether the step lets go of a button or key or clears the input, which a gesture that stops part way still runs.
+        bool release = false;
+        // 1 for a button press, -1 for a button-up, so that a gesture that stops sends no up for a press it never sent.
+        int button = 0;
+    };
+    using GestureSteps = std::vector<GestureStep>;
+    // A gesture whose events are delivered one UI call at a time and draw no frame of their own.
+    struct NaturalGesture
+    {
+        uint64_t     id = 0;
+        GLCanvas3D*  canvas = nullptr;
+        GestureSteps steps;
+        std::size_t  next    = 0; // the first step not delivered
+        int          pressed = 0; // how many buttons it has pressed and not let go
+    };
+    // Queues the events mouse() would deliver as the natural gesture under way. Until it ends, the canvas ignores the
+    // real mouse, touchpad and keyboard and a loss of the focus or the mouse capture. A wheel where the pointer already
+    // is, for the canvas and for ImGui, gets no move first. A point of the model is judged covered or not by the last
+    // frame drawn, so the canvas should owe none. Throws while a person holds a button in the canvas.
+    nlohmann::json start_natural(GLCanvas3D& canvas, const nlohmann::json& gesture, const std::string& owner);
+    // The natural gesture under way, else null. Other input to the main window is refused meanwhile, since it would
+    // clear what the gesture holds.
+    const NaturalGesture* natural() const { return m_natural ? &*m_natural : nullptr; }
+    void                  deliver_next();
+    // Ends the natural gesture `id`, if it is still under way. One that did not complete lets go of what it holds. The
+    // canvas hears now of a focus it lost meanwhile and has not got back, and of keys pressed before and let go since.
+    void end_natural(uint64_t id, bool completed);
     // Ends a press a `down` left held, with its button-up and the key-ups of its modifiers: the one
-    // `owner` started, or any when `owner` is null.
+    // `owner` started, or any when `owner` is null. A menu this opens is closed unseen.
     void release_held(const std::string* owner);
     // Scrolls a widget into view, as clicks and typing do before they act. An ImGui item outside
     // the visible part of its panel is scrolled into it, and the target's rectangle updated.
@@ -194,7 +229,8 @@ public:
     // taken instead of shown, since a native menu loop would hold the UI thread until a person
     // closed it. A call's window for this runs from the start of each of its UI closures until the
     // first idle event with nothing queued after the closure ends, so menus that its queued events
-    // open are taken too; between calls a person's menu shows. Only menus of the event loop a
+    // open are taken too; it ends sooner when a menu shown at the closure's end closes, or when
+    // kMenuWindowGrace runs out. Between calls a person's menu shows. Only menus of the event loop a
     // closure ran in are taken: a person's right click in a dialog that a call opened shows its menu.
     // An input call arms a capture (arm_menu()), which the first menu it opens goes to: listed, or
     // the item it names run. Any other menu is closed unseen and kept for closed_menus().
@@ -203,6 +239,10 @@ public:
     void capture_menus(bool on);
     // UiInvoker's activity hook: a closure of `tool` starts or ends.
     void ui_activity(const std::string& tool, bool running);
+    // Called in a closure that only reads, so that it opens no window. It also ends the earlier windows of its loop when
+    // nothing is queued, since what their calls queued has then run. A menu that opens after it is a person's, unless a
+    // capture waits for it.
+    void leave_menus();
     // Arms a capture in the active event loop, for the item `path` names ("Add Modifier>Cylinder"),
     // or for a listing when it is empty. Returns the token for disarm_menu().
     int arm_menu(const std::string& path);
@@ -250,24 +290,49 @@ private:
         int         mods = 0;
         bool        left = false, right = false, middle = false;
         std::string owner;
+        // False while a natural gesture has yet to deliver the press.
+        bool        pressed = true;
     };
+
+    // The pointer a click on a widget holds on Windows on the point clicked, for code that reads where the mouse is,
+    // such as the search popups' Dismiss(). It lasts until the first idle with nothing queued, or kMenuWindowGrace,
+    // since wx there dismisses a popup that loses activation from an event it queues after the click; `before` is held
+    // again then.
+    struct ClickPointer
+    {
+        wxPoint                               pos;
+        std::optional<wxMouseState>           before;
+        std::chrono::steady_clock::time_point at;
+    };
+    void hold_click_pointer(const wxPoint& screen_pos);
+    // Holds the click's pointer again after a gesture inside the click let go of it (HeldKeys).
+    void keep_click_pointer() const;
+    // Whether SyntheticInput holds the last click's pointer still, with no gesture's in its place.
+    bool click_pointer_held() const;
+    void release_click_pointer();
 
     ModalTracker&              m_modals;
     // The UI generation refs carry, so that a ref into a rebuilt main window reads stale.
     std::function<uint64_t()>  m_ui_generation;
     RefTable<UiTarget>         m_refs;
     std::optional<HeldGesture> m_held;
+    std::optional<ClickPointer> m_click_pointer;
+    std::optional<NaturalGesture> m_natural;
+    uint64_t                   m_natural_ids = 0;
 
     // A call's window for taking menus: a closure running, or one that ended before the next idle and
-    // at most kMenuWindowGrace ago. A capture an input armed keeps taking its menu past that, until the
-    // call reads it.
+    // at most kMenuWindowGrace ago, while the menus shown when it ended stay open. A capture an input
+    // armed keeps taking its menu past that, until the call reads it.
     static constexpr std::chrono::seconds kMenuWindowGrace{1};
     struct MenuWindow
     {
         wxEventLoopBase*                      loop = nullptr;
         std::string                           tool;
         bool                                  running = true;
+        bool                                  acts    = true; // false once the closure called leave_menus()
         std::chrono::steady_clock::time_point ended;
+        // Menus shown when it ended; a right click elsewhere closes one and opens another with no idle between.
+        std::size_t menus_open = 0;
     };
     struct MenuCapture
     {
@@ -399,6 +464,8 @@ std::vector<GLCanvas3D*> ui_canvases();
 GLCanvas3D* shown_canvas();
 // "3d", "preview", "assemble" or "design".
 const char* canvas_name(GLCanvas3D* canvas);
+// Whether `canvas` is closed, or owes no frame while the app has no event queued that could ask for one. UI thread.
+bool canvas_idle(GLCanvas3D* canvas);
 // The canvas of a name canvas_name() gives; "" is the Prepare view. Null for an unknown name, and for
 // "design" while the Design tab is not built.
 GLCanvas3D* canvas_by_name(const std::string& name);
