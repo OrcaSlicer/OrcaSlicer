@@ -1256,8 +1256,10 @@ TEST_CASE("Thin features keep their walls and their volume in fine layers", "[Fi
     const std::string walls  = GENERATE("classic", "thin", "arachne");
     CAPTURE(width, length, walls);
     // Without thin walls, the classic generator prints nothing at all here, which is an error of its own.
-    if (walls == "classic" && width < 0.42)
+    if (walls == "classic" && width < 0.42) {
+        SUCCEED("Not printable without fine layers either");
         return;
+    }
     const auto slice_fin = [&](Print &print, double fine_layer_height) {
         slice(print, make_cube(length, width, 4.), fine_layer_height,
               {{"wall_generator", walls == "arachne" ? "arachne" : "classic"},
