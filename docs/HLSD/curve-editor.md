@@ -249,8 +249,10 @@ A derived dialog gives the title, the help text, the appearance of the graph and
 setting needs more, the base class offers:
 
 - `header()` and `show_header()`: a panel above the graph and the table for the derived dialog's own
-  controls, such as the overhang speed model's variant and unit switches. `rescale_on_change()`
-  rescales them on DPI and theme changes with the editor's own widgets.
+  controls, such as the overhang speed model's variant and unit switches. A header with little in it
+  can go to the right of the note instead, `show_header(true)`, so that it does not take a nearly empty
+  row from the graph. `rescale_on_change()` rescales the controls on DPI and theme changes with the
+  editor's own widgets.
 - `set_appearance()`: the axis labels, the reference line and a range of x hatched behind the curve
   (`CurveEditorAppearance::shaded_min_x`, `shaded_max_x`), such as the overhangs that slicing
   inaccuracy gives supported walls. `set_note()` puts a line about it under the header.

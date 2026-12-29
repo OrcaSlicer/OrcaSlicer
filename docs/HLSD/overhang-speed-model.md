@@ -209,7 +209,8 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
 - The first row is the anchor, locked, and is not saved.
 - The variant buttons, a `MultiSwitchButton` like the tab's variant switch, swap the variant's model
   into the editor (`swap_model()`). A publish tab passes on the edit of its own variant only, so there
-  the editor shows that variant alone. OK saves the strings of all variants at once.
+  the editor shows that variant alone. OK saves the strings of all variants at once. With one variant
+  there are no buttons, and the unit switch stands beside the note.
 - The unit switch converts the rows through the variant's outer wall speed (`rewrite_rows()`). A
   variant without a wall speed cannot convert, and the switch is disabled. A unit switch counts as a
   modification even when the rows read the same (`CurveModel::is_modified()` is virtual for this).

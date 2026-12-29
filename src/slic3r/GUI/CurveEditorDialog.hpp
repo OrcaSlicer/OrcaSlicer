@@ -15,6 +15,7 @@
 #include "GUI_Utils.hpp"
 #include "libslic3r/CurveModel.hpp"
 
+class wxBoxSizer;
 class wxFlexGridSizer;
 class wxGrid;
 class wxPanel;
@@ -57,9 +58,10 @@ protected:
     bool rewrite_rows(const std::function<bool(Rows&)>& rewrite);
     // The labels, the reference line and the shaded range of the graph, and the labels of the table.
     void set_appearance(const CurveEditorAppearance& appearance);
-    // A panel above the graph and the table for the controls of a derived dialog, hidden until show_header().
+    // A panel above the graph and the table for the controls of a derived dialog, hidden until show_header(). With
+    // beside_note it takes the right end of the note's row, such as for one short control, and no row of its own.
     wxPanel* header() const { return m_header; }
-    void show_header();
+    void show_header(bool beside_note = false);
     // A note under the header, wrapped as the help text, such as what the shaded range means. Hidden while empty.
     void set_note(const wxString& note);
     // Rescales a widget on DPI and theme changes, as the editor's own widgets.
@@ -106,6 +108,8 @@ private:
     std::string m_geometry_key;
     wxScrolledWindow* m_content;
     wxStaticText* m_help;
+    // The header above the note, or right of it.
+    wxBoxSizer* m_header_sizer;
     wxPanel* m_header;
     wxStaticText* m_note;
     CurveEditorPanel* m_chart;

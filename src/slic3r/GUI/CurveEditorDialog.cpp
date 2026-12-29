@@ -178,14 +178,16 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     help->Wrap(FromDIP(870));
     sizer->Add(help, 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(15));
     sizer->AddSpacer(FromDIP(10));
+    m_header_sizer = new wxBoxSizer(wxVERTICAL);
     m_header = new_panel(m_content);
     m_header->Hide();
-    sizer->Add(m_header, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    m_header_sizer->Add(m_header, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
     m_note = new wxStaticText(m_content, wxID_ANY, wxEmptyString);
     m_note->SetFont(Label::Body_12);
     m_note->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
     m_note->Hide();
-    sizer->Add(m_note, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
+    m_header_sizer->Add(m_note, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
+    sizer->Add(m_header_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
 
     auto* editors = new wxBoxSizer(wxHORIZONTAL);
     auto* plot_panel = new_panel(m_content);
@@ -572,7 +574,9 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         // unwrapped when wxWidgets skips wrapping again at the same width.
         // Native static text adds a pixel to its measured width on Windows.
         help->Wrap(std::max(FromDIP(240), width - FromDIP(30) - 1));
-        m_note->Wrap(std::max(FromDIP(240), width - FromDIP(20) - 1));
+        const bool header_beside = m_header_sizer->GetOrientation() == wxHORIZONTAL;
+        const int header_width = header_beside ? m_header->GetBestSize().x + FromDIP(10) : 0;
+        m_note->Wrap(std::max(FromDIP(240), width - FromDIP(20) - 1 - header_width));
         editors->SetOrientation(wxHORIZONTAL);
         auto* plot_item = editors->GetItem(plot_panel);
         auto* table_item = editors->GetItem(m_table_panel);
@@ -689,12 +693,20 @@ void CurveEditorDialog::set_appearance(const CurveEditorAppearance& appearance)
     layout_content();
 }
 
-void CurveEditorDialog::show_header()
+void CurveEditorDialog::show_header(bool beside_note)
 {
+    if (beside_note) {
+        m_header_sizer->Clear();
+        m_header_sizer->SetOrientation(wxHORIZONTAL);
+        m_header_sizer->Add(m_note, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT | wxBOTTOM, FromDIP(10));
+        m_header_sizer->AddStretchSpacer();
+        m_header_sizer->Add(m_header, 0, wxALIGN_CENTER_VERTICAL | wxBOTTOM, FromDIP(10));
+    }
     // The dialog was coloured before the derived dialog filled the header.
     wxGetApp().UpdateDarkUIWin(m_header);
     m_header->Show();
-    layout_content();
+    // The content's size handler wraps the note beside the header and lays them out.
+    m_content->SendSizeEvent();
 }
 
 void CurveEditorDialog::set_note(const wxString& note)

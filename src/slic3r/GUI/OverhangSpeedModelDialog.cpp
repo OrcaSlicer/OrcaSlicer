@@ -113,7 +113,8 @@ OverhangSpeedModelDialog::OverhangSpeedModelDialog(wxWindow* parent, std::vector
     row->Add(m_unit_box, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
     header()->SetSizer(row);
     show_variant();
-    show_header();
+    // Without the variant switch the unit switch would leave a row nearly empty.
+    show_header(m_variant_switch == nullptr);
     fit_content_height();
 }
 
