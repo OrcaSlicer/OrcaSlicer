@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "slic3r/GUI/Clipboard/Core/ClipboardProtocol.hpp"
 #include "slic3r/GUI/Clipboard/Core/ClipboardSession.hpp"
@@ -11,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 using namespace Slic3r;
@@ -37,6 +39,35 @@ std::string fixture_payload()
     result += binary;
     return result;
 }
+
+class MemoryClipboard final : public ClipboardBackend
+{
+public:
+    bool publish(std::string metadata, CachedClipboardPayload writer) override
+    {
+        ++publications;
+        if (reject_publish)
+            return false;
+        current_metadata = std::move(metadata);
+        current_writer = std::move(writer);
+        return true;
+    }
+
+    std::optional<std::string> read_metadata() override { return current_metadata; }
+
+    std::optional<std::string> read_payload() override
+    {
+        ++payload_reads;
+        const auto bytes = current_writer ? current_writer() : nullptr;
+        return bytes ? std::optional<std::string>(*bytes) : std::nullopt;
+    }
+
+    bool reject_publish = false;
+    int publications = 0;
+    int payload_reads = 0;
+    std::optional<std::string> current_metadata;
+    CachedClipboardPayload current_writer;
+};
 
 } // namespace
 
@@ -153,4 +184,64 @@ TEST_CASE("Native requests reuse the same deferred clipboard bytes", "[Clipboard
     CHECK_FALSE(bad());
     CHECK_FALSE(bad());
     CHECK(calls == 2);
+}
+
+TEST_CASE("Core publishes and reads selection offers through a clipboard backend", "[ClipboardProtocol]")
+{
+    MemoryClipboard backend;
+    PresetBundle bundle;
+    ClipboardProcessSettings settings{ClipboardProcessSettings::Level::Object, {}};
+    settings.config.set_key_value("wall_loops", new ConfigOptionInt(7));
+
+    CHECK_FALSE(read_selection_clipboard_offer(backend));
+    CHECK_FALSE(publish_selection_clipboard(backend, {}, bundle));
+    CHECK(backend.publications == 0);
+
+    const auto entry = publish_selection_clipboard(backend, settings, bundle);
+    REQUIRE(entry);
+    CHECK(backend.publications == 1);
+    CHECK(backend.current_metadata == encode_selection_offer(entry->offer));
+    const auto offer = read_selection_clipboard_offer(backend);
+    REQUIRE(offer);
+    CHECK(*offer == entry->offer);
+    CHECK(backend.payload_reads == 0);
+
+    const auto received = read_selection_clipboard(backend, *offer);
+    REQUIRE(received);
+    CHECK(std::get<ClipboardProcessSettings>(received->selection).config.opt_int("wall_loops") == 7);
+    CHECK(received->filaments == entry->snapshot->filaments);
+    CHECK(backend.payload_reads == 1);
+    CHECK(backend.current_writer() == backend.current_writer());
+
+    backend.reject_publish = true;
+    CHECK_FALSE(publish_selection_clipboard(backend, settings, bundle));
+    CHECK(read_selection_clipboard_offer(backend) == *offer);
+    backend.reject_publish = false;
+    const auto replacement = publish_selection_clipboard(backend, settings, bundle);
+    REQUIRE(replacement);
+    CHECK_FALSE(read_selection_clipboard(backend, *offer));
+    CHECK(read_selection_clipboard_offer(backend) == replacement->offer);
+    CHECK(read_selection_clipboard(backend, replacement->offer));
+
+    backend.current_writer = {};
+    CHECK_FALSE(read_selection_clipboard(backend, replacement->offer));
+    backend.current_metadata = "external text";
+    CHECK_FALSE(read_selection_clipboard_offer(backend));
+}
+
+TEST_CASE("Core validates publication and presents a cached provider to the backend", "[ClipboardProtocol]")
+{
+    MemoryClipboard backend;
+    int calls = 0;
+    const auto producer = [&]() -> std::optional<std::string> { ++calls; return "wall_loops\n\n8"; };
+    CHECK_FALSE(publish_clipboard_transfer(backend, "", producer));
+    CHECK_FALSE(publish_clipboard_transfer(backend, std::string(clipboard_metadata_limit + 1, 'x'), producer));
+    CHECK_FALSE(publish_clipboard_transfer(backend, table_clipboard_tag, {}));
+    CHECK(backend.publications == 0);
+    REQUIRE(publish_clipboard_transfer(backend, table_clipboard_tag, producer));
+    CHECK(backend.read_metadata() == table_clipboard_tag);
+    CHECK(calls == 0);
+    CHECK(backend.read_payload() == "wall_loops\n\n8");
+    CHECK(backend.read_payload() == "wall_loops\n\n8");
+    CHECK(calls == 1);
 }

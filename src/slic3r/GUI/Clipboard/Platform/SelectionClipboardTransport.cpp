@@ -66,37 +66,43 @@ std::optional<std::string> read_clipboard_bytes(const char* format, size_t limit
     return target.take_data();
 }
 
+class SystemClipboardBackend final : public ClipboardBackend
+{
+public:
+    bool publish(std::string metadata, CachedClipboardPayload writer) override
+    {
+#ifdef __APPLE__
+        return publish_mac_clipboard_transfer(metadata, std::move(writer));
+#else
+        wxClipboardLocker clipboard;
+        if (!clipboard)
+            return false;
+
+        auto bytes = std::make_shared<const std::string>(std::move(metadata));
+        auto data = std::make_unique<wxDataObjectComposite>();
+        data->Add(new ClipboardBytes(clipboard_formats.metadata, clipboard_metadata_limit, [bytes] { return bytes; }), true);
+        data->Add(new ClipboardBytes(clipboard_formats.payload, clipboard_payload_limit, std::move(writer)));
+        return wxTheClipboard->SetData(data.release());
+#endif
+    }
+
+    std::optional<std::string> read_metadata() override
+    {
+        return read_clipboard_bytes(clipboard_formats.metadata, clipboard_metadata_limit);
+    }
+
+    std::optional<std::string> read_payload() override
+    {
+        return read_clipboard_bytes(clipboard_formats.payload, clipboard_payload_limit);
+    }
+};
+
 } // namespace
 
-bool publish_clipboard_transfer(std::string metadata, ClipboardPayload payload)
+ClipboardBackend& system_clipboard()
 {
-    if (metadata.empty() || metadata.size() > clipboard_metadata_limit || !payload)
-        return false;
-
-    auto writer = cache_clipboard_payload(std::move(payload));
-#ifdef __APPLE__
-    return publish_mac_clipboard_transfer(metadata, std::move(writer));
-#else
-    wxClipboardLocker clipboard;
-    if (!clipboard)
-        return false;
-
-    auto bytes = std::make_shared<const std::string>(std::move(metadata));
-    auto data = std::make_unique<wxDataObjectComposite>();
-    data->Add(new ClipboardBytes(clipboard_formats.metadata, clipboard_metadata_limit, [bytes] { return bytes; }), true);
-    data->Add(new ClipboardBytes(clipboard_formats.payload, clipboard_payload_limit, std::move(writer)));
-    return wxTheClipboard->SetData(data.release());
-#endif
-}
-
-std::optional<std::string> read_clipboard_transfer_metadata()
-{
-    return read_clipboard_bytes(clipboard_formats.metadata, clipboard_metadata_limit);
-}
-
-std::optional<std::string> read_clipboard_transfer_payload()
-{
-    return read_clipboard_bytes(clipboard_formats.payload, clipboard_payload_limit);
+    static SystemClipboardBackend backend;
+    return backend;
 }
 
 } // namespace Slic3r::GUI

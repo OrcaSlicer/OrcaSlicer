@@ -1,5 +1,7 @@
 #include "ClipboardProtocol.hpp"
 
+#include "ClipboardTransfer.hpp"
+
 #include "SelectionClipboard.hpp"
 #include "SelectionClipboardCodec.hpp"
 #include "SelectionClipboardFilaments.hpp"
@@ -187,6 +189,29 @@ std::shared_ptr<const SelectionClipboardSnapshot> decode_selection_payload(const
         return {};
     return std::make_shared<const SelectionClipboardSnapshot>(
         SelectionClipboardSnapshot{std::move(*selection), std::move(*filaments)});
+}
+
+std::optional<SelectionClipboardEntry> publish_selection_clipboard(ClipboardBackend& backend, SelectionClipboard selection,
+                                                                    const PresetBundle& bundle)
+{
+    auto entry = make_selection_snapshot(std::move(selection), bundle);
+    if (!entry || !publish_clipboard_transfer(backend, encode_selection_offer(entry->offer), [snapshot = *entry] {
+                      return encode_selection_payload(snapshot.offer, *snapshot.snapshot);
+                  }))
+        return {};
+    return entry;
+}
+
+std::optional<SelectionClipboardOffer> read_selection_clipboard_offer(ClipboardBackend& backend)
+{
+    const auto text = backend.read_metadata();
+    return text ? decode_selection_offer(*text) : std::nullopt;
+}
+
+std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(ClipboardBackend& backend, const SelectionClipboardOffer& offer)
+{
+    const auto payload = backend.read_payload();
+    return payload ? decode_selection_payload(offer, *payload) : nullptr;
 }
 
 std::optional<std::string> encode_table_clipboard_cell(const TableClipboardCell& cell)

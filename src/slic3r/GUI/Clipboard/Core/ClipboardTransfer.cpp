@@ -29,4 +29,12 @@ CachedClipboardPayload cache_clipboard_payload(ClipboardPayload payload)
     };
 }
 
+bool publish_clipboard_transfer(ClipboardBackend& backend, std::string metadata, ClipboardPayload payload)
+{
+    if (metadata.empty() || metadata.size() > clipboard_metadata_limit || !payload)
+        return false;
+
+    return backend.publish(std::move(metadata), cache_clipboard_payload(std::move(payload)));
+}
+
 } // namespace Slic3r

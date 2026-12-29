@@ -4,9 +4,9 @@ Objects, parts, process overrides, height ranges and parameter table cells can b
 
 ## Core and platform code
 
-The clipboard Core owns the wire format, the source and received snapshots, and the model and configuration rules for paste. It also owns the names of both native clipboard representations. Core builds with libslic3r, Boost, and the shared JSON library. Its headers and build target are independent of wxWidgets.
+The clipboard Core owns the wire format, the source and received snapshots, and the model and configuration rules for paste. It also owns the names of both native clipboard representations and the backend interface. Core prepares the publication and reads and decodes offers through that interface. Core builds with libslic3r, Boost, and the shared JSON library. Its headers and build target are independent of wxWidgets.
 
-The Platform code chooses native format names and provides the system clipboard transport, UI selection, and filament mapping dialogs. The same Core target is linked by the GUI and the headless tests.
+The Platform code implements system clipboard reads and publication, chooses native format names, and handles table interaction and filament mapping dialogs. The same Core target is linked by the GUI and the headless tests.
 
 ## Publishing and reading
 

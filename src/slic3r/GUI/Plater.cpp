@@ -233,6 +233,7 @@
 #include "3DScene.hpp"
 #include "GLCanvas3D.hpp"
 #include "Selection.hpp"
+#include "Clipboard/Platform/SelectionClipboardTransport.hpp"
 #include "Clipboard/Platform/SelectionClipboardUI.hpp"
 #include "SyntheticInput.hpp"
 #include "GLToolbar.hpp"
@@ -23928,7 +23929,7 @@ bool Plater::priv::publish_selection(SelectionClipboard selection)
 {
     if (std::holds_alternative<std::monostate>(selection))
         return false;
-    auto published = publish_selection_clipboard(std::move(selection), *wxGetApp().preset_bundle);
+    auto published = publish_selection_clipboard(system_clipboard(), std::move(selection), *wxGetApp().preset_bundle);
     if (!published) {
         show_error(q, _L("OrcaSlicer could not write to the system clipboard."));
         return false;
@@ -24003,7 +24004,7 @@ void Plater::paste_from_clipboard(bool settings_only)
 {
     if (!IsShown() || !p->is_view3D_shown())
         return;
-    const auto offer = read_selection_clipboard_offer();
+    const auto offer = read_selection_clipboard_offer(system_clipboard());
     p->clipboard_session.observe(offer);
     if (!offer || !p->can_apply_clipboard_offer(*offer, settings_only))
         return;
@@ -24015,7 +24016,7 @@ void Plater::paste_from_clipboard(bool settings_only)
     if (!local) {
         source = p->clipboard_session.find_received(*offer);
         if (!source) {
-            source = read_selection_clipboard(*offer);
+            source = read_selection_clipboard(system_clipboard(), *offer);
             if (source)
                 p->clipboard_session.set_received({*offer, source});
         }
@@ -25752,7 +25753,7 @@ bool Plater::can_paste_from_clipboard(bool settings_only) const
 {
     if (!IsShown() || !p->is_view3D_shown())
         return false;
-    const auto offer = read_selection_clipboard_offer();
+    const auto offer = read_selection_clipboard_offer(system_clipboard());
     return offer && p->can_apply_clipboard_offer(*offer, settings_only);
 }
 

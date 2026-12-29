@@ -6,6 +6,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/Clipboard/Core/ClipboardProtocol.hpp"
+#include "slic3r/GUI/Clipboard/Core/ClipboardTransfer.hpp"
 #include "slic3r/GUI/Clipboard/Core/SelectionClipboardFilaments.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -173,15 +174,16 @@ void ObjectGrid::copy_cell_to_clipboard()
         value = option.serialize();
     }
     auto payload = encode_table_clipboard_cell({column.key, filaments, value});
-    if (payload && !publish_clipboard_transfer(table_clipboard_tag, [payload = std::move(payload)] { return payload; }))
+    if (payload && !publish_clipboard_transfer(system_clipboard(), table_clipboard_tag, [payload = std::move(payload)] { return payload; }))
         show_error(this, _L("OrcaSlicer could not write to the system clipboard."));
 }
 
 void ObjectGrid::paste_cell_from_clipboard()
 {
-    if (read_clipboard_transfer_metadata() != table_clipboard_tag)
+    auto& backend = system_clipboard();
+    if (backend.read_metadata() != table_clipboard_tag)
         return;
-    const auto payload = read_clipboard_transfer_payload();
+    const auto payload = backend.read_payload();
     const auto cell = payload ? decode_table_clipboard_cell(*payload) : std::nullopt;
     if (!cell)
         return;

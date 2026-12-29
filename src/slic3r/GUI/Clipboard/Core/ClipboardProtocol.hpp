@@ -12,6 +12,7 @@
 
 namespace Slic3r {
 
+class ClipboardBackend;
 class PresetBundle;
 
 enum class SelectionClipboardKind { Objects, Parts, ObjectSettings, PartSettings, RangeSettings, HeightRanges };
@@ -45,6 +46,11 @@ std::string encode_selection_offer(const SelectionClipboardOffer& offer);
 std::optional<SelectionClipboardOffer> decode_selection_offer(std::string_view text);
 std::optional<std::string> encode_selection_payload(const SelectionClipboardOffer& offer, const SelectionClipboardSnapshot& snapshot);
 std::shared_ptr<const SelectionClipboardSnapshot> decode_selection_payload(const SelectionClipboardOffer& offer, std::string_view payload);
+
+std::optional<SelectionClipboardEntry> publish_selection_clipboard(ClipboardBackend& backend, SelectionClipboard selection,
+                                                                    const PresetBundle& bundle);
+std::optional<SelectionClipboardOffer> read_selection_clipboard_offer(ClipboardBackend& backend);
+std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(ClipboardBackend& backend, const SelectionClipboardOffer& offer);
 
 inline constexpr char table_clipboard_tag[] = "ORCA_TABLE_CELL_1";
 inline constexpr std::size_t table_cell_limit = 64U * 1024U;

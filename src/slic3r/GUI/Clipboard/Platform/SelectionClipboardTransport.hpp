@@ -1,16 +1,12 @@
 #pragma once
 
-#include "slic3r/GUI/Clipboard/Core/ClipboardTransfer.hpp"
+namespace Slic3r {
 
-#include <optional>
-#include <string>
+class ClipboardBackend;
 
-namespace Slic3r::GUI {
+namespace GUI {
 
-// The metadata is small and immediately available. The payload is generated on
-// demand and owned by the publishing process.
-bool publish_clipboard_transfer(std::string metadata, ClipboardPayload payload);
-std::optional<std::string> read_clipboard_transfer_metadata();
-std::optional<std::string> read_clipboard_transfer_payload();
+ClipboardBackend& system_clipboard();
 
-} // namespace Slic3r::GUI
+} // namespace GUI
+} // namespace Slic3r
