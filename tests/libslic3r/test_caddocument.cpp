@@ -5,7 +5,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/generators/catch_generators.hpp>
 #include <Standard_TypeDef.hxx>
 #include <algorithm>
 #include <TopAbs_ShapeEnum.hxx>
@@ -9494,8 +9493,9 @@ static double thread_ring(const char* designation, double length)
 TEST_CASE("A bore takes the same thread wherever the part sits on the bed", "[CadDocument][thread]")
 {
     using Catch::Matchers::WithinRel;
-    // The M5 hex standoff of the cad_features replay: 8 mm across flats, 15 long, bored with M5's tap drill, with the
-    // design's origin, which the Design tab puts at the bed's centre, at `origin`.
+    // An M5 hex standoff, 8 mm across flats, bored with M5's tap drill, with the design's origin, which the Design tab
+    // puts at the bed's centre, at `origin`. Its 6 mm length is 7.5 turns, and a groove ending on a half turn fails
+    // at almost any position, the origin included, where other lengths fail only at a few.
     auto tapped_standoff = [](const Vec3d& origin) {
         CadDocument doc;
         doc.modeling_origin = origin;
@@ -9504,18 +9504,19 @@ TEST_CASE("A bore takes the same thread wherever the part sits on the bed", "[Ca
         SketchProfile hex;
         hex.points = {{4.618802, 0}, {2.309401, 4}, {-2.309401, 4}, {-4.618802, 0}, {-2.309401, -4}, {2.309401, -4}};
         hex.closed = true;
-        doc.add_extrude(doc.add_sketch_profile(hex, xy, "Sketch"), 15.0, false, BooleanMode::New, "Extrude");
-        doc.add_hole(find_thread_standard("M5")->minor_diameter_mm(), 15.0, true, 0, 0, xy, "Hole");
+        doc.add_extrude(doc.add_sketch_profile(hex, xy, "Sketch"), 6.0, false, BooleanMode::New, "Extrude");
+        doc.add_hole(find_thread_standard("M5")->minor_diameter_mm(), 6.0, true, 0, 0, xy, "Hole");
         return tap_the_bore(doc, "M5");
     };
     const double at_origin = tapped_standoff(Vec3d::Zero());
-    CHECK(at_origin > 0.1 * thread_ring("M5", 15.0));
-    CHECK(at_origin < 0.5 * thread_ring("M5", 15.0));
+    CHECK(at_origin > 0.1 * thread_ring("M5", 6.0));
+    CHECK(at_origin < 0.5 * thread_ring("M5", 6.0));
     // Centres where OCCT, cutting a groove whose faces wind round several turns of the thread, loses part of the
     // groove's intersection with the bore wall, and the cut removes nothing. (125, 125) is the middle of a 250 mm bed.
-    const Vec3d centre = GENERATE(Vec3d(125, 125, 0), Vec3d(118, 118, 0), Vec3d(122.5, 122.5, 0), Vec3d(130.5, 130.5, 0),
-                                  Vec3d(131.51, 119.07, 0));
-    CHECK_THAT(tapped_standoff(centre), WithinRel(at_origin, 1e-3));
+    for (const Vec3d& centre : {Vec3d(125, 125, 0), Vec3d(118, 118, 0), Vec3d(131.51, 119.07, 0)}) {
+        CAPTURE(centre.x(), centre.y());
+        CHECK_THAT(tapped_standoff(centre), WithinRel(at_origin, 1e-3));
+    }
 }
 
 TEST_CASE("A blind hole takes a thread along its whole depth", "[CadDocument][thread]")
@@ -12156,4 +12157,40 @@ TEST_CASE("clear() drops what the replay kept, and the rigid log does not grow",
     doc.clear();
     CHECK(doc.rollback_index == -1);
     CHECK(doc.feature_warnings.empty());
+}
+
+TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule of its kind", "[CadDocument]")
+{
+    CadDocument doc;
+    const int sk1 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 0, "Sketch");
+    const int e1  = doc.add_extrude(sk1, 10.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    CHECK(doc.repeats_of(e1).empty());
+    CHECK(doc.repeats_of(-1).empty());
+    CHECK(doc.repeats_of(99).empty());
+
+    // The same shape on the same plane is the sketch again, whatever its size; its extrude, joined to the body the first
+    // made, is the extrude again, though its sketch is another.
+    const int sk2 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 30, 20, 0, "Sketch");
+    const int e2  = doc.add_extrude(sk2, 10.0, false, BooleanMode::Add, "Extrude");
+    doc.features[size_t(e2)].target_body = 0;
+    REQUIRE(doc.recompute());
+    CHECK(doc.repeats_of(sk2) == std::vector<int>{sk1});
+    CHECK(doc.repeats_of(e2) == std::vector<int>{e1});
+
+    // A join to a body some other feature made is not the first again; nor is a suppressed feature there to repeat.
+    const int sk3 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 30, 20, 0, "Sketch");
+    const int e3  = doc.add_extrude(sk3, 10.0, false, BooleanMode::Cut, "Extrude");
+    REQUIRE(doc.recompute());
+    CHECK(doc.repeats_of(e3).empty());
+    doc.features[size_t(sk1)].enabled = false;
+    doc.features[size_t(sk2)].enabled = false;
+    CHECK(doc.repeats_of(sk3).empty());
+
+    // A hole: the same plane and centre on the same body.
+    const int h1 = doc.add_hole(5, 10, true, 10, 10, SketchPlane::XY(), "Hole");
+    const int h2 = doc.add_hole(8, 10, true, 10, 10, SketchPlane::XY(), "Hole");
+    const int h3 = doc.add_hole(5, 10, true, 30, 10, SketchPlane::XY(), "Hole");
+    CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
+    CHECK(doc.repeats_of(h3).empty());
 }

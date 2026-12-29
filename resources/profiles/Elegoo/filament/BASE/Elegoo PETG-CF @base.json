@@ -10,5 +10,8 @@
 	],
 	"required_nozzle_HRC": [
 		"40"
+	],
+	"filament_density": [
+		"1.29"
 	]
 }
