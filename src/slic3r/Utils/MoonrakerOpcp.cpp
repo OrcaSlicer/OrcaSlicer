@@ -862,7 +862,7 @@ Action ledctrl(const PrinterState& state, const json& body)
     std::string gcode = *node == "chamber_light" ? light_gcode(state, on) : std::string();
     if (gcode.empty())
         return refuse("no light on " + *node);
-    // Klipper tells what became of a light it reports, and setting one twice does no harm.
+    // Klipper tells what became of a light it reports. Sent even if it reads so already, as an earlier command may be on its way.
     const json* reading = member(&state.objects, light_object(state.available));
     if (reading != nullptr && light_reading(*reading))
         return run(std::move(gcode));

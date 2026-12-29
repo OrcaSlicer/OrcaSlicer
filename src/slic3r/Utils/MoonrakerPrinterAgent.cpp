@@ -4136,11 +4136,14 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         const std::string method = json["method"].get<std::string>();
         if (method == "notify_status_update" && json.contains("params") && json["params"].is_array() && !json["params"].empty() &&
             json["params"][0].is_object()) {
+            std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+            const bool light_was_on = m_printer.light_on;
             apply_status(json["params"][0]);
             updated = true;
             // Note: is_critical stays false for regular status updates (telemetry). Klipper's own state is not one:
-            // it rarely changes, and the text of an error must not wait for the next update.
-            is_critical = json["params"][0].contains("webhooks");
+            // it rarely changes, and the text of an error must not wait for the next update. Nor must the light,
+            // which someone may just have switched in the Device tab.
+            is_critical = json["params"][0].contains("webhooks") || m_printer.light_on != light_was_on;
         } else if (method == "notify_klippy_ready") {
             nlohmann::json updates;
             updates["webhooks"]["state"] = "ready";

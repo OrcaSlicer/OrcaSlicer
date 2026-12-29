@@ -3587,6 +3587,18 @@ TEST_CASE("The light is on once the printer took it", "[MoonrakerPrinterAgent][C
     CHECK(f.printer.scripts() == std::vector<std::string>(2, "SET_PIN PIN=caselight VALUE=1"));
 }
 
+TEST_CASE("A light that changes right after a report is reported at once", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    for (const auto& [level, mode] : {std::pair{1.0, "on"}, std::pair{0.0, "off"}}) {
+        CAPTURE(mode);
+        const std::size_t seen = f.inbox.size();
+        f.printer.notify(update({{"extruder", {{"temperature", 25.0 + level}}}}));
+        f.printer.notify(update({{"output_pin caselight", {{"value", level}}}}));
+        f.wait_for(status_with("/lights_report/0/mode", mode), seen);
+    }
+}
+
 TEST_CASE("A refused extrusion restores the G-code state", "[MoonrakerPrinterAgent][Command]")
 {
     CommandFixture f;
