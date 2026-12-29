@@ -1869,6 +1869,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "wall_distribution_count"
             || opt_key == "wall_maximum_resolution"
             || opt_key == "wall_maximum_deviation"
+            || opt_key == "wall_sharp_inner_corners"
             || opt_key == "min_feature_size"
             || opt_key == "min_length_factor"
             || opt_key == "min_bead_width") {
@@ -5074,6 +5075,9 @@ void PrintObject::discover_horizontal_shells()
 {
     BOOST_LOG_TRIVIAL(trace) << "discover_horizontal_shells()";
 
+    // Without interface shells, a region also backs the top / bottom surfaces of the other regions, as in discover_vertical_shells().
+    const bool top_bottom_surfaces_all_regions = this->num_printing_regions() > 1 && ! m_config.interface_shells.value;
+
     for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
         for (size_t i = 0; i < m_layers.size(); ++ i) {
             m_print->throw_if_canceled();
@@ -5092,6 +5096,8 @@ void PrintObject::discover_horizontal_shells()
             // If ensure_vertical_shell_thickness, then the rest has already been performed by discover_vertical_shells().
             if (region_config.ensure_vertical_shell_thickness.value == evstAll)
                 continue;
+
+            const bool shell_follows_previous_layer = region_config.sparse_infill_density.value == 0 || region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly || region_config.ensure_vertical_shell_thickness.value == evstNone;
 
             coordf_t print_z  = layer->print_z;
             coordf_t bottom_z = layer->bottom_z();
@@ -5115,13 +5121,17 @@ void PrintObject::discover_horizontal_shells()
                 // (not covered by a layer above / below).
                 // This does not contain the areas covered by perimeters!
                 Polygons solid;
-                for (const Surface &surface : layerm->slices.surfaces)
-                    if (surface.surface_type == type)
-                        polygons_append(solid, to_polygons(surface.expolygon));
-                // Infill areas (slices without the perimeters).
-                for (const Surface &surface : layerm->fill_surfaces.surfaces)
-                    if (surface.surface_type == type)
-                        polygons_append(solid, to_polygons(surface.expolygon));
+                for (const LayerRegion *source : layer->regions()) {
+                    if (source != layerm && ! top_bottom_surfaces_all_regions)
+                        continue;
+                    for (const Surface &surface : source->slices.surfaces)
+                        if (surface.surface_type == type)
+                            polygons_append(solid, to_polygons(surface.expolygon));
+                    // Infill areas (slices without the perimeters).
+                    for (const Surface &surface : source->fill_surfaces.surfaces)
+                        if (surface.surface_type == type)
+                            polygons_append(solid, to_polygons(surface.expolygon));
+                }
                 if (solid.empty())
                     continue;
 //                Slic3r::debugf "Layer %d has %s surfaces\n", $i, ($type == stTop) ? 'top' : 'bottom';
@@ -5157,6 +5167,14 @@ void PrintObject::discover_horizontal_shells()
                                 polygons_append(internal, to_polygons(surface.expolygon));
                         new_internal_solid = intersection(solid, internal, ApplySafetyOffset::Yes);
                     }
+                    // The part crossing other regions carries on to the next layer.
+                    Polygons solid_in_other_regions;
+                    if (top_bottom_surfaces_all_regions && shell_follows_previous_layer) {
+                        for (const LayerRegion *other : m_layers[n]->regions())
+                            if (other != neighbor_layerm)
+                                polygons_append(solid_in_other_regions, to_polygons(other->slices.surfaces));
+                        solid_in_other_regions = intersection(solid, solid_in_other_regions);
+                    }
                     if (new_internal_solid.empty()) {
                         // No internal solid needed on this layer. In order to decide whether to continue
                         // searching on the next neighbor (thus enforcing the configured number of solid
@@ -5164,7 +5182,7 @@ void PrintObject::discover_horizontal_shells()
                         
                         // Orca: Also use the same strategy if the user has selected to further reduce
                         // the amount of solid infill on walls.
-                        if (region_config.sparse_infill_density.value == 0 || region_config.ensure_vertical_shell_thickness.value == evstCriticalOnly || region_config.ensure_vertical_shell_thickness.value == evstNone) {
+                        if (shell_follows_previous_layer && solid_in_other_regions.empty()) {
                             // If user expects the object to be void (for example a hollow sloping vase),
                             // don't continue the search. In this case, we only generate the external solid
                             // shell if the object would otherwise show a hole (gap between perimeters of
@@ -5200,8 +5218,10 @@ void PrintObject::discover_horizontal_shells()
                         Polygons too_narrow = diff(new_internal_solid,
                                                    opening(new_internal_solid, margin, margin + ClipperSafetyOffset, jtMiter, 5));
                         // Trim the regularized region by the original region.
-                        if (!too_narrow.empty())
+                        if (!too_narrow.empty()) {
                             new_internal_solid = solid = diff(new_internal_solid, too_narrow);
+                            polygons_append(solid, solid_in_other_regions);
+                        }
                     }
 
                     // make sure the new internal solid is wide enough, as it might get collapsed
