@@ -472,7 +472,7 @@ public:
     // Each extruder's nozzle flow type as remembered for `printer`, else for its base system preset, else its default.
     std::vector<int> remembered_nozzle_volume_types(AppConfig &config, const Preset &printer) const;
     // Saves the project's nozzle flow types for the selected printer preset, with the nozzle counts
-    // (remember_nozzle_counts()). Hybrid is remembered until the app closes, then as Standard.
+    // (remember_nozzle_counts()). Hybrid is remembered until the app closes, then as the printer's default.
     void remember_nozzle_volume_types(AppConfig &config);
     // Gives the project the nozzle flow types remembered for the selected printer preset, one for each extruder of the
     // edited preset, and drops the preset's nozzle counts, which belong to the replaced types.

@@ -5794,8 +5794,11 @@ void PresetBundle::remember_nozzle_volume_types(AppConfig &config)
     ConfigOptionEnumsGeneric types(*project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type"));
     m_session_nozzle_volume_types[printers.get_selected_preset_name()] = types.values;
     remember_nozzle_counts();
-    // Hybrid depends on the nozzles installed on the connected printer, so a later session must not restore it.
-    std::replace(types.values.begin(), types.values.end(), int(nvtHybrid), int(nvtStandard));
+    // Hybrid depends on the nozzles installed on the connected printer, so a later session starts with the printer's default.
+    const std::vector<int> defaults = get_default_nozzle_volume_types_per_extruder(printers.get_edited_preset().config);
+    for (size_t idx = 0; idx < types.values.size(); ++idx)
+        if (types.values[idx] == int(nvtHybrid))
+            types.values[idx] = idx < defaults.size() ? defaults[idx] : int(nvtStandard);
     config.save_nozzle_volume_types_to_config(printers.get_selected_preset_name(), types.serialize());
 }
 

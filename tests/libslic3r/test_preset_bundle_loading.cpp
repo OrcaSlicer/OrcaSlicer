@@ -3527,7 +3527,7 @@ TEST_CASE("A nozzle flow type is remembered for the selected printer preset only
     CHECK(remembered("Base 0.4 nozzle") == std::vector<int>{nvtStandard});
 }
 
-TEST_CASE("A Hybrid nozzle flow type is remembered until the app closes, then as Standard", "[Preset][Bundle]")
+TEST_CASE("A Hybrid nozzle flow type is remembered until the app closes, then as the printer's default", "[Preset][Bundle]")
 {
     AppConfig app_config;
     const auto remembered = [&app_config](const PresetBundle &bundle) {
@@ -3543,6 +3543,30 @@ TEST_CASE("A Hybrid nozzle flow type is remembered until the app closes, then as
     PresetBundle next_session;
     add_presets_of_one_base(next_session);
     CHECK(remembered(next_session) == std::vector<int>{nvtStandard});
+}
+
+TEST_CASE("A rack with different default nozzles is Hybrid again in the next session", "[Preset][Bundle]")
+{
+    AppConfig  app_config;
+    const auto add_rack = [](PresetBundle &bundle) {
+        Preset &rack = add_inmemory_preset(bundle.printers, "Rack 0.4 nozzle");
+        rack.config.set_deserialize_strict("extruder_max_nozzle_count", "3");
+        rack.config.set_deserialize_strict("default_nozzle_volume_type", "Standard,TPU285,Standard");
+        bundle.printers.select_preset_by_name("Rack 0.4 nozzle", true);
+    };
+    const auto flow_types = [](PresetBundle &bundle) {
+        return bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    };
+    PresetBundle bundle;
+    add_rack(bundle);
+    bundle.load_remembered_nozzle_volume_types(app_config);
+    CHECK(flow_types(bundle) == std::vector<int>{nvtHybrid});
+    bundle.remember_nozzle_volume_types(app_config);
+
+    PresetBundle next_session;
+    add_rack(next_session);
+    next_session.load_remembered_nozzle_volume_types(app_config);
+    CHECK(flow_types(next_session) == std::vector<int>{nvtHybrid});
 }
 
 static ConfigOptionStrings *nozzle_counts(Preset &preset) { return preset.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true); }
