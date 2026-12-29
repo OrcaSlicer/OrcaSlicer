@@ -187,7 +187,11 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     m_note->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
     m_note->Hide();
     m_header_sizer->Add(m_note, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
-    sizer->Add(m_header_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+    // From the help text's left edge to the table's right one.
+    auto* header_row = new wxBoxSizer(wxHORIZONTAL);
+    header_row->Add(m_header_sizer, 1, wxLEFT, FromDIP(15));
+    header_row->AddSpacer(FromDIP(10));
+    sizer->Add(header_row, 0, wxEXPAND);
 
     auto* editors = new wxBoxSizer(wxHORIZONTAL);
     auto* plot_panel = new_panel(m_content);
@@ -576,7 +580,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         help->Wrap(std::max(FromDIP(240), width - FromDIP(30) - 1));
         const bool header_beside = m_header_sizer->GetOrientation() == wxHORIZONTAL;
         const int header_width = header_beside ? m_header->GetBestSize().x + FromDIP(10) : 0;
-        m_note->Wrap(std::max(FromDIP(240), width - FromDIP(20) - 1 - header_width));
+        m_note->Wrap(std::max(FromDIP(240), width - FromDIP(15) - FromDIP(10) - 1 - header_width));
         editors->SetOrientation(wxHORIZONTAL);
         auto* plot_item = editors->GetItem(plot_panel);
         auto* table_item = editors->GetItem(m_table_panel);
