@@ -17,6 +17,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "mcp_test_utils.hpp"
+#include "slic3r/GUI/CalibrationBuiltinsHelpers.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -43,6 +44,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <limits>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -809,13 +811,12 @@ TEST_CASE("a plate's filament orders list every slot once, and its layer ranges 
 TEST_CASE("a plate's layers are numbered as the Preview's layer slider numbers them", "[Mcp]")
 {
     GCodeProcessorResult result;
-    const auto           move = [&result](EMoveType type, ExtrusionRole role, float z, unsigned int layer, float print_z = 0.f) {
+    const auto           move = [&result](EMoveType type, ExtrusionRole role, float z, unsigned int layer) {
         GCodeProcessorResult::MoveVertex v;
         v.type           = type;
         v.extrusion_role = role;
         v.position       = Vec3f(10.f, 10.f, z);
         v.layer_id       = layer;
-        v.print_z        = print_z;
         result.moves.push_back(v);
     };
     move(EMoveType::Extrude, erExternalPerimeter, 9.f, 0); // the first move, which the viewer does not load
@@ -830,10 +831,10 @@ TEST_CASE("a plate's layers are numbered as the Preview's layer slider numbers t
     CHECK(zs[1] == double(0.4f));
     CHECK(zs[2] == double(0.6f));
 
-    // A belt print labels its layers with their print Z.
-    for (std::size_t i = 0; i < result.moves.size(); ++i)
-        result.moves[i].print_z = 1.f + float(result.moves[i].layer_id);
-    result.belt_tilt_angle = 45.f;
+    // Where the G-code tells the print Z of every layer, that labels them.
+    result.layer_zs = {1.f, 2.f, std::numeric_limits<float>::quiet_NaN()};
+    CHECK(gcode_layer_zs(result) == zs);
+    result.layer_zs = {1.f, 2.f, std::numeric_limits<float>::quiet_NaN(), 4.f};
     CHECK(gcode_layer_zs(result) == std::vector<double>{1., 2., 4.});
 }
 
@@ -854,6 +855,11 @@ TEST_CASE("a plate's layer G-codes read back by height, on the layer the Preview
     CHECK(out[2] == json{{"z", 10.2}, {"type", "custom"}, {"gcode", "M104 S215"}});
     // Without an up-to-date slice there are no layer numbers.
     CHECK_FALSE(layer_gcode_json(codes, {})[0].contains("layer"));
+
+    // A code of the moves slider comes after the code before its layer.
+    codes.gcodes.insert(codes.gcodes.begin(), {double(5.2f), CustomGCode::Custom, 1, "", "M300", CustomGCode::LayerPosition{3., 0., 0.}});
+    CHECK(layer_gcode_json(codes, zs)[1] == out[1]);
+    CHECK(layer_gcode_json(codes, zs)[2] == json{{"z", 5.2}, {"layer", 26}, {"type", "custom"}, {"gcode", "M300"}, {"inside_layer", true}});
 }
 
 namespace {
@@ -1543,6 +1549,62 @@ TEST_CASE("calibration_generate_test arguments map to the dialog's calibration m
     CHECK_THROWS_AS(calib_args({{"test", "flow_ratio"}, {"method", "tower"}}), ToolFailure);
 }
 
+TEST_CASE("flow_ratio arguments select every method and top surface pattern", "[Mcp]")
+{
+    struct Method
+    {
+        const char* name;
+        bool        is_linear;
+        int         pass;
+    };
+    struct Pattern
+    {
+        const char*    name;
+        InfillPattern  value;
+    };
+    const Method  methods[] = {
+        {"pass1", false, 1},
+        {"pass2", false, 2},
+        {"yolo", true, 1},
+        {"yolo_perfectionist", true, 2},
+    };
+    const Pattern patterns[] = {
+        {"archimedeanchords", ipArchimedeanChords},
+        {"monotonic", ipMonotonic},
+    };
+    const DynamicPrintConfig printer = calib_printer();
+
+    for (const Method& method : methods) {
+        INFO(method.name);
+        for (const Pattern& pattern : patterns) {
+            INFO(pattern.name);
+            const json args = {{"test", "flow_ratio"}, {"method", method.name}, {"top_surface_pattern", pattern.name}};
+            const Calib_Params params = calib_args(args, printer);
+            CHECK(params.mode == CalibMode::Calib_Flow_Rate);
+            CHECK(params.is_linear == method.is_linear);
+            CHECK(params.pass == method.pass);
+            CHECK(params.pattern == pattern.value);
+            CHECK(calib_params_json(args, params, printer) ==
+                  json{{"method", method.name}, {"top_surface_pattern", pattern.name}});
+        }
+        const json args = {{"test", "flow_ratio"}, {"method", method.name}};
+        const Calib_Params params = calib_args(args, printer);
+        CHECK(params.is_linear == method.is_linear);
+        CHECK(params.pass == method.pass);
+        CHECK(params.pattern == ipArchimedeanChords);
+        CHECK(calib_params_json(args, params, printer) ==
+              json{{"method", method.name}, {"top_surface_pattern", "archimedeanchords"}});
+    }
+
+    const json omitted_args = {{"test", "flow_ratio"}};
+    const Calib_Params omitted = calib_args(omitted_args, printer);
+    CHECK(omitted.is_linear);
+    CHECK(omitted.pass == 1);
+    CHECK(omitted.pattern == ipArchimedeanChords);
+    CHECK(calib_params_json(omitted_args, omitted, printer) ==
+          json{{"method", "yolo"}, {"top_surface_pattern", "archimedeanchords"}});
+}
+
 TEST_CASE("omitted calibration_generate_test parameters take the dialog defaults", "[Mcp]")
 {
     const Calib_Params temp = calib_args({{"test", "temperature"}});
@@ -1695,7 +1757,47 @@ TEST_CASE("the calibration dialogs' rules refuse what the dialogs refuse", "[Mcp
                       ContainsSubstring("needs start >= 0, step >= 0.001 and end >= start + step; got start 0.01, end 0.05, step 0.051"));
     CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"method", "pattern"}, {"accelerations", {100}}, {"speeds", {200}}}),
                       ContainsSubstring("greater than every speed"));
-    CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"method", "line"}}, belt), ContainsSubstring("use method tower"));
+    CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"method", "line"}}, belt), ContainsSubstring("PA Tower method"));
+}
+
+TEST_CASE("calibration_generate_test's belt refusals carry their structured codes and wording", "[Mcp]")
+{
+    using Catch::Matchers::ContainsSubstring;
+    DynamicPrintConfig belt = calib_printer();
+    belt.set_key_value("belt_printer", new ConfigOptionBool(true));
+
+    const auto thrown = [&belt](const json& args) {
+        std::optional<ToolFailure> failure;
+        try {
+            std::vector<std::string> warnings;
+            calib_params_from_args(args, belt, warnings);
+        } catch (const ToolFailure& error) {
+            failure = error;
+        }
+        return failure;
+    };
+
+    Calib_Params unsupported;
+    unsupported.start = 250.0;
+    unsupported.end   = 210.0;
+    const Ops::Refusal belt_model = calibration_belt_temperature_tower_refusal(unsupported);
+    const std::optional<ToolFailure> no_model =
+        thrown({{"test", "temperature"}, {"test_model", "overhang"}, {"start", 250}, {"end", 210}});
+    REQUIRE(no_model.has_value());
+    REQUIRE(no_model->details.contains("code"));
+    CHECK(no_model->details.at("code") == "no_belt_model");
+    CHECK(no_model->details.at("code") == belt_model.code);
+    CHECK(std::string(no_model->what()) == belt_model.english());
+    CHECK_THAT(std::string(no_model->what()), ContainsSubstring("No belt temperature tower"));
+
+    const Ops::Refusal belt_method = calibration_belt_pa_method_refusal();
+    const std::optional<ToolFailure> pa_line = thrown({{"test", "pressure_advance"}, {"method", "line"}});
+    REQUIRE(pa_line.has_value());
+    REQUIRE(pa_line->details.contains("code"));
+    CHECK(pa_line->details.at("code") == "belt_method");
+    CHECK(pa_line->details.at("code") == belt_method.code);
+    CHECK(std::string(pa_line->what()) == belt_method.english());
+    CHECK_THAT(std::string(pa_line->what()), ContainsSubstring("PA Tower method"));
 }
 
 TEST_CASE("VFA's auto-adjust lowers the layer height, else the end speed, to stay within the volumetric limit", "[Mcp]")

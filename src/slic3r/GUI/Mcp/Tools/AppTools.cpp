@@ -60,6 +60,7 @@
 #include <wx/string.h>
 
 #include <boost/filesystem/path.hpp>
+#include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 
 #include <nlohmann/json.hpp>
@@ -69,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cwctype>
 #include <deque>
 #include <functional>
 #include <initializer_list>
@@ -231,6 +233,13 @@ json app_state(AutomationRuntime& runtime)
     if (GLCanvas3D* canvas = shown_canvas(); canvas != nullptr && canvas->get_wxglcanvas()->IsShownOnScreen())
         state["camera"] = camera_state(plater->get_camera(), canvas->get_scale());
     state["view"] = view_state(*plater);
+    json frames = json::object();
+    for (GLCanvas3D* c : ui_canvases()) {
+        const GLCanvas3D::FrameCounts& n = c->frame_counts();
+        frames[canvas_name(c)] = {{"presented", n.presented}, {"scene", n.scene},       {"reused", n.reused},
+                                  {"unchanged", n.unchanged}, {"pending", c->has_frame_pending()}};
+    }
+    state["frames"] = std::move(frames);
     // The open gizmo, on the canvas shown first.
     state["gizmo"] = nullptr;
     std::vector<GLCanvas3D*> canvases = live_canvases();
@@ -483,15 +492,21 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "`cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu "
         "Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and "
         "`config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, "
-        "`sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, "
-        "outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). "
+        "`sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section, the Preview's `one_layer` mode and, for a "
+        "belt printer's G-code, `belt_raw_gcode`, and the display switches labels, overhangs, outline, wireframe, gridlines, "
+        "axes, navigator and `idex_toolhead`, under the names `view_set` takes them). "
         "The project: current tab and mode, printer technology, name, path and unsaved changes, "
         "selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the "
         "instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, "
         "parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D "
         "view it belongs to), slicing state, "
-        "the Preview's view type, time mode and layer range (1-based, with their Z), and the camera of the 3D view shown "
-        "(camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What "
+        "the Preview's view type, time mode, layer range (1-based, with their Z) and moves slider (moves: the top layer's last "
+        "move drawn, as the slider's label shows it, and the layer's count), and the camera of the 3D view shown "
+        "(camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). "
+        "The frames each 3D view has drawn since it was made (frames, by view: `presented` to the screen; `scene`, which "
+        "drew the 3D scene; `reused`, which took the scene drawn last instead; `unchanged`, reused frames identical to the "
+        "one on screen, so not presented; `pending`: the view is shown and has a frame asked for that it has yet to "
+        "draw); reading them asks for none. What "
         "is going on: open modal "
         "dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its "
         "text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and "
@@ -736,6 +751,46 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         {"title": "Set a choice and a number", "calls": [
             {"tool": "preferences_set", "args": {"values": {"auto_calculate_flush": "color change", "opengl_fps_cap": 60}}}]}])json");
     catalog.add(std::move(write));
+
+    catalog.add(mutate_tool(
+        "app_notify", L("Show a notification"),
+        "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or "
+        "under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until "
+        "closed, by the `Close` button `widget_list` lists in the notification's window. The same text again, spaces aside, "
+        "moves the open notification to the end of the list instead of adding one; it keeps its level, and "
+        "`app_state.notifications` its first text. Reply: shown and level, as `app_state.notifications` lists them.",
+        object_schema({{"text", prop("string", "What the notification says.")},
+                       {"level", enum_prop({"info", "warning", "error"}, "How it looks and whether it fades (default info).")}},
+                      {"text"}),
+        [](const json& args, ToolContext& ctx) {
+            const std::string text  = arg_string(args, "text");
+            const std::string level = args.value("level", "info");
+            if (text.find_first_not_of(" \t\r\n") == std::string::npos)
+                throw ToolFailure("text is empty: give what the notification says");
+            const json shown = ctx.run_ui([&]() -> json {
+                Plater& plater = ui_plater();
+                using Level    = NotificationManager::NotificationLevel;
+                const Level shown = level == "error" ? Level::ErrorNotificationLevel :
+                                    level == "warning" ? Level::WarningNotificationLevel : Level::RegularNotificationLevel;
+                NotificationManager& notifications = *plater.get_notification_manager();
+                notifications.push_notification(NotificationType::CustomNotification, shown, text);
+                if (GLCanvas3D* canvas = plater.get_current_canvas3D())
+                    canvas->set_as_dirty();
+                // Reads back the open notification compare_text() matches, which ignores spaces, since it keeps its own
+                // level and listed text.
+                const auto squeezed = [](const std::string& s) {
+                    std::wstring w = boost::nowide::widen(s);
+                    w.erase(std::remove_if(w.begin(), w.end(), ::iswspace), w.end());
+                    return w;
+                };
+                const std::vector<NotificationSummary> open = notifications.summaries();
+                const auto it = std::find_if(open.rbegin(), open.rend(), [&](const NotificationSummary& n) {
+                    return n.type == int(NotificationType::CustomNotification) && squeezed(n.text) == squeezed(text);
+                });
+                return it != open.rend() ? json{{"shown", it->text}, {"level", it->level}} : json{{"shown", text}, {"level", level}};
+            });
+            return ToolResult::ok(shown);
+        }));
 
     NativeCommand cancel = mutate_tool(
         "job_cancel", L("Cancel a job"),

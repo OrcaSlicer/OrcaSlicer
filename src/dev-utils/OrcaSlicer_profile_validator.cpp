@@ -288,15 +288,25 @@ std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl,
     return out;
 }
 
+// Selects the process a printer names as its default, by its current name if it was renamed. Returns false when
+// no visible process has that name, where select_preset_by_name() alone selects the first visible process.
+bool select_default_process(PresetBundle &bundle, const std::string &name)
+{
+    const Preset *process = bundle.prints.find_preset(name);
+    return process != nullptr && bundle.prints.select_preset_by_name(process->name, /*force=*/true) &&
+           bundle.prints.get_selected_preset_name() == process->name;
+}
+
 // Select the printer's OWN default process + filament (as the app does on a printer change) so we
 // slice with settings the printer actually ships, not the generic "Default Setting" that stays
-// selected because it is compatible with every printer.
-void select_printer_default_presets(PresetBundle &bundle)
+// selected because it is compatible with every printer. Returns false when the printer names a default process
+// that cannot be selected.
+bool select_printer_default_presets(PresetBundle &bundle)
 {
     const Preset &printer_preset = bundle.printers.get_selected_preset();
     const std::string def_print = printer_preset.config.opt_string("default_print_profile");
-    if (!def_print.empty())
-        bundle.prints.select_preset_by_name(def_print, /*force=*/true);
+    if (!def_print.empty() && !select_default_process(bundle, def_print))
+        return false;
     if (const auto *def_fil = printer_preset.config.option<ConfigOptionStrings>("default_filament_profile");
         def_fil != nullptr && !def_fil->values.empty())
         bundle.filaments.select_preset_by_name(def_fil->values.front(), /*force=*/true);
@@ -311,6 +321,7 @@ void select_printer_default_presets(PresetBundle &bundle)
     // re-resolves it to "Generic TPU @System", and its alias then pins every later printer to that
     // vendor's own "Generic TPU @..." - which the BBL dual-nozzle profiles rightly refuse to group.
     bundle.filament_presets.assign(1, bundle.filaments.get_selected_preset_name());
+    return true;
 }
 
 // The vendor/printer currently being sliced, stamped onto every engine log record by the sink below so
@@ -357,13 +368,15 @@ DynamicPrintConfig slice_config(PresetBundle &bundle)
     // the variant of the nozzle it actually prints from, and the engine keeps that assignment instead of
     // auto-remapping it during process(). Without this the synthetic 2nd filament keeps nozzle 1's variant
     // while the auto map moves it to nozzle 2 - harmless, but on the one printer whose nozzles differ in
-    // type (Direct Drive + Bowden) the mismatched lookup spams [error] lines. Single-nozzle and non-BBL
-    // printers keep the default map (their toolchange rides the AMS/tool-changer path unchanged).
+    // type (Direct Drive + Bowden) the mismatched lookup spams [error] lines. Every other printer gets the
+    // default map, every filament on nozzle 1, because the bundle otherwise keeps the previous printer's.
     const bool pin_filament_map = bundle.is_bbl_vendor() && nozzles > 1;
     auto &fmap = bundle.project_config.option<ConfigOptionInts>("filament_map", true)->values;
     if (pin_filament_map) {
         for (size_t i = 0; i < fmap.size(); ++i)
             fmap[i] = int(i % nozzles) + 1;
+    } else {
+        std::fill(fmap.begin(), fmap.end(), 1);
     }
 
     // A fresh printer selection uses its declared nozzle volumes, just like the
@@ -503,8 +516,9 @@ std::string slice_grouping_fixture(const PresetBundle &presets, const GroupingFi
     if (!bundle.printers.select_preset_by_name(fixture.printer, true) || bundle.printers.get_selected_preset_name() != fixture.printer)
         throw std::runtime_error(std::string("printer \"") + fixture.printer + "\" could not be selected");
     const DynamicPrintConfig &printer = bundle.printers.get_selected_preset().config;
-    if (!bundle.prints.select_preset_by_name(printer.opt_string("default_print_profile"), true))
-        throw std::runtime_error("the printer's default process could not be selected");
+    const std::string &process = printer.opt_string("default_print_profile");
+    if (!select_default_process(bundle, process))
+        throw std::runtime_error("process \"" + process + "\" could not be selected");
     bundle.update_compatible(PresetSelectCompatibleType::Never);
 
     const std::string default_filament = printer.option<ConfigOptionStrings>("default_filament_profile")->get_at(0);
@@ -743,7 +757,13 @@ int slice_all_printers(const std::string &vendor, const std::string &outdir, boo
             continue;
         }
 
-        select_printer_default_presets(bundle);          // slice with the printer's shipped process/filament
+        if (!select_printer_default_presets(bundle)) { // slice with the printer's shipped process/filament
+            BOOST_LOG_TRIVIAL(error) << "Printer \"" << printer << "\" names default process \""
+                                     << bundle.printers.get_selected_preset().config.opt_string("default_print_profile")
+                                     << "\", which could not be selected";
+            ++failures;
+            continue;
+        }
         bundle.update_multi_material_filament_presets();  // size filament_presets to nozzle count
         bundle.update_compatible(PresetSelectCompatibleType::Always);
 

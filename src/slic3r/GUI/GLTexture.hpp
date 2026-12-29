@@ -101,7 +101,9 @@ namespace GUI {
         GLTexture();
         virtual ~GLTexture();
 
-        bool load_from_file(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy);
+        // An image with a side longer than max_size_px is scaled down to it before the upload; 0 sets no limit.
+        bool load_from_file(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                            unsigned int max_size_px = 0);
         bool load_from_svg_file(const std::string& filename, bool use_mipmaps, bool compress, bool apply_anisotropy, unsigned int max_size_px);
         //BBS load GLTexture from raw pixel data
         // `data` is RGBA, w * h * 4 bytes. With use_mipmaps, a real box-filtered mipmap chain is
@@ -146,7 +148,8 @@ namespace GUI {
                                           unsigned int width, unsigned int height, int filter);
 
     private:
-        bool load_from_png(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy);
+        bool load_from_image(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                             unsigned int max_size_px, wxBitmapType bitmap_type);
         bool load_from_svg(const std::string& filename, bool use_mipmaps, bool compress, bool apply_anisotropy, unsigned int max_size_px);
 
         friend class Compressor;
