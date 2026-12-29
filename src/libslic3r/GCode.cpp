@@ -2678,10 +2678,16 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
             }
             // Multi nozzle diameter: use the Z span this printed layer actually covers. On a band's group top the
             // core is extruded at the band's height, so the merged-out layers below carry no extrusions on purpose.
-            double maximal_print_z = (last_extrusion_layer ? last_extrusion_layer->print_z() : 0.)
-                + (has_extruder_layer_heights(object) ?
-                   layer_to_print.layer()->effective_print_height() : layer_to_print.layer()->height)
-                + std::max(0., extra_gap);
+            const bool per_tool = has_extruder_layer_heights(object);
+            const double previous_z = last_extrusion_layer ? last_extrusion_layer->print_z() : 0.;
+            double span = per_tool ? layer_to_print.layer()->effective_print_height() : layer_to_print.layer()->height;
+            const double required_span = layer_to_print.print_z() - previous_z - std::max(0., extra_gap);
+            // A support layer stores the minimum height of all regions sharing its Z. Before reporting
+            // a gap, check whether a thicker support or raft path actually reaches the previous layer.
+            if (per_tool && layer_to_print.support_layer && required_span > span + 2. * EPSILON)
+                for_each_extrusion_path(layer_to_print.support_layer->support_fills, [&span](const ExtrusionPath &path) {
+                    span = std::max(span, double(path.height));
+                });
             // Negative support_contact_z is not taken into account, it can result in false positives in cases
 
             // Multi-diameter: the Z span above may still be too short when the band top prints something else
@@ -2699,7 +2705,7 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 }
             }
 
-            if (has_extrusions && layer_to_print.print_z() > maximal_print_z + 2. * EPSILON && ! merged_out_in_between) {
+            if (has_extrusions && required_span > span + 2. * EPSILON && ! merged_out_in_between) {
                 // Belt printers: a *leading* empty range (no prior extrusion layer, so the
                 // gap starts at Z=0) is not a floating object — it is just the belt lead-in.
                 // The part rests on the conveyor as it advances, so the first material can
