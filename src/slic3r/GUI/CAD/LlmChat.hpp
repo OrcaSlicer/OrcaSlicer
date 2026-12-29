@@ -17,6 +17,7 @@ struct LlmChat
 {
     bool                 save = false;   // the user turns it on for a project; off, nothing of the chat is in its file
     std::vector<LlmLine> lines;
+    bool                 newer = false;   // written by a newer version: not read, and not to be written over
 };
 
 // Limits of a saved chat, the same when writing and when reading. The newest lines are the ones kept.

@@ -62,6 +62,8 @@ struct PostReply
 // (McpCore::call()), and the error the client was sent.
 // The rule of a scope: "" lets a tools/call through, else the sentence that refuses it. `name` and `arguments` are the call as received.
 using ScopeGuard = std::function<std::string(const std::string& name, const nlohmann::json& arguments)>;
+// What a scope may read of a result: changes the result's data in place before the caller sees it.
+using ScopeMask = std::function<void(nlohmann::json& data)>;
 
 using RefusedCall = std::function<void(const std::string& tool, const nlohmann::json& origin, const ToolResult& error)>;
 
@@ -87,6 +89,8 @@ public:
     // Every tools/call that arrives with `scope` (PostRequest::scope) is refused with the guard's sentence, as an error result the model
     // can read, unless the guard returns "". Set before the first request. A scope with no guard refuses every call.
     void set_scope_guard(const std::string& scope, ScopeGuard guard) { m_guards[scope] = std::move(guard); }
+    // The data of every result that goes to a connection of `scope` (an error's too) is passed through `mask` first. Set before the first request.
+    void set_scope_mask(const std::string& scope, ScopeMask mask) { m_masks[scope] = std::move(mask); }
 
     static nlohmann::json tool_to_json(const NativeCommand& command);
     // The MCP result of a tool's outcome, its numbers rounded to what they say (reply_number()) unless `exact`.
@@ -109,6 +113,7 @@ private:
     ServerInfo            m_info;
     RefusedCall           m_on_refused;
     std::map<std::string, ScopeGuard> m_guards;
+    std::map<std::string, ScopeMask>  m_masks;
     mutable std::mutex    m_clients_mutex;
     std::set<std::string> m_clients;
 };

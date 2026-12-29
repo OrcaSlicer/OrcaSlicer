@@ -16,7 +16,9 @@
 
 namespace Slic3r { namespace GUI {
 
-bool llm_agent_is_api(const std::string& agent);   // "anthropic" | "openai" | "ollama"
+// The API agents, as {id, label}.
+const std::vector<std::pair<std::string, std::string>>& llm_api_providers();
+bool llm_agent_is_api(const std::string& agent);
 
 // Key for a provider: ORCA_LLM_API_KEY, the provider's usual variable (ANTHROPIC_API_KEY / OPENAI_API_KEY), then the OS keyring.
 // UI thread only (the keyring may talk to a desktop service).

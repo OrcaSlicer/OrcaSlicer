@@ -65,7 +65,7 @@ TEST_CASE("Assistant chat: errors, raw calls and notes are not saved", "[Assista
 
 TEST_CASE("Assistant chat: a malformed chat reads as none", "[Assistant][CadChat]")
 {
-    for (const std::string bad : {"nonsense", "[1,2]", "42", "null", "{}", "{\"version\":2,\"lines\":[{\"kind\":\"user\",\"text\":\"a\"}]}",
+    for (const std::string bad : {"nonsense", "[1,2]", "42", "null", "{}", "{\"version\":0,\"lines\":[{\"kind\":\"user\",\"text\":\"a\"}]}",
                                   "{\"version\":\"1\",\"lines\":[{\"kind\":\"user\",\"text\":\"a\"}]}", "{\"version\":1,\"lines\":{}}",
                                   "{\"version\":1,\"lines\":[", "{\"version\":1,\"lines\":[{\"kind\":\"user\",\"text\":\"\xff\xfe\"}]}"}) {
         INFO(bad);
@@ -75,6 +75,18 @@ TEST_CASE("Assistant chat: a malformed chat reads as none", "[Assistant][CadChat
     }
     CHECK(llm_chat_from_json(std::string(2000000, '[')).lines.empty());
     CHECK(llm_chat_from_json(wrap(std::string(1000000, '[') + std::string(1000000, ']'))).lines.empty());
+}
+
+// The pane leaves such an entry in the project instead of writing an empty chat over it.
+TEST_CASE("Assistant chat: a chat of a newer version is told apart from no chat", "[Assistant][CadChat]")
+{
+    const LlmChat later = llm_chat_from_json(R"({"version":2,"lines":[{"kind":"user","text":"a"}]})");
+    CHECK(later.newer);
+    CHECK(later.lines.empty());
+    CHECK_FALSE(later.save);
+    CHECK_FALSE(llm_chat_from_json("").newer);
+    CHECK_FALSE(llm_chat_from_json(wrap("")).newer);
+    CHECK_FALSE(llm_chat_from_json("nonsense").newer);
 }
 
 TEST_CASE("Assistant chat: entries that are not chat lines are skipped, and no session is read", "[Assistant][CadChat]")

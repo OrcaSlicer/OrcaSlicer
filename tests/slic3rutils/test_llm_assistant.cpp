@@ -5,6 +5,7 @@
 
 #include "mcp_test_utils.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Preset.hpp"
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmCli.hpp"
 #include "slic3r/GUI/CAD/LlmApi.hpp"
@@ -18,16 +19,22 @@
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <fstream>
 #include <functional>
+#include <ios>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -350,10 +357,20 @@ TEST_CASE("each CLI agent reads its own output", "[Assistant]")
     CHECK(opencode.second);
     CHECK_FALSE(run("opencode", {R"({"type":"text","sessionID":"ses_1","part":{"text":"Final"}})"}, true).second);   // stopped: no reply
 
+    // opencode runs commands from a script: every call of it is named, past the 200 characters its raw line is cut to.
+    const std::string script = "const d = await tools.orcaslicer.tool_call({tool: \"design_describe\"});" + std::string(300, ' ') +
+                               "await tools[\"orcaslicer\"].tool_call({tool: \"feature_edit\"});";
+    const json        used   = {{"type", "tool_use"}, {"sessionID", "ses_1"}, {"part", {{"tool", "execute"}, {"state", {{"input", {{"code", script}}}}}}}};
+    const auto        acted  = run("opencode", {used.dump()});
+    REQUIRE(acted.first.size() == 1);
+    CHECK(acted.first[0].commands == std::vector<std::string>{"design_describe", "feature_edit"});
+    CHECK(claude.first[1].commands == std::vector<std::string>{"design_describe"});
+
     const auto codex = run("codex", {R"({"type":"item.started","item":{"type":"mcp_tool_call","tool":"tool_call","arguments":{"tool":"feature_edit"}}})",
                                      R"({"type":"item.completed","item":{"type":"agent_message","text":"Edited."}})"});
     REQUIRE(codex.first.size() == 3);
     CHECK(codex.first[0].kind == LlmEvent::Tool);
+    CHECK(codex.first[0].commands == std::vector<std::string>{"feature_edit"});
     CHECK(codex.first[2].text == "Edited.");
 
     const auto agy = run("agy", {"The answer", "on two lines"});
@@ -363,24 +380,6 @@ TEST_CASE("each CLI agent reads its own output", "[Assistant]")
     CHECK(llm_cli_agent("agy")->failure("... required the \"run_command\" tool ...", 1).find("run_command") != std::string::npos);
 }
 
-// agy and Codex keep their conversation in a private folder of the temp folder; the app removes it, and only that.
-TEST_CASE("a CLI conversation's private folder is removed, and nothing else", "[Assistant]")
-{
-    namespace fs = boost::filesystem;
-    const fs::path mine  = fs::temp_directory_path() / fs::unique_path("orca-llm-%%%%-%%%%.agy");
-    const fs::path other = fs::temp_directory_path() / fs::unique_path("orca-other-%%%%-%%%%.agy");
-    fs::create_directories(mine / "ws");
-    fs::create_directories(other);
-    CHECK(llm_cli_forget(mine.string()));
-    CHECK_FALSE(fs::exists(mine));
-    CHECK_FALSE(llm_cli_forget(other.string()));   // not a folder this app made
-    CHECK(fs::exists(other));
-    CHECK_FALSE(llm_cli_forget("/"));
-    CHECK_FALSE(llm_cli_forget(""));
-    fs::remove_all(other);
-}
-
-// A model name for one agent is not one for another.
 TEST_CASE("the agent settings are kept for each agent, and the old ones move to the agent that had them", "[Assistant]")
 {
     Slic3r::AppConfig cfg;
@@ -457,4 +456,302 @@ TEST_CASE("the endpoint holds the Assistant's connection to the call rule", "[As
     post("not-a-token", tool_call("design_describe"), err);
     CHECK(err.find("401") != std::string::npos);
     server.stop();
+}
+
+// A command that only reads can still return a credential, and the Assistant sends everything it reads to its model provider. The app log
+// can hold a print host's URL with its password in it, and no filter can know every shape such a line takes: the Assistant is not given it.
+TEST_CASE("the Assistant is not given the app log", "[Assistant]")
+{
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    const std::string    why     = llm_call_refusal(catalog, "tool_call", {{"tool", "app_log"}});
+    CHECK_FALSE(why.empty());
+    CHECK(why.find("app_log") != std::string::npos);
+    // Whether or not the catalog knows the command: the rule is about its name.
+    CHECK_FALSE(llm_call_refusal(CommandCatalog(), "tool_call", {{"tool", "app_log"}, {"args", {{"lines", 20}}}}).empty());
+}
+
+TEST_CASE("the Assistant sees a secret setting as hidden", "[Assistant]")
+{
+    // The shape settings_get and settings_list give: one item per key, with its value (and, for a comparison, the other one).
+    json read = {{"items", {{{"key", "printhost_apikey"}, {"type", "printer"}, {"value", "SECRET-KEY"}, {"saved", "SECRET-OLD"}},
+                            {{"key", "layer_height"}, {"type", "process"}, {"value", "0.2"}},
+                            {{"key", "printhost_password"}, {"value", nullptr}}}},
+                 {"print_host", "printer.local"}};
+    llm_mask_secrets(read);
+    CHECK(read["items"][0]["value"] == "(hidden)");
+    CHECK(read["items"][0]["saved"] == "(hidden)");
+    CHECK(read["items"][0]["key"] == "printhost_apikey");   // the name of a setting is not a secret
+    CHECK(read["items"][0]["type"] == "printer");
+    CHECK(read["items"][1]["value"] == "0.2");
+    CHECK(read["items"][2]["value"].is_null());              // nothing set, nothing to hide
+    CHECK(read["print_host"] == "printer.local");
+
+    // A secret under its own name, at any depth, and as something other than text.
+    json named = {{"a", {{"b", {{"printhost_password", "SECRET-PW"}, {"api_key", 12345}, {"token", {{"x", "SECRET-T"}}}, {"name", "kept"}}}}}};
+    llm_mask_secrets(named);
+    const std::string dumped = named.dump();
+    CHECK(dumped.find("SECRET") == std::string::npos);
+    CHECK(dumped.find("12345") == std::string::npos);
+    CHECK(named["a"]["b"]["name"] == "kept");
+}
+
+// The rule is the endpoint's, as the call rule is: whichever agent asks, and whichever command it reads with.
+TEST_CASE("the endpoint hides secrets from the Assistant's connection and not from the install's", "[Assistant][Mcp]")
+{
+    class SecretCaller final : public ToolCaller
+    {
+    public:
+        ToolResult call(const NativeCommand&, const json&, const json&) override
+        {
+            return ToolResult::ok(json{{"items", {{{"key", "printhost_apikey"}, {"value", "SECRET-KEY-123"}}, {{"key", "layer_height"}, {"value", "0.2"}}}},
+                                       {"printhost_password", "SECRET-PW-456"}});
+        }
+    };
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    SecretCaller         caller;
+    Mcp::McpProtocol     protocol(catalog, caller, Mcp::server_info());
+    protocol.set_scope_guard(Mcp::kAssistantScope, [&catalog](const std::string& name, const json& args) { return llm_call_refusal(catalog, name, args); });
+    protocol.set_scope_mask(Mcp::kAssistantScope, [](json& data) { llm_mask_secrets(data); });
+    const std::string  install_token   = "install-test-token";
+    const std::string  assistant_token = "assistant-test-token";
+    Mcp::McpHttpServer server(install_token, [&protocol](const Mcp::PostRequest& r) { return protocol.handle_post(r); }, {}, assistant_token);
+    std::string        error;
+    REQUIRE(server.start(0, error));
+    const std::string url = "http://127.0.0.1:" + std::to_string(server.port()) + "/mcp";
+
+    const auto read = [&](const std::string& token) {
+        const json  body = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                            {"params", {{"name", "tool_call"}, {"arguments", {{"tool", "design_describe"}}}}}};
+        std::string err;
+        const json  reply = json::parse(llm_http_post(url, {{"Authorization", "Bearer " + token}}, body.dump(), [](std::function<void()>) {}, err), nullptr, false);
+        REQUIRE(err.empty());
+        return reply["result"]["content"][0].value("text", "");
+    };
+    const std::string assistant = read(assistant_token);
+    CHECK(assistant.find("SECRET") == std::string::npos);
+    CHECK(assistant.find("(hidden)") != std::string::npos);
+    CHECK(assistant.find("0.2") != std::string::npos);
+    const std::string install = read(install_token);
+    CHECK(install.find("SECRET-KEY-123") != std::string::npos);
+    CHECK(install.find("SECRET-PW-456") != std::string::npos);
+    server.stop();
+}
+
+namespace {
+
+// What one CLI agent is started with for a turn with an attachment, in a home of its own: the arguments, and every file it wrote.
+struct PreparedRun
+{
+    LlmCliLaunch                       launch;
+    std::map<std::string, std::string> written;   // path inside the conversation's folder -> content
+    std::string                        input;     // what goes to its stdin
+    boost::filesystem::path            dir, files, home;
+};
+
+std::string read_file(const boost::filesystem::path& p)
+{
+    std::ifstream in(p.string(), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+PreparedRun prepare_run(const std::string& id, LlmConversation& conversation, const std::string& attachment, const boost::filesystem::path& home)
+{
+    namespace fs = boost::filesystem;
+    PreparedRun    r;
+    LlmCliSettings settings;
+    settings.exe            = id;
+    settings.model          = "provider/model";
+    settings.bridge         = {"orca-bridge", "--mcp-stdio"};
+    settings.endpoint.token = "assistant-test-token";
+    settings.home           = home.string();
+    LlmTurnInput input;
+    input.text  = "hello";
+    input.files = {conversation.take(attachment)};
+    r.dir       = conversation.dir();
+    r.files     = conversation.files_dir();
+    r.home      = home;
+    r.launch    = llm_cli_agent(id)->prepare(settings, input, "", r.dir);
+    for (fs::recursive_directory_iterator it(r.dir), end; it != end; ++it)
+        if (fs::is_regular_file(it->symlink_status()) && it->path().parent_path() != r.files)
+            r.written[fs::relative(it->path(), r.dir).generic_string()] = read_file(it->path());
+    if (!r.launch.stdin_file.empty()) r.input = read_file(r.launch.stdin_file);
+    return r;
+}
+
+std::string value_of(const std::vector<std::string>& args, const std::string& flag)
+{
+    for (size_t i = 0; i + 1 < args.size(); ++i)
+        if (args[i] == flag) return args[i + 1];
+    return "<absent>";
+}
+
+std::set<std::string> split(const std::string& s)
+{
+    std::set<std::string> out;
+    std::stringstream     in(s);
+    for (std::string t; std::getline(in, t, ',');) out.insert(t);
+    return out;
+}
+
+// What each CLI's configuration must say: it reads the conversation's files and nothing else, and has no shell and no way to write. A new
+// CLI agent fails the test until its limits are written here.
+const std::map<std::string, std::function<void(const PreparedRun&)>>& limits()
+{
+    static const std::map<std::string, std::function<void(const PreparedRun&)>> checks = {
+        {"claude",
+         [](const PreparedRun& r) {
+             CHECK(value_of(r.launch.args, "--tools") == "Read");                // no other built-in exists, whatever is added later
+             CHECK(value_of(r.launch.args, "--permission-mode") == "dontAsk");   // the user's default mode does not apply
+             const std::set<std::string> allowed = split(value_of(r.launch.args, "--allowedTools"));
+             CHECK(allowed.size() == 3);                                         // a bare Read would approve any path
+             for (const std::string& t : allowed) CHECK(t.rfind("mcp__", 0) == 0);
+             CHECK(split(value_of(r.launch.args, "--disallowedTools")).count("Bash") == 1);
+             CHECK(value_of(r.launch.args, "--add-dir") == r.files.string());
+             CHECK(std::count(r.launch.args.begin(), r.launch.args.end(), "--add-dir") == 1);
+         }},
+        {"opencode",
+         [](const PreparedRun& r) {
+             const json permission = json::parse(r.written.at("opencode-config/opencode/opencode.json")).at("permission");
+             CHECK(permission.begin().key() == "*");   // first, so that what follows wins
+             CHECK(permission.at("*") == "deny");
+             std::set<std::string> allowed;
+             for (const auto& item : permission.items())
+                 if (item.value() == "allow") allowed.insert(item.key());
+             CHECK(allowed == std::set<std::string>{"read", "glob", "grep", "execute", "orcaslicer_*"});
+             const json& outside = permission.at("external_directory");
+             CHECK(outside.begin().key() == "*");
+             CHECK(outside.at("*") == "deny");
+             std::set<std::string> folders;
+             for (const auto& item : outside.items())
+                 if (item.value() == "allow") folders.insert(item.key());
+             CHECK(folders == std::set<std::string>{r.files.string() + "/**", r.home.string() + "/.local/share/opencode/tool-output/**"});
+         }},
+        {"agy",
+         [](const PreparedRun& r) {
+             const json settings = json::parse(r.written.at("agy/.gemini/antigravity-cli/settings.json"));
+             CHECK(settings.at("permissions").at("allow") == json::array({"mcp(orcaslicer/*)", "read_file(" + r.files.string() + ")"}));
+             CHECK(settings.at("trustedWorkspaces") == json::array({r.launch.start_dir}));
+             CHECK(std::count(r.launch.args.begin(), r.launch.args.end(), "--sandbox") == 1);
+         }},
+        {"codex",
+         [](const PreparedRun& r) {
+             const std::string& config = r.written.at("codex/config.toml");
+             for (const char* off : {"web_search = \"disabled\"", "shell_tool = false", "unified_exec = false", "apply_patch_freeform = false",
+                                     "view_image = false"})
+                 CHECK(config.find(off) != std::string::npos);
+             CHECK(value_of(r.launch.args, "-c") == "sandbox_mode=\"read-only\"");
+             CHECK(r.launch.args.back() == "-");                           // the message is on stdin
+             CHECK(r.input.find("ATTACHED-TEXT") != std::string::npos);    // it has no tool that reads a file
+         }},
+    };
+    return checks;
+}
+
+} // namespace
+
+TEST_CASE("every CLI agent may read the conversation's files only, and has no shell or write tool", "[Assistant]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path user = fs::temp_directory_path() / fs::unique_path("orca-llm-test-%%%%-%%%%");
+    const fs::path home = user / "home";
+    fs::create_directories(home / ".gemini/antigravity-cli");
+    fs::create_directories(home / ".codex");
+    std::ofstream((home / ".gemini/antigravity-cli/antigravity-oauth-token").string()) << "AGY-LOGIN";
+    std::ofstream((home / ".codex/auth.json").string()) << "CODEX-LOGIN";
+    std::ofstream((home / "note.txt").string()) << "ATTACHED-TEXT";
+
+    for (const std::string& id : llm_cli_agent_ids()) {
+        INFO("agent " << id);
+        REQUIRE(limits().count(id) == 1);
+        fs::path folder;
+        {
+            LlmConversation   conversation(id);
+            const PreparedRun r = prepare_run(id, conversation, (home / "note.txt").string(), home);
+            folder              = r.dir;
+            limits().at(id)(r);
+            // The folder the attachment came from, the user's home here, is nowhere in what the run is given.
+            std::string given = r.input;
+            for (const std::string& a : r.launch.args) given += a + "\n";
+            for (const auto& f : r.written)
+                if (f.first != "opencode-config/opencode/opencode.json") given += f.second;
+            CHECK(given.find(home.string()) == std::string::npos);
+            // Without PWD, opencode takes the app's own start folder as its project.
+            CHECK(std::count(r.launch.env.begin(), r.launch.env.end(), std::make_pair(std::string("PWD"), r.launch.start_dir)) == 1);
+            CHECK(fs::equivalent(fs::path(r.launch.start_dir).parent_path(), r.dir));
+            CHECK(fs::is_empty(r.launch.start_dir));
+            // The files with the token are the ones removed when the turn ends.
+            for (const auto& f : r.written)
+                if (f.second.find("assistant-test-token") != std::string::npos) {
+                    INFO("file " << f.first);
+                    CHECK(std::any_of(r.launch.scratch.begin(), r.launch.scratch.end(),
+                                      [&](const fs::path& p) { return p == r.dir / f.first; }));
+                }
+        }
+        CHECK_FALSE(fs::exists(folder));                // gone with the conversation
+        CHECK(fs::exists(home / ".codex/auth.json"));   // the folder had a link to a sign-in, which is left alone
+        CHECK(fs::exists(home / ".gemini/antigravity-cli/antigravity-oauth-token"));
+    }
+    fs::remove_all(user);
+}
+
+TEST_CASE("a conversation keeps copies of the attachments in a private folder of its own", "[Assistant]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path user = fs::temp_directory_path() / fs::unique_path("orca-llm-test-%%%%-%%%%");
+    fs::create_directories(user / "a");
+    fs::create_directories(user / "b");
+    std::ofstream((user / "a" / "part.txt").string()) << "first";
+    std::ofstream((user / "b" / "part.txt").string()) << "second";
+    { std::ofstream((user / "empty.txt").string()); }
+    fs::path folder;
+    {
+        LlmConversation one("claude"), two("claude");
+        const std::string first  = one.take((user / "a" / "part.txt").string());
+        const std::string second = one.take((user / "b" / "part.txt").string());
+        folder                   = one.dir();
+        CHECK(one.dir() != two.dir());
+        CHECK(first != second);
+        CHECK(read_file(first) == "first");
+        CHECK(read_file(second) == "second");
+        CHECK(fs::equivalent(fs::path(first).parent_path(), one.files_dir()));
+        CHECK(one.holds(first));
+        CHECK_FALSE(two.holds(first));
+        CHECK(one.take(first) == first);   // already there
+        CHECK(fs::is_empty(one.take((user / "empty.txt").string())));
+        const std::string cad = (user / "a" / "Bracket.STEP").string();
+        CHECK(one.take(cad) == cad);       // the app reads a CAD file itself
+        CHECK_THROWS(one.take((user / "missing.txt").string()));
+        CHECK_THROWS(one.take((user / "a").string()));
+#ifndef _WIN32
+        CHECK((fs::status(one.dir()).permissions() & (fs::group_all | fs::others_all)) == 0);   // only the user can enter it
+#endif
+    }
+    CHECK_FALSE(fs::exists(folder));
+    CHECK(fs::exists(user / "a" / "part.txt"));
+    fs::remove_all(user);
+}
+
+// A print host's address can carry user:password@, in settings_get as in any other reading; and an option added to the physical printer is
+// hidden from the Assistant until someone has decided that it is safe to show.
+TEST_CASE("the Assistant sees no credential of a physical printer", "[Assistant]")
+{
+    const std::set<std::string> addresses = {"print_host", "print_host_webui"};
+    const std::set<std::string> safe      = {"preset_name", "preset_names", "printer_technology", "bbl_use_printhost", "host_type",
+                                             "printer_agent", "flashforge_serial_number", "printhost_cafile", "printhost_port",
+                                             "printhost_authorization_type", "printhost_user", "printhost_ssl_ignore_revoke"};
+    for (const std::string& key : Slic3r::PhysicalPrinter::printer_options()) {
+        if (safe.count(key)) continue;
+        INFO("option " << key);
+        const bool        address = addresses.count(key) != 0;
+        const std::string value   = address ? "user:SECRET-PW@printer.local" : "SECRET-PW";
+        json data = {{"settings", json::array({{{"key", key}, {"value", value}}})}, {key, value},
+                     {"url", {{key, address ? "http://user:SECRET-PW@printer.local/x" : "SECRET-PW"}}}};
+        llm_mask_secrets(data);
+        CHECK(data.dump().find("SECRET-PW") == std::string::npos);
+        if (address) CHECK(data.dump().find("printer.local") != std::string::npos);   // the address itself is no secret
+    }
+    json plain = {{"settings", json::array({{{"key", "host_type"}, {"value", "octoprint"}}, {{"key", "print_host"}, {"value", "192.168.1.5"}}})}};
+    const json before = plain;
+    llm_mask_secrets(plain);
+    CHECK(plain == before);
 }

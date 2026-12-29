@@ -150,6 +150,8 @@ bool McpEndpoint::listen(int port, std::string& err)
         m_protocol->set_scope_guard(kAssistantScope, [](const std::string& name, const nlohmann::json& arguments) {
             return llm_call_refusal(NativeCommands::instance(), name, arguments);
         });
+        // And what it may read: a printer's password or API key is not, whichever command reads it.
+        m_protocol->set_scope_mask(kAssistantScope, [](nlohmann::json& data) { llm_mask_secrets(data); });
         m_gate           = std::make_shared<RequestGate>();
         m_gate->protocol = m_protocol.get();
     }

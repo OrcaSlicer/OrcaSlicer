@@ -48,15 +48,17 @@ private:
     void stop();
     void new_chat();
     void store_chat();       // hand the chat to the project
+    void end_conversation();   // drops the session and its private folder
     void append(const wxString& text, LlmLineKind kind, bool dim = false, bool transient = false);
     void set_busy(bool busy);
     void add_files(const std::vector<std::string>& paths);
     void paste_image();
+    LlmConversation& conversation();   // the current one, started if there is none
     void refresh_attachments();
     void build_settings();   // the settings section, shown by the Settings button
     void refresh_header();   // agent + model, ready dot, setup hint
     void show_examples(bool on);
-    void on_tool(const std::string& raw);
+    void on_tool(const LlmEvent& e);
     void render();           // redraw the chat (web view, or the plain log when there is none)
 
     wxTextCtrl*   m_log    = nullptr;   // fallback when the platform has no web view
@@ -79,6 +81,7 @@ private:
     wxCheckBox*   m_raw       = nullptr;   // show the raw tool call under each action
     wxCheckBox*   m_save_box  = nullptr;   // Settings: save the chat in this project
     bool          m_save_chat = false;     // this project's choice, saved with it
+    bool          m_newer_chat = false;    // the project has a chat of a newer format, which is left alone
     wxPanel*      m_examples  = nullptr;   // empty state: click-to-fill prompts
     wxPanel*      m_result    = nullptr;   // end of turn: "N edits" + Undo this turn
     wxStaticText* m_result_lbl = nullptr;
@@ -91,7 +94,7 @@ private:
     std::function<void()>       m_undo_turn;
     std::function<void(const std::string&)> m_keep_chat;
     std::shared_ptr<LlmAgentRun> m_run;
-    std::string  m_session_id;
+    std::shared_ptr<LlmConversation> m_conversation;   // the agent, its session and private folder; null until needed
     bool         m_busy          = false;
     // Callbacks outlive the panel only as long as this flag: a turn that finishes after the panel is gone does nothing.
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

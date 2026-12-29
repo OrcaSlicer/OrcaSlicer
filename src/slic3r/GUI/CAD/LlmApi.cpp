@@ -78,7 +78,8 @@ void emit_tool(const std::function<void(const LlmEvent&)>& emit, const std::stri
 {
     LlmEvent e;
     e.kind = LlmEvent::Tool;
-    e.text = llm_tool_text(name, args);
+    e.text     = llm_tool_text(name, args);
+    e.commands = {llm_command_of(name, args)};
     emit(e);
 }
 
@@ -224,7 +225,18 @@ std::unique_ptr<LlmProvider> make_provider(const std::string& name)
 
 } // namespace
 
-bool llm_agent_is_api(const std::string& a) { return a == "anthropic" || a == "openai" || a == "ollama"; }
+const std::vector<std::pair<std::string, std::string>>& llm_api_providers()
+{
+    static const std::vector<std::pair<std::string, std::string>> providers = {
+        {"anthropic", "Anthropic API"}, {"openai", "OpenAI-compatible API"}, {"ollama", "Ollama (local)"}};
+    return providers;
+}
+
+bool llm_agent_is_api(const std::string& a)
+{
+    const auto& all = llm_api_providers();
+    return std::any_of(all.begin(), all.end(), [&](const auto& p) { return p.first == a; });
+}
 
 std::string llm_api_key(const std::string& provider)
 {
@@ -264,6 +276,7 @@ std::string llm_api_prompt(const LlmTurnInput& input, LlmApiAttachments& att)
     for (const std::string& path : input.files) {
         const std::string ext = lower_extension(path);
         const bool        img = in(image_ext, std::size(image_ext), ext);
+        if (ext == ".pdf") { att.text += "\n\n--- " + base_name(path) + " ---\n(a PDF, which this agent cannot read)"; continue; }
         if (!img && !in(text_ext, std::size(text_ext), ext)) { att.cad.push_back(path); continue; }
         std::ifstream f(path, std::ios::binary);
         if (!f) continue;

@@ -18,12 +18,26 @@ The pane reaches the server in two ways, by the agent chosen in its Settings.
   `LlmMcpClient` (`CAD/LlmMcp.cpp`) POSTs JSON-RPC to `http://127.0.0.1:<port>/mcp` with the Assistant's bearer token, which
   it reads from the running `McpEndpoint`: `initialize` (the client is named "Orca-CAD Assistant" in the activity log),
   `tools/list`, `tools/call`. The server's own instructions follow the Assistant's system text. Each provider is a class
-  behind one interface (`CAD/LlmApi.cpp`); the in-memory conversation is dropped by `llm_agent_forget` when the chat ends.
-- **Agent CLIs** (Claude Code, opencode, agy, Codex): each is a class behind one interface (`CAD/LlmCli.cpp`: where its
-  executable is, the private configuration of a run, how a line of its output reads, what is left of its session). The app
-  starts the CLI with a private configuration whose MCP server is this program run as `--mcp-stdio --datadir <the data
-  folder>`, given the Assistant's token as `ORCA_MCP_TOKEN` in that configuration (written owner-only, removed when the
-  turn ends). The folders of agy and Codex that carry a conversation are removed with it (`llm_agent_forget`).
+  behind one interface (`CAD/LlmApi.cpp`).
+- **Agent CLIs** (Claude Code, opencode, agy, Codex): each is one class and one line of the list in `CAD/LlmCli.cpp` (the
+  private configuration of a run and what it may do, how a line of its output reads). The app starts the CLI with that
+  configuration, whose MCP server is this program run as `--mcp-stdio --datadir <the data folder>`, given the Assistant's
+  token as `ORCA_MCP_TOKEN` in it (written owner-only, removed when the turn ends).
+
+One conversation (`LlmConversation`) holds the agent, the session that continues it and a private folder in the temp folder,
+and drops them together: on New chat, when the pane closes, and with the first message to another agent. The folder has the
+copies of the attachments and the pasted images (`files/`), an empty start folder (`ws/`) and what a CLI keeps of the
+session (agy's home and Codex's `CODEX_HOME`, each with a link to the user's sign-in, never a copy; on Windows the link
+needs Developer Mode or administrator rights, and the turn says so).
+
+What each CLI may do, on every turn:
+
+| Agent | Tools | Files it may read |
+|---|---|---|
+| Claude Code | `--tools Read`, the app's three tools pre-approved, `--permission-mode dontAsk` | `files/` (`--add-dir`) and the start folder |
+| opencode | `"*": "deny"`, then `read`, `glob`, `grep`, `execute` (its sandboxed way to MCP tools) and `orcaslicer_*` | `files/`, the start folder, its own parked tool results |
+| agy | `mcp(orcaslicer/*)` only | `files/` |
+| Codex | no shell, no file edits, no web, read-only sandbox | none: images go with `--image`, text in the message |
 
 Settings that differ from one agent to the next (executable, model, API URL, extra arguments) are kept for each agent
 (`llm_model.opencode`, ...). Values written before that are moved once to the agent that was selected.
@@ -42,10 +56,12 @@ use and which may call every command, and the Assistant's, made at random each t
 memory. A connection that presents the Assistant's token is bound to the Assistant scope: `McpProtocol` runs the scope's
 guard, `llm_call_refusal`, on every `tools/call` before anything else, whichever agent is on the other end, and a refusal
 is an error result the model reads (and the activity log shows). A `tool_call` may run a Design command, or a command the
-catalog marks read-only (`window_screenshot`, `app_state`); any other command is refused. A call that sets `overwrite`
+catalog marks read-only (`window_screenshot`, `app_state`); any other command is refused, and so is `app_log` by name, since
+the log can hold a print host's address with its password. A call that sets `overwrite`
 (or `on_conflict: "overwrite"`) is refused too: the Assistant never replaces a file. The rule is read from the catalog
 entry (group, read-only), not from a list of names. The API loop also checks before it sends, for an early, readable
-refusal. Claude Code is also denied `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` on its command
+refusal. What the Assistant reads has secrets hidden: the values of password, key and token settings, the credentials in a
+print host's address, and the secret fields of a window in `widget_list`. Claude Code is also denied `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebFetch` and `WebSearch` on its command
 line, which wins over any allow rule in the user's own settings.
 
 What the model writes is untrusted: the pane renders it as markdown with raw HTML escaped and puts a content security
@@ -79,7 +95,8 @@ when the undo history is full (`undo_depth()` stops growing there), and a replay
 
 "Look at the viewport" is offered for the CLI agents only: `window_screenshot` answers with an image, which an API agent's
 tool result does not carry, so the box is hidden for them. Attachments reach an agent as data (`LlmTurnInput`): a CLI is
-told the paths, an API agent is given the images and the text, and the CAD files by path for `design_import_step`.
+told the paths of the copies in the conversation's folder, an API agent is given the images and the text, and the CAD files
+by their own path for `design_import_step`.
 
 ## The chat in the project
 
@@ -96,6 +113,8 @@ when saving is on.
   Not stored: error lines and raw tool calls (they can hold local paths), attachments, settings, keys, session ids.
 - A project with saving off has no such entry. A sliced file (`.gcode.3mf`) and a published one (File > Publish 3MF) never
   carry it. An older build ignores it.
+- A chat of a later format version is not shown: the pane says so and leaves the entry as it is until the user clicks New
+  chat or changes the box.
 - The entry may come from anyone. Reading it (`CAD/LlmChat.cpp`) never fails and is bounded: 2 MiB of JSON, then the
   newest 2000 lines, 200 KiB and 4000 newlines of text; unknown entries are skipped. It is drawn like any reply (no raw
   HTML, the page policy), and only `http`, `https` and `mailto` links keep their address.

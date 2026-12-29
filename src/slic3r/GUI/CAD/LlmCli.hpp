@@ -1,9 +1,9 @@
 #ifndef slic3r_GUI_LlmCli_hpp_
 #define slic3r_GUI_LlmCli_hpp_
 
-// The local agent CLIs (Claude Code, opencode, agy, Codex) behind one interface: where the executable is, what a run needs written for
-// it, how a line of its output reads, and what is left of its session. LlmAgent.cpp runs whichever one is selected; nothing else knows
-// which. docs/HLSD/design-assistant.md
+// The local agent CLIs (Claude Code, opencode, agy, Codex) behind one interface: what a run needs written for it, what it may do, and how
+// its output reads. Each is one class and one line of the list in LlmCli.cpp; LlmAgent.cpp runs whichever one is selected.
+// docs/HLSD/design-assistant.md
 
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
@@ -24,6 +24,7 @@ struct LlmCliSettings
     std::string              exe;      // full path of the CLI
     std::string              model;
     std::string              extra;    // extra arguments, split on spaces
+    std::string              home;     // the user's home folder, where the CLIs keep their sign-in
     std::vector<std::string> bridge;   // the stdio bridge a CLI runs as the app's MCP server: program, then arguments
     LlmMcpEndpoint           endpoint; // the Assistant's token goes into the CLI's private config
 };
@@ -33,9 +34,9 @@ struct LlmCliLaunch
 {
     std::vector<std::string>                        args;
     std::vector<std::pair<std::string, std::string>> env;            // set on top of the app's environment
-    std::string                                     start_dir;       // empty: the temp folder
-    std::vector<boost::filesystem::path>            scratch;         // removed when the turn ends, whatever came of it
-    std::string                                     session_dir;     // a folder that carries the conversation (removed by llm_agent_forget), or ""
+    std::string                                     start_dir;
+    std::vector<boost::filesystem::path>            scratch;         // removed when the turn ends, whatever came of it (the token is in them)
+    boost::filesystem::path                         stdin_file;      // the CLI's input, or empty for none
     bool                                            extra_before_prompt = false;   // the prompt is the last argument, so extras go before it
 };
 
@@ -48,10 +49,15 @@ public:
 
     // Why the agent cannot start with these settings, or "".
     virtual std::string problem(const LlmCliSettings&) const { return {}; }
-    // Writes the private config of the run under `scratch` (a unique path in the temp folder) and says what to run. Throws
-    // std::runtime_error with a message fit for the user.
-    virtual LlmCliLaunch prepare(const LlmCliSettings& settings, const LlmTurnInput& input, const std::string& session_id,
-                                 const boost::filesystem::path& scratch) = 0;
+    virtual bool needs_model() const { return false; }
+    // Throws std::runtime_error when the executable cannot be used. Runs it, so: on the worker thread.
+    virtual void check_executable(const LlmCliSettings&) const {}
+
+    // Writes the private config of the run and says what to run. `dir` is the conversation's private folder: the run starts in an empty
+    // folder of it and may read its "files" folder only; `input.files` are the paths the CLI is told. An empty `session_id` starts a
+    // conversation. Throws std::runtime_error with a message fit for the user.
+    LlmCliLaunch prepare(const LlmCliSettings& settings, const LlmTurnInput& input, const std::string& session_id,
+                         const boost::filesystem::path& dir);
     // One line of the CLI's output: the events it holds, in order. Called on the worker thread, in order, one run per object.
     virtual void line(const std::string& text, const std::function<void(const LlmEvent&)>& emit) = 0;
     // The output is over; `cancelled` when the user stopped the run. Whatever the CLI only says at the end (a final reply it never
@@ -63,24 +69,22 @@ public:
     bool replied() const { return m_replied; }
 
 protected:
+    // The CLI's own part of prepare(): `launch` has the start folder, `files` is the folder it may read.
+    virtual void write(LlmCliLaunch& launch, const LlmCliSettings& settings, const LlmTurnInput& input, const std::string& session_id,
+                       const boost::filesystem::path& dir, const boost::filesystem::path& files) = 0;
     void note_reply() { m_replied = true; }
 
 private:
     bool m_replied = false;
 };
 
-// The CLI agent whose id this is ("claude", "opencode", "agy", "codex"); null for anything else (the API agents).
+// The ids of the CLI agents, the default one first.
+std::vector<std::string> llm_cli_agent_ids();
+// The CLI agent whose id this is ("" is the default); null for anything else (the API agents).
 std::unique_ptr<LlmCliAgent> llm_cli_agent(const std::string& id);
 
 // The message a CLI is given: the user's words, then the attachments as paths to read or import, then the viewport request.
 std::string llm_cli_prompt(const LlmTurnInput& input);
-
-// The folders of the attached files, each once: what a CLI may read besides the app's MCP server.
-std::vector<std::string> llm_attachment_dirs(const LlmTurnInput& input);
-
-// Removes the private folder of a CLI conversation, if `session_id` is one this app made (a `.agy` or `.cx` folder named orca-llm-* in
-// the temp folder). Returns whether it removed one.
-bool llm_cli_forget(const std::string& session_id);
 
 }} // namespace Slic3r::GUI
 

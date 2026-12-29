@@ -66,7 +66,13 @@ LlmChat llm_chat_from_json(const std::string& text)
     const json doc = json::parse(text, nullptr, false);
     if (!doc.is_object()) return {};
     const auto version = doc.find("version");
-    if (version == doc.end() || !version->is_number_integer() || *version != 1) return {};
+    if (version == doc.end() || !version->is_number_integer()) return {};
+    if (*version > 1) {
+        LlmChat later;
+        later.newer = true;
+        return later;
+    }
+    if (*version != 1) return {};
 
     const auto lines = doc.find("lines");
     if (lines == doc.end() || !lines->is_array()) return {};
