@@ -915,6 +915,67 @@ void check_support_heights(const char *style, bool zero_gap, bool coarse_interfa
 }
 
 }
+TEST_CASE("Staggered contact heights do not overfill a continuous support column", "[ExtruderLayerHeight][SupportMaterial][Regression]")
+{
+    const double coarse_height = GENERATE(0.2, 0.3);
+    CAPTURE(coarse_height);
+    auto config = layer_config();
+    config.option<ConfigOptionFloats>("extruder_layer_height")->values[1] = coarse_height;
+    config.set_deserialize_strict({
+        {"layer_height", "0.1"}, {"independent_support_layer_height", "0"}, {"bridge_no_support", "0"},
+        {"support_threshold_angle", "30"}, {"support_object_xy_distance", "0.35"},
+        {"enable_support", "1"}, {"support_type", "normal(auto)"}, {"support_style", "grid"},
+        {"support_filament", "2"}, {"support_interface_filament", "2"}, {"support_interface_top_layers", "1"},
+        {"support_top_z_distance", "0"}, {"support_line_width", "0.44"}, {"support_base_pattern_spacing", "2.5"},
+        {"filament_flow_ratio", "1,1"}, {"use_relative_e_distances", "1"}, {"layer_change_gcode", "G92 E0\n"},
+        {"change_filament_gcode", "T[next_extruder]\n"}});
+    // The first two roofs start one 0.1 mm model layer apart. The taller third
+    // roof needs uninterrupted coarse support through both contact elevations.
+    TriangleMesh mesh;
+    double x = 0.;
+    for (double z : {4., 4.1, 6.}) {
+        TriangleMesh post = make_cube(6., 8., z + 0.1);
+        post.translate(x, 0., 0.);
+        mesh.merge(post);
+        TriangleMesh roof = make_cube(20., 8., 1.);
+        roof.translate(x - 7., 0., z);
+        mesh.merge(roof);
+        x += 25.;
+    }
+    Print print;
+    Model model;
+    init_print({mesh}, print, model, config);
+    // Read the emitted moves directly. Preview can split a straight extrusion
+    // into shorter moves with different endpoints on successive layers.
+    using XY = std::pair<float, float>;
+    std::map<std::pair<XY, XY>, double> last_z;
+    bool support = false;
+    bool repeated_coarse_pass = false;
+    GCodeReader reader;
+    reader.apply_config(config);
+    reader.parse_buffer(gcode(print), [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find("TYPE:") == 0)
+            support = line.comment() == "TYPE:Support";
+        if (!support || !line.cmd_is("G1") || !line.extruding(self) || line.dist_XY(self) < 2.)
+            return;
+        const XY a{self.x(), self.y()}, b{line.new_X(self), line.new_Y(self)};
+        const double z = line.new_Z(self);
+        double &previous = last_z[std::minmax(a, b)];
+        if (previous > 0.) {
+            const double dz = z - previous;
+            repeated_coarse_pass |= std::abs(dz - coarse_height) < 1e-5;
+            if (dz < coarse_height - 1e-5) {
+                const double volume = line.dist_E(self) * PI * 1.75 * 1.75 / 4.;
+                CAPTURE(a, b, previous, z, dz, volume);
+                REQUIRE(dz > 0.);
+                CHECK(volume <= line.dist_XY(self) * Flow(0.44f, float(dz), 0.4f).mm3_per_mm() + 1e-4);
+            }
+        }
+        previous = z;
+    });
+    REQUIRE(repeated_coarse_pass);
+}
+
 TEST_CASE("Support bodies and interfaces use independent tool heights", "[ExtruderLayerHeight][SupportMaterial]")
 {
     const auto style = GENERATE("normal", "snug", "tree_slim", "tree_strong", "tree_hybrid");
