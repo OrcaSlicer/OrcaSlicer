@@ -1112,6 +1112,28 @@ static Polygons fine_layer_thin_areas(const Polygons &outline, const std::vector
     return out;
 }
 
+// Orca: The small narrow areas of `layerm` that the classic wall generator prints with an outer wall slimmer than
+// `line_width`, unless a pass sticks out of the `outline` of the layer next to them.
+static Polygons fine_layer_slim_areas(const LayerRegion &layerm, const Polygons &outline, const std::vector<ExPolygons> &pass_slices, float line_width)
+{
+    Polygons                        out;
+    const ExtrusionEntityCollection walls = layerm.perimeters.flatten();
+    for (const ExtrusionEntity *entity : walls.entities) {
+        const auto *loop = dynamic_cast<const ExtrusionLoop*>(entity);
+        if (loop == nullptr || std::none_of(loop->paths.begin(), loop->paths.end(), [line_width](const ExtrusionPath &path) {
+                return path.role() == erExternalPerimeter && scale_(path.width) < 0.99 * line_width; }))
+            continue;
+        for (const Surface &surface : layerm.slices.surfaces)
+            if (surface.expolygon.contains(loop->first_point())) {
+                const Polygons around = diff(offset(surface.expolygon, line_width), offset(outline, 0.25f * line_width));
+                if (std::all_of(pass_slices.begin(), pass_slices.end(), [&around](const ExPolygons &slices) { return intersection(slices, around).empty(); }))
+                    polygons_append(out, to_polygons(surface.expolygon));
+                break;
+            }
+    }
+    return union_(out);
+}
+
 // Orca: The walls of the layer over `area`, each as one of the `count` passes that print it in its place.
 static ExtrusionEntityCollection walls_as_fine_layer(const ExtrusionEntityCollection &walls, const Polygons &area, double pass_height, int count)
 {
@@ -1378,9 +1400,15 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
         // Where the layer is too thin for a loop of the passes, or for one of a constant width where its own walls vary
         // in width, the passes follow the walls of the layer instead. Otherwise the feature would be missing or overfilled.
         const float    line_width = float(fine_ext_flow.scaled_width());
-        const float    min_width  = line_width * (this->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne ? 2.7f :
+        const bool     arachne    = this->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne;
+        const float    min_width  = line_width * (arachne ? 2.7f :
                                                   config.detect_thin_wall.value ? 1.6f : 1.f);
-        const Polygons thin_zone  = intersection(zone, fine_layer_thin_areas(outline, pass_slices, min_width, line_width));
+        Polygons       thin_areas = fine_layer_thin_areas(outline, pass_slices, min_width, line_width);
+        if (! arachne)
+            for (const LayerRegion *other : m_regions)
+                if (other->region().config().outer_wall_filament_id.value == filament)
+                    polygons_append(thin_areas, fine_layer_slim_areas(*other, outline, pass_slices, float(ext_flow.scaled_width())));
+        const Polygons thin_zone  = intersection(zone, union_(thin_areas));
         if (! thin_zone.empty())
             for (const LayerRegion *other : m_regions)
                 if (other->region().config().outer_wall_filament_id.value == filament) {

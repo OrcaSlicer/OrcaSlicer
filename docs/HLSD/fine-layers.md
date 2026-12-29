@@ -96,8 +96,9 @@ outer face on the outline and the inner face against the first wall of the core.
 Where a feature is too thin for a loop of these lines, the passes follow the
 walls of the layer instead, at a pass's share of their height and flow. The same
 goes for features the Arachne wall generator or the detection of thin walls fill
-with lines of varying width. A loop of constant width would leave out the former
-and overfill the latter.
+with lines of varying width, and for small narrow areas such as the strokes of
+small text, which the classic wall generator prints with a slimmer outer wall. A
+loop of constant width would leave out the first and overfill the others.
 
 Regions refined into the same number of passes with the same outer wall filament
 are refined as one, with the flows of the first of them. The pass count of a
