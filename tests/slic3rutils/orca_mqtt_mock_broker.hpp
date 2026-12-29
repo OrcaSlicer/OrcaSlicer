@@ -14,9 +14,11 @@
 // A broker serves one client at a time; run one per connection under test.
 
 #include <boost/asio/buffer.hpp>
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/post.hpp>
 #include <boost/asio/socket_base.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream_base.hpp>
@@ -249,7 +251,6 @@ public:
     {
         m_stopping.store(true);
         drop_client();
-        m_cv.notify_all();
         // Wake the blocking accept() with a connection of our own.
         boost::system::error_code ec;
         tcp::socket               wake(m_io);
@@ -283,8 +284,7 @@ public:
     void set_stop_reading(bool stop)
     {
         m_stop_reading.store(stop);
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_cv.notify_all();
+        wake();
     }
     // Stop answering PINGREQs while keeping the socket open.
     void set_answer_pings(bool answer) { m_answer_pings.store(answer); }
@@ -337,7 +337,7 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         write_locked(bytes);
     }
-    // Shut down the live socket; the client sees its connection drop.
+    // Close the live connection once what is queued has been sent; the client sees it drop.
     void drop_client()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -400,6 +400,20 @@ public:
     bool wait_no_client() { return wait([&] { return !m_client_open; }); }
 
 private:
+    // Clears m_write and m_close before the objects they reference are destroyed.
+    struct HookGuard {
+        MockBroker& broker;
+        ~HookGuard()
+        {
+            std::lock_guard<std::mutex> lock(broker.m_mutex);
+            broker.m_write = nullptr;
+            broker.m_close = nullptr;
+        }
+    };
+
+    // Makes serve()'s run_one() return.
+    void wake() { net::post(m_io, [] {}); }
+
     void write_locked(const std::string& bytes)
     {
         if (m_write)
@@ -445,8 +459,6 @@ private:
                 // a client dying mid-session must not take the broker down
             }
             std::lock_guard<std::mutex> lock(m_mutex);
-            m_write = nullptr;
-            m_close = nullptr;
             m_subscriptions.clear(); // clean session: filters die with the connection
             m_held_subacks.clear();
             m_qos1_pending.clear();
@@ -459,6 +471,7 @@ private:
     // Keep the connection open and silent until the client goes away or the broker drops it.
     template <class Stream> void hold(Stream& stream)
     {
+        const HookGuard hook_guard{*this};
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_client_open = true;
@@ -508,48 +521,90 @@ private:
             return;
         stream.binary(true);
 
+        // Only this thread may use the stream, and a blocking read would hold up the writes other threads queue.
+        std::deque<std::pair<std::string, std::size_t>> outgoing; // bytes and fragment size, guarded by m_mutex
+        bool                                            dropped = false; // guarded by m_mutex
+        const HookGuard                                 hook_guard{*this};
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_client_open = true;
-            m_write       = [this, &stream](const std::string& bytes) {
-                boost::system::error_code write_error;
-                const std::size_t         fragment = m_fragment.load();
-                stream.binary(true);
-                stream.auto_fragment(fragment != 0);
-                if (fragment != 0)
-                    stream.write_buffer_bytes(fragment);
-                stream.write(net::buffer(bytes), write_error); // a vanished client is not a test failure
+            m_write       = [this, &outgoing](const std::string& bytes) {
+                outgoing.emplace_back(bytes, m_fragment.load());
+                wake();
             };
-            m_close = [&stream] {
-                boost::system::error_code close_error;
-                beast::get_lowest_layer(stream).shutdown(tcp::socket::shutdown_both, close_error);
+            m_close = [this, &dropped] {
+                dropped = true;
+                wake();
             };
             m_cv.notify_all();
         }
 
-        std::string stream_bytes;
-        while (!m_stopping.load()) {
+        beast::flat_buffer message;
+        std::string        stream_bytes;
+        bool               reading = false;
+        bool               open    = true;
+        // Closes the connection and waits for a pending read before its buffers are destroyed.
+        struct ReadGuard {
+            Stream&          stream;
+            net::io_context& io;
+            bool&            reading;
+            bool&            open;
+            ~ReadGuard()
             {
-                std::unique_lock<std::mutex> lock(m_mutex);
-                m_cv.wait(lock, [this] { return !m_stop_reading.load() || m_stopping.load(); });
+                open = false;
+                boost::system::error_code close_error;
+                beast::get_lowest_layer(stream).close(close_error);
+                while (reading)
+                    io.run_one();
             }
-            beast::flat_buffer message;
-            stream.read(message, ec);
-            if (ec)
-                return;
-            stream_bytes += beast::buffers_to_string(message.data());
-            std::size_t consumed = 0;
+        };
+        const ReadGuard read_guard{stream, m_io, reading, open};
+        while (open && !m_stopping.load()) {
+            if (!reading && !m_stop_reading.load()) {
+                stream.async_read(message, [&](const boost::system::error_code& read_error, std::size_t) {
+                    reading = false;
+                    open    = open && !read_error && receive(message, stream_bytes);
+                });
+                reading = true;
+            }
+            m_io.run_one();
             for (;;) {
-                const std::size_t total = packet_length(stream_bytes, consumed);
-                if (total == 0 || consumed + total > stream_bytes.size())
-                    break;
-                const bool keep_open = handle_packet(stream_bytes.substr(consumed, total));
-                consumed += total;
-                if (!keep_open)
-                    return;
+                std::pair<std::string, std::size_t> next;
+                {
+                    std::lock_guard<std::mutex> lock(m_mutex);
+                    if (outgoing.empty()) {
+                        open = open && !dropped;
+                        break;
+                    }
+                    next = std::move(outgoing.front());
+                    outgoing.pop_front();
+                }
+                const auto& [bytes, fragment] = next;
+                stream.auto_fragment(fragment != 0);
+                if (fragment != 0)
+                    stream.write_buffer_bytes(fragment);
+                stream.write(net::buffer(bytes), ec); // a vanished client is not a test failure
             }
-            stream_bytes.erase(0, consumed);
         }
+    }
+
+    // Handles the packets completed by one WebSocket message; false when the session must be closed.
+    bool receive(beast::flat_buffer& message, std::string& stream_bytes)
+    {
+        stream_bytes += beast::buffers_to_string(message.data());
+        message.clear();
+        std::size_t consumed = 0;
+        for (;;) {
+            const std::size_t total = packet_length(stream_bytes, consumed);
+            if (total == 0 || consumed + total > stream_bytes.size())
+                break;
+            const bool keep_open = handle_packet(stream_bytes.substr(consumed, total));
+            consumed += total;
+            if (!keep_open)
+                return false;
+        }
+        stream_bytes.erase(0, consumed);
+        return true;
     }
 
     // Length of the packet starting at `offset`, or 0 when its header is incomplete.
@@ -742,6 +797,8 @@ private:
     TlsIdentity                       m_identity;
     std::optional<net::ssl::context>  m_ssl;
     net::io_context                   m_io;
+    // Keeps m_io from stopping between sessions.
+    net::executor_work_guard<net::io_context::executor_type> m_work{m_io.get_executor()};
     tcp::acceptor                     m_acceptor;
     unsigned short                    m_port = 0;
     std::thread                       m_thread;

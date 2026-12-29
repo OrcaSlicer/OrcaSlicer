@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU TPU 90A @System",
+	"inherits": "NOVTAU TPU 90A @base",
+	"from": "system",
+	"setting_id": "z72TnAiVS5RIpU8c",
+	"instantiation": "true",
+	"compatible_printers": []
+}
