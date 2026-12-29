@@ -1246,3 +1246,61 @@ TEST_CASE("Walls printed in sub-layers of a mixed filament keep the layer height
         }));
     }
 }
+
+TEST_CASE("Thin features keep their walls and their volume in fine layers", "[FineLayers]")
+{
+    // From under one line wide to a little over two, long and as short as a letter, with a 0.42 mm wide outer wall.
+    const double      width  = GENERATE(0.35, 0.5, 0.7, 1.);
+    const double      length = GENERATE(4., 20.);
+    const std::string walls  = GENERATE("classic", "thin", "arachne");
+    CAPTURE(width, length, walls);
+    const auto slice_fin = [&](Print &print, double fine_layer_height) {
+        slice(print, make_cube(length, width, 4.), fine_layer_height,
+              {{"wall_generator", walls == "arachne" ? "arachne" : "classic"},
+               {"detect_thin_wall", walls == "thin" ? "1" : "0"},
+               {"outer_wall_line_width", "0.42"},
+               {"inner_wall_line_width", "0.42"}});
+    };
+    const auto middle_volume = [](const Print &print) {
+        const LayerPaths paths  = paths_of(middle_layer(print));
+        double           volume = 0.;
+        for (const ExtrusionPath *path : paths.at_print_z)
+            volume += extruded_volume(*path);
+        for (const ExtrusionPath *path : paths.under)
+            volume += extruded_volume(*path);
+        return volume;
+    };
+    Print coarse;
+    slice_fin(coarse, 0.);
+    Print fine;
+    slice_fin(fine, pass_height);
+    CHECK_THAT(middle_volume(fine), WithinAbs(middle_volume(coarse), 0.08 * middle_volume(coarse)));
+    if (middle_volume(coarse) > 0.)
+        CHECK_FALSE(paths_of(middle_layer(fine)).under.empty());
+}
+
+TEST_CASE("Z contouring leaves the thinned walls of a fine layer joint alone", "[FineLayers]")
+{
+    // A 14 degree slope, half of it refined: contouring lowers the walls by up to 0.15 mm, more than a pass is high.
+    TriangleMesh pyramid({ {30, 30, 7.5}, {0, 0, 0}, {60, 0, 0}, {60, 60, 0}, {0, 60, 0} },
+                         { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} });
+    Print print;
+    slice_two_sides(print, std::move(pyramid), 30., 1, pass_height, 0., {{"zaa_enabled", "1"}});
+    size_t contoured = 0, thinned = 0;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        const LayerPaths paths = paths_of(*layer);
+        for (const ExtrusionPath *path : paths.at_print_z) {
+            if (path->height < layer->height - 1e-4)
+                ++ thinned;
+            if (! path->z_contoured)
+                continue;
+            ++ contoured;
+            bool positive = true;
+            for (const auto &point : path->polyline.points)
+                positive = positive && path->height + unscale<double>(point.z()) > 0.;
+            CHECK(positive);
+        }
+    }
+    CHECK(contoured > 0);
+    CHECK(thinned > 0);
+}

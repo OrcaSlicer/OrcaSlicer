@@ -44,6 +44,10 @@ static bool contour_extrusion_path(LayerRegion *region, const sla::IndexedMesh &
 	}
 	
 	Layer *layer = region->layer();
+    // Orca: A wall thinned to a fine layer, or over its joint, has no height left to give: lowering it by up to that of
+    // the layer would turn its flow negative.
+    if (layer->has_fine_layers && path.height < layer->height - EPSILON)
+        return false;
 	coordf_t mesh_slice_z = layer->slice_z + mesh.ground_level();
 	coordf_t min_z = region->region().config().zaa_min_z;
 

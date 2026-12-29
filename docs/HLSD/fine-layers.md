@@ -93,6 +93,12 @@ A line of a pass takes the place of a wall of the layer: it is as wide as that
 wall's spacing plus the mean overlap of a thin and a thick line, which keeps the
 outer face on the outline and the inner face against the first wall of the core.
 
+Where a feature is too thin for a loop of these lines, the passes follow the
+walls of the layer instead, at a pass's share of their height and flow. The same
+goes for features the Arachne wall generator or the detection of thin walls fill
+with lines of varying width. A loop of constant width would leave out the former
+and overfill the latter.
+
 Regions refined into the same number of passes with the same outer wall filament
 are refined as one, with the flows of the first of them. The pass count of a
 layer is decided per region, but the depth of the core is decided per layer for
@@ -166,6 +172,11 @@ not time. Islands with wider fine zones or joints keep flat passes.
 Where the top pass lies further in than the layer, the passes leave the top of
 the layer under `print_z`. `Layer::fine_layer_lowered` records these areas, and
 the ironing leaves them out, as there is no top surface there to iron.
+
+### Z contouring
+
+Z contouring bends the walls and top surfaces printed at the layer height. The
+passes stay flat, and so do the walls of the layer thinned over a joint.
 
 ## Data
 

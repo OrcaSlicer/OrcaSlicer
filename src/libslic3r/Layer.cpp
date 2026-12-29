@@ -1075,6 +1075,51 @@ static void make_fine_layer_helices(FineLayerIslands &pass_islands, double pass_
     }
 }
 
+// Orca: Where a layer is too thin for the lines of the passes, which are all of one width, going round it: narrower than
+// `min_width` in every pass. `line_width` is the width of these lines, both scaled.
+static Polygons fine_layer_thin_areas(const Polygons &outline, const std::vector<ExPolygons> &pass_slices, float min_width, float line_width)
+{
+    Polygons thick;
+    for (const ExPolygons &slices : pass_slices)
+        polygons_append(thick, opening(to_polygons(slices), 0.5f * min_width));
+    thick = union_(thick);
+    const float margin = 0.1f * line_width;
+    Polygons    out;
+    for (ExPolygon &thin : opening_ex(diff_ex(outline, offset(thick, margin)), 0.5f * margin))
+        // The tip of a sharp corner is not worth cutting the lines around it.
+        if (thin.area() > double(min_width) * double(line_width) || intersection(offset(thin, 2.f * margin), thick).empty())
+            polygons_append(out, std::move(thin));
+    return out;
+}
+
+// Orca: The walls of the layer over `area`, each as one of the `count` passes that print it in its place.
+static ExtrusionEntityCollection walls_as_fine_layer(const ExtrusionEntityCollection &walls, const Polygons &area, double pass_height, int count)
+{
+    ExtrusionEntityCollection out     = walls.flatten();
+    BoundingBox               extents = get_extents(area);
+    for (const ExtrusionEntity *entity : out.entities)
+        extents.merge(get_extents(entity->as_polyline().points));
+    extents.offset(scale_(1.));
+    remove_extrusions_over(out, diff(Polygons{ extents.polygon() }, area));
+    const auto thin = [pass_height, count](ExtrusionPath &path) {
+        if (path.role() == erOverhangPerimeter)
+            path.set_extrusion_role(erExternalPerimeter);
+        path.height      = float(pass_height);
+        path.mm3_per_mm /= count;
+    };
+    for (ExtrusionEntity *entity : out.entities) {
+        // The outer wall filament prints all lines of a pass.
+        entity->inset_idx = 0;
+        if (auto *loop = dynamic_cast<ExtrusionLoop*>(entity))
+            std::for_each(loop->paths.begin(), loop->paths.end(), thin);
+        else if (auto *multi_path = dynamic_cast<ExtrusionMultiPath*>(entity))
+            std::for_each(multi_path->paths.begin(), multi_path->paths.end(), thin);
+        else if (auto *path = dynamic_cast<ExtrusionPath*>(entity))
+            thin(*path);
+    }
+    return out;
+}
+
 // The outer surface of a refined region is printed in `count` passes, each a 1/count of the layer high and following
 // the outline of the object at its own height. Behind them the layer is printed as it is, at its full height.
 //
@@ -1310,10 +1355,28 @@ void Layer::apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_
         templ.inset_idx     = 0;
         // The lines of each pass by island of the layer.
         FineLayerIslands pass_islands(count);
+        // Where the layer is too thin for a loop of the passes, or for one of a constant width where its own walls vary
+        // in width, the passes follow the walls of the layer instead. Otherwise the feature would be missing or overfilled.
+        const float    line_width = float(fine_ext_flow.scaled_width());
+        const float    min_width  = line_width * (this->object()->config().wall_generator.value == PerimeterGeneratorType::Arachne ? 2.7f :
+                                                  config.detect_thin_wall.value ? 1.6f : 1.f);
+        const Polygons thin_zone  = intersection(zone, fine_layer_thin_areas(outline, pass_slices, min_width, line_width));
+        if (! thin_zone.empty())
+            for (const LayerRegion *other : m_regions)
+                if (other->region().config().outer_wall_filament_id.value == filament) {
+                    const ExtrusionEntityCollection walls = walls_as_fine_layer(other->perimeters, thin_zone, pass_height, count);
+                    for (const ExtrusionEntity *wall : walls.entities)
+                        for (int pass = 0; pass < count; ++ pass) {
+                            auto extrusions = std::make_unique<ExtrusionEntityCollection>();
+                            extrusions->append(*wall);
+                            pass_islands[pass].emplace_back(island_of(lslices, wall->first_point()), std::move(extrusions));
+                        }
+                }
         for (int pass = 0; pass < count; ++ pass) {
             const float      extension = run_on(pass);
-            const ExPolygons pass_zone = extension > 0. && ! joint_areas.empty() ?
-                intersection_ex(union_(zone, intersection(offset(zone, extension), joint_areas)), shell) : union_ex(zone);
+            const Polygons   extended  = extension > 0. && ! joint_areas.empty() ?
+                intersection(union_(zone, intersection(offset(zone, extension), joint_areas)), shell) : zone;
+            const ExPolygons pass_zone = thin_zone.empty() ? union_ex(extended) : diff_ex(extended, thin_zone);
             for (const ExPolygon &island : pass_slices[pass]) {
                 // Concentric lines from the outline of the pass inwards, as far as the zone reaches.
                 auto    extrusions = std::make_unique<ExtrusionEntityCollection>();
