@@ -756,9 +756,10 @@ void GLTexture::render_sub_texture(unsigned int tex_id, float left, float right,
     glsafe(::glDisable(GL_BLEND));
 }
 
-// How copy_from_framebuffer() gets the window's samples into the texture. Copying from the default framebuffer
-// resolves them, but copying from a multisampled framebuffer object fails, and VirtualGL draws the window into one
-// that it reports as framebuffer 0.
+// How copy_from_framebuffer() gets the window's samples into the texture. A resolve blit via a framebuffer object
+// resolves multisampled default framebuffers consistently with SwapBuffers() (including under VirtualGL and drivers
+// where glCopyTexSubImage2D() succeeds without performing the same MSAA resolve); copying is used when
+// non-multisampled or as a fallback when core framebuffers are unavailable.
 enum class ECopyMethod : unsigned char { Unknown, Copy, Blit };
 
 // Resolves the bound read framebuffer into the texture, through framebuffer_id, created on first use. With check,
@@ -797,6 +798,16 @@ static ECopyMethod first_copy(unsigned int tex_id, unsigned int& framebuffer_id,
         glsafe(::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height));
         return ECopyMethod::Copy;
     }
+    // Prefer an explicit MSAA resolve blit when core framebuffers are available: some drivers
+    // (including NVIDIA on Windows) accept glCopyTexSubImage2D() on a multisampled default
+    // framebuffer without performing the same resolve as SwapBuffers(), visibly shifting/darkening
+    // high-frequency surfaces (e.g. textured build plate) between live and SceneCache frames.
+    while (::glGetError() != GL_NO_ERROR) {}
+    if (OpenGLManager::get_framebuffers_type() == OpenGLManager::EFramebufferType::Arb &&
+        blit_into_texture(tex_id, framebuffer_id, width, height, true)) {
+        BOOST_LOG_TRIVIAL(info) << "Resolving the multisampled window framebuffer with a blit";
+        return ECopyMethod::Blit;
+    }
     while (::glGetError() != GL_NO_ERROR) {} // so the check below sees only this copy
     ::glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
     const GLenum error = ::glGetError();
@@ -807,14 +818,8 @@ static ECopyMethod first_copy(unsigned int tex_id, unsigned int& framebuffer_id,
     // Any other error says nothing about the samples.
     if (error != GL_INVALID_OPERATION)
         return ECopyMethod::Unknown;
-    // The blit uses the core framebuffer functions.
-    if (OpenGLManager::get_framebuffers_type() == OpenGLManager::EFramebufferType::Arb &&
-        blit_into_texture(tex_id, framebuffer_id, width, height, true)) {
-        BOOST_LOG_TRIVIAL(info) << "Copying from the multisampled window framebuffer failed; resolving it with a blit instead";
-        return ECopyMethod::Blit;
-    }
     // Nothing resolves the samples: keep the copy.
-    BOOST_LOG_TRIVIAL(warning) << "Neither a copy nor a blit resolves the multisampled window framebuffer";
+    BOOST_LOG_TRIVIAL(warning) << "Neither a blit nor a copy resolves the multisampled window framebuffer";
     return ECopyMethod::Copy;
 }
 
