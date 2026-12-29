@@ -6,6 +6,7 @@
 #include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -481,6 +482,20 @@ TEST_CASE("The G-code that switches the light", "[MoonrakerOpcp]")
     CHECK(gcode({"gcode_macro LIGHT_SWITCH"}, true) == "LIGHT_SWITCH");
     // A name that would not stay one G-code word is not used.
     CHECK(gcode({"output_pin case light", "output_pin z_light"}, true) == "SET_PIN PIN=z_light VALUE=1");
+}
+
+TEST_CASE("What a light's reading says", "[MoonrakerOpcp]")
+{
+    CHECK(light_reading({{"value", 0.4}}) == true);
+    CHECK(light_reading({{"value", 0.0}}) == false);
+    CHECK(light_reading({{"color_data", {{0.0, 0.0, 0.0, 0.0}, {0.0, 0.2, 0.0, 0.0}}}}) == true);
+    CHECK(light_reading({{"color_data", {{0.0, 0.0, 0.0, 0.0}}}}) == false);
+    CHECK(light_reading({{"color_data", {"red", {nullptr, "1"}}}}) == false);
+    for (const json& silent : {json(nullptr), json::object(), json({{"value", nullptr}}), json({{"color_data", nullptr}}),
+                               json({{"color_data", 1.0}})}) {
+        CAPTURE(silent.dump());
+        CHECK_FALSE(light_reading(silent).has_value());
+    }
 }
 
 TEST_CASE("Tools are OPCP's tool block", "[MoonrakerOpcp]")
@@ -1113,6 +1128,14 @@ TEST_CASE("What a command leaves behind", "[MoonrakerOpcp]")
     CHECK_FALSE(command(state, print_command("motors_off")).light_on);
     state.light_on = true;
     CHECK(command(state, led("chamber_light", "off")).light_on == false);
+
+    // A light Klipper reports is what Klipper says it is, and it is set again even when it looks set already
+    state.objects["output_pin caselight"] = {{"value", 1.0}};
+    for (const char* mode : {"on", "off"}) {
+        CAPTURE(mode);
+        CHECK(command(state, led("chamber_light", mode)).kind == Action::Kind::gcode);
+        CHECK_FALSE(command(state, led("chamber_light", mode)).light_on.has_value());
+    }
 }
 
 TEST_CASE("A command the printer cannot take now is refused with a reason", "[MoonrakerOpcp]")

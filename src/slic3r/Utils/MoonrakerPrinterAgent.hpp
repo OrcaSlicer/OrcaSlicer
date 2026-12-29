@@ -491,6 +491,8 @@ private:
     friend struct MoonrakerPrinterAgentTestAccess;
 
     int handle_request(const std::string& dev_id, const std::string& json_str);
+    // Reads the thumbnail URL and estimated print time of a file in the gcodes root into m_printer;
+    // false when its metadata could not be read
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key,
                              uint64_t generation);
 
@@ -645,8 +647,6 @@ private:
 
     bool filaments_changed = false; // a filament object changed and is not re-read yet; stream thread only
     uint64_t filaments_changed_seq = 0; // bumped with it, so a read in flight does not clear a newer change
-    // Reads the thumbnail URL and estimated print time of a file in the gcodes root into m_printer;
-    // false when its metadata could not be read
     std::future<bool>  job_thumbnail_task;    // the read of job_thumbnail_pending, waited for when the stream ends
     std::string        job_thumbnail_pending; // stream thread only, as the six below
     uint64_t           job_thumbnail_pending_generation = 0;
