@@ -7050,19 +7050,12 @@ void TabPrinter::on_preset_loaded()
 
     m_extruder_variant_list = m_config->option<ConfigOptionStrings>("printer_extruder_variant")->values;
 
+    // A project opened on the same base printer keeps the flow types it was saved with.
+    if (std::exchange(m_printer_switched, false) || base_name != m_base_preset_name)
+        m_preset_bundle->load_remembered_nozzle_volume_types(*wxGetApp().app_config);
+
     if (base_name != m_base_preset_name) {
-        bool use_default_nozzle_volume_type = true;
         m_base_preset_name = base_name;
-        std::string prev_nozzle_volume_type = wxGetApp().app_config->get_nozzle_volume_types_from_config(base_name);
-        if (!prev_nozzle_volume_type.empty()) {
-            ConfigOptionEnumsGeneric* nozzle_volume_type_option = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-            if (nozzle_volume_type_option->deserialize(prev_nozzle_volume_type)) {
-                use_default_nozzle_volume_type = false;
-            }
-        }
-        if (use_default_nozzle_volume_type) {
-            m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
-        }
 
         // Changing printer model drops any Filament Track Switch context from the previous
         // printer; clear both device-derived flags so a switch-less printer never inherits a
@@ -8152,6 +8145,9 @@ bool Tab::select_preset(
     bool print_tab     = m_presets->type() == Preset::TYPE_PRINT || m_presets->type() == Preset::TYPE_SLA_PRINT;
     bool printer_tab   = m_presets->type() == Preset::TYPE_PRINTER;
     bool canceled      = false;
+    const std::string      previous_preset_name  = m_presets->get_selected_preset_name();
+    const std::vector<int> previous_volume_types = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    std::vector<int>       flushing_types        = m_preset_bundle->flushing_volume_types();
     bool no_transfer = !can_transfer_changes_to(preset_name);
     bool technology_changed = false;
     m_dependent_tabs.clear();
@@ -8314,9 +8310,12 @@ bool Tab::select_preset(
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
+        const bool printer_switched = printer_tab && m_presets->get_selected_preset_name() != previous_preset_name;
         // Initialize the UI from the current preset.
-        if (printer_tab)
+        if (printer_tab) {
             static_cast<TabPrinter*>(this)->update_pages();
+            static_cast<TabPrinter*>(this)->m_printer_switched = printer_switched;
+        }
 
         if (! is_selected && printer_tab)
         {
@@ -8336,13 +8335,18 @@ bool Tab::select_preset(
         }
 
         // check if there is something in the cache to move to the new selected preset
-        apply_config_from_cache();
+        {
+            // The project still has the previous printer's flushing volumes, which must not be remembered for the new one.
+            PresetBundle::SelectionExportBlocker no_selection_export(*m_preset_bundle);
+            apply_config_from_cache();
+        }
 
         // The plater's config still has the lanes of the previous printer. Comes before update_selections(), so that the
         // flush multipliers remembered for the new printer are used as they are.
         if (printer_tab)
             m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
 
+        bool flushing_volumes_loaded = false;
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
             // A saved project keeps its filaments, and so does an unsaved one using any filament but the first.
@@ -8350,6 +8354,11 @@ bool Tab::select_preset(
             const std::set<int> used   = plater->get_partplate_list().get_extruders();
             const bool keep_project_filaments = !plater->get_project_filename().IsEmpty() || (!used.empty() && used != std::set<int>{1});
             m_preset_bundle->update_selections(*wxGetApp().app_config, keep_project_filaments);
+            const std::string &printer_name = m_presets->get_selected_preset_name();
+            flushing_volumes_loaded = !keep_project_filaments &&
+                wxGetApp().app_config->has_printer_setting(printer_name, "flush_volumes_matrix");
+            if (flushing_volumes_loaded)
+                flushing_types = m_preset_bundle->remembered_flushing_volume_types(*wxGetApp().app_config, printer_name);
             const size_t filament_count = m_preset_bundle->filament_presets.size();
             wxGetApp().plater()->sidebar().on_filament_count_change(filament_count);
             // Model paint and filament assignments past the new count must survive, so switching back restores them.
@@ -8359,6 +8368,13 @@ bool Tab::select_preset(
                 plate_list.get_plate(i)->update_first_layer_print_sequence(filament_count);
         }
         load_current_preset();
+
+        if (printer_switched) {
+            // Loaded volumes saved without flow types are kept, since the user can have typed them in.
+            if (flushing_volumes_loaded && flushing_types.empty())
+                flushing_types = m_preset_bundle->flushing_volume_types();
+            static_cast<TabPrinter*>(this)->on_volume_types_replaced(previous_volume_types, flushing_types);
+        }
 
         // Wait for the settings dialog to close; its edits are still provisional.
         if (printer_tab && is_selected) {
@@ -8503,7 +8519,7 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection *presets /*= nullptr
         else
         {
             //BBS: add project embedded preset relate logic
-            m_preset_bundle->save_changes_for_preset(name, presets->type(), unselected_options, save_to_project);
+            m_preset_bundle->save_changes_for_preset(*wxGetApp().app_config, name, presets->type(), unselected_options, save_to_project);
             //m_preset_bundle->save_changes_for_preset(name, presets->type(), unselected_options);
 
             // If filament preset is saved for multi-material printer preset,
@@ -8983,6 +8999,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
     new_preset->save_info();
 
+    // Comes before update_tab_ui(), which loads the remembered flow types when detaching gave the preset another base.
+    if (m_type == Preset::TYPE_PRINTER && (made_afresh || detach))
+        m_preset_bundle->remember_nozzle_volume_types(*wxGetApp().app_config);
+
     // Mark the print & filament enabled if they are compatible with the currently selected preset.
     // If saving the preset changes compatibility with other presets, keep the now incompatible dependent presets selected, however with a "red flag" icon showing that they are no more compatible.
     m_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
@@ -9376,21 +9396,25 @@ void TabPrinter::set_extruder_volume_type(int extruder_id, NozzleVolumeType type
     onNozzleVolumeTypeSwitch(m_preset_bundle, extruder_id, type);
     updateNozzleCountDisplay(m_preset_bundle, extruder_id, type);
 
+    m_preset_bundle->remember_nozzle_volume_types(*wxGetApp().app_config);
+
     on_value_change((boost::format("nozzle_volume_type#%1%") % extruder_id).str(), int(type));
+}
 
-    //save to app config
-    if (!m_base_preset_name.empty()) {
-        // do not save hybrid flow status to config: it depends on the nozzles currently installed
-        // on the connected printer, so it must not be restored in a later session
-        ConfigOptionEnumsGeneric nozzle_volume_type_option = *m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-        for (size_t i = 0; i < nozzle_volume_type_option.values.size(); i++) {
-            if (nozzle_volume_type_option.values[i] == (int) nvtHybrid)
-                nozzle_volume_type_option.values[i] = (int) nvtStandard;
-        }
-        std::string nozzle_volume_type_str = nozzle_volume_type_option.serialize();
-        wxGetApp().app_config->save_nozzle_volume_types_to_config(m_base_preset_name, nozzle_volume_type_str);
+void TabPrinter::on_volume_types_replaced(const std::vector<int> &previous, const std::vector<int> &flushing_types)
+{
+    const std::vector<int> types       = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    const size_t           count       = std::min<size_t>(types.size(), m_preset_bundle->get_printer_extruder_count());
+    const std::vector<int> calculated  = m_preset_bundle->flushing_volume_types();
+    const bool             recalculate = wxGetApp().app_config->get("auto_calculate_flush") == "all";
+    for (size_t idx = 0; idx < count; ++idx) {
+        // Each plate stores a flow type per filament, which slicing with manual filament grouping reads. With another
+        // number of extruders, a filament can also be fed by another extruder.
+        if (types.size() != previous.size() || types[idx] != previous[idx])
+            wxGetApp().plater()->update_filament_volume_map(int(idx), types[idx]);
+        if (recalculate && (idx >= flushing_types.size() || calculated[idx] != flushing_types[idx]))
+            wxGetApp().plater()->sidebar().auto_calc_flushing_volumes(-1, int(idx));
     }
-
 }
 
 wxSizer* TabPrinter::create_lane_feeds_widget(wxWindow* parent, std::weak_ptr<ConfigOptionsGroup> optgroup)
