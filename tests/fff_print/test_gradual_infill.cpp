@@ -163,6 +163,22 @@ TEST_CASE("Gradual infill pattern support", "[GradualInfill]") {
     CHECK(gradual_infill_spacing_factor(ipGrid, "0") > 0.);
 }
 
+TEST_CASE("Gradual infill leaves gyroid with adaptive density alone", "[GradualInfill]") {
+    // Adaptive density raises the density only next to the surfaces, the interior keeps its own.
+    Slic3r::Print print; Slic3r::Model model;
+    init_print({cube(20)}, print, model, {
+        { "sparse_infill_density",            10 },
+        { "sparse_infill_pattern",            "gyroid" },
+        { "adaptive_infill_mode",             "normal_z" },
+        { "adaptive_infill_interior_density", 5 },
+        { "top_shell_layers",                 3 },
+        { "max_infill_bridge_length",         2 },
+    });
+    print.process();
+    for (const auto &layer : collect_overrides(print))
+        CHECK(layer.empty());
+}
+
 TEST_CASE("Gradual infill densifies gyroid at its real line spacing", "[GradualInfill]") {
     Slic3r::Print print; Slic3r::Model model;
     init_print({cube(20)}, print, model, {
