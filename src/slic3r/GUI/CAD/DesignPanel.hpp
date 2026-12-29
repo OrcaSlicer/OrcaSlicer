@@ -384,7 +384,7 @@ private:
     // while it is not empty, and the sidebar shows it above the card.
     wxString missing_reference_text(Tool t) const;
     void require_references();                     // registers on each card what it needs before Confirm
-    const CardModel* card_of(Tool t) const;        // the tool's card (null for none)
+    CardModel* card_of(Tool t) const;              // the tool's card (null for none)
     void     escape();
     void update_action_bar();   // show the ✓/✗ bar iff a tool or mode is active
     void update_confirm_button();   // grey the ✓ to confirm_enabled()

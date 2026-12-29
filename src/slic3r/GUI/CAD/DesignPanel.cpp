@@ -1824,6 +1824,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
         m_card_models.emplace_back(new CardModel(icon, title));
         box = m_card_models.back().get();
         box->set_sink(m_form);
+        box->Show(false);   // a card shows only while its tool or mode is open
         return box;
     };
 
@@ -3304,49 +3305,6 @@ DesignPanel::DesignPanel(wxWindow* parent)
 
     require_references();
     m_form->SetSizer(root);
-
-    // Start with every tool dialog hidden (only the toolbar + tree + Commit show).
-    m_box_sketch->Show(false);
-    m_box_move->Show(false);
-    m_box_extrude->Show(false);
-    m_box_revolve->Show(false);
-    m_box_sweep->Show(false);
-    m_box_pattern->Show(false);
-    m_box_plane->Show(false);
-    m_box_axis->Show(false);
-    m_box_coordsys->Show(false);
-    m_box_loft->Show(false);
-    m_box_draft->Show(false);
-    m_box_boolean->Show(false);
-    m_box_cut->Show(false);
-    m_box_insert->Show(false);
-    m_box_dressup->Show(false);
-    m_box_hole->Show(false);
-    m_box_thread->Show(false);
-    m_box_shell->Show(false);
-    m_box_surf_extrude->Show(false);
-    m_box_surf_revolve->Show(false);
-    m_box_surf_loft->Show(false);
-    m_box_surf_fill->Show(false);
-    m_box_surf_offset->Show(false);
-    m_box_surf_thicken->Show(false);
-    m_box_value->Show(false);
-    m_box_sketch_session->Show(false);
-    m_box_constraints->Show(false);
-    m_box_expr->Show(false);
-    // A card added to the cards sizer is VISIBLE until something hides it. close_tool()'s
-    // hide-all only runs on a tool switch, so any card missing from THIS block renders
-    // stacked in the sidebar from the moment the tab opens. These eight were wired into
-    // close_tool() but not here, which is what bloated the panel.
-    m_box_transform->Show(false);
-    m_box_mirror->Show(false);
-    m_box_thicken->Show(false);
-    m_box_rib->Show(false);
-    m_box_sheet->Show(false);   // missing here and in close_tool(): the card was on screen from startup and stayed after the tool ended
-    m_box_project->Show(false);
-    m_box_delete_face->Show(false);
-    m_box_helix->Show(false);
-    m_box_mate->Show(false);
 
     m_form->FitInside();
     m_form->SetScrollRate(0, FromDIP(20));   // vertical only, like Prepare's sidebar: never scroll labels out
@@ -5524,6 +5482,8 @@ void DesignPanel::add_imported_sketch(
 void DesignPanel::open_insert_card(const wxString& base_name)
 {
     end_body_move(true);
+    if (CardModel* card = card_of(m_active))
+        card->Show(false);
     m_active = Tool::Insert;
     end_sketch_plane_choice();
     if (m_hdr_insert) m_hdr_insert->SetLabel(base_name);
@@ -13853,6 +13813,8 @@ void DesignPanel::open_tool(Tool t)
         close_tool();
     }
     pick_shown();          // a card opened in place of one that edited a feature picks in the model shown
+    if (CardModel* card = card_of(m_active))
+        card->Show(false);
     m_active = t;
     m_armed_slot = nullptr;      // a slot waits only inside the card that was open when it was armed
     end_sketch_plane_choice();   // after m_active: the Plane card keeps its planes
@@ -13866,38 +13828,8 @@ void DesignPanel::open_tool(Tool t)
     // showing "Body N" while picking stayed unrestricted.
     if (m_viewport) { m_viewport->set_body_translucent(false); m_viewport->set_body_hidden(false);
                       m_viewport->set_xray_focus(t == Tool::CoordSys && m_cs_body ? m_cs_body->GetSelection() - 1 : -1); }
-    m_box_sketch->Show(t == Tool::Sketch);
-    m_box_extrude->Show(t == Tool::Extrude);
-    m_box_dressup->Show(t == Tool::Dressup);
-    m_box_hole->Show(t == Tool::Hole);
-    m_box_thread->Show(t == Tool::Thread);
-    m_box_shell->Show(t == Tool::Shell);
-    m_box_revolve->Show(t == Tool::Revolve);
-    m_box_sweep->Show(t == Tool::Sweep);
-    m_box_pattern->Show(t == Tool::Pattern);
-    m_box_plane->Show(t == Tool::Plane);
-    m_box_axis->Show(t == Tool::Axis);
-    m_box_coordsys->Show(t == Tool::CoordSys);
-    m_box_loft->Show(t == Tool::Loft);
-    m_box_boolean->Show(t == Tool::Boolean);
-    m_box_cut->Show(t == Tool::Cut);
-    m_box_draft->Show(t == Tool::Draft);
-    m_box_surf_extrude->Show(t == Tool::SurfaceExtrude);
-    m_box_surf_revolve->Show(t == Tool::SurfaceRevolve);
-    m_box_surf_loft->Show(t == Tool::SurfaceLoft);
-    m_box_surf_fill->Show(t == Tool::SurfaceFill);
-    m_box_surf_offset->Show(t == Tool::SurfaceOffset);
-    m_box_surf_thicken->Show(t == Tool::ThickenSurface);
-    m_box_transform->Show(t == Tool::Transform);
-    m_box_mirror->Show(t == Tool::Mirror);
-    m_box_thicken->Show(t == Tool::Thicken);
-    m_box_rib->Show(t == Tool::Rib);
-    m_box_sheet->Show(t == Tool::Sheet);
-    m_box_project->Show(t == Tool::Project);
-    m_box_delete_face->Show(t == Tool::DeleteFace);
-    m_box_helix->Show(t == Tool::Helix);
-    m_box_mate->Show(t == Tool::Mate);
-    m_box_insert->Show(t == Tool::Insert);
+    if (CardModel* card = card_of(t))
+        card->Show(true);
     m_box_expr->Show(m_edit_index >= 0);   // expression binding available during edit only
 
     if (t == Tool::Mate) {
@@ -14106,6 +14038,8 @@ void DesignPanel::open_tool(Tool t)
 
 void DesignPanel::close_tool()
 {
+    if (CardModel* card = card_of(m_active))
+        card->Show(false);
     m_active = Tool::None;
     update_cs_snap_markers();
     set_active_tool_btn(nullptr);   // clear the active-tool teal highlight
@@ -14122,38 +14056,6 @@ void DesignPanel::close_tool()
     }
     if (m_viewport) { m_viewport->set_body_translucent(false); m_viewport->set_body_hidden(false); m_viewport->set_xray_focus(-1); }   // restore the opaque solid
     pick_shown();
-    m_box_sketch->Show(false);
-    m_box_extrude->Show(false);
-    m_box_dressup->Show(false);
-    m_box_hole->Show(false);
-    m_box_thread->Show(false);
-    m_box_shell->Show(false);
-    m_box_revolve->Show(false);
-    m_box_sweep->Show(false);
-    m_box_pattern->Show(false);
-    m_box_plane->Show(false);
-    m_box_axis->Show(false);
-    m_box_coordsys->Show(false);
-    m_box_loft->Show(false);
-    m_box_boolean->Show(false);
-    m_box_cut->Show(false);
-    m_box_draft->Show(false);
-    m_box_surf_extrude->Show(false);
-    m_box_surf_revolve->Show(false);
-    m_box_surf_loft->Show(false);
-    m_box_surf_fill->Show(false);
-    m_box_surf_offset->Show(false);
-    m_box_surf_thicken->Show(false);
-    m_box_transform->Show(false);
-    m_box_mirror->Show(false);
-    m_box_thicken->Show(false);
-    m_box_rib->Show(false);
-    m_box_sheet->Show(false);
-    m_box_project->Show(false);
-    m_box_delete_face->Show(false);
-    m_box_helix->Show(false);
-    m_box_mate->Show(false);
-    m_box_insert->Show(false);
     m_box_expr->Show(false);
     m_viewport->clear_preview();
     m_viewport->clear_extrude_gizmo();
@@ -14459,7 +14361,7 @@ void DesignPanel::require_references()
                          _L("Select the unfold to fold back"));
 }
 
-const CardModel* DesignPanel::card_of(Tool t) const
+CardModel* DesignPanel::card_of(Tool t) const
 {
     switch (t) {
     case Tool::Sketch:         return m_box_sketch;
