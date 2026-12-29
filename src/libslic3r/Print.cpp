@@ -3815,7 +3815,7 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
     // A slicing pipeline plugin runs its hook between the objects, so with one active they keep their order.
     // Nothing enforces that rule. In particular, the PrintObjects made from one ModelObject, one per distinct instance
     // transformation, share its ModelVolumes, whose lazily filled caches are not guarded: a step must not fill them
-    // (ModelVolume::is_splittable() is the exception, under a lock).
+    // (ModelVolume::is_splittable() and get_extruders() are the exceptions, under a lock).
     auto for_each_object_step = [this](auto &&needs, auto &&process, auto &&skip) {
         std::vector<PrintObject*> objects;
         for (PrintObject *obj : m_objects)

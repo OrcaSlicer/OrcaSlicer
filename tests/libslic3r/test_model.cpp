@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <map>
 #include <thread>
@@ -186,6 +187,36 @@ TEST_CASE("A part asked from several threads at once whether it can be split ans
         thread.join();
 
     CHECK(std::all_of(answers.begin(), answers.end(), [](char answer) { return answer == 1; }));
+}
+
+TEST_CASE("A painted part asked from several threads at once for its filaments names them all to each", "[Model]")
+{
+    // The G-code export asks while it prepares several layers at a time, and the first to ask fills a cache in the part.
+    // A sphere of many facets keeps the first thread busy while the others ask.
+    Model model;
+    ModelObject *object = model.add_object();
+    ModelVolume *volume = object->add_volume(make_sphere(10., 0.02), ModelVolumeType::MODEL_PART, false);
+    TriangleSelector selector(volume->mesh());
+    selector.set_facet(0, EnforcerBlockerType::Extruder2);
+    selector.set_facet(1, EnforcerBlockerType::Extruder3);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+
+    std::vector<std::vector<int>> answers(8);
+    std::atomic<size_t>           ready{0};
+    std::vector<std::thread>      threads;
+    for (std::vector<int> &answer : answers)
+        threads.emplace_back([volume, &answer, &ready, count = answers.size()] {
+            for (++ ready; ready < count;)
+                std::this_thread::yield();
+            answer = volume->get_extruders();
+        });
+    for (std::thread &thread : threads)
+        thread.join();
+
+    const std::vector<int> expected = volume->get_extruders();
+    REQUIRE(std::count(expected.begin(), expected.end(), 2) == 1);
+    REQUIRE(std::count(expected.begin(), expected.end(), 3) == 1);
+    CHECK(std::count(answers.begin(), answers.end(), expected) == std::ptrdiff_t(answers.size()));
 }
 
 TEST_CASE("Splitting a part with a single solid piece keeps just that piece", "[Model]")
