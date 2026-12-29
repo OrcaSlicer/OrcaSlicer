@@ -1343,6 +1343,19 @@ TEST_CASE("extrude cut from a sketch on top of the body goes into it unless flip
     CHECK_FALSE(doc.features[kept].flip);
 }
 
+TEST_CASE("extrude cut of a profile on a face of the body goes into it unless flip is given", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_box(doc);
+    json cut{{"plane", {{"body", 0}, {"face", face_facing(doc, Vec3d(0, 0, 1))}}},
+             {"width", 10}, {"height", 10}, {"distance", 4}, {"operation", "cut"}};
+
+    const int e = GUI::Mcp::cad_plane_extrude(doc, cut)("Sketch", "Extrude");
+    CHECK(doc.features[e].flip);
+    REQUIRE(doc.recompute());
+    CHECK_THAT(GeometryEngine::mass_properties(doc.bodies.at(0).shape).volume, WithinAbs(40.0 * 20.0 * 10.0 - 10.0 * 10.0 * 4.0, 1e-6));
+}
+
 TEST_CASE("an old argument is refused, not ignored", "[Mcp][CAD]")
 {
     const GUI::CommandCatalog catalog = cad_catalog();
