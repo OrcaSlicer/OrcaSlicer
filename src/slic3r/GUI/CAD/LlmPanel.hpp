@@ -46,12 +46,12 @@ private:
     void set_busy(bool busy);
     void add_files(const std::vector<std::string>& paths);
     void paste_image();
-    void forget_pasted_images();   // removes that folder
+    LlmConversation& conversation();   // the current one, started if there is none
     void refresh_attachments();
     void build_settings();   // the settings section, shown by the Settings button
     void refresh_header();   // agent + model, ready dot, setup hint
     void show_examples(bool on);
-    void on_tool(const std::string& raw);
+    void on_tool(const LlmEvent& e);
     void render();           // redraw the chat (web view, or the plain log when there is none)
 
     wxTextCtrl*   m_log    = nullptr;   // fallback when the platform has no web view
@@ -65,7 +65,6 @@ private:
     wxCheckBox*   m_view   = nullptr;
     wxStaticText* m_files_lbl = nullptr;
     std::vector<std::string> m_files;   // attached files for the next message
-    std::string              m_paste_dir;   // the private folder of this chat's pasted images ("" until one is pasted)
     wxStaticText* m_status = nullptr;
     wxStaticText* m_agent_lbl = nullptr;   // header: "opencode · model"
     wxStaticText* m_setup_lbl = nullptr;   // header: why the agent is not ready
@@ -84,7 +83,7 @@ private:
     std::function<size_t()>     m_end_turn;
     std::function<void()>       m_undo_turn;
     std::shared_ptr<LlmAgentRun> m_run;
-    std::string  m_session_id;
+    std::shared_ptr<LlmConversation> m_conversation;   // the agent, its session and private folder; null until needed
     bool         m_busy          = false;
     // Callbacks outlive the panel only as long as this flag: a turn that finishes after the panel is gone does nothing.
     std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);

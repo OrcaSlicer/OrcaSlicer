@@ -2400,8 +2400,9 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
         UiNode node;
         node.kind    = kind.empty() ? "panel" : kind;
         node.cls     = short_class(w);
-        node.value   = value_of(w);
-        node.label   = label == node.value ? std::string() : label;
+        const std::string value = value_of(w);
+        node.value   = !value.empty() && is_secret_field(w) ? std::string("******") : redacted_value(w, value);
+        node.label   = label == value ? std::string() : label;
         node.name    = name;
         node.option  = option_key_of(w);
         node.enabled = check_part(w)->IsEnabled();

@@ -152,42 +152,6 @@ wxTextEntry* field_entry(wxWindow* w)
     return dynamic_cast<wxTextEntry*>(w);
 }
 
-// A field whose value is a secret: password style, a setting for a password or key, or a field its
-// dialog names kSecretField (a printer's access code, which it shows in plain text).
-bool is_secret_field(wxWindow* w)
-{
-    auto* inner = dynamic_cast<wxWindow*>(field_entry(w));
-    if (w->GetName() == kSecretField || (inner != nullptr && inner->GetName() == kSecretField))
-        return true;
-    if (inner != nullptr && inner->HasFlag(wxTE_PASSWORD))
-        return true;
-    return is_secret_key(option_key_of(w));
-}
-
-// A field's value without the credentials the URLs in it carry, each word of it on its own. A host
-// setting's value without a scheme counts as a URL too: the print hosts put http:// before it and sign
-// in with its user:password@.
-std::string redacted_value(wxWindow* w, const std::string& value)
-{
-    const bool  host = value.find('@') != std::string::npos && lower(option_key_of(w)).find("host") != std::string::npos;
-    std::string out;
-    for (std::size_t i = 0; i < value.size();) {
-        const bool        space = std::isspace(static_cast<unsigned char>(value[i])) != 0;
-        std::size_t       end   = i;
-        while (end < value.size() && (std::isspace(static_cast<unsigned char>(value[end])) != 0) == space)
-            ++end;
-        const std::string word = value.substr(i, end - i);
-        if (!space && word.find("://") != std::string::npos)
-            out += redact_url(word);
-        else if (!space && host && word.find('@') != std::string::npos)
-            out += redact_url("http://" + word).substr(std::char_traits<char>::length("http://"));
-        else
-            out += word;
-        i = end;
-    }
-    return out;
-}
-
 // A toggle's mark: [x] / [ ] / [-] for a checkbox or switch, (*) / ( ) for a radio button.
 std::string toggle_mark(wxWindow* w, const std::string& kind)
 {
@@ -500,6 +464,44 @@ std::string selector_line(const std::vector<std::string>& options, int selected)
         out += (i == 0 ? "" : " | ") + std::string(int(i) == selected ? "(*) " : "( ) ") + options[i];
     return out;
 }
+
+// A field whose value is a secret: password style, a setting for a password or key, or a field its
+// dialog names kSecretField (a printer's access code, which it shows in plain text).
+bool is_secret_field(wxWindow* w)
+{
+    auto* inner = dynamic_cast<wxWindow*>(field_entry(w));
+    if (w->GetName() == kSecretField || (inner != nullptr && inner->GetName() == kSecretField))
+        return true;
+    if (inner != nullptr && inner->HasFlag(wxTE_PASSWORD))
+        return true;
+    return is_secret_key(option_key_of(w));
+}
+
+// A setting's value without the credentials the URLs in it carry, each word of it on its own. A host
+// setting's value without a scheme counts as a URL too: the print hosts put http:// before it and sign
+// in with its user:password@.
+std::string redact_setting_value(const std::string& key, const std::string& value)
+{
+    const bool  host = value.find('@') != std::string::npos && lower(key).find("host") != std::string::npos;
+    std::string out;
+    for (std::size_t i = 0; i < value.size();) {
+        const bool        space = std::isspace(static_cast<unsigned char>(value[i])) != 0;
+        std::size_t       end   = i;
+        while (end < value.size() && (std::isspace(static_cast<unsigned char>(value[end])) != 0) == space)
+            ++end;
+        const std::string word = value.substr(i, end - i);
+        if (!space && word.find("://") != std::string::npos)
+            out += redact_url(word);
+        else if (!space && host && word.find('@') != std::string::npos)
+            out += redact_url("http://" + word).substr(std::char_traits<char>::length("http://"));
+        else
+            out += word;
+        i = end;
+    }
+    return out;
+}
+
+std::string redacted_value(wxWindow* w, const std::string& value) { return redact_setting_value(option_key_of(w), value); }
 
 bool is_secret_key(const std::string& key)
 {

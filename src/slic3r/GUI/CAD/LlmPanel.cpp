@@ -11,7 +11,6 @@
 #include "slic3r/GUI/NativeCommands.hpp"
 #include <boost/log/trivial.hpp>
 #include "libslic3r/AppConfig.hpp"
-#include <regex>
 #include "slic3r/GUI/Widgets/WebView.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/webview.h>
@@ -31,6 +30,7 @@
 #include <wx/stdpaths.h>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <boost/system/error_code.hpp>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/textctrl.h>
@@ -57,21 +57,6 @@
 namespace Slic3r { namespace GUI {
 
 namespace {
-// The commands one tool event ran, in the order it ran them: "solid_extrude" for "solid_extrude  {json}". opencode wraps calls in JavaScript,
-// so they are read out of `tools["orcaslicer"].tool_call({tool: "name"`. A call of tool_list or tool_describe is the agent finding its way,
-// not shown.
-std::vector<std::string> action_names(const std::string& raw)
-{
-    std::vector<std::string> v;
-    if (raw.rfind("execute", 0) == 0 || raw.rfind("search", 0) == 0) {
-        static const std::regex re("orcaslicer\"\\]\\.tool_call\\(\\{[^}]*?tool\"?\\s*:\\s*[\"']([A-Za-z0-9_]+)");
-        for (std::sregex_iterator it(raw.begin(), raw.end(), re), end; it != end; ++it) v.push_back((*it)[1]);
-    } else if (const size_t sp = raw.find("  "); !raw.empty()) {
-        const std::string n = raw.substr(0, sp);
-        if (n != "tool_list" && n != "tool_describe") v.push_back(n);
-    }
-    return v;
-}
 wxString words(std::string n)
 {
     std::replace(n.begin(), n.end(), '_', ' ');
@@ -191,7 +176,14 @@ LlmPanel::LlmPanel(wxWindow* parent, std::function<void()> begin_turn, std::func
     });
     Bind(wxEVT_SHOW, [this](wxShowEvent& e) { if (e.IsShown()) refresh_header(); e.Skip(); });
     refresh_header();
-    m_files_lbl->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) { m_files.clear(); refresh_attachments(); });
+    m_files_lbl->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent&) {
+        // A pasted image that is taken back leaves the folder the agent reads.
+        boost::system::error_code ec;
+        for (const std::string& f : m_files)
+            if (m_conversation && m_conversation->holds(f)) boost::filesystem::remove(f, ec);
+        m_files.clear();
+        refresh_attachments();
+    });
     m_attach->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
         wxFileDialog dlg(this, _L("Attach files"), wxEmptyString, wxEmptyString, _L("All files") + "|*",
                          wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
@@ -225,14 +217,21 @@ LlmPanel::~LlmPanel()
 {
     *m_alive = false;
     if (m_run) m_run->cancel();
-    llm_agent_forget(m_session_id);
-    forget_pasted_images();
+    if (m_conversation) m_conversation->remove();   // now: a run being cancelled still holds it
 }
 
-void LlmPanel::forget_pasted_images()
+// The selected agent's id.
+static std::string chosen_agent()
 {
-    if (!m_paste_dir.empty()) llm_cli_forget(m_paste_dir);
-    m_paste_dir.clear();
+    const AppConfig*  c     = wxGetApp().app_config;
+    const std::string agent = c ? c->get("llm_agent") : std::string();
+    return agent.empty() ? llm_agents().front().id : agent;
+}
+
+LlmConversation& LlmPanel::conversation()
+{
+    if (!m_conversation) m_conversation = std::make_shared<LlmConversation>(chosen_agent());
+    return *m_conversation;
 }
 
 // The settings live here, in the pane, not in Preferences: a tab in the Preferences row pushed the Developer tab out of view, and the
@@ -251,20 +250,18 @@ void LlmPanel::build_settings()
         grid->Add(l, 0, wxALIGN_CENTER_VERTICAL);
         grid->Add(w, 1, wxEXPAND);
     };
-    static const std::vector<std::pair<const char*, const char*>> agents = {
-        {"claude", "Claude Code"}, {"opencode", "opencode"}, {"agy", "Antigravity (agy)"}, {"codex", "Codex (OpenAI)"},
-        {"anthropic", "Anthropic API"}, {"openai", "OpenAI-compatible API"}, {"ollama", "Ollama (local)"}};
+    const std::vector<LlmAgentChoice> agents = llm_agents();
     auto* agent = new wxChoice(m_settings, wxID_ANY);
     int sel = 0;
     for (size_t i = 0; i < agents.size(); ++i) {
-        agent->Append(wxString::FromUTF8(agents[i].second));
-        if (cfg && cfg->get("llm_agent") == agents[i].first) sel = int(i);
+        agent->Append(wxString::FromUTF8(agents[i].label));
+        if (cfg && cfg->get("llm_agent") == agents[i].id) sel = int(i);
     }
     agent->SetSelection(sel);
-    row(_L("Agent"), agent, _L("Claude Code runs with only the three discovery tools of the app's MCP server and file reading. opencode, agy and Codex run with their own private config: every tool is denied except the app's MCP server and reading files (no shell). The API agents run the tool loop inside this app."));
-    agent->Bind(wxEVT_CHOICE, [this, agent](wxCommandEvent&) {
+    row(_L("Agent"), agent, _L("A local agent CLI runs with a private config: it gets the app's MCP server and may read the files you attach, with no shell and no writing. The API agents run the tool loop inside this app. Another agent starts a new conversation with the next message."));
+    agent->Bind(wxEVT_CHOICE, [this, agent, agents](wxCommandEvent&) {
         const int i = agent->GetSelection();
-        if (i >= 0 && i < int(agents.size()) && wxGetApp().app_config) wxGetApp().app_config->set("llm_agent", agents[size_t(i)].first);
+        if (i >= 0 && i < int(agents.size()) && wxGetApp().app_config) wxGetApp().app_config->set("llm_agent", agents[size_t(i)].id);
         // The fields show the new agent's own values.
         if (wxGetApp().app_config)
             for (const auto& f : m_per_agent) f.first->ChangeValue(wxString::FromUTF8(llm_setting(*wxGetApp().app_config, f.second)));
@@ -406,8 +403,7 @@ void LlmPanel::paste_image()
     wxTheClipboard->Close();
     if (!got) return;
     namespace fs = boost::filesystem;
-    if (m_paste_dir.empty()) m_paste_dir = llm_new_paste_dir().string();
-    const fs::path file = fs::path(m_paste_dir) / fs::unique_path("paste-%%%%-%%%%.png");
+    const fs::path file = conversation().files_dir() / fs::unique_path("paste-%%%%-%%%%.png");
     if (bmp.GetBitmap().ConvertToImage().SaveFile(wxString::FromUTF8(file.string()), wxBITMAP_TYPE_PNG))
         add_files({file.string()});
 }
@@ -416,20 +412,19 @@ void LlmPanel::refresh_header()
 {
     AppConfig* c = wxGetApp().app_config;
     const std::string agent = c ? c->get("llm_agent") : std::string();
-    const bool oc = agent == "opencode";
-    const bool ag = agent == "agy";
-    const bool cx = agent == "codex";
+    const std::unique_ptr<LlmCliAgent> cli = llm_cli_agent(agent);   // null for an API agent
+    const wxString label = wxString::FromUTF8(llm_agent_label(agent));
     const std::string model = c ? llm_setting(*c, "llm_model") : std::string();
     // window_screenshot answers with an image, which only the CLI agents pass on to the model.
     m_view->Show(!llm_agent_is_api(agent));
     if (llm_agent_is_api(agent)) m_view->SetValue(false);
-    m_agent_lbl->SetLabel(wxString::FromUTF8(agent == "anthropic" ? "Anthropic API" : agent == "openai" ? "OpenAI-compatible API" : agent == "ollama" ? "Ollama" : oc ? "opencode" : ag ? "Antigravity" : cx ? "Codex" : "Claude Code") + (model.empty() ? wxString() : wxString::FromUTF8(" \xC2\xB7 ") + wxString::FromUTF8(model)));
+    m_agent_lbl->SetLabel(label + (model.empty() ? wxString() : wxString::FromUTF8(" \xC2\xB7 ") + wxString::FromUTF8(model)));
     wxString why;
     if (llm_agent_is_api(agent)) {
         if (agent != "ollama" && !llm_api_key_present(agent)) why = _L("No API key. Open the settings to set it.");
         else if (model.empty()) why = _L("Choose a model. Open the settings.");
-    } else if (llm_agent_executable().empty()) why = oc ? _L("opencode was not found. Open the settings to point to it.") : ag ? _L("agy was not found. Open the settings to point to it.") : cx ? _L("codex was not found. Open the settings to point to it.") : _L("Claude Code was not found. Open the settings to point to it.");
-    else if (oc && model.empty()) why = _L("opencode needs a model (provider/model). Open the settings.");
+    } else if (llm_agent_executable().empty()) why = format_wxstr(_L("%1% was not found. Open the settings to point to it."), label);
+    else if (cli && cli->needs_model() && model.empty()) why = format_wxstr(_L("%1% needs a model (provider/model). Open the settings."), label);
     m_setup_lbl->SetLabel(why);
     m_setup_lbl->Show(!why.empty());
     m_setup_lbl->Wrap(std::max(FromDIP(200), GetClientSize().x - FromDIP(16)));
@@ -445,21 +440,20 @@ void LlmPanel::show_examples(bool on)
     Layout();
 }
 
-void LlmPanel::on_tool(const std::string& raw)
+void LlmPanel::on_tool(const LlmEvent& e)
 {
-    for (const std::string& n : action_names(raw)) {
+    for (const std::string& n : e.commands) {
+        if (n == "tool_list" || n == "tool_describe") continue;   // the agent finding its way
         m_turn.note(NativeCommands::instance(), n);
         append(wxString::FromUTF8("  \xE2\x80\xA2 ") + words(n) + "\n", LlmLineKind::Tool, is_read_only(n));
         m_status->SetLabel(words(n) + "...");
     }
-    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(raw) + "\n", LlmLineKind::Tool, true);
+    if (m_raw->GetValue()) append(wxString("      ") + wxString::FromUTF8(e.text) + "\n", LlmLineKind::Tool, true);
 }
 
 void LlmPanel::new_chat()
 {
-    llm_agent_forget(m_session_id);
-    forget_pasted_images();
-    m_session_id.clear();
+    m_conversation.reset();
     m_hist.clear();
     m_result->Hide();
     show_examples(true);
@@ -479,6 +473,20 @@ void LlmPanel::send()
     const wxString text = m_input->GetValue().Trim().Trim(false);
     if (text.IsEmpty()) return;
     m_input->Clear();
+    // A session belongs to the agent that started it: another agent starts its own, taking over the images pasted for this message.
+    if (m_conversation && m_conversation->agent() != chosen_agent()) {
+        auto next = std::make_shared<LlmConversation>(chosen_agent());
+        boost::system::error_code ec;
+        for (std::string& f : m_files)
+            if (m_conversation->holds(f)) {
+                const boost::filesystem::path to = next->files_dir() / boost::filesystem::path(f).filename();
+                boost::filesystem::rename(f, to, ec);
+                if (!ec) f = to.string();
+            }
+        m_conversation = std::move(next);
+        if (!m_hist.empty()) append(_L("New agent: it does not see the messages above.") + "\n", LlmLineKind::Tool);
+    }
+    conversation();
     append(text, LlmLineKind::User);
     if (m_begin_turn) m_begin_turn();
     m_turn = LlmTurnStats();
@@ -495,14 +503,13 @@ void LlmPanel::send()
     refresh_attachments();
 
     std::weak_ptr<bool> alive = m_alive;
-    m_run = llm_agent_start(input, m_session_id,
+    m_run = llm_agent_start(input, m_conversation,
         [this, alive](const LlmEvent& e) {
             if (alive.expired() || !*alive.lock()) return;
             switch (e.kind) {
             case LlmEvent::Text:   append(wxString::FromUTF8(e.text) + "\n", LlmLineKind::Reply); break;
-            case LlmEvent::Tool:   on_tool(e.text); break;
+            case LlmEvent::Tool:   on_tool(e); break;
             case LlmEvent::Result:
-                if (!e.session_id.empty()) m_session_id = e.session_id;
                 if (e.error) append(wxString::FromUTF8(e.text) + "\n", LlmLineKind::Error);
                 break;
             }

@@ -7,20 +7,27 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <boost/process.hpp>
 #include <boost/system/error_code.hpp>
 #include <wx/stdpaths.h>
+#include <wx/string.h>
+#include <wx/utils.h>
 
+#include <algorithm>
 #include <atomic>
-#include <cstdlib>
+#include <cctype>
 #include <exception>
-#include <fstream>
+#include <ios>
+#include <iterator>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -80,7 +87,83 @@ private:
 
 std::atomic<bool> g_busy{false};
 
+std::string home_dir() { return std::string(wxGetHomeDir().ToUTF8()); }
+
+// The files design_import_step is for: the app reads them itself, so they are not copied for the agent to read.
+bool is_cad_file(const fs::path& file)
+{
+    std::string ext = file.extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    static const char* const cad[] = {".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".sldprt", ".sldasm", ".f3d", ".ipt", ".iam",
+                                      ".fcstd", ".3dm", ".x_t", ".x_b", ".sat", ".stl", ".obj", ".3mf", ".amf"};
+    return std::find(std::begin(cad), std::end(cad), ext) != std::end(cad);
+}
+
 } // namespace
+
+std::vector<LlmAgentChoice> llm_agents()
+{
+    std::vector<LlmAgentChoice> all;
+    for (const std::string& id : llm_cli_agent_ids()) all.push_back({id, llm_cli_agent(id)->label()});
+    for (const auto& p : llm_api_providers()) all.push_back({p.first, p.second});
+    return all;
+}
+
+std::string llm_agent_label(const std::string& id)
+{
+    const std::vector<LlmAgentChoice> all = llm_agents();
+    for (const LlmAgentChoice& a : all)
+        if (a.id == id) return a.label;
+    return all.front().label;
+}
+
+const fs::path& LlmConversation::dir()
+{
+    std::call_once(m_made, [this]() {
+        m_dir = fs::temp_directory_path() / fs::unique_path("orca-llm-%%%%-%%%%");
+        fs::create_directories(m_dir);
+        boost::system::error_code ec;
+        fs::permissions(m_dir, fs::owner_all, ec);   // before anything is written into it
+    });
+    return m_dir;
+}
+
+fs::path LlmConversation::files_dir()
+{
+    const fs::path files = dir() / "files";
+    fs::create_directories(files);
+    return files;
+}
+
+bool LlmConversation::holds(const std::string& file) const
+{
+    boost::system::error_code ec;
+    return !m_dir.empty() && fs::equivalent(fs::path(file).parent_path(), m_dir / "files", ec);
+}
+
+std::string LlmConversation::take(const std::string& file)
+{
+    const fs::path from(file);
+    if (holds(file) || is_cad_file(from)) return file;
+    boost::system::error_code ec;
+    boost::nowide::ifstream   in(file, std::ios::binary);
+    if (!fs::is_regular_file(from, ec) || !in) throw std::runtime_error("the attachment cannot be read: " + file);
+    fs::path to = files_dir() / from.filename();
+    for (int n = 2; fs::exists(to); ++n)
+        to = files_dir() / (from.stem().string() + "-" + std::to_string(n) + from.extension().string());
+    boost::nowide::ofstream out(to.string(), std::ios::binary);
+    if (in.peek() != std::char_traits<char>::eof()) out << in.rdbuf();   // an empty file would set failbit
+    if (!out) throw std::runtime_error("the attachment cannot be copied: " + file);
+    return to.string();
+}
+
+void LlmConversation::remove()
+{
+    if (llm_agent_is_api(m_agent)) llm_api_forget(session_id);
+    session_id.clear();
+    boost::system::error_code ec;
+    if (!m_dir.empty()) fs::remove_all(m_dir, ec);   // a link in it (a CLI's sign-in) is removed, not what it points to
+}
 
 std::string llm_setting_key(const std::string& key, const std::string& agent) { return key + "." + agent; }
 
@@ -107,24 +190,27 @@ std::string llm_agent_executable()
     if (cfg == nullptr) return {};
     const std::unique_ptr<LlmCliAgent> cli = llm_cli_agent(selected_agent(*cfg));
     const std::string name = cli ? cli->id() : "claude";
+    const std::string home = home_dir();
     fs::path exe = llm_setting(*cfg, "llm_cli_path");
     if (exe.empty()) exe = bp::search_path(name);
     // A desktop launcher does not run the shell profile, so PATH often lacks where the installer put the CLI.
     if (exe.empty())
         for (const char* d : {"/.local/bin", "/.claude/local", "/.npm-global/bin", "/.bun/bin", "/.opencode/bin"})
-            if (const char* home = std::getenv("HOME"); home && fs::exists(fs::path(home + std::string(d)) / name)) { exe = fs::path(home + std::string(d)) / name; break; }
+            if (fs::exists(fs::path(home + d) / name)) { exe = fs::path(home + d) / name; break; }
     if (exe.empty() && fs::exists("/usr/local/bin/" + name)) exe = "/usr/local/bin/" + name;
     return (!exe.empty() && fs::exists(exe)) ? exe.string() : std::string();
 }
 
-std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, const std::string& session_id, std::function<void(const LlmEvent&)> on_event,
+std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, std::shared_ptr<LlmConversation> conversation,
+                                             std::function<void(const LlmEvent&)> on_event,
                                              std::function<void(bool, const std::string&)> done)
 {
     if (g_busy.exchange(true)) { done(false, "an agent run is already in progress"); return nullptr; }
 
     // Everything read from Preferences is copied here: the worker must not touch app_config.
     const AppConfig&  cfg   = *wxGetApp().app_config;
-    const std::string agent = selected_agent(cfg);
+    const std::string agent      = conversation->agent();
+    const std::string session_id = conversation->session_id;
     const bool        api   = llm_agent_is_api(agent);
     const std::shared_ptr<LlmCliAgent> cli(api ? nullptr : llm_cli_agent(agent).release());
     const std::string api_url = llm_setting(cfg, "llm_api_url");
@@ -134,6 +220,7 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, const st
     settings.model  = llm_setting(cfg, "llm_model");
     settings.extra  = llm_setting(cfg, "llm_cli_args");
     settings.bridge = bridge_command();
+    settings.home   = home_dir();
     std::string why_off;
     settings.endpoint = llm_mcp_endpoint(why_off);   // UI thread
     std::string problem;
@@ -148,7 +235,12 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, const st
         bool        ok = false;
         std::string err;
         auto post = [](std::function<void()> f) { wxGetApp().CallAfter(std::move(f)); };
-        const auto emit = [post, on_event](const LlmEvent& e) { post([on_event, e]() { on_event(e); }); };
+        const auto emit = [post, on_event, conversation](const LlmEvent& e) {
+            post([on_event, conversation, e]() {
+                if (e.kind == LlmEvent::Result && !e.session_id.empty()) conversation->session_id = e.session_id;
+                on_event(e);
+            });
+        };
         if (api) {
             // No child process: the app runs the tool loop itself against its own MCP endpoint (LlmApi.cpp).
             LlmApiRequest rq;
@@ -166,11 +258,15 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, const st
             post([done, ok, err]() { done(ok, err); });
             return;
         }
-        const fs::path scratch = fs::temp_directory_path() / fs::unique_path("orca-llm-%%%%-%%%%");
-        const fs::path errf    = scratch.string() + ".err";
-        LlmCliLaunch   launch;
+        fs::path     errf;
+        LlmCliLaunch launch;
         try {
-            launch = cli->prepare(settings, input, session_id, scratch);
+            const fs::path dir = conversation->dir();
+            errf = dir / "stderr.txt";
+            LlmTurnInput given = input;
+            for (std::string& f : given.files) f = conversation->take(f);
+            cli->check_executable(settings);
+            launch = cli->prepare(settings, given, session_id, dir);
             std::vector<std::string> args = launch.args;
             // Extra arguments go before the prompt where the CLI takes it last (Codex), else at the end.
             const std::vector<std::string> extra = split_args(settings.extra);
@@ -180,39 +276,37 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, const st
             bp::ipstream    out;
             bp::environment env = boost::this_process::environment();
             for (const auto& kv : launch.env) env[kv.first] = kv.second;
-            bp::child c(fs::path(settings.exe), bp::args(args), bp::env = env,
-                        bp::start_dir = launch.start_dir.empty() ? fs::temp_directory_path() : fs::path(launch.start_dir),
-                        bp::std_out > out, bp::std_err > errf.string(), bp::std_in.close());
-            run->set_child(&c);
+            const fs::path exe = settings.exe, start = launch.start_dir;
+            std::unique_ptr<bp::child> c;
+            if (launch.stdin_file.empty())
+                c = std::make_unique<bp::child>(exe, bp::args(args), bp::env = env, bp::start_dir = start, bp::std_out > out,
+                                                bp::std_err > errf.string(), bp::std_in.close());
+            else
+                c = std::make_unique<bp::child>(exe, bp::args(args), bp::env = env, bp::start_dir = start, bp::std_out > out,
+                                                bp::std_err > errf.string(), bp::std_in < launch.stdin_file.string());
+            run->set_child(c.get());
             std::string line;
             while (std::getline(out, line)) cli->line(line, emit);
-            c.wait();
+            c->wait();
             run->set_child(nullptr);
             cli->finish(run->cancelled(), emit);
-            ok = cli->replied() && c.exit_code() == 0;
+            ok = cli->replied() && c->exit_code() == 0;
             if (run->cancelled()) err = "stopped";
             else if (!ok) {
-                std::ifstream in(errf.string());
+                boost::nowide::ifstream in(errf.string());
                 std::stringstream ss; ss << in.rdbuf();
-                err = cli->failure(ss.str(), c.exit_code());
+                err = cli->failure(ss.str(), c->exit_code());
             }
         } catch (const std::exception& e) {
             err = e.what();
         }
         boost::system::error_code ec;
         for (const fs::path& p : launch.scratch) fs::remove_all(p, ec);
-        fs::remove(errf, ec);
-        // A conversation that never began leaves no private folder behind; one that did is dropped by llm_agent_forget().
-        if (!ok && session_id.empty() && !launch.session_dir.empty()) llm_cli_forget(launch.session_dir);
+        if (!errf.empty()) fs::remove(errf, ec);
         g_busy = false;
         post([done, ok, err]() { done(ok, err); });
     }).detach();
     return run;
-}
-
-void llm_agent_forget(const std::string& session_id)
-{
-    if (!llm_cli_forget(session_id)) llm_api_forget(session_id);
 }
 
 void llm_agent_run(const std::string& prompt, std::function<void(bool, const std::string&)> done)
@@ -220,7 +314,7 @@ void llm_agent_run(const std::string& prompt, std::function<void(bool, const std
     auto reply = std::make_shared<std::string>();
     LlmTurnInput input;
     input.text = prompt;
-    llm_agent_start(input, "",
+    llm_agent_start(input, std::make_shared<LlmConversation>(selected_agent(*wxGetApp().app_config)),
         [reply](const LlmEvent& e) { if (e.kind == LlmEvent::Result) *reply = e.text; },
         [reply, done](bool ok, const std::string& err) { done(ok, ok ? *reply : err); });
 }

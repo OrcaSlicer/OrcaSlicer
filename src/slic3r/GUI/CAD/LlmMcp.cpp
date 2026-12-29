@@ -99,6 +99,18 @@ std::string llm_call_refusal(const CommandCatalog& catalog, const std::string& n
     return {};
 }
 
+namespace {
+
+// Every text under a setting's value, without the credentials an address in it carries (print_host: user:password@host).
+void redact_addresses(const std::string& key, json& value)
+{
+    if (value.is_string()) value = Mcp::redact_setting_value(key, value.get<std::string>());
+    else if (value.is_structured())
+        for (json& v : value) redact_addresses(key, v);
+}
+
+} // namespace
+
 void llm_mask_secrets(json& data)
 {
     if (data.is_array()) {
@@ -114,6 +126,8 @@ void llm_mask_secrets(json& data)
         const std::string& name   = it.key();
         const bool         names  = name == "key" || name == "type" || name == "label" || name == "category" || name == "where" || name == "meta";
         if (Mcp::is_secret_key(name) || (item && !names)) v = "(hidden)";
+        else if (data.contains("key") && data["key"].is_string() && !names) redact_addresses(data["key"].get<std::string>(), v);
+        else if (v.is_string()) redact_addresses(name, v);
         else llm_mask_secrets(v);
     }
 }
