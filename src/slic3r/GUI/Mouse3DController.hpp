@@ -262,9 +262,6 @@ private:
     static bool handle_packet_translation(const DataPacketRaw& packet, const Params &params, State &state_in_out);
     static bool handle_packet_rotation(const DataPacketRaw& packet, unsigned int first_byte, const Params &params, State &state_in_out);
     static bool handle_packet_button(const DataPacketRaw& packet, unsigned int packet_size, const Params &params, State &state_in_out);
-    // Queues the calibrated reading as translation and / or rotation. Returns true if anything was queued.
-    static bool append_calibrated(const Params& params, State& state, const SpaceMouseCalibration::Raw& raw,
-                                  SpaceMouseCalibration::Path path, bool translation, bool rotation);
 #endif /* __APPLE__ */
 };
 

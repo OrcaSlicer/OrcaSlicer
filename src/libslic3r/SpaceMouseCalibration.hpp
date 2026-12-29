@@ -1,6 +1,7 @@
 #pragma once
 
-// Guided 3D mouse calibration: rest bias, dead zone, per-direction full scale and the device-to-canonical axis assignment.
+// Guided 3D mouse calibration: rest bias, dead zone and per-direction full scale of each raw device axis.
+// It corrects the raw reading only; Mouse3DController converts the corrected reading like any other.
 // The procedure follows the design of SolidCraft's 3D mouse calibration (https://github.com/bherbruck/solidcraft); own implementation.
 
 #include <array>
@@ -10,59 +11,52 @@
 
 namespace Slic3r { namespace SpaceMouseCalibration {
 
-// Canonical frame: X right, Y toward the user, Z down, right-handed rotations Rx, Ry, Rz. Index c = 0..5 = X, Y, Z, Rx, Ry, Rz.
-// Motion steps s = 0..11: step 2c is the positive direction of c, step 2c+1 the negative one. The meaning of each sign:
-// +X slide right, +Y pull toward you, +Z press down, +Rx tilt toward you (front edge down), +Ry tilt left,
-// +Rz twist clockwise seen from above.
+// Motions: X, Y, Z, Rx, Ry, Rz (index c = 0..5). Motion steps s = 0..11: step 2c is the positive direction of c, step 2c+1
+// the negative one: +X slide right, +Y pull toward you, +Z press down, +Rx tilt toward you, +Ry tilt left, +Rz twist clockwise.
 constexpr int AxisCount       = 6;
 constexpr int StepCount       = 12;
-constexpr int AbsentSource    = -1;
-constexpr double FullScale    = 350.;           // apply() output at full deflection
+constexpr double FullScale    = 350.;           // device units of a full deflection, Mouse3DController divides by this
 constexpr double Knee         = 18.;            // soft-entry length, output units
 constexpr double MaxOutput    = 2. * FullScale; // clamp for readings past full deflection
 constexpr int MaxFullRatio    = 12;             // weakest full scale >= strongest / 12
-constexpr double HidDivisor   = 350.;           // Mouse3DController convert_input(): value / 350
-constexpr double SpnavDivisor = 100.;           // Mouse3DController convert_spnav_input(): value / 100
+constexpr double MaxRestWander = 35.;           // raw units from the mean above which the device was not still
 // Wizard timing (seconds) and counts, initial values.
 constexpr double RestSeconds = 1.5, TouchLandingSeconds = 0.5, TouchSeconds = 2.5, MinHoldSeconds = 0.4, PostReleaseSeconds = 0.3,
                  SteadyReleaseSeconds = 0.5, SteadyReleaseFraction = 0.5;
 constexpr int MinRestSamples = 10, EarlyReleaseHint = 3;
 
-using Raw = std::array<int, AxisCount>; // one reading: device units, device order
-enum class Path { Hid, Spnav };
+using Raw    = std::array<int, AxisCount>;    // one reading: device units, device order
+using Values = std::array<double, AxisCount>; // a corrected reading, same units and order
 
-struct AxisCalibration
+struct AxisCalibration // of one raw axis; full_neg == full_pos == 0 means not calibrated
 {
-    int source{AbsentSource}; // raw axis 0..5 feeding this canonical axis, or AbsentSource (skipped)
-    bool reversed{false};     // raw axis moves opposite to the canonical axis
-    int rest{0};              // raw value at rest
-    int dead_zone{1};         // raw units from rest that read as zero, >= 1
-    int full_neg{1};          // raw units from rest to full deflection BELOW rest (raw direction, not canonical)
-    int full_pos{1};          // raw units from rest to full deflection ABOVE rest
+    int rest{0};      // raw value at rest
+    int dead_zone{1}; // raw units from rest that read as zero, >= 1
+    int full_neg{0};  // raw units from rest to full deflection below rest
+    int full_pos{0};  // raw units from rest to full deflection above rest
+    bool calibrated() const { return full_neg != 0 || full_pos != 0; }
 };
 bool operator==(const AxisCalibration& a, const AxisCalibration& b);
 struct Calibration
-{ std::array<AxisCalibration, AxisCount> axes; };
+{ std::array<AxisCalibration, AxisCount> axes; }; // indexed by raw axis
 bool operator==(const Calibration& a, const Calibration& b);
 
 bool is_usable(const Calibration& cal);
 std::string to_string(const Calibration& cal);
-std::optional<Calibration> from_string(const std::string& text);             // nullopt if malformed or !is_usable
-std::array<double, AxisCount> apply(const Calibration& cal, const Raw& raw); // canonical, FullScale at full deflection
-
-struct Motion
-{ std::array<double, 3> translation{}, rotation{}; }; // what Mouse3DController queues
-Motion to_motion(const Calibration& cal, const Raw& raw, Path path, double translation_deadzone, double rotation_deadzone);
+std::optional<Calibration> from_string(const std::string& text); // nullopt if malformed or !is_usable
+// Removes rest and dead zone and evens out the full deflections to their mean, separately for translation (raw 0..2)
+// and rotation (raw 3..5). An axis that is not calibrated passes through unchanged.
+Values correct(const Calibration& cal, const Raw& raw);
 
 struct Recording
 {
     std::vector<Raw> rest, touch;                          // touch: samples after the landing delay only
     std::array<std::vector<Raw>, StepCount> held;          // samples while the motion was held
     std::array<std::vector<Raw>, StepCount> after_release; // samples after release that were not held out
-    std::array<bool, AxisCount> skipped{};                 // canonical axes the user skipped
+    std::array<bool, AxisCount> skipped{};                 // motion axes the user skipped
 };
-enum class Error { None, NoRest, NotRecorded, NoResponse, AllSkipped };
-// index: step (NotRecorded) or canonical axis (NoResponse)
+enum class Error { None, NoRest, NotStill, NotRecorded, NoResponse, AllSkipped };
+// index: step (NotRecorded) or motion axis (NoResponse)
 struct SolveResult
 {
     std::optional<Calibration> calibration;

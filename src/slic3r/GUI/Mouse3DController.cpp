@@ -14,6 +14,8 @@
 #include "format.hpp"
 
 #include <array>
+#include <cmath>
+#include <optional>
 #include <vector>
 #include "libslic3r/Point.hpp"
 #include <cstddef>
@@ -309,6 +311,9 @@ void Mouse3DController::device_detached(const std::string& device)
 // Filter out mouse scroll events produced by the 3DConnexion driver.
 bool Mouse3DController::State::process_mouse_wheel()
 {
+    // While the calibration wizard is open no rotation is queued, but the driver still turns tilts into wheel events.
+    if (m_capture_only)
+        return true;
     std::scoped_lock<std::mutex> lock(m_input_queue_mutex);
     if (m_mouse_wheel_counter == 0)
         // No 3DConnexion rotation has been captured since the last mouse scroll event.
@@ -907,32 +912,12 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
         }
 
         if (stage == SpaceMouseCalibration::Stage::Review && m_wizard->result().calibration) {
-            const std::array<double, 6> q = SpaceMouseCalibration::apply(*m_wizard->result().calibration, raw);
+            const SpaceMouseCalibration::Values v = SpaceMouseCalibration::correct(*m_wizard->result().calibration, raw);
             imgui.text(_L("Calibrated:"));
             for (int i = 0; i < 6; ++i) {
                 ImGui::SameLine();
-                ImGui::Text("%s %+5.0f%%", names[i], q[i] / SpaceMouseCalibration::FullScale * 100.);
+                ImGui::Text("%s %6.0f", names[i], v[i]);
             }
-
-            const SpaceMouseCalibration::Calibration& cal = *m_wizard->result().calibration;
-            bool reassigned = false;
-            for (int c = 0; c < SpaceMouseCalibration::AxisCount; ++c) {
-                if (cal.axes[c].source == SpaceMouseCalibration::AbsentSource)
-                    continue;
-                if (cal.axes[c].source != c || cal.axes[c].reversed)
-                    reassigned = true;
-            }
-            if (reassigned)
-                imgui.text_wrapped(_L("This calibration reassigns or reverses some axes of the device."), imgui.scaled(22.f));
-
-            bool options_set = false;
-            {
-                std::scoped_lock lock(m_params_ui_mutex);
-                options_set = m_params_ui.swap_yz || m_params_ui.invert_x || m_params_ui.invert_y || m_params_ui.invert_z ||
-                              m_params_ui.invert_yaw || m_params_ui.invert_pitch || m_params_ui.invert_roll;
-            }
-            if (options_set)
-                imgui.text_wrapped(_L("The Swap and Invert options in the settings are still applied after calibration."), imgui.scaled(22.f));
         }
 
         // Buttons: a group on the left, then a right aligned group.
@@ -1503,12 +1488,19 @@ void Mouse3DController::disconnect_device()
     }
 }
 
+// The reading with the device calibration applied; unchanged without one.
+static SpaceMouseCalibration::Values corrected(const std::optional<SpaceMouseCalibration::Calibration>& calibration,
+                                               const SpaceMouseCalibration::Raw& raw)
+{
+    return SpaceMouseCalibration::correct(calibration.value_or(SpaceMouseCalibration::Calibration{}), raw);
+}
+
 #ifdef HAVE_SPNAV
 // Convert a signed 16bit word from a 3DConnexion mouse HID packet into a double coordinate, apply a dead zone.
-static double convert_spnav_input(int value, double deadzone)
+static double convert_spnav_input(double value, double deadzone)
 {
     // The dead zone is a fraction of the full scale (about 350), like in convert_input() for the HID path.
-    return std::abs(value) / 350.0 > deadzone ? (double)value / 100 : 0.0;
+    return std::abs(value) / 350.0 > deadzone ? value / 100 : 0.0;
 }
 #endif
 
@@ -1532,15 +1524,12 @@ void Mouse3DController::collect_input()
                     const SpaceMouseCalibration::Raw raw = m_state.store_raw(values, 0, 6);
                     if (m_state.capture_only())
                         break;
-                    if (m_params.calibration) {
-                        append_calibrated(m_params, m_state, raw, SpaceMouseCalibration::Path::Spnav, true, true);
-                        break;
-                    }
-                    Vec3d translation(-convert_spnav_input(ev.motion.x, m_params.translation.deadzone), convert_spnav_input(ev.motion.y, m_params.translation.deadzone), -convert_spnav_input(ev.motion.z, m_params.translation.deadzone));
+                    const SpaceMouseCalibration::Values v = corrected(m_params.calibration, raw);
+                    Vec3d translation(-convert_spnav_input(v[0], m_params.translation.deadzone), convert_spnav_input(v[1], m_params.translation.deadzone), -convert_spnav_input(v[2], m_params.translation.deadzone));
                     if (!translation.isApprox(Vec3d::Zero())) {
                         m_state.append_translation(translation, m_params.input_queue_max_size);
                     }
-                    Vec3f rotation(convert_spnav_input(ev.motion.rx, m_params.rotation.deadzone), convert_spnav_input(ev.motion.ry, m_params.rotation.deadzone), -convert_spnav_input(ev.motion.rz, m_params.rotation.deadzone));
+                    Vec3f rotation(convert_spnav_input(v[3], m_params.rotation.deadzone), convert_spnav_input(v[4], m_params.rotation.deadzone), -convert_spnav_input(v[5], m_params.rotation.deadzone));
                     if (!rotation.isApprox(Vec3f::Zero())) {
                         m_state.append_rotation(rotation, m_params.input_queue_max_size);
                     }
@@ -1660,43 +1649,18 @@ bool Mouse3DController::handle_packet(const DataPacketRaw& packet, const int pac
     return false;
 }
 
-// Convert a signed 16bit word from a 3DConnexion mouse HID packet into a double coordinate, apply a dead zone.
-static double convert_input(int coord_byte_low, int coord_byte_high, double deadzone)
-{
-    int value = coord_byte_low | (coord_byte_high << 8);
-    if (value >= 32768)
-    	value = value - 65536;
-    double ret = (double)value / 350.0;
-    return (std::abs(ret) > deadzone) ? ret : 0.0;
-}
-
-// The signed 16bit word of a HID packet as convert_input() decodes it, without the scaling.
+// Decode a signed 16bit word of a 3DConnexion mouse HID packet.
 static int raw_i16(int coord_byte_low, int coord_byte_high)
 {
     int value = coord_byte_low | (coord_byte_high << 8);
     return value >= 32768 ? value - 65536 : value;
 }
 
-bool Mouse3DController::append_calibrated(const Params& params, State& state, const SpaceMouseCalibration::Raw& raw,
-                                          SpaceMouseCalibration::Path path, bool translation, bool rotation)
+// Scale a device value into a double coordinate, apply a dead zone.
+static double convert_input(double value, double deadzone)
 {
-    const auto m = SpaceMouseCalibration::to_motion(*params.calibration, raw, path, params.translation.deadzone, params.rotation.deadzone);
-    bool updated = false;
-    if (translation) {
-        Vec3d t(m.translation[0], m.translation[1], m.translation[2]);
-        if (! t.isApprox(Vec3d::Zero())) {
-            state.append_translation(t, params.input_queue_max_size);
-            updated = true;
-        }
-    }
-    if (rotation) {
-        Vec3f r((float)m.rotation[0], (float)m.rotation[1], (float)m.rotation[2]);
-        if (! r.isApprox(Vec3f::Zero())) {
-            state.append_rotation(r, params.input_queue_max_size);
-            updated = true;
-        }
-    }
-    return updated;
+    double ret = value / 350.0;
+    return (std::abs(ret) > deadzone) ? ret : 0.0;
 }
 
 // Unpack raw 3DConnexion HID packet, decode state of translation axes into state_in_out. Called by handle_input() from the worker thread.
@@ -1706,12 +1670,11 @@ bool Mouse3DController::handle_packet_translation(const DataPacketRaw& packet, c
     const SpaceMouseCalibration::Raw raw = state_in_out.store_raw(values, 0, 3);
     if (state_in_out.capture_only())
         return false;
-    if (params.calibration)
-        return append_calibrated(params, state_in_out, raw, SpaceMouseCalibration::Path::Hid, true, false);
+    const SpaceMouseCalibration::Values v = corrected(params.calibration, raw);
     double deadzone = params.translation.deadzone;
-    Vec3d translation(-convert_input(packet[1], packet[2], deadzone),
-        convert_input(packet[3], packet[4], deadzone),
-        convert_input(packet[5], packet[6], deadzone));
+    Vec3d translation(-convert_input(v[0], deadzone),
+        convert_input(v[1], deadzone),
+        convert_input(v[2], deadzone));
 
     if (!translation.isApprox(Vec3d::Zero()))
     {
@@ -1725,18 +1688,16 @@ bool Mouse3DController::handle_packet_translation(const DataPacketRaw& packet, c
 // Unpack raw 3DConnexion HID packet, decode state of rotation axes into state_in_out. Called by the handle_input() from worker thread.
 bool Mouse3DController::handle_packet_rotation(const DataPacketRaw& packet, unsigned int first_byte, const Params &params, State &state_in_out)
 {
-    // In a 13-byte packet the translation was computed with the previous rotation half; only matters if a source crosses groups.
     const int values[3] = { raw_i16(packet[first_byte + 0], packet[first_byte + 1]), raw_i16(packet[first_byte + 2], packet[first_byte + 3]),
                             raw_i16(packet[first_byte + 4], packet[first_byte + 5]) };
     const SpaceMouseCalibration::Raw raw = state_in_out.store_raw(values, 3, 3);
     if (state_in_out.capture_only())
         return false;
-    if (params.calibration)
-        return append_calibrated(params, state_in_out, raw, SpaceMouseCalibration::Path::Hid, false, true);
+    const SpaceMouseCalibration::Values v = corrected(params.calibration, raw);
     double deadzone = (double)params.rotation.deadzone;
-    Vec3f rotation((float)convert_input(packet[first_byte + 0], packet[first_byte + 1], deadzone),
-        (float)convert_input(packet[first_byte + 2], packet[first_byte + 3], deadzone),
-        (float)convert_input(packet[first_byte + 4], packet[first_byte + 5], deadzone));
+    Vec3f rotation((float)convert_input(v[3], deadzone),
+        (float)convert_input(v[4], deadzone),
+        (float)convert_input(v[5], deadzone));
 
     if (!rotation.isApprox(Vec3f::Zero()))
     {

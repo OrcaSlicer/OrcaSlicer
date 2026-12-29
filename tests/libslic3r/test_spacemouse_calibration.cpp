@@ -182,12 +182,12 @@ Wizard wizard_in_motion(const SynthDevice& dev, Timeline& tl)
 Calibration ideal_cal(int rest = 0, int dead_zone = 10, int full_neg = 300, int full_pos = 300)
 {
     Calibration cal;
-    for (int c = 0; c < 6; ++c)
-        cal.axes[c] = AxisCalibration{c, false, rest, dead_zone, full_neg, full_pos};
+    for (int r = 0; r < 6; ++r)
+        cal.axes[r] = AxisCalibration{rest, dead_zone, full_neg, full_pos};
     return cal;
 }
 
-const char* example_text = "v1;0,0,12,9,280,300;1,0,-7,6,300,300;2,0,3,6,300,300;3,0,0,6,300,300;4,1,5,6,250,260;-1,0,0,1,1,1";
+const char* example_text = "v1;12,9,280,300;-7,6,300,300;3,6,300,300;0,6,300,300;5,6,250,260;0,1,0,0";
 
 std::string join_entries(const std::vector<std::string>& entries, const std::string& version = "v1")
 {
@@ -197,8 +197,7 @@ std::string join_entries(const std::vector<std::string>& entries, const std::str
     return out;
 }
 
-std::vector<std::string> base_entries()
-{ return {"0,0,0,6,300,300", "1,0,0,6,300,300", "2,0,0,6,300,300", "3,0,0,6,300,300", "4,0,0,6,300,300", "5,0,0,6,300,300"}; }
+std::vector<std::string> base_entries() { return std::vector<std::string>(6, "0,6,300,300"); }
 
 std::string with_entry(int index, const std::string& entry)
 {
@@ -225,10 +224,10 @@ TEST_CASE("A calibration survives a round trip through its string", "[SpaceMouse
 {
     const std::optional<Calibration> cal = from_string(example_text);
     REQUIRE(cal.has_value());
-    CHECK(cal->axes[0].source == 0);
+    CHECK(cal->axes[0].rest == 12);
     CHECK(cal->axes[1].rest == -7);
-    CHECK(cal->axes[4].reversed);
-    CHECK(cal->axes[5].source == AbsentSource);
+    CHECK(cal->axes[4].full_neg == 250);
+    CHECK_FALSE(cal->axes[5].calibrated());
     CHECK(to_string(*cal) == std::string(example_text));
     const std::optional<Calibration> again = from_string(to_string(*cal));
     REQUIRE(again.has_value());
@@ -237,19 +236,18 @@ TEST_CASE("A calibration survives a round trip through its string", "[SpaceMouse
 
 TEST_CASE("Malformed or unsafe calibration strings are rejected", "[SpaceMouseCalibration][Format]")
 {
+    const std::string good = "0,6,300,300";
+    const std::string none = "0,1,0,0";
     const std::string text =
-        GENERATE(std::string(""),
-                 std::string("v2;0,0,0,6,300,300;1,0,0,6,300,300;2,0,0,6,300,300;3,0,0,6,300,300;4,0,0,6,300,300;5,0,0,6,300,300"),
-                 join_entries({"0,0,0,6,300,300", "1,0,0,6,300,300", "2,0,0,6,300,300", "3,0,0,6,300,300", "4,0,0,6,300,300"}),
-                 join_entries({"0,0,0,6,300,300", "1,0,0,6,300,300", "2,0,0,6,300,300", "3,0,0,6,300,300", "4,0,0,6,300,300",
-                               "5,0,0,6,300,300", "-1,0,0,1,1,1"}),
-                 with_entry(1, "1,0,0,a,300,300"), with_entry(1, "1,0,0,6,300,300x"), with_entry(1, "1,0,0,6,300"),
-                 with_entry(1, "6,0,0,6,300,300"), with_entry(1, "0,0,0,6,300,300"), // duplicate source
-                 with_entry(1, "1,2,0,6,300,300"),                                   // reversed 2
-                 with_entry(1, "1,0,0,0,300,300"),                                   // dead zone 0
-                 with_entry(1, "1,0,0,6,11,300"),                                    // a touch could reach full speed
-                 with_entry(1, "1,0,0,6,20,300"), // one direction twelve times weaker, ratio above the limit
-                 join_entries({"-1,0,0,1,1,1", "-1,0,0,1,1,1", "-1,0,0,1,1,1", "-1,0,0,1,1,1", "-1,0,0,1,1,1", "-1,0,0,1,1,1"}));
+        GENERATE_COPY(std::string(""), join_entries(base_entries(), "v2"),
+                      join_entries(std::vector<std::string>(5, good)), join_entries(std::vector<std::string>(7, good)),
+                      with_entry(1, "0,a,300,300"), with_entry(1, "0,6,300,300x"), with_entry(1, "0,6,300"),
+                      with_entry(1, "40000,6,300,300"),  // rest out of range
+                      with_entry(1, "0,0,300,300"),      // dead zone 0
+                      with_entry(1, "0,6,0,300"),        // one direction missing
+                      with_entry(1, "0,6,11,300"),       // a touch could reach full speed
+                      with_entry(1, "0,6,20,300"),       // one direction twelve times weaker, ratio above the limit
+                      join_entries(std::vector<std::string>(6, none)));
     INFO("text: " << text);
     CHECK_FALSE(from_string(text).has_value());
 }
@@ -275,146 +273,68 @@ TEST_CASE("Rest statistics report the mean and the widest deviation per raw axis
     CHECK(st.wander[1] == Catch::Approx(1.).margin(1e-9)); // never below 1
 }
 
-// ---- [Apply] --------------------------------------------------------------------------------------------------------
+// ---- [Correct] ------------------------------------------------------------------------------------------------------
 
-TEST_CASE("The rest reading gives zero on every axis", "[SpaceMouseCalibration][Apply]")
+TEST_CASE("The rest reading gives zero on every axis", "[SpaceMouseCalibration][Correct]")
 {
     Calibration cal = ideal_cal();
     const Raw rest{12, -7, 3, 0, 5, -2};
-    for (int c = 0; c < 6; ++c)
-        cal.axes[c].rest = rest[c];
-    const auto q = SpaceMouseCalibration::apply(cal, rest);
-    for (int c = 0; c < 6; ++c) {
-        INFO("axis " << c << " got " << q[c]);
-        CHECK(q[c] == 0.);
+    for (int r = 0; r < 6; ++r)
+        cal.axes[r].rest = rest[r];
+    const Values v = correct(cal, rest);
+    for (int r = 0; r < 6; ++r) {
+        INFO("axis " << r << " got " << v[r]);
+        CHECK(v[r] == 0.);
     }
 }
 
-TEST_CASE("Readings inside the dead zone give zero", "[SpaceMouseCalibration][Apply]")
+TEST_CASE("Readings inside the dead zone give zero", "[SpaceMouseCalibration][Correct]")
 {
     const Calibration cal = ideal_cal(0, 10);
     const int off         = GENERATE(-10, -5, 5, 10);
-    const auto q          = SpaceMouseCalibration::apply(cal, Raw{off, off, off, off, off, off});
-    INFO("offset " << off << " got " << q[0]);
-    CHECK(q[0] == 0.);
+    const Values v        = correct(cal, Raw{off, off, off, off, off, off});
+    INFO("offset " << off << " got " << v[0]);
+    CHECK(v[0] == 0.);
 }
 
-TEST_CASE("The first unit past the dead zone gives the minimum output", "[SpaceMouseCalibration][Apply]")
+TEST_CASE("Full deflection gives the mean full scale of the group in each direction", "[SpaceMouseCalibration][Correct]")
 {
-    const Calibration cal = ideal_cal(0, 10, 300, 300);
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{11, 0, 0, 0, 0, 0})[0] == 1.0);
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{-11, 0, 0, 0, 0, 0})[0] == -1.0);
+    Calibration cal = ideal_cal(0, 10, 300, 300);
+    cal.axes[0].full_neg = 200; // translation: (250 + 300 + 300) / 3, rotation stays 300
+    const double mean = 850. / 3.;
+    CHECK(correct(cal, Raw{300, 0, 0, 0, 0, 0})[0] == Catch::Approx(mean).margin(1e-9));
+    CHECK(correct(cal, Raw{-200, 0, 0, 0, 0, 0})[0] == Catch::Approx(-mean).margin(1e-9));
+    CHECK(correct(cal, Raw{0, -300, 0, 0, 0, 0})[1] == Catch::Approx(-mean).margin(1e-9));
+    CHECK(correct(cal, Raw{0, 0, 0, 300, 0, 0})[3] == Catch::Approx(300.).margin(1e-9));
 }
 
-TEST_CASE("Full deflection gives full scale in each direction separately", "[SpaceMouseCalibration][Apply]")
-{
-    const Calibration cal = ideal_cal(0, 10, 200, 300);
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{300, 0, 0, 0, 0, 0})[0] == Catch::Approx(FullScale).margin(1e-9));
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{-200, 0, 0, 0, 0, 0})[0] == Catch::Approx(-FullScale).margin(1e-9));
-}
-
-TEST_CASE("Output grows monotonically and has no step at the knee", "[SpaceMouseCalibration][Apply]")
+TEST_CASE("Output grows monotonically up to the cap", "[SpaceMouseCalibration][Correct]")
 {
     const Calibration cal = ideal_cal(0, 10, 300, 300);
     double prev           = 0.;
     for (int off = 0; off <= 600; ++off) {
-        const double v = SpaceMouseCalibration::apply(cal, Raw{off, 0, 0, 0, 0, 0})[0];
+        const double v = correct(cal, Raw{off, 0, 0, 0, 0, 0})[0];
         INFO("offset " << off << " got " << v << " after " << prev);
         CHECK(v >= prev);
         CHECK(v - prev < 2.);
         prev = v;
     }
+    CHECK(correct(cal, Raw{3000, 0, 0, 0, 0, 0})[0] == Catch::Approx(MaxOutput / FullScale * 300.).margin(1e-9));
 }
 
-TEST_CASE("Readings beyond full deflection keep growing up to the cap", "[SpaceMouseCalibration][Apply]")
+TEST_CASE("An axis that is not calibrated passes through", "[SpaceMouseCalibration][Correct]")
 {
-    const Calibration cal = ideal_cal(0, 10, 300, 300);
-    const double beyond   = SpaceMouseCalibration::apply(cal, Raw{400, 0, 0, 0, 0, 0})[0];
-    CHECK(beyond > FullScale);
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{3000, 0, 0, 0, 0, 0})[0] == MaxOutput);
-}
+    const Raw raw{-32768, 32767, 7, -1, 0, 350};
+    const Values none = correct(Calibration{}, raw);
+    for (int r = 0; r < 6; ++r)
+        CHECK(none[r] == raw[r]);
 
-TEST_CASE("A reversed axis flips the sign", "[SpaceMouseCalibration][Apply]")
-{
-    Calibration cal      = ideal_cal(0, 10, 300, 300);
-    cal.axes[0].reversed = true;
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{300, 0, 0, 0, 0, 0})[0] == Catch::Approx(-FullScale).margin(1e-9));
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{-300, 0, 0, 0, 0, 0})[0] == Catch::Approx(FullScale).margin(1e-9));
-}
-
-TEST_CASE("A skipped axis always reads zero", "[SpaceMouseCalibration][Apply]")
-{
     Calibration cal = ideal_cal();
     cal.axes[2]     = AxisCalibration{};
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{0, 0, 32767, 0, 0, 0})[2] == 0.);
-    CHECK(SpaceMouseCalibration::apply(cal, Raw{0, 0, -32767, 0, 0, 0})[2] == 0.);
-}
-
-TEST_CASE("Extreme raw values stay finite and capped", "[SpaceMouseCalibration][Apply]")
-{
-    const Calibration cal = ideal_cal(0, 10, 300, 300);
-    const int value       = GENERATE(-32768, 32767);
-    const auto q          = SpaceMouseCalibration::apply(cal, Raw{value, value, value, value, value, value});
-    for (int c = 0; c < 6; ++c) {
-        INFO("raw " << value << " axis " << c << " got " << q[c]);
-        CHECK(std::isfinite(q[c]));
-        CHECK(std::abs(q[c]) <= MaxOutput);
-    }
-}
-
-// ---- [Motion] -------------------------------------------------------------------------------------------------------
-
-TEST_CASE("Each canonical axis drives the same queued component as today", "[SpaceMouseCalibration][Motion]")
-{
-    const Calibration cal = ideal_cal(0, 6, 300, 300);
-    const int axis        = GENERATE(0, 1, 2, 3, 4, 5);
-    const bool spnav      = GENERATE(false, true);
-    Raw raw{};
-    raw[axis]      = 300;
-    const Motion m = to_motion(cal, raw, spnav ? Path::Spnav : Path::Hid, 0.05, 0.05);
-
-    const double g = spnav ? 300. / SpnavDivisor : 300. / HidDivisor;
-    std::array<double, 3> t{}, r{};
-    if (!spnav) {
-        const std::array<std::array<double, 3>, 3> tt{{{-g, 0, 0}, {0, g, 0}, {0, 0, g}}};
-        if (axis < 3)
-            t = tt[axis];
-        else
-            r[axis - 3] = g;
-    } else {
-        const std::array<std::array<double, 3>, 3> tt{{{-g, 0, 0}, {0, 0, g}, {0, -g, 0}}};
-        const std::array<std::array<double, 3>, 3> rr{{{g, 0, 0}, {0, 0, g}, {0, -g, 0}}};
-        if (axis < 3)
-            t = tt[axis];
-        else
-            r = rr[axis - 3];
-    }
-    INFO("axis " << axis << (spnav ? " spnav" : " hid"));
-    for (int i = 0; i < 3; ++i) {
-        CHECK(m.translation[i] == Catch::Approx(t[i]).margin(1e-9));
-        CHECK(m.rotation[i] == Catch::Approx(r[i]).margin(1e-9));
-    }
-}
-
-TEST_CASE("The group gain averages the full scales of a group", "[SpaceMouseCalibration][Motion]")
-{
-    Calibration cal      = ideal_cal(0, 6, 300, 300);
-    cal.axes[1].full_neg = 200; // X 300/300, Y 200/300, Z 300/300: mean of the half-sums = (300 + 250 + 300) / 3
-    const Motion m       = to_motion(cal, Raw{0, 300, 0, 0, 0, 0}, Path::Hid, 0.05, 0.05);
-    CHECK(m.translation[1] == Catch::Approx(((300. + 250. + 300.) / 3.) / HidDivisor).margin(1e-9));
-}
-
-TEST_CASE("The Orca dead-zone sliders act on the calibrated value", "[SpaceMouseCalibration][Motion]")
-{
-    const Calibration cal = ideal_cal(0, 6, 300, 300);
-    const Raw raw{40, 0, 0, 0, 0, 0};
-    const double n = SpaceMouseCalibration::apply(cal, raw)[0] / FullScale;
-    REQUIRE(n > 0.05);
-    CHECK(to_motion(cal, raw, Path::Hid, n + 0.05, 0.).translation[0] == 0.);
-    CHECK(to_motion(cal, raw, Path::Hid, n - 0.05, 0.).translation[0] != 0.);
-    const Raw rot{0, 0, 0, 40, 0, 0};
-    CHECK(to_motion(cal, rot, Path::Hid, 0., n + 0.05).rotation[0] == 0.);
-    CHECK(to_motion(cal, rot, Path::Hid, 0., n - 0.05).rotation[0] != 0.);
+    const Values v  = correct(cal, raw);
+    CHECK(v[2] == 7.);
+    CHECK(std::isfinite(v[0]));
+    CHECK(std::abs(v[0]) <= MaxOutput);
 }
 
 // ---- [Solve] --------------------------------------------------------------------------------------------------------
@@ -426,8 +346,6 @@ TEST_CASE("An ideal device solves to the identity", "[SpaceMouseCalibration][Sol
     for (int c = 0; c < 6; ++c) {
         const AxisCalibration& a = res.calibration->axes[c];
         INFO("axis " << c);
-        CHECK(a.source == c);
-        CHECK_FALSE(a.reversed);
         CHECK(a.rest == 0);
         CHECK(a.full_neg == 300);
         CHECK(a.full_pos == 300);
@@ -445,17 +363,15 @@ TEST_CASE("A permuted and reversed device is recovered", "[SpaceMouseCalibration
     const SolveResult res = solve(record(dev));
     check_usable_and_round_trips(res);
     for (int c = 0; c < 6; ++c) {
-        const AxisCalibration& a = res.calibration->axes[c];
-        INFO("axis " << c);
-        CHECK(a.source == dev.src[c]);
-        CHECK(a.reversed == (dev.sign[c] < 0));
+        const AxisCalibration& a = res.calibration->axes[dev.src[c]];
+        INFO("motion axis " << c);
         CHECK(a.rest == dev.rest[dev.src[c]]);
         const int raw_up   = dev.sign[c] > 0 ? dev.span_pos[c] : dev.span_neg[c];
         const int raw_down = dev.sign[c] > 0 ? dev.span_neg[c] : dev.span_pos[c];
         CHECK(a.full_pos == raw_up);
         CHECK(a.full_neg == raw_down);
     }
-    CHECK(res.calibration->axes[0].full_pos == 280);
+    CHECK(res.calibration->axes[1].full_pos == 280);
 }
 
 TEST_CASE("Cross-talk does not steal an axis", "[SpaceMouseCalibration][Solve]")
@@ -465,8 +381,8 @@ TEST_CASE("Cross-talk does not steal an axis", "[SpaceMouseCalibration][Solve]")
     dev.span_pos[4] = dev.span_neg[4] = 350;
     const SolveResult res             = solve(record(dev));
     REQUIRE(res.calibration.has_value());
-    CHECK(res.calibration->axes[0].source == 0);
-    CHECK(res.calibration->axes[4].source == 4);
+    CHECK(res.calibration->axes[0].full_pos == 300);
+    CHECK(res.calibration->axes[4].full_pos == 350);
 }
 
 TEST_CASE("A drifting rest is re-centred from readings after release", "[SpaceMouseCalibration][Solve]")
@@ -482,9 +398,9 @@ TEST_CASE("A drifting rest is re-centred from readings after release", "[SpaceMo
         INFO("axis " << c);
         CHECK(res.calibration->axes[c].rest == 2); // middle of -1..+5
     }
-    const auto q = SpaceMouseCalibration::apply(*res.calibration, Raw{5, 5, 5, 5, 5, 5});
+    const Values v = correct(*res.calibration, Raw{5, 5, 5, 5, 5, 5});
     for (int c = 0; c < 6; ++c)
-        CHECK(q[c] == 0.);
+        CHECK(v[c] == 0.);
 }
 
 TEST_CASE("The dead zone follows the resting hand, bounded by the full scale", "[SpaceMouseCalibration][Solve]")
@@ -542,7 +458,7 @@ TEST_CASE("Skipping every axis is an error", "[SpaceMouseCalibration][Solve]")
     CHECK(solve(rec).error == Error::AllSkipped);
 }
 
-TEST_CASE("A skipped axis is absent and the others still solve", "[SpaceMouseCalibration][Solve]")
+TEST_CASE("A skipped axis is not calibrated and the others still solve", "[SpaceMouseCalibration][Solve]")
 {
     Recording rec  = record(SynthDevice{});
     rec.skipped[3] = true;
@@ -550,9 +466,9 @@ TEST_CASE("A skipped axis is absent and the others still solve", "[SpaceMouseCal
     rec.held[7].clear();
     const SolveResult res = solve(rec);
     check_usable_and_round_trips(res);
-    CHECK(res.calibration->axes[3].source == AbsentSource);
+    CHECK_FALSE(res.calibration->axes[3].calibrated());
     for (int c : {0, 1, 2, 4, 5})
-        CHECK(res.calibration->axes[c].source == c);
+        CHECK(res.calibration->axes[c].calibrated());
 }
 
 TEST_CASE("Every solve result is usable and round-trips", "[SpaceMouseCalibration][Solve]")
@@ -595,8 +511,6 @@ TEST_CASE("The wizard walks through every stage for a full recording", "[SpaceMo
     for (int c = 0; c < 6; ++c) {
         const AxisCalibration& a = res.calibration->axes[c];
         INFO("axis " << c);
-        CHECK(a.source == c);
-        CHECK_FALSE(a.reversed);
         CHECK(a.rest == 0);
         CHECK(a.full_neg == 300);
         CHECK(a.full_pos == 300);
@@ -654,8 +568,8 @@ TEST_CASE("Back clears the previous step", "[SpaceMouseCalibration][Wizard]")
     feed_all(wiz, replay);
     REQUIRE(wiz.stage() == Stage::Review);
     REQUIRE(wiz.result().calibration.has_value());
-    for (int c = 0; c < 6; ++c)
-        CHECK(wiz.result().calibration->axes[c].source == c);
+    for (int r = 0; r < 6; ++r)
+        CHECK(wiz.result().calibration->axes[r].calibrated());
 }
 
 TEST_CASE("Skip drops both directions of an axis", "[SpaceMouseCalibration][Wizard]")
@@ -680,8 +594,8 @@ TEST_CASE("Skip drops both directions of an axis", "[SpaceMouseCalibration][Wiza
     feed_all(wiz, rest);
     REQUIRE(wiz.stage() == Stage::Review);
     REQUIRE(wiz.result().calibration.has_value());
-    CHECK(wiz.result().calibration->axes[3].source == AbsentSource);
-    CHECK(wiz.result().calibration->axes[4].source == 4);
+    CHECK_FALSE(wiz.result().calibration->axes[3].calibrated());
+    CHECK(wiz.result().calibration->axes[4].calibrated());
 }
 
 TEST_CASE("A hand left resting after the motion counts as release", "[SpaceMouseCalibration][Wizard]")
@@ -726,6 +640,7 @@ TEST_CASE("An axis moving during the rest stage fails the wizard", "[SpaceMouseC
     for (int i = 0; i <= 160; ++i)
         wiz.feed(Raw{i % 2 != 0 ? 200 : -200, 0, 0, 0, 0, 0}, i * 0.01);
     CHECK(wiz.stage() == Stage::Failed);
+    CHECK(wiz.result().error == Error::NotStill);
     CHECK_FALSE(wiz.can_confirm());
 }
 

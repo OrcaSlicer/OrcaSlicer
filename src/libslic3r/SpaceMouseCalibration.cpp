@@ -29,8 +29,7 @@ bool parse_int(const std::string& field, int& out)
 
 bool operator==(const AxisCalibration& a, const AxisCalibration& b)
 {
-    return a.source == b.source && a.reversed == b.reversed && a.rest == b.rest && a.dead_zone == b.dead_zone && a.full_neg == b.full_neg &&
-           a.full_pos == b.full_pos;
+    return a.rest == b.rest && a.dead_zone == b.dead_zone && a.full_neg == b.full_neg && a.full_pos == b.full_pos;
 }
 bool operator==(const Calibration& a, const Calibration& b)
 {
@@ -41,46 +40,26 @@ bool operator==(const Calibration& a, const Calibration& b)
 }
 bool is_usable(const Calibration& cal)
 {
-    bool present{false};
-    std::array<bool, AxisCount> used{};
-    long long min_full = 0, max_full = 0;
+    int min_full = 65535, max_full = 0;
     for (const AxisCalibration& axis : cal.axes) {
-        if (axis.source == AbsentSource)
+        if (!axis.calibrated())
             continue;
-        if (axis.source < 0 || axis.source >= AxisCount || used[axis.source])
+        if (axis.rest > 32767 || axis.rest < -32767 || axis.dead_zone < 1)
             return false;
-        used[axis.source] = true;
-        present           = true;
-        if (axis.rest > 32767 || axis.rest < -32767)
+        const int lo = std::min(axis.full_neg, axis.full_pos);
+        const int hi = std::max(axis.full_neg, axis.full_pos);
+        if (lo < 1 || hi > 65535 || (long long) lo < 2LL * axis.dead_zone)
             return false;
-        if (axis.dead_zone < 1)
-            return false;
-        if (axis.full_neg < 1 || axis.full_neg > 65535)
-            return false;
-        if (axis.full_pos < 1 || axis.full_pos > 65535)
-            return false;
-        if ((long long) std::min(axis.full_neg, axis.full_pos) < 2 * (long long) axis.dead_zone)
-            return false;
-        const long long lo = std::min((long long) axis.full_neg, (long long) axis.full_pos);
-        const long long hi = std::max((long long) axis.full_neg, (long long) axis.full_pos);
-        if (!present || min_full == 0 || lo < min_full)
-            min_full = lo;
-        if (hi > max_full)
-            max_full = hi;
+        min_full = std::min(min_full, lo);
+        max_full = std::max(max_full, hi);
     }
-    if (!present)
-        return false;
-    return min_full * MaxFullRatio >= max_full;
+    return max_full > 0 && (long long) min_full * MaxFullRatio >= max_full;
 }
 std::string to_string(const Calibration& cal)
 {
     std::string out = "v1";
     for (const AxisCalibration& axis : cal.axes) {
         out += ';';
-        out += std::to_string(axis.source);
-        out += ',';
-        out += std::to_string(axis.reversed ? 1 : 0);
-        out += ',';
         out += std::to_string(axis.rest);
         out += ',';
         out += std::to_string(axis.dead_zone);
@@ -118,86 +97,47 @@ std::optional<Calibration> from_string(const std::string& text)
             fields.push_back(entry.substr(start, pos - start));
             start = pos + 1;
         }
-        if (fields.size() != 6)
+        if (fields.size() != 4)
             return std::nullopt;
-        int values[6]{};
-        for (int k = 0; k < 6; ++k)
+        int values[4]{};
+        for (int k = 0; k < 4; ++k)
             if (!parse_int(fields[k], values[k]))
                 return std::nullopt;
-        if (values[1] != 0 && values[1] != 1)
-            return std::nullopt;
-        cal.axes[i] = AxisCalibration{values[0], values[1] != 0, values[2], values[3], values[4], values[5]};
+        cal.axes[i] = AxisCalibration{values[0], values[1], values[2], values[3]};
     }
     if (!is_usable(cal))
         return std::nullopt;
     return cal;
 }
-std::array<double, AxisCount> apply(const Calibration& cal, const Raw& raw)
+Values correct(const Calibration& cal, const Raw& raw)
 {
-    std::array<double, AxisCount> out{};
-    for (int c = 0; c < AxisCount; ++c) {
-        const AxisCalibration& axis = cal.axes[c];
-        if (axis.source == AbsentSource || axis.source < 0 || axis.source >= AxisCount) {
-            out[c] = 0.;
+    // Mean full deflection of the calibrated axes of each group (translation, rotation).
+    double sum[2]{}, count[2]{};
+    for (int r = 0; r < AxisCount; ++r)
+        if (cal.axes[r].calibrated()) {
+            sum[r / 3] += (cal.axes[r].full_neg + cal.axes[r].full_pos) / 2.;
+            count[r / 3] += 1.;
+        }
+
+    Values out{};
+    for (int r = 0; r < AxisCount; ++r) {
+        const AxisCalibration& axis = cal.axes[r];
+        if (!axis.calibrated()) {
+            out[r] = raw[r];
             continue;
         }
-        const double off  = static_cast<double>(raw[axis.source]) - static_cast<double>(axis.rest);
+        const double off  = static_cast<double>(raw[r]) - static_cast<double>(axis.rest);
         const double past = std::fabs(off) - static_cast<double>(axis.dead_zone);
-        if (past <= 0.) {
-            out[c] = 0.;
+        if (past <= 0.)
             continue;
-        }
-        double span = static_cast<double>(off > 0. ? axis.full_pos : axis.full_neg) - static_cast<double>(axis.dead_zone);
-        if (span <= 0.)
-            span = 1.;
-        double v = past * FullScale / span;
-        v        = v < Knee ? v * v / (2. * Knee) : v - Knee / 2.; // soft entry, continuous at Knee
-        v        = v * FullScale / (FullScale - Knee / 2.);        // full deflection maps back to exactly FullScale
-        v        = std::clamp(v, 1., MaxOutput);                   // just past the dead zone gives at least 1 unit
-        out[c]   = ((off < 0.) != axis.reversed) ? -v : v;
+        const double span = std::max(1., static_cast<double>(off > 0. ? axis.full_pos : axis.full_neg) - axis.dead_zone);
+        double v          = past * FullScale / span;
+        v                 = v < Knee ? v * v / (2. * Knee) : v - Knee / 2.; // soft entry, continuous at Knee
+        v                 = v * FullScale / (FullScale - Knee / 2.);        // full deflection maps back to exactly FullScale
+        v                 = std::clamp(v, 1., MaxOutput);                   // just past the dead zone is not zero
+        out[r]            = std::copysign(v / FullScale * sum[r / 3] / count[r / 3], off);
     }
     return out;
-}
-Motion to_motion(const Calibration& cal, const Raw& raw, Path path, double translation_deadzone, double rotation_deadzone)
-{
-    const std::array<double, AxisCount> q = apply(cal, raw);
-    std::array<double, AxisCount> n{};
-    for (int c = 0; c < AxisCount; ++c) {
-        double v = q[c] / FullScale;
-        if (std::fabs(v) <= (c < 3 ? translation_deadzone : rotation_deadzone))
-            v = 0.;
-        n[c] = v;
-    }
-    // Group gain: mean half-range of the present axes of the group, in device output units.
-    const double divisor = path == Path::Hid ? HidDivisor : SpnavDivisor;
-    double sums[2]{0., 0.};
-    int counts[2]{0, 0};
-    for (int c = 0; c < AxisCount; ++c) {
-        const AxisCalibration& axis = cal.axes[c];
-        if (axis.source == AbsentSource || axis.source < 0 || axis.source >= AxisCount)
-            continue;
-        const int group = c < 3 ? 0 : 1;
-        sums[group] += (static_cast<double>(axis.full_neg) + static_cast<double>(axis.full_pos)) / 2. / divisor;
-        ++counts[group];
-    }
-    const double g_t = counts[0] > 0 ? sums[0] / static_cast<double>(counts[0]) : 0.;
-    const double g_r = counts[1] > 0 ? sums[1] / static_cast<double>(counts[1]) : 0.;
-
-    Motion motion{};
-    if (path == Path::Hid) {
-        motion.translation = {g_t * -n[0], g_t * n[1], g_t * n[2]};
-        motion.rotation    = {g_r * n[3], g_r * n[4], g_r * n[5]};
-    } else {
-        motion.translation = {g_t * -n[0], g_t * -n[2], g_t * n[1]};
-        motion.rotation    = {g_r * n[3], g_r * -n[5], g_r * n[4]};
-    }
-    for (double& value : motion.translation)
-        if (value == 0.)
-            value = 0.; // +0.0, not -0.0
-    for (double& value : motion.rotation)
-        if (value == 0.)
-            value = 0.; // +0.0, not -0.0
-    return motion;
 }
 namespace {
 
@@ -271,9 +211,9 @@ SolveResult solve(const Recording& rec)
             best_perm  = perm;
         }
     } while (std::next_permutation(perm.begin(), perm.end()));
-    std::array<int, AxisCount> source{};
+    std::array<int, AxisCount> source{}; // raw axis each motion axis moves, -1 if skipped
     for (int c = 0; c < AxisCount; ++c)
-        source[c] = rec.skipped[c] ? AbsentSource : best_perm[c];
+        source[c] = rec.skipped[c] ? -1 : best_perm[c];
 
     // Re-centre used raw axes whose post-release samples drifted outside the rest window.
     std::array<double, AxisCount> mean{st.mean};
@@ -313,16 +253,15 @@ SolveResult solve(const Recording& rec)
 
     // Per-axis raw rest, noise width, direction and full scales.
     std::array<int, AxisCount> rest{}, w{}, full_pos{}, full_neg{};
-    std::array<bool, AxisCount> reversed{};
     for (int c = 0; c < AxisCount; ++c) {
         if (rec.skipped[c])
             continue;
         const int r        = source[c];
         rest[c]            = static_cast<int>(std::lround(mean[r]));
         w[c]               = std::max(1, static_cast<int>(std::ceil(wander[r])));
-        reversed[c]        = travel[c][r] < 0.;
-        const int pos_step = reversed[c] ? 2 * c + 1 : 2 * c;
-        const int neg_step = reversed[c] ? 2 * c : 2 * c + 1;
+        const bool reversed = travel[c][r] < 0.; // the positive motion lowers the raw value
+        const int pos_step  = reversed ? 2 * c + 1 : 2 * c;
+        const int neg_step  = reversed ? 2 * c : 2 * c + 1;
         int high           = rec.held[pos_step].front()[r] - rest[c];
         for (const Raw& sample : rec.held[pos_step])
             high = std::max(high, sample[r] - rest[c]);
@@ -354,7 +293,7 @@ SolveResult solve(const Recording& rec)
     Calibration cal{};
     for (int c = 0; c < AxisCount; ++c) {
         if (rec.skipped[c])
-            continue; // skipped axes keep the default AxisCalibration (AbsentSource)
+            continue; // the raw axis of a skipped motion stays not calibrated
         const int r = source[c];
         std::vector<double> deviations;
         deviations.reserve(rec.touch.size());
@@ -362,8 +301,8 @@ SolveResult solve(const Recording& rec)
             deviations.push_back(std::fabs(static_cast<double>(sample[r]) - static_cast<double>(rest[c])));
         const double t = p90(std::move(deviations));
         const int cap  = std::min(full_pos[c], full_neg[c]) / 4;
-        cal.axes[c]    = AxisCalibration{source[c],   reversed[c], rest[c], std::max(w[c], std::min(static_cast<int>(std::lround(t)), cap)),
-                                         full_neg[c], full_pos[c]};
+        cal.axes[r]    = AxisCalibration{rest[c], std::max(w[c], std::min(static_cast<int>(std::lround(t)), cap)), full_neg[c],
+                                         full_pos[c]};
     }
 
     SolveResult result{};
@@ -418,11 +357,13 @@ void Wizard::feed(const Raw& raw, double now)
         if (m_window_closed)
             return;
         m_rec.rest.push_back(raw);
-        if (now - m_t0 >= RestSeconds) {
-            m_window_closed = true;
-            if (static_cast<int>(m_rec.rest.size()) < MinRestSamples) {
+        // A slow UI delivers few readings: keep measuring until there are enough.
+        if (now - m_t0 >= RestSeconds && static_cast<int>(m_rec.rest.size()) >= MinRestSamples) {
+            m_window_closed    = true;
+            const RestStats st = rest_stats(m_rec.rest);
+            if (*std::max_element(st.wander.begin(), st.wander.end()) > MaxRestWander) {
                 m_stage        = Stage::Failed;
-                m_result.error = Error::NoRest;
+                m_result.error = Error::NotStill;
             }
         }
         return;
