@@ -312,15 +312,40 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
 }
 
 
+int DevFilaBlacklist::get_extruder_idx_to_check(const CheckFilamentInfo& info, const MachineObject& obj,
+                                                const std::vector<int>& physical_extruder_map, const FilamentBaseInfo& filament)
+{
+    const auto config_idx = [&physical_extruder_map](int physical_id) {
+        const auto it = std::find(physical_extruder_map.begin(), physical_extruder_map.end(), physical_id);
+        return it != physical_extruder_map.end() ? static_cast<int>(it - physical_extruder_map.begin()) : physical_id;
+    };
+
+    if (info.extruder_id.has_value()) { return config_idx(*info.extruder_id); }
+
+    const std::string ams_id = std::to_string(info.ams_id);
+    const DevAms*     ams    = obj.GetFilaSystem()->GetAmsById(ams_id);
+    if (!ams || ams->GetBindedExtruderSet().size() < 2) { return config_idx(obj.GetFilaSystem()->GetExtruderIdByAmsId(ams_id)); }
+
+    // 0 = printable, then the higher the worse. The compatibility levels run from 1 = error to 3 = warning.
+    const auto severity = [&filament](int idx) {
+        if (!(filament.filament_printable >> idx & 1)) { return 4; }
+        const int level = filament.get_extruder_compatibility(idx);
+        return level >= 1 && level <= 3 ? 4 - level : 0;
+    };
+    const std::set<int>& extruders = ams->GetBindedExtruderSet();
+    return config_idx(*std::min_element(extruders.begin(), extruders.end(), [&](int a, int b) {
+        return severity(config_idx(a)) < severity(config_idx(b));
+    }));
+}
+
 // Extends the prohibition-only bit check with a 4-level filament_extruder_compatibility model
 // (0 printable / 1 error / 2 critical warning / 3 warning), bowden-extruder message variants and
 // toolhead display names for the "%s extruder" name.
 //
 // Orca: several deliberate divergences preserve H2D dual-extruder behaviour when the compatibility
 // key is absent (default 0 = printable):
-//   - The extruder is resolved from the ams_id rather than a threaded check_info.extruder_id with an
-//     early-return: extruder_id is only threaded on the print-send consumer, so falling back on
-//     ams_id keeps the bit-check firing on the AMS-edit / calibration paths.
+//   - Without a threaded check_info.extruder_id the extruder is resolved from the ams_id instead of
+//     returning early, which keeps the check firing on the calibration path.
 //   - The prohibition bit-check keeps check_info.fila_type for its "%s", preserving the exact H2D
 //     AMS-edit message that ships today. The new 4-level messages use the fila_name fallback since
 //     they stay inert until a filament declares the compatibility key (only X2D ships it).
@@ -339,19 +364,11 @@ void check_filaments_printable(const DevFilaBlacklist::CheckFilamentInfo& check_
     ConfigOptionInts* physical_extruder_map_op = dynamic_cast<ConfigOptionInts*>(printer_preset->config.option("physical_extruder_map"));
     if (!physical_extruder_map_op) { return; }
 
-    std::vector<int> physical_extruder_maps = physical_extruder_map_op->values;
-    int obj_extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(check_info.ams_id));
-    int extruder_idx = obj_extruder_id;
-    for (int index = 0; index < physical_extruder_maps.size(); ++index) {
-        if (physical_extruder_maps[index] == obj_extruder_id) {
-            extruder_idx = index;
-            break;
-        }
-    }
-
     PresetBundle* preset_bundle = GUI::wxGetApp().preset_bundle;
     std::optional<FilamentBaseInfo> filament_info = preset_bundle->get_filament_by_filament_id(check_info.fila_id, printer_preset->name);
     if (!filament_info.has_value()) { return; }
+
+    const int extruder_idx = DevFilaBlacklist::get_extruder_idx_to_check(check_info, *obj, physical_extruder_map_op->values, *filament_info);
 
     // Physical extruder 0 -> deputy (left), 1 -> main (right); the toolhead display name replaces the
     // hard-coded left/right labels (falls back to "left"/"right" for printers without an override).

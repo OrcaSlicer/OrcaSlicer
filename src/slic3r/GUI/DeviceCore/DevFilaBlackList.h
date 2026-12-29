@@ -10,6 +10,7 @@
 namespace Slic3r
 {
 class MachineObject;
+struct FilamentBaseInfo;
 class DevFilaBlacklist
 {
 public:
@@ -63,6 +64,12 @@ public:
     };
 
 public:
+    // The config index of the extruder to check a filament against: the one it is sliced for
+    // (info.extruder_id), else the one its AMS feeds. An AMS behind a Filament Track Switch feeds both, so
+    // the one that suits the filament best is used. physical_extruder_map: config index -> physical id.
+    static int get_extruder_idx_to_check(const CheckFilamentInfo& info, const MachineObject& obj,
+                                         const std::vector<int>& physical_extruder_map, const FilamentBaseInfo& filament);
+
     static bool load_filaments_blacklist_config();
     static CheckResult check_filaments_in_blacklist(const CheckFilamentInfo& info);
 
