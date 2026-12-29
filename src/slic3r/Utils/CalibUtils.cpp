@@ -166,6 +166,8 @@ wxString get_nozzle_volume_type_name(NozzleVolumeType type)
         return _L("Hybrid");
     } else if (NozzleVolumeType::nvtTPUHighFlow == type) {
         return _L("TPU High Flow");
+    } else if (NozzleVolumeType::nvtTPU285 == type) {
+        return _L("TPU285");
     } else if (NozzleVolumeType::nvtE3DHighFlow == type) {
         return _L("E3D High Flow");
     } else if (NozzleVolumeType::nvtExtraHighFlow == type) {
@@ -2128,6 +2130,7 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
     CalibMode cali_mode       = calib_info.params.mode;
     print_job->m_project_name = get_calib_mode_name(cali_mode, flow_ratio_mode);
     print_job->set_calibration_task(true);
+    print_job->set_calibration_job_target_id(calib_info.job_target_id);
 
     print_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();
     print_job->has_sdcard =  wxGetApp().app_config->get("allow_abnormal_storage") == "true"
@@ -2251,6 +2254,7 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
     CalibMode cali_mode       = calib_infos[0].params.mode;
     print_job->m_project_name = get_calib_mode_name(cali_mode, flow_ratio_mode);
     print_job->set_calibration_task(true);
+    print_job->set_calibration_job_target_id(calib_infos[0].job_target_id);
 
     print_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();
     print_job->has_sdcard =  wxGetApp().app_config->get("allow_abnormal_storage") == "true"

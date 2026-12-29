@@ -8,9 +8,11 @@
 #include <utility>
 #include "libslic3r/libslic3r.h"
 #include <cstddef>
+#include <initializer_list>
 
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/catch_message.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -192,6 +194,51 @@ TEST_CASE("The compacted tower falls one layer height behind the object per spar
     const std::vector<float> no_offset = compute_compacted_wipe_tower_z({{make_tcr(0, 1, 0.2f)}, {}}, 0.f);
     CHECK_THAT(no_offset[0], WithinAbs(0.2f, 1e-5f));
     CHECK_THAT(no_offset[1], WithinAbs(0.2f, 1e-5f));
+}
+
+TEST_CASE("A compacted tower layer takes on the height of the sparse layers it skips", "[WipeTower][NoSparseLayers]") {
+    // Under a 0.3 mm maximum: two 0.1 mm sparse layers bring a 0.092 mm toolchange layer to 0.292.
+    // Three more would bring the next one to 0.385, so it stops at 0.3. A 0.35 mm layer is already
+    // past the maximum and keeps its height rather than shrink.
+    std::vector<float>       heights{0.2f, 0.1f, 0.1f, 0.092f, 0.1f, 0.1f, 0.1f, 0.085f, 0.1f, 0.35f};
+    const std::vector<char>  sparse {0,    1,    1,    0,      1,    1,    1,    0,      1,    0};
+    const std::vector<float> caps(heights.size(), 0.3f);
+
+    const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, 0);
+    CHECK(resized == std::vector<char>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0});
+    CHECK_THAT(heights[3], WithinAbs(0.292f, 1e-5f));
+    CHECK_THAT(heights[7], WithinAbs(0.3f, 1e-5f));
+    CHECK_THAT(heights[9], WithinAbs(0.35f, 1e-5f));
+    // A sparse layer prints nothing, so it keeps its height for the plan.
+    CHECK_THAT(heights[1], WithinAbs(0.1f, 1e-5f));
+}
+
+TEST_CASE("Two compacted tower layers close together share their height", "[WipeTower][NoSparseLayers]") {
+    // A 0.2 mm layer with a toolchange just 0.1 mm below the next one: printed as they come, the second
+    // purges on 0.1. The first leaves it half of the 0.3 between them, and both print 0.15.
+    std::vector<float>       heights{0.2f, 0.2f, 0.1f};
+    const std::vector<char>  sparse {0,    0,    0};
+    const std::vector<float> caps(heights.size(), 0.3f);
+
+    const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, 0);
+    CHECK(resized == std::vector<char>{0, 1, 1});
+    CHECK_THAT(heights[1], WithinAbs(0.15f, 1e-5f));
+    CHECK_THAT(heights[2], WithinAbs(0.15f, 1e-5f));
+}
+
+TEST_CASE("Nothing folds into the compacted tower's first layer", "[WipeTower][NoSparseLayers]") {
+    // The first printed layer carries the brim, so the sparse layers below it stay skipped. With no
+    // toolchange at all there is no first layer and nothing folds.
+    const std::vector<char>  sparse{1, 1, 0, 0};
+    const std::vector<float> caps(sparse.size(), 0.3f);
+    for (const size_t first_layer_idx : { size_t(2), size_t(-1) }) {
+        CAPTURE(first_layer_idx);
+        std::vector<float> heights{0.2f, 0.2f, 0.2f, 0.2f};
+        const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
+        CHECK(resized == std::vector<char>(sparse.size(), 0));
+        for (const float height : heights)
+            CHECK_THAT(height, WithinAbs(0.2f, 1e-6f));
+    }
 }
 
 TEST_CASE("The tower keep-out zone grows by the spiral z-hop envelope", "[WipeTower][NoSparseLayers]") {
