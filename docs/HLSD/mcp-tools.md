@@ -1612,18 +1612,18 @@ model and is refused while a sketch is open.
 
 ### The Design table's entries
 
-`tool_atlas.json` has 142 entries. Each is one of these:
+Each entry of `tool_atlas.json` is one of these:
 
 - **A command with a menu item**: the item's slot, key, handler (`action`), accepts, mode, name, icon and
-  hint, and the command's tool block, under the command's name. 47 commands.
-- **An argument-only command**: a tool block and no handler. 39 commands: 38 have no menu item, and
-  `design_measure`'s item, which has no handler, is shown disabled.
-- **A menu-only command**: a handler and no tool block. Six, under Menu items. It takes no argument at all,
+  hint, and the command's tool block, under the command's name.
+- **An argument-only command**: a tool block and no handler. They have no menu item, except
+  `design_measure`, whose item has no handler and is shown disabled.
+- **A menu-only command**: a handler and no tool block, listed under Menu items. It takes no argument at all,
   `silent` included.
 - **A folded item**: a menu item that is no command. It keeps its id, which the menu, the keys, the toolbar,
   the Speed Dial actions and the GUI tests use, and names its command and the arguments that choose it:
-  `"fold": {"into": "sketch_draw", "args": {"type": "circle_center"}}`. 57 items, folded into ten commands: the fifteen Constrain-bar items into `sketch_constrain`, its five dimension items into `sketch_dimension`.
-- **A greyed item**: an item with neither, shown disabled. Two: Pattern on Curve (`pat_curve`), whose function
+  `"fold": {"into": "sketch_draw", "args": {"type": "circle_center"}}`. The Constrain-bar items fold into `sketch_constrain` and its dimension items into `sketch_dimension`.
+- **A greyed item**: an item with neither, shown disabled: Pattern on Curve (`pat_curve`), whose function
   is `solid_pattern {type: "curve"}`, and Align to (`align_to`), which is not built.
 
 A command that changes Prepare's model also names the operations it reaches (`operations`), as the commands

@@ -139,6 +139,25 @@ mark and the plater's dirty flag, so the title, autosave and the unsaved-changes
 Project and Open all see it. A project that holds only a design loads no objects; it still opens
 under its file's name, since `Plater::load_project()` counts a loaded recipe as a loaded project.
 
+## The interface
+
+The tab's interface is drawn with ImGui on the 3D canvas (`DesignImGuiUi.*`):
+
+- **Top bar.** The document actions, undo and redo, the grid switches and step, the view actions (Place on Face,
+  Section View, Flip Section), one split button per tool group of `DesignRibbonTable.hpp`, Commit to Plate, and the
+  open tool's Confirm / Cancel. The table is derived from the offer, so a new verb reaches the bar without being
+  listed again.
+- **Left panel.** Full height under the top bar, resizable and collapsible: the tool cards, the Feature tree with its
+  Origin and Bed rows, the Bodies list and the Variables table (`DesignSidebarMirror.cpp`).
+- **Command palette** (`Ctrl+K`), and the pick list for overlapping candidates.
+
+A card's values are held in its `CardModel` (`DesignCardModel.hpp`): a title and rows of label and field, with the
+small part of the wx controls' API the handlers use. The panel draws the card from that model. The wx form behind it
+is never shown; it only receives the events a changed field sends, so preview, validation and undo run through the
+same handlers, on the next turn of the event loop and not inside the ImGui frame. An ImGui control only emits: the
+top bar's actions run the same way. The lists are `DesignRowList`s, which the panel draws itself and which carry
+their rows' actions. A wx tool row also exists, hidden: it holds the grid and construction values.
+
 ## The interaction contract
 
 Three inputs carry the whole modelling loop — left click, right click and `Esc` — and the
@@ -161,7 +180,7 @@ time.
 
 **The strict invariant: no level of `Esc` deletes a feature, discards a sketch that holds
 geometry, or rolls history back.** Destroying work needs a gesture that says so — `Del` on an
-explicit selection, the sketch ribbon's Cancel, which asks first, or `Ctrl+Z`. A sketch
+explicit selection, the top bar's Cancel in a sketch, which asks first, or `Ctrl+Z`. A sketch
 *session* is deliberately not a `Tool` level; it is the environment the `Idle` level lives in,
 which makes the destructive path unrepresentable rather than merely unlikely.
 
@@ -319,21 +338,15 @@ The tab is a page of Orca's main window and answers to the same settings as Prep
   reaches `DesignPanel::on_sys_color_changed` from `MainFrame`, which moves every colour that is
   one theme's token onto the other theme's and then runs the app's own dark pass; the icons are
   Orca's sidebar grey, which the icon cache maps per theme, so they are re-rasterised rather
-  than re-tinted.
+  than re-tinted. The ImGui top bar and panel take their colours from the current theme each frame.
 - **Scale.** Sizes are in DIP, and a DPI change reaches `DesignPanel::msw_rescale`, which
-  re-rasterises every icon (button faces, flyout rows, card headers, the feature and body lists'
-  row icons).
-- **Sidebar icons.** Every clickable icon in the sidebar shows a hover chip. The card-header
-  buttons are Orca's self-painted `Button`, because a native button cannot take a hover
-  background on macOS. The Feature tree, Bodies and Constraints lists are a custom-drawn
-  `DesignRowList` rather than a `wxTreeCtrl`, so each row carries its own actions — Zoom to
+  re-rasterises the wx icons; the ImGui overlays follow the canvas's ImGui scale.
+- **Rows.** The Feature tree, Bodies and Constraints lists carry their own actions on each row — Zoom to
   selection, Edit, Show/hide and Delete on a feature, Zoom to selection, Move, Show/hide and
   Delete on a body, Zoom to selection and Delete on a constraint, whose row starts with its
-  type's icon from the Constrain toolbar, and only Show/hide on the Origin and Bed rows, a
-  separate non-selectable list above the features — and the eye shows whether that row is
-  hidden. A feature with nothing to frame keeps a blank cell where Zoom to selection would be, so
-  every icon stays in its column. The Constraints list draws its rows rather than holding a
-  window each, so a sketch of thousands of constraints lists them all.
+  type's icon, and only Show/hide on the Origin and Bed rows, a separate non-selectable list
+  above the features — and the eye shows whether that row is hidden. A feature with nothing to
+  frame keeps a blank cell where Zoom to selection would be, so every icon stays in its column.
 - **Plates.** This is the one thing the tab does not follow. The canvas has a bed of its own at
   the printer bed's home position, whichever plate Prepare has current, and a new document's
   modeling origin is that bed's centre. A bed that followed the current plate would slide out
@@ -354,14 +367,10 @@ The tab is a page of Orca's main window and answers to the same settings as Prep
   redoable. A body's name and colour are saved with the recipe but are not in the history, and
   its visibility is view state. The history is not saved with the project, so a project opens
   with nothing to undo in the tab.
-- **Docking.** The sidebar docks like Prepare's — either side, floating, resized, or collapsed
-  with the canvas's collapse button or `Shift+Tab` — through its own AUI manager under the
-  toolbar, because Prepare's manages the Plater and the Plater is not on this page. The button is
-  the canvas's own toolbar rather than Prepare's, which collapses Prepare's sidebar. The layout,
-  collapse included, is kept apart from Prepare's (`design_window_layout`) and starts where
-  Prepare's sidebar is, at its width, so the canvas edge holds still across the tab switch until
-  the user moves one of them. A floating sidebar is a top-level window, so it is hidden with the
-  tab rather than left over the other pages, and View > Reset Window Layout resets both tabs.
+- **Collapsing.** The left panel collapses with its arrow or `Shift+Tab`, and a collapsed one reopens with the
+  button at the canvas's left edge. It does not dock on the other side or float, unlike Prepare's sidebar. Its width
+  and whether it is collapsed are kept in AppConfig (`design_sidebar_width`, `design_sidebar_collapsed`), and
+  View > Reset Window Layout resets them with Prepare's layout.
 
 ## The offer is generated, not hand-written
 
@@ -375,7 +384,7 @@ most: its verbs are items of their own at the top of the menu rather than a fami
 is appended after the eight, so it moved no existing index, and it reads the same from the
 viewport and from a row of the Bodies list.
 
-An invariant across 92 verbs and 20 selection kinds does not survive by review, so the map
+An invariant across every verb and every selection kind does not survive by review, so the map
 exists once, as data: `scripts/CAD/tool_atlas.json` carries every verb with its row, key, icon,
 accepted selections, preconditions and refusal string, and `scripts/CAD/gen_offer_table.py`
 emits `src/slic3r/GUI/CAD/DesignOffer.hpp` from it. The header is checked in and never
@@ -388,10 +397,10 @@ one would be unreachable, and a table in which an entry's name is not marked for
 the mark compiles to the bare string, so nothing at run time could tell it is missing.
 
 The same table is the Design tab's Speed Dial actions and its automation commands, so the three cannot drift
-apart. The header's `kDesignTools` holds 141 entries: the 92 verbs with a menu item, and 49 commands with no
+apart. The header's `kDesignTools` holds the verbs with a menu item and the commands with no
 menu item (`row` -1), such as `design_describe`, `sketch_draw` or `design_commit_to_plate`. An entry with a handler
 (`action`, the code its menu item runs) or a `tool` block is a command of the catalog, whose key is the entry's
-id and whose title is its name, unless it is a folded item: 102 commands. An entry with a handler does what its
+id and whose title is its name, unless it is a folded item. An entry with a handler does what its
 menu item does when it is called with no arguments, and has an action of its own in the Speed Dial. An entry
 with a `tool` block also runs silently, with arguments: the block is that form's access, params, examples and
 whether it reports a rejected rebuild in its reply, which the header carries as JSON text (`doc`) beside the
@@ -572,7 +581,13 @@ the server holds them: the table they are made from and their gate.
 | `src/libslic3r/CAD/SketchEngine.*` | profile → wire → solid |
 | `src/libslic3r/CAD/SketchSolver.*` | constraint solving, over libslvs |
 | `deps/SLVS/` | the 2D constraint solver's build (GPLv3) |
-| `src/slic3r/GUI/CAD/DesignPanel.*` | the tab: toolbar, feature cards, tree, key maps |
+| `src/slic3r/GUI/CAD/DesignPanel.*` | the tab: feature cards, tree, key maps, wiring of the canvas overlays |
+| `src/slic3r/GUI/CAD/DesignImGuiUi.*` | the ImGui overlays: top bar, left panel window, command palette, pick list |
+| `src/slic3r/GUI/CAD/DesignSidebarMirror.cpp` | what the left panel holds: cards, lists, variables |
+| `src/slic3r/GUI/CAD/DesignCardModel.hpp` | a tool card as data, holding its values |
+| `src/slic3r/GUI/CAD/DesignRibbonTable.hpp` | the top bar's tabs, groups and tools, derived from the offer |
+| `src/slic3r/GUI/CAD/FcIconTint.hpp` | tints the tool icons for the theme |
+| `src/slic3r/GUI/CAD/CadmpegImport.*` | runs cadmpeg for the CAD import |
 | `src/slic3r/GUI/CAD/DesignRowList.*` | the Feature tree and Bodies lists, with per-row actions |
 | `src/slic3r/GUI/CAD/DesignCanvas.*` | viewport integration |
 | `src/slic3r/GUI/CAD/DesignSketchTool.*` | in-canvas sketching |
