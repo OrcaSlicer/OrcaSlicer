@@ -16,6 +16,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <slic3r/GUI/DeviceCore/DevCalib.h>
 #include <slic3r/GUI/DeviceCore/DevConfig.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceManager.hpp>
@@ -23,6 +24,8 @@
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
 #include <libslic3r/AppConfig.hpp>
+#include <libslic3r/PrintConfig.hpp>
+#include <libslic3r/calib.hpp>
 #include "catch2/catch_message.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
@@ -474,6 +477,37 @@ TEST_CASE("A device saved without an agent id connects with the CA file of the a
     REQUIRE(object.connect() == 0);
     // Other agents take the CA from the printer preset, which this test has none of.
     CHECK(agent->connected_ca_file == (agent_id == BBL_PRINTER_AGENT_ID ? "device-ca.crt" : ""));
+}
+
+TEST_CASE("Flow Dynamics preserves the TPU285 nozzle type when saving and reading results", "[DeviceManager][H3C][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    object.dev_connection_type = "cloud";
+
+    PACalibResult result;
+    result.nozzle_volume_type = NozzleVolumeType::nvtTPU285;
+    result.nozzle_diameter    = 0.4f;
+    result.filament_id        = "GFA00";
+    result.k_value            = 0.02f;
+    REQUIRE(object.command_set_pa_calibration({result}, false) == 0);
+    CHECK(agent->published_message.at("print").at("filaments").at(0).at("nozzle_id") == "HT00-0.4");
+
+    const json filament = {{"filament_id", result.filament_id}, {"nozzle_id", "HT00-0.4"}, {"tray_id", 0},
+                           {"k_value", result.k_value}, {"n_coef", 0.0}};
+    const json reply = {{"command", "extrusion_cali_get_result"}, {"nozzle_diameter", result.nozzle_diameter},
+                        {"filaments", {filament}}};
+    object.parse_json("cloud", json{{"print", reply}}.dump());
+    REQUIRE(object.pa_calib_results.size() == 1);
+    CHECK(object.pa_calib_results.front().nozzle_volume_type == NozzleVolumeType::nvtTPU285);
+
+    DevCalib::ParseV1_0(reply, object.GetCalib(), false);
+    const auto results = object.GetCalib()->GetPAResult();
+    REQUIRE(results.size() == 1);
+    CHECK(results.front().nozzle_volume_type == NozzleVolumeType::nvtTPU285);
 }
 
 TEST_CASE("AMS filament settings keep legacy single-color commands compatible", "[DeviceManager][AMSMaterialsSetting][integration]")
