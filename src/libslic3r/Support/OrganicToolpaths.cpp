@@ -737,6 +737,22 @@ static Polylines free_seam_parts(const Point &a, const Point &b, const coord_t w
     return free;
 }
 
+// Whether run, of a bead whose whole axis is axis, hangs, see run_hangs(), each of its segments counted against the
+// width of its own path. It may be widths long in the air or bent, and as long as max_span(width) straight.
+template<typename Span>
+static bool bead_run_hangs(const BeadRun &run, const Polyline &axis, const bool closed, const double widths,
+    const Span &max_span)
+{
+    double in_widths = 0., in_spans = 0.;
+    for (size_t i = 0; i < run.widths.size(); ++ i) {
+        const double length = (run.axis.points[i + 1] - run.axis.points[i]).cast<double>().norm();
+        in_widths += length / double(run.widths[i]);
+        in_spans  += length / max_span(double(run.widths[i]));
+    }
+    return run_hangs(run.axis, axis, closed, in_widths / widths, in_spans,
+        [&run](const size_t i) { return double(run.widths[i]); });
+}
+
 // The runs that hang of a bead of paths of different widths whose whole axis is axis. Each path is held only as far as
 // its own width reaches, while a run goes on across the ends of the paths, which are no ends of the bead, each of its
 // segments counting against the width of its own path: a short stretch of a wide path lends a narrow end hanging on
@@ -805,16 +821,8 @@ static std::vector<BeadRun> varying_bead_hanging_runs(const std::vector<BeadPiec
         }
     }
     close_tail();
-    runs.erase(std::remove_if(runs.begin(), runs.end(), [&](const BeadRun &run) {
-        double in_widths = 0., in_spans = 0.;
-        for (size_t i = 0; i < run.widths.size(); ++ i) {
-            const double length = (run.axis.points[i + 1] - run.axis.points[i]).cast<double>().norm();
-            in_widths += length / double(run.widths[i]);
-            in_spans  += length / max_span(double(run.widths[i]));
-        }
-        return ! run_hangs(run.axis, axis, closed, in_widths, in_spans,
-            [&run](const size_t i) { return double(run.widths[i]); });
-    }), runs.end());
+    runs.erase(std::remove_if(runs.begin(), runs.end(),
+        [&](const BeadRun &run) { return ! bead_run_hangs(run, axis, closed, 1., max_span); }), runs.end());
     return runs;
 }
 
@@ -2780,6 +2788,27 @@ public:
     // The polygons of the footing that may share area with what lies within box: those whose boxes overlap it, with the
     // contour of each hole among them.
     Polygons near(const bool with_model, const BoundingBox &box) { return near_polygons(with_model).around({ box }); }
+    // Whether the island of the layer that point lies in, of any size, only grazes the footing it may stand on: each of
+    // its contacts is less than a twentieth of a square line, and those of several beads side by side do not add up to
+    // one that holds them. To be asked only once the layer itself changes no more.
+    bool grazes(const Point &point)
+    {
+        if (! m_islands)
+            m_islands = union_ex(m_covered[m_i]);
+        const auto island = std::find_if(m_islands->begin(), m_islands->end(),
+            [&point](const ExPolygon &other) { return other.contains(point); });
+        if (island == m_islands->end())
+            return false;
+        const auto [it, inserted] = m_grazes.try_emplace(&*island, false);
+        if (inserted) {
+            const double     least    = 0.1 * organic_sliver_area(m_object);
+            const ExPolygons contacts = intersection_ex(to_polygons(*island),
+                near(! m_object.config().support_on_build_plate_only, get_extents(*island)));
+            it->second = std::none_of(contacts.begin(), contacts.end(),
+                [least](const ExPolygon &contact) { return contact.area() >= least; });
+        }
+        return it->second;
+    }
     // The runs that hang of the beads judged so far, see beads_hanging_runs(): the tongues of a layer and its warning
     // look at mostly the same beads.
     using HangingRuns = std::map<PiecedBead, std::vector<BeadRun>>;
@@ -2816,6 +2845,9 @@ private:
     const ToolOrdering          *m_ordering;
     std::optional<Footing>       m_support;
     std::optional<Footing>       m_with_model;
+    // The islands of the layer itself, and which of them grazes() found to graze.
+    std::optional<ExPolygons>         m_islands;
+    std::map<const ExPolygon *, bool> m_grazes;
 };
 
 // The islands of a layer that meet what is below them, grown by footing_reach(), over next to nothing: islands of a few
@@ -2909,7 +2941,8 @@ static bool hollow_organic(const PrintObjectConfig &config)
 // of a roof is to lie within half of S plus half a line of what holds it, the inner trees stand sqrt(3) * (tip radius +
 // that reach) apart, and free_span() lets any bead of the base, walls and trees, bridge as far, and those of roofs too,
 // but where their lines are set to lie farther apart, see roof_span(). One value for the whole object keeps the trees,
-// the trimming of the base and the warning agreeing on what holds.
+// the trimming of the base and the check of what hangs agreeing on what holds. The warning leaves out some of what
+// hangs, see untold_share().
 //
 // The trade-off: a narrower gap holds a roof at more points, a wider one grows fewer and larger trees. Below about three
 // lines the gain at the roof does not show on prints while the cost does: bodies full of tiny trees, loops hardly wider
@@ -3372,11 +3405,37 @@ static std::vector<std::vector<BeadRun>> beads_hanging_runs(const PrintObject &o
     return hanging;
 }
 
+// How much of what hangs the warning leaves out because it prints well enough, from none, 0, to the most, 1. The higher
+// a line is against its width, the farther it prints over nothing, see organic_base_span(). At layers up to a fifth of
+// a support line high the warning tells of all that hangs. At layers from 0.27 of one on, 0.12 mm under lines of 0.42
+// mm among them, it leaves out the most, and in between evenly more. These steps are chosen, not measured on prints.
+static double untold_share(const PrintObject &object)
+{
+    const double height_in_lines = object.config().layer_height.value / support_material_flow(&object).width();
+    return std::clamp((height_in_lines - 0.20) / (0.27 - 0.20), 0., 1.);
+}
+
+// Whether the warning tells of a run of a bead that hangs, share being untold_share(). At the most it leaves out runs
+// up to five widths of their own paths long that end in the air or are bent, and straight bridges up to ten.
+static bool run_told(const PrintObjectConfig &config, const PiecedBead &bead, const BeadRun &run, const double share)
+{
+    if (share == 0.)
+        return true;
+    // Closed on itself where the round caps of its ends touch, see varying_bead_hanging_runs().
+    const bool closed = bead.axis.first_point().distance_to(bead.axis.last_point()) <=
+        0.5 * double(bead.pieces.front().width + bead.pieces.back().width);
+    return bead_run_hangs(run, bead.axis, closed, 1. + share * (5. - 1.), [&](const double width) {
+        const double span = free_span(config, bead.gap, width);
+        return span + share * (10. * width - span);
+    });
+}
+
 // The number of runs of the beads of layer i, fills, outside its floating islands that hang, see hanging_parts(), over
 // the material below: the support below and, where the support may stand on it, the model. Sideways contact joins such
-// a run to a rooted XY island but puts nothing below it, so the island check does not see it.
+// a run to a rooted XY island but puts nothing below it, so the island check does not see it. Without those run_told()
+// leaves out for share, but where their island only grazes that material, which holds none of it.
 static size_t hanging_runs(const PrintObject &object, const size_t i, const ExtrusionEntityCollection &fills,
-    const ExPolygons &floating, LayerFooting &footing, const coord_t base_span)
+    const ExPolygons &floating, LayerFooting &footing, const coord_t base_span, const double share)
 {
     const SupportLayer &layer  = *object.support_layers()[i];
     const auto         &config = object.config();
@@ -3437,22 +3496,27 @@ static size_t hanging_runs(const PrintObject &object, const size_t i, const Extr
         }
         hanging = beads_hanging_runs(object, beads, first - hanging.begin(), footing, true);
     }
-    return std::accumulate(hanging.begin(), hanging.end(), size_t(0),
-        [](const size_t sum, const std::vector<BeadRun> &runs) { return sum + runs.size(); });
+    size_t told = 0;
+    for (size_t k = 0; k < beads.size(); ++ k)
+        told += std::count_if(hanging[k].begin(), hanging[k].end(), [&](const BeadRun &run) {
+            return run_told(config, beads[k], run, share) || footing.grazes(beads[k].axis.first_point());
+        });
+    return told;
 }
 
 // Appends the print Z of layer i for each of its floating islands at least min_area large, each of its grazing ones,
 // see GrazingIslands, and each run of its beads, fills, outside them that hangs over footing, see hanging_runs().
-// base_span is organic_base_span() of the object, the same on all of its layers.
+// base_span is organic_base_span() of the object and share its untold_share(), or 0 for all that hangs, the same on all
+// of its layers.
 static void append_floating_heights(std::vector<coordf_t> &heights, const PrintObject &object, const size_t i,
     const ExtrusionEntityCollection &fills, ExPolygons floating, const ExPolygons &grazing, LayerFooting &footing,
-    const coord_t base_span, const double min_area = 0.)
+    const coord_t base_span, const double share, const double min_area = 0.)
 {
     const size_t large = std::count_if(floating.begin(), floating.end(),
         [min_area](const ExPolygon &island) { return island.area() >= min_area; });
     append(floating, grazing);
     heights.insert(heights.end(), large + grazing.size() +
-        hanging_runs(object, i, fills, floating, footing, base_span), object.support_layers()[i]->print_z);
+        hanging_runs(object, i, fills, floating, footing, base_span, share), object.support_layers()[i]->print_z);
 }
 
 // On a belt printer the floor slopes, and support ends on it at any height: the checks below, which know a flat bed only,
@@ -3469,7 +3533,7 @@ double organic_sliver_area(const PrintObject &object)
     return 0.5 * width * width;
 }
 
-std::vector<coordf_t> floating_support_islands(const PrintObject &object, const double min_area)
+std::vector<coordf_t> floating_support_islands(const PrintObject &object, const double min_area, const bool for_warning)
 {
     if (on_belt(object))
         return {};
@@ -3477,13 +3541,14 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, const 
     std::vector<coordf_t>       floating;
     ModelFootprints            model;
     const coord_t               base_span = organic_base_span(object);
+    const double                share     = for_warning ? untold_share(object) : 0.;
     GrazingIslands              grazing{ organic_sliver_area(object) };
     for (size_t i = 0; i < covered.size(); ++ i) {
         throw_if_canceled(object);
         LayerFooting footing(object, covered, i, model, nullptr);
         ExPolygons   islands = floating_islands(object, covered, i, model, nullptr, &grazing);
         append_floating_heights(floating, object, i, object.support_layers()[i]->support_fills, std::move(islands),
-            grazing.islands, footing, base_span, min_area);
+            grazing.islands, footing, base_span, share, min_area);
     }
     return floating;
 }
@@ -3496,6 +3561,7 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, const 
     const std::vector<Polygons> covered = support_covered(object);
     std::vector<coordf_t> floating;
     const coord_t base_span = organic_base_span(object);
+    const double share = untold_share(object);
     GrazingIslands grazing{ organic_sliver_area(object) };
     // The prime tower may print the tops of the copies of an object it flushes into with other filaments than each
     // other: the support they share stands on nothing where it does so over any of them. Copies whose tops print
@@ -3531,7 +3597,7 @@ std::vector<coordf_t> floating_support_islands(const PrintObject &object, const 
             LayerFooting footing(object, covered, i, model, &ordering);
             ExPolygons   islands = floating_islands(object, covered, i, model, &ordering, &grazing);
             append_floating_heights(of_copy, object, i, object.support_layers()[i]->support_fills, std::move(islands),
-                grazing.islands, footing, base_span, min_area);
+                grazing.islands, footing, base_span, share, min_area);
         }
         organic_add_copy_heights(floating, of_copy);
     }
@@ -3645,7 +3711,8 @@ void organic_update_loaded_support_warning(PrintObject &object)
         return;
     const SupportParameters support_params(object);
     organic_update_support_warning(object,
-        floating_support_islands(object, scaled<double>(1.) * support_params.support_material_flow.scaled_width()));
+        floating_support_islands(object, scaled<double>(1.) * support_params.support_material_flow.scaled_width(),
+            true));
 }
 
 void organic_update_shared_support_warning(PrintObject &object)
@@ -4982,7 +5049,7 @@ template<typename Task> static void parallel_in_order(const std::vector<std::vec
 // material below, is dropped, and in turn the stub over it that stood on it, and so is a dot, a stub no longer than it
 // is wide, whatever it lies on. A stub held at both ends stays, a dot only where other beads go on from both, one
 // carrying an interface or the model, and one that the beads staying on the layer above need, not to hang in its place:
-// without it one of them would hang so that it is reported, see bead_hanging_runs(), or lie over nothing for longer
+// without it one of them would hang, see bead_hanging_runs(), or lie over nothing for longer
 // than one and a half widths of the stub, or a stub would stand by less than half, or more of them than of the stub
 // itself would lie over nothing. What went for lying beside such a stub stays gone unless it is needed as well. What a
 // stub hangs over is judged going up, where the stubs below are gone, and what needs it going down, where what stays
@@ -5660,6 +5727,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
     std::vector<Polygons> covered   = support_covered(object);
     size_t                removed   = 0;
     const coord_t         base_span = organic_base_span(object);
+    const double          untold    = untold_share(object);
     ModelFootprints       model;
     // Contoured paths leave the height of their layer and fuzzy walls the slices, by as much as their noise adds up to:
     // the slices near the support then do not bound them, nor the sacrificial layer printed over a counterbore, which
@@ -5845,8 +5913,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
         model_added = with_model = true;
         return ! stands();
     };
-    // The tongues of a layer: the runs of the beads of its base that hang over what holds them, judged as the warning
-    // judges them, see hanging_runs(), grown into their beads, those that cut() takes.
+    // The tongues of a layer: the runs of the beads of its base that hang over what holds them, judged as those in
+    // hanging_runs() are, grown into their beads, those that cut() takes.
     const auto find_tongues = [&object, &config, base_span](const ExtrusionEntityCollection &fills,
                                   LayerFooting &footing, const bool with_model, const auto &cut) {
         const auto reach = [&](const coord_t width) -> const Polygons & { return footing.reach(with_model, width); };
@@ -5997,7 +6065,8 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             return;
         std::vector<coordf_t> heights;
         if (floating != nullptr)
-            append_floating_heights(heights, object, i, fills, std::move(kept), grazing.islands, footing, base_span);
+            append_floating_heights(heights, object, i, fills, std::move(kept), grazing.islands, footing, base_span,
+                untold);
         settled[i] = std::move(heights);
     });
     // What the passes leave of a layer that its floating heights are found by. The passes of the layers above change
@@ -6016,7 +6085,7 @@ size_t remove_floating_support_crumbs(PrintObject &object, const double max_area
             Cleaned              &at = *cleaned_layers[k];
             std::vector<coordf_t> found;
             append_floating_heights(found, object, at.layer, object.support_layers()[at.layer]->support_fills,
-                std::move(at.kept), at.grazing.islands, at.footing, base_span);
+                std::move(at.kept), at.grazing.islands, at.footing, base_span, untold);
             settled[at.layer] = std::move(found);
         }, tbb::simple_partitioner());
         cleaned_layers.clear();

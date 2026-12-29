@@ -200,13 +200,14 @@ coord_t organic_base_span(const PrintObject &object);
 // A hollow Organic support also counts the runs of its beads that hang beside a rooted island, as one joined to it
 // sideways, inside a hollow body's cavity among them, with a bead-scale test instead of the island-area cutoff: longer
 // than a bead and ending in the air or bent, or bridging straight farther than a line between two lines of the base, or
-// of a sparse roof than its lines lie apart.
-std::vector<coordf_t> floating_support_islands(const PrintObject &object, double min_area);
+// of a sparse roof than its lines lie apart. for_warning leaves out those of the runs the warning does: at layers
+// thicker than a fifth of a line a bead prints farther over nothing than that.
+std::vector<coordf_t> floating_support_islands(const PrintObject &object, double min_area, bool for_warning = false);
 
-// Use the final per-layer physical assignments (including mixed sublayers) instead of possible pre-ordering material.
-// Merged layer printing supplies the config-layer IDs chosen by the exporter's first object layer at each Z;
-// sequential printing uses the object's own layer IDs. A top of an object the prime tower may flush into counts with
-// the filament that prints it, each copy the tower flushes into checked on its own.
+// The same for the warning, with the final per-layer physical assignments (including mixed sublayers) instead of
+// possible pre-ordering material. Merged layer printing supplies the config-layer IDs chosen by the exporter's first
+// object layer at each Z; sequential printing uses the object's own layer IDs. A top of an object the prime tower may
+// flush into counts with the filament that prints it, each copy the tower flushes into checked on its own.
 std::vector<coordf_t> floating_support_islands(const PrintObject &object, double min_area, const ToolOrdering &ordering,
     const std::map<const Layer*, int> &nozzle_layers = {});
 bool organic_support_needs_final_check(const PrintObject &object);
@@ -271,11 +272,11 @@ double organic_sliver_area(const PrintObject &object);
 // times as long that hang loose beside a wall where nothing needs them. Returning unloaded walls are shortened while
 // preserving wall continuity. The lines of a sparse roof running round over nothing go straight between their bearings
 // or are left out there. Returns the number of removed islands, dots, stubs and trimmed paths. With floating,
-// also appends what is left standing on nothing as floating_support_islands(object, max_area) would find it, without
-// going over the layers again. With read_model, also tells whether it looked for the paths of the model near the support,
-// which it does only where some support stands on no support below and the model lies near it: else other paths of the
-// model, which keep within its slices, cannot change what it does. Where they may not, contoured in Z, fuzzy or of the
-// sacrificial layer over a counterbore, any look at the model counts.
+// also appends what is left standing on nothing as floating_support_islands(object, max_area, true) would find it for
+// the warning, without going over the layers again. With read_model, also tells whether it looked for the paths of the
+// model near the support, which it does only where some support stands on no support below and the model lies near it:
+// else other paths of the model, which keep within its slices, cannot change what it does. Where they may not,
+// contoured in Z, fuzzy or of the sacrificial layer over a counterbore, any look at the model counts.
 size_t remove_floating_support_crumbs(PrintObject &object, double max_area, std::vector<coordf_t> *floating = nullptr,
     bool *read_model = nullptr);
 

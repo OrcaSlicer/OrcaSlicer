@@ -71,6 +71,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/MeshBoolean.hpp"
@@ -883,7 +884,7 @@ bool exterior_step_is_bounded(const Polygons &current, const Polygons &previous,
 }
 
 // No assumption about a permitted long bridge is needed to reject an entire XY component
-// with no contact below. A partly unsupported bead is left to floating_support_islands(), as the warning checks it.
+// with no contact below. A partly unsupported bead is left to floating_support_islands().
 size_t unanchored_components(const Polygons &current, const Polygons &below)
 {
     NearPolygons lower_with_rounding;
@@ -5397,7 +5398,7 @@ TEST_CASE("Organic support crumbs standing on nothing are dropped", "[TreeSuppor
     std::vector<coordf_t> floating;
     CHECK(remove_floating_support_crumbs(object, crumb, &floating) >= (plate_only ? 2 : 1));
     // What is left standing on nothing is what the warning check finds.
-    CHECK(floating == floating_support_islands(object, crumb));
+    CHECK(floating == floating_support_islands(object, crumb, true));
     // Bed-only cleanup also drops the unused floating branch. The column on the bed stays;
     // with model roots allowed, the speck on the model and the larger diagnostic island stay.
     CHECK(paths_near(0., 6.) == 0);
@@ -5516,7 +5517,7 @@ TEST_CASE("Organic support dots standing on one another go with the lowest of th
     for (size_t i = 1; i < layers; ++ i)
         CHECK(object.support_layers()[i]->support_fills.entities.size() ==
             1 + (c.dots_stay ? size_t(i <= dots) + size_t(c.bead && i == layers / 2) : 0));
-    CHECK(floating == floating_support_islands(object, 0.));
+    CHECK(floating == floating_support_islands(object, 0., true));
 }
 
 TEST_CASE("Organic support stubs hanging beside a wall and dots there are dropped where nothing needs them", "[TreeSupport][Organic][Material][Regression]")
@@ -8064,6 +8065,133 @@ TEST_CASE("Organic warnings detect beads hanging beside a rooted body", "[TreeSu
     CHECK(upper.support_fills.entities.size() == paths);
 }
 
+TEST_CASE("Organic warnings leave out what hangs no farther than thicker layers print over nothing", "[TreeSupport][Organic][Material]")
+{
+    // At layers a fifth of a line high the warning tells of every run that hangs: longer than its bead and ending in
+    // the air or bent, or straight and longer than a line across the gap of the base. At layers of 0.27 lines and more
+    // it leaves out the first up to five widths long and the second up to ten, and halfway between these heights each
+    // limit lies halfway too. All lines are 0.4 mm wide, but for the end of a bead that prints in two widths, each of
+    // whose paths counts against its own.
+    struct Layers { double height, share; };
+    const Layers layers = GENERATE(Layers{ .08, 0. }, Layers{ .094, .5 }, Layers{ .108, 1. }, Layers{ .2, 1. });
+    enum Shape { End, TwoWidths, Bent, Straight };
+    const Shape shape  = GENERATE(End, TwoWidths, Bent, Straight);
+    const bool  longer = GENERATE(false, true);
+    const auto  role   = GENERATE(erSupportMaterial, erSupportMaterialInterface);
+    CAPTURE(layers.height, int(shape), longer, int(role));
+    auto settings = organic_warning_settings();
+    settings.set_deserialize_strict({{"layer_height", layers.height}, {"support_line_width", .4}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., 1.)}, print, model, settings, nullptr, false);
+    print.process();
+    PrintObject &object = *print.get_object(0);
+    object.clear_support_layers();
+    const auto path = [&](const std::vector<Vec2d> &points, const float width = .4f) {
+        const Flow    flow(width, .2f, .2f);
+        ExtrusionPath result(role, flow.mm3_per_mm(), flow.width(), flow.height());
+        for (const Vec2d &point : points) {
+            const Point at = Point::new_scale(point.x(), point.y()) - object.center_offset();
+            result.polyline.points.emplace_back(double(at.x()), double(at.y()), 0.);
+        }
+        return result;
+    };
+    const auto add = [](SupportLayer &layer, const ExtrusionPaths &paths) {
+        auto *bead  = new ExtrusionMultiPath();
+        bead->paths = paths;
+        layer.support_fills.entities.push_back(bead);
+    };
+    // What holds a line 0.4 mm wide reaches 0.41 mm from the axis of the line below, and beyond its end.
+    const double reach = .41;
+    const double hangs = shape == Straight ? unscaled(organic_base_span(object)) + .4 : .4;
+    const double limit = hangs + layers.share * ((shape == Straight ? 10. : 5.) * .4 - hangs);
+    // A run leaves its corridor, wider than a line, only from 1.12 mm on with a return 0.3 mm wide.
+    const double length = (shape == Bent ? std::max(limit, 1.16) : limit) + (longer ? .02 : -.02);
+    SupportLayer &lower = *object.add_support_layer(0, 0, .2, .2);
+    if (shape == Straight) {
+        add(lower, { path({{-5., 0.}, {0., 0.}}) });
+        add(lower, { path({{length + 2. * reach, 0.}, {length + 2. * reach + 5., 0.}}) });
+    } else
+        add(lower, { path({{-5., 0.}, {5., 0.}}) });
+    SupportLayer &upper = *object.add_support_layer(1, 1, .2, .4);
+    if (shape == Straight)
+        add(upper, { path({{-5., 0.}, {length + 2. * reach + 5., 0.}}) });
+    else if (shape == Bent) {
+        const double out = reach + .5 * (length - .3);
+        add(upper, { path({{-5., 0.}, {0., 0.}, {0., out}, {.3, out}, {.3, 0.}, {5., 0.}}) });
+    } else if (shape == End)
+        add(upper, { path({{-5., 0.}, {0., 0.}, {0., reach + length}}) });
+    else {
+        // Half of the widths at 0.4 mm, the other half at 0.2 mm.
+        const double wide = reach + .5 * limit, narrow = .5 * (length - .5 * limit);
+        add(upper, { path({{-5., 0.}, {0., 0.}, {0., wide}}), path({{0., wide}, {0., wide + narrow}}, .2f) });
+    }
+    const size_t told = length > limit ? 1 : 0;
+    CHECK(floating_support_islands(object, 0.).size() == size_t(length > hangs));
+    CHECK(floating_support_islands(object, 0., true).size() == told);
+    const ToolOrdering ordering(object, 0);
+    REQUIRE_FALSE(ordering.empty());
+    CHECK(floating_support_islands(object, 0., ordering).size() == told);
+    organic_update_loaded_support_warning(object);
+    CHECK(organic_support_warning_statuses(print).size() == told);
+    if (shape == Straight)
+        // The cleanup, which cannot cut a straight bridge, tells of it alike, also where it drops a dot from the layer.
+        for (const size_t dots : { 0, 1 }) {
+            if (dots > 0)
+                add(upper, { path({{0., 9.}, {.1, 9.}}) });
+            std::vector<coordf_t> left;
+            CHECK(remove_floating_support_crumbs(object, scaled<double>(.4) * scaled<double>(1.), &left) == dots);
+            CHECK(left.size() == told);
+        }
+}
+
+TEST_CASE("Organic warnings tell of a line that only grazes what is below it at thick layers too", "[TreeSupport][Organic][Interface][Material]")
+{
+    // An interface line 0.4 mm wide goes on from the end of a line of the layer below. It hangs less than five widths,
+    // which the warning leaves out at these layers where the line stands on the one below, 0.1 mm over its end, or on
+    // the model beside it. Only 0.02 mm over that end nothing holds the line, and the warning tells of it, be it small
+    // enough to count as a whole or not. Three such lines side by side, one island, hold each other no better.
+    enum Hold { Edge, End, OnModel };
+    const Hold   hold   = GENERATE(Edge, End, OnModel);
+    const double length = GENERATE(1.2, 1.6);
+    const size_t lines  = GENERATE(1, 3);
+    CAPTURE(int(hold), length, lines);
+    auto settings = organic_warning_settings();
+    settings.set_deserialize_strict({{"layer_height", .2}, {"support_line_width", .4},
+        {"support_on_build_plate_only", 0}});
+    Model model;
+    Print print;
+    init_print(std::vector<TriangleMesh>{make_cube(1., 1., 1.)}, print, model, settings, nullptr, false);
+    print.process();
+    PrintObject &object = *print.get_object(0);
+    object.clear_support_layers();
+    const BoundingBox cube = get_extents(object.layers().front()->lslices);
+    // The line starts 0.3 mm before the end of the cube, 0.1 mm beside it or far from it.
+    const Point start(cube.max.x() - scaled<coord_t>(.3), cube.max.y() + scaled<coord_t>(hold == OnModel ? .1 : 5.));
+    const auto  add = [&](SupportLayer &layer, const double from, const double to) {
+        const Flow flow(.4f, .2f, .2f);
+        Polylines  axes;
+        for (size_t line = 0; line < lines; ++ line)
+            axes.emplace_back(start + Point::new_scale(from, .38 * line), start + Point::new_scale(to, .38 * line));
+        extrusion_entities_append_paths(layer.support_fills.entities, axes, erSupportMaterialInterface,
+            flow.mm3_per_mm(), flow.width(), flow.height());
+    };
+    const double over = hold == End ? .1 : .02;
+    add(*object.add_support_layer(0, 0, .2, .2), over - 5.4, over - .4);
+    add(*object.add_support_layer(1, 1, .2, .4), 0., length);
+    const size_t told = hold == Edge ? lines : 0;
+    CHECK(floating_support_islands(object, 0.).size() == lines);
+    CHECK(floating_support_islands(object, 0., true).size() == told);
+    const ToolOrdering ordering(object, 0);
+    REQUIRE_FALSE(ordering.empty());
+    CHECK(floating_support_islands(object, 0., ordering).size() == told);
+    organic_update_loaded_support_warning(object);
+    CHECK(organic_support_warning_statuses(print).empty() == (told == 0));
+    std::vector<coordf_t> left;
+    CHECK(remove_floating_support_crumbs(object, scaled<double>(.4) * scaled<double>(1.), &left) == 0);
+    CHECK(left.size() == told);
+}
+
 TEST_CASE("Organic warnings hold each bead of a layer by the reach of its own width", "[TreeSupport][Organic][Material][Regression]")
 {
     // Over a bead 0.4 mm wide, a bead 0.2 mm wide on it and a bead 0.8 mm wide whose axis lies 0.3 mm beyond the edge
@@ -8532,7 +8660,7 @@ TEST_CASE("Organic cleanup judges a bead printed in several paths as a whole", "
     // The warning finds nothing the cleanup leaves, but for the beads it cannot cut.
     const bool whole = shape == 8 || shape == 16;
     CHECK(floating.empty() == ! whole);
-    CHECK(floating == floating_support_islands(object, scale_(1.) * scale_(flow.width())));
+    CHECK(floating == floating_support_islands(object, scale_(1.) * scale_(flow.width()), true));
 }
 
 // Paths of a bead given by their points in mm and their widths.
@@ -8830,7 +8958,7 @@ TEST_CASE("Organic cleanup trims unloaded returning walls while retaining their 
     remove_floating_support_crumbs(object, scale_(1.) * scale_(flow.width()), &floating);
     CHECK((tip_length() > 0.) == (load != 0));
     // A returning wall left on its load is what the warning check finds.
-    CHECK(floating == floating_support_islands(object, scale_(1.) * scale_(flow.width())));
+    CHECK(floating == floating_support_islands(object, scale_(1.) * scale_(flow.width()), true));
     CHECK(floating.empty() == (load == 0));
     Polygons material;
     for_each_extrusion_path(upper.support_fills, [&](const ExtrusionPath &path) {
@@ -9062,8 +9190,8 @@ TEST_CASE("Organic walls repaired on the build plate only go round where a join 
     // interface, so the joins bridge no farther than a line across the gap of the base, and a route round keeps off
     // the beads the layer keeps. Where that fails, leaves the wall no shorter, leaves more of the layer above on
     // nothing than the other repair, or as much but runs over the wall where it keeps it and the other repair does
-    // not, the wall is repaired more widely, with joins as far as the warning lets a bead bridge, a line across a
-    // bottom interface 3 mm apart here, and over the beads kept.
+    // not, the wall is repaired more widely, with joins as far as a straight bead bridges without hanging, a line
+    // across a bottom interface 3 mm apart here, and over the beads kept.
     // The arms are those of a U 1 mm deep, 2.4 mm apart or as far as a join straight across bridges the gap of the
     // base and half a line, or of one 6 mm deep, which a join may go round, or two lines 2 mm apart, which it may not.
     // A bead the layer keeps may run along the bottom of the U, where a route round would run, or the wall itself go on
@@ -9250,7 +9378,7 @@ TEST_CASE("Organic walls repaired on the build plate only go round where a join 
         const bool first = join == Round || arms == NarrowU;
         CHECK(longest <= (first ? base : span) + EPSILON);
     }
-    // The warning reports only an excursion kept whole, or the bead of the layer above that hangs from where it stands
+    // What hangs is only an excursion kept whole, or the bead of the layer above that hangs from where it stands
     // over the join straight across or over the route round the repair does not take, or from the join it stands on
     // once the bead on nothing that held it is dropped.
     const bool held = trimmed && extra != AboveAndBottom && extra != AboveAndBeside && extra != AboveTwoAndBottom &&
@@ -9318,7 +9446,7 @@ TEST_CASE("Organic lines of a sparse roof run round over nothing no longer than 
     const auto        at    = [](double x, double y) { return Point::new_scale(20. + x, 20. + y); };
     const double      right = c == Far ? 6. : c == Dense ? 1.4 : 4.;
     const double      turn  = c == Dense ? .35 : 1.;
-    const double      out   = c == FarOut ? -3. : c == Dense ? -1. : -1.5;
+    const double      out   = c == FarOut ? -3. : c == Dense ? -1.1 : -1.5;
     std::vector<Points> below{{at(0., 6.), at(0., 0.)}, {at(right, 6.), at(right, 0.)}};
     std::vector<Points> lines{
         {at(0., 6.), at(0., 0.), at(turn, out), at(right - turn, out), at(right, 0.), at(right, 6.)}};
@@ -9354,10 +9482,12 @@ TEST_CASE("Organic lines of a sparse roof run round over nothing no longer than 
     }
     std::vector<coordf_t> floating;
     remove_floating_support_crumbs(*roof.object, scale_(1.) * scale_(.4), &floating);
-    CHECK(floating == floating_support_islands(*roof.object, 0.));
+    CHECK(floating == floating_support_islands(*roof.object, 0., true));
     const bool stays = c == Far || c == FarOut || c == OpenEnd || c == Dense || c == SmallLoop ||
         c == FlatLoop;
-    // The upper of the two stands on the lower, as it was.
+    // The upper of the two stands on the lower, as it was. What stays hangs farther than the warning leaves out at
+    // layers this thick.
+    CHECK(floating_support_islands(*roof.object, 0.).size() == size_t(stays));
     CHECK(floating.size() == size_t(stays));
     for (const SupportLayer *layer : upper) {
         const Polylines axes = OrganicSparseRoof::axes(*layer);

@@ -677,41 +677,41 @@ reach round the model or from the layers below widened farther. A roof reaching
 past an edge of the model over a body too short to flare far enough is not held
 there: the flare would have to hang over nothing below it, and the roof hangs
 instead, which, with a hollow base, the warning of parts printed with nothing
-under them reports, but where the lines of a sparse roof are cut back a little,
-see below. On a belt the bodies grow as they are. A body widens all around
-rather than toward the hanging part alone, which would cut its band into slivers
-no bead prints, and stays under the interface, away from the model and a line
-and a half away from the other bodies, so that bodies do not merge, not even
-where their beads squish: a hollow body merged over a gap would leave the gap
-hanging over its inside. Near where the roof still hangs they come closer: a
-roof line running along a gap between two bodies narrower than a bridge passes
-over neither, even touching one of them with its edge, while a line across the
-gap bridges it, so the bodies close the gap under it with their bands, printed
-solid. The flares of tips merge with each other, being printed solid: kept
-apart, tips a lattice pitch apart would leave the middle of each triangle of
-them hanging. Once some of the interface hangs, only what of a body is a line
-wide, which prints walls or a bead as wide as it is, counts as holding the
-interface, whether it widens or not: a body far from where the roof hangs holds
-what lies over it all along, so that the others widen no step longer for it. The
-model under a bottom interface holds it as well, a layer farther down where the
-contact between them, which is not printed, takes a layer of its own, and the
-raft its contact, though it is laid once the bodies are done: the bodies widen
-under them only where they run past what they rest on. A tip, no wider than its
-diameter and a line, is printed solid with its flare, as a spiral instead of a
-wall; a wider body prints solid the part of the band it widens by that lies more
-than two lines inside its outline: the outer two lines hold its walls, or with
-one wall, its wall and the inside of the body. A sliver of the band narrower
-than a line, which a spiral of loops a line wide does not fill, the trees inside
-the body take for no material, and may grow over it. The paths print a piece of
-the band whole where some of it is wider than a sliver, and a piece all sliver
-only where a tree of its layer reaches it, but nothing of it over a tree, which
-prints its loops there: a bead across a tree two lines wide would leave its
-loops no room. The trees of the layer below carry what the paths print of the
-slivers, as they carry the rest of the band, and grow under what lies over the
-slivers left out. This holds whatever the base pattern, as the gaps lie between
-the bodies, outside any fill. The touch band is removed from every gap narrower
-than the bridge span, so a roof line running between tips is not held by them,
-and the hanging check can still fire and widen bodies.
+under them reports where it hangs far enough, see below, but where the lines of
+a sparse roof are cut back a little. On a belt the bodies grow as they are. A
+body widens all around rather than toward the hanging part alone, which would
+cut its band into slivers no bead prints, and stays under the interface, away
+from the model and a line and a half away from the other bodies, so that bodies
+do not merge, not even where their beads squish: a hollow body merged over a gap
+would leave the gap hanging over its inside. Near where the roof still hangs
+they come closer: a roof line running along a gap between two bodies narrower
+than a bridge passes over neither, even touching one of them with its edge,
+while a line across the gap bridges it, so the bodies close the gap under it
+with their bands, printed solid. The flares of tips merge with each other, being
+printed solid: kept apart, tips a lattice pitch apart would leave the middle of
+each triangle of them hanging. Once some of the interface hangs, only what of a
+body is a line wide, which prints walls or a bead as wide as it is, counts as
+holding the interface, whether it widens or not: a body far from where the roof
+hangs holds what lies over it all along, so that the others widen no step longer
+for it. The model under a bottom interface holds it as well, a layer farther
+down where the contact between them, which is not printed, takes a layer of its
+own, and the raft its contact, though it is laid once the bodies are done: the
+bodies widen under them only where they run past what they rest on. A tip, no
+wider than its diameter and a line, is printed solid with its flare, as a spiral
+instead of a wall; a wider body prints solid the part of the band it widens by
+that lies more than two lines inside its outline: the outer two lines hold its
+walls, or with one wall, its wall and the inside of the body. A sliver of the
+band narrower than a line, which a spiral of loops a line wide does not fill,
+the trees inside the body take for no material, and may grow over it. The paths
+print a piece of the band whole where some of it is wider than a sliver, and a
+piece all sliver only where a tree of its layer reaches it, but nothing of it
+over a tree, which prints its loops there: a bead across a tree two lines wide
+would leave its loops no room. The trees of the layer below carry what the paths
+print of the slivers, as they carry the rest of the band, and grow under what
+lies over the slivers left out. This holds whatever the base pattern, as the
+gaps lie between the bodies, outside any fill. The touch band is removed from
+every gap narrower than the bridge span, so a roof line running between tips is
+not held by them, and the hanging check can still fire and widen bodies.
 
 The loops of the spiral are as wide as the part leaves room for, as Arachne lays
 them. Loops a line wide leave a slit up to a line wide where they run out, along
@@ -1169,9 +1169,9 @@ no longer than it is wide, none of whose paths is longer than it is wide, and
 none of whose axes lies over either: touching what is below only by its edge, it
 hangs, though a bead beside it keeps it in a rooted island and the bead-scale
 test below leaves runs that short out. The rule is stricter than that test on
-purpose: a dot is dropped, which costs next to nothing, while a run is reported
-or cut. Arachne lays such dots where a solid part runs out, over the slit
-between the loops of the layer below.
+purpose: a dot is dropped, which costs next to nothing, while a run is cut or,
+where it is long enough, reported. Arachne lays such dots where a solid part
+runs out, over the slit between the loops of the layer below.
 
 So is a stub beside the wall of a hollow base, a bead of the base no longer than
 three of its widths that touches a bead of its layer longer than three of its
@@ -1187,7 +1187,7 @@ two bearings does: each end lies over what is below, or by it with some of the
 stub in the air between, or another bead that is no such stub goes on from it; a
 dot is held only by beads going on from both. So does one that something needs:
 an interface or the model lies over it, or on the layer above a bead would hang
-without it so that the warning below reports it, or would lie over nothing for
+without it, see the bead-scale test below, or would lie over nothing for
 longer than one and a half widths of the stub, or a stub that stays would stand
 by less than half, or more of the layer above would lie over nothing than of the
 stub itself does. Else what hung would only move a layer up. What was removed
@@ -1246,73 +1246,88 @@ however short it is. Of a bead of one width or several, the seam prints nothing
 between those caps, so what a run across it carries, see below, is looked for
 only over the stretches of its paths.
 
+Not every run that hangs spoils the support: the higher a line is against its
+width, the farther it prints over nothing. The usual layers leave short runs on
+fine details of many models, which hide the places that do fail when they are
+listed among them. So the warning goes by the layer height. At layers up to a
+fifth of a support line high, as 0.04 mm under lines of 0.2 mm or 0.08 mm under
+0.42 mm, it tells of every run that hangs. At layers of 0.27 lines and more, as
+0.12 mm under 0.42 mm, it leaves out a run up to five of its widths long that
+ends in the air or is bent, and a straight bridge up to ten. In between, both
+limits grow evenly with the layer height. These numbers are chosen, not measured
+on prints, for lines about as wide as the nozzle or wider: prints were made only
+at layers of a tenth of a line and of about half a line, see Bodies under
+interfaces. An island on nothing is told of at any layer height, and so is what
+hangs of one that only grazes what is below it, none of its contacts reaching a
+twentieth of a square line, as nothing holds it on any side. The limits say only
+what the user is told: the generator, the repairs below and the cleanup go by
+what hangs.
+
 A line of a sparse roof runs along the outline of the roof from one line of its
 pattern to the next. Where the roof below ends farther in, or joins its lines on
 the other side, that run bends over nothing, and a bent bead bridges nothing: it
-falls. With the lines farther apart than the base bridges, a hollow support
-prints it straight between its bearings, where they lie no farther apart than
-the lines are set to. Where the straight bead would leave the support or run
-beside a line there already, the run is left out: the lines on both sides of it
-stay, and the pattern joins only every other pair of them on either side anyway.
-The layers over it stand on what is printed so, and their outlines come back out
-to the roof's a line a layer. This takes a strip off the edge of the contact, so
-a run is changed only where it reaches no farther out than the middle between
-two lines lies from them: over one gone straight the model is about as near to a
-line as elsewhere, and over one left out somewhat farther from one. Of a loop,
-the whole contact of a lone tip, no run is left out, and one held on one side
-only stays round. What reaches or bridges farther or ends in the air stays, and
-the warning reports it.
+sags, and a long one falls. With the lines farther apart than the base bridges,
+a hollow support prints it straight between its bearings, where they lie no
+farther apart than the lines are set to. Where the straight bead would leave the
+support or run beside a line there already, the run is left out: the lines on
+both sides of it stay, and the pattern joins only every other pair of them on
+either side anyway. The layers over it stand on what is printed so, and their
+outlines come back out to the roof's a line a layer. This takes a strip off the
+edge of the contact, so a run is changed only where it reaches no farther out
+than the middle between two lines lies from them: over one gone straight the
+model is about as near to a line as elsewhere, and over one left out somewhat
+farther from one. Of a loop, the whole contact of a lone tip, no run is left
+out, and one held on one side only stays round. What reaches or bridges farther
+or ends in the air stays, and the warning tells of it where it is long enough.
 
 A wall excursion is shortened only when nothing needs it. An excursion is a run
-the warning finds hanging, see above, along the whole of a bead printed in
-several paths, and what a cut leaves of such a bead stays one bead where its
-paths still meet end to end: taken apart, a path of it no longer than it is wide
-over a gap would be a dot standing on nothing. With support on the
-build plate only, the upward load check must find no interface or model contact
-before a rooted join, and what stands on nothing but the excursion is no such
-join, nor is what stands on it and on excursions of the layer cut before it: of
-several holding a load together, the last stays. Where the support may stand on
-the model, the excursion must
-hang over the model too, and carry neither support of the layer above nor model
-within the top Z distance. Its retained bearings are connected by
-a straight line, or by the shorter legal route along the footing boundary.
+that hangs, see above, along the whole of a bead printed in several paths, and
+what a cut leaves of such a bead stays one bead where its paths still meet end
+to end: taken apart, a path of it no longer than it is wide over a gap would be
+a dot standing on nothing. With support on the build plate only, the upward load
+check must find no interface or model contact before a rooted join, and what
+stands on nothing but the excursion is no such join, nor is what stands on it
+and on excursions of the layer cut before it: of several holding a load
+together, the last stays. Where the support may stand on the model, the
+excursion must hang over the model too, and carry neither support of the layer
+above nor model within the top Z distance. Its retained bearings are connected
+by a straight line, or by the shorter legal route along the footing boundary.
 Both bearings must touch printed material below; each free span is limited at
-first to what the warning lets a straight bead bridge, see above, and with support
-on the build plate only, which prints no bottom interface, to a line across the
-gap of the base. A route round runs along the edge of what holds it, where a bead
-the layer leaves untouched may lie, so it keeps off such beads near it; a straight
-connection only crosses them. Where no such connection exists, where it leaves the
-wall no shorter, or where it leaves more of the layer above on nothing than a wider
-connection would, the wall is connected more widely: bridging as far as the
-warning lets a straight bead, and over the beads kept. The whole islands of the
-layer above left on nothing, which the warning reports and cleanup may drop, are
-counted first, then the length of the runs of beads over nothing longer than the
-bead is wide, whether they hang from one end or bridge. An island stands on any
-bead of the layer, near the wall or not, that stands on what holds the layer itself
-once the excursions are cut off. Leaving
+first to what a straight bead bridges without hanging, see above, and with
+support on the build plate only, which prints no bottom interface, to a line
+across the gap of the base. A route round runs along the edge of what holds it,
+where a bead the layer leaves untouched may lie, so it keeps off such beads near
+it; a straight connection only crosses them. Where no such connection exists,
+where it leaves the wall no shorter, or where it leaves more of the layer above
+on nothing than a wider connection would, the wall is connected more widely:
+bridging as far as a straight bead does without hanging, and over the beads
+kept. The whole islands of the layer above left on nothing, which the warning
+reports and cleanup may drop, are counted first, then the length of the runs of
+beads over nothing longer than the bead is wide, whether they hang from one end
+or bridge. An island stands on any bead of the layer, near the wall or not, that
+stands on what holds the layer itself once the excursions are cut off. Leaving
 as much, the wall is also connected more widely where the connection runs over
 what the repair keeps of the walls it repairs for longer than a line, printing
 that twice, and the wider one does not; the wider one differs only where it may
 bridge farther or run over the beads kept. Kept whole, the wall would hang more.
-A connection lying on the edge of what the material
-below holds touches it, and the warning and the search for excursions take it
-as standing there: by rounding, it would otherwise hang off that edge. The new
-bead stays inside the support region and away
-from interface beads. A closed wall stays closed, including when the cut
-crosses its seam, unless what is left of it goes round nothing half a line
-wide: connecting the ends of a straight run would go back over it and print it
-twice, and it is left open. A cut across the ends of the paths of a bead
-printed in several, each shortened on its own, connects the bearings on both
-sides of it as those of one path are, the two connections not weighed against
-each other. Each path of such a bead is held as far as it is wide, so the
-bearing of the wider of two paths lies out of what holds the narrower one by
-half the difference of their widths: the connection, as wide as the narrower
-path, steps from it straight onto that edge first.
-Such a bead whose ends lie no farther apart than the mean width of its end
-paths is closed across a cut that crosses its seam, whatever is left of it.
-If no shorter legal connection exists, the wall is retained
-and the warning reports its excursion. Cleanup repeats on that layer to remove
-small fill paths disconnected by the repair. Required contacts remain.
+A connection lying on the edge of what the material below holds touches it, and
+the warning and the search for excursions take it as standing there: by
+rounding, it would otherwise hang off that edge. The new bead stays inside the
+support region and away from interface beads. A closed wall stays closed,
+including when the cut crosses its seam, unless what is left of it goes round
+nothing half a line wide: connecting the ends of a straight run would go back
+over it and print it twice, and it is left open. A cut across the ends of the
+paths of a bead printed in several, each shortened on its own, connects the
+bearings on both sides of it as those of one path are, the two connections not
+weighed against each other. Each path of such a bead is held as far as it is
+wide, so the bearing of the wider of two paths lies out of what holds the
+narrower one by half the difference of their widths: the connection, as wide as
+the narrower path, steps from it straight onto that edge first. Such a bead
+whose ends lie no farther apart than the mean width of its end paths is closed
+across a cut that crosses its seam, whatever is left of it. If no shorter legal
+connection exists, the wall is retained, and the warning tells of its excursion
+where that is long enough. Cleanup repeats on that layer to remove small fill
+paths disconnected by the repair. Required contacts remain.
 
 Support paths with zero effective role flow do not count as material for either
 the islands being checked or their footing. This includes the first-layer flow
