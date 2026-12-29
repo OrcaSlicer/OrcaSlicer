@@ -941,6 +941,18 @@ TEST_CASE("Argentum walls agree in a joint just too wide for them, whatever its 
     CHECK(wall_count(generate_argentum_walls(union_ex(shape), params)) == 2);
 }
 
+TEST_CASE("Argentum gives a knob at the end of a thin part no loop of its own", "[ArgentumWalls]")
+{
+    // The widest outer walls close 1.2. The loop would be tiny in a knob that is a little wider, and is worth it in a longer end.
+    const double thickness = GENERATE(1.2, 1.25, 1.3, 1.35);
+    const double length    = GENERATE(0., 8.);
+    CAPTURE(thickness, length);
+    Polygons shape{ box(-10., -0.465, 0., 0.465), circle(Vec2d(0., 0.), 0.5 * thickness, 24) };
+    if (length > 0.)
+        shape.push_back(box(0., -0.7, length, 0.7));
+    CHECK(wall_count(generate_argentum_walls(union_ex(shape), default_params())) == (length > 0. ? 2 : 1));
+}
+
 TEST_CASE("Argentum cuts the wall at a sharp corner only where the other walls fill the space", "[ArgentumWalls]")
 {
     auto [degrees, thickness, cut] = GENERATE(table<double, double, bool>({ { 60., 1.3, true }, { 45., 1.6, false } }));

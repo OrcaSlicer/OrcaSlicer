@@ -192,6 +192,10 @@ calm:
   within the limits. This avoids short extra loops.
 - A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
   T junction, and counts as a corner. Real room for infill does not, however short the stretch is (below).
+- A knob at the end of a thin part keeps the walls of that part if there is no real room in it, even where the widest
+  walls leave a small hole. A loop of its own would be tiny, and whether the sides of a small knob see each other
+  depends on rounding, so equal knobs would get different walls. It is a knob if the outline turns around it within 3.5
+  times the thickness that the walls can close. A longer end gets the loop, as wide walls would leave a gap in it.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the thickness
   between them, and the lower one up to 2% above the limit, so that noise does not decide. If the walls of only one side
   leave room for a line of gap infill, it depends on the length of that stretch: beside a long one, as at the neck

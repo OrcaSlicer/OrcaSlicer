@@ -451,6 +451,41 @@ std::vector<Stretch> find_stretches(const Samples &samples)
     return stretches;
 }
 
+// Lets a knob at the end of a thin part keep the walls of that part, where a loop of its own would be tiny.
+void close_knobs(Samples &samples, const Sharing &sharing)
+{
+    const size_t               n         = samples.size();
+    const std::vector<Stretch> stretches = find_stretches(samples);
+    for (size_t s = 0; stretches.size() > 1 && s < stretches.size(); ++s) {
+        const Stretch &stretch = stretches[s];
+        const int      level   = samples[(stretch.begin + n - 1) % n].level;
+        if (samples[stretch.begin].level != sharing.open_level() || stretch.roomy || level > sharing.loops ||
+            level != samples[(stretch.begin + stretch.count) % n].level)
+            continue;
+        const auto at = [&samples, &stretch, n](size_t k) -> Sample & { return samples[(stretch.begin + k) % n]; };
+        // The last samples without a thickness are beside the thin part again.
+        size_t     last = stretch.count - 1;
+        while (last > 0 && at(last).thickness == unknown)
+            --last;
+        double     length = 0., turn = 0.;
+        Vec2d      normal = at(0).normal;
+        for (size_t k = 1; k <= last; ++k) {
+            length += step_length(samples, (stretch.begin + k - 1) % n);
+            if (const Vec2d &next = at(k).normal; next != Vec2d::Zero()) {
+                turn  += std::atan2(cross2(normal, next), normal.dot(next));
+                normal = next;
+            }
+        }
+        // The outline turns around a knob. In a longer one the walls would leave a gap.
+        if (length > 3.5 * sharing.open_from || turn < PI / 4.)
+            continue;
+        for (size_t k = 0; k < stretch.count; ++k) {
+            at(k).level     = level;
+            at(k).thickness = unknown;
+        }
+    }
+}
+
 // Turns a stretch of another wall count too short to be worth the change into the count beside it. Returns whether there was one.
 bool merge_short_stretch(Samples &samples, const Sharing &sharing, double min_length)
 {
@@ -915,6 +950,7 @@ public:
                     level = sharing.open_level();
                 sample.level = level;
             }
+            close_knobs(samples, sharing);
             while (merge_short_stretch(samples, sharing, 8. * nominal));
         }
         agree_across(all, sharing, 2.25 * sharing.open_from);
