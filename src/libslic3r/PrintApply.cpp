@@ -2336,6 +2336,36 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
     }
 
+    // A part can change filament without changing its object's config. Resolve Auto from
+    // the authored choices, not the last slice's tools, before counting used filaments.
+    auto update_support_tools = [&](bool resolve_auto) {
+        for (PrintObject *object : m_objects) {
+            if (!object->has_support_material())
+                continue;
+            PrintObjectConfig support_config = PrintObject::object_config_from_model_object(
+                m_default_object_config, *object->model_object(), num_extruders, print_variant_index);
+            if (resolve_auto) {
+                const auto filaments = object->object_extruders();
+                if (!filaments.empty()) {
+                    if (support_config.support_filament.value == 0)
+                        support_config.support_filament.value = int(filaments.front() + 1);
+                    if (support_config.support_interface_filament.value == 0)
+                        support_config.support_interface_filament = support_config.support_filament;
+                }
+            }
+            t_config_option_keys support_diff;
+            for (const char *key : {"support_filament", "support_interface_filament"})
+                if (*object->config().option(key) != *support_config.option(key))
+                    support_diff.emplace_back(key);
+            if (!support_diff.empty()) {
+                update_apply_status(object->invalidate_state_by_config_options(object->config(), support_config, support_diff));
+                object->config_apply_only(support_config, support_diff, true);
+            }
+        }
+    };
+    if (previous_layer_heights)
+        update_support_tools(true);
+
     //BBS: check the config again
     int new_used_filaments = this->extruders(true).size();
     t_config_option_keys new_changed_keys = unnormalized_config.normalize_fdm_2(num_object_instances(), new_used_filaments);
@@ -2422,42 +2452,19 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
         }
     }
+    // On a mode change, resolve Auto or restore it. Both choices use only filaments
+    // already on the plate, so the set used to calculate the grid stays the same.
+    if (previous_layer_heights != current_layer_heights)
+        update_support_tools(current_layer_heights);
     const double shared_grid = current_layer_heights ? double(range_step) / 1000. : 0.;
-    if (shared_grid != m_range_layer_height_grid) {
+    if (shared_grid != m_range_layer_height_grid ||
+        (previous_layer_filaments != grid_filaments && (previous_layer_heights || current_layer_heights))) {
         m_range_layer_height_grid = shared_grid;
         for (PrintObject *object : m_objects)
             update_apply_status(object->invalidate_step(posSlice));
     }
     for (PrintObject *object : m_objects)
     {
-        // Keep automatic assignments in the project, but choose a stable physical
-        // tool before computing support slab heights and nozzle limits.
-        // Preserve assignments already resolved while applying the object config.
-        // Rebuilding from the model here can turn Auto back into Default and
-        // invalidate completed supports on an otherwise unchanged apply.
-        // When disabling per-tool heights, discard only the derived support
-        // assignments and restore the project's choices, including Auto.
-        PrintObjectConfig support_config = previous_layer_heights && !current_layer_heights ?
-            PrintObject::object_config_from_model_object(
-                m_default_object_config, *object->model_object(), num_extruders, print_variant_index) :
-            object->config();
-        if (object->has_support_material() && current_layer_heights) {
-            const auto filaments = object->object_extruders();
-            if (!filaments.empty()) {
-                if (support_config.support_filament.value == 0)
-                    support_config.support_filament.value = int(filaments.front() + 1);
-                if (support_config.support_interface_filament.value == 0)
-                    support_config.support_interface_filament = support_config.support_filament;
-            }
-        }
-        t_config_option_keys support_diff;
-        for (const char *key : {"support_filament", "support_interface_filament"})
-            if (*object->config().option(key) != *support_config.option(key))
-                support_diff.emplace_back(key);
-        if (!support_diff.empty()) {
-            update_apply_status(object->invalidate_state_by_config_options(object->config(), support_config, support_diff));
-            object->config_apply_only(support_config, support_diff, true);
-        }
         object->update_slicing_parameters();
         m_support_used |= object->config().enable_support;
     }
@@ -2487,12 +2494,6 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 #ifdef _DEBUG
     check_model_ids_equal(m_model, model);
 #endif /* _DEBUG */
-
-    const auto current_layer_filaments = layer_height_filaments();
-    if (previous_layer_filaments != current_layer_filaments &&
-        (previous_layer_heights || has_extruder_layer_heights(m_config, current_layer_filaments)))
-        for (PrintObject *object : m_objects)
-            update_apply_status(object->invalidate_step(posSlice));
 
 	//BBS: add timestamp logic
 	if (apply_status != APPLY_STATUS_UNCHANGED)
