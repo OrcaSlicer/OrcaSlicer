@@ -6,6 +6,9 @@
 #include "bambu_networking.hpp"
 #include "libslic3r/Utils.hpp"
 #include "GUI.hpp"
+#ifdef __APPLE__
+#include "slic3r/Utils/MacDarkMode.hpp"
+#endif
 #include "GUI_App.hpp"
 #include "GUI_Utils.hpp"
 #include "GUI_Preview.hpp"
@@ -811,6 +814,11 @@ void SecondaryCheckDialog::on_show()
 
     this->Show();
     this->Raise();
+#ifdef __APPLE__
+    // A frame, so GUI_App::FilterEvent() does not attach it as it does dialogs.
+    if (MainFrame* frame = wxGetApp().mainframe; frame && frame->IsShown())
+        keep_window_above(GetHandle(), frame->GetHandle(), true);
+#endif
 }
 
 void SecondaryCheckDialog::on_hide()
