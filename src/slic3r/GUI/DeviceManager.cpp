@@ -5365,26 +5365,22 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
     // into keeps it through the diffs, so a status without it, or with a list that leaves
     // chamber_light out, has no chamber light to switch, and it is off (OPCP 04, Fans, speed and lights).
     if (!key_field_only) {
-        bool listed = false, second_listed = false, toolhead_listed = false, work_listed = false;
+        std::set<std::string> listed_lights;
         const auto lights_it = jj.find("lights_report");
         const bool has_lights_report = lights_it != jj.end() && lights_it->is_array();
         if (has_lights_report)
             for (const auto& light : *lights_it) {
-                const std::string node = light.is_object() ? opcp_string(light, "node") : std::string();
-                if (node == "chamber_light") {
-                    listed = true;
+                if (!light.is_object())
+                    continue;
+                const std::string node = opcp_string(light, "node");
+                if (node == "chamber_light")
                     m_lamp->SetChamberLight(opcp_string(light, "mode"));
-                }
-                second_listed    = second_listed || node == "chamber_light2";
-                toolhead_listed  = toolhead_listed || node == "toolhead_light";
-                work_listed      = work_listed || node == "work_light";
+                if (!node.empty())
+                    listed_lights.insert(node);
             }
-        if (!listed)
+        if (listed_lights.count("chamber_light") == 0)
             m_lamp->SetChamberLight(DevLamp::LIGHT_EFFECT_OFF);
-        m_lamp->SetChamberLightListed(listed);
-        m_lamp->SetChamberLight2Listed(second_listed);
-        m_lamp->SetToolheadLightListed(toolhead_listed);
-        m_lamp->SetWorkLightListed(work_listed);
+        m_lamp->SetListedLights(std::move(listed_lights));
     }
 
     parse_opcp_upgrade_state(jj);

@@ -31,14 +31,11 @@ static std::string _light_effect_str(DevLamp::LIGHT_EFFECT effect)
 void DevLamp::CtrlSetChamberLight(LIGHT_EFFECT effect)
 {
     command_set_light("chamber_light", effect);
-    // The printer's other lights go with the first, and only those it lists: a node its lights_report
-    // does not list is refused (OPCP 05, system.ledctrl).
-    if (m_chamber_light2_listed)
-        command_set_light("chamber_light2", effect);
-    if (m_toolhead_light_listed)
-        command_set_light("toolhead_light", effect);
-    if (m_work_light_listed)
-        command_set_light("work_light", effect);
+    // The printer's other lights go with the first.
+    static const char* const s_other_lights[] = {"chamber_light2", "toolhead_light", "work_light"};
+    for (const char* node : s_other_lights)
+        if (m_listed_lights.count(node) != 0)
+            command_set_light(node, effect);
 }
 
 int DevLamp::command_set_light(const std::string& node, LIGHT_EFFECT effect, int on_time, int off_time, int loops, int interval)

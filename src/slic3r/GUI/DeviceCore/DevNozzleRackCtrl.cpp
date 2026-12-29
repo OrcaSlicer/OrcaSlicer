@@ -26,8 +26,7 @@ void DevNozzleRack::CtrlRackPosMove(RackPos new_pos) const
         return;
     }
 
-    // nozzle_holder_ctrl is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return;
 
     int action_id = -1;
@@ -58,8 +57,7 @@ void DevNozzleRack::CtrlRackPosGoHome() const
         return;
     }
 
-    // nozzle_holder_ctrl is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return;
 
     json j;
@@ -94,8 +92,7 @@ bool DevNozzleRack::CheckRackMoveWarningDlg() const
 
 void DevNozzleRack::CtrlRackConfirmNozzle(int rack_nozzle_id) const
 {
-    // nozzle_info_confirm is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return;
     json j;
     j["print"]["command"] = "nozzle_info_confirm";
@@ -106,8 +103,7 @@ void DevNozzleRack::CtrlRackConfirmNozzle(int rack_nozzle_id) const
 
 void DevNozzleRack::CtrlRackConfirmAll() const
 {
-    // nozzle_info_confirm is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return;
     json j;
     j["print"]["command"] = "nozzle_info_confirm";
@@ -118,9 +114,7 @@ void DevNozzleRack::CtrlRackConfirmAll() const
 
 void DevNozzleRack::CrtlRackReadNozzle(int rack_nozzle_id) const
 {
-    // holder_nozzle_refresh is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it
-    // -19. print.refresh_nozzle replaces both.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return;
     json j;
     j["print"]["command"] = "holder_nozzle_refresh";
@@ -181,9 +175,7 @@ bool DevNozzleRack::CtrlCanReadAll() const
 
 void DevNozzleRack::CtrlRackReadAll(bool gui_check) const
 {
-    // holder_nozzle_refresh is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it
-    // -19. print.refresh_nozzle replaces both.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return;
     if (gui_check && wxThread::IsMain())
     {
@@ -276,8 +268,7 @@ int DevNozzleRack::CtrlRackUpgradeAll() const
 
 int DevNozzleRack::CtrlRackUpgrade(const std::string& module_str) const
 {
-    // wtm_upgrade is not an OPCP command (OPCP 12, Reserved): a protocol printer answers it -19.
-    if (m_nozzle_system->GetOwner()->is_opcp())
+    if (IsOpcp())
         return -1;
     if (wxThread::IsMain())
     {
@@ -310,6 +301,12 @@ int DevNozzleRack::CtrlRackUpgrade(const std::string& module_str) const
     j["upgrade"]["src_id"] = 1;
     j["upgrade"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
     return m_nozzle_system->GetOwner()->publish_json(j);
+}
+
+bool DevNozzleRack::IsOpcp() const
+{
+    MachineObject* owner = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
+    return owner != nullptr && owner->is_opcp();
 }
 
 };

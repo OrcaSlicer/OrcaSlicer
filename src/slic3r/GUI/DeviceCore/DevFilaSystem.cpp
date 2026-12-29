@@ -867,9 +867,7 @@ void DevFilaSystemParser::ParseOpcpDrying(const json& unit_json, DevAms* curr_am
         const auto it = unit_json.find(key);
         return it != unit_json.end() && it->is_number_integer() ? std::make_optional(it->get<int>()) : std::nullopt;
     };
-    const std::optional<int> dry_time = integer("dry_time");
-    curr_ams->m_has_dry_time          = dry_time.has_value();
-    curr_ams->m_left_dry_time         = dry_time.value_or(0);
+    curr_ams->m_left_dry_time = integer("dry_time");
 
     const std::optional<int> status = integer("dry_status");
     curr_ams->m_dry_status          = status ? std::make_optional(static_cast<DevAms::DryStatus>(*status)) : std::nullopt;

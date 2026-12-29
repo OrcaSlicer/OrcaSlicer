@@ -197,8 +197,6 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
 int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater)
 {
     Clear();
-    // get_auto_nozzle_mapping is not an OPCP command (OPCP 12, Reserved): a protocol printer
-    // answers it -19.
     if (m_obj && m_obj->is_opcp())
         return -1;
     m_plater = plater;

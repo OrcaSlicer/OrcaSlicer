@@ -1472,8 +1472,7 @@ int AMSDryCtrWin::update_dryness_status(DevAms* dev_ams)
         }
 
         if (!s_dry_has_time(dev_ams)) {
-            if (!m_time_data_label->GetLabel().empty())
-                m_time_data_label->SetLabel(wxString());
+            m_time_data_label->SetLabel(wxString());
             m_ams_info.m_left_dry_time = -1;
         } else if (m_ams_info.m_left_dry_time != s_dry_left_time(dev_ams)) {
             updated += 1;

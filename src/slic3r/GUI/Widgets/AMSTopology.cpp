@@ -209,7 +209,7 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
             unit.humidity_raw = info.ams_type == AMSModel::GENERIC_AMS ? -1 : info.humidity_raw;
             unit.support_drying = info.support_drying();
             unit.left_dry_time = info.left_dray_time;
-    unit.is_drying     = info.is_drying;
+            unit.is_drying     = info.is_drying;
         }
         unit.lane_count = topo ? topo->lane_count : (ams ? ams->GetSlotCount() : 0);
         if (!topo && present) {

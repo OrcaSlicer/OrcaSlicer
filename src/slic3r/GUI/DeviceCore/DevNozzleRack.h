@@ -186,6 +186,10 @@ public:
 private:
     int CtrlRackUpgrade(const std::string& module_str) const;
 
+    // The rack's commands are not OPCP commands (OPCP 12, Reserved): a protocol printer answers each
+    // -19, so none is sent to one.
+    bool IsOpcp() const;
+
     bool CheckRackMoveWarningDlg() const;
 
 private:
