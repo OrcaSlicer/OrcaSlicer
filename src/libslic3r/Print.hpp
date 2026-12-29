@@ -1410,7 +1410,7 @@ public:
     bool                has_tpu_filament() const;
     // The tower design this print is built with.
     const PurgeTower&   purge_tower() const;
-    WipeTowerType wipe_tower_type() const { return is_BBL_printer() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
+    WipeTowerType wipe_tower_type() const { return m_machine.always_uses_type1_wipe_tower() ? WipeTowerType::Type1 : m_config.wipe_tower_type.value; }
     // The printer's multi-material hardware, built by apply() from the config and the reported capabilities. A reader
     // keeps the pointer while it reads, because apply() swaps in a new topology when the hardware changes.
     std::shared_ptr<const MachineTopology> topology() const { return std::atomic_load(&m_topology); }

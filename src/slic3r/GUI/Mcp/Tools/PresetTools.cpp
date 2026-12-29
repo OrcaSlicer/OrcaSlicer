@@ -36,6 +36,7 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/libslic3r.h"
@@ -398,7 +399,7 @@ std::vector<std::string> project_offered(const std::string& key)
     std::vector<std::string>  out;
     if (key == "curr_bed_type") {
         // The sidebar shows its plate type selector for these printers only (Sidebar::update_all_preset_comboboxes()).
-        if (bundle.is_bbl_vendor() || printer.opt_bool("support_multi_bed_types"))
+        if (Machine::resolve(printer).has_multiple_bed_types(printer))
             for (const BedType type : ui_plater().sidebar().get_cur_combox_bed_types())
                 out.push_back(print_config_def.get(key)->enum_values[std::size_t(type) - 1]);
     } else if (key == "prime_volume_mode") {

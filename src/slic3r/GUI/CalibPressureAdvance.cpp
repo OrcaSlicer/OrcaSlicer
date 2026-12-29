@@ -23,6 +23,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/CommonDefs.hpp"
 #include "libslic3r/CutUtils.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Preset.hpp"
@@ -160,7 +161,7 @@ void prepare_pa_pattern(Plater& plater, const Calib_Params& params)
 
     const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bbl_machine = preset_bundle->is_bbl_vendor();
+    const bool is_bbl_machine = Machine::resolve(preset_bundle->printers.get_edited_preset().config).is_bambu();
     auto cur_plate = plater.get_partplate_list().get_plate(0);
 
     // add "handle" cube

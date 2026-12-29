@@ -50,6 +50,7 @@
 #include <float.h>
 #include <exception>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <utility>
 #include <sstream>
@@ -435,6 +436,13 @@ static t_config_enum_values s_keys_map_WipeTowerType {
     { "type2",          int(WipeTowerType::Type2) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WipeTowerType)
+
+static t_config_enum_values s_keys_map_MachineFamilySetting {
+    { "auto",           int(MachineFamilySetting::Auto) },
+    { "generic",        int(MachineFamilySetting::Generic) },
+    { "bambu",          int(MachineFamilySetting::Bambu) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MachineFamilySetting)
 
 
 static t_config_enum_values s_keys_map_FuzzySkinMode {
@@ -7127,6 +7135,21 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Type of the printer.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
+
+    def = this->add("machine_family", coEnum);
+    def->label = L("Printer family");
+    def->tooltip = L("The family of printers this printer belongs to, which decides the printer-specific "
+                     "features the slicer uses. Auto decides it from the printer type.");
+    def->enum_keys_map = &ConfigOptionEnum<MachineFamilySetting>::get_enum_values();
+    def->enum_values.emplace_back("auto");
+    def->enum_values.emplace_back("generic");
+    def->enum_values.emplace_back("bambu");
+    def->enum_labels.emplace_back(L("Auto"));
+    def->enum_labels.emplace_back(L("Generic"));
+    def->enum_labels.emplace_back(L("Bambu Lab"));
+    def->mode = comAdvanced;
+    def->cli = ConfigOptionDef::nocli;
+    def->set_default_value(new ConfigOptionEnum<MachineFamilySetting>(MachineFamilySetting::Auto));
 
     def = this->add("printer_notes", coString);
     def->label = L("Printer notes");
@@ -16017,6 +16040,17 @@ bool is_XL_printer(const DynamicPrintConfig &cfg)
 bool is_XL_printer(const PrintConfig &cfg)
 {
     return is_XL_printer(cfg.printer_notes.value);
+}
+
+bool is_mk4_mmu3_printer(const PrintConfig &cfg)
+{
+    return boost::algorithm::icontains(cfg.printer_notes.value, "PRINTER_MODEL_MK4")
+        && boost::algorithm::icontains(cfg.printer_notes.value, "MMU");
+}
+
+bool is_elegoo_printer_model(std::string_view printer_model)
+{
+    return boost::algorithm::istarts_with(printer_model, "elegoo");
 }
 } // namespace Slic3r
 

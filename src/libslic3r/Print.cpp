@@ -75,6 +75,8 @@
 #include "Thread.hpp"
 #include "Time.hpp"
 #include "GCode.hpp"
+#include "GCodeWriter.hpp"
+#include "GCode/FirmwareDialect.hpp"
 #include "BeltGCode.hpp"
 #include "BeltTransform.hpp"
 #include "GCode/WipeTower.hpp"
@@ -3098,9 +3100,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                       "Please change them to the exact uppercase \"G92 E0\"."),
                     nullptr, "layer_change_gcode"};
 
-        // Only Marlin flavours need the reset; BBL printers do not.
-        if ((m_config.gcode_flavor == gcfMarlinLegacy || m_config.gcode_flavor == gcfMarlinFirmware) &&
-            !is_BBL_printer() &&
+        if (firmware_dialect(m_config.gcode_flavor.value, machine()).needs_e_reset_each_layer_with_relative_e() &&
             !before_has_g92_exact && !layer_has_g92_exact)
             return {L("Relative extruder addressing requires resetting the extruder position at each layer to "
                       "prevent loss of floating point accuracy. Add \"G92 E0\" to layer_gcode."),
@@ -3121,7 +3121,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     assert(bed_type_def != nullptr);
 
     // ORCA: a bed temperature of 0 marks the plate type as unsupported, but other printers also use it for an unheated bed
-    if (is_BBL_printer() || m_config.support_multi_bed_types.value) {
+    if (machine().has_multiple_bed_types(m_config)) {
 	    const t_config_enum_values* bed_type_keys_map = bed_type_def->enum_keys_map;
 	    const ConfigOptionInts* bed_temp_opt = m_config.option<ConfigOptionInts>(get_bed_temp_key(m_config.curr_bed_type));
 	    for (unsigned int extruder_id : extruders) {
@@ -3181,7 +3181,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 std::string warning_key;
 
                 const auto max_junction_deviation = m_config.machine_max_junction_deviation.values[0]; // TODO: fix this
-                const bool ignore_jerk_validation = m_config.gcode_flavor == gcfMarlinFirmware && max_junction_deviation > 0;
+                const bool ignore_jerk_validation = firmware_dialect(m_config.gcode_flavor.value).supports_junction_deviation() && max_junction_deviation > 0;
 
                 // check jerk
                 if (!ignore_jerk_validation) {
@@ -3216,7 +3216,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 
                 // Check junction deviation
                 // Orca: Only marlin FW supports max junction deviation. Dont display warning if firmware is not supporting it.
-                const bool support_max_junction_deviation = ( m_config.gcode_flavor == gcfMarlinFirmware);
+                const bool support_max_junction_deviation = firmware_dialect(m_config.gcode_flavor.value).supports_junction_deviation();
                 if (warning_key.empty() && m_default_object_config.default_junction_deviation.get_at(extruder_id) > max_junction_deviation && support_max_junction_deviation) {
                     motion_warning.string  = L( "Junction deviation setting exceeds the printer's maximum value (machine_max_junction_deviation).\n"
                                           "Orca will automatically cap the junction deviation to ensure it doesn't surpass the printer's capabilities.\n"
@@ -3227,8 +3227,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 // check acceleration
                 const auto max_accel = m_config.machine_max_acceleration_extruding.values[0];
                 if (warning_key.empty() && m_default_object_config.default_acceleration.get_at(extruder_id) > 0 && max_accel > 0) {
-                   const bool support_travel_acc = (m_config.gcode_flavor == gcfRepetier || m_config.gcode_flavor == gcfMarlinFirmware ||
-                                                    m_config.gcode_flavor == gcfRepRapFirmware);
+                   const bool support_travel_acc = GCodeWriter::supports_separate_travel_acceleration(m_config.gcode_flavor.value);
 
                    std::vector<std::string> accel_to_check;
                    if (!support_travel_acc)

@@ -2,6 +2,7 @@
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/SVG.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MTUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/ModelArrange.hpp"
@@ -70,10 +71,10 @@ void set_arrange_polygon_bed_exclusion_extruders(ArrangePolygon &polygon, const 
         return;
 
     const DynamicPrintConfig &project_config = preset_bundle->project_config;
-    // Automatic Bambu mapping may be recalculated after arrangement or differ
+    // Automatic nozzle grouping may be recalculated after arrangement or differ
     // between destination plates. Leave it unresolved so every nozzle volume
     // is checked rather than embedding a temporary assignment in the item.
-    if (preset_bundle->is_bbl_vendor() &&
+    if (preset_bundle->machine().groups_filaments_onto_nozzles() &&
         is_auto_filament_map_mode(plate.get_real_filament_map_mode(project_config)))
         return;
 
@@ -780,8 +781,8 @@ void ArrangeJob::process(Ctl &ctl)
 
     const Slic3r::DynamicPrintConfig& global_config = wxGetApp().preset_bundle->full_config();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bbl = wxGetApp().preset_bundle->is_bbl_vendor();
-    if (is_bbl && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
+    const bool has_first_layer_scanner = Machine::resolve(global_config).has_first_layer_scanner();
+    if (has_first_layer_scanner && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
         partplate_list.preprocess_nonprefered_areas(m_unselected, MAX_NUM_PLATES);
 
     update_arrange_items(m_selected, m_unselected, m_plater->config(), params);

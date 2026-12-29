@@ -1,5 +1,6 @@
 #include "FillBedJob.hpp"
 
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ModelArrange.hpp"
@@ -246,8 +247,9 @@ void FillBedJob::process(Ctl &ctl)
     auto &print                        = wxGetApp().plater()->get_partplate_list().get_current_fff_print();
     const Slic3r::DynamicPrintConfig& global_config = wxGetApp().preset_bundle->full_config();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bbl = wxGetApp().preset_bundle->is_bbl_vendor();
-    if (is_bbl && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
+    const Machine machine = Machine::resolve(global_config);
+    const bool    is_bbl  = machine.is_bambu();
+    if (machine.has_first_layer_scanner() && params.avoid_extrusion_cali_region && global_config.opt_bool("scan_first_layer"))
         partplate_list.preprocess_nonprefered_areas(m_unselected, MAX_NUM_PLATES);
 
     update_selected_items_inflation(m_selected, m_plater->config(), params);

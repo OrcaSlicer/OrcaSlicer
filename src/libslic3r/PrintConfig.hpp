@@ -33,6 +33,7 @@
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <map>
 #include <memory>
@@ -113,6 +114,14 @@ enum class NoiseType {
 enum class WipeTowerType {
     Type1,
     Type2,
+};
+
+// The printer family a printer profile declares. Auto, the default and what a config from before the
+// option shows, leaves the family to the printer_model rule in Machine::resolve.
+enum class MachineFamilySetting {
+    Auto,
+    Generic,
+    Bambu,
 };
 
 enum PrintHostType {
@@ -913,6 +922,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TopSurfaceExpansionDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MachineFamilySetting)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NoiseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(IroningType)
@@ -2264,6 +2274,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionStrings,            slicing_pipeline_plugin))
     ((ConfigOptionString,             print_plugin_config_overrides))
     ((ConfigOptionString,             printer_model))
+    ((ConfigOptionEnum<MachineFamilySetting>, machine_family))
     ((ConfigOptionFloat,              resolution))
     ((ConfigOptionFloats,             retraction_minimum_travel))
     ((ConfigOptionBools,              retract_when_changing_layer))
@@ -2760,6 +2771,10 @@ private:
 
 bool is_XL_printer(const DynamicPrintConfig &cfg);
 bool is_XL_printer(const PrintConfig &cfg);
+// An MK4 with the MMU3 named in the printer notes.
+bool is_mk4_mmu3_printer(const PrintConfig &cfg);
+// An Elegoo printer, by the printer model's case-insensitive "elegoo" prefix.
+bool is_elegoo_printer_model(std::string_view printer_model);
 
 // The area every extruder can reach: the whole bed when no extruder has an area of its own, and empty
 // when the extruder areas do not overlap.
@@ -2918,6 +2933,23 @@ static std::vector<T> get_flush_volumes_matrix(const std::vector<T> &fv_matrix, 
                                    fv_matrix.begin() + size_t(fv_matrix.size() / nozzle_nums * (extruder_id + 1) + EPSILON));
     }
     return fv_matrix;
+}
+
+// Row i of the result is flat[i * filament_count, (i + 1) * filament_count). Needs flat.size() >= filament_count^2;
+// anything past that is ignored.
+inline std::vector<std::vector<float>> split_flush_volumes(const std::vector<float> &flat, size_t filament_count)
+{
+    std::vector<std::vector<float>> rows;
+    rows.reserve(filament_count);
+    for (size_t i = 0; i < filament_count; ++i)
+        rows.emplace_back(flat.begin() + i * filament_count, flat.begin() + (i + 1) * filament_count);
+    return rows;
+}
+
+// The flush volumes of one nozzle's block of the raw matrix, one row per filament.
+inline std::vector<std::vector<float>> flush_volumes_for_nozzle(const std::vector<double> &matrix, size_t nozzle_id, size_t nozzle_count, size_t filament_count)
+{
+    return split_flush_volumes(cast<float>(get_flush_volumes_matrix(matrix, nozzle_id, nozzle_count)), filament_count);
 }
 
 // std::vector<double> &out_matrix:

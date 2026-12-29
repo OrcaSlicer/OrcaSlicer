@@ -119,12 +119,7 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     using FlushMatrix = std::vector<std::vector<float>>;
     std::vector<FlushMatrix> multi_extruder_flush;
     for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
-        std::vector<float> flush_matrix(cast<float>(get_flush_volumes_matrix(config.flush_volumes_matrix.values, nozzle_id, nozzle_nums)));
-        std::vector<std::vector<float>> wipe_volumes;
-        for (unsigned int i = 0; i < number_of_extruders; ++i)
-            wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders, flush_matrix.begin() + (i + 1) * number_of_extruders));
-
-        multi_extruder_flush.emplace_back(wipe_volumes);
+        multi_extruder_flush.emplace_back(flush_volumes_for_nozzle(config.flush_volumes_matrix.values, nozzle_id, nozzle_nums, number_of_extruders));
     }
 
     // Per-carousel-slot purge tracking via NozzleStatusRecorder (BBS pattern); the layered
@@ -272,12 +267,8 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     const PrintConfig &config = print.config();
     const unsigned int number_of_extruders = (unsigned int) (config.filament_colour.values.size());
 
-    // Get wiping matrix to get number of extruders and convert vector<double> to vector<float>:
-    std::vector<float> flush_matrix(cast<float>(config.flush_volumes_matrix.values));
-    // Extract purging volumes for each extruder pair:
-    std::vector<std::vector<float>> wipe_volumes;
-    for (unsigned int i = 0; i<number_of_extruders; ++i)
-        wipe_volumes.push_back(std::vector<float>(flush_matrix.begin()+i*number_of_extruders, flush_matrix.begin()+(i+1)*number_of_extruders));
+    // Extract purging volumes for each extruder pair from the raw matrix:
+    std::vector<std::vector<float>> wipe_volumes = split_flush_volumes(cast<float>(config.flush_volumes_matrix.values), number_of_extruders);
 
     // Orca: itertate over wipe_volumes and change the non-zero values to the prime_volume
     if (!purges_flush_volumes(config)) {

@@ -370,7 +370,7 @@ DynamicPrintConfig slice_config(PresetBundle &bundle)
     // while the auto map moves it to nozzle 2 - harmless, but on the one printer whose nozzles differ in
     // type (Direct Drive + Bowden) the mismatched lookup spams [error] lines. Every other printer gets the
     // default map, every filament on nozzle 1, because the bundle otherwise keeps the previous printer's.
-    const bool pin_filament_map = bundle.is_bbl_vendor() && nozzles > 1;
+    const bool pin_filament_map = Machine::resolve(bundle.printers.get_edited_preset().config).groups_filaments_onto_nozzles() && nozzles > 1;
     auto &fmap = bundle.project_config.option<ConfigOptionInts>("filament_map", true)->values;
     if (pin_filament_map) {
         for (size_t i = 0; i < fmap.size(); ++i)
@@ -416,7 +416,8 @@ DynamicPrintConfig slice_config(PresetBundle &bundle)
 std::string slice_selection(PresetBundle &bundle, const std::string &what, bool by_object, const std::string &outdir, const std::string &file_base)
 {
     try {
-        const std::string out = slice_two_color_cube_and_export(slice_config(bundle), bundle.is_bbl_vendor(), by_object);
+        const DynamicPrintConfig config = slice_config(bundle);
+        const std::string        out    = slice_two_color_cube_and_export(config, Machine::resolve(config).is_bambu(), by_object);
         if (!outdir.empty() && !out.empty())
             save_string_file(fs::path(outdir) / (file_base + ".gcode"), out);
         if (out.empty() || out.find("G1") == std::string::npos) {
@@ -594,7 +595,7 @@ std::string slice_grouping_fixture(const PresetBundle &presets, const GroupingFi
     }
 
     Print print;
-    print.set_machine(Machine::from_bambu_flag(bundle.is_bbl_vendor()));
+    print.set_machine(Machine::resolve(config));
     print.set_extruder_filament_info(loaded);
     print.apply(model, config);
     if (const StringObjectException error = print.validate(); !error.string.empty())
