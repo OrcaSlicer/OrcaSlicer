@@ -161,6 +161,8 @@ bool is_secret_field(wxWindow* w);
 // A setting's value, or a field's, without the credentials of the addresses in it.
 std::string redact_setting_value(const std::string& key, const std::string& value);
 std::string redacted_value(wxWindow* w, const std::string& value);
+// What a listing of the window shows as a field's value: asterisks for a secret one, else redacted_value().
+std::string listed_value(wxWindow* w, const std::string& value);
 
 // True for dialogs implemented by the OS (wxMessageDialog, file and directory pickers): they have
 // no wx children to inspect or click. An open message box can still be pressed on Windows and Linux
