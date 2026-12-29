@@ -19,6 +19,7 @@
 #include <iterator>
 #include <numeric>
 #include <cmath>
+#include <oneapi/tbb/scalable_allocator.h>
 
 // Fusing a * b + c into one rounding moves values that are then rounded to integers, so the
 // output would depend on the compiler and target. Clang fuses by default wherever FMA exists, so
@@ -266,10 +267,16 @@ namespace Clipper2Lib
   using Point64 = Point<int64_t>;
   using PointD = Point<double>;
 
+  // Orca: scalable allocator. Slicing clips on all threads at once, mostly few points at a time, and with the
+  // standard allocator the threads wait for each other. TBB's keeps memory of its own for each thread. Points in
+  // libslic3r come from it too.
   template <typename T>
-  using Path = std::vector<Point<T>>;
+  using Vector = std::vector<T, tbb::scalable_allocator<T>>;
+
   template <typename T>
-  using Paths = std::vector<Path<T>>;
+  using Path = Vector<Point<T>>;
+  template <typename T>
+  using Paths = Vector<Path<T>>;
 
   template <typename T, typename T2=T>
   Path<T>& operator<<(Path<T>& poly, const Point<T2>& p)
@@ -287,8 +294,8 @@ namespace Clipper2Lib
 
   using Path64 = Path<int64_t>;
   using PathD = Path<double>;
-  using Paths64 = std::vector< Path64>;
-  using PathsD = std::vector< PathD>;
+  using Paths64 = Paths<int64_t>;
+  using PathsD = Paths<double>;
 
   static const Point64 InvalidPoint64 = Point64(
     (std::numeric_limits<int64_t>::max)(),

@@ -96,7 +96,7 @@ namespace Clipper2Lib {
 	using PolyTreeD = PolyPathD;
 
 	struct OutRec;
-	typedef std::vector<OutRec*> OutRecList;
+	typedef Vector<OutRec*> OutRecList;  // Orca: scalable allocator
 
 	//OutRec: contains a path in the clipping solution. Edges in the AEL will
 	//have OutRec pointers assigned when they form part of the clipping solution.
@@ -184,6 +184,7 @@ namespace Clipper2Lib {
 		Active* edge;
 		bool operator<(const EdgeEvent& other) const { return y < other.y; }
 	};
+	typedef std::priority_queue<EdgeEvent, Vector<EdgeEvent>> EdgeEventQueue;
 
 	struct LocalMinima {
 		Vertex* vertex;
@@ -254,9 +255,11 @@ namespace Clipper2Lib {
 		const PointD& e2bot, const PointD& e2top, PointD& pt)> ZCallbackD;
 #endif
 
-	typedef std::vector<HorzSegment> HorzSegmentList;
-	typedef std::vector<LocalMinima> LocalMinimaList;
-	typedef std::vector<IntersectNode> IntersectNodeList;
+	// Orca: scalable allocator, for these lists and for those of the classes below
+	typedef Vector<HorzSegment> HorzSegmentList;
+	typedef Vector<Vertex> VertexList;
+	typedef Vector<LocalMinima> LocalMinimaList;
+	typedef Vector<IntersectNode> IntersectNodeList;
 
 	// Arena -------------------------------------------------------------------
 
@@ -335,7 +338,7 @@ namespace Clipper2Lib {
 	private:
 		friend class ClipperBase;
 		LocalMinimaList minima_list_;
-		std::vector<Vertex*> vertex_lists_;
+		Vector<VertexList> vertex_lists_;
 	public:
 		ReuseableDataContainer64() = default;
 		ReuseableDataContainer64(const ReuseableDataContainer64&) = delete;
@@ -358,7 +361,7 @@ namespace Clipper2Lib {
 		bool curr_x_at_top_ = false;
 		bool minima_list_sorted_ = false;
 		bool using_polytree_ = false;
-		std::vector<SweepBand> sweep_bands_;
+		Vector<SweepBand> sweep_bands_;
 		Active* actives_ = nullptr;
 		Active *sel_ = nullptr;
 		//OutPts, OutRecs and Actives live here until CleanUp. Deleted Actives
@@ -370,11 +373,11 @@ namespace Clipper2Lib {
 		// Orca: scanline list. The y of the local minima at current_locmin_iter_, if there is one.
 		bool has_locmin_ = false;
 		int64_t locmin_y_ = 0;
-		std::vector<Vertex*> vertex_lists_;
+		Vector<VertexList> vertex_lists_;
 		// Orca: scanline list. The scanlines at the tops of the active edges, the next one last, but for
 		// those still to be merged in.
-		std::vector<int64_t> scanline_list_;
-		std::vector<int64_t> new_scanlines_;
+		Vector<int64_t> scanline_list_;
+		Vector<int64_t> new_scanlines_;
 		// Orca: tracked meetings. With many active edges the sweep walks them all only where that is cheaper
 		// (see DoIntersections). Otherwise it keeps for each pair of neighbours the next scanline at which they
 		// may be out of order, and works out positions where they are read (see CurrX). The solution is the
@@ -388,23 +391,23 @@ namespace Clipper2Lib {
 		int64_t edges_to_walk_ = 0;
 		int64_t beams_to_walk_ = 0;
 		// the tops of the active edges, in place of scanline_list_
-		std::priority_queue<EdgeEvent> edge_tops_;
+		EdgeEventQueue edge_tops_;
 		// the edges ending at the scanline popped last, in no order until SortEndingEdges
-		std::vector<Active*> ending_edges_;
-		std::priority_queue<EdgeEvent> meetings_;
-		std::vector<Active*> changed_edges_;
-		std::vector<Active*> crossed_edges_;
+		Vector<Active*> ending_edges_;
+		EdgeEventQueue meetings_;
+		Vector<Active*> changed_edges_;
+		Vector<Active*> crossed_edges_;
 		IntersectNodeList intersect_nodes_;
 		//AEL positions [lo, hi), starting at edge 'first', whose curr_x order is broken. Edges outside
 		//every window are already in place.
 		struct SelWindow { size_t lo; size_t hi; int64_t max_x; Active* first; };
-		std::vector<Active*> sel_order_;
-		std::vector<SelWindow> sel_windows_;
+		Vector<Active*> sel_order_;
+		Vector<SelWindow> sel_windows_;
 		// Edges ending at the top of the scanbeam, chained in AEL order through next_at_top.
 		// Used only by the sorted-beam DoTopOfScanbeam that follows.
 		Active* top_edges_ = nullptr;
         HorzSegmentList horz_seg_list_;
-		std::vector<HorzJoin> horz_join_list_;
+		Vector<HorzJoin> horz_join_list_;
 		void Reset();
 		inline void InsertScanline(Active& e);
 		inline int64_t CurrX(const Active& e) const;  // Orca: tracked meetings
@@ -434,9 +437,9 @@ namespace Clipper2Lib {
 		// Orca: set by IsTwistARegion on its first use, since it asks again and again about the few edges
 		// near one loop or another. A ring's entry in ring_runs_, by OutRec::idx, lasts until
 		// CleanCollinear changes the ring.
-		std::vector<EdgeRun<Vertex>> input_runs_;
-		std::vector<EdgeRun<OutPt>> output_runs_;
-		std::vector<RingRuns> ring_runs_;
+		Vector<EdgeRun<Vertex>> input_runs_;
+		Vector<EdgeRun<OutPt>> output_runs_;
+		Vector<RingRuns> ring_runs_;
 		bool is_input_in_range_ = true;
 		void FindInputRuns();
 		const RingRuns& GetRingRuns(const OutRec* ring);
@@ -492,7 +495,7 @@ namespace Clipper2Lib {
 #ifdef USINGZ
 		// points allocated while a crossing is processed that no ordinary SetZ has reached
 		bool collect_crossing_ops_ = false;
-		std::vector<OutPt*> crossing_ops_;
+		Vector<OutPt*> crossing_ops_;
 		void SetCrossingZ(const Active& e1, const Active& e2);
 #endif
 	protected:

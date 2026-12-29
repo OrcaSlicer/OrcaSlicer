@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <cmath>
 #include <type_traits>
+#include <oneapi/tbb/scalable_allocator.h>
 
 CLIPPER2_NO_FP_CONTRACT
 
@@ -771,7 +772,7 @@ namespace Clipper2Lib {
   }
 
   void AddPaths_(const Paths64& paths, PathType polytype, bool is_open,
-    std::vector<Vertex*>& vertexLists, LocalMinimaList& locMinList)
+    Vector<VertexList>& vertexLists, LocalMinimaList& locMinList)
   {
     const auto total_vertex_count =
       std::accumulate(paths.begin(), paths.end(), size_t(0),
@@ -779,28 +780,23 @@ namespace Clipper2Lib {
         {return a + path.size(); });
     if (total_vertex_count == 0) return;
 
-    Vertex* allVertices = new Vertex[total_vertex_count], * v = allVertices;
+    // Orca: scalable allocator. The vertices point to each other, so the list mustn't grow past what it reserves
+    VertexList& vertices = vertexLists.emplace_back();
+    vertices.reserve(total_vertex_count);
     for (const Path64& path : paths)
     {
       //for each path create a circular double linked list of vertices
-      Vertex* v0 = v, * curr_v = v, * prev_v = nullptr;
+      Vertex* v0 = nullptr, * curr_v = nullptr, * prev_v = nullptr;
 
-      if (path.empty())
-        continue;
-
-      v->prev = nullptr;
       int cnt = 0;
       for (const Point64& pt : path)
       {
-        if (prev_v)
-        {
-          if (prev_v->pt == pt) continue; // ie skips duplicates
-          prev_v->next = curr_v;
-        }
-        curr_v->prev = prev_v;
-        curr_v->pt = pt;
-        curr_v->flags = VertexFlags::Empty;
-        prev_v = curr_v++;
+        if (prev_v && prev_v->pt == pt) continue; // ie skips duplicates
+        vertices.push_back(Vertex{ pt, nullptr, prev_v, VertexFlags::Empty });
+        curr_v = &vertices.back();
+        if (prev_v) prev_v->next = curr_v;
+        else v0 = curr_v;
+        prev_v = curr_v;
         cnt++;
       }
       if (!prev_v || !prev_v->prev) continue;
@@ -808,7 +804,6 @@ namespace Clipper2Lib {
         prev_v = prev_v->prev;
       prev_v->next = v0;
       v0->prev = prev_v;
-      v = curr_v; // ie get ready for next path
       if (cnt < 2 || (cnt == 2 && !is_open)) continue;
 
       //now find and assign local minima
@@ -870,8 +865,6 @@ namespace Clipper2Lib {
         else prev_v->flags = prev_v->flags | VertexFlags::LocalMax;
       }
     } // end processing current path
-
-    vertexLists.emplace_back(allVertices);
   }
 
   //------------------------------------------------------------------------------
@@ -892,7 +885,6 @@ namespace Clipper2Lib {
   void ReuseableDataContainer64::Clear()
   {
     minima_list_.clear();
-    for (auto v : vertex_lists_) delete[] v;
     vertex_lists_.clear();
   }
 
@@ -914,7 +906,7 @@ namespace Clipper2Lib {
     size_t chunk_size = chunks_ ?
       std::min(2 * chunks_->size, max_arena_chunk_size) : first_arena_chunk_size;
     chunk_size = std::max(chunk_size, header_size + min_free_size);
-    char* mem = static_cast<char*>(::operator new(chunk_size));
+    char* mem = tbb::scalable_allocator<char>().allocate(chunk_size); // Orca: scalable allocator
     chunks_ = new (mem) Chunk{ chunks_, chunk_size };
     front_ = mem + header_size;
     back_ = mem + chunk_size;
@@ -925,7 +917,8 @@ namespace Clipper2Lib {
     while (chunks_)
     {
       Chunk* prev = chunks_->prev;
-      ::operator delete(chunks_);
+      // Orca: scalable allocator, as in AddChunk()
+      tbb::scalable_allocator<char>().deallocate(reinterpret_cast<char*>(chunks_), chunks_->size);
       chunks_ = prev;
     }
 
@@ -953,7 +946,7 @@ namespace Clipper2Lib {
     // nothing here may allocate, as it runs too when memory runs out during a sweep
     // Orca: tracked meetings
     ResetTracking();
-    edge_tops_ = std::priority_queue<EdgeEvent>();
+    edge_tops_ = EdgeEventQueue();
     active_count_ = 0;
     scanline_list_.clear();
     new_scanlines_.clear();
@@ -1217,7 +1210,7 @@ namespace Clipper2Lib {
     changed_edges_.clear();
     crossed_edges_.clear();
     ending_edges_.clear();
-    meetings_ = std::priority_queue<EdgeEvent>();
+    meetings_ = EdgeEventQueue();
   }
 
 
@@ -1305,7 +1298,6 @@ namespace Clipper2Lib {
   void ClipperBase::DisposeVerticesAndLocalMinima()
   {
     minima_list_.clear();
-    for (auto v : vertex_lists_) delete[] v;
     vertex_lists_.clear();
   }
 
@@ -2138,7 +2130,7 @@ namespace Clipper2Lib {
   // Orca: adds the edges from one node to the next one that is_end holds for, in runs short enough to be passed over by
   // their bounds. Returns whether every node after the first is in range.
   template <typename Node, typename IsEnd>
-  static bool AddEdgeRuns(const Node* first, PathType polytype, IsEnd is_end, std::vector<EdgeRun<Node>>& runs)
+  static bool AddEdgeRuns(const Node* first, PathType polytype, IsEnd is_end, Vector<EdgeRun<Node>>& runs)
   {
     constexpr size_t max_count = 32;
     bool is_in_range = true;
