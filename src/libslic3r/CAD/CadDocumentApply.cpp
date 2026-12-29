@@ -20,6 +20,7 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <utility>
 
 namespace Slic3r {
 
@@ -211,6 +212,28 @@ void CadDocument::route_feature(std::vector<CadBody>& bodies, const CadFeature& 
         }
         bodies[t].shape = result;
     }
+}
+
+
+// An extrude repeats an earlier one when it is of a sketch of the earlier one's, or of one that repeats it (a box made again
+// in one call draws a new sketch each time), and does the same: the same operation on the same body, or a join to the body
+// the earlier one made.
+bool repeats_extrude(const CadDocument& doc, int a, int b)
+{
+    const CadFeature& f = doc.features[size_t(a)];
+    const CadFeature& n = doc.features[size_t(b)];
+    const auto sketch_of = [&doc](const CadFeature& e) -> const CadFeature* {
+        if (e.sketch_ref < 0 || e.sketch_ref >= int(doc.features.size())) return nullptr;
+        const CadFeature& s = doc.features[size_t(e.sketch_ref)];
+        return s.type == CadFeatureType::Sketch ? &s : nullptr;
+    };
+    const CadFeature* fs = sketch_of(f);
+    const CadFeature* ns = sketch_of(n);
+    if (fs == nullptr || ns == nullptr) return false;
+    if (f.sketch_ref != n.sketch_ref && !repeats_sketch(*fs, *ns)) return false;
+    if (f.mode == n.mode && f.target_body == n.target_body) return true;
+    return f.mode == BooleanMode::New && n.mode == BooleanMode::Add && n.target_body >= 0 && n.target_body < int(doc.bodies.size()) &&
+           doc.bodies[size_t(n.target_body)].source_feature == a;
 }
 
 } // namespace Slic3r

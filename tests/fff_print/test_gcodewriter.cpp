@@ -1285,14 +1285,14 @@ SCENARIO("set_pressure_advance emits Klipper form with optional EXTRUDER=extrude
             std::string out = writer.set_pressure_advance(0.05);
             THEN("Output contains SET_PRESSURE_ADVANCE ADVANCE=0.05 with no EXTRUDER qualifier") {
                 REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("SET_PRESSURE_ADVANCE"));
-                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("ADVANCE=0.05; Override"));
+                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("ADVANCE=0.05 ; Override"));
                 REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("EXTRUDER="));
             }
         }
         WHEN("set_pressure_advance is called with tool=0") {
             std::string out = writer.set_pressure_advance(0.04, 0);
             THEN("Output targets EXTRUDER=extruder (no trailing index)") {
-                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("EXTRUDER=extruder;"));
+                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("EXTRUDER=extruder ;"));
                 REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("EXTRUDER=extruder0"));
             }
         }

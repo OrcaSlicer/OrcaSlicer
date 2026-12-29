@@ -358,6 +358,9 @@
       let m_min_flush_multiplier = 0.50
       let m_max_flush_multiplier = 3
       let m_default_matrix //系统默认矩阵
+      // Set when each table of the selector shows its own filaments.
+      let m_table_colours
+      let m_table_numbers
 
       function storeData() {
         var data = JSON.stringify({
@@ -385,6 +388,10 @@
       }
 
       function updateTable(dataMatrix, extruder_id) {
+        if (extruder_id != m_curr_extruder_id) {
+          m_raw_matrix[extruder_id] = dataMatrix.slice()
+          return
+        }
         for (let i = 0; i < m_number_of_filaments; i++) {
           for (let j = 0; j < m_number_of_filaments; j++) {
             var newValue
@@ -433,8 +440,11 @@
         document.getElementById('multiplier_range_panel').innerText = data.multiplier_range_panel
         document.getElementById('auto_flush_tip').innerText = data.auto_flush_tip
         document.getElementById('calc_btn').innerText = data.calc_btn_panel
-        document.getElementById('extruder_label_0').innerText = data.extruder_label_0
-        document.getElementById('extruder_label_1').innerText = data.extruder_label_1
+        // The two nozzle entries are replaced when the tables bring their own labels.
+        const extruder_label_0 = document.getElementById('extruder_label_0')
+        const extruder_label_1 = document.getElementById('extruder_label_1')
+        if (extruder_label_0) extruder_label_0.innerText = data.extruder_label_0
+        if (extruder_label_1) extruder_label_1.innerText = data.extruder_label_1
         document.getElementById('multiplier_label').innerText = data.multiplier_label
         document.getElementById('ok_btn').innerText = data.ok_btn_label
         document.getElementById('cancel_btn').innerText = data.cancel_btn_label
@@ -504,8 +514,21 @@
         m_min_flush_volumes = data.min_flush_volumes
         m_min_flush_multiplier = data.min_flush_multiplier
         m_max_flush_multiplier = data.max_flush_multiplier
+        m_table_colours = data.table_filament_colors
+        m_table_numbers = data.table_filament_numbers
 
         updateFlushMultiplier(m_curr_extruder_id)
+
+        if (data.table_labels) {
+          const select = document.getElementById('extruders');
+          select.innerHTML = "";
+          data.table_labels.forEach(function (label, index) {
+            const option = document.createElement("option");
+            option.value = index;
+            option.innerText = label;
+            select.appendChild(option);
+          });
+        }
 
         const selectElement = document.getElementById('extruders_combo');
         if (m_number_of_extruders > 1) {
@@ -513,6 +536,17 @@
         } else {
           selectElement.style.display = 'none';
         }
+
+        renderTable();
+      }
+
+      // Builds the table of the selected nozzle or toolhead.
+      function renderTable() {
+        if (m_table_colours) {
+          m_colours = m_table_colours[m_curr_extruder_id]
+          m_number_of_filaments = m_colours.length
+        }
+        const filamentNumber = (index) => m_table_numbers ? m_table_numbers[m_curr_extruder_id][index] : index + 1;
 
         var thead = document.querySelector("#flushTable thead tr");
         var tbody = document.querySelector("#flushTable tbody");
@@ -528,7 +562,7 @@
           let th = document.createElement("th");
           const luminance = getLuminance(m_colours[j]);
           const textColor = luminance > 0.5 ? "black" : "white";
-          th.innerHTML = `<div class="icon-button" style="font-size:10px;background:${m_colours[j]}; color:${textColor};">${j + 1}</div>`;
+          th.innerHTML = `<div class="icon-button" style="font-size:10px;background:${m_colours[j]}; color:${textColor};">${filamentNumber(j)}</div>`;
           thead.appendChild(th);
         }
 
@@ -538,7 +572,7 @@
           let rowHeader = document.createElement("th");
           const luminance = getLuminance(m_colours[i]);
           const textColor = luminance > 0.5 ? "black" : "white";
-          rowHeader.innerHTML = `<div class="icon-button" style="font-size:10px; background:${m_colours[i]};color:${textColor};">${i + 1}</div>`;
+          rowHeader.innerHTML = `<div class="icon-button" style="font-size:10px; background:${m_colours[i]};color:${textColor};">${filamentNumber(i)}</div>`;
           tr.appendChild(rowHeader);
 
           m_cell_inputs[i] = [];
@@ -586,11 +620,14 @@
       }
 
       function handleExtruderSelect(extruder) {
-        m_curr_extruder_id = extruder == 'left' ? 0 : 1
+        m_curr_extruder_id = extruder == 'left' ? 0 : extruder == 'right' ? 1 : parseInt(extruder, 10)
         updateVolumeRange(m_min_flush_volumes[m_curr_extruder_id],m_max_flush_volumes[m_curr_extruder_id])
         updateFlushMultiplier(m_min_flush_multiplier[m_curr_extruder_id],m_max_flush_multiplier[m_curr_extruder_id])
         updateFlushMultiplier(m_curr_extruder_id)
-        updateTable(m_raw_matrix[m_curr_extruder_id], m_curr_extruder_id)
+        if (m_table_colours)
+          renderTable()
+        else
+          updateTable(m_raw_matrix[m_curr_extruder_id], m_curr_extruder_id)
       }
 
       function onMultiplierChange() {

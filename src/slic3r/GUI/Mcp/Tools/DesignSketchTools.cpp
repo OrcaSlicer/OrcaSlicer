@@ -373,6 +373,7 @@ json action_sketch_finish(DesignPanel* panel, const json& params)
     const CadFeature&  f   = doc.features[done.index];
     json out{{"ok", true}, {"sketch_index", done.index}, {"name", f.name}, {"features", int(doc.features.size())}};
     if (done.replaced) out["replaced"] = true;
+    else if (json warnings = cad_recreate_warnings(doc, done.index); !warnings.empty()) out["warnings"] = std::move(warnings);
     out.update(sketch_report(t.loop_report(f.entities)));
     return out;
 }

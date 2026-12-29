@@ -1246,6 +1246,8 @@ void SyncAmsInfoDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &resul
         }
         return;
     }
+    DeviceManager*       dev = wxGetApp().getDeviceManager();
+    const MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 
@@ -1259,12 +1261,8 @@ void SyncAmsInfoDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &resul
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
-                    ams_id = _L("Ext");
-                }
-
-                else if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id);
+                if (f->tray_id >= 0) {
+                    ams_id = wxGetApp().transition_tridid(f->tray_id, obj);
                     // ams_id = wxString::Format("%02d", f->tray_id + 1);
                 } else {
                     ams_id = "-";
@@ -2400,9 +2398,6 @@ void SyncAmsInfoDialog::update_show_status()
     // do ams mapping if no ams result
     if (m_ams_mapping_result.empty()) { do_ams_mapping(obj_); }
 
-    const auto &full_config = wxGetApp().preset_bundle->full_config();
-    size_t      nozzle_nums = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
-
     // the nozzle type of preset and machine are different
     if (get_is_double_extruder()) {
          wxString error_message;
@@ -2415,28 +2410,9 @@ void SyncAmsInfoDialog::update_show_status()
     }
 
     // check ams and vt_slot mix use status
-    {
-        struct ExtruderStatus
-        {
-            bool has_ams{false};
-            bool has_vt_slot{false};
-        };
-        std::vector<ExtruderStatus> extruder_status(nozzle_nums);
-        for (const FilamentInfo &item : m_ams_mapping_result) {
-            if (item.ams_id.empty()) continue;
-
-            int extruder_id = obj_->get_extruder_id_by_ams_id(item.ams_id);
-            if (devPrinterUtil::IsVirtualSlot(item.ams_id))
-                extruder_status[extruder_id].has_vt_slot = true;
-            else
-                extruder_status[extruder_id].has_ams = true;
-        }
-        for (auto extruder : extruder_status) {
-            if (extruder.has_ams && extruder.has_vt_slot) {
-                show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
-                return;
-            }
-        }
+    if (DevMappingUtil::has_ext_and_ams_on_one_hotend(obj_, m_ams_mapping_result)) {
+        show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
+        return;
     }
 
     if (has_optional_printer_model)
@@ -3134,6 +3110,8 @@ wxColour SyncAmsInfoDialog::adjust_color_for_render(const wxColour &color)
 {
     Slic3r::ColorRGBA    _temp_color_color  = {color.Red() / 255.0f, color.Green() / 255.0f, color.Blue() / 255.0f, color.Alpha() / 255.0f};
     auto                 _temp_color_color_ = adjust_color_for_rendering(_temp_color_color);
+    // this color goes into the thumbnail, at the opacity the thumbnail is drawn with
+    _temp_color_color_.a(thumbnail_opacity(_temp_color_color_.a()));
     wxColour             render_color((int) (_temp_color_color_[0] * 255.0f), (int) (_temp_color_color_[1] * 255.0f), (int) (_temp_color_color_[2] * 255.0f),
                           (int) (_temp_color_color_[3] * 255.0f));
     return render_color;

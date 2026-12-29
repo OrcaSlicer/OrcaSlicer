@@ -57,7 +57,9 @@ with no arguments, in the mode the item belongs to, and has an action of its own
 with a `tool` block also runs silently
 with arguments, and the block holds what that form takes and does: its `access` (`read`, `change` or
 `sketch`, which decides what a busy Design tab lets through), `ok_false` (it reports a rejected rebuild
-in its reply), a `summary` of one sentence,
+in its reply), `creates_feature` (optional; true for a command that adds a feature to the design: the generator
+ends its `details` with the note that the reply gives the feature's index and feature_edit changes it, so
+the sentence is not written in each block), a `summary` of one sentence,
 `details`, its `params` (each with `name`, `type`, `unit`, `default`, limits `min`, `exclusive_min` and
 `max`, `enum` and `description`; one with no default is required, and one whose default is null also takes
 null, unless `nullable` is false, which marks a param whose function reads a null as given), one to three
