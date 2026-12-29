@@ -1534,6 +1534,7 @@ void PathTraceRenderer::release_scene_gl_resources()
         m_gpu_timer_queries.fill(0);
         m_gpu_timer_query_in_flight.fill(false);
         m_gpu_timer_query_idx = 0;
+        ++m_gpu_timer_epoch;
     }
     if (SharedImagePool* pool = find_shared_pool(m_shared_pool_key)) {
         if (pool->owner == this)
@@ -1689,6 +1690,7 @@ void PathTraceRenderer::reset_accumulation()
     m_gpu_display_size = {0, 0};
     m_just_resolved_in_step = false;
     m_layer_cache_filtered = false;
+    ++m_gpu_timer_epoch;
 }
 
 void PathTraceRenderer::render_fps_overlay(ImGuiWrapper& imgui) const
@@ -3693,11 +3695,16 @@ void PathTraceRenderer::read_back_gpu_times(int write_query_idx, uint32_t full_w
             }
         } else {
             m_gpu_dispatch_full_res_ms.add(elapsed_ms);
-            // Short end-of-sample tails fill too few multiprocessors to extrapolate per-tile cost,
-            // unless they still exceeded the frame budget on their own.
-            const bool skip_short = m_gpu_timer_short_tail[size_t(slot)] && elapsed_ms < tile_budget_ms;
-            if (m_gpu_timer_tiles[size_t(slot)] > 0 && !skip_short)
-                m_gpu_ms_per_tile = m_gpu_ms_per_tile_filter.add(elapsed_ms / float(m_gpu_timer_tiles[size_t(slot)]));
+            // Ignore progressive tile timings from an earlier phase epoch (e.g. FILAMENT_LAYERS Phase 1).
+            if (m_gpu_timer_slot_epoch[size_t(slot)] == m_gpu_timer_epoch) {
+                // Short end-of-sample tails fill too few multiprocessors to extrapolate per-tile cost,
+                // unless they still exceeded the frame budget on their own.
+                const bool skip_short = m_gpu_timer_short_tail[size_t(slot)] && elapsed_ms < tile_budget_ms;
+                if (m_gpu_timer_tiles[size_t(slot)] > 0 && !skip_short) {
+                    const bool urgent_cutback = elapsed_ms > 1.35f * tile_budget_ms;
+                    m_gpu_ms_per_tile = m_gpu_ms_per_tile_filter.add(elapsed_ms / float(m_gpu_timer_tiles[size_t(slot)]), urgent_cutback);
+                }
+            }
         }
         m_gpu_timer_query_in_flight[size_t(slot)] = false;
     }
@@ -4274,13 +4281,19 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         }
     }
 
-    if (!interactive && m_gpu_samples >= 1 && ImGui::IsAnyItemActive()) {
-        m_canvas.schedule_extra_frame(16);
-        render_composite(canvas_size, draw_under);
-        return true;
-    }
+    const bool imgui_interacting =
+        ImGui::GetCurrentContext() != nullptr && (ImGui::IsAnyItemHovered() || ImGui::IsAnyItemActive());
+    const bool user_interacting = m_canvas.has_recent_user_input(250) || imgui_interacting;
+    const float stationary_budget_ms = std::min(quality.tile_budget_ms * 1.25f, 10.0f);
+    const float base_budget_ms = std::min(quality.tile_budget_ms, 9.0f);
+    const float interacting_budget_ms = std::min(quality.tile_budget_ms, 5.0f);
+
+    const bool defer_imgui_active = !interactive && m_gpu_samples >= 1 && ImGui::IsAnyItemActive();
+    bool defer_dispatch = defer_imgui_active;
 
     // Sections of the frame profiler, so that the overlay splits the path tracing time.
+    // Keep all four marks emitted on every full-present frame so the Performance Monitor row count
+    // never flickers when compute work is deferred.
     if (!step_only)
         m_canvas.m_frame_profiler.mark("pt setup");
     const bool skip_resolved_step = !step_only && was_just_resolved && !interactive &&
@@ -4295,7 +4308,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     int interactive_resolve_set = 0;
     bool close_interactive_timer = false;
     int interactive_timer_idx = 0;
-    if (!skip_resolved_step && m_gpu_samples < target_max_samples) {
+    if (!defer_dispatch && !skip_resolved_step && m_gpu_samples < target_max_samples) do {
         if (!acquire_shared_images(full_width, full_height, max_interactive_width, max_interactive_height, geom_signature, filament_layers))
             return false;
         pool = find_shared_pool(m_shared_pool_key);
@@ -4340,13 +4353,34 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         }
 
         const int write_query_idx = m_gpu_timer_query_idx;
-        read_back_gpu_times(write_query_idx, full_width, quality.min_orbit_scale, quality.max_orbit_scale, quality.tile_budget_ms);
+        const float readback_budget_ms = user_interacting
+            ? interacting_budget_ms
+            : (since_change_ms >= 300 ? stationary_budget_ms : base_budget_ms);
+        read_back_gpu_times(write_query_idx, full_width, quality.min_orbit_scale, quality.max_orbit_scale, readback_budget_ms);
 
-        // Cap in-flight progressive compute dispatches to <= 2 so the GPU queue never backs up ahead
-        // of user input or triggers blocking driver waits. Check before binding images/SSBOs.
-        if (step_only && (count_in_flight_gpu_timers() >= 2 || m_gpu_timer_query_in_flight[size_t(write_query_idx)])) {
-            out_step = StepResult::DeferredGpuBusy;
-            return true;
+        // Input-aware and latency-bounded in-flight cap:
+        // - During recent pointer/keyboard/UI interaction, keep at most 1 <=5 ms dispatch in flight.
+        // - When stationary, bound queued compute (1 for >11.5 ms, 2 for <=11.5 ms, 3 for <6.5 ms;
+        //   always < GPU_TIMER_SLOTS) so GPU stays fed across Windows' 15.6 ms tick without letting
+        //   cold orbit-start or SwapBuffers() stall behind ~30 ms of queued compute.
+        const float recent_ms = !m_gpu_dispatch_full_res_ms.empty() ? m_gpu_dispatch_full_res_ms.value() : m_gpu_dispatch_time_ms;
+        int max_in_flight = 2;
+        if (user_interacting || recent_ms > 11.5f)
+            max_in_flight = 1;
+        else if (recent_ms > 0.0f && recent_ms < 6.5f)
+            max_in_flight = std::min(3, GPU_TIMER_SLOTS - 1);
+        const bool gpu_queue_busy = count_in_flight_gpu_timers() >= max_in_flight || m_gpu_timer_query_in_flight[size_t(write_query_idx)];
+        if (gpu_queue_busy) {
+            if (step_only) {
+                out_step = StepResult::DeferredGpuBusy;
+                return true;
+            }
+            const bool has_presentable_display = m_gpu_display_size[0] > 0 ||
+                (pool->interactive_display_image != 0 && m_gpu_interactive_size[0] > 0);
+            if (!interactive_pass && has_presentable_display) {
+                defer_dispatch = true;
+                break;
+            }
         }
         const bool record_timer = !m_gpu_timer_query_in_flight[size_t(write_query_idx)];
 
@@ -4662,12 +4696,17 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             const uint32_t full_tiles_x = (full_width + PT_TILE_SIZE - 1u) / PT_TILE_SIZE;
             const uint32_t full_tiles_y = (full_height + PT_TILE_SIZE - 1u) / PT_TILE_SIZE;
             const uint32_t full_total_tiles = std::max(1u, full_tiles_x * full_tiles_y);
-            uint32_t warm_tiles = m_prev_tiles_per_frame > 0u ? std::max(4u, m_prev_tiles_per_frame / 2u) : 4u;
+            // Interactive FILAMENT_LAYERS Pass A walks 1/4 pixels x 12 layers while progressive Phase 1
+            // walks 100% pixels x 32 layers (and m_prev_tiles_per_frame may reflect fast Phase 2).
+            const float warm_scale = filament_layers ? 0.25f : 1.0f;
+            uint32_t warm_tiles = m_prev_tiles_per_frame > 0u
+                ? std::max(4u, uint32_t(std::floor(float(m_prev_tiles_per_frame) * 0.5f * warm_scale)))
+                : 4u;
             if (!m_gpu_dispatch_interactive_ms.empty() && interactive_width > 0u && interactive_height > 0u) {
                 const float est_full_ms = std::max(0.1f, m_gpu_dispatch_interactive_ms.value()) *
                     (float(full_width) * float(full_height) / (float(interactive_width) * float(interactive_height)));
                 const uint32_t est_tiles = std::clamp(
-                    uint32_t(std::floor(0.5f * float(full_total_tiles) * quality.tile_budget_ms / est_full_ms)),
+                    uint32_t(std::floor(0.5f * warm_scale * float(full_total_tiles) * quality.tile_budget_ms / est_full_ms)),
                     4u, full_total_tiles);
                 warm_tiles = m_prev_tiles_per_frame > 0u ? std::min(warm_tiles, est_tiles) : est_tiles;
             }
@@ -4675,6 +4714,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             m_gpu_dispatch_full_res_ms.clear();
             m_gpu_ms_per_tile = 0.0f;
             m_gpu_ms_per_tile_filter.clear();
+            ++m_gpu_timer_epoch;
             if (record_timer) {
                 m_gpu_timer_tiles[write_query_idx] = 0;
                 m_gpu_timer_short_tail[write_query_idx] = false;
@@ -4708,12 +4748,26 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
 
             // Fast GPUs finish a full sample well under the frame budget; pack multiple samples into
             // one dispatch so frame intervals do not cap convergence. Once steady, allow a slightly
-            // deeper batch to amortize host scheduling while keeping UI input responsive.
+            // deeper batch on non-resolving dispatches, while withholding the 1.25x boost on frames
+            // that will also run filter_layer_cache or 3-pass resolve_image denoise.
             constexpr uint32_t MAX_SAMPLES_PER_FRAME = 16u;
             const uint32_t max_tile_samples = total_tiles * MAX_SAMPLES_PER_FRAME;
-            const float effective_budget_ms = (since_change_ms >= 300 && !ImGui::IsAnyItemActive())
-                ? (quality.tile_budget_ms * 1.25f)
-                : quality.tile_budget_ms;
+            const bool will_complete_sample = (m_tile_cursor + std::min(m_tiles_per_frame, total_tiles)) >= total_tiles;
+            const uint32_t est_samples = (m_tile_cursor == 0u && m_gpu_samples > 1u && m_tiles_per_frame >= total_tiles)
+                ? std::max(1u, std::min(m_tiles_per_frame / total_tiles, MAX_SAMPLES_PER_FRAME))
+                : 1u;
+            const uint32_t est_completed = (m_gpu_samples > 0u ? (m_gpu_samples - 1u) : 0u) + est_samples;
+            const uint32_t est_resolve_interval = (est_completed <= 16u) ? 1u
+                                                : (est_completed <= 64u) ? 2u : 4u;
+            const bool will_resolve_or_filter = will_complete_sample && (
+                (m_gpu_samples + est_samples) >= target_max_samples ||
+                est_completed < m_last_resolved_samples ||
+                (est_completed - m_last_resolved_samples) >= est_resolve_interval ||
+                (filament_layers && !m_layer_cache_filtered && quality.layer_cache_samples > 0 &&
+                 est_completed == uint32_t(quality.layer_cache_samples)));
+            const float effective_budget_ms = user_interacting
+                ? interacting_budget_ms
+                : ((since_change_ms >= 300 && !will_resolve_or_filter) ? stationary_budget_ms : base_budget_ms);
 
             if (m_gpu_ms_per_tile > 0.0f) {
                 // Grow briskly, rounding up so growth cannot stall at total_tiles - 1; cut back at once when over budget.
@@ -4727,7 +4781,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 m_tiles_per_frame = ideal_tiles <= m_tiles_per_frame
                     ? ideal_tiles
                     : std::clamp(uint32_t(std::ceil(0.4f * float(m_tiles_per_frame) + 0.6f * float(ideal_tiles))), 1u, max_tile_samples);
-                m_prev_tiles_per_frame = m_tiles_per_frame;
+                if (!user_interacting)
+                    m_prev_tiles_per_frame = m_tiles_per_frame;
             }
 
             uint32_t sample_count = 1u;
@@ -4766,8 +4821,10 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 traced_step = true;
             }
 
-            if (record_timer)
+            if (record_timer) {
                 m_gpu_timer_tiles[write_query_idx] = count * sample_count;
+                m_gpu_timer_slot_epoch[write_query_idx] = m_gpu_timer_epoch;
+            }
 
             glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
 
@@ -4780,6 +4837,10 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                     filter_layer_cache = true;
                     filter_layer_w = render_width;
                     filter_layer_h = render_height;
+                    // Phase 2 (PT_LAYER_CACHE_READ) is much faster than Phase 1: reset tile timing
+                    // and bump epoch so stale Phase-1 queries do not slow Phase-2 ramp-up.
+                    m_gpu_ms_per_tile_filter.clear();
+                    ++m_gpu_timer_epoch;
                 }
                 // Denoise every sample early for responsiveness, then throttle as variance stabilizes
                 // so later samples refresh every 2 or 4 spp while always resolving the final sample.
@@ -4834,13 +4895,13 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 m_gpu_timer_query_idx = (write_query_idx + 1) % GPU_TIMER_SLOTS;
             }
         }
-    }
+    } while (false);
 
     if (!step_only)
         m_canvas.m_frame_profiler.mark("pt trace");
     if (filter_layer_cache)
         filter_layer_albedo_cache(filter_layer_w, filter_layer_h);
-    if (!skip_resolved_step) {
+    if (!defer_dispatch && !skip_resolved_step) {
         if (resolve_interactive) {
             // Blended with its history, an interactive frame holds a few samples per pixel.
             resolve_image(*denoise_shader, source_camera, true, interactive_width, interactive_height, interactive_history ? 4u : 1u, interactive_resolve_set);
@@ -4859,6 +4920,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
 
     if (step_only) {
         if (resolve_full) {
+            glsafe(::glFlush());
             m_just_resolved_in_step = true;
             out_step = StepResult::ResolvedNeedPresent;
             return true;
@@ -4871,7 +4933,11 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         return true;
     }
 
-    if (m_gpu_samples < target_max_samples) {
+    if (defer_imgui_active) {
+        m_canvas.schedule_extra_frame(16);
+    } else if (defer_dispatch) {
+        m_canvas.schedule_pathtrace_step_deferred();
+    } else if (m_gpu_samples < target_max_samples) {
         m_canvas.request_pathtrace_frame();
     } else if (recent_change) {
         m_canvas.schedule_extra_frame(int(std::clamp<int64_t>(INTERACTIVE_HYSTERESIS_MS - since_change_ms + 2, 10, 40)));

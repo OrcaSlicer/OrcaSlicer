@@ -978,6 +978,15 @@ private:
     FrameProfiler m_frame_profiler;
     bool m_benchmarking{ false };
     std::chrono::time_point<std::chrono::steady_clock> m_last_frame_start_time{ std::chrono::steady_clock::now() };
+    std::chrono::time_point<std::chrono::steady_clock> m_last_user_input_time{};
+    std::chrono::time_point<std::chrono::steady_clock> m_pathtrace_overlay_defer_since{};
+
+    bool has_recent_user_input(int64_t window_ms) const {
+        if (m_last_user_input_time == std::chrono::steady_clock::time_point{})
+            return false;
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - m_last_user_input_time).count() < window_ms;
+    }
 
     int m_imgui_undo_redo_hovered_pos{ -1 };
     int m_mouse_wheel{ 0 };
@@ -1617,6 +1626,7 @@ public:
 
     void schedule_extra_frame(int milliseconds);
     void request_pathtrace_frame();
+    void schedule_pathtrace_step_deferred();
 
     // The scene benchmark draws every frame itself, without picking or the FPS and timings overlays.
     void set_benchmarking(bool benchmarking) { m_benchmarking = benchmarking; }

@@ -3793,13 +3793,22 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
             if (m_path_tracer->render(camera, cnv_size, draw_shells)) {
                 // The toolhead marker stands at the current move while the moves are scrubbed.
                 if (m_gcode_viewer.get_gcode_view_visible_range().back() != m_gcode_viewer.get_gcode_view_full_range().back()) {
-                    // The depth of the toolpaths, so that the print hides the marker behind it as in
-                    // the rasterized preview.
-                    glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
-                    glsafe(::glEnable(GL_DEPTH_TEST));
-                    glsafe(::glDepthMask(GL_TRUE));
-                    m_gcode_viewer.render_toolpaths();
-                    glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+                    const bool show_toolhead_marker = m_gcode_viewer.get_sequential_view().marker.is_visible();
+                    bool show_imex_boxes = false;
+                    if (wxGetApp().preset_bundle != nullptr &&
+                        (wxGetApp().app_config == nullptr || wxGetApp().app_config->get("show_imex_toolhead_boxes") != "false")) {
+                        const auto* is_imex_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.opt<ConfigOptionBool>("is_imex");
+                        show_imex_boxes = is_imex_opt != nullptr && is_imex_opt->value;
+                    }
+                    if (show_toolhead_marker || show_imex_boxes) {
+                        // The depth of the toolpaths, so that the print hides the marker behind it as in
+                        // the rasterized preview.
+                        glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+                        glsafe(::glEnable(GL_DEPTH_TEST));
+                        glsafe(::glDepthMask(GL_TRUE));
+                        m_gcode_viewer.render_toolpaths();
+                        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+                    }
                     m_gcode_viewer.render_markers(cnv_size.get_width(), cnv_size.get_height());
                 }
                 m_frame_profiler.mark("path tracing");
@@ -5027,9 +5036,32 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
         }
     }
 
-    if (m_pathtrace_frame_requested && !m_dirty && !m_overlay_dirty && !m_preview_settle_pending &&
+    // Overlay-first ordering: when only the overlay needs repainting and the cached 3D scene can be
+    // reused, present the cached overlay before submitting new progressive path-trace compute work
+    // so SwapBuffers() is not queued behind a fresh compute dispatch in the same idle tick. A 50 ms
+    // fairness cap ensures continuous mouse motion cannot starve convergence.
+    bool defer_step_for_overlay = false;
+    if (m_pathtrace_frame_requested && !m_dirty && m_overlay_dirty &&
+        m_path_tracer != nullptr && m_path_tracer->can_step_without_present() &&
+        !m_path_tracer->has_pending_resolve_present() &&
+        wxGetApp().plater() != nullptr && _can_reuse_cached_scene(wxGetApp().plater()->get_camera())) {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_pathtrace_overlay_defer_since == std::chrono::steady_clock::time_point{}) {
+            m_pathtrace_overlay_defer_since = now;
+            defer_step_for_overlay = true;
+        } else if (std::chrono::duration_cast<std::chrono::milliseconds>(now - m_pathtrace_overlay_defer_since).count() < 50) {
+            defer_step_for_overlay = true;
+        } else {
+            m_pathtrace_overlay_defer_since = {};
+        }
+    } else if (!m_overlay_dirty) {
+        m_pathtrace_overlay_defer_since = {};
+    }
+
+    if (!defer_step_for_overlay && m_pathtrace_frame_requested && !m_dirty && !m_preview_settle_pending &&
         !m_extra_frame_requested && !m_in_render && !m_reload_delayed && m_path_tracer != nullptr && m_path_tracer->can_step_without_present()) {
         if (m_canvas != nullptr && m_enable_render && _is_shown_on_screen() && _set_current() && is_initialized()) {
+            m_pathtrace_overlay_defer_since = {};
             m_pathtrace_frame_requested = false;
             PathTraceRenderer::StepResult step_res = PathTraceRenderer::StepResult::NeedFullRender;
             Camera& camera = wxGetApp().plater()->get_camera();
@@ -5042,17 +5074,21 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
                 step_res = m_path_tracer->step_progressive(camera, cnv_size);
             }
             if (step_res == PathTraceRenderer::StepResult::AccumulatedNoResolve) {
-                if (m_pathtrace_frame_requested)
-                    evt.RequestMore();
-                return;
+                if (!m_overlay_dirty) {
+                    if (m_pathtrace_frame_requested)
+                        evt.RequestMore();
+                    return;
+                }
+                // Overlay also needs a repaint: fall through to reuse m_scene_cache for the overlay
+                // without triggering a full 3D redraw, while keeping m_pathtrace_frame_requested set.
+            } else if (step_res == PathTraceRenderer::StepResult::DeferredGpuBusy) {
+                schedule_pathtrace_step_deferred();
+                if (!m_overlay_dirty)
+                    return;
+            } else {
+                // Resolved or invalidated state requires a full composite and present.
+                m_dirty = true;
             }
-            if (step_res == PathTraceRenderer::StepResult::DeferredGpuBusy) {
-                if (!m_pathtrace_step_timer.IsRunning())
-                    m_pathtrace_step_timer.StartOnce(2);
-                return;
-            }
-            // Resolved or invalidated state requires a full composite and present.
-            m_dirty = true;
         }
     }
 
@@ -5081,11 +5117,19 @@ void GLCanvas3D::on_idle(wxIdleEvent& evt)
         m_last_frame_start_time = now;
     }
 
+    // Decouple overlay-only repaints (mouse move, ImGui hover, notifications, 1s FPS tick) from
+    // progressive path-trace stepping so overlay updates reuse m_scene_cache instead of forcing
+    // full 3D redraws and SwapBuffers() on every tile batch.
+    const bool defer_pathtrace_for_overlay =
+        !m_dirty && m_overlay_dirty && m_pathtrace_frame_requested &&
+        m_path_tracer != nullptr && m_path_tracer->can_step_without_present() &&
+        !m_path_tracer->has_pending_resolve_present();
     // Read and cleared before the render; a request made during it is left for the next frame.
-    const bool scene_dirty = m_dirty || m_pathtrace_frame_requested;
+    const bool scene_dirty = m_dirty || (m_pathtrace_frame_requested && !defer_pathtrace_for_overlay);
     m_dirty = false;
     m_overlay_dirty = false;
-    m_pathtrace_frame_requested = false;
+    if (!defer_pathtrace_for_overlay)
+        m_pathtrace_frame_requested = false;
     _refresh_if_shown_on_screen(scene_dirty);
 
     if (m_extra_frame_requested || mouse3d_controller_applied) {
@@ -5108,6 +5152,8 @@ void GLCanvas3D::on_char(wxKeyEvent& evt)
 {
     if (!m_initialized)
         return;
+
+    m_last_user_input_time = std::chrono::steady_clock::now();
 
     // see include/wx/defs.h enum wxKeyCode
     int keyCode = evt.GetKeyCode();
@@ -5445,6 +5491,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
         return;
 #endif
 
+    m_last_user_input_time = std::chrono::steady_clock::now();
+
     auto       imgui         = wxGetApp().imgui();
     const int  keyCode       = evt.GetKeyCode();
     const bool imgui_claimed = imgui->claim_key_event(evt);
@@ -5552,6 +5600,8 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 
     if (!m_initialized)
         return;
+
+    m_last_user_input_time = std::chrono::steady_clock::now();
 
     // Ignore the wheel events if the middle button is pressed.
     if (evt.MiddleIsDown())
@@ -5687,7 +5737,8 @@ void GLCanvas3D::on_fps_overlay_timer(wxTimerEvent& evt)
 
 void GLCanvas3D::on_pathtrace_step_timer(wxTimerEvent& evt)
 {
-    request_pathtrace_frame();
+    if (m_path_tracer != nullptr && m_path_tracer->is_enabled() && !m_path_tracer->is_frame_final())
+        request_pathtrace_frame();
 }
 
 bool GLCanvas3D::has_frame_pending() const
@@ -5730,6 +5781,12 @@ void GLCanvas3D::request_pathtrace_frame()
 {
     m_pathtrace_frame_requested = true;
     wxWakeUpIdle();
+}
+
+void GLCanvas3D::schedule_pathtrace_step_deferred()
+{
+    if (!m_pathtrace_step_timer.IsRunning())
+        m_pathtrace_step_timer.StartOnce(1);
 }
 
 #ifndef NDEBUG
@@ -5842,6 +5899,9 @@ void GLCanvas3D::on_mouse(wxMouseEvent& evt)
 {
     if (!m_initialized || !_set_current())
         return;
+
+    if (!evt.Leaving())
+        m_last_user_input_time = std::chrono::steady_clock::now();
 
     // BBS: single snapshot
     Plater::SingleSnapshot single(wxGetApp().plater());
@@ -9909,7 +9969,10 @@ bool GLCanvas3D::_is_scene_cache_enabled() const
 
 bool GLCanvas3D::_is_scene_cacheable() const
 {
-    if (m_path_tracer->is_enabled() && !m_path_tracer->is_frame_final())
+    // Allow caching the last resolved path-traced frame during stationary progressive convergence
+    // so overlay-only updates (mouse move, notifications, FPS overlay) reuse it without full 3D
+    // redraws; resolved samples set m_dirty = true to refresh the cached image.
+    if (m_path_tracer->is_enabled() && !m_path_tracer->is_frame_final() && !m_path_tracer->can_step_without_present())
         return false;
     if (!_is_scene_cache_enabled())
         return false;

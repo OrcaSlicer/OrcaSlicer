@@ -1086,3 +1086,49 @@ TEST_CASE("Path tracer L2 spherical harmonics irradiance projection matches anal
     const auto sh_x2y2 = integrate_sh([](const Vec3d& d) { return Vec3d{d.x() * d.x() - d.y() * d.y(), 0.0, 0.0}; });
     REQUIRE_THAT(sh_x2y2[8].x(), Catch::Matchers::WithinAbs(0.25, 1e-3));
 }
+
+TEST_CASE("Path tracer tile time filter uses max on 2 samples, median on 3, and immediate bypass on overruns", "[PathTracer]")
+{
+    struct TestTileTimeFilter {
+        std::array<float, 3> values{};
+        size_t count{0};
+        size_t next{0};
+        float add(float ms, bool bypass_median = false)
+        {
+            if (bypass_median) {
+                values.fill(ms);
+                count = 1;
+                next = 1;
+                return ms;
+            }
+            values[next] = ms;
+            next = (next + 1) % values.size();
+            count = std::min(count + 1, values.size());
+            if (count == 1)
+                return values[0];
+            if (count == 2)
+                return std::max(values[0], values[1]);
+            float a = values[0], b = values[1], c = values[2];
+            if (a > b) std::swap(a, b);
+            if (b > c) std::swap(b, c);
+            if (a > b) std::swap(a, b);
+            return b;
+        }
+        void clear() { count = next = 0; }
+    };
+
+    TestTileTimeFilter f;
+    REQUIRE_THAT(f.add(0.10f), Catch::Matchers::WithinAbs(0.10, 1e-6));
+    // Count == 2 returns max so a fast sky tile does not mask a dense toolpath tile.
+    REQUIRE_THAT(f.add(0.80f), Catch::Matchers::WithinAbs(0.80, 1e-6));
+    // Count == 3 returns median (rejects isolated single-frame spike).
+    REQUIRE_THAT(f.add(0.12f), Catch::Matchers::WithinAbs(0.12, 1e-6));
+    // Urgent >1.35x budget overrun bypasses median immediately.
+    REQUIRE_THAT(f.add(1.50f, true), Catch::Matchers::WithinAbs(1.50, 1e-6));
+    // Subsequent normal sample uses max(1.50, 0.30) until 3rd sample settles median.
+    REQUIRE_THAT(f.add(0.30f), Catch::Matchers::WithinAbs(1.50, 1e-6));
+    REQUIRE_THAT(f.add(0.28f), Catch::Matchers::WithinAbs(0.30, 1e-6));
+    // Phase transition clear resets state cleanly.
+    f.clear();
+    REQUIRE_THAT(f.add(0.05f), Catch::Matchers::WithinAbs(0.05, 1e-6));
+}

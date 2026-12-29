@@ -218,24 +218,33 @@ private:
     std::array<bool, GPU_TIMER_SLOTS> m_gpu_timer_query_in_flight{};
     std::array<bool, GPU_TIMER_SLOTS> m_gpu_timer_is_interactive{};
     std::array<std::array<unsigned int, 2>, GPU_TIMER_SLOTS> m_gpu_timer_res{};
-    // Tiles dispatched in each timer slot, and whether that dispatch was a short end-of-sample tail.
+    // Tiles dispatched in each timer slot, whether that dispatch was a short end-of-sample tail,
+    // and its timing epoch (bumped on FILAMENT_LAYERS Phase 1 -> Phase 2 to discard stale timings).
     std::array<uint32_t, GPU_TIMER_SLOTS> m_gpu_timer_tiles{};
     std::array<bool, GPU_TIMER_SLOTS> m_gpu_timer_short_tail{};
+    std::array<uint32_t, GPU_TIMER_SLOTS> m_gpu_timer_slot_epoch{};
+    uint32_t m_gpu_timer_epoch{0};
     float m_gpu_ms_per_tile{0.0f};
-    // 3-sample median filter for progressive ms/tile so isolated OS/compositor spikes do not collapse
-    // multi-sample packing, while 2 consecutive over-budget frames still cut back promptly.
+    // 3-sample median filter for progressive ms/tile: uses max on 2 samples so slowdowns are not
+    // masked, and supports immediate bypass on severe (>1.35x budget) overruns.
     class TileTimeFilter
     {
     public:
-        float add(float ms)
+        float add(float ms, bool bypass_median = false)
         {
+            if (bypass_median) {
+                m_values.fill(ms);
+                m_count = 1;
+                m_next = 1;
+                return ms;
+            }
             m_values[m_next] = ms;
             m_next = (m_next + 1) % m_values.size();
             m_count = std::min(m_count + 1, m_values.size());
             if (m_count == 1)
                 return m_values[0];
             if (m_count == 2)
-                return std::min(m_values[0], m_values[1]);
+                return std::max(m_values[0], m_values[1]);
             float a = m_values[0];
             float b = m_values[1];
             float c = m_values[2];
