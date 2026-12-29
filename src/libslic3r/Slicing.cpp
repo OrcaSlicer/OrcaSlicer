@@ -72,24 +72,8 @@ coordf_t Slicing::max_layer_height_from_nozzle(const DynamicPrintConfig &print_c
     return std::max(min_layer_height, (max_layer_height == 0.) ? (0.75 * nozzle_dmr) : max_layer_height);
 }
 
-// min_layer_height, max_layer_height and nozzle_diameter are per physical extruder, while objects
-// and supports name logical filaments. When the user has assigned filaments to extruders by hand,
-// read the limits of the extruder the filament is mapped to. Automatic map modes decide the map
-// after slicing, so they keep the per-filament lookup. Returns the one-based index the helpers
-// above expect, or `unresolved` when the filament is not mapped.
-static int nozzle_index_for_filament(const PrintConfig &print_config, unsigned int filament_id, int unresolved)
-{
-    const FilamentMapMode mode = print_config.filament_map_mode.value;
-    if ((mode == fmmManual || mode == fmmNozzleManual) && filament_id < print_config.filament_map.size()) {
-        const int extruder = print_config.filament_map.get_at(filament_id);
-        if (extruder > 0 && size_t(extruder) <= print_config.nozzle_diameter.size())
-            return extruder;
-    }
-    return unresolved;
-}
-
 SlicingParameters SlicingParameters::create_from_config(
-    const PrintConfig               &print_config,
+    const LayerHeightTools          &tools,
     const PrintObjectConfig         &object_config,
     coordf_t                         object_height,
     const std::vector<unsigned int> &object_extruders,
@@ -100,6 +84,7 @@ SlicingParameters SlicingParameters::create_from_config(
     double single_diameter, double grid_nozzle, int subdivision)
 {
 
+    const PrintConfig &print_config = tools.config;
     coordf_t initial_layer_print_height                      = ((print_config.initial_layer_print_height.value <= 0) ?
         object_config.layer_height.value : print_config.initial_layer_print_height.value);
 
@@ -108,11 +93,8 @@ SlicingParameters SlicingParameters::create_from_config(
     // which is consistent with the requirement that if support_filament == 0 resp. support_interface_filament == 0,
     // support will not trigger tool change, but it will use the current nozzle instead.
     // In that case all the nozzles have to be of the same diameter.
-    auto support_nozzle_index = [&print_config](int support_filament) {
-        return support_filament > 0 ? nozzle_index_for_filament(print_config, unsigned(support_filament - 1), support_filament) : support_filament;
-    };
-    const int support_idx_nozzle           = support_nozzle_index(object_config.support_filament.value);
-    const int support_interface_idx_nozzle = support_nozzle_index(object_config.support_interface_filament.value);
+    const int support_idx_nozzle = tools.nozzle_index(object_config.support_filament.value);
+    const int support_interface_idx_nozzle = tools.nozzle_index(object_config.support_interface_filament.value);
     coordf_t support_material_extruder_dmr           = print_config.nozzle_diameter.get_at(support_idx_nozzle - 1);
     coordf_t support_material_interface_extruder_dmr = print_config.nozzle_diameter.get_at(support_interface_idx_nozzle - 1);
 
@@ -152,10 +134,10 @@ SlicingParameters SlicingParameters::create_from_config(
     used_filaments = expand_mixed_filaments(used_filaments, print_config.filament_is_mixed.values,
                                            print_config.filament_mixed_components.values);
     SlicingParameters params;
-    params.automatic_reference_nozzle = mixed_layer_reference_nozzle(print_config, used_filaments);
-    params.use_extruder_layer_heights = has_extruder_layer_heights(print_config, used_filaments);
+    params.automatic_reference_nozzle = mixed_layer_reference_nozzle(tools, used_filaments);
+    params.use_extruder_layer_heights = has_extruder_layer_heights(tools, used_filaments);
 
-    params.layer_height               = extruder_layer_height_grid(print_config, object_config.layer_height.value, used_filaments);
+    params.layer_height               = extruder_layer_height_grid(tools, object_config.layer_height.value, used_filaments);
     if (shared_range_grid > 0.) {
         params.use_extruder_layer_heights = true;
         params.layer_height = shared_range_grid;
@@ -167,9 +149,9 @@ SlicingParameters SlicingParameters::create_from_config(
             if (const auto *height = settings.get().option<ConfigOptionFloat>("layer_height"))
                 region.range_base_layer_height.value = height->value;
             for (unsigned int filament : used_filaments) {
-                if (has_range_extruder_layer_height(print_config, region, filament + 1))
+                if (has_range_extruder_layer_height(tools, region, filament + 1))
                     params.use_extruder_layer_heights = true;
-                const double height = region_layer_height_for_filament(print_config, region, filament + 1, object_config.layer_height.value, params.automatic_reference_nozzle);
+                const double height = region_layer_height_for_filament(tools, region, filament + 1, object_config.layer_height.value, params.automatic_reference_nozzle);
                 if (std::isfinite(height) && height > 0. && height < 1000.)
                     step = std::gcd(step, std::llround(height * 1000.));
             }
@@ -225,7 +207,7 @@ SlicingParameters SlicingParameters::create_from_config(
         // Orca: object_extruders are 0-based, the extruder the limits are read from is 1-based like support_filament.
         for (unsigned int extruder_id : object_extruders) {
             // object_extruders holds zero-based filament ids.
-            const int idx_nozzle = nozzle_index_for_filament(print_config, extruder_id, int(extruder_id + 1));
+            const int idx_nozzle = tools.nozzle_index(extruder_id + 1);
             params.min_layer_height = std::max(params.min_layer_height, min_layer_height_from_nozzle(print_config, idx_nozzle));
             params.max_layer_height = std::min(params.max_layer_height, max_layer_height_from_nozzle(print_config, idx_nozzle));
         }
@@ -233,8 +215,8 @@ SlicingParameters SlicingParameters::create_from_config(
 
     if (params.use_extruder_layer_heights && object_config.support_filament.value > 0)
         params.max_suport_layer_height = std::max(
-            extruder_layer_height_for_filament(print_config, object_config.support_filament.value, object_config.layer_height.value, params.automatic_reference_nozzle),
-            extruder_layer_height_for_filament(print_config, object_config.support_interface_filament.value, object_config.layer_height.value, params.automatic_reference_nozzle));
+            extruder_layer_height_for_filament(tools, object_config.support_filament.value, object_config.layer_height.value, params.automatic_reference_nozzle),
+            extruder_layer_height_for_filament(tools, object_config.support_interface_filament.value, object_config.layer_height.value, params.automatic_reference_nozzle));
 
     if (!params.use_extruder_layer_heights && print_config.multi_nozzle_diameter_mode.value) {
         const auto range = adaptive_layer_height_range(params.single_diameter_layering ? single_diameter : grid_nozzle);

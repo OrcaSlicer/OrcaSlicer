@@ -1537,8 +1537,9 @@ void TreeSupport::split_tool_layers()
     if (!m_slicing_params.use_extruder_layer_heights)
         return;
     const auto &config = m_object->config();
-    const double base_height = extruder_layer_height_for_filament(*m_print_config, config.support_filament.value, config.layer_height.value);
-    const double interface_height = extruder_layer_height_for_filament(*m_print_config, config.support_interface_filament.value, config.layer_height.value);
+    const LayerHeightTools layer_tools(*m_object->print());
+    const double base_height = extruder_layer_height_for_filament(layer_tools, config.support_filament.value, config.layer_height.value);
+    const double interface_height = extruder_layer_height_for_filament(layer_tools, config.support_interface_filament.value, config.layer_height.value);
 
     struct Slab {
         ExPolygon area;
@@ -1576,7 +1577,7 @@ void TreeSupport::split_tool_layers()
         for (auto *part : column)
             part->polygons = union_(part->polygons);
         split_support_layers(column, storage, target,
-            extruder_layer_height_range(*m_print_config, filament).min_height,
+            extruder_layer_height_range(layer_tools, filament).min_height,
             m_slicing_params.first_print_layer_height);
         combine_support_layers(column, storage, target, m_slicing_params.first_print_layer_height,
             base ? m_support_params.support_material_flow.width() : m_support_params.support_material_interface_flow.width());

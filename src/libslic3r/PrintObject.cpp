@@ -2819,7 +2819,7 @@ static int shell_layers_on_grid(const PrintObject &object, const PrintRegionConf
     if (layers <= 0 || !has_extruder_layer_heights(object))
         return layers;
     const unsigned int filament = top ? config.top_surface_filament_id.value : config.bottom_surface_filament_id.value;
-    const double height = region_layer_height_for_filament(object.print()->config(), config, filament, object.config().layer_height.value, object.slicing_parameters().automatic_reference_nozzle);
+    const double height = region_layer_height_for_filament(*object.print(), config, filament, object.config().layer_height.value, object.slicing_parameters().automatic_reference_nozzle);
     const double grid = object.slicing_parameters().layer_height;
     return top ? int(std::ceil(layers * height / grid - EPSILON)) :
                  1 + int(std::ceil((layers - 1) * height / grid - EPSILON));
@@ -4939,7 +4939,7 @@ SlicingParameters PrintObject::compute_slicing_parameters(double single_diameter
               belt_floor    = hr.floor_params;
           }
           const auto layer_filaments = this->print()->layer_height_filaments();
-          m_slicing_params = SlicingParameters::create_from_config(pcfg, m_config, object_height,
+          m_slicing_params = SlicingParameters::create_from_config(*this->print(), m_config, object_height,
                                                                    this->object_extruders(), shrinkage_compensation, &layer_filaments, nullptr, this->print()->m_range_layer_height_grid, 0,
                                                                    single_diameter_layering_nozzle, layer_grid_nozzle_diameter(this->print()->full_print_config()),
                                                                    layer_grid_subdivision(this->print()->full_print_config()));

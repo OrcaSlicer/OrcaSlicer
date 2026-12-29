@@ -23,28 +23,29 @@
 
 namespace Slic3r {
 
-static size_t layer_height_extruder(const PrintConfig &config, unsigned int filament)
+LayerHeightTools::LayerHeightTools(const PrintConfig &config)
+    : config(config), m_assigns_tools(config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual)
+{}
+
+LayerHeightTools::LayerHeightTools(const Print &print)
+    : config(print.config()), m_assigns_tools(print.filament_map_assigns_tools())
+{}
+
+int LayerHeightTools::nozzle_index(unsigned int filament) const
 {
-    const size_t index = filament > 0 ? filament - 1 : 0;
-    if ((config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual) &&
-        index < config.filament_map.size()) {
-        const int mapped = config.filament_map.get_at(index);
-        if (mapped > 0 && size_t(mapped) <= config.nozzle_diameter.size())
-            return size_t(mapped - 1);
-    }
-    return config.nozzle_diameter.size() == 1 ? 0 : index;
+    return nozzle_index_for_filament(config, int(filament), m_assigns_tools);
 }
 
-static double layer_nozzle_diameter(const PrintConfig &config, unsigned int filament)
+double LayerHeightTools::diameter(unsigned int filament) const
 {
-    const bool manually_assigned = config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual;
-    return nozzle_diameter_for_filament(config, int(filament), manually_assigned);
+    return nozzle_diameter_for_filament(config, int(filament), m_assigns_tools);
 }
 
 // Nozzle inventory rows omit empty slots. Heights are indexed by physical slot.
 template<class Visitor>
-static void visit_height_slots(const PrintConfig &config, unsigned int filament, Visitor visit, bool honor_assignment = true)
+static void visit_height_slots(const LayerHeightTools &tools, unsigned int filament, Visitor visit, bool honor_assignment = true)
 {
+    const PrintConfig &config = tools.config;
     if (config.handle_hotend_as_extruder.value && filament > 0) {
         const auto &map = config.filament_nozzle_map.values;
         const auto &diameters = config.extruder_nozzle_diameter.values;
@@ -53,7 +54,7 @@ static void visit_height_slots(const PrintConfig &config, unsigned int filament,
             visit(size_t(map[filament - 1]));
             return;
         }
-        const double diameter = layer_nozzle_diameter(config, filament);
+        const double diameter = tools.diameter(filament);
         const auto &statuses = config.extruder_nozzle_status.values;
         const auto &slots = config.extruder_nozzle_slot.values;
         const auto &volumes = config.extruder_nozzle_volume_type.values;
@@ -76,7 +77,7 @@ static void visit_height_slots(const PrintConfig &config, unsigned int filament,
         if (found || (!honor_assignment && !diameters.empty()))
             return;
     }
-    visit(layer_height_extruder(config, filament));
+    visit(filament == 0 ? 0 : size_t(tools.nozzle_index(filament) - 1));
 }
 
 std::vector<int> compatible_rack_height_slots(const PrintConfig &config, unsigned int filament)
@@ -88,10 +89,10 @@ std::vector<int> compatible_rack_height_slots(const PrintConfig &config, unsigne
     return slots;
 }
 
-static size_t layer_height_slot(const PrintConfig &config, unsigned int filament)
+static size_t layer_height_slot(const LayerHeightTools &tools, unsigned int filament)
 {
     size_t slot = 0;
-    visit_height_slots(config, filament, [&](size_t candidate) { slot = candidate; return false; });
+    visit_height_slots(tools, filament, [&](size_t candidate) { slot = candidate; return false; });
     return slot;
 }
 
@@ -163,12 +164,12 @@ bool has_extruder_layer_heights(const PrintConfig &config)
 }
 
 // A single used diameter keeps the ordinary process layer height.
-double mixed_layer_reference_nozzle(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
+double mixed_layer_reference_nozzle(const LayerHeightTools &tools, const std::vector<unsigned int> &used_filaments)
 {
     double smallest = std::numeric_limits<double>::max();
     double largest = 0.;
     for (unsigned int filament : used_filaments) {
-        const double diameter = layer_nozzle_diameter(config, filament + 1);
+        const double diameter = tools.diameter(filament + 1);
         if (std::isfinite(diameter) && diameter > EPSILON) {
             smallest = std::min(smallest, diameter);
             largest = std::max(largest, diameter);
@@ -177,11 +178,14 @@ double mixed_layer_reference_nozzle(const PrintConfig &config, const std::vector
     return largest - smallest > EPSILON ? smallest : 0.;
 }
 
-bool has_extruder_layer_heights(const PrintConfig &config, const std::vector<unsigned int> &used_filaments)
+bool has_extruder_layer_heights(const LayerHeightTools &tools, const std::vector<unsigned int> &used_filaments)
 {
-    return (!config.multi_nozzle_diameter_mode.value && mixed_layer_reference_nozzle(config, used_filaments) > 0.) || std::any_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int filament) {
+    const PrintConfig &config = tools.config;
+    if (!config.multi_nozzle_diameter_mode.value && mixed_layer_reference_nozzle(tools, used_filaments) > 0.)
+        return true;
+    return std::any_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int filament) {
         bool explicit_height = false;
-        visit_height_slots(config, filament + 1, [&](size_t slot) {
+        visit_height_slots(tools, filament + 1, [&](size_t slot) {
             explicit_height = !config.extruder_layer_height.values.empty() && config.extruder_layer_height.get_at(slot) > 0.;
             return !explicit_height;
         });
@@ -206,13 +210,14 @@ static double rounded_nozzle_ratio(double diameter, double reference)
     return std::max(1., std::round(std::nextafter(diameter / reference, std::numeric_limits<double>::infinity())));
 }
 
-static double slot_layer_height(size_t extruder, const PrintConfig &config, unsigned int filament, double fallback, double automatic_reference_nozzle)
+static double slot_layer_height(size_t extruder, const LayerHeightTools &tools, unsigned int filament, double fallback, double automatic_reference_nozzle)
 {
+    const PrintConfig &config = tools.config;
     const auto &heights = config.extruder_layer_height.values;
     const double height = heights.empty() ? 0. : config.extruder_layer_height.get_at(extruder);
     if (height != 0. || fallback <= 0. || automatic_reference_nozzle <= 0. || filament == 0)
         return height == 0. ? fallback : height;
-    const double diameter = layer_nozzle_diameter(config, filament);
+    const double diameter = tools.diameter(filament);
     // The primary diameter defines the preset grid on a rack. On independent
     // toolheads slot zero may be unused, so subdivide only as far as the finest
     // participating nozzle needs to stay inside its printable window.
@@ -223,23 +228,23 @@ static double slot_layer_height(size_t extruder, const PrintConfig &config, unsi
     return base_height * adaptive_layer_band_size(diameter, automatic_reference_nozzle, base_height);
 }
 
-double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback, double automatic_reference_nozzle)
+double extruder_layer_height_for_filament(const LayerHeightTools &tools, unsigned int filament, double fallback, double automatic_reference_nozzle)
 {
-    return slot_layer_height(layer_height_slot(config, filament), config, filament, fallback, automatic_reference_nozzle);
+    return slot_layer_height(layer_height_slot(tools, filament), tools, filament, fallback, automatic_reference_nozzle);
 }
 
-bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament)
+bool has_range_extruder_layer_height(const LayerHeightTools &tools, const PrintRegionConfig &region, unsigned int filament)
 {
     const auto &heights = region.range_extruder_layer_height;
     bool overridden = false;
-    visit_height_slots(config, filament, [&](size_t slot) {
+    visit_height_slots(tools, filament, [&](size_t slot) {
         overridden = slot < heights.size() && !heights.is_nil(slot) && heights.values[slot] != 0.;
         return !overridden;
     });
     return overridden;
 }
 
-static double region_slot_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament,
+static double region_slot_height(const LayerHeightTools &tools, const PrintRegionConfig &region, unsigned int filament,
                                  size_t slot, double fallback, double automatic_reference_nozzle)
 {
     const auto &overrides = region.range_extruder_layer_height;
@@ -248,7 +253,7 @@ static double region_slot_height(const PrintConfig &config, const PrintRegionCon
     const double range_height = region.range_base_layer_height.value;
     if (range_height > 0. && region.range_height_all_extruders.value)
         return range_height;
-    return slot_layer_height(slot, config, filament, range_height > 0. ? range_height : fallback,
+    return slot_layer_height(slot, tools, filament, range_height > 0. ? range_height : fallback,
                              range_height > 0. ? 0. : automatic_reference_nozzle);
 }
 
@@ -273,7 +278,7 @@ bool rack_slot_matches_layer_height(const Print &print, unsigned int filament, i
                     continue;
             }
             const auto height = [&](int position) {
-                return region_slot_height(config, region.config(), filament, size_t(position), settings.layer_height.value,
+                return region_slot_height(print, region.config(), filament, size_t(position), settings.layer_height.value,
                                           object->slicing_parameters().automatic_reference_nozzle);
             };
             if (std::abs(height(pin) - height(slot)) > EPSILON)
@@ -283,14 +288,14 @@ bool rack_slot_matches_layer_height(const Print &print, unsigned int filament, i
     return true;
 }
 
-double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament,
+double region_layer_height_for_filament(const LayerHeightTools &tools, const PrintRegionConfig &region, unsigned int filament,
                                         double fallback, double automatic_reference_nozzle, bool *ambiguous)
 {
     double result = -1.;
     if (ambiguous)
         *ambiguous = false;
-    visit_height_slots(config, filament, [&](size_t slot) {
-        const double height = region_slot_height(config, region, filament, slot, fallback, automatic_reference_nozzle);
+    visit_height_slots(tools, filament, [&](size_t slot) {
+        const double height = region_slot_height(tools, region, filament, slot, fallback, automatic_reference_nozzle);
         if (result < 0.)
             result = height;
         else if (ambiguous && std::abs(result - height) > EPSILON) {
@@ -302,15 +307,15 @@ double region_layer_height_for_filament(const PrintConfig &config, const PrintRe
     return result;
 }
 
-double extruder_layer_height_grid(const PrintConfig &config, double fallback, const std::vector<unsigned int> &used_filaments)
+double extruder_layer_height_grid(const LayerHeightTools &tools, double fallback, const std::vector<unsigned int> &used_filaments)
 {
-    if (!has_extruder_layer_heights(config, used_filaments))
+    if (!has_extruder_layer_heights(tools, used_filaments))
         return fallback;
     // All objects share a micrometre grid, but only tools used by this print contribute to it.
-    const double reference = mixed_layer_reference_nozzle(config, used_filaments);
+    const double reference = mixed_layer_reference_nozzle(tools, used_filaments);
     long long step = 0;
     for (unsigned int filament : used_filaments) {
-        const double height = extruder_layer_height_for_filament(config, filament + 1, fallback, reference);
+        const double height = extruder_layer_height_for_filament(tools, filament + 1, fallback, reference);
         if (!std::isfinite(height) || height <= 0. || height > 1000.)
             return fallback;
         step = std::gcd(step, std::llround(height * 1000.));
@@ -337,12 +342,13 @@ bool AdaptiveLayerHeightRange::contains(double height) const
     return height >= min_height - EPSILON && height <= max_height + EPSILON;
 }
 
-AdaptiveLayerHeightRange extruder_layer_height_range(const PrintConfig &config, unsigned int filament)
+AdaptiveLayerHeightRange extruder_layer_height_range(const LayerHeightTools &tools, unsigned int filament)
 {
-    const size_t extruder = layer_height_extruder(config, filament);
+    const PrintConfig &config = tools.config;
+    const size_t extruder = filament == 0 ? 0 : size_t(tools.nozzle_index(filament) - 1);
     const double nozzle = config.nozzle_diameter.get_at(extruder);
     if (config.handle_hotend_as_extruder.value) {
-        const double selected = layer_nozzle_diameter(config, filament);
+        const double selected = tools.diameter(filament);
         if (selected > 0. && std::abs(selected - nozzle) > EPSILON)
             return {0.07, 0.75 * selected};
     }
@@ -368,9 +374,10 @@ float support_top_z_for_nozzle(double nozzle_diameter)
 
 bool has_multiple_used_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
 {
+    const LayerHeightTools tools(print_config);
     double first = 0.;
     for (unsigned int filament_id : filament_ids) {
-        const double diameter = layer_nozzle_diameter(print_config, filament_id + 1);
+        const double diameter = tools.diameter(filament_id + 1);
         if (diameter <= EPSILON)
             continue;
         if (first <= EPSILON)

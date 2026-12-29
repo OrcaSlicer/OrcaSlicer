@@ -3008,8 +3008,10 @@ int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
 // filament_map with starting_extruder_for_filament() for each filament.
 std::vector<int> starting_filament_map(const PrintConfig& config);
 
-// The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
-// (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
+// The physical extruder (one-based, zero for the current tool) used for flow and layer limits.
+// A printer that accepts assignments uses the starting map, as do explicit manual tool heights.
+int nozzle_index_for_filament(const PrintConfig &config, int filament_id, bool assigns_tools);
+// A selected rack diameter takes precedence over the physical extruder's diameter.
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);
 
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.

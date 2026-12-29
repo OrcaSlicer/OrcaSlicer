@@ -337,10 +337,11 @@ void schedule_support_layers(const PrintObject &object, const SupportParameters 
                              SupportGeneratorLayersPtr &base_interface_layers)
 {
     if (object.slicing_parameters().use_extruder_layer_heights) {
+        const LayerHeightTools layer_tools(*object.print());
         const auto split = [&](SupportGeneratorLayersPtr &layers, unsigned int filament) {
             split_support_layers(layers, layer_storage,
-                extruder_layer_height_for_filament(object.print()->config(), filament, object.config().layer_height.value),
-                extruder_layer_height_range(object.print()->config(), filament).min_height,
+                extruder_layer_height_for_filament(layer_tools, filament, object.config().layer_height.value),
+                extruder_layer_height_range(layer_tools, filament).min_height,
                 object.slicing_parameters().first_print_layer_height);
         };
         split(intermediate_layers, object.config().support_filament.value);
@@ -352,7 +353,7 @@ void schedule_support_layers(const PrintObject &object, const SupportParameters 
         split(interface_layers, interface_filament);
         const auto combine = [&](SupportGeneratorLayersPtr &layers, unsigned int filament, double width) {
             combine_support_layers(layers, layer_storage,
-                extruder_layer_height_for_filament(object.print()->config(), filament, object.config().layer_height.value),
+                extruder_layer_height_for_filament(layer_tools, filament, object.config().layer_height.value),
                 object.slicing_parameters().first_print_layer_height, width);
         };
         combine(intermediate_layers, object.config().support_filament.value, support_params.support_material_flow.width());

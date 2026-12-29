@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "AdaptiveLayerMerge.hpp"
 #include "libslic3r.h"
 #include "Utils.hpp"
 #include "Point.hpp"
@@ -33,7 +34,7 @@ struct SlicingParameters
 
     // Orca: XYZ filament compensation introduced object_shrinkage_compensation
     static SlicingParameters create_from_config(
-         const PrintConfig               &print_config,
+         const LayerHeightTools          &tools,
          const PrintObjectConfig         &object_config,
          coordf_t                         object_height,
          const std::vector<unsigned int> &object_extruders,

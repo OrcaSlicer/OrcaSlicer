@@ -1381,8 +1381,21 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     check_model_ids_validity(model);
 #endif /* _DEBUG */
 
+    // Auto grouping can update filament_map without a print config diff. Reuse
+    // the slice only if each used filament still prints at the same diameter.
+    const auto layer_diameters = [](const LayerHeightTools &tools, const std::vector<unsigned int> &filaments) {
+        std::vector<double> diameters;
+        if (tools.config.nozzle_diameter.size() > 1) {
+            diameters.reserve(filaments.size());
+            for (unsigned int filament : filaments)
+                diameters.push_back(tools.diameter(filament + 1));
+        }
+        return diameters;
+    };
+    const LayerHeightTools previous_tools(*this);
     const auto previous_layer_filaments = layer_height_filaments();
-    const bool previous_layer_heights = m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config, previous_layer_filaments);
+    const auto previous_diameters = layer_diameters(previous_tools, previous_layer_filaments);
+    const bool previous_layer_heights = m_range_layer_height_grid > 0. || has_extruder_layer_heights(previous_tools, previous_layer_filaments);
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
     // Normalize the config.
@@ -2564,9 +2577,10 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Update SlicingParameters for each object where the SlicingParameters is not valid.
     // If it is not valid, then it is ensured that PrintObject.m_slicing_params is not in use
     // (posSlicing and posSupportMaterial was invalidated).
+    const LayerHeightTools layer_tools(*this);
     const auto grid_filaments = layer_height_filaments();
-    const double automatic_reference_nozzle = mixed_layer_reference_nozzle(m_config, grid_filaments);
-    bool current_layer_heights = has_extruder_layer_heights(m_config, grid_filaments);
+    const double automatic_reference_nozzle = mixed_layer_reference_nozzle(layer_tools, grid_filaments);
+    bool current_layer_heights = has_extruder_layer_heights(layer_tools, grid_filaments);
     long long range_step = 0;
     if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
             return !object->model_object()->layer_config_ranges.empty();
@@ -2576,15 +2590,15 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 range_step = std::gcd(range_step, std::llround(height * 1000.));
         };
         for (const PrintObject *object : m_objects) {
-            include_height(extruder_layer_height_grid(m_config, object->config().layer_height.value, grid_filaments));
+            include_height(extruder_layer_height_grid(layer_tools, object->config().layer_height.value, grid_filaments));
             for (const PrintRegion &region : object->all_regions()) {
                 const auto &config = region.config();
                 std::vector<unsigned int> used;
                 region.collect_object_printing_extruders(*this, used);
                 for (unsigned int filament : used) {
-                    if (has_range_extruder_layer_height(m_config, config, filament + 1))
+                    if (has_range_extruder_layer_height(layer_tools, config, filament + 1))
                         current_layer_heights = true;
-                    include_height(region_layer_height_for_filament(m_config, config, filament + 1, object->config().layer_height.value, automatic_reference_nozzle));
+                    include_height(region_layer_height_for_filament(layer_tools, config, filament + 1, object->config().layer_height.value, automatic_reference_nozzle));
                 }
             }
         }
@@ -2594,7 +2608,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     if (previous_layer_heights != current_layer_heights)
         update_support_tools(current_layer_heights);
     const double shared_grid = current_layer_heights ? double(range_step) / 1000. : 0.;
-    if (shared_grid != m_range_layer_height_grid ||
+    if (shared_grid != m_range_layer_height_grid || previous_diameters != layer_diameters(layer_tools, grid_filaments) ||
         (previous_layer_filaments != grid_filaments && (previous_layer_heights || current_layer_heights))) {
         m_range_layer_height_grid = shared_grid;
         for (PrintObject *object : m_objects)

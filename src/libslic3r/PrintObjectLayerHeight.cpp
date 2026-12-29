@@ -56,7 +56,7 @@ void PrintObject::compute_adaptive_merge_groups()
     if (!has_extruder_layer_heights(*this) && !this->print()->uses_multiple_nozzle_diameters())
         return;
 
-    const PrintConfig &print_config = this->print()->config();
+    const LayerHeightTools layer_tools(*this->print());
     for (Layer *layer : m_layers)
         for (LayerRegion *region : layer->regions())
             if (region->raw_slices.empty())
@@ -75,7 +75,7 @@ void PrintObject::compute_adaptive_merge_groups()
     for (size_t region_id = 0; region_id < region_count; ++ region_id) {
         const PrintRegionConfig &config = this->printing_region(region_id).config();
         const unsigned int filament = this->printing_region(region_id).extruder(frExternalPerimeter);
-        region_nozzles[region_id] = nozzle_diameter_for_filament(print_config, filament, this->print()->filament_map_assigns_tools());
+        region_nozzles[region_id] = layer_tools.diameter(filament);
     }
     const double min_nozzle = m_slicing_params.layer_height;
     if (min_nozzle <= EPSILON)
@@ -150,8 +150,13 @@ void PrintObject::compute_adaptive_merge_groups()
         const double nozzle = region_nozzles[region_id];
         if (nozzle <= EPSILON)
             continue;
-        const AdaptiveLayerHeightRange range = m_slicing_params.use_extruder_layer_heights ? extruder_layer_height_range(print_config, this->printing_region(region_id).extruder(frExternalPerimeter)) : adaptive_layer_height_range(nozzle);
-        const size_t band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, this->printing_region(region_id).config(), this->printing_region(region_id).extruder(frExternalPerimeter), m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) / m_slicing_params.layer_height)));
+        const PrintRegion &region = this->printing_region(region_id);
+        const unsigned int filament = region.extruder(frExternalPerimeter);
+        const AdaptiveLayerHeightRange range = m_slicing_params.use_extruder_layer_heights ?
+            extruder_layer_height_range(layer_tools, filament) : adaptive_layer_height_range(nozzle);
+        const double target = region_layer_height_for_filament(layer_tools, region.config(), filament, m_config.layer_height.value,
+                                                               m_slicing_params.automatic_reference_nozzle);
+        const size_t band_size = size_t(std::max(1LL, std::llround(target / m_slicing_params.layer_height)));
 
         std::vector<unsigned char> has_material(layer_count, 0);
         for (size_t layer_idx = 0; layer_idx < layer_count; ++ layer_idx)
@@ -764,7 +769,7 @@ static Surfaces collect_span_bridges(const LayerPtrs  &layers,
 // patches; fill using another nozzle diameter is planned independently with its own height window.
 void PrintObject::combine_adaptive_infill()
 {
-    const PrintConfig &print_config = this->print()->config();
+    const LayerHeightTools layer_tools(*this->print());
 
     if (!has_extruder_layer_heights(*this) && !this->print()->uses_multiple_nozzle_diameters())
         return;
@@ -840,7 +845,7 @@ void PrintObject::combine_adaptive_infill()
     // Surface types were detected on the fine slicing grid, but a merged extrusion is exposed according
     // to the footprint of the next physical slab. A patch stored on a swallowed layer still describes
     // that slab because all copies across its span share the group-top geometry.
-    const bool spiral_mode      = print_config.spiral_mode.value;
+    const bool spiral_mode      = layer_tools.config.spiral_mode.value;
     const bool interface_shells = ! spiral_mode && m_config.interface_shells.value;
     std::unordered_map<size_t, ExPolygons> extrusion_footprint_cache;
     auto extrusion_footprint = [this, interface_shells, region_count, &extrusion_footprint_cache](
@@ -1024,17 +1029,17 @@ void PrintObject::combine_adaptive_infill()
         const unsigned int sparse_filament = this->printing_region(region_id).extruder(frInfill);
         const unsigned int solid_filament  = this->printing_region(region_id).extruder(frSolidInfill);
 
-        const double wall_nozzle   = nozzle_diameter_for_filament(print_config, wall_filament, this->print()->filament_map_assigns_tools());
-        const double sparse_nozzle = nozzle_diameter_for_filament(print_config, sparse_filament, this->print()->filament_map_assigns_tools());
-        const double solid_nozzle  = nozzle_diameter_for_filament(print_config, solid_filament, this->print()->filament_map_assigns_tools());
+        const double wall_nozzle   = layer_tools.diameter(wall_filament);
+        const double sparse_nozzle = layer_tools.diameter(sparse_filament);
+        const double solid_nozzle  = layer_tools.diameter(solid_filament);
         // Explicit infill combination owns the sparse-infill Z planning. Leave sparse surfaces on the
         // base-layer grid here so combine_infill() can merge them up to their own nozzle diameter.
         const bool sparse_follows_adaptive_bands = ! config.infill_combination.value;
         const bool sparse_uses_wall_nozzle = sparse_follows_adaptive_bands &&
                                              std::abs(sparse_nozzle - wall_nozzle) <= EPSILON &&
-            std::abs(region_layer_height_for_filament(print_config, config, sparse_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle)) <= EPSILON;
+            std::abs(region_layer_height_for_filament(layer_tools, config, sparse_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) - region_layer_height_for_filament(layer_tools, config, wall_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle)) <= EPSILON;
         const bool solid_uses_wall_nozzle  = std::abs(solid_nozzle - wall_nozzle) <= EPSILON &&
-            std::abs(region_layer_height_for_filament(print_config, config, solid_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) - region_layer_height_for_filament(print_config, config, wall_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle)) <= EPSILON;
+            std::abs(region_layer_height_for_filament(layer_tools, config, solid_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) - region_layer_height_for_filament(layer_tools, config, wall_filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle)) <= EPSILON;
 
         // Reuse each wall group-top patch as the XY/Z range for fill roles that share the wall nozzle.
         // inherit_wall_column: sparse and solid both use that nozzle, so lower layers inherit the whole
@@ -1190,9 +1195,9 @@ void PrintObject::combine_adaptive_infill()
             // every other one. Sparse and solid surfaces share a grid only when they use the same filament;
             // otherwise each tool is decimated on its own.
             for (const FillGroup &group : fill_groups) {
-                const double nozzle = nozzle_diameter_for_filament(print_config, group.filament, this->print()->filament_map_assigns_tools());
-                const AdaptiveLayerHeightRange       range     = m_slicing_params.use_extruder_layer_heights ? extruder_layer_height_range(print_config, group.filament) : adaptive_layer_height_range(nozzle);
-                const size_t                         band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, config, group.filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) / m_slicing_params.layer_height)));
+                const double nozzle = layer_tools.diameter(group.filament);
+                const AdaptiveLayerHeightRange       range     = m_slicing_params.use_extruder_layer_heights ? extruder_layer_height_range(layer_tools, group.filament) : adaptive_layer_height_range(nozzle);
+                const size_t                         band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(layer_tools, config, group.filament, m_config.layer_height.value, m_slicing_params.automatic_reference_nozzle) / m_slicing_params.layer_height)));
 
                 std::vector<ExPolygons> mergeable(layer_count);
                 for (size_t layer_idx = 0; layer_idx < layer_count; ++layer_idx) {

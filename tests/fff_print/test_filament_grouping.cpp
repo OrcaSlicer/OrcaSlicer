@@ -9,6 +9,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
@@ -18,6 +19,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -30,6 +32,7 @@
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/cstdlib.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cmath>
 #include <fstream>
@@ -415,16 +418,28 @@ TEST_CASE("An IDEX printer that takes a filament map prints each filament with i
     ReportedCapabilities reported;
     reported.takes_filament_mapping = true;
 
+    // The first cube uses only filament 1. Its 0.6 mm head should span two grid
+    // steps, while the 0.4 mm head should print every step after the first layer.
+    const auto max_height = [](const Print &print) {
+        double height = 0.;
+        for (const Layer *layer : print.objects().front()->layers())
+            if (layer->id() > 0)
+                height = std::max(height, layer->effective_print_height());
+        return height;
+    };
+
     Print mapped;
     slice_fixture(fixture, mapped, &reported);
     CHECK(mapped.get_filament_maps() == std::vector<int>{2, 1});
     CHECK(mapped.filament_nozzle(1).diameter == Catch::Approx(0.6));
     CHECK(mapped.filament_nozzle(2).diameter == Catch::Approx(0.4));
+    CHECK(max_height(mapped) == Catch::Approx(0.32));
 
     // Without the report filament n prints on head n.
     Print wired;
     slice_fixture(fixture, wired);
     CHECK(wired.filament_nozzle(1).diameter == Catch::Approx(0.4));
+    CHECK(max_height(wired) == Catch::Approx(0.16));
 }
 
 TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was sliced with", "[FilamentGrouping]")
@@ -432,7 +447,7 @@ TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was slice
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
     // Both filaments start on head 1, and any flush between them makes splitting them over the heads cheaper.
-    auto group = [](const char *nozzle_diameter) {
+    auto group = [](Print &print, const char *nozzle_diameter) {
         const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
                                       {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "1,1"}, {"nozzle_diameter", nozzle_diameter},
                                        {"layer_height", "0.16"}},
@@ -441,16 +456,29 @@ TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was slice
         ReportedCapabilities reported;
         reported.material_units.push_back({4, {0, 1}, {0, 0, 1, 1}});
         reported.takes_filament_mapping = true;
-        Print print;
         slice_fixture(fixture, print, &reported);
         return print.get_filament_maps();
     };
 
     // The same diameter written two ways.
-    const std::vector<int> same = group("0.40,0.4");
+    Print identical;
+    const std::vector<int> same = group(identical, "0.40,0.4");
     REQUIRE(same.size() == 2);
     CHECK(same[0] != same[1]);
-    CHECK(group("0.4,0.6") == std::vector<int>{1, 1});
+    Print mixed;
+    CHECK(group(mixed, "0.4,0.6") == std::vector<int>{1, 1});
+    CHECK_FALSE(mixed.objects().front()->slicing_parameters().use_extruder_layer_heights);
+
+    // An updated starting map may change the active diameters without changing the filaments.
+    const Model model(mixed.model());
+    DynamicPrintConfig config = mixed.full_print_config();
+    config.set_deserialize_strict("filament_map", "1,2");
+    mixed.apply(model, config);
+    CHECK(mixed.objects().front()->slicing_parameters().use_extruder_layer_heights);
+    CHECK(mixed.validate().string.empty());
+    config.set_deserialize_strict("filament_map", "1,1");
+    mixed.apply(model, config);
+    CHECK_FALSE(mixed.objects().front()->slicing_parameters().use_extruder_layer_heights);
 }
 
 TEST_CASE("The automatic modes keep a filament off the heads its filament_printable bars, at that head's diameter", "[FilamentGrouping]")
@@ -472,6 +500,8 @@ TEST_CASE("The automatic modes keep a filament off the heads its filament_printa
     Print print;
     const std::string gcode = slice_fixture(fixture, print, &reported);
     CHECK(print.get_filament_maps() == std::vector<int>{head, head});
+    // Both filaments use the same physical nozzle, even when it is the larger one.
+    CHECK_FALSE(print.objects().front()->slicing_parameters().use_extruder_layer_heights);
 
     std::set<long> wall_widths;
     bool           in_wall = false;

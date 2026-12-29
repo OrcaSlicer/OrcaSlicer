@@ -184,6 +184,24 @@ std::vector<int> starting_filament_map(const PrintConfig& config)
     return map;
 }
 
+int nozzle_index_for_filament(const PrintConfig &config, int filament_id, bool assigns_tools)
+{
+    if (filament_id <= 0)
+        return 0;
+    if (config.nozzle_diameter.size() == 1)
+        return 1;
+    if (size_t(filament_id) > config.filament_map.size())
+        return filament_id;
+    const bool manual = config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual;
+    if (assigns_tools || (manual && std::any_of(config.extruder_layer_height.values.begin(), config.extruder_layer_height.values.end(),
+                                                [](double height) { return height > 0.; }))) {
+        const int mapped = starting_extruder_for_filament(config, filament_id);
+        if (mapped > 0 && size_t(mapped) <= config.nozzle_diameter.size())
+            return mapped;
+    }
+    return filament_id;
+}
+
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
     // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
@@ -197,15 +215,7 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
                 return diameter;
         }
     }
-    int extruder = filament_id;
-    const bool explicit_layer_heights = std::any_of(config.extruder_layer_height.values.begin(), config.extruder_layer_height.values.end(),
-                                                    [](double height) { return height > 0.; });
-    const bool manual_layers = explicit_layer_heights &&
-        (config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual);
-    if ((assigns_tools || manual_layers) && config.nozzle_diameter.size() > 1 &&
-        filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
-        extruder = starting_extruder_for_filament(config, filament_id);
-    return config.nozzle_diameter.get_at(extruder - 1);
+    return config.nozzle_diameter.get_at(nozzle_index_for_filament(config, filament_id, assigns_tools) - 1);
 }
 
 float nozzle_diameter_for_filament(const ConfigBase &config, unsigned int filament_id)

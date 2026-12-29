@@ -18,19 +18,33 @@ class PrintRegionConfig;
 class PrintObject;
 struct SlicingParameters;
 
+// A live print knows whether the printer uses the filament map, even in Auto.
+// A standalone config can only assume that a manual assignment is effective.
+struct LayerHeightTools {
+    LayerHeightTools(const PrintConfig &config);
+    LayerHeightTools(const Print &print);
+
+    const PrintConfig &config;
+    int    nozzle_index(unsigned int filament) const; // One-based, zero for the current tool.
+    double diameter(unsigned int filament) const;
+
+private:
+    bool m_assigns_tools;
+};
+
 // Filament ids are one-based. Zero entries inherit the scalar process height. Short vectors broadcast their first entry.
 bool has_extruder_layer_heights(const PrintConfig &config);
-bool has_extruder_layer_heights(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
+bool has_extruder_layer_heights(const LayerHeightTools &tools, const std::vector<unsigned int> &used_filaments);
 bool has_extruder_layer_heights(const PrintObject &object);
 bool independent_support_layers(const PrintConfig &config, const SlicingParameters &params);
-double mixed_layer_reference_nozzle(const PrintConfig &config, const std::vector<unsigned int> &used_filaments);
-double extruder_layer_height_for_filament(const PrintConfig &config, unsigned int filament, double fallback, double automatic_reference_nozzle = 0.);
-bool has_range_extruder_layer_height(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament);
+double mixed_layer_reference_nozzle(const LayerHeightTools &tools, const std::vector<unsigned int> &used_filaments);
+double extruder_layer_height_for_filament(const LayerHeightTools &tools, unsigned int filament, double fallback, double automatic_reference_nozzle = 0.);
+bool has_range_extruder_layer_height(const LayerHeightTools &tools, const PrintRegionConfig &region, unsigned int filament);
 std::vector<int> compatible_rack_height_slots(const PrintConfig &config, unsigned int filament);
 // Send has already checked diameter and flow. Filament is one-based, rack positions are zero-based.
 bool rack_slot_matches_layer_height(const Print &print, unsigned int filament, int slot);
-double region_layer_height_for_filament(const PrintConfig &config, const PrintRegionConfig &region, unsigned int filament, double fallback, double automatic_reference_nozzle = 0., bool *ambiguous = nullptr);
-double extruder_layer_height_grid(const PrintConfig &config, double fallback, const std::vector<unsigned int> &used_filaments);
+double region_layer_height_for_filament(const LayerHeightTools &tools, const PrintRegionConfig &region, unsigned int filament, double fallback, double automatic_reference_nozzle = 0., bool *ambiguous = nullptr);
+double extruder_layer_height_grid(const LayerHeightTools &tools, double fallback, const std::vector<unsigned int> &used_filaments);
 std::vector<double> extruder_support_layer_steps(double span, double height, double minimum);
 
 
@@ -108,7 +122,7 @@ struct AdaptiveLayerBand
     double merged_height { 0. };
 };
 
-AdaptiveLayerHeightRange extruder_layer_height_range(const PrintConfig &config, unsigned int filament);
+AdaptiveLayerHeightRange extruder_layer_height_range(const LayerHeightTools &tools, unsigned int filament);
 
 // Keep only the pieces a nozzle of this diameter could really lay a bead into. Two contours polygonised
 // apart - consecutive slices of a shrinking shape, a slice and the paint covering it - never coincide point
