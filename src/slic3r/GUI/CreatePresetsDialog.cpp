@@ -37,6 +37,7 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/StaticLine.hpp"
+#include <slic3r/GUI/Widgets/LabeledCheckBox.hpp>
 #include "libslic3r/Utils.hpp"
 #include <cmath>
 #include "libslic3r/Point.hpp"
