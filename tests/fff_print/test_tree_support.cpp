@@ -10761,6 +10761,29 @@ TEST_CASE("Organic warnings follow the material selected by the final layer plan
     }
 }
 
+TEST_CASE("The final Organic check counts a top as printed by a filament changed to inside its layer", "[TreeSupport][Organic][Material][Regression]")
+{
+    // The layer of the top the trees stand on starts with the first filament, whose nozzle delivers nothing there, and
+    // changes to the second one, of the other nozzle, before anything of it is printed.
+    const std::string ratios = GENERATE("0,1", "0,0");
+    CAPTURE(ratios);
+    const auto settings = nozzle_footing_config({{"filament_is_mixed", "0,0,0"}, {"top_surface_filament_id", 1},
+        {"top_solid_infill_flow_ratio", ratios}});
+    Model model;
+    Print print;
+    init_nozzle_footing_print(print, model, settings, false);
+    auto &codes = model.plates_custom_gcodes[model.curr_plate_index];
+    codes.mode = CustomGCode::MultiAsSingle;
+    codes.gcodes = {{1., CustomGCode::ToolChange, 2, {}, {}, CustomGCode::LayerPosition{0., 0., 0.}}};
+    print.apply(model, settings);
+    INFO(print.validate().string);
+    REQUIRE(print.validate().string.empty());
+    print.process();
+    const bool printed = prints_pedestal_top(print, settings);
+    REQUIRE(printed == (ratios == "0,1"));
+    CHECK(organic_warns(*print.get_object(0)) == !printed);
+}
+
 TEST_CASE("The final Organic check reads the support paths as the G-code prints them, once simplified", "[TreeSupport][Organic][Material][Regression]")
 {
     // Arc fitting moves a path enough to change what stands on nothing. A slicing that makes only the skirt and brim

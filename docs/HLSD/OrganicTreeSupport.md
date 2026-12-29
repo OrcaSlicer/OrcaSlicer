@@ -1415,8 +1415,12 @@ material is inspected only for islands without footing on support below. The
 ramps of Scarf seams count as printed whatever the Scarf flow: which seams run
 sloped, and where, is settled only while the G-code is exported. So with a Scarf
 flow of zero, where a ramp prints nothing, the warning misses support standing
-over one. Nothing in the export changes the warning, so --strict on the command
-line rejects a plate for it before any G-code is written. Changing model
+over one. A layer that changes filament inside it starts each filament where
+only the export can tell: a top there counts as printed if any of these
+filaments delivers material on it, and the warning misses support standing over
+what another one leaves out. Nothing in the export changes the warning, so
+--strict on the command line rejects a plate for it before any G-code is
+written. Changing model
 perimeters, infill, ironing, Z contouring, a role flow ratio to or from zero or,
 where they decide the top-surface flow as above, fixed nozzle/volume assignments
 invalidates Organic support with model roots so that cleanup and warnings are

@@ -2462,6 +2462,13 @@ static Polygons model_material(const PrintObject &object, const Layer &layer, co
                 };
                 unsigned int own = (tools.extruder_override == 0 ?
                     region->region().config().top_surface_filament_id.value : int(tools.extruder_override)) - 1;
+                // Filaments changed inside the layer print it one after the other, and only the G-code writer knows
+                // where each of them starts: a top counts as printed if any of them delivers material on it.
+                if (const std::vector<unsigned int> &in_turn = tools.in_layer_extruders; !in_turn.empty()) {
+                    const auto printing = std::find_if(in_turn.begin(), in_turn.end(),
+                        [&heights](const unsigned int filament) { return !heights(filament).empty(); });
+                    own = printing == in_turn.end() ? in_turn.front() : *printing;
+                }
                 // The plan of a layer can leave out the filaments of an object the prime tower may flush into, which
                 // then prints with any filament at hand: one the layer does without prints with its last filament
                 // instead, see GCode::process_layer().
