@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <initializer_list>
+#include <map>
+#include <string>
 #include <utility>
 #include <vector>
 #include "libslic3r/Config.hpp"
@@ -23,10 +25,15 @@
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Semver.hpp"
 
 using namespace Slic3r::Test;
 using namespace Slic3r;
@@ -498,4 +505,76 @@ TEST_CASE("Hybrid tree support first layer expansion stays on the bed", "[TreeSu
     // Without the expansion the support stops near the ledge's edge at 54 mm, so this shows the expansion ran.
     REQUIRE(max_x > 55.);
     CHECK(max_x <= bed_max_x);
+}
+
+// Trimming an organic branch against the model must subtract the collision polygons as they are.
+// With ApplySafetyOffset::Yes, the collision trim on the ribbed elbow duct returns the branch slice
+// unchanged around 36.4 mm, and the support extrusions are drawn inside the part.
+TEST_CASE("Organic tree support stays out of the ribbed elbow duct near 36.4 mm", "[TreeSupport][Regression]")
+{
+    ScopedTemporaryDir backup_dir("organic-tree-support-regression");
+    Model model;
+    model.set_backup_path(backup_dir.string());
+
+    DynamicPrintConfig        loaded_config;
+    ConfigSubstitutionContext substitutions{ ForwardCompatibilitySubstitutionRule::Enable };
+    PlateDataPtrs             plates;
+    std::vector<Preset *>     presets;
+    bool                      is_bbl_3mf  = false;
+    bool                      is_orca_3mf = false;
+    Semver                    file_version;
+    const std::string path = std::string(TEST_DATA_DIR) + "/test_3mf/02-ribbed-elbow-duct.3mf";
+    REQUIRE(load_bbs_3mf(path.c_str(), &loaded_config, &substitutions, &model, &plates, &presets, &is_bbl_3mf,
+                         &is_orca_3mf, &file_version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.apply(loaded_config);
+    config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+
+    Print print;
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(!object.support_layers().empty());
+
+    std::map<coord_t, const Layer *> object_layers;
+    for (const Layer *layer : object.layers())
+        object_layers[scaled<coord_t>(layer->print_z)] = layer;
+
+    auto contains = [](const ExPolygons &regions, const Point &pt) {
+        for (const ExPolygon &region : regions)
+            if (region.contains(pt))
+                return true;
+        return false;
+    };
+
+    size_t points = 0, inside_model = 0;
+    for (const SupportLayer *support_layer : object.support_layers()) {
+        if (support_layer->print_z < 35.0 || support_layer->print_z > 37.0)
+            continue;
+        auto object_layer = object_layers.lower_bound(scaled<coord_t>(support_layer->print_z - EPSILON));
+        if (object_layer == object_layers.end())
+            continue;
+        const ExPolygons &model_slice = object_layer->second->lslices;
+        for (const ExtrusionEntity *entity : support_layer->support_fills.flatten().entities)
+            for (const Polyline &polyline : entity->as_polylines())
+                for (size_t i = 0; i < polyline.points.size(); ++i) {
+                    ++points;
+                    if (contains(model_slice, polyline.points[i]))
+                        ++inside_model;
+                    if (i + 1 < polyline.points.size() && contains(model_slice, (polyline.points[i] + polyline.points[i + 1]) / 2))
+                        ++inside_model;
+                }
+    }
+
+    INFO("support points near 36.4 mm: " << points << ", inside the model slice: " << inside_model);
+    REQUIRE(points > 0);
+    CHECK(inside_model == 0);
 }
