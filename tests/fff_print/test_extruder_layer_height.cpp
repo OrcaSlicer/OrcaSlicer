@@ -221,6 +221,34 @@ TEST_CASE("Only interchangeable rack slots with unequal effective heights requir
     CHECK_FALSE(ambiguous);
 }
 
+TEST_CASE("Moving a filament between equal diameter rack hotends refreshes its sliced layers", "[ExtruderLayerHeight][Rack]")
+{
+    auto config = multifilament_config(1, {
+        {"handle_hotend_as_extruder", 1}, {"nozzle_diameter", "0.4"},
+        {"extruder_max_nozzle_count", "2"}, {"extruder_nozzle_count", "2"},
+        {"extruder_nozzle_slot", "0,1"}, {"extruder_nozzle_diameter", "0.4,0.4"},
+        {"extruder_nozzle_volume_type", "Standard,Standard"},
+        {"filament_map_mode", "Nozzle Manual"}, {"filament_nozzle_map", "0"},
+        {"extruder_layer_height", "0.16,0.2"}, {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"}, {"enable_prime_tower", 0}
+    });
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.8)}, print, model, config);
+    print.set_status_silent();
+    print.process();
+    print.apply(model, config);
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    REQUIRE(print.objects().front()->layer_count() == 11);
+
+    config.set_deserialize_strict("filament_nozzle_map", "1");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posSlice));
+    CHECK_THAT(print.objects().front()->slicing_parameters().layer_height, WithinAbs(0.2, 1e-6));
+    print.process();
+    CHECK(print.objects().front()->layer_count() == 9);
+}
+
 TEST_CASE("Extruder layer heights follow manual filament assignments", "[ExtruderLayerHeight]")
 {
     PrintConfig config;

@@ -6535,11 +6535,11 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     }
 
     auto get_ams_name = [](int ams_id, int slot_id)->std::string {
+        if (ams_id == 32 || ams_id == 33)
+            return "AMS 3H-" + std::to_string(ams_id - 31) + "-" + std::to_string(slot_id + 1);
         if (ams_id >= 0 && ams_id < 64) { // includes rack AMS ids (0x10..), as Bambu Studio
             char slot_name = slot_id + '1';
             return std::string(1, 'A' + ams_id) + std::string(1, slot_name);
-        } else if (ams_id == 32 || ams_id == 33) {
-            return "AMS 3H-" + std::to_string(ams_id - 31) + "-" + std::to_string(slot_id + 1);
         } else if (ams_id >= 128 && ams_id < 153) {
             return "HT-" + std::string(1, 'A' + (ams_id - 128));
         } else {

@@ -671,6 +671,13 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "z_offset"
             || opt_key == "support_multi_bed_types"
             ) {
+            // Equal diameter rack slots can still have distinct process or range heights.
+            // A newly selected slot may activate an override that was previously unused.
+            if ((opt_key == "filament_nozzle_map" || opt_key == "filament_volume_map") && m_config.handle_hotend_as_extruder.value &&
+                (has_extruder_layer_heights(m_config) || std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) {
+                    return !object->model_object()->layer_config_ranges.empty();
+                })))
+                osteps.emplace_back(posSlice);
             steps.emplace_back(psWipeTower);
             steps.emplace_back(psSkirtBrim);
         } else if (opt_key == "filament_soluble"
