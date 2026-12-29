@@ -503,6 +503,11 @@ std::string redact_setting_value(const std::string& key, const std::string& valu
 
 std::string redacted_value(wxWindow* w, const std::string& value) { return redact_setting_value(option_key_of(w), value); }
 
+std::string listed_value(wxWindow* w, const std::string& value)
+{
+    return !value.empty() && is_secret_field(w) ? std::string("******") : redacted_value(w, value);
+}
+
 bool is_secret_key(const std::string& key)
 {
     const std::string k = lower(key);

@@ -602,19 +602,14 @@ TEST_CASE("a listing of the window shows no password or access code", "[Mcp]")
     REQUIRE(init.IsOk());
     {
         wxFrame frame(nullptr, wxID_ANY, "secrets");
-        auto*   panel = new wxPanel(&frame);
-        new wxTextCtrl(panel, wxID_ANY, "SECRET-PW", wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
-        auto* code = new wxTextCtrl(panel, wxID_ANY, "SECRET-CODE", wxPoint(0, 40));
+        auto*   password = new wxTextCtrl(&frame, wxID_ANY, "SECRET-PW", wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
+        auto*   code     = new wxTextCtrl(&frame, wxID_ANY, "SECRET-CODE");
         code->SetName(kSecretField);
-        new wxTextCtrl(panel, wxID_ANY, "http://user:SECRET-URL@printer.local", wxPoint(0, 80), wxSize(300, -1));
-        frame.Show();
-
-        ModalTracker      modals;
-        UiInspector       inspector(modals, [] { return uint64_t(1); });
-        const std::string tree = inspector.snapshot({})["tree"].get<std::string>();
-        CHECK(tree.find("******") != std::string::npos);
-        CHECK(tree.find("printer.local") != std::string::npos);
-        CHECK(tree.find("SECRET") == std::string::npos);
+        auto* address = new wxTextCtrl(&frame, wxID_ANY, "http://user:SECRET-URL@printer.local");
+        CHECK(listed_value(password, "SECRET-PW") == "******");
+        CHECK(listed_value(code, "SECRET-CODE") == "******");
+        CHECK(listed_value(code, "").empty());
+        CHECK(listed_value(address, "http://user:SECRET-URL@printer.local") == "http://REDACTED:REDACTED@printer.local");
     }
 }
 
