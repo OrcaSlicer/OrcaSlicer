@@ -461,6 +461,7 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     // model bounding box. Nothing extra to do here.
 
     ret.spiral_vase_mode = result.spiral_vase_mode;
+    ret.has_mixed_filaments = !result.used_mixed_filaments.empty();
     ret.layers_closed = closed_layers.finish(vertices_count > 0 ? static_cast<size_t>(layer_id) + 1 : 0);
 
     return ret;

@@ -1708,6 +1708,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.set_dim_previous_layers(get_app_config()->get_bool("preview_dim_previous_layers"));
     m_viewer.set_dim_previous_layers_brightness(0.01f * std::stoi(get_app_config()->get("preview_dim_previous_layers_brightness")));
     m_viewer.set_translucent_filaments(get_app_config()->get_bool("preview_translucent_filaments"));
+    m_viewer.set_smooth_distant_layers(get_app_config()->get_bool("preview_reduce_toolpath_moire"));
     update_ranges_colors();
 
     // avoid processing if called with the same gcode_result.

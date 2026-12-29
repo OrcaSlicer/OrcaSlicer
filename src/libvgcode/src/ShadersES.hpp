@@ -7,6 +7,7 @@
 
 // needed for tech VGCODE_ENABLE_COG_AND_TOOL_MARKERS
 #include "../include/Types.hpp"
+#include "ShaderDistantLayers.hpp"
 
 namespace libvgcode {
 
@@ -93,6 +94,7 @@ static const char* Segments_Vertex_Shader_ES =
 "  ivec2 tex_size = textureSize(sampler, 0);\n"
 "  return (tex_size.y == 1) ? ivec2(id, 0) : ivec2(id % tex_size.x, id / tex_size.x);\n"
 "}\n"
+VGCODE_DISTANT_LAYERS_GLSL
 "void main() {\n"
 "  int vertex_id = int(vertex_id_float);\n"
 "  int instance = first_instance + (reverse_order ? instances_count - 1 - gl_InstanceID : gl_InstanceID);\n"
@@ -219,11 +221,32 @@ static const char* Segments_Vertex_Shader_ES =
 "      pos += sign(height_width_angle.z) * horizontal_dir * cos(abs(height_width_angle.z) * 0.5);\n"
 "    }\n"
 "  }\n"
+// ORCA: distant layers, see VGCODE_DISTANT_LAYERS_GLSL. The w of a position carries 0.125 in a surface.
+"  float layer_and_flags = texelFetch(position_tex, tex_coord(position_tex, id_a), 0).w;\n"
+"  int layer = int(layer_and_flags);\n"
+"  bool end_layer = layer == end_layers.x || layer == end_layers.y;\n"
+"  bool flat_face = fract(2.0 * layer_and_flags) > 0.125;\n"
+"  vec3 corner_pos = pos;\n"
+"  bool cap = vertex_id == 2 || vertex_id == 7;\n"
+// the three corners drawn of the section, from top to bottom as the camera sees them
+"  float face = cap ? -1.0 : is_vertical_view ? -signs.x : signs.y;\n"
+"  set_distant_light(endpoint_pos, line_right_dir, line_up_dir, height_width_angle.xy, flat_face || end_layer, face);\n"
+"  float distant = distant_face.y;\n"
+// the translucent segments stay where their depth only pass draws them, and the caps behind the others
+"  if (alpha == 1.0 && distant > 0.0 && !cap) {\n"
+"    vec3 corner = endpoint_pos + (face > 0.0 ? -view_right_sign : view_right_sign) * horizontal_dir + (face < 0.0 ? -view_top_sign : view_top_sign) * vertical_dir;\n"
+"    pos = mix(pos, corner, distant);\n"
+"    float miter = distant_miter(dot(pos - endpoint_pos, line_right_dir), height_width_angle.z);\n"
+"    pos += distant * (vertex_id < 4 ? -miter : miter) * line_dir;\n"
+"  }\n"
 "  vec3 eye_position = (view_matrix * vec4(pos, 1.0)).xyz;\n"
-"  vec3 eye_normal = (view_matrix * vec4(normalize(pos - endpoint_pos), 0.0)).xyz;\n"
-"  vec3 color_base = decode_color(texelFetch(color_tex, tex_coord(color_tex, id), 0).rgb, id, int(texelFetch(position_tex, tex_coord(position_tex, id), 0).w));\n"
+"  vec3 eye_normal = (view_matrix * vec4(normalize(corner_pos - endpoint_pos), 0.0)).xyz;\n"
+"  vec3 filament_color = texelFetch(color_tex, tex_coord(color_tex, id), 0).rgb;\n"
+"  vec3 color_base = decode_color(filament_color, id, int(texelFetch(position_tex, tex_coord(position_tex, id), 0).w));\n"
 "  color = color_base * (ambient + emission);\n"
-"  color_direct = color_base * ((alpha < 1.0 || gloss_strength > 0.0) ? diffuse_lighting(eye_normal) : direct_lighting(eye_position, eye_normal));\n"
+"  float light = (alpha < 1.0 || gloss_strength > 0.0) ? diffuse_lighting(eye_normal) : direct_lighting(eye_position, eye_normal);\n"
+"  color_direct = color_base * light;\n"
+"  distant_color = color_base;\n"
 "  world_position = pos;\n"
 "  shadow_normal = eye_normal;\n"
 "  segment_id = id_a;\n"
@@ -350,6 +373,10 @@ static const char* Segments_Fragment_Shader_ES =
 "in vec3 shadow_normal;\n"
 "flat in int segment_id;\n"
 "in vec3 cut_color_direct;\n"
+"in vec4 distant_gloss;\n"
+"in vec4 distant_lights;\n"
+"in vec3 distant_face;\n"
+"in vec3 distant_color;\n"
 "flat in float alpha;\n"
 "out vec4 fragment_color;\n"
 "float shadow_shade(vec3 position, vec3 normal) {\n"
@@ -402,9 +429,9 @@ static const char* Segments_Fragment_Shader_ES =
 // ORCA: two segments of a path overlap at their joint, which blending would draw twice and the highlight of
 // realistic view shows on opaque ones too, so each is cut at the bisector plane of its joints: whether the
 // fragment lies past the plane of the joint at vertex id, step being -1 for the start of the segment and 1 for
-// its end, keeping 0.02 mm of overlap where the faces each segment turns to the camera would leave gaps without
-// their caps. Past the vertex repeated in place that starts a split path, the neighbour is one vertex further.
-"bool beyond_joint(int id, vec3 pos, vec3 line_dir, int step) {\n"
+// its end, keeping an overlap where the faces each segment turns to the camera would leave gaps without their
+// caps. Past the vertex repeated in place that starts a split path, the neighbour is one vertex further.
+"bool beyond_joint(int id, vec3 pos, vec3 line_dir, int step, float overlap) {\n"
 "  int size = textureSize(position_tex, 0).x * textureSize(position_tex, 0).y;\n"
 "  if (id + step < 0 || id + step >= size || fract(fetch(position_tex, id).w) <= 0.25)\n"
 "    return false;\n"
@@ -412,7 +439,7 @@ static const char* Segments_Fragment_Shader_ES =
 "  if (dot(dir, dir) < 1e-4 && id + 2 * step >= 0 && id + 2 * step < size)\n"
 "    dir = float(step) * (fetch(position_tex, id + 2 * step).xyz - pos);\n"
 "  vec3 n = dot(dir, dir) > 1e-8 ? normalize(dir) + line_dir : vec3(0.0);\n"
-"  return dot(n, n) > 1e-4 && float(step) * dot(normalize(n), world_position - pos) > 0.02;\n"
+"  return dot(n, n) > 1e-4 && float(step) * dot(normalize(n), world_position - pos) > overlap;\n"
 "}\n"
 // ORCA: section view - a discard makes some GPUs also reject visible fragments behind the hidden one, in blocks of pixels
 "#ifdef SECTION_VIEW\n"
@@ -430,7 +457,11 @@ static const char* Segments_Fragment_Shader_ES =
 "    vec3 pos_a = fetch(position_tex, segment_id).xyz;\n"
 "    vec3 pos_b = fetch(position_tex, segment_id + 1).xyz;\n"
 "    vec3 line_dir = normalize(pos_b - pos_a);\n"
-"    if (beyond_joint(segment_id, pos_a, line_dir, -1) || beyond_joint(segment_id + 1, pos_b, line_dir, 1))\n"
+"    float overlap = 0.02;\n"
+// a pixel wider than the overlap would take both for beyond the joint, and show what is behind them
+"    if (alpha == 1.0)\n"
+"      overlap = max(overlap, 2.0 * distant_gloss.w);\n"
+"    if (beyond_joint(segment_id, pos_a, line_dir, -1, overlap) || beyond_joint(segment_id + 1, pos_b, line_dir, 1, overlap))\n"
 "      HIDE_FRAGMENT;\n"
 "  }\n"
 "  vec3 c;\n"
@@ -440,7 +471,13 @@ static const char* Segments_Fragment_Shader_ES =
 "  float shade;\n"
 "  if (dot(vec4(world_position, 1.0), clipping_plane) >= 0.0) {\n"
 "    shade = shadow_shade(position, normal);\n"
-"    c = color + color_direct * shade;\n"
+"    vec3 direct = color_direct;\n"
+"    if (distant_face.y > 0.0) {\n"
+"      float across_top = 1.0 - 2.0 * distant_face.x;\n"
+"      float light = distant_face.x > 0.0 ? mix(distant_lights.z, across_top > 0.0 ? distant_lights.y : distant_lights.w, abs(across_top)) : distant_lights.x;\n"
+"      direct = mix(color_direct, distant_color * light, distant_face.y);\n"
+"    }\n"
+"    c = color + direct * shade;\n"
 "  }\n"
 "  else {\n"
 "    if (!find_cut(position))\n"
@@ -456,6 +493,7 @@ static const char* Segments_Fragment_Shader_ES =
 // and width around its centre line, smooth across a joint, where the facets of two segments would catch it
 // apart. It fades out towards the tip of a path end, whose normal runs along the extrusion.
 "  float gloss = 0.0;\n"
+"  bool distant_top = alpha == 1.0 && distant_face.x > 0.0 && distant_face.z == 0.0 && distant_face.y > 0.0;\n"
 "  if (gloss_strength > 0.0) {\n"
 "    vec3 across = normalize(normal);\n"
 "    vec3 start = fetch(position_tex, segment_id).xyz;\n"
@@ -466,12 +504,22 @@ static const char* Segments_Fragment_Shader_ES =
 "      vec2 half_height_width = 0.5 * mix(fetch(height_width_angle_tex, segment_id).xy, fetch(height_width_angle_tex, segment_id + 1).xy, t);\n"
 "      vec3 radial = position - start - t * line;\n"
 "      vec3 radial_up = dot(radial, layer_up) * layer_up;\n"
-"      vec3 n = (radial - radial_up) / (half_height_width.y * half_height_width.y) + radial_up / (half_height_width.x * half_height_width.x);\n"
+"      vec3 radial_across = radial - radial_up;\n"
+// ORCA: from the top of the box a distant extrusion turns into, back to the extrusion
+"      if (distant_top)\n"
+"        radial_up *= 1.0 - min(length(radial_across) / half_height_width.y, 1.0) * distant_face.y;\n"
+"      vec3 n = radial_across / (half_height_width.y * half_height_width.y) + radial_up / (half_height_width.x * half_height_width.x);\n"
 "      n = dot(n, n) > 1e-12 ? normalize(n) : layer_up;\n"
 "      across = mat3(view_matrix) * (n - dot(n, line) / length_sq * line);\n"
 "    }\n"
 "    vec3 v = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize((view_matrix * vec4(position, 1.0)).xyz);\n"
-"    gloss = dot(across, across) > 1e-8 ? gloss_strength * dot(across, across) * pow(max(dot(v, reflect(-light_top_dir, normalize(across))), 0.0), GLOSS_SHININESS) * shade : 0.0;\n"
+// ORCA: the highlight is a thin line along the extrusion, so it is blurred by the normals a pixel takes in, a share
+// of the half turn between one extrusion and the next, and gives way to its mean, see VGCODE_DISTANT_LAYERS_GLSL
+"    float blur = distant_gloss.z > 0.0 ? min(1.2 / distant_gloss.z, 0.6) : 0.0;\n"
+"    float shininess = GLOSS_SHININESS / (1.0 + 4.0 * GLOSS_SHININESS * blur * blur);\n"
+"    if (dot(across, across) > 1e-8)\n"
+"      gloss = gloss_strength * dot(across, across) * sqrt(shininess / GLOSS_SHININESS) * pow(max(dot(v, reflect(-light_top_dir, normalize(across))), 0.0), shininess);\n"
+"    gloss = mix(gloss, distant_gloss.x, cut_face || distant_top ? 0.0 : distant_gloss.y) * shade;\n"
 "  }\n"
 "  if (alpha == 1.0) {\n"
 "    fragment_color = vec4(clamp(c + gloss, 0.0, 1.0), 1.0);\n"

@@ -179,6 +179,16 @@ void Viewer::set_translucent_filaments(bool value)
     m_impl->set_translucent_filaments(value);
 }
 
+bool Viewer::is_smooth_distant_layers() const
+{
+    return m_impl->is_smooth_distant_layers();
+}
+
+void Viewer::set_smooth_distant_layers(bool value)
+{
+    m_impl->set_smooth_distant_layers(value);
+}
+
 void Viewer::set_reduced_detail_mode(EReducedDetailMode mode)
 {
     m_impl->set_reduced_detail_mode(mode);

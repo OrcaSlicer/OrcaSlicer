@@ -259,6 +259,10 @@ void AppConfig::set_defaults()
     if (get("preview_translucent_filaments").empty())
         set_bool("preview_translucent_filaments", true);
 
+    // ORCA: whether the G-code preview shades layers too thin on screen to be told apart as a smooth surface
+    if (get("preview_reduce_toolpath_moire").empty())
+        set_bool("preview_reduce_toolpath_moire", true);
+
     // ORCA: whether realistic view gives the opaque toolpaths a glossy highlight
     if (get(SETTING_OPENGL_REALISTIC_GLOSS).empty())
         set_bool(SETTING_OPENGL_REALISTIC_GLOSS, true);

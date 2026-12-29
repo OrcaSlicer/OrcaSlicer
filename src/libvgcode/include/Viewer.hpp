@@ -172,6 +172,13 @@ public:
     bool is_translucent_filaments() const;
     void set_translucent_filaments(bool value);
     //
+    // Distant layers (ORCA)
+    // Whether layers too thin on screen to be told apart are shaded as the smooth surface they
+    // make up, in place of the moire they would show.
+    //
+    bool is_smooth_distant_layers() const;
+    void set_smooth_distant_layers(bool value);
+    //
     // Returns true if the given option is visible.
     //
     bool is_option_visible(EOptionType type) const;

@@ -700,6 +700,8 @@ public:
     float get_dim_previous_layers_brightness() const { return m_viewer.get_dim_previous_layers_brightness(); }
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
+    // ORCA: shade layers too thin on screen to be told apart as a smooth surface
+    void set_smooth_distant_layers(bool value) { m_viewer.set_smooth_distant_layers(value); }
     // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
     void update_ranges_colors();
 
