@@ -501,7 +501,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                 if (fill_form != std::string::npos)
                                     cs++;
                                 is_negative = (cs[0] == '-'); // negative parameter
-                                height_value = abs(strtod_decimal_point(cs, &cs));
+                                height_value = std::fabs(strtod_decimal_point(cs, &cs));
                                 if (cs[0] == ':') { // fractional
                                     if (height_value == 0.)
                                         height_value = 1.;
