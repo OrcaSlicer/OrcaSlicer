@@ -1801,8 +1801,8 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "minimum_sparse_infill_area") {
-            // Orca: Argentum walls close the areas that it makes solid.
-            if (m_config.wall_generator == PerimeterGeneratorType::Argentum)
+            // Orca: Tango walls close the areas that it makes solid.
+            if (m_config.wall_generator == PerimeterGeneratorType::Tango)
                 steps.emplace_back(posPerimeters);
             steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
@@ -1868,16 +1868,16 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSupportMaterial);
         } else if (
                 opt_key == "wall_generator"
-            || opt_key == "argentum_min_line_width"
-            || opt_key == "argentum_max_line_width"
-            || opt_key == "argentum_fill_narrow_spaces"
-            || opt_key == "argentum_max_gap_fill_width"
-            || opt_key == "argentum_max_surface_gap_fill_width"
-            || opt_key == "argentum_small_areas"
-            || opt_key == "argentum_wall_count_preference"
-            || opt_key == "argentum_min_inner_wall_length"
-            || opt_key == "argentum_corner_type"
-            || opt_key == "argentum_corner_walls"
+            || opt_key == "tango_min_line_width"
+            || opt_key == "tango_max_line_width"
+            || opt_key == "tango_fill_narrow_spaces"
+            || opt_key == "tango_max_gap_fill_width"
+            || opt_key == "tango_max_surface_gap_fill_width"
+            || opt_key == "tango_small_areas"
+            || opt_key == "tango_wall_count_preference"
+            || opt_key == "tango_min_inner_wall_length"
+            || opt_key == "tango_corner_type"
+            || opt_key == "tango_corner_walls"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"

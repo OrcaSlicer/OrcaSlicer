@@ -3538,16 +3538,16 @@ void TabPrint::build()
 
         optgroup = page->new_optgroup(L("Wall generator"), L"param_wall_generator");
         optgroup->append_single_option_line("wall_generator", "quality_settings_wall_generator");
-        optgroup->append_single_option_line("argentum_min_line_width", "quality_settings_wall_generator#argentum-minimum-line-width");
-        optgroup->append_single_option_line("argentum_max_line_width", "quality_settings_wall_generator#argentum-maximum-line-width");
-        optgroup->append_single_option_line("argentum_corner_type", "quality_settings_wall_generator#argentum-corner-type");
-        optgroup->append_single_option_line("argentum_corner_walls", "quality_settings_wall_generator#argentum-corner-walls");
-        optgroup->append_single_option_line("argentum_fill_narrow_spaces", "quality_settings_wall_generator#argentum-fill-narrow-spaces");
-        optgroup->append_single_option_line("argentum_max_gap_fill_width", "quality_settings_wall_generator#argentum-max-gap-fill");
-        optgroup->append_single_option_line("argentum_max_surface_gap_fill_width", "quality_settings_wall_generator#argentum-max-surface-gap-fill");
-        optgroup->append_single_option_line("argentum_small_areas", "quality_settings_wall_generator#argentum-small-area-filling");
-        optgroup->append_single_option_line("argentum_wall_count_preference", "quality_settings_wall_generator#argentum-wall-count-preference");
-        optgroup->append_single_option_line("argentum_min_inner_wall_length", "quality_settings_wall_generator#argentum-minimum-inner-wall-length");
+        optgroup->append_single_option_line("tango_min_line_width", "quality_settings_wall_generator#tango-minimum-line-width");
+        optgroup->append_single_option_line("tango_max_line_width", "quality_settings_wall_generator#tango-maximum-line-width");
+        optgroup->append_single_option_line("tango_corner_type", "quality_settings_wall_generator#tango-corner-type");
+        optgroup->append_single_option_line("tango_corner_walls", "quality_settings_wall_generator#tango-corner-walls");
+        optgroup->append_single_option_line("tango_fill_narrow_spaces", "quality_settings_wall_generator#tango-fill-narrow-spaces");
+        optgroup->append_single_option_line("tango_max_gap_fill_width", "quality_settings_wall_generator#tango-max-gap-fill");
+        optgroup->append_single_option_line("tango_max_surface_gap_fill_width", "quality_settings_wall_generator#tango-max-surface-gap-fill");
+        optgroup->append_single_option_line("tango_small_areas", "quality_settings_wall_generator#tango-small-area-filling");
+        optgroup->append_single_option_line("tango_wall_count_preference", "quality_settings_wall_generator#tango-wall-count-preference");
+        optgroup->append_single_option_line("tango_min_inner_wall_length", "quality_settings_wall_generator#tango-minimum-inner-wall-length");
         optgroup->append_single_option_line("wall_transition_angle", "quality_settings_wall_generator#wall-transitioning-threshold-angle");
         optgroup->append_single_option_line("wall_transition_filter_deviation", "quality_settings_wall_generator#wall-transitioning-filter-margin");
         optgroup->append_single_option_line("wall_transition_length", "quality_settings_wall_generator#wall-transitioning-length");

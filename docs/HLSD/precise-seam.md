@@ -191,7 +191,7 @@ the user sees, less a margin. Its nominal value is `d = w/2 - c - m`:
 
 **Measured shift.** On the layers with elephant foot compensation (printing
 directly on the bed, below `elefant_foot_compensation_layers`) and on every
-layer of Arachne or Argentum perimeters (not in spiral vase mode, which uses the
+layer of Arachne or Tango perimeters (not in spiral vase mode, which uses the
 classic generator), the centerline does not lie at depth `w/2`: elephant foot
 compensation shrinks the contour the perimeters are built on by an amount that
 changes along it, and the lines of both vary in width. There the shift is measured:

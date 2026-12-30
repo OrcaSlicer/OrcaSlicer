@@ -573,7 +573,7 @@ bool precise_seam_modifier_near(const GlobalModelInfo &global_model_info, const 
 }
 
 // Layers where Precise Seam measures how deep the centerline lies below the model surface instead of taking half
-// the line width: the first layers with elephant foot compensation and every layer of Arachne or Argentum perimeters.
+// the line width: the first layers with elephant foot compensation and every layer of Arachne or Tango perimeters.
 struct LayerShiftMeasurement {
   std::unique_ptr<AABBTreeLines::LinesDistancer<Line>> outline; // Set on a measured layer with modifier regions.
   double elephant_foot = 0.; // Compensation of this layer, mm.

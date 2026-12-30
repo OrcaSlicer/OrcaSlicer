@@ -1,4 +1,4 @@
-#include "ArgentumWalls.hpp"
+#include "TangoWalls.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -66,7 +66,7 @@ constexpr double open    = std::numeric_limits<double>::infinity();
 // How the space across a part is shared by the walls of both of its sides.
 struct Sharing
 {
-    ArgentumWallsParams::Width width;
+    TangoWallsParams::Width width;
     // The walls each side may still get.
     int    loops;
     // From this thickness on something else fills the middle.
@@ -87,7 +87,7 @@ struct Sharing
     double max_pocket_area = 0.;
     // A shorter side with room for infill between thin parts is the view along another part, as at a bend or a junction.
     double view_length   = 0.;
-    ArgentumWallCount wall_count_preference = ArgentumWallCount::Fewest;
+    TangoWallCount wall_count_preference = TangoWallCount::Fewest;
 
     // With a level for the line of gap fill between both.
     int  open_level() const { return loops + (line > 0. ? 2 : 1); }
@@ -99,11 +99,11 @@ struct Sharing
         if (level > loops)
             return level == open_level() ? open_from : line_from;
         const double filled = 2. * (level - 1) * width.max;
-        if (wall_count_preference == ArgentumWallCount::Fewest)
+        if (wall_count_preference == TangoWallCount::Fewest)
             return filled;
         // From here on they are closer to nominal than with one wall less.
         const double closest = 4. * width.nominal * level * (level - 1) / (2. * level - 1.);
-        return std::min(filled, wall_count_preference == ArgentumWallCount::Most ? least(level) : std::max(closest, least(level)));
+        return std::min(filled, wall_count_preference == TangoWallCount::Most ? least(level) : std::max(closest, least(level)));
     }
 
     // From this thickness on that many walls fit. Away from the minimum, where smoothing would leave a wall too narrow to stay.
@@ -1220,7 +1220,7 @@ struct SharpCorner
 };
 
 // The corners around which the walls turn by more than 96 degrees, with inner walls that have width to spare beside them.
-std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const ArgentumWallsParams &params)
+std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const TangoWallsParams &params)
 {
     std::vector<SharpCorner> out;
     if (params.wall_count < 2)
@@ -1274,7 +1274,7 @@ ExPolygons with_cut_corners(ExPolygons outline, const std::vector<SharpCorner> &
 }
 
 // Removes the corners with space left beside them. A cut there would only move the gap away from the corner.
-void remove_open_corners(std::vector<SharpCorner> &corners, const ArgentumWalls &walls)
+void remove_open_corners(std::vector<SharpCorner> &corners, const TangoWalls &walls)
 {
     ExPolygons open = walls.inner_area;
     append(open, walls.gaps);
@@ -1292,7 +1292,7 @@ void append_walls(const ExPolygon &centerline, size_t depth, const Widths &width
 }
 
 // The parts too wide for a single line, which get walls. Short changes between both are not worth it.
-ExPolygons parts_with_loops(const ExPolygons &areas, const ArgentumWallsParams::Width &width)
+ExPolygons parts_with_loops(const ExPolygons &areas, const TangoWallsParams::Width &width)
 {
     const auto length = [&width](const ExPolygon &part) { return part.area() / double(width.max); };
     ExPolygons out;
@@ -1322,7 +1322,7 @@ ExPolygons parts_with_loops(const ExPolygons &areas, const ArgentumWallsParams::
 }
 
 // Whether some of an area has room for one line only, and one can fill the rest.
-bool suits_one_line(const ExPolygon &area, const ArgentumWallsParams::Width &width)
+bool suits_one_line(const ExPolygon &area, const TangoWallsParams::Width &width)
 {
     const auto length = [&width](const ExPolygon &part) { return part.area() / double(width.max); };
     for (const ExPolygon &part : without_thin_parts({ area }, 0.5f * 1.05f * float(width.max)))
@@ -1334,7 +1334,7 @@ bool suits_one_line(const ExPolygon &area, const ArgentumWallsParams::Width &wid
 
 // A line for a part hardly longer than wide, just long enough for its volume. It runs there and back, further apart the less room there is
 // at the ends, as a line to both ends would reach past them.
-ThickPolyline short_line(const ExPolygon &part, const ArgentumWallsParams::Width &limits)
+ThickPolyline short_line(const ExPolygon &part, const TangoWallsParams::Width &limits)
 {
     const Polygon hull   = Geometry::convex_hull(part.contour.points);
     const auto    extent = [&hull](const Vec2d &direction) {
@@ -1372,7 +1372,7 @@ Vec2d direction(const ThickPolyline &line)
 }
 
 // The lines of the medial axis of a thin part, from joint to joint.
-ThickPolylines axis_lines(const ExPolygon &part, const ArgentumWallsParams &params)
+ThickPolylines axis_lines(const ExPolygon &part, const TangoWallsParams &params)
 {
     ThickPolylines axis, lines;
     // No upper limit, as it would break the axis where strokes join.
@@ -1399,7 +1399,7 @@ ThickPolylines axis_lines(const ExPolygon &part, const ArgentumWallsParams &para
 
 // Lines through the middle of a thin part, up to where their round ends reach its ends, or to the end of a wall there.
 // They run straight through joints, without short forks.
-ThickPolylines middle_lines(const ExPolygon &part, const Polylines &seams, const ArgentumWallsParams &params)
+ThickPolylines middle_lines(const ExPolygon &part, const Polylines &seams, const TangoWallsParams &params)
 {
     ThickPolylines                       lines = axis_lines(part, params);
     std::map<Point, std::vector<size_t>> joints;
@@ -1579,7 +1579,7 @@ Polylines seams_with_walls(const ExPolygon &gap, const AABBTreeLines::LinesDista
 }
 
 // Whether a thin part is only the short end of a sharp tip, narrowing to a point from where two walls do not fit any more.
-bool is_tip_end(const ExPolygon &gap, const Polylines &seams, const ArgentumWallsParams::Width &width)
+bool is_tip_end(const ExPolygon &gap, const Polylines &seams, const TangoWallsParams::Width &width)
 {
     if (seams.size() != 1 || ! gap.holes.empty())
         return false;
@@ -1597,7 +1597,7 @@ bool is_shallow_step(const ExPolygon &gap, const Polylines &seams, double min_st
 }
 
 // Lines through the middle of the parts too thin for a wall on each side.
-void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const ExPolygons &walls, const ArgentumWallsParams &params, VariableWidthLines &out)
+void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const ExPolygons &walls, const TangoWallsParams &params, VariableWidthLines &out)
 {
     const AABBTreeLines::LinesDistancer<Line> contours(to_lines(outline));
     const AABBTreeLines::LinesDistancer<Line> wall_contours(to_lines(walls));
@@ -1625,7 +1625,7 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
 
 // Prints the short lines next to a small loop together with it, as each would need a travel move of its own. The loop opens where they are,
 // and becomes two walls with a line on both of its sides.
-void join_short_lines(VariableWidthLines &lines, const ArgentumWallsParams::Width &width, const ExPolygons &areas)
+void join_short_lines(VariableWidthLines &lines, const TangoWallsParams::Width &width, const ExPolygons &areas)
 {
     // Where a line goes on along a loop: after which junction, and how far along it.
     struct Place
@@ -1778,10 +1778,10 @@ void append_open_tips(const ExtrusionLine &wall, Polygons &out)
 }
 
 // Whether an area is so small that one loop may fill it.
-bool is_small(const ExPolygon &area, const ArgentumWallsParams::Width &width) { return area.area() < 8. * Slic3r::sqr(double(width.nominal)); }
+bool is_small(const ExPolygon &area, const TangoWallsParams::Width &width) { return area.area() < 8. * Slic3r::sqr(double(width.nominal)); }
 
 // Fills a small and compact hole with a loop.
-void append_loops(const ExPolygon &hole, size_t depth, const ArgentumWallsParams::Width &width, VariableWidthLines &loops, ExPolygons &filled)
+void append_loops(const ExPolygon &hole, size_t depth, const TangoWallsParams::Width &width, VariableWidthLines &loops, ExPolygons &filled)
 {
     // One narrower than a line is not worth the travel move.
     if (! is_small(hole, width) || offset_ex(hole, -0.5f * float(width.nominal)).empty())
@@ -1800,10 +1800,10 @@ void append_loops(const ExPolygon &hole, size_t depth, const ArgentumWallsParams
 }
 
 // Loops in the holes that the walls leave where parts cross: too small for infill and too compact for a line of gap fill.
-void fill_holes(ArgentumWalls &walls, const ArgentumWallsParams &params)
+void fill_holes(TangoWalls &walls, const TangoWallsParams &params)
 {
     const size_t                 depth = params.wall_count > 1 ? 1 : 0;
-    const ArgentumWallsParams::Width &width = depth > 0 ? params.inner : params.outer;
+    const TangoWallsParams::Width &width = depth > 0 ? params.inner : params.outer;
     Polygons                     open_areas, inner_tips;
     for (size_t d = 0; d < walls.walls.size(); ++d)
         for (const ExtrusionLine &line : walls.walls[d])
@@ -1832,16 +1832,16 @@ void fill_holes(ArgentumWalls &walls, const ArgentumWallsParams &params)
     }
 }
 
-ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParams &params)
+TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &params)
 {
-    ArgentumWalls out;
+    TangoWalls out;
     out.inner_area = outline;
     double view_length = 0.;
     for (size_t depth = 0; depth < params.wall_count && ! out.inner_area.empty(); ++depth) {
         const bool   outer = depth == 0;
         const int    left  = int(std::min(params.wall_count + params.later_walls - depth, max_sharing_walls));
         Sharing      sharing{ outer ? params.outer : params.inner, left, 0., 0. };
-        const ArgentumWallsParams::Width &width = sharing.width;
+        const TangoWallsParams::Width &width = sharing.width;
         sharing.wall_count_preference = params.wall_count_preference;
         if (outer && left > 1) {
             // The inner walls take up the difference wherever they fit.
@@ -2076,7 +2076,7 @@ std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, cons
 class CornerShaper
 {
 public:
-    CornerShaper(std::vector<VariableWidthLines> &walls, const ExPolygons &outline, const ArgentumCorners &corners)
+    CornerShaper(std::vector<VariableWidthLines> &walls, const ExPolygons &outline, const TangoCorners &corners)
         : m_outline(to_lines(outline)), m_corners(corners)
     {
         for (VariableWidthLines &lines : walls)
@@ -2087,12 +2087,12 @@ public:
             collect(path);
     }
 
-    void shape(std::vector<VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ArgentumWallsParams &params)
+    void shape(std::vector<VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const TangoWallsParams &params)
     {
         ExPolygons freed;
         for (auto &[corner, bends] : m_bends) {
             std::sort(bends.begin(), bends.end(), [](const Bend &a, const Bend &b) { return a.depth < b.depth; });
-            if (! shape_together(m_outline.get_line(corner).b, bends, inner_area, freed) && m_corners.type != ArgentumCornerType::Auto)
+            if (! shape_together(m_outline.get_line(corner).b, bends, inner_area, freed) && m_corners.type != TangoCornerType::Auto)
                 shape_apart(bends);
         }
         for (Path &path : m_paths)
@@ -2132,7 +2132,7 @@ private:
         size_t             first, last;
         // Of the curve around it, if there is one.
         double             radius   = 0.;
-        ArgentumCornerType type     = ArgentumCornerType::Sharp;
+        TangoCornerType type     = TangoCornerType::Sharp;
         // Whether infill or gap fill has to close what the curve leaves.
         bool               apart    = false;
         bool               skipped  = false;
@@ -2271,16 +2271,16 @@ private:
     }
 
     // The corners of the polygon around a curve. More of them than this would be dropped from the G-code, each at its own place.
-    int corner_count(ArgentumCornerType type, double radius, double turn) const
+    int corner_count(TangoCornerType type, double radius, double turn) const
     {
-        if (type != ArgentumCornerType::Round)
-            return type == ArgentumCornerType::Chamfer ? 2 : 1;
+        if (type != TangoCornerType::Round)
+            return type == TangoCornerType::Chamfer ? 2 : 1;
         const double sagitta = 1.1 * scaled<double>(std::max(min_resolution, m_corners.resolution));
         return sagitta >= radius ? 2 : std::max(2, int(turn / std::acos(1. - sagitta / radius)));
     }
 
     // They start beside the edge that arrives.
-    std::vector<Vec2d> curve(const Vec2d &corner, const Vec2d &in, const Vec2d &on, double radius, ArgentumCornerType type) const
+    std::vector<Vec2d> curve(const Vec2d &corner, const Vec2d &in, const Vec2d &on, double radius, TangoCornerType type) const
     {
         const double       turn   = std::atan2(cross2(in, on), in.dot(on)), side = turn > 0. ? 1. : -1.;
         const int          count  = corner_count(type, radius, std::abs(turn));
@@ -2320,7 +2320,7 @@ private:
             if (std::none_of(inner_area.begin(), inner_area.end(), [&behind](const ExPolygon &area) { return area.contains(behind); }))
                 return false;
 
-        const ArgentumCornerType type = m_corners.type == ArgentumCornerType::Auto ? ArgentumCornerType::Round : m_corners.type;
+        const TangoCornerType type = m_corners.type == TangoCornerType::Auto ? TangoCornerType::Round : m_corners.type;
         for (size_t i = first; i < bends.size(); ++i) {
             Vertex &vertex = bends[i].path->vertices[bends[i].vertex];
             vertex.radius  = bends[i].depth - inner_radius;
@@ -2447,7 +2447,7 @@ private:
     }
 
     // Closes what curves between thin parts leave open: with infill if it is large or beside other infill, and with a loop or gap fill otherwise.
-    void close_holes(const Polygons &tips, ExPolygons &for_infill, const ExPolygons &inner_area, ExPolygons &gaps, VariableWidthLines &loops, const ArgentumWallsParams &params) const
+    void close_holes(const Polygons &tips, ExPolygons &for_infill, const ExPolygons &inner_area, ExPolygons &gaps, VariableWidthLines &loops, const TangoWallsParams &params) const
     {
         std::vector<BoundingBox> boxes;
         for (const Polygon &tip : tips)
@@ -2532,7 +2532,7 @@ private:
     }
 
     const AABBTreeLines::LinesDistancer<Line> m_outline;
-    const ArgentumCorners                    &m_corners;
+    const TangoCorners                    &m_corners;
     std::vector<Path>                         m_paths;
     // By the line of the outline that ends at the corner.
     std::map<size_t, std::vector<Bend>>       m_bends;
@@ -2540,12 +2540,12 @@ private:
 
 } // namespace
 
-ArgentumWalls generate_argentum_walls(const ExPolygons &outline, const ArgentumWallsParams &params)
+TangoWalls generate_tango_walls(const ExPolygons &outline, const TangoWallsParams &params)
 {
     std::vector<SharpCorner> corners = find_sharp_corners(outline, params);
     if (corners.empty())
         return generate_walls(outline, params);
-    ArgentumWalls     out   = generate_walls(with_cut_corners(outline, corners), params);
+    TangoWalls     out   = generate_walls(with_cut_corners(outline, corners), params);
     const size_t tried = corners.size();
     remove_open_corners(corners, out);
     if (corners.size() < tried)
@@ -2611,13 +2611,13 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
 }
 
-void shape_inner_corners(std::vector<VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ExPolygons &outline, const ArgentumCorners &corners, const ArgentumWallsParams &params)
+void shape_inner_corners(std::vector<VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ExPolygons &outline, const TangoCorners &corners, const TangoWallsParams &params)
 {
-    if (corners.type != ArgentumCornerType::Sharp && ! outline.empty() && ! walls.empty())
+    if (corners.type != TangoCornerType::Sharp && ! outline.empty() && ! walls.empty())
         CornerShaper(walls, outline, corners).shape(walls, inner_area, gaps, params);
 }
 
-ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
+ExPolygons tango_infill_rooms(const ExPolygons &inner_area, const TangoWallsParams &params)
 {
     ExPolygons rooms = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
     rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&params](const ExPolygon &room) {
@@ -2625,9 +2625,9 @@ ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWal
     return rooms;
 }
 
-ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
+ExPolygons tango_small_rooms(const ExPolygons &inner_area, const TangoWallsParams &params)
 {
-    const ExPolygons large = argentum_infill_rooms(inner_area, params);
+    const ExPolygons large = tango_infill_rooms(inner_area, params);
     // Something narrower than this is a gap.
     const double gap = params.max_gap > 0 ? params.max_gap : 0.5 * params.narrow_infill;
     if (area(inner_area) - area(large) < Slic3r::sqr(gap))
@@ -2637,9 +2637,9 @@ ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWall
     return rooms;
 }
 
-ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits)
+ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits)
 {
-    ArgentumWallsParams params;
+    TangoWallsParams params;
     params.outer         = limits;
     params.min_feature   = limits.min;
     ThickPolylines lines = middle_lines(gap, {}, params);

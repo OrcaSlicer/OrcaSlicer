@@ -535,19 +535,19 @@ enum class PerimeterGeneratorType
     // Perimeter generator with variable extrusion width based on the paper
     // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling" ported from Cura.
     Arachne,
-    // Clipper offsets as in Classic, with the extrusion width fitted to the space the walls have. See docs/HLSD/argentum-walls.md.
-    Argentum
+    // Clipper offsets as in Classic, with the extrusion width fitted to the space the walls have. See docs/HLSD/tango-walls.md.
+    Tango
 };
 
-// What becomes of the space between the innermost Argentum walls where all of them fit.
-enum class ArgentumNarrowSpaces
+// What becomes of the space between the innermost Tango walls where all of them fit.
+enum class TangoNarrowSpaces
 {
     Walls,
     Infill
 };
 
-// How many inner Argentum walls fill a part that is too thin for all of them.
-enum class ArgentumWallCount
+// How many inner Tango walls fill a part that is too thin for all of them.
+enum class TangoWallCount
 {
     // As few as the maximum line width allows.
     Fewest,
@@ -557,8 +557,8 @@ enum class ArgentumWallCount
     Most
 };
 
-// How Argentum walls turn around an inner corner.
-enum class ArgentumCornerType
+// How Tango walls turn around an inner corner.
+enum class TangoCornerType
 {
     Sharp,
     Round,
@@ -567,14 +567,14 @@ enum class ArgentumCornerType
     Auto
 };
 
-enum class ArgentumCornerWalls
+enum class TangoCornerWalls
 {
     Inner,
     All
 };
 
-// What fills the areas inside the Argentum walls that are too small for sparse infill.
-enum class ArgentumSmallAreas
+// What fills the areas inside the Tango walls that are too small for sparse infill.
+enum class TangoSmallAreas
 {
     Infill,
     Walls
@@ -987,11 +987,11 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintHostType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumNarrowSpaces)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumSmallAreas)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumWallCount)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumCornerType)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumCornerWalls)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoNarrowSpaces)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoSmallAreas)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoWallCount)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerWalls)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArcFittingMode)
@@ -1590,16 +1590,16 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,            min_bead_width))
 
     // Orca
-    ((ConfigOptionPercent,            argentum_min_line_width))
-    ((ConfigOptionPercent,            argentum_max_line_width))
-    ((ConfigOptionEnum<ArgentumNarrowSpaces>, argentum_fill_narrow_spaces))
-    ((ConfigOptionPercent,            argentum_max_gap_fill_width))
-    ((ConfigOptionPercent,            argentum_max_surface_gap_fill_width))
-    ((ConfigOptionEnum<ArgentumSmallAreas>, argentum_small_areas))
-    ((ConfigOptionEnum<ArgentumWallCount>, argentum_wall_count_preference))
-    ((ConfigOptionFloatOrPercent,     argentum_min_inner_wall_length))
-    ((ConfigOptionEnum<ArgentumCornerType>, argentum_corner_type))
-    ((ConfigOptionEnum<ArgentumCornerWalls>, argentum_corner_walls))
+    ((ConfigOptionPercent,            tango_min_line_width))
+    ((ConfigOptionPercent,            tango_max_line_width))
+    ((ConfigOptionEnum<TangoNarrowSpaces>, tango_fill_narrow_spaces))
+    ((ConfigOptionPercent,            tango_max_gap_fill_width))
+    ((ConfigOptionPercent,            tango_max_surface_gap_fill_width))
+    ((ConfigOptionEnum<TangoSmallAreas>, tango_small_areas))
+    ((ConfigOptionEnum<TangoWallCount>, tango_wall_count_preference))
+    ((ConfigOptionFloatOrPercent,     tango_min_inner_wall_length))
+    ((ConfigOptionEnum<TangoCornerType>, tango_corner_type))
+    ((ConfigOptionEnum<TangoCornerWalls>, tango_corner_walls))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionBool,               wall_sharp_inner_corners))

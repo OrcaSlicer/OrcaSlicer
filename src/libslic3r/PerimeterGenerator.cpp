@@ -2,7 +2,6 @@
 #include "Algorithm/RegionExpansion.hpp"
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
-#include "ArgentumWalls.hpp"
 #include "BridgeDetector.hpp"
 #include "ClipperUtils.hpp"
 #include "ClipperZUtils.hpp"
@@ -17,6 +16,7 @@
 #include "PrintConfig.hpp"
 #include "ShortestPath.hpp"
 #include "Surface.hpp"
+#include "TangoWalls.hpp"
 #include "VariableWidth.hpp"
 #include "Arachne/WallToolPaths.hpp"
 #include "Geometry/ConvexHull.hpp"
@@ -562,8 +562,8 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                                 break;
                             }
                         }
-                    // ORCA: Argentum has already put the better end first.
-                    if (perimeter_generator.object_config->wall_generator.value == PerimeterGeneratorType::Argentum)
+                    // ORCA: Tango has already put the better end first.
+                    if (perimeter_generator.object_config->wall_generator.value == PerimeterGeneratorType::Tango)
                         if (const auto it = point_occurrence.find(extrusion->junctions.front().p);
                             it != point_occurrence.end() && it->second.occurrence == 1 && ! it->second.is_overhang)
                             start_point = it->first;
@@ -2758,18 +2758,18 @@ struct VariableWidthWalls
     ExPolygons                               gaps;
 };
 
-static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &generator)
+static TangoWallsParams make_tango_params(const PerimeterGenerator &generator)
 {
     const auto width = [&generator](const Flow &flow) {
         const double nozzle    = flow.nozzle_diameter();
-        const float  min_width = float(generator.object_config->argentum_min_line_width.get_abs_value(nozzle));
-        const float  max_width = float(generator.object_config->argentum_max_line_width.get_abs_value(nozzle));
+        const float  min_width = float(generator.object_config->tango_min_line_width.get_abs_value(nozzle));
+        const float  max_width = float(generator.object_config->tango_max_line_width.get_abs_value(nozzle));
         // A line narrower than the layer is high does not hold its shape.
         const float  narrowest = std::min(flow.width(), std::max(flow.height(), min_width));
-        return ArgentumWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
+        return TangoWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
                                            std::max(flow.scaled_spacing(), flow.with_width(max_width).scaled_spacing()) };
     };
-    ArgentumWallsParams params;
+    TangoWallsParams params;
     params.outer         = width(generator.ext_perimeter_flow);
     params.inner         = width(generator.perimeter_flow);
     if (generator.config->precise_outer_wall && generator.config->wall_sequence == WallSequence::InnerOuter)
@@ -2778,18 +2778,18 @@ static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &genera
     // The outline is already smaller by the rounded sides of the lines.
     params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
     // Arachne leaves room for infill from one more line on.
-    const bool for_infill = generator.object_config->argentum_fill_narrow_spaces == ArgentumNarrowSpaces::Infill;
+    const bool for_infill = generator.object_config->tango_fill_narrow_spaces == TangoNarrowSpaces::Infill;
     params.narrow_infill = for_infill ? params.inner.nominal : 2 * generator.solid_infill_flow.scaled_spacing();
     params.infill_overlap = scaled<coord_t>(generator.config->infill_wall_overlap.get_abs_value(generator.perimeter_flow.spacing()));
     params.wall_count    = size_t(std::max(generator.config->wall_loops.value, 0));
-    params.wall_count_preference = generator.object_config->argentum_wall_count_preference;
+    params.wall_count_preference = generator.object_config->tango_wall_count_preference;
     params.close_pockets = ! for_infill;
     if (generator.config->sparse_infill_density > 0)
         params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
     return params;
 }
 
-static coord_t max_argentum_gap_fill_spacing(const ConfigOptionPercent &max_width, const Flow &flow)
+static coord_t max_tango_gap_fill_spacing(const ConfigOptionPercent &max_width, const Flow &flow)
 {
     const double width = max_width.get_abs_value(flow.nozzle_diameter());
     // A line narrower than the layer is high has no spacing.
@@ -2823,7 +2823,7 @@ static ExPolygons strips_on_surfaces(const PerimeterGenerator &generator, const 
 
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
 // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling"
-// ORCA: Argentum walls share all of this but the generation of the walls themselves.
+// ORCA: Tango walls share all of this but the generation of the walls themselves.
 void PerimeterGenerator::process_arachne()
 {
     group_region_by_fuzzify(*this);
@@ -2878,25 +2878,25 @@ void PerimeterGenerator::process_arachne()
         ExPolygons                no_overlap;
         ExtrusionEntityCollection gap_fill;
     };
-    const bool           argentum        = this->object_config->wall_generator.value == PerimeterGeneratorType::Argentum;
-    ArgentumWallsParams  argentum_params = argentum ? make_argentum_params(*this) : ArgentumWallsParams();
+    const bool           tango          = this->object_config->wall_generator.value == PerimeterGeneratorType::Tango;
+    TangoWallsParams     tango_params   = tango ? make_tango_params(*this) : TangoWallsParams();
     // The filament of these walls prints gap fill.
     const bool           inner_gap_fill = this->config->wall_loops > 1;
     const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
-    const coord_t        max_gap_fill = argentum && this->object_config->argentum_fill_narrow_spaces == ArgentumNarrowSpaces::Walls ?
-                                        max_argentum_gap_fill_spacing(this->object_config->argentum_max_gap_fill_width, gap_fill_flow) : 0;
+    const coord_t        max_gap_fill = tango && this->object_config->tango_fill_narrow_spaces == TangoNarrowSpaces::Walls ?
+                                        max_tango_gap_fill_spacing(this->object_config->tango_max_gap_fill_width, gap_fill_flow) : 0;
     const size_t         outer_wall_extruder = get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1);
-    const bool           has_gap_fill = argentum && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;
+    const bool           has_gap_fill = tango && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;
     if (has_gap_fill)
-        argentum_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
-    // Argentum rounds the widths, so walls that touch can seem a few microns apart.
-    const double         touch_slack = argentum ? scaled<double>(0.01) + argentum_params.outer_wall_clearance : 0.;
+        tango_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
+    // Tango rounds the widths, so walls that touch can seem a few microns apart.
+    const double         touch_slack = tango ? scaled<double>(0.01) + tango_params.outer_wall_clearance : 0.;
     // outer: whether the first wall is the outer one. later_walls: how many another call generates inside these.
     const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params, int later_walls = 0) {
         VariableWidthWalls out;
-        if (argentum) {
-            ArgentumWallsParams walls_params = argentum_params;
+        if (tango) {
+            TangoWallsParams walls_params = tango_params;
             if (! outer) {
                 walls_params.outer                = walls_params.inner;
                 walls_params.outer_wall_clearance = 0;
@@ -2905,10 +2905,10 @@ void PerimeterGenerator::process_arachne()
             }
             walls_params.wall_count  = size_t(std::max(count, 0));
             walls_params.later_walls = size_t(later_walls);
-            ArgentumWalls argentum_walls = generate_argentum_walls(union_ex(outline), walls_params);
-            out.walls          = std::move(argentum_walls.walls);
-            out.inner_contour  = to_polygons(argentum_walls.inner_area);
-            out.gaps           = std::move(argentum_walls.gaps);
+            TangoWalls tango_walls = generate_tango_walls(union_ex(outline), walls_params);
+            out.walls          = std::move(tango_walls.walls);
+            out.inner_contour  = to_polygons(tango_walls.inner_area);
+            out.gaps           = std::move(tango_walls.gaps);
         } else {
             Arachne::WallToolPaths tool_paths(outline, outer ? ext_perimeter_spacing : perimeter_spacing, perimeter_spacing, coord_t(count),
                                               outer_wall_inset, layer_height, params);
@@ -2940,8 +2940,8 @@ void PerimeterGenerator::process_arachne()
                 loop_number = 0;
         
             auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
-            // Argentum keeps the inner walls away instead, as two outer walls that meet need no space between them.
-            const bool inset_outer_wall = apply_precise_outer_wall && ! argentum;
+            // Tango keeps the inner walls away instead, as two outer walls that meet need no space between them.
+            const bool inset_outer_wall = apply_precise_outer_wall && ! tango;
             // Orca: properly adjust offset for the outer wall if precise_outer_wall is enabled.
             ExPolygons last = offset_ex(surface.expolygon.simplify_p(surface_simplify_resolution),
                            inset_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
@@ -3158,17 +3158,17 @@ void PerimeterGenerator::process_arachne()
             }
             //PS
 
-            // ORCA: more Argentum inner walls can fill the rooms too small for infill.
-            if (argentum && this->object_config->argentum_small_areas == ArgentumSmallAreas::Walls && ! perimeters.empty()) {
+            // ORCA: more Tango inner walls can fill the rooms too small for infill.
+            if (tango && this->object_config->tango_small_areas == TangoSmallAreas::Walls && ! perimeters.empty()) {
                 ExPolygons rooms;
-                if (argentum_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
-                    rooms = argentum_small_rooms(infill_contour, argentum_params);
+                if (tango_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
+                    rooms = tango_small_rooms(infill_contour, tango_params);
                 if (! rooms.empty()) {
                     // Except at the top and bottom of the part, and on top of sparse infill.
                     const float       depth      = 0.5f * float(ext_perimeter_width + ext_perimeter_spacing) + float(this->config->wall_loops - 1) * float(perimeter_spacing);
                     const BoundingBox bbox       = get_extents(last).inflated(coord_t(depth) + SCALED_EPSILON);
                     const Polygons    lower      = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, bbox);
-                    ExPolygons        for_infill = argentum_infill_rooms(offset_ex(lower, -depth), argentum_params);
+                    ExPolygons        for_infill = tango_infill_rooms(offset_ex(lower, -depth), tango_params);
                     append(for_infill, diff_ex(rooms, lower));
                     append(for_infill, diff_ex(rooms, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*upper_slices, bbox)));
                     append(for_infill, top_expolygons);
@@ -3192,13 +3192,13 @@ void PerimeterGenerator::process_arachne()
                 }
             }
 
-            if (argentum)
+            if (tango)
                 shape_inner_corners(perimeters, infill_contour, gaps, last,
-                                    { this->object_config->argentum_corner_type, this->object_config->argentum_corner_walls == ArgentumCornerWalls::All, print_config->resolution },
-                                    argentum_params);
+                                    { this->object_config->tango_corner_type, this->object_config->tango_corner_walls == TangoCornerWalls::All, print_config->resolution },
+                                    tango_params);
 
-            // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
-            const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
+            // ORCA: Tango prints no inner wall shorter than this on its own beside a longer one.
+            const double min_length = tango ? scaled<double>(this->object_config->tango_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
             if (min_length > 0. && ! perimeters.empty())
                 join_short_walls(perimeters, min_length);
 
@@ -3266,9 +3266,9 @@ void PerimeterGenerator::process_arachne()
             Point             current_position = all_extrusions.empty() ? Point::Zero() : all_extrusions.front()->junctions.front().p; // Some starting position.
             std::vector<PerimeterGeneratorArachneExtrusion> ordered_extrusions;         // To store our result in. At the end we'll std::swap.
             ordered_extrusions.reserve(all_extrusions.size());
-            // ORCA: An open Argentum wall starts at its nearer end.
-            const auto starts_at_back = [argentum, &current_position](const Arachne::ExtrusionLine &wall) {
-                return argentum && ! wall.is_closed && ! wall.junctions.empty() &&
+            // ORCA: An open Tango wall starts at its nearer end.
+            const auto starts_at_back = [tango, &current_position](const Arachne::ExtrusionLine &wall) {
+                return tango && ! wall.is_closed && ! wall.junctions.empty() &&
                        (wall.junctions.back().p - current_position).cast<double>().squaredNorm() <
                        (wall.junctions.front().p - current_position).cast<double>().squaredNorm();
             };
@@ -3480,7 +3480,7 @@ void PerimeterGenerator::process_arachne()
             coord_t       min_surface_infill_spacing = min_perimeter_infill_spacing;
             if (fill_gaps) {
                 min_surface_infill_spacing   = std::max(min_perimeter_infill_spacing,
-                                                        max_argentum_gap_fill_spacing(this->object_config->argentum_max_surface_gap_fill_width, gap_fill_flow));
+                                                        max_tango_gap_fill_spacing(this->object_config->tango_max_surface_gap_fill_width, gap_fill_flow));
                 min_perimeter_infill_spacing = std::max(min_perimeter_infill_spacing, max_gap_fill);
                 surface_strips = strips_on_surfaces(*this, not_filled_exp, std::min(min_perimeter_infill_spacing, min_surface_infill_spacing),
                                                     std::max(min_perimeter_infill_spacing, min_surface_infill_spacing));
@@ -3518,16 +3518,16 @@ void PerimeterGenerator::process_arachne()
                 result.no_overlap = std::move(polyWithoutOverlap);
             }
 
-            // ORCA: Argentum leaves to gap fill what no wall may be wide enough to close.
+            // ORCA: Tango leaves to gap fill what no wall may be wide enough to close.
             if (fill_gaps) {
                 append(gaps, unwalled);
                 // Gap fill keeps to the width limits of the walls.
                 const coord_t                    spacing = gap_fill_flow.scaled_spacing();
-                const ArgentumWallsParams::Width limits  = { spacing, (inner_gap_fill ? argentum_params.inner : argentum_params.outer).min,
+                const TangoWallsParams::Width limits  = { spacing, (inner_gap_fill ? tango_params.inner : tango_params.outer).min,
                                                              2 * spacing };
                 ThickPolylines                   gap_lines;
                 for (const ExPolygon &gap : opening_ex(diff_ex(gaps, result.no_overlap, ApplySafetyOffset::Yes), 0.5f * float(limits.min)))
-                    append(gap_lines, argentum_gap_lines(gap, limits));
+                    append(gap_lines, tango_gap_lines(gap, limits));
                 gap_lines.erase(std::remove_if(gap_lines.begin(), gap_lines.end(), [this](const ThickPolyline &line) {
                     return line.length() < scale_(config->filter_out_gap_fill.value); }), gap_lines.end());
                 variable_width(gap_lines, erGapFill, this->solid_infill_flow, result.gap_fill.entities);

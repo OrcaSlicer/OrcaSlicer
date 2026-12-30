@@ -1,26 +1,26 @@
-# Argentum walls — High Level Design
+# Tango walls — High Level Design
 
 ## Purpose and scope
 
-`wall_generator = argentum` places walls like the classic generator, each one an offset of the area the previous wall
+`wall_generator = tango` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
 extrusions. Its settings:
 
 | Setting | Meaning |
 |---|---|
-| `argentum_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
-| `argentum_max_line_width` | The widest line, as a percentage of the nozzle diameter |
-| `argentum_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or along an arc only where infill is behind them |
-| `argentum_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
-| `argentum_fill_narrow_spaces` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
-| `argentum_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
-| `argentum_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
-| `argentum_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
-| `argentum_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
-| `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
+| `tango_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
+| `tango_max_line_width` | The widest line, as a percentage of the nozzle diameter |
+| `tango_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or along an arc only where infill is behind them |
+| `tango_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
+| `tango_fill_narrow_spaces` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
+| `tango_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
+| `tango_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
+| `tango_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
+| `tango_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
+| `tango_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 
-`ArgentumWalls.cpp` holds the geometry: `generate_argentum_walls()` takes an outline and returns the walls, the area
+`TangoWalls.cpp` holds the geometry: `generate_tango_walls()` takes an outline and returns the walls, the area
 inside them and the gaps that are left. `shape_inner_corners()` can round their corners, and `join_short_walls()` makes
 one path of the short inner walls and the longer ones beside them. `PerimeterGenerator::process_arachne()` does the rest
 for both variable width generators: wall order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise
@@ -35,7 +35,7 @@ All widths are spacings: the share of the area that a line fills, which is narro
 Walls come in closed loops, so a thin part always holds the same number of walls on both sides. With a nominal spacing
 *s*, and *m* at the maximum width, a part of thickness *T* that has no room for all the walls at *s* gets *n* = ceil(*T*
 / 2*m*) walls on each side, and each is *T* / 2*n* wide. That is the fewest walls that fill it: a wider wall is better
-than one more loop. `argentum_wall_count_preference` can change that. With `balanced`, one more wall is added as soon as
+than one more loop. `tango_wall_count_preference` can change that. With `balanced`, one more wall is added as soon as
 that brings the width closer to *s*, and with `most` as soon as it fits. The walls stay 15% clear of the minimum in both
 cases, as smoothing would otherwise leave some too narrow to print. This concerns inner walls only, so it takes three
 walls to make a difference. The outer walls of a part with no room for others fill it in all cases.
@@ -63,9 +63,9 @@ walls to make a difference. The outer walls of a part with no room for others fi
   a corner has sides that wider walls do not close, so it is a small area instead (below). Changing that
   setting therefore generates the walls again.
 - **Space left for infill.** Closing the space cuts a part up: where the rim of a spoked wheel closes, each spoke becomes
-  an area of its own that is too small for sparse infill. With `argentum_fill_narrow_spaces = with_infill` the walls are
+  an area of its own that is too small for sparse infill. With `tango_fill_narrow_spaces = with_infill` the walls are
   nominal as soon as there is room for one more line between them, which is where Arachne stops widening its walls too.
-  Below that no infill line fits, and they widen as usual. Pockets and the strips below `argentum_max_gap_fill_width`
+  Below that no infill line fits, and they widen as usual. Pockets and the strips below `tango_max_gap_fill_width`
   are left to infill as well. The parts that are too thin for all the walls do not change.
 - **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
   that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
@@ -120,12 +120,12 @@ walls to make a difference. The outer walls of a part with no room for others fi
   rough overhangs, and a lower one leaves clearly more gap infill. The minimum has to stay a little below half the
   maximum: otherwise there are thicknesses that one count of walls cannot fill and the next one does not fit in.
 - **Strips inside the walls.** Once all the walls fit, a strip that they cannot close and that is narrower than
-  `argentum_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
+  `tango_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits, as
   it trades infill density for solid walls. The nozzle that counts is the one that prints gap infill: that of the inner
   walls, or that of the outer wall if it is the only one. Such strips are closed in a hollow part too. One whose line is
   shorter than `filter_out_gap_fill` stays empty.
-- **Strips on top and bottom surfaces.** They follow `argentum_max_surface_gap_fill_width` instead. Its default of 0
+- **Strips on top and bottom surfaces.** They follow `tango_max_surface_gap_fill_width` instead. Its default of 0
   gives them the pattern of the surface, which is solid anyway and looks the same as the rest of it. The walls are made
   before the surfaces are classified, so an exposed strip is found by comparing it with the slices of the layers above
   and below. A strip that is only partly exposed is split: each part follows its own limit. Exposure without shell
@@ -146,7 +146,7 @@ walls to make a difference. The outer walls of a part with no room for others fi
   for gap infill. Without gap infill the holes stay open too. So do those between outer walls generated on their own,
   where the inner walls are not known yet.
 - **Small areas.** What the walls do not close, and is smaller than `minimum_sparse_infill_area`, prints as solid infill,
-  as with every generator. With `argentum_small_areas = inner_walls` it gets inner walls up to its middle instead,
+  as with every generator. With `tango_small_areas = inner_walls` it gets inner walls up to its middle instead,
   generated like the others, and the short ones are joined (below). That saves short lines, and adds loops. An area too
   narrow for infill counts as small too. A single line shorter than three spacings is left out there, as at a tip. Some
   areas are left to infill: at the top or bottom of the part, where the surface pattern belongs or a bridge has to span
@@ -163,11 +163,11 @@ left.
 
 The walls are offsets with sharp corners, which is what the widths are measured for. `shape_inner_corners()` changes the
 finished walls where they turn around an inner corner of the outline, so the shape of the corners has no effect on the
-widths or on the count of the walls. With `argentum_corner_type` at `sharp` it does nothing. The default is `automatic`.
+widths or on the count of the walls. With `tango_corner_type` at `sharp` it does nothing. The default is `automatic`.
 
 - **The curve.** All the walls around a corner turn around the same center, so they stay as far apart as on the straight
   stretches. It is the corner of the outline, or the corner of the outer wall's centerline if that wall stays sharp
-  (`argentum_corner_walls`). An arc is a polygon around the curve and a chamfer the same polygon with two corners. The arc
+  (`tango_corner_walls`). An arc is a polygon around the curve and a chamfer the same polygon with two corners. The arc
   has no more corners than the G-code keeps at the `resolution` of the print, since the ones dropped later would be
   dropped unevenly. Neither gets closer to the outline than the wall was, so the part keeps its shape. Outer corners are
   never changed: a curve there would leave gaps between the walls.
@@ -197,7 +197,7 @@ surfaces, share their centers too.
 ## Joining short inner walls
 
 Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take
-longer to get to than to print. An inner wall shorter than `argentum_min_inner_wall_length` that runs along a longer one
+longer to get to than to print. An inner wall shorter than `tango_min_inner_wall_length` that runs along a longer one
 becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is
 1000% of the nozzle diameter, 4 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. At 0 every wall
 prints on its own.

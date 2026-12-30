@@ -830,42 +830,42 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InputShaperType)
 static t_config_enum_values s_keys_map_PerimeterGeneratorType{
     { "classic", int(PerimeterGeneratorType::Classic) },
     { "arachne", int(PerimeterGeneratorType::Arachne) },
-    { "argentum", int(PerimeterGeneratorType::Argentum) }
+    { "tango", int(PerimeterGeneratorType::Tango) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PerimeterGeneratorType)
 
-static t_config_enum_values s_keys_map_ArgentumNarrowSpaces{
-    { "with_walls",  int(ArgentumNarrowSpaces::Walls) },
-    { "with_infill", int(ArgentumNarrowSpaces::Infill) }
+static t_config_enum_values s_keys_map_TangoNarrowSpaces{
+    { "with_walls",  int(TangoNarrowSpaces::Walls) },
+    { "with_infill", int(TangoNarrowSpaces::Infill) }
 };
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumNarrowSpaces)
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoNarrowSpaces)
 
-static t_config_enum_values s_keys_map_ArgentumSmallAreas{
-    { "solid_infill", int(ArgentumSmallAreas::Infill) },
-    { "inner_walls",  int(ArgentumSmallAreas::Walls) }
+static t_config_enum_values s_keys_map_TangoSmallAreas{
+    { "solid_infill", int(TangoSmallAreas::Infill) },
+    { "inner_walls",  int(TangoSmallAreas::Walls) }
 };
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumSmallAreas)
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoSmallAreas)
 
-static t_config_enum_values s_keys_map_ArgentumWallCount{
-    { "fewest",   int(ArgentumWallCount::Fewest) },
-    { "balanced", int(ArgentumWallCount::Balanced) },
-    { "most",     int(ArgentumWallCount::Most) }
+static t_config_enum_values s_keys_map_TangoWallCount{
+    { "fewest",   int(TangoWallCount::Fewest) },
+    { "balanced", int(TangoWallCount::Balanced) },
+    { "most",     int(TangoWallCount::Most) }
 };
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumWallCount)
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoWallCount)
 
-static t_config_enum_values s_keys_map_ArgentumCornerType{
-    { "sharp",     int(ArgentumCornerType::Sharp) },
-    { "round",     int(ArgentumCornerType::Round) },
-    { "chamfer",   int(ArgentumCornerType::Chamfer) },
-    { "automatic", int(ArgentumCornerType::Auto) }
+static t_config_enum_values s_keys_map_TangoCornerType{
+    { "sharp",     int(TangoCornerType::Sharp) },
+    { "round",     int(TangoCornerType::Round) },
+    { "chamfer",   int(TangoCornerType::Chamfer) },
+    { "automatic", int(TangoCornerType::Auto) }
 };
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumCornerType)
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoCornerType)
 
-static t_config_enum_values s_keys_map_ArgentumCornerWalls{
-    { "inner_walls", int(ArgentumCornerWalls::Inner) },
-    { "all_walls",   int(ArgentumCornerWalls::All) }
+static t_config_enum_values s_keys_map_TangoCornerWalls{
+    { "inner_walls", int(TangoCornerWalls::Inner) },
+    { "all_walls",   int(TangoCornerWalls::All) }
 };
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumCornerWalls)
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoCornerWalls)
 
 static t_config_enum_values s_keys_map_ToolChangeOrderingType {
     { "default", int(ToolChangeOrderingType::Default) },
@@ -2187,7 +2187,7 @@ void PrintConfigDef::init_fff_params()
                      "reducing potential over extrusion in the solid infill and making sure the top and bottom surfaces have "
                      "no pinhole gaps\n"
                      "3. Nowhere: Disables gap fill for all solid infill areas\n\n"
-                     "Note that if using the classic or Argentum wall generator, gap fill may also be generated between perimeters, "
+                     "Note that if using the classic or Tango wall generator, gap fill may also be generated between perimeters, "
                      "if a full width line cannot fit between them. That perimeter gap fill is not controlled by this setting.\n\n"
                      "If you would like all gap fill, including the one between perimeters, removed, "
                      "set the filter out tiny gaps value to a large number, like 999999.\n\n"
@@ -5407,7 +5407,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Fuzzy skin generator mode");
     def->category = L("Others");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Fuzzy skin generation mode. Works only with Arachne and Argentum!\n"
+    def->tooltip = L("Fuzzy skin generation mode. Works only with Arachne and Tango!\n"
                      "Displacement: Classic mode when the pattern is formed by shifting the nozzle sideways from the original path.\n"
                      "Extrusion: The mode when the pattern is formed by the amount of extruded plastic. "
                      "This is the fast and straight algorithm without unnecessary nozzle shake that gives a smooth pattern. "
@@ -5518,7 +5518,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Filter out tiny gaps");
     def->category = L("Layers and Perimeters");
     def->tooltip = L("Don't print gap fill with a length smaller than the threshold specified (in mm). This setting applies to top, "
-                     "bottom and solid infill and, if using the classic or Argentum wall generator, to wall gap fill.");
+                     "bottom and solid infill and, if using the classic or Tango wall generator, to wall gap fill.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -10039,21 +10039,21 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Wall generator");
     def->category = L("Quality");
     def->tooltip = L("The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width.\n\n"
-                     "The Argentum engine places the walls like the classic one, and makes them narrower or wider where they would otherwise overlap or leave a gap.");
+                     "The Tango engine places the walls like the classic one, and makes them narrower or wider where they would otherwise overlap or leave a gap.");
     def->enum_keys_map = &ConfigOptionEnum<PerimeterGeneratorType>::get_enum_values();
     def->enum_values.push_back("classic");
     def->enum_values.push_back("arachne");
-    def->enum_values.push_back("argentum");
+    def->enum_values.push_back("tango");
     def->enum_labels.push_back(L("Classic"));
     def->enum_labels.push_back(L("Arachne"));
-    def->enum_labels.push_back(L("Argentum"));
+    def->enum_labels.push_back(L("Tango"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
 
-    def = this->add("argentum_min_line_width", coPercent);
+    def = this->add("tango_min_line_width", coPercent);
     def->label = L("Minimum line width");
     def->category = L("Quality");
-    def->tooltip = L("The narrowest line the Argentum wall generator may print where walls would overlap. "
+    def->tooltip = L("The narrowest line the Tango wall generator may print where walls would overlap. "
                      "It's expressed as a percentage of the nozzle diameter. "
                      "Inner walls are adjusted first, and outer walls only where no inner wall fits between them.");
     def->sidetext = "%";
@@ -10062,10 +10062,10 @@ void PrintConfigDef::init_fff_params()
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(75));
 
-    def = this->add("argentum_max_line_width", coPercent);
+    def = this->add("tango_max_line_width", coPercent);
     def->label = L("Maximum line width");
     def->category = L("Quality");
-    def->tooltip = L("The widest line the Argentum wall generator may print to close a gap between walls. "
+    def->tooltip = L("The widest line the Tango wall generator may print to close a gap between walls. "
                      "It's expressed as a percentage of the nozzle diameter. "
                      "Gaps that remain at this width are left to gap infill.");
     def->sidetext = "%";
@@ -10074,7 +10074,7 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
-    def = this->add("argentum_corner_type", coEnum);
+    def = this->add("tango_corner_type", coEnum);
     def->label = L("Corner type");
     def->category = L("Quality");
     def->tooltip = L("How the walls turn around an inner corner of the part, like the one of an L shape. Outer corners always stay sharp.\n\n"
@@ -10082,7 +10082,7 @@ void PrintConfigDef::init_fff_params()
                      "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion and leaves no gaps between the walls, but a hole where thin parts meet, which takes a small loop or a short line to close.\n\n"
                      "Chamfer: A short straight line cuts the corner. It leaves such holes too.\n\n"
                      "Auto: Round where there is infill behind the walls, and sharp where thin parts meet.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerType>::get_enum_values();
+    def->enum_keys_map = &ConfigOptionEnum<TangoCornerType>::get_enum_values();
     def->enum_values.push_back("sharp");
     def->enum_values.push_back("round");
     def->enum_values.push_back("chamfer");
@@ -10096,38 +10096,38 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Chamfer"));
     def->enum_labels.push_back(L("Auto"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumCornerType>(ArgentumCornerType::Auto));
+    def->set_default_value(new ConfigOptionEnum<TangoCornerType>(TangoCornerType::Auto));
 
-    def = this->add("argentum_corner_walls", coEnum);
+    def = this->add("tango_corner_walls", coEnum);
     def->label = L("Corner walls");
     def->category = L("Quality");
     def->tooltip = L("The walls that get round or chamfered corners.\n\n"
                      "Inner walls: The outer wall stays sharp.\n\n"
                      "All walls: Also the outer wall. The corner of the part keeps its shape, as the wall turns around it.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerWalls>::get_enum_values();
+    def->enum_keys_map = &ConfigOptionEnum<TangoCornerWalls>::get_enum_values();
     def->enum_values.push_back("inner_walls");
     def->enum_values.push_back("all_walls");
     def->enum_labels.push_back(L("Inner walls"));
     def->enum_labels.push_back(L("All walls"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumCornerWalls>(ArgentumCornerWalls::Inner));
+    def->set_default_value(new ConfigOptionEnum<TangoCornerWalls>(TangoCornerWalls::Inner));
 
-    def = this->add("argentum_fill_narrow_spaces", coEnum);
+    def = this->add("tango_fill_narrow_spaces", coEnum);
     def->label = L("Fill narrow spaces");
     def->category = L("Quality");
     def->tooltip = L("What fills the narrow space that is left between the innermost walls where all of them fit.\n\n"
                      "Walls: Wider walls and gap infill close it. This prints solid thin parts with fewer short lines.\n\n"
                      "Infill: The walls keep their line width if the space is wide enough for one more line, and infill gets it, as with Arachne. "
                      "This takes less material, but infill may not print anything in the narrowest places at a low density.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumNarrowSpaces>::get_enum_values();
+    def->enum_keys_map = &ConfigOptionEnum<TangoNarrowSpaces>::get_enum_values();
     def->enum_values.push_back("with_walls");
     def->enum_values.push_back("with_infill");
     def->enum_labels.push_back(L("Walls"));
     def->enum_labels.push_back(L("Infill"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumNarrowSpaces>(ArgentumNarrowSpaces::Walls));
+    def->set_default_value(new ConfigOptionEnum<TangoNarrowSpaces>(TangoNarrowSpaces::Walls));
 
-    def = this->add("argentum_max_gap_fill_width", coPercent);
+    def = this->add("tango_max_gap_fill_width", coPercent);
     def->label = L("Max gap fill");
     def->category = L("Quality");
     def->tooltip = L("Once all the walls fit, a strip left between the innermost walls is closed with a single line of gap infill if it is narrower than this. "
@@ -10140,7 +10140,7 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
-    def = this->add("argentum_max_surface_gap_fill_width", coPercent);
+    def = this->add("tango_max_surface_gap_fill_width", coPercent);
     def->label = L("Max surface gap fill");
     def->category = L("Quality");
     def->tooltip = L("The widest strip that a single line of gap infill closes where the strip is on a top or bottom surface. It's expressed as a percentage of the nozzle diameter.\n\n"
@@ -10153,29 +10153,29 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(0));
 
-    def = this->add("argentum_small_areas", coEnum);
+    def = this->add("tango_small_areas", coEnum);
     def->label = L("Small area filling");
     def->category = L("Quality");
     def->tooltip = L("What fills an area inside the walls that is smaller than the minimum sparse infill threshold.\n\n"
                      "Solid infill: The same as with the other wall generators.\n\n"
                      "Inner walls: More inner walls fill it up to its middle, and also areas too narrow for infill. This prints fewer short lines, but adds loops. "
                      "Top and bottom surfaces, bridges and areas above sparse infill still get infill.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumSmallAreas>::get_enum_values();
+    def->enum_keys_map = &ConfigOptionEnum<TangoSmallAreas>::get_enum_values();
     def->enum_values.push_back("solid_infill");
     def->enum_values.push_back("inner_walls");
     def->enum_labels.push_back(L("Solid infill"));
     def->enum_labels.push_back(L("Inner walls"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumSmallAreas>(ArgentumSmallAreas::Infill));
+    def->set_default_value(new ConfigOptionEnum<TangoSmallAreas>(TangoSmallAreas::Infill));
 
-    def = this->add("argentum_wall_count_preference", coEnum);
+    def = this->add("tango_wall_count_preference", coEnum);
     def->label = L("Wall count preference");
     def->category = L("Quality");
     def->tooltip = L("How many inner walls fill a part that is too thin for all the wall loops. It only makes a difference with three or more wall loops.\n\n"
                      "Fewest: As few as the maximum line width allows. This prints fewer and wider lines.\n\n"
                      "Balanced: The number that keeps them closest to their line width.\n\n"
                      "Most: As many as the minimum line width allows. This prints more and narrower lines.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumWallCount>::get_enum_values();
+    def->enum_keys_map = &ConfigOptionEnum<TangoWallCount>::get_enum_values();
     def->enum_values.push_back("fewest");
     def->enum_values.push_back("balanced");
     def->enum_values.push_back("most");
@@ -10185,9 +10185,9 @@ void PrintConfigDef::init_fff_params()
     // TRN How many walls to print: see "Wall count preference".
     def->enum_labels.push_back(L("Most"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumWallCount>(ArgentumWallCount::Fewest));
+    def->set_default_value(new ConfigOptionEnum<TangoWallCount>(TangoWallCount::Fewest));
 
-    def = this->add("argentum_min_inner_wall_length", coFloatOrPercent);
+    def = this->add("tango_min_inner_wall_length", coFloatOrPercent);
     def->label = L("Minimum inner wall length");
     def->category = L("Quality");
     def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. Instead, the longer wall turns aside "

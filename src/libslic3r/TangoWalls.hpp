@@ -11,10 +11,10 @@
 
 namespace Slic3r {
 
-// The Argentum wall generator: each wall is an offset of the area the previous one left, and the offset varies along the wall
-// so that the walls fill that area. See docs/HLSD/argentum-walls.md.
+// The Tango wall generator: each wall is an offset of the area the previous one left, and the offset varies along the wall
+// so that the walls fill that area. See docs/HLSD/tango-walls.md.
 // All widths are spacings, the share of the area a line fills, as for Arachne.
-struct ArgentumWallsParams
+struct TangoWallsParams
 {
     struct Width { coord_t nominal, min, max; };
 
@@ -39,10 +39,10 @@ struct ArgentumWallsParams
     // How far infill reaches into the walls, which counts for that area.
     coord_t infill_overlap = 0;
     // How many walls fill a thin part.
-    ArgentumWallCount wall_count_preference = ArgentumWallCount::Fewest;
+    TangoWallCount wall_count_preference = TangoWallCount::Fewest;
 };
 
-struct ArgentumWalls
+struct TangoWalls
 {
     // The walls of each depth, from the outer wall.
     std::vector<Arachne::VariableWidthLines> walls;
@@ -52,18 +52,18 @@ struct ArgentumWalls
     ExPolygons                               gaps;
 };
 
-ArgentumWalls generate_argentum_walls(const ExPolygons &outline, const ArgentumWallsParams &params);
+TangoWalls generate_tango_walls(const ExPolygons &outline, const TangoWallsParams &params);
 
 // The parts of an area inside the walls that are large enough for infill.
-ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
+ExPolygons tango_infill_rooms(const ExPolygons &inner_area, const TangoWallsParams &params);
 
 // The parts of it that are too small for infill, where more inner walls fit better.
-ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
+ExPolygons tango_small_rooms(const ExPolygons &inner_area, const TangoWallsParams &params);
 
 // How the walls turn around the inner corners of the outline.
-struct ArgentumCorners
+struct TangoCorners
 {
-    ArgentumCornerType type        = ArgentumCornerType::Sharp;
+    TangoCornerType type        = TangoCornerType::Sharp;
     // Whether the outer walls get it too.
     bool               outer_walls = false;
     // Of the G-code, in mm.
@@ -73,12 +73,12 @@ struct ArgentumCorners
 // Rounds or cuts the corners of the walls around the inner corners of the outline. What they no longer fill goes to the
 // inner area, gets a small loop, or goes to the gaps, depending on its size and shape.
 void shape_inner_corners(std::vector<Arachne::VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ExPolygons &outline,
-                         const ArgentumCorners &corners, const ArgentumWallsParams &params);
+                         const TangoCorners &corners, const TangoWallsParams &params);
 
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
 void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double min_length);
 
 // Lines of gap fill for a gap, straight through its joints and up to its ends. A gap hardly longer than wide gets none.
-ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits);
+ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits);
 
 } // namespace Slic3r

@@ -77,8 +77,6 @@ set(lisbslic3r_sources
     Arachne/utils/SquareGrid.hpp
     Arachne/WallToolPaths.cpp
     Arachne/WallToolPaths.hpp
-    ArgentumWalls.cpp
-    ArgentumWalls.hpp
     ArcFitter.cpp
     ArcFitter.hpp
     Arrange.cpp
@@ -554,6 +552,8 @@ set(lisbslic3r_sources
     SurfaceMesh.hpp
     SVG.cpp
     SVG.hpp
+    TangoWalls.cpp
+    TangoWalls.hpp
     Technologies.hpp
     Tesselate.cpp
     Tesselate.hpp

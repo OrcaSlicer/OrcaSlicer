@@ -741,7 +741,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     
     if (config->opt_enum<FuzzySkinMode>("fuzzy_skin_mode") != FuzzySkinMode::Displacement &&
         !has_variable_width_walls(config->opt_enum<PerimeterGeneratorType>("wall_generator"))) {
-        wxString msg_text = _(L("Both [Extrusion] and [Combined] modes of Fuzzy Skin require the Arachne or Argentum wall generator."));
+        wxString msg_text = _(L("Both [Extrusion] and [Combined] modes of Fuzzy Skin require the Arachne or Tango wall generator."));
         msg_text += "\n\n" + _(L("Change these settings automatically?\n"
                                     "Yes - Enable Arachne Wall Generator\n"
                                     "No  - Disable Arachne Wall Generator and set [Displacement] mode of the Fuzzy Skin"));
@@ -1341,21 +1341,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     const PerimeterGeneratorType wall_generator = config->opt_enum<PerimeterGeneratorType>("wall_generator");
     const bool have_arachne  = wall_generator == PerimeterGeneratorType::Arachne;
-    const bool have_argentum = wall_generator == PerimeterGeneratorType::Argentum;
+    const bool have_tango    = wall_generator == PerimeterGeneratorType::Tango;
     for (auto el : {"wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle", "min_feature_size", "min_length_factor",
         "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution", "wall_maximum_deviation", "wall_sharp_inner_corners"})
         toggle_line(el, have_arachne, -1, _L("Select the Arachne wall generator to use this setting."));
-    for (auto el : {"argentum_min_line_width", "argentum_max_line_width", "argentum_corner_type", "argentum_corner_walls", "argentum_fill_narrow_spaces",
-        "argentum_max_gap_fill_width", "argentum_max_surface_gap_fill_width", "argentum_small_areas", "argentum_wall_count_preference",
-        "argentum_min_inner_wall_length"})
-        toggle_line(el, have_argentum, -1, _L("Select the Argentum wall generator to use this setting."));
-    toggle_field("argentum_max_gap_fill_width", config->opt_enum<ArgentumNarrowSpaces>("argentum_fill_narrow_spaces") == ArgentumNarrowSpaces::Walls, -1,
+    for (auto el : {"tango_min_line_width", "tango_max_line_width", "tango_corner_type", "tango_corner_walls", "tango_fill_narrow_spaces",
+        "tango_max_gap_fill_width", "tango_max_surface_gap_fill_width", "tango_small_areas", "tango_wall_count_preference",
+        "tango_min_inner_wall_length"})
+        toggle_line(el, have_tango, -1, _L("Select the Tango wall generator to use this setting."));
+    toggle_field("tango_max_gap_fill_width", config->opt_enum<TangoNarrowSpaces>("tango_fill_narrow_spaces") == TangoNarrowSpaces::Walls, -1,
                  _L("Set \"Fill narrow spaces\" to Walls to use this setting."));
-    toggle_field("argentum_corner_walls", config->opt_enum<ArgentumCornerType>("argentum_corner_type") != ArgentumCornerType::Sharp, -1,
+    toggle_field("tango_corner_walls", config->opt_enum<TangoCornerType>("tango_corner_type") != TangoCornerType::Sharp, -1,
                  _L("Set \"Corner type\" to Round, Chamfer or Auto to use this setting."));
     toggle_field("detect_thin_wall", !has_variable_width_walls(wall_generator), -1,
-                 have_argentum ? _L("The Argentum wall generator always detects thin walls.") :
-                                 _L("Thin wall detection is unavailable with the Arachne wall generator."));
+                 have_tango ? _L("The Tango wall generator always detects thin walls.") :
+                              _L("Thin wall detection is unavailable with the Arachne wall generator."));
 
     // Orca
     auto is_role_based_wipe_speed = config->opt_bool("role_based_wipe_speed");
