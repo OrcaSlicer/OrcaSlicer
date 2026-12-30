@@ -557,12 +557,14 @@ enum class ArgentumWallCount
     Most
 };
 
-// How Argentum walls turn around an inner corner with infill behind it.
+// How Argentum walls turn around an inner corner.
 enum class ArgentumCornerType
 {
     Sharp,
     Round,
-    Chamfer
+    Chamfer,
+    // The fastest of them where there is infill behind the walls, and sharp elsewhere.
+    Auto
 };
 
 enum class ArgentumCornerWalls

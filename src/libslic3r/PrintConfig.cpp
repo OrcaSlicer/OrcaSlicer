@@ -854,9 +854,10 @@ static t_config_enum_values s_keys_map_ArgentumWallCount{
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumWallCount)
 
 static t_config_enum_values s_keys_map_ArgentumCornerType{
-    { "sharp",   int(ArgentumCornerType::Sharp) },
-    { "round",   int(ArgentumCornerType::Round) },
-    { "chamfer", int(ArgentumCornerType::Chamfer) }
+    { "sharp",     int(ArgentumCornerType::Sharp) },
+    { "round",     int(ArgentumCornerType::Round) },
+    { "chamfer",   int(ArgentumCornerType::Chamfer) },
+    { "automatic", int(ArgentumCornerType::Auto) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumCornerType)
 
@@ -10165,21 +10166,25 @@ void PrintConfigDef::init_fff_params()
     def = this->add("argentum_corner_type", coEnum);
     def->label = L("Corner type");
     def->category = L("Quality");
-    def->tooltip = L("How the walls turn around an inner corner of the part, like the one of an L shape. "
-                     "Outer corners always stay sharp, and so do inner corners between thin parts, where another type would leave a hole.\n\n"
-                     "Sharp: The walls turn at a point.\n\n"
-                     "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion.\n\n"
-                     "Chamfer: A short straight line cuts the corner. This is smoother than a sharp corner and takes fewer G-code commands than an arc.");
+    def->tooltip = L("How the walls turn around an inner corner of the part, like the one of an L shape. Outer corners always stay sharp.\n\n"
+                     "Sharp: The walls turn at a point. This fills thin parts that meet with the fewest short lines.\n\n"
+                     "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion and leaves no gaps between the walls, but a hole where thin parts meet, which takes a small loop or a short line to close.\n\n"
+                     "Chamfer: A short straight line cuts the corner. It leaves such holes too.\n\n"
+                     "Auto: At each corner with infill behind the walls, the type that the printer finishes first at the speed and acceleration of the walls. "
+                     "Corners between thin parts stay sharp.");
     def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerType>::get_enum_values();
     def->enum_values.push_back("sharp");
     def->enum_values.push_back("round");
     def->enum_values.push_back("chamfer");
+    // Not "auto", which has an icon.
+    def->enum_values.push_back("automatic");
     // TRN How walls turn at a corner: see "Corner type".
     def->enum_labels.push_back(L("Sharp"));
     // TRN How walls turn at a corner: see "Corner type".
     def->enum_labels.push_back(L("Round"));
     // TRN How walls turn at a corner: see "Corner type".
     def->enum_labels.push_back(L("Chamfer"));
+    def->enum_labels.push_back(L("Auto"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<ArgentumCornerType>(ArgentumCornerType::Sharp));
 

@@ -60,9 +60,34 @@ ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWal
 // The parts of it that are too small for infill, where more inner walls fit better.
 ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
 
-// Rounds or cuts the corners of the walls around the inner corners of the outline that have infill behind them, and
-// gives the inner area what they no longer fill. The outer walls may stay sharp.
-void shape_inner_corners(std::vector<Arachne::VariableWidthLines> &walls, ExPolygons &inner_area, const ExPolygons &outline, ArgentumCornerType type, bool outer_walls);
+// How the walls turn around the inner corners of the outline.
+struct ArgentumCorners
+{
+    // How the printer moves along a wall, in mm and seconds, which decides how long a corner takes.
+    struct Motion
+    {
+        double speed              = 0.;
+        double acceleration       = 0.;
+        double jerk               = 0.;
+        // Counts instead of the jerk if there is one.
+        double junction_deviation = 0.;
+        // Whether a rounded corner becomes one arc that is printed without slowing down inside.
+        bool   smooth_arcs        = false;
+    };
+
+    ArgentumCornerType type        = ArgentumCornerType::Sharp;
+    // Whether the outer walls get it too.
+    bool               outer_walls = false;
+    // Of the G-code, in mm.
+    double             resolution  = 0.;
+    Motion             outer;
+    Motion             inner;
+};
+
+// Rounds or cuts the corners of the walls around the inner corners of the outline. What they no longer fill goes to the
+// inner area, gets a small loop, or goes to the gaps, depending on its size and shape.
+void shape_inner_corners(std::vector<Arachne::VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ExPolygons &outline,
+                         const ArgentumCorners &corners, const ArgentumWallsParams &params);
 
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
 void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double min_length);

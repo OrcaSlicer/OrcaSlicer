@@ -1661,6 +1661,15 @@ double covered_area(const ArgentumWalls &walls)
     return area_mm2(union_ex(out));
 }
 
+void shape_corners(ArgentumWalls &walls, const ExPolygons &part, ArgentumCornerType type, bool outer_walls, const ArgentumCorners::Motion &motion = {}, const ArgentumWallsParams &params = argentum_params(4))
+{
+    ArgentumCorners corners;
+    corners.type        = type;
+    corners.outer_walls = outer_walls;
+    corners.outer = corners.inner = motion;
+    shape_inner_corners(walls.walls, walls.inner_area, walls.gaps, part, corners, params);
+}
+
 // The junctions of the closed walls of a depth within a distance of a point.
 std::vector<Point> bends_near(const ArgentumWalls &walls, size_t depth, const Point &center, double distance)
 {
@@ -1688,7 +1697,7 @@ TEST_CASE("Argentum shapes the walls around an inner corner", "[ArgentumWalls]")
     const bool               outer_walls = GENERATE(false, true);
     CAPTURE(int(type), outer_walls);
     ArgentumWalls walls = sharp;
-    shape_inner_corners(walls.walls, walls.inner_area, part, type, outer_walls);
+    shape_corners(walls, part, type, outer_walls);
 
     for (size_t depth = 0; depth < 3; ++depth) {
         CAPTURE(depth);
@@ -1722,14 +1731,95 @@ TEST_CASE("Argentum shapes the walls around an inner corner", "[ArgentumWalls]")
     CHECK((area_mm2(walls.inner_area) > area_mm2(sharp.inner_area) + 0.05) == (type != ArgentumCornerType::Sharp));
 }
 
-TEST_CASE("Argentum corners between thin parts stay sharp", "[ArgentumWalls]")
+// Bars that cross, which the walls fill, and an arm beside a body with infill.
+const std::vector<Polygons> thin_corners = {
+    { box(0., 9., 20., 11.), box(9., 0., 11., 20.) },
+    { box(0., 8.3, 20., 11.7), box(8.3, 0., 11.7, 20.) },
+    { box(0., 0., 10., 10.), box(9., 4., 20., 6.) }
+};
+
+TEST_CASE("Argentum corners between thin parts stay sharp unless told otherwise", "[ArgentumWalls]")
 {
-    // Walls fill the bars that cross, and the arm beside a body with infill.
-    const Polygons outline = GENERATE(Polygons{ box(0., 9., 20., 11.), box(9., 0., 11., 20.) }, Polygons{ box(0., 0., 10., 10.), box(9., 4., 20., 6.) });
-    const ExPolygons part  = union_ex(outline);
-    const ArgentumWalls sharp = generate_argentum_walls(part, argentum_params(3));
+    const size_t        shape = GENERATE(0, 1, 2);
+    const ExPolygons    part  = union_ex(thin_corners[shape]);
+    const ArgentumWalls sharp = generate_argentum_walls(part, argentum_params(4));
     ArgentumWalls       walls = sharp;
-    shape_inner_corners(walls.walls, walls.inner_area, part, ArgentumCornerType::Round, true);
+    shape_corners(walls, part, ArgentumCornerType::Auto, true);
     CHECK(extruded_area(walls) == extruded_area(sharp));
     CHECK(area_mm2(walls.inner_area) == area_mm2(sharp.inner_area));
+    CHECK(area_mm2(walls.gaps) == area_mm2(sharp.gaps));
+
+    const ArgentumCornerType type = GENERATE(ArgentumCornerType::Round, ArgentumCornerType::Chamfer);
+    CAPTURE(int(type));
+    shape_corners(walls, part, type, true);
+    // The outer wall has a curve at each corner: 4 in the crossing and 2 beside the arm, where two points take the place of one.
+    size_t before = 0, after = 0;
+    for (const Arachne::ExtrusionLine &line : sharp.walls.front())
+        before += line.size();
+    for (const Arachne::ExtrusionLine &line : walls.walls.front())
+        after += line.size();
+    const size_t corners = shape == 2 ? 2 : 4;
+    if (type == ArgentumCornerType::Chamfer)
+        CHECK(after == before + corners);
+    else
+        CHECK(after >= before + 2 * corners);
+    // What the curves leave goes to infill or gap fill.
+    const double open_before = area_mm2(part) - covered_area(sharp) - area_mm2(sharp.inner_area) - area_mm2(sharp.gaps);
+    const double open_after  = area_mm2(part) - covered_area(walls) - area_mm2(walls.inner_area) - area_mm2(walls.gaps);
+    CHECK(open_after < open_before + 0.1);
+    CHECK(area_mm2(walls.inner_area) + area_mm2(walls.gaps) > area_mm2(sharp.inner_area) + area_mm2(sharp.gaps) + 0.05);
+}
+
+TEST_CASE("Argentum closes the hole that curves leave in a crossing with a loop", "[ArgentumWalls]")
+{
+    const ExPolygons          part   = union_ex(Polygons{ box(0., 9., 20., 11.), box(9., 0., 11., 20.) });
+    const ArgentumWallsParams params = default_params();
+    const ArgentumWalls       sharp  = generate_argentum_walls(part, params);
+    ArgentumWalls             walls  = sharp;
+    shape_corners(walls, part, GENERATE(ArgentumCornerType::Round, ArgentumCornerType::Chamfer), true, {}, params);
+    REQUIRE(walls.walls.size() == 2);
+    const Arachne::ExtrusionLine &loop = walls.walls.back().back();
+    CHECK(walls.walls.back().size() == sharp.walls.back().size() + 1);
+    CHECK(loop.is_closed);
+    CHECK(loop.inset_idx == 1);
+    CHECK(get_extents(loop.toPolygon()).contains(Point::new_scale(10., 10.)));
+    CHECK(area_mm2(part) - covered_area(walls) - area_mm2(walls.gaps) < area_mm2(part) - covered_area(sharp) - area_mm2(sharp.gaps) + 0.1);
+}
+
+// A step as short as a chamfer of the inner walls is long, and sharp corners with gaps between the tips of the walls.
+TEST_CASE("Argentum corners take the place of sharp ones without holes or overlaps", "[ArgentumWalls]")
+{
+    const Polygon step({ Point::new_scale(0., 0.), Point::new_scale(30., 0.), Point::new_scale(30., 11.), Point::new_scale(15., 11.), Point::new_scale(15., 10.), Point::new_scale(0., 10.) });
+    const Polygon notch({ Point::new_scale(0., 0.), Point::new_scale(30., 0.), Point::new_scale(30., 20.), Point::new_scale(18., 20.), Point::new_scale(15., 10.), Point::new_scale(12., 20.), Point::new_scale(0., 20.) });
+    const ExPolygons    part{ ExPolygon(GENERATE_COPY(step, notch)) };
+    const ArgentumWalls sharp = generate_argentum_walls(part, argentum_params(4));
+    ArgentumWalls       walls = sharp;
+    const ArgentumCornerType type        = GENERATE(ArgentumCornerType::Round, ArgentumCornerType::Chamfer);
+    const bool               outer_walls = GENERATE(false, true);
+    CAPTURE(int(type), outer_walls);
+    shape_corners(walls, part, type, outer_walls);
+
+    const auto total = [](const ArgentumWalls &all) { return covered_area(all) + area_mm2(all.inner_area) + area_mm2(all.gaps); };
+    CHECK(area_mm2(walls.inner_area) > area_mm2(sharp.inner_area));
+    CHECK_THAT(total(walls), WithinAbs(total(sharp), 0.25));
+    CHECK(total(walls) < area_mm2(part) + 0.05);
+}
+
+TEST_CASE("Argentum picks the corner type that takes the least time", "[ArgentumWalls]")
+{
+    const ExPolygons    part{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(20., 0.), Point::new_scale(20., 10.), Point::new_scale(10., 10.), Point::new_scale(10., 20.), Point::new_scale(0., 20.) }) };
+    const ArgentumWalls sharp = generate_argentum_walls(part, argentum_params(3));
+    const auto points = [&](const ArgentumCorners::Motion &motion) {
+        ArgentumWalls walls = sharp;
+        shape_corners(walls, part, ArgentumCornerType::Auto, true, motion);
+        return bends_near(walls, 2, Point::new_scale(10., 10.), 2.).size();
+    };
+    // A slow printer loses more time by stopping at the corner than a fast one by staying slow around it.
+    CHECK(points({ 60., 1000., 8., 0., false }) > 3);
+    CHECK(points({ 300., 20000., 8., 0., false }) == 1);
+    // Unless its firmware prints arcs without slowing down.
+    CHECK(points({ 300., 20000., 8., 0., true }) > 3);
+    CHECK(points({ 60., 1000., 0., 0.013, false }) > 3);
+    // Without any limits to go by.
+    CHECK(points({}) > 3);
 }

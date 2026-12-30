@@ -1352,7 +1352,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_field("argentum_max_gap_fill_width", config->opt_enum<ArgentumNarrowSpaces>("argentum_fill_narrow_spaces") == ArgentumNarrowSpaces::Walls, -1,
                  _L("Set \"Fill narrow spaces\" to Walls to use this setting."));
     toggle_field("argentum_corner_walls", config->opt_enum<ArgentumCornerType>("argentum_corner_type") != ArgentumCornerType::Sharp, -1,
-                 _L("Set \"Corner type\" to Round or Chamfer to use this setting."));
+                 _L("Set \"Corner type\" to Round, Chamfer or Auto to use this setting."));
     toggle_field("detect_thin_wall", !has_variable_width_walls(wall_generator), -1,
                  have_argentum ? _L("The Argentum wall generator always detects thin walls.") :
                                  _L("Thin wall detection is unavailable with the Arachne wall generator."));

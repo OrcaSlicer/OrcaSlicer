@@ -3218,7 +3218,7 @@ TEST_CASE("Argentum prints short inner walls together with the longer one beside
 // The hole of a square ring has four inner corners.
 TEST_CASE("Argentum corner type changes the walls it applies to", "[Perimeters]")
 {
-    const std::string type  = GENERATE("sharp", "round", "chamfer");
+    const std::string type  = GENERATE("sharp", "round", "chamfer", "automatic");
     const std::string which = GENERATE("inner_walls", "all_walls");
     CAPTURE(type, which);
     DynamicPrintConfig config = base_config("argentum");
@@ -3242,6 +3242,36 @@ TEST_CASE("Argentum corner type changes the walls it applies to", "[Perimeters]"
     CAPTURE(outer, inner);
     CHECK((outer > 12) == (type != "sharp" && which == "all_walls"));
     CHECK((inner > 24) == (type != "sharp"));
+}
+
+TEST_CASE("Argentum closes the hole that round corners leave where bars cross", "[Perimeters]")
+{
+    // Two walls from each side fill bars of 2 mm.
+    TriangleMesh cross = make_cube(20., 2., 2.), across = make_cube(2., 20., 2.);
+    cross.translate(0.f, 9.f, 0.f);
+    across.translate(9.f, 0.f, 0.f);
+    cross.merge(across);
+    const std::string type = GENERATE("sharp", "round", "chamfer", "automatic");
+    CAPTURE(type);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",                "0.4" },
+        { "outer_wall_line_width",          0.42 },
+        { "inner_wall_line_width",          0.45 },
+        { "wall_loops",                     3 },
+        { "argentum_corner_type",           type },
+        { "argentum_corner_walls",          "all_walls" },
+        { "argentum_min_inner_wall_length", 0 },
+    });
+    Print print;
+    Model model;
+    init_print({ cross }, print, model, config);
+    print.process();
+    size_t inner = 0;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            inner += entity->role() == erPerimeter;
+    CHECK(inner == (type == "round" || type == "chamfer" ? 2 : 1));
 }
 
 // The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the
