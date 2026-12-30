@@ -1739,6 +1739,21 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         return m_compacted_tower_base_z;
     }
 
+    // An M109 without a T word counts for any heater.
+    static bool waits_for_temperature(const std::string &gcode, int heater_id, int temp)
+    {
+        bool        waits = false;
+        GCodeReader reader;
+        reader.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+            float value;
+            if (!line.cmd_is("M109") || (line.has_value('T', value) && int(value) != heater_id))
+                return;
+            if (line.has_value('S', value) || line.has_value('R', value) || line.has_value('C', value))
+                waits |= int(value) == temp;
+        });
+        return waits;
+    }
+
     std::string WipeTowerIntegration::append_tcr2(GCode                             &gcodegen,
                                                   const WipeTower::ToolChangeResult &tcr,
                                                   int                                new_extruder_id,
@@ -1913,6 +1928,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (tcr.crossing_needs_retraction && !tcr.is_finish_first)
             retract_for_crossing(true);
 
+        bool waits_for_interface_temp = false;
         if (toolchange_temp_override > 0) {
             // new_extruder_id is the incoming filament id; resolve its per-variant config column.
             size_t new_fi = gcodegen.get_filament_config_index(new_extruder_id);
@@ -1920,7 +1936,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                                                       : gcodegen.config().nozzle_temperature.get_at(new_fi);
             if (std::abs(tcr.print_z) < EPSILON)
                 base_temp = gcodegen.config().nozzle_temperature_initial_layer.get_at(new_fi);
-            // This pass strips the M109 that OozePrevention::post_toolchange just emitted into
+            // This pass raises or strips the M109 that OozePrevention::post_toolchange just emitted into
             // toolchange_gcode_str, so it must look for the tool index that emission actually
             // wrote -- physical, translated by GCodeWriter::set_temperature -- not the logical
             // id the temperature lookups above use. Matching on the logical id would leave the
@@ -1930,6 +1946,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             const int heater_id = imex_physical_heater_for(
                 gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
             const std::string t_token = " T" + std::to_string(heater_id);
+            waits_for_interface_temp = WipeTower2::wait_for_temp_enabled(gcodegen.m_config) ||
+                                       waits_for_temperature(toolchange_gcode_str, heater_id, interface_temp);
             std::string out;
             out.reserve(toolchange_gcode_str.size());
             size_t pos = 0;
@@ -1964,7 +1982,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                             const std::string s_val = trimmed.substr(s_pos + 1, s_end == std::string::npos ? std::string::npos : s_end - (s_pos + 1));
                             if (!s_val.empty()) {
                                 try {
-                                    skip_line = std::stoi(s_val) == base_temp;
+                                    skip_line = interface_temp != base_temp && std::stoi(s_val) == base_temp;
                                 } catch (...) {
                                     skip_line = false;
                                 }
@@ -1976,13 +1994,17 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                     out.append(line);
                     if (line_end < toolchange_gcode_str.size())
                         out.push_back('\n');
+                } else if (!waits_for_interface_temp) {
+                    out += gcodegen.writer().set_temperature(interface_temp, true, new_extruder_id);
+                    waits_for_interface_temp = true;
                 }
                 pos = line_end + 1;
             }
             toolchange_gcode_str.swap(out);
         }
 
-        if (toolchange_temp_override > 0 && interface_temp > 0) {
+        // Keep the tower's own M109 when nothing else waits for the interface temperature.
+        if (waits_for_interface_temp) {
             const std::string t_token = " T" + std::to_string(new_extruder_id);
             std::string out;
             out.reserve(tcr_rotated_gcode.size());

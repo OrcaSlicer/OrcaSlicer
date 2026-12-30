@@ -964,6 +964,65 @@ TEST_CASE("Toolchange temperature wait moves to the wipe tower when enabled", "[
     }
 }
 
+TEST_CASE("The prime tower waits once for the interface temperature", "[MultiFilament][Regression]")
+{
+    const bool        ooze_prevention = GENERATE(false, true);
+    const std::string macro           = GENERATE("", "M104 S{nozzle_temperature[next_extruder]} T{next_extruder}\nT{next_extruder}",
+                                                 "M109 S{nozzle_temperature[next_extruder]} T{next_extruder}\nT{next_extruder}");
+    const int         interface_temp  = GENERATE(240, 215);
+    CAPTURE(ooze_prevention, macro, interface_temp);
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "gcode_flavor",                                 "klipper" },
+        { "nozzle_diameter",                              "0.4,0.4" },
+        { "printer_extruder_id",                          "1,2" },
+        { "printer_extruder_variant",                     "Direct Drive Standard,Direct Drive Standard" },
+        { "extruder_printable_height",                    "0,0" },
+        { "single_extruder_multi_material",               0 },
+        { "enable_prime_tower",                           1 },
+        { "wipe_tower_x",                                 "50" },
+        { "wipe_tower_y",                                 "50" },
+        { "ooze_prevention",                              ooze_prevention },
+        { "standby_temperature_delta",                    -50 },
+        { "preheat_time",                                 0 },
+        { "enable_tower_interface_features",              1 },
+        { "enable_tower_interface_cooldown_during_tower", 1 },
+        { "nozzle_temperature",                           "215,215" },
+        { "nozzle_temperature_initial_layer",             "215,215" },
+    });
+    config.set_key_value("change_filament_gcode", new ConfigOptionString(macro));
+    config.option<ConfigOptionInts>("filament_tower_interface_print_temp")->values = { interface_temp, interface_temp };
+    // When the interface temperature equals the print temperature, the custom G-code and ooze prevention each keep their own wait.
+    const int expected_waits = interface_temp == 240 ? 1 : int(ooze_prevention) + int(macro.rfind("M109", 0) == 0);
+    const std::string gcode = slice_with_object_overrides({ make_cube(20., 20., 2.), make_cube(20., 20., 2.) }, config,
+                                                          { { { "extruder", 1 } }, { { "extruder", 2 } } });
+
+    // Counts the waits from each tool change on the tower to its first extruding move.
+    int  tool_changes = 0, waits = 0;
+    bool in_block = false, changed = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string raw = line.raw();
+        float temp;
+        if (raw.find("CP TOOLCHANGE START") != std::string::npos) {
+            in_block = true;
+            changed  = false;
+            waits    = 0;
+        } else if (!in_block) {
+            return;
+        } else if (line.cmd_is("T0") || line.cmd_is("T1")) {
+            changed = true;
+        } else if (line.cmd_is("M109") && line.has_value('S', temp)) {
+            CHECK(temp == float(interface_temp));
+            ++waits;
+        } else if (changed && line.extruding(self) && line.dist_XY(self) > 0) {
+            CHECK(waits == expected_waits);
+            ++tool_changes;
+            in_block = false;
+        }
+    });
+    CHECK(tool_changes > 1);
+}
+
 // Priming runs before the first layer is set up, so set_extruder sees no layer at all: its
 // on_first_layer() test is false and print_z is the initial layer height rather than 0. The
 // tower nonetheless blocks on the first layer temperature there, so the pre-heat raised ahead
@@ -1143,11 +1202,7 @@ TEST_CASE("Toolchange temperature commands are unchanged when the wipe tower wai
             { "standby_temperature_delta",              -40 },
             { "preheat_time",                           30 },
             { "preheat_steps",                          1 },
-            // enable_tower_interface_features is deliberately left off: the interface temperature
-            // is observable only through a change_filament_gcode template that reads
-            // new_filament_temp, since append_tcr2 strips the tower's own M109 for it, and the
-            // default template here has none. The option's interface-temp guard is covered by the
-            // enabled-path tests above instead.
+            // enable_tower_interface_features is left off because its waits have their own test above.
             //
             // Distinct enough that a wrong pick between the two is unambiguous in the trace.
             { "nozzle_temperature_initial_layer",       "215,215" },
