@@ -7089,13 +7089,50 @@ TEST_CASE("A Bambu printer with refined detectors offers its spaghetti detector 
     CHECK(object.xcam_spaghetti_detection);
     CHECK(object.xcam_spaghetti_detection_sensitivity == "low");
 
-    // The spaghetti detector alone also takes the place of the AI monitoring row.
+    // The spaghetti detector is offered without the others.
     report("40000000000", 1u << 7);
     CHECK(object.is_support_spaghetti_detection);
     CHECK(object.xcam_disable_ai_detection_display);
 
     report("380000000000", 1u << 7);
     CHECK_FALSE(object.is_support_spaghetti_detection);
+}
+
+TEST_CASE("A Bambu printer's AI monitoring switch follows its model file and the detectors it reports", "[DeviceManager][BBLPrinterAgent]")
+{
+    struct Case
+    {
+        const char* model;
+        const char* firmware;
+        const char* fields;
+        bool        ai_monitoring;
+        bool        spaghetti;
+    };
+    // Every one of these reports printing_monitor, also the printers without AI monitoring. fun bit 42 is the
+    // spaghetti detector of the newer firmware, which reports xcam.cfg and has no AI monitoring switch.
+    const Case c = GENERATE(
+        Case{"BL-P001", "01.09.00.01", R"("fun":"0","xcam":{"printing_monitor":true,"spaghetti_detector":true})", true, false},
+        Case{"BL-P001", "01.01.00.00", R"("fun":"0","xcam":{"printing_monitor":true,"spaghetti_detector":true})", false, false},
+        Case{"C12", "01.04.02.00", R"("xcam":{"printing_monitor":true,"spaghetti_detector":true})", false, false},
+        Case{"O1D", "01.01.02.08", R"("fun":"41AFFF9CFF","xcam":{"printing_monitor":true,"spaghetti_detector":true,"cfg":384})", false, false},
+        Case{"N7", "01.01.00.00", R"("fun":"1C0000000000","xcam":{"printing_monitor":true,"spaghetti_detector":true,"cfg":384})", false, true});
+    CAPTURE(c.model, c.firmware);
+
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    const std::string      dev_id = rig.object->get_dev_id();
+    bbl.set_device_identity(dev_id, c.model);
+    const json version{{"info", {{"command", "get_version"}, {"sequence_id", "1"}, {"result", "success"},
+                                 {"module", json::array({{{"name", "ota"}, {"sw_ver", c.firmware}}})}}}};
+    // The model file is read for the firmware, which the printer may name only after its first status.
+    ingest_bambu_status(rig, bbl, c.fields);
+    REQUIRE(bbl.ingest_opcp(dev_id, "lan", version.dump()).status == 0);
+    ingest_bambu_status(rig, bbl, c.fields);
+
+    const MachineObject& object = *rig.object;
+    CHECK((rig.object->GetConfig()->SupportAIMonitor() && !object.xcam_disable_ai_detection_display) == c.ai_monitoring);
+    CHECK(object.is_support_spaghetti_detection == c.spaghetti);
 }
 
 TEST_CASE("An OPCP printer's AI monitoring flag does not offer the spaghetti detector", "[DeviceManager][OPCP]")
