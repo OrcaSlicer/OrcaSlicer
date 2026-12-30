@@ -302,6 +302,7 @@ static void delete_buffers(unsigned int& id)
 // ORCA: the opaque depth, then the accumulated colors of the translucent segments, see render_translucent().
 // Past the units render_segments() and the shadow map take.
 static constexpr int TRANSLUCENT_TEXTURE_UNIT = 5;
+#endif // ENABLE_OPENGL_ES
 
 // ORCA: the source with a #define after its #version line
 static std::string with_define(const char* source, const char* define)
@@ -310,7 +311,6 @@ static std::string with_define(const char* source, const char* define)
     const size_t body = src.find('\n') + 1;
     return src.substr(0, body) + "#define " + define + "\n" + src.substr(body);
 }
-#endif // ENABLE_OPENGL_ES
 
 static const std::array<Color, size_t(EGCodeExtrusionRole::COUNT)> DEFAULT_EXTRUSION_ROLES_COLORS = { {
     { 230, 179, 179 }, // None
@@ -787,6 +787,26 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
     clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
 }
 
+void ViewerImpl::ShadedSegmentsUniforms::init(unsigned int shader_id)
+{
+    SegmentsUniforms::init(shader_id);
+    shadow_map       = glGetUniformLocation(shader_id, "shadow_map");
+    shadow_light_vp  = glGetUniformLocation(shader_id, "shadow_light_vp");
+    shadow_intensity = glGetUniformLocation(shader_id, "shadow_intensity");
+    shadow_map_texel = glGetUniformLocation(shader_id, "shadow_map_texel");
+    exposure         = glGetUniformLocation(shader_id, "exposure");
+    saturation       = glGetUniformLocation(shader_id, "saturation");
+    light_top_dir    = glGetUniformLocation(shader_id, "light_top_dir");
+    gloss            = glGetUniformLocation(shader_id, "gloss_strength");
+    layer_colors.init(shader_id);
+#ifndef ENABLE_OPENGL_ES
+    oit_pass        = glGetUniformLocation(shader_id, "oit_pass");
+    opaque_depth    = glGetUniformLocation(shader_id, "opaque_depth");
+    front_depth     = glGetUniformLocation(shader_id, "front_depth");
+    oit_depth_range = glGetUniformLocation(shader_id, "oit_depth_range");
+#endif // ENABLE_OPENGL_ES
+}
+
 void ViewerImpl::init(const std::string& opengl_context_version)
 {
     if (m_initialized)
@@ -805,14 +825,17 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     }
 
     // segments shader
+    // ORCA: section view - a separate program, as writing gl_FragDepth turns off the early depth test
 #ifdef ENABLE_OPENGL_ES
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader_ES, Segments_Fragment_Shader_ES);
+    const std::string section_vs = with_define(Segments_Vertex_Shader_ES, "SECTION_VIEW");
+    const std::string section_fs = with_define(Segments_Fragment_Shader_ES, "SECTION_VIEW");
+    m_segments_section_shader_id = init_shader("segments_section", section_vs.c_str(), section_fs.c_str());
 #else
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader, Segments_Fragment_Shader, { "fragment_color", "oit_reveal", "oit_front" });
-    m_uni_segments_oit_pass_id        = glGetUniformLocation(m_segments_shader_id, "oit_pass");
-    m_uni_segments_opaque_depth_id    = glGetUniformLocation(m_segments_shader_id, "opaque_depth");
-    m_uni_segments_front_depth_id     = glGetUniformLocation(m_segments_shader_id, "front_depth");
-    m_uni_segments_oit_depth_range_id = glGetUniformLocation(m_segments_shader_id, "oit_depth_range");
+    const std::string section_vs = with_define(Segments_Vertex_Shader, "SECTION_VIEW");
+    const std::string section_fs = with_define(Segments_Fragment_Shader, "SECTION_VIEW");
+    m_segments_section_shader_id = init_shader("segments_section", section_vs.c_str(), section_fs.c_str(), { "fragment_color", "oit_reveal", "oit_front" });
     m_translucent_composite_shader_id = init_shader("translucent_composite", Translucent_Composite_Vertex_Shader, Translucent_Composite_Fragment_Shader);
     m_uni_translucent_composite_accum_tex_id  = glGetUniformLocation(m_translucent_composite_shader_id, "accum_tex");
     m_uni_translucent_composite_reveal_tex_id = glGetUniformLocation(m_translucent_composite_shader_id, "reveal_tex");
@@ -826,16 +849,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
 #endif // ENABLE_OPENGL_ES
 
     m_uni_segments.init(m_segments_shader_id);
-    // ORCA: realistic view
-    m_uni_segments_shadow_map_id             = glGetUniformLocation(m_segments_shader_id, "shadow_map");
-    m_uni_segments_shadow_light_vp_id        = glGetUniformLocation(m_segments_shader_id, "shadow_light_vp");
-    m_uni_segments_shadow_intensity_id       = glGetUniformLocation(m_segments_shader_id, "shadow_intensity");
-    m_uni_segments_shadow_map_texel_id       = glGetUniformLocation(m_segments_shader_id, "shadow_map_texel");
-    m_uni_segments_exposure_id               = glGetUniformLocation(m_segments_shader_id, "exposure");
-    m_uni_segments_saturation_id             = glGetUniformLocation(m_segments_shader_id, "saturation");
-    m_uni_segments_light_top_dir_id          = glGetUniformLocation(m_segments_shader_id, "light_top_dir");
-    m_uni_segments_gloss_id                  = glGetUniformLocation(m_segments_shader_id, "gloss_strength");
-    m_uni_segments_layer_colors.init(m_segments_shader_id);
+    m_uni_segments_section.init(m_segments_section_shader_id);
     glcheck();
     assert(m_uni_segments.view_matrix != -1 &&
            m_uni_segments.projection_matrix != -1 &&
@@ -948,6 +962,10 @@ void ViewerImpl::shutdown()
     if (m_segments_shader_id != 0) {
         glsafe(glDeleteProgram(m_segments_shader_id));
         m_segments_shader_id = 0;
+    }
+    if (m_segments_section_shader_id != 0) {
+        glsafe(glDeleteProgram(m_segments_section_shader_id));
+        m_segments_section_shader_id = 0;
     }
     if (m_segments_caster_shader_id != 0) {
         glsafe(glDeleteProgram(m_segments_caster_shader_id));
@@ -2420,15 +2438,19 @@ void ViewerImpl::update_heights_widths()
 
 void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projection_matrix, const Vec3& camera_position, bool translucent)
 {
+    // ORCA: section view - the translucent segments write no depth, so a discard is safe in their passes
+    const bool section = !translucent && (m_clipping_plane[0] != 0.0f || m_clipping_plane[1] != 0.0f || m_clipping_plane[2] != 0.0f);
+    ShadedSegmentsUniforms& shaded_uni = section ? m_uni_segments_section : m_uni_segments;
+    const unsigned int shaded_shader_id = section ? m_segments_section_shader_id : m_segments_shader_id;
     // ORCA: realistic view. The shadow caster pass draws depth only, as does the first order independent pass.
 #ifndef ENABLE_OPENGL_ES
     const bool depth_only = m_translucent_pass == 1;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : m_uni_segments;
+    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : shaded_shader_id;
+    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : shaded_uni;
 #else
     const bool depth_only = false;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : m_uni_segments;
+    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : shaded_shader_id;
+    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : shaded_uni;
 #endif // ENABLE_OPENGL_ES
     if (shader_id == 0)
         return;
@@ -2468,20 +2490,20 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 #endif // ENABLE_OPENGL_ES
     if (!m_rendering_shadow_casters && !depth_only) {
         // ORCA: realistic view
-        glsafe(glUniform1i(m_uni_segments_shadow_map_id, m_shadow_map_texture_unit));
-        glsafe(glUniformMatrix4fv(m_uni_segments_shadow_light_vp_id, 1, GL_FALSE, m_shadow_light_vp.data()));
-        glsafe(glUniform1f(m_uni_segments_shadow_intensity_id, m_shadow_intensity));
-        glsafe(glUniform1f(m_uni_segments_shadow_map_texel_id, m_shadow_map_texel));
-        glsafe(glUniform1f(m_uni_segments_exposure_id, m_exposure));
-        glsafe(glUniform1f(m_uni_segments_saturation_id, m_saturation));
-        glsafe(glUniform3fv(m_uni_segments_light_top_dir_id, 1, m_light_top_dir.data()));
-        glsafe(glUniform1f(m_uni_segments_gloss_id, m_gloss ? 0.6f : 0.0f));
-        set_layer_colors(m_uni_segments_layer_colors);
+        glsafe(glUniform1i(shaded_uni.shadow_map, m_shadow_map_texture_unit));
+        glsafe(glUniformMatrix4fv(shaded_uni.shadow_light_vp, 1, GL_FALSE, m_shadow_light_vp.data()));
+        glsafe(glUniform1f(shaded_uni.shadow_intensity, m_shadow_intensity));
+        glsafe(glUniform1f(shaded_uni.shadow_map_texel, m_shadow_map_texel));
+        glsafe(glUniform1f(shaded_uni.exposure, m_exposure));
+        glsafe(glUniform1f(shaded_uni.saturation, m_saturation));
+        glsafe(glUniform3fv(shaded_uni.light_top_dir, 1, m_light_top_dir.data()));
+        glsafe(glUniform1f(shaded_uni.gloss, m_gloss ? 0.6f : 0.0f));
+        set_layer_colors(shaded_uni.layer_colors);
 #ifndef ENABLE_OPENGL_ES
-        glsafe(glUniform1i(m_uni_segments_oit_pass_id, m_translucent_pass));
-        glsafe(glUniform1i(m_uni_segments_opaque_depth_id, TRANSLUCENT_TEXTURE_UNIT));
-        glsafe(glUniform1i(m_uni_segments_front_depth_id, TRANSLUCENT_TEXTURE_UNIT + 1));
-        glsafe(glUniform2fv(m_uni_segments_oit_depth_range_id, 1, m_oit_depth_range.data()));
+        glsafe(glUniform1i(shaded_uni.oit_pass, m_translucent_pass));
+        glsafe(glUniform1i(shaded_uni.opaque_depth, TRANSLUCENT_TEXTURE_UNIT));
+        glsafe(glUniform1i(shaded_uni.front_depth, TRANSLUCENT_TEXTURE_UNIT + 1));
+        glsafe(glUniform2fv(shaded_uni.oit_depth_range, 1, m_oit_depth_range.data()));
 #endif // ENABLE_OPENGL_ES
     }
 
