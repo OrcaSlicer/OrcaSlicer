@@ -6,6 +6,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include <future>
+#include "libslic3r/Memory.hpp"
 #include "GUI_App.hpp"
 #ifdef __APPLE__
 #include "MacUpdater.hpp"
@@ -82,6 +83,9 @@
 #include "slic3r/GUI/Operations/PluginOps.hpp"
 #include "slic3r/GUI/Operations/PreferenceOps.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include <optional>
 #include "slic3r/GUI/UserNotification.hpp"
 #include <map>
@@ -1174,9 +1178,11 @@ void GUI_App::post_init()
     std::string log_addr = data_dir();
     if (!log_addr.empty()) {
         auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
+        boost::system::error_code log_folder_ec;
+        if (boost::filesystem::is_directory(log_folder, log_folder_ec)) {
            std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+           // An empty range when the folder cannot be listed.
+           for (auto& it : boost::filesystem::directory_iterator(log_folder, log_folder_ec)) {
                auto temp_path = it.path();
                try {
                    if (it.status().type() == boost::filesystem::regular_file) {
@@ -1276,6 +1282,11 @@ void GUI_App::shutdown()
     }
 
     if (m_is_recreating_gui) return;
+    if (m_idle_memory_trim_timer) {
+        m_idle_memory_trim_timer->Stop();
+        delete m_idle_memory_trim_timer;
+        m_idle_memory_trim_timer = nullptr;
+    }
     stop_http_server();
     set_closing(true);
     Slic3r::PluginManager::instance().set_shutting_down();
@@ -2753,8 +2764,11 @@ void GUI_App::init_app_config()
         const boost::filesystem::path data_dir_path(default_data_dir());
         migrate_flatpak_legacy_datadir(data_dir_path);
         set_data_dir(data_dir_path.string());
-        if (!boost::filesystem::exists(data_dir_path))
-            boost::filesystem::create_directory(data_dir_path);
+        boost::system::error_code data_dir_ec;
+        boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+        if (data_dir_ec)
+            throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                   data_dir_path.string(), data_dir_ec.message()));
 #else
         // Orca: check if data_dir folder exists in application folder use it if it exists
         // Note:wxStandardPaths::Get().GetExecutablePath() return following paths
@@ -2776,9 +2790,11 @@ void GUI_App::init_app_config()
             //BBS create folder if not exists
             boost::filesystem::path data_dir_path(data_dir);
             set_data_dir(data_dir);
-            if (!boost::filesystem::exists(data_dir_path)){
-                boost::filesystem::create_directory(data_dir_path);
-            }
+            boost::system::error_code data_dir_ec;
+            boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+            if (data_dir_ec)
+                throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                       data_dir_path.string(), data_dir_ec.message()));
         }
 #endif
 
@@ -3962,6 +3978,9 @@ bool GUI_App::on_init_inner()
 
     Bind(wxEVT_IDLE, [this](wxIdleEvent& event)
     {
+        // The handlers bound before this one, such as the MCP inspector's, need the event too.
+        event.Skip();
+
         bool curr_studio_active = this->is_studio_active();
         if (m_studio_active != curr_studio_active) {
             if (curr_studio_active) {
@@ -4010,6 +4029,16 @@ bool GUI_App::on_init_inner()
             app_config->save();
 
     });
+
+    m_idle_memory_trim_timer = new wxTimer();
+    m_idle_memory_trim_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        if (m_post_initialized && this->input_idle_ms() >= 10000) {
+            if (!plater_ || !plater_->is_slicing_any()) {
+                Slic3r::trim_process_memory();
+            }
+        }
+    });
+    m_idle_memory_trim_timer->Start(30000);
 
     m_initialized = true;
 
@@ -5294,7 +5323,7 @@ void GUI_App::ShowUserLogin(bool show, const std::string& provider)
         try {
             delete login_dlg;
             auto cloud_agent = m_agent->get_cloud_agent(provider);
-            login_dlg        = new ZUserLogin(cloud_agent);
+            login_dlg        = new ZUserLogin(cloud_agent, provider);
             login_dlg->ShowModal();
         } catch (std::exception &) {
             ;
@@ -5503,13 +5532,28 @@ void GUI_App::load_gcode(wxWindow* parent, wxString& input_file) const
         input_file = dialog.GetPath();
 }
 
-wxString GUI_App::transition_tridid(int trid_id) const
+wxString GUI_App::transition_tridid(int trid_id, const MachineObject* obj) const
 {
-    if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
-    {
-        assert(0);
-        return _L("Ext");
+    // On a direct-connected rack, rack AMS slot i and external spool 255 - i feed the hotend at position i.
+    // Label them by that position, counted from 1, as Bambu Studio does; other AMS units keep their labels.
+    const auto rack = obj ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
+    if (rack && rack->IsDirectConnectedRack()) {
+        const int ext_pos = VIRTUAL_TRAY_MAIN_ID - trid_id;
+        if (ext_pos >= 0 && ext_pos < rack->GetTotalRackNozzleCount())
+            // TRN Label of the external spool that feeds the rack hotend with this number, e.g. "3-Ext".
+            return wxString::Format(_L("%d-Ext"), ext_pos + 1);
+
+        const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
+        const auto tray     = tray_map.find(trid_id);
+        if (tray != tray_map.end()) {
+            const DevAms* ams = obj->GetFilaSystem()->GetAmsById(std::to_string(tray->second.first));
+            if (ams && ams->IsRackConnected())
+                return wxString::Format("%d", tray->second.second + 1);
+        }
     }
+
+    if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
+        return _L("Ext");
 
     wxString maping_dict[] = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
 
@@ -9792,6 +9836,21 @@ int GUI_App::FilterEvent(wxEvent& event)
     if ((!event.IsCommandEvent() && (event.GetEventCategory() & wxEVT_CATEGORY_USER_INPUT)) ||
         (event.GetEventType() == wxEVT_SIZE && event.GetEventObject() == mainframe))
         m_last_input = std::chrono::steady_clock::now();
+#ifdef __APPLE__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries an open dialog; AppKit keeps
+    // a child window above its parent. Every wxDialog, not only DPIDialog, sends this event once Show(true)
+    // has put it on screen. wx detaches the window in Show(false) and on destroy.
+    if (event.GetEventType() == wxEVT_INIT_DIALOG) {
+        auto* dialog = dynamic_cast<wxDialog*>(event.GetEventObject());
+        if (dialog && dialog->IsShown()) {
+            wxWindow* owner = wxGetTopLevelParent(dialog->GetParent());
+            if (!owner && dialog->IsModal())
+                owner = GetTopWindow();
+            if (owner && owner != dialog && owner->IsShown())
+                keep_window_above(dialog->GetHandle(), owner->GetHandle(), true);
+        }
+    }
+#endif
     return Event_Skip;
 }
 

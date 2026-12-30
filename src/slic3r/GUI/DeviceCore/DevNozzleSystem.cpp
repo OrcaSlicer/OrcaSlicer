@@ -48,6 +48,7 @@ NozzleFlowType DevNozzle::ToNozzleFlowType(const NozzleVolumeType& type)
         case NozzleVolumeType::nvtStandard:    return NozzleFlowType::S_FLOW;
         case NozzleVolumeType::nvtHighFlow:    return NozzleFlowType::H_FLOW;
         case NozzleVolumeType::nvtTPUHighFlow: return NozzleFlowType::U_FLOW;
+        case NozzleVolumeType::nvtTPU285:      return NozzleFlowType::T_FLOW;
         case NozzleVolumeType::nvtE3DHighFlow: return NozzleFlowType::E_FLOW;
         default: return NozzleFlowType::NONE_FLOWTYPE;
     }
@@ -59,6 +60,7 @@ NozzleVolumeType DevNozzle::ToNozzleVolumeType(const NozzleFlowType& type)
         case NozzleFlowType::S_FLOW: return NozzleVolumeType::nvtStandard;
         case NozzleFlowType::H_FLOW: return NozzleVolumeType::nvtHighFlow;
         case NozzleFlowType::U_FLOW: return NozzleVolumeType::nvtTPUHighFlow;
+        case NozzleFlowType::T_FLOW: return NozzleVolumeType::nvtTPU285;
         case NozzleFlowType::E_FLOW: return NozzleVolumeType::nvtE3DHighFlow;
         default: {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << "nozzle flow type None convert to nozzle volume type Standard";
@@ -73,6 +75,7 @@ wxString DevNozzle::GetNozzleFlowTypeStr(NozzleFlowType type)
     case NozzleFlowType::H_FLOW: return _L("High Flow");
     case NozzleFlowType::S_FLOW: return _L("Standard");
     case NozzleFlowType::U_FLOW: return _L("TPU High Flow");
+    case NozzleFlowType::T_FLOW: return _L("TPU285");
     case NozzleFlowType::E_FLOW: return _L("E3D High Flow");
     default: break;
     }
@@ -88,6 +91,7 @@ std::string DevNozzle::GetNozzleFlowTypeString(NozzleFlowType type)
         case NozzleFlowType::H_FLOW: return "High Flow";
         case NozzleFlowType::S_FLOW: return "Standard";
         case NozzleFlowType::U_FLOW: return "TPU High Flow";
+        case NozzleFlowType::T_FLOW: return "TPU285";
         case NozzleFlowType::E_FLOW: return "E3D High Flow";
         default: return "Unknown";
     }
@@ -101,6 +105,7 @@ std::string DevNozzle::ToNozzleFlowString(const NozzleFlowType& type)
         case NozzleFlowType::S_FLOW: return "Standard";
         case NozzleFlowType::H_FLOW: return "High Flow";
         case NozzleFlowType::U_FLOW: return "TPU High Flow";
+        case NozzleFlowType::T_FLOW: return "TPU285";
         case NozzleFlowType::E_FLOW: return "E3D High Flow";
         default: return std::string();
     }
@@ -173,6 +178,11 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
     }
 
     return DevFirmwareVersionInfo();
+}
+
+std::string DevNozzle::GetSerialNumber() const
+{
+    return m_sn.empty() ? GetFirmwareInfo().sn : m_sn;
 }
 
 // ---- DevNozzle: location ----------------------------------------------------------------------------
@@ -301,6 +311,15 @@ const std::vector<DevNozzle> DevNozzleSystem::CollectNozzles(int ext_loc, Nozzle
     }
 
     return result;
+}
+
+bool DevNozzleSystem::IsMatchingHotendAt(int addr_id, NozzleFlowType flow_type, float diameter) const
+{
+    for (const DevNozzle& nozzle : CollectNozzles(MAIN_EXTRUDER_ID, flow_type, diameter)) {
+        if (nozzle.GetAddrId() == addr_id)
+            return true;
+    }
+    return false;
 }
 
 std::vector<MultiNozzleUtils::NozzleGroupInfo> DevNozzleSystem::GetNozzleGroups() const
@@ -443,6 +462,7 @@ static std::unordered_map<std::string, NozzleFlowType> _str2_nozzle_flow_type = 
     {"X", NozzleFlowType::S_FLOW},
     {"E", NozzleFlowType::H_FLOW}, // E3D high-flow
     {"U", NozzleFlowType::U_FLOW}, // TPU 1.75 high-flow -> nvtTPUHighFlow
+    {"T", NozzleFlowType::T_FLOW}, // TPU 2.85 -> nvtTPU285
     {"B", NozzleFlowType::E_FLOW}, // E3D High Flow -> nvtE3DHighFlow
 };
 
@@ -661,6 +681,9 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_current_temp = DevUtil::get_flag_bits(temp, 0, 16);
                 nozzle_obj.m_target_temp  = DevUtil::get_flag_bits(temp, 16, 16);
             }
+            if (njon.contains("sn") && njon["sn"].is_string()) {
+                nozzle_obj.m_sn = njon["sn"].get<std::string>();
+            }
             if (njon.contains("c_t") && njon["c_t"].is_number_integer()) {
                 nozzle_obj.m_nozzle_switch_count = njon["c_t"].get<int>();
             }
@@ -701,6 +724,15 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
         if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
     }
     return std::nullopt;
+}
+
+DevNozzle DevNozzleSystem::GetNozzleByIdCode(int id_code) const
+{
+    if (id_code >= RACK_NOZZLE_POS_BASE && m_nozzle_rack->IsDirectConnectedRack()) {
+        // a hotend the toolhead picked up keeps its address but leaves the rack map
+        return GetNozzleByAddrId(id_code - RACK_NOZZLE_POS_BASE).value_or(DevNozzle());
+    }
+    return GetNozzleByPosId(id_code);
 }
 
 std::optional<int> DevNozzleSystem::GetMountedNozzleAddrId(int ext_id) const
@@ -803,29 +835,41 @@ std::vector<DevNozzleSystem::RackHotendSlot> DevNozzleSystem::GetRackHotendSlots
     return slots;
 }
 
-// The other direction: slot n of the rack's own AMS and external spool 255 - n feed hotend n; any other AMS
-// feeds the hotend that lists it in bind_ams. The hotend may be in the rack or on the toolhead.
-std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+bool DevNozzleSystem::IsRackOnSoleExtruder() const
+{
+    return m_nozzle_rack->IsDirectConnectedRack() && m_owner && !m_owner->is_multi_extruders();
+}
+
+// The other direction: slot n of the rack's own AMS and external spool 255 - n feed position n; any other AMS
+// feeds the hotend that lists it in bind_ams.
+std::optional<int> DevNozzleSystem::GetRackPositionByBindSlot(const DevAmsSlotId& slot) const
 {
     if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
     auto fila_sys = m_owner->GetFilaSystem();
     if (!fila_sys) { return std::nullopt; }
 
-    auto existing = [this](int addr) -> std::optional<int> {
-        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount() && GetNozzleByAddrId(addr)) { return addr; }
+    auto in_rack = [this](int addr) -> std::optional<int> {
+        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount()) { return addr; }
         return std::nullopt;
     };
 
-    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return existing(255 - slot.first); }
+    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return in_rack(255 - slot.first); }
 
     const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
     if (!ams) { return std::nullopt; }
-    if (ams->IsRackConnected()) { return existing(slot.second); }
+    if (ams->IsRackConnected()) { return in_rack(slot.second); }
 
     for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
         const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
         if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
     }
     return std::nullopt;
+}
+
+// The hotend may be in the rack or on the toolhead. Empty when the position the slot feeds holds none.
+std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+{
+    const std::optional<int> addr = GetRackPositionByBindSlot(slot);
+    return addr && GetNozzleByAddrId(*addr) ? addr : std::nullopt;
 }
 };

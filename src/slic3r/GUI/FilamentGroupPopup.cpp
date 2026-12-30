@@ -1,5 +1,7 @@
 #include "FilamentGroupPopup.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
+#include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "wx/dcgraph.h"
 #include "I18N.hpp"
@@ -39,12 +41,7 @@ static const wxColour LabelDisableColor = wxColour("#ACACAC");
 static const wxColour GreyColor = wxColour("#6B6B6B");
 static const wxColour BackGroundColor = wxColour("#FFFFFF");
 
-static bool should_pop_up()
-{
-    const auto &preset_bundle    = wxGetApp().preset_bundle;
-    if (!preset_bundle->is_bbl_vendor()) return false;
-    return preset_bundle->get_printer_extruder_count() > 1;
-}
+static bool should_pop_up() { return selected_printer_shows_filament_map(); }
 
 static FilamentMapMode get_prefered_map_mode()
 {
@@ -282,7 +279,7 @@ void FilamentGroupPopup::Init()
         m_mode = fmmAutoForFlush;
     }
     else if (m_slice_all) {
-        // reset the filament map mode in slice all mode
+        // reset the filament map mode in slice all mode, unless a plate's filaments do not fit its rack
         SetFilamentMapMode(m_mode);
     }
 
@@ -308,27 +305,45 @@ void FilamentGroupPopup::tryPopup(Plater* plater,PartPlate* partplate,bool slice
 FilamentMapMode FilamentGroupPopup::GetFilamentMapMode() const
 {
     const auto& proj_config = wxGetApp().preset_bundle->project_config;
-    if (m_sync_plate)
-        return partplate_ref->get_real_filament_map_mode(proj_config);
-
-    return plater_ref->get_global_filament_map_mode();
+    const FilamentMapMode mode = m_sync_plate ? partplate_ref->get_real_filament_map_mode(proj_config) :
+                                                plater_ref->get_global_filament_map_mode();
+    // The Custom button stands for both kinds of custom map.
+    return mode == fmmNozzleManual ? fmmManual : mode;
 }
 
-void FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode mode)
+wxString FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode shown_mode)
 {
-    if (m_sync_plate) {
-        if (m_slice_all) {
-            auto plate_list = plater_ref->get_partplate_list().get_plate_list();
-            for (int i = 0; i < plate_list.size(); ++i) {
-                plate_list[i]->set_filament_map_mode(mode);
-            }
-        }
-        else {
-            partplate_ref->set_filament_map_mode(mode);
-        }
-        return;
+    // The Custom button keeps a custom map of either kind, and starts the printer's kind otherwise.
+    const auto mode_for = [shown_mode](FilamentMapMode current) {
+        if (shown_mode != fmmManual)
+            return shown_mode;
+        return current == fmmManual || current == fmmNozzleManual ? current : selected_printer_custom_map_mode();
+    };
+    if (!m_sync_plate) {
+        plater_ref->set_global_filament_map_mode(mode_for(plater_ref->get_global_filament_map_mode()));
+        return {};
     }
-    plater_ref->set_global_filament_map_mode(mode);
+    std::vector<PartPlate *> plates{partplate_ref};
+    if (m_slice_all)
+        plates = plater_ref->get_partplate_list().get_plate_list();
+    // Place the filaments of every plate before changing one, so that a plate they do not fit leaves all as they are.
+    std::map<PartPlate *, CustomRackMap> new_maps;
+    for (PartPlate *plate : plates) {
+        const FilamentMapMode old_mode = plate->get_filament_map_mode();
+        if (old_mode == fmmNozzleManual || mode_for(old_mode) != fmmNozzleManual)
+            continue;
+        CustomRackMap map = new_custom_rack_map(*plate);
+        if (!map.error.empty())
+            return m_slice_all ? wxString::Format(_L("Plate %d:\n"), plate->get_index() + 1) + map.error : map.error;
+        new_maps[plate] = std::move(map);
+    }
+    for (PartPlate *plate : plates) {
+        // The map goes after the mode, since a change of mode clears it.
+        plate->set_filament_map_mode(mode_for(plate->get_filament_map_mode()));
+        if (const auto map = new_maps.find(plate); map != new_maps.end())
+            set_custom_rack_map(*plate, map->second);
+    }
+    return {};
 }
 
 
@@ -342,8 +357,13 @@ void FilamentGroupPopup::OnRadioBtn(int idx)
     if (mode_list.at(idx) == FilamentMapMode::fmmAutoForMatch && !m_connected)
         return;
     if (m_mode != mode_list.at(idx)) {
+        if (const wxString error = SetFilamentMapMode(mode_list.at(idx)); !error.empty()) {
+            // Not from the click itself: the popup has to close and give up the mouse first.
+            Dismiss();
+            wxGetApp().CallAfter([error] { MessageDialog(wxGetApp().mainframe, error, _L("Custom Mode"), wxICON_WARNING | wxOK).ShowModal(); });
+            return;
+        }
         m_mode = mode_list.at(idx);
-        SetFilamentMapMode(m_mode);
         plater_ref->update();
         UpdateButtonStatus(m_mode);
     }

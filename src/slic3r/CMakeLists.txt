@@ -67,12 +67,31 @@ set(SLIC3R_GUI_SOURCES
     GUI/BuildCommit.hpp
     GUI/CrealityDiscoveryDialog.cpp
     GUI/CrealityDiscoveryDialog.hpp
+    GUI/CalibCornering.cpp
+    GUI/CalibFlowRate.cpp
+    GUI/CalibInputShapingDamp.cpp
+    GUI/CalibInputShapingFreq.cpp
+    GUI/CalibMaxVolSpeed.cpp
+    GUI/CalibPressureAdvance.cpp
+    GUI/CalibRetraction.cpp
+    GUI/CalibTempTower.cpp
+    GUI/CalibVFA.cpp
     GUI/calib_dlg.cpp
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
     GUI/Calibration.hpp
+    GUI/CalibrationBuiltinBase.cpp
+    GUI/CalibrationBuiltins.cpp
+    GUI/CalibrationBuiltins.hpp
+    GUI/CalibrationBuiltinsHelpers.cpp
+    GUI/CalibrationBuiltinsHelpers.hpp
+    GUI/CalibrationDeviceCalibrations.cpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
+    GUI/CalibrationInterface.hpp
+    GUI/CalibrationPrinterCalibrations.cpp
+    GUI/CalibrationRegistry.cpp
+    GUI/CalibrationRegistry.hpp
     GUI/CalibrationWizardCaliPage.cpp
     GUI/CalibrationWizardCaliPage.hpp
     GUI/CalibrationWizard.cpp
@@ -85,6 +104,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CalibrationWizardSavePage.hpp
     GUI/CalibrationWizardStartPage.cpp
     GUI/CalibrationWizardStartPage.hpp
+    GUI/HostedCalibrationPage.cpp
+    GUI/HostedCalibrationPage.hpp
     GUI/CaliHistoryDialog.cpp
     GUI/CaliHistoryDialog.hpp
     GUI/Camera.cpp
@@ -474,6 +495,10 @@ set(SLIC3R_GUI_SOURCES
     GUI/KBShortcutsDialog.hpp
     GUI/KeyChord.cpp
     GUI/KeyChord.hpp
+    GUI/LaneFeedsDialog.cpp
+    GUI/LaneFeedsDialog.hpp
+    GUI/LaneFeedsModel.cpp
+    GUI/LaneFeedsModel.hpp
     GUI/Lazy.cpp
     GUI/Lazy.hpp
     GUI/LazyPage.cpp
@@ -722,6 +747,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Widgets/CheckList.hpp
     GUI/Widgets/ComboBox.cpp
     GUI/Widgets/ComboBox.hpp
+    GUI/Widgets/ConnectionLines.cpp
+    GUI/Widgets/ConnectionLines.hpp
     GUI/Widgets/DialogButtons.cpp
     GUI/Widgets/DialogButtons.hpp
     GUI/Widgets/DropDown.cpp

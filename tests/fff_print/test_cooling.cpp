@@ -5,6 +5,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "catch2/catch_message.hpp"
 #include "test_helpers.hpp"
 
 #include <algorithm>
@@ -92,7 +93,10 @@ TEST_CASE("Cooling removes only already emitted forced Z restores", "[Cooling][R
                        "G1 Z4.2 F1200\nG1 Z4.2 F1800\n"));
 
     CAPTURE(input);
-    const std::string gcode = buffer.process_layer(std::string(input), 0, true);
+    auto layer = buffer.read_layer(std::string(input), 0, true);
+    REQUIRE(layer);
+    buffer.slow_down_layer(*layer);
+    const std::string gcode = buffer.write_layer(*layer);
     const size_t moves = gcode.find("G1 ");
     REQUIRE(moves != std::string::npos);
     CHECK(gcode.substr(moves) == expected);
@@ -624,4 +628,31 @@ TEST_CASE("Layer cooling slowdown keeps outer walls out of the resonance avoidan
     REQUIRE(with.size() == without.size());
     for (size_t i = 0; i < with.size(); ++i)
         CHECK(with[i].time > 0.99 * std::min(without[i].time, minimum_layer_time));
+}
+
+// Some printers, such as the P3C, have a second auxiliary fan (P10) that has to run with the auxiliary fan (P2).
+// sync_auxiliary_fan_to_second_fan gives it the auxiliary fan's speed.
+TEST_CASE("The second auxiliary fan follows the auxiliary fan when synchronised", "[Cooling]")
+{
+    const bool sync = GENERATE(false, true);
+    CAPTURE(sync);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "auxiliary_fan", 1 },
+        { "additional_cooling_fan_speed", "70" },
+        { "sync_auxiliary_fan_to_second_fan", sync },
+    });
+    std::istringstream gcode(slice({ cube(10) }, config));
+    std::vector<std::string> auxiliary, second;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line.rfind("M106 P2 S", 0) == 0)
+            auxiliary.push_back(line.substr(8, line.find_first_of(" ;", 9) - 8));
+        else if (line.rfind("M106 P10 S", 0) == 0)
+            second.push_back(line.substr(9, line.find_first_of(" ;", 10) - 9));
+    }
+    REQUIRE_FALSE(auxiliary.empty());
+    if (sync)
+        CHECK(second == auxiliary);
+    else
+        CHECK(second.empty());
 }

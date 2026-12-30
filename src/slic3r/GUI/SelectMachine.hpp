@@ -315,6 +315,7 @@ private:
     int                                 m_timeout_count{0};
     int                                 m_print_error_code{0};
     bool                                m_is_in_sending_mode{ false };
+    bool                                m_flow_cali_locked{ false }; // Orca: Off and greyed out for a print whose filaments can't be calibrated automatically
     bool                                m_ams_mapping_res{ false };
     bool                                m_ams_mapping_valid{ false };
     bool                                m_export_3mf_cancel{ false };
@@ -528,6 +529,7 @@ public:
     bool has_timelapse_warning(wxString& msg);
     bool has_timelapse_warning() { wxString msg; return has_timelapse_warning(msg);};
     bool can_support_pa_auto_cali();
+    wxString get_auto_flow_cali_prohibition(MachineObject* obj) const; // Orca: why flow calibration is locked Off, if it is
     bool is_same_printer_model();
     bool is_blocking_printing(MachineObject* obj_);
     bool is_nozzle_hrc_matched(const DevExtder* extruder, std::string& filament_type) const;
@@ -563,6 +565,8 @@ public:
     // Compare the slicing file's nozzle requirements (validity, flow, diameter) against the
     // printer; the rack extruder is checked against its whole inventory (mounted + rack).
     bool CheckErrorExtruderNozzleWithSlicing(MachineObject* obj_);//return true if no errors
+    // Direct-connected rack: the hotend each mapped slot feeds must match the slicing file. Returns true if no errors.
+    bool CheckErrorSlotHotendWithSlicing(MachineObject* obj_);
     // Orca: a nozzle diameter differing from the one the printer remembers is a non-blocking
     // warning shown in the message board with an acknowledgement checkbox; Send stays disabled
     // until the user ticks it. m_nozzle_diameter_mismatch_msg is the current mismatch text (empty

@@ -208,7 +208,7 @@ preset. Staying in the test project, `settings_set {reset_all: true, values}` wi
 test's settings and sets a measured value in one call. `plate_set_settings` applies the dialog's OK only when a value
 changes, so a call that changes nothing leaves the project clean; the plate tab's `skirt_start_angle` is not among its
 keys. In `plate_list`'s `layer_gcode`, a code's `z` is rounded to the G-code's 0.001 mm, and its `layer` is left out for
-a code above the top layer.
+a code above the top layer; `inside_layer` marks a code of the moves slider, which runs in the middle of its layer.
 
 ### Presets and settings
 
@@ -381,7 +381,10 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   is on as its value.
 - **Locators.** A ref may also be given as `{ref: "w12"}`. A widget of the main window takes no `within`, since that
   window's title follows the project name. A label that matches both a row and the one field it names resolves to the
-  field. A web view itself is named by its kind, `{class: "webview"}`, since its class differs per platform;
+  field. A text field with no setting or row label is named by its hint, without the dots that end it, ahead of its
+  text and its tooltip but after a label of its own, such as a unit. The settings search's field is `Search in
+  preset`, as is the icon that opens it, which hides while the field shows. A web view itself is named by its kind,
+  `{class: "webview"}`, since its class differs per platform;
   `widget_click` and `widget_set_value` refuse a web view's own ref and point to its page's elements, and
   `keyboard_press` aimed at it types into its page's focused element. A control that draws a part of itself, as a
   settings row draws its publish tick, lists that part under itself with the name the setting key gives it, and
@@ -399,6 +402,14 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   A `popup_item` of the 3D view's right-click menu that opens a dialog leaves it open when the call returns, and the
   reply lists it under `dialogs`. The items of an object's context menu that no command does are reached by a right
   click on the object in the 3D view, or on its row of the object list, with `popup_item`.
+- **Focus.** A click in a text field gives it the focus, as a person's does, so keys sent after it with no target go
+  into that field.
+- **Search popups.** A click on a settings page's search icon, or in the object list's search field, opens its search
+  popup as a person's click does, and it stays open while calls list it, capture the window it opened from or type
+  into its field with `widget_set_value`. `widget_list {target: "popup"}` lists it as a `SearchDialog` or
+  `SearchObjectDialog`, without its results, which it draws itself. On Windows and macOS the field is the one in the
+  sidebar, outside the popup, so Escape typed there does not reach the popup; `keyboard_press Escape` with the popup
+  as target closes it on every platform, as its own handler does on Linux, where the field is inside the popup.
 - **Rows.** A row locator's labels go from the top, joined with `>`, or as an array when a label holds `>`, and may
   leave out the labels above (the plate above an object). The object list's rows show only while the sidebar's
   Global/Objects switch is on Objects (a switch `widget_list` names by the "Process" beside it). In the object list a
@@ -998,7 +1009,8 @@ set as it is):
   slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the slider next loads the
   plate it drops the codes it cannot keep: the filament changes once the objects print with different filaments, and
   every code once the plate prints by object. `plate_list`'s `layer_gcode` can also hold `color_change`, an old
-  project's colour change, which no call adds.
+  project's colour change, and codes inside a layer, placed on the moves slider: no call adds either, and of the
+  codes inside layers `clear` alone removes any.
 - **Work in the background.** `plate_slice`, `project_export` of G-code, `object_arrange`,
   `object_auto_orient`, `object_fix`, `script_run`, `replay_run`, `recording_encode` and `plugin_refresh`
   wait for their work within the reply budget, then reply with a job. A slice or export holds the project

@@ -103,6 +103,7 @@
 #include "WipeTowerDialog.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "Shortcuts.hpp"
 #include "GUI_ObjectList.hpp"
 #include "GUI_Colors.hpp"
@@ -4987,6 +4988,7 @@ bool GLCanvas3D::handle_shortcut(const KeyChord& chord)
             apply_selection_rotate(angle_z_rad);
     };
     auto step_slider = [this, held](auto&& step) {
+        get_gcode_viewer().resume_gcode_text_following();
         IMSlider* layers = get_gcode_viewer().get_layers_slider();
         IMSlider* moves  = get_gcode_viewer().get_moves_slider();
         step(layers, moves, held != 0 ? 5 : 1);
@@ -5345,8 +5347,9 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
             m_layers_slider->on_mouse_wheel(evt);
             m_moves_slider->on_mouse_wheel(evt);
         }
-        render();
-        m_dirty = true;
+        // ImGui wheel consumers request scene updates when they change the scene.
+        _render_frame(m_dirty || m_extra_frame_requested);
+        wxWakeUpIdle();
         return;
     }
 
@@ -8006,9 +8009,9 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
 
     glsafe(::glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
     glsafe(::glEnable(GL_DEPTH_TEST));
-    if (ban_light) {
-        glsafe(::glDisable(GL_BLEND));
-    }
+    // ORCA: the image keeps the alpha each fragment is drawn with. Blended over the clear background,
+    // a translucent filament would come out darker, with its opacity squared.
+    glsafe(::glDisable(GL_BLEND));
     const Transform3d &projection_matrix = camera.get_projection_matrix();
 
     if (for_picking) {
@@ -11175,12 +11178,21 @@ bool GLCanvas3D::apply_gcode_sliders()
 
 void GLCanvas3D::send_layer_ticks_changes()
 {
+    m_gcode_viewer.take_moves_slider_codes();
     IMSlider* layers_slider = m_gcode_viewer.get_layers_slider();
     if (layers_slider->is_need_post_tick_event()) {
         wxCommandEvent evt(EVT_CUSTOMEVT_TICKSCHANGED, m_canvas->GetId());
         evt.SetInt((int)layers_slider->get_post_tick_event_type());
         wxPostEvent(m_canvas, evt);
         layers_slider->reset_post_tick_event();
+    }
+
+    if (const auto line = m_gcode_viewer.take_gcode_line_request()) {
+        if (m_gcode_viewer.navigate_to_gcode_line(*line)) {
+            set_volumes_z_range({layers_slider->GetLowerValueD(), layers_slider->GetHigherValueD()});
+            m_dirty = true;
+            post_event(SimpleEvent(EVT_GLCANVAS_UPDATE));
+        }
     }
 }
 
@@ -14117,8 +14129,8 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                     try_pop_up_before_slice(false, plater, partplate, true); // ignore the return value
                     return false;
                 };
-                // Only Bambu printers can regroup; without the link the callback is unreachable.
-                const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+                // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+                const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
                 notification_manager.push_slicing_customize_error_notification(NotificationType::BBLFilamentPrintableError, NotificationLevel::ErrorNotificationLevel, text,  regroup, callback);
             }
             else
