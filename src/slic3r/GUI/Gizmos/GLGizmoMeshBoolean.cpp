@@ -434,10 +434,9 @@ void GLGizmoMeshBoolean::execute()
     job->delete_input = m_operation_mode == MeshBooleanOperation::Difference ? m_diff_delete_input : m_inter_delete_input;
 
     // Paintings are read here, on the main thread; the meshes are shared and never change in place.
-    // The paint of a painted modifier is the modifier itself, and is kept whatever the option says.
     const bool keep_painting = wxGetApp().app_config->get_bool("keep_painting");
     const auto input_of      = [keep_painting](const ModelVolume &mv) {
-        return JobState::Input{mv.id(), mv.mesh_ptr(), mv.get_matrix(), keep_painting || mv.is_painted_modifier() ? mv.save_painting() : std::nullopt};
+        return JobState::Input{mv.id(), mv.mesh_ptr(), mv.get_matrix(), keep_painting ? mv.save_painting() : std::nullopt};
     };
     if (m_target == MeshBooleanTarget::Part) {
         ModelObject *mo       = selected_object();
@@ -625,6 +624,7 @@ void GLGizmoMeshBoolean::apply_part_result(const JobState &job)
     const bool           was_sinking = mo->min_z() < SINKING_Z_THRESHOLD;
     // Union always consumes its inputs; Intersection keeps them unless asked.
     const bool           consumes_inputs = job.operation == MeshBooleanOperation::Union || job.delete_input;
+    const bool           keep_painting   = wxGetApp().app_config->get_bool("keep_painting");
 
     // Puts the result where `like` is, in its frame, with its name, type and settings, and carries over the paintings.
     std::vector<const ModelVolume*> new_volumes;
@@ -641,16 +641,20 @@ void GLGizmoMeshBoolean::apply_part_result(const JobState &job)
             painting->transform(like.volume_matrix.inverse() * input->volume_matrix);
             new_vol->restore_painting(painting, true);
         }
-        // The painted modifiers of the parts the result replaces are painted on it from now on, and keep their place in
-        // the list: ModelObject::sync_painted_modifiers() takes their paint to its mesh, as on splitting a part.
+        // With paint kept, the painted modifiers of the parts the result replaces are painted on it from now on, and keep
+        // their place in the list: ModelObject::sync_painted_modifiers() takes their paint to its mesh, as on splitting a part.
         for (const JobState::Input *input : painted)
-            if (input == &like || consumes_inputs)
+            if (keep_painting && (input == &like || consumes_inputs))
                 for (ModelVolume *volume : mo->volumes)
                     if (volume->is_painted_modifier() && volume->painted_modifier_host == input->id)
                         volume->painted_modifier_host = new_vol->id();
         // The result takes the old volume's slot.
         std::swap(mo->volumes[idx], mo->volumes.back());
         mo->delete_volume(mo->volumes.size() - 1);
+        // Without paint kept, the painted modifiers of the replaced part go with it, as those of a deleted part do.
+        for (size_t i = mo->volumes.size(); i-- > 0;)
+            if (mo->volumes[i]->is_painted_modifier() && mo->volumes[i]->painted_modifier_host == like.id)
+                mo->delete_volume(i);
         new_volumes.push_back(new_vol);
     };
 
@@ -729,7 +733,7 @@ void GLGizmoMeshBoolean::apply_object_result(const JobState &job)
 
     // A new object in the place of `like`'s first instance, with its settings. The paintings of `from` are carried over,
     // and so are their modifiers and support blockers and enforcers; negative volumes are already in the mesh. Painted
-    // modifiers are painted anew on the result, as the parts they were painted on are gone into it.
+    // modifiers are painted anew on the result with their paint, which is there if paint is kept; else they are left out.
     std::vector<ModelObject *> new_objects;
     const auto create = [&](TriangleMesh mesh, const JobState::ObjectInput &like, const std::vector<const JobState::ObjectInput *> &from) {
         const ModelObject *src         = model.objects[object_index(model, like.id)];
@@ -754,7 +758,7 @@ void GLGizmoMeshBoolean::apply_object_result(const JobState &job)
             const ModelObject *source = model.objects[object_index(model, input->id)];
             for (size_t v = 0; v < input->volumes.size(); ++v) {
                 const JobState::ObjectInput::Volume &volume = input->volumes[v];
-                if (volume.type == ModelVolumeType::NEGATIVE_VOLUME)
+                if (volume.type == ModelVolumeType::NEGATIVE_VOLUME || (volume.type == ModelVolumeType::PAINTED_MODIFIER && !volume.input.painting))
                     continue;
                 // What takes the paint of the volume: the result, or the painted modifier that stands for this one on it.
                 ModelVolume *painted = volume.type == ModelVolumeType::MODEL_PART ? result : nullptr;

@@ -298,11 +298,14 @@ void Cut::finalize(const ModelObjectPtrs& objects, const std::vector<std::option
         }
     }
 
-    // A painted modifier is not cut: put those of the object on the cut parts of their parts that take their paint,
-    // with or without KeepPaint, as on splitting an object. In the coordinates process_volume_cut() cuts in.
+    // A painted modifier is not cut: with KeepPaint, put those of the object on the cut parts of their parts that take
+    // their paint, in the coordinates process_volume_cut() cuts in. Without it the cut parts get none, as they get no paint.
+    const bool        keep_paint      = m_attributes.has(ModelObjectCutAttribute::KeepPaint);
     const Transform3d instance_matrix = src.instances[m_instance]->get_transformation().get_matrix_no_offset();
     for (ModelObject* object : objects)
-        object->restore_painted_modifiers(src, instance_matrix, made_from);
+        object->restore_painted_modifiers(src, instance_matrix, [&](const ModelVolume& part, const ModelVolume& src_part) {
+            return keep_paint && made_from(part, src_part);
+        });
 
     //clear model from temporary objects
     m_model.clear_objects();

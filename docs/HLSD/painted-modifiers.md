@@ -64,10 +64,11 @@ modifiers through `ModelVolume::save_painting()` and `restore_painting()`, like
 any other paint. Repair skips painted modifiers, which follow their repaired host.
 
 A cut makes new parts of the parts of the object, and does not cut a painted
-modifier: `ModelObject::restore_painted_modifiers()` puts each of them on the
-cut parts of its host that take its paint, with or without "Keep paint". The cut
-tells which cut parts were made from which part, as the paint alone would also
-go to a part that touches or overlaps the host.
+modifier. With "Keep painted feature after mesh change" on,
+`ModelObject::restore_painted_modifiers()` puts each of them on the cut parts of
+its host that take its paint; with it off the cut parts have none. The cut tells
+which cut parts were made from which part, as the paint alone would also go to a
+part that touches or overlaps the host.
 
 The GUI calls it before every `Print::apply()`, before saving a project and when
 the paint tool opens. A painted modifier whose host was deleted keeps its own
@@ -149,12 +150,14 @@ as modifiers with prefixed settings only.
   in the scene to decide whether a whole instance is selected. Selecting a
   painted modifier in the list selects its instance, shows its settings and opens
   its paint tool.
-- **Mesh boolean.** The result stands for the parts it is made of, so their
-  painted modifiers go to it, whether or not paint is kept. On parts, where the
-  result takes the place of a part, they are linked to it and keep their place
-  in the list, and `sync_painted_modifiers()` carries their paint to its mesh; a
-  part that is kept keeps its own. On objects, where the result is a new object
-  of one part, each is painted anew on it with the paint of every instance.
+- **Mesh boolean.** The result stands for the parts it is made of, so with
+  "Keep painted feature after mesh change" on their painted modifiers go to it.
+  On parts, where the result takes the place of a part, they are linked to it
+  and keep their place in the list, and `sync_painted_modifiers()` carries their
+  paint to its mesh; a part that is kept keeps its own. On objects, where the
+  result is a new object of one part, each is painted anew on it with the paint
+  of every instance. With the option off they are deleted with the parts they
+  were painted on.
 - **Paint tool.** `GLGizmoPaintedModifier` sits in the canvas toolbar with the
   other paint tools and paints one painted modifier at a time: the one selected
   in the list, or else the object's last one. Only its host can be painted; a hit
