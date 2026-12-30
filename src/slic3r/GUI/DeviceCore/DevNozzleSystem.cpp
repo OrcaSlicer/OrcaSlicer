@@ -48,7 +48,7 @@ NozzleFlowType DevNozzle::ToNozzleFlowType(const NozzleVolumeType& type)
         case NozzleVolumeType::nvtStandard:    return NozzleFlowType::S_FLOW;
         case NozzleVolumeType::nvtHighFlow:    return NozzleFlowType::H_FLOW;
         case NozzleVolumeType::nvtTPUHighFlow: return NozzleFlowType::U_FLOW;
-        case NozzleVolumeType::nvtTPU285: return NozzleFlowType::T_FLOW;
+        case NozzleVolumeType::nvtTPU285:      return NozzleFlowType::T_FLOW;
         case NozzleVolumeType::nvtE3DHighFlow: return NozzleFlowType::E_FLOW;
         default: return NozzleFlowType::NONE_FLOWTYPE;
     }
@@ -462,7 +462,7 @@ static std::unordered_map<std::string, NozzleFlowType> _str2_nozzle_flow_type = 
     {"X", NozzleFlowType::S_FLOW},
     {"E", NozzleFlowType::H_FLOW}, // E3D high-flow
     {"U", NozzleFlowType::U_FLOW}, // TPU 1.75 high-flow -> nvtTPUHighFlow
-    {"T", NozzleFlowType::T_FLOW},
+    {"T", NozzleFlowType::T_FLOW}, // TPU 2.85 -> nvtTPU285
     {"B", NozzleFlowType::E_FLOW}, // E3D High Flow -> nvtE3DHighFlow
 };
 
