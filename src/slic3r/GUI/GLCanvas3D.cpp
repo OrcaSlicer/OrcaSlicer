@@ -11873,7 +11873,7 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             float bar_total_perc_pos    = all_plates_stats_item->percent * (bar_size.x / 100.0f);
             int   current_slicing_plate = 0;
             if (m_process->running()) {
-                for (int i = 0; i < total_plates_cnt; i++) {
+                for (int i = 0; i < m_sel_plate_toolbar.m_items.size(); i++) {
                     if (m_sel_plate_toolbar.m_items[i]->slice_state == IMToolbarItem::SliceState::SLICING) {
                         current_slicing_plate = i;
                         bar_current_perc_pos  = m_sel_plate_toolbar.m_items[i]->percent * (bar_size.x / total_plates_cnt / 100.0f);
