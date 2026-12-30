@@ -19,7 +19,9 @@
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "libslic3r/Preset.hpp"
 #include <functional>
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <memory>
 #include <set>
 #include <wx/busycursor.h>
@@ -127,6 +129,7 @@
 #include "../Utils/NetworkAgentFactory.hpp"
 #include "../Utils/PresetUpdater.hpp"
 #include "../Utils/PrintHost.hpp"
+#include "../Utils/SnapmakerGateway.hpp"
 
 #include "GUI_App.hpp"
 #include "FilamentMapPanel.hpp"
@@ -137,6 +140,7 @@
 #include "UnsavedChangesDialog.hpp"
 #include "PublishSettingsDialog.hpp"
 #include "MsgDialog.hpp"
+#include "format.hpp"
 #include "Notebook.hpp"
 #include "GUI_Factories.hpp"
 #include "NotificationManager.hpp"
@@ -1424,6 +1428,7 @@ void MainFrame::shutdown()
     } else
         wxGetApp().stop_automation();
     m_idle.stop();
+    m_snapmaker_gateway.reset();
     if (ProjectPanel* project = ProjectPanel::if_built())
         project->shutdown();
     m_plugin_pages->shutdown();
@@ -1657,6 +1662,13 @@ void MainFrame::init_tabpanel() {
 #endif
         else if (panel == m_monitor_page) {
             //monitor
+        }
+        else if (panel == m_printer_view_page) {
+            // Not from within the event: the tab is shown first.
+            CallAfter([this] {
+                if (!wxGetApp().is_closing())
+                    offer_snapmaker_device_page();
+            });
         }
 #ifdef SLIC3R_CAD
         // Any page that is not Design takes the Design status line down with it — see
@@ -4971,10 +4983,84 @@ void MainFrame::load_printer_url()
 
 void MainFrame::set_printer_url(wxString url, wxString apikey)
 {
+    if (wants_snapmaker_device_page() && SnapmakerGateway::is_installed()) {
+        if (const wxString page = snapmaker_device_page(); !page.empty()) {
+            url = page;
+            apikey.clear();
+        }
+    }
     m_printer_url = std::move(url);
     m_printer_api_key = std::move(apikey);
     if (PrinterWebView* view = PrinterWebView::if_built())
         view->load_url(m_printer_url, m_printer_api_key);
+}
+
+bool MainFrame::wants_snapmaker_device_page()
+{
+    return wxGetApp().app_config->get_bool("snapmaker_device_page") && !wxGetApp().app_config->get_bool("use_printer_agents") &&
+           SnapmakerGateway::serves(wxGetApp().preset_bundle->printers.get_edited_preset().config);
+}
+
+void MainFrame::offer_snapmaker_device_page()
+{
+    if (m_snapmaker_device_page_offered || !wants_snapmaker_device_page() || SnapmakerGateway::is_installed())
+        return;
+    m_snapmaker_device_page_offered = true;
+
+    RichMessageDialog question(this,
+                               format_wxstr(_L("Snapmaker's own device page finds your printer and shows its camera and controls here.\n\n"
+                                               "It needs Snapmaker Control, a program by Snapmaker that is not part of OrcaSlicer and is not "
+                                               "open source. OrcaSlicer will download it from Snapmaker's GitHub page (about 20 MB). By using "
+                                               "it you accept Snapmaker's license:\n%1%\n\nDownload it now?"),
+                                            SnapmakerGateway::license_url()),
+                               _L("Snapmaker device page"), wxYES_NO | wxICON_QUESTION);
+    question.ShowCheckBox(_L("Don't ask again"));
+    const bool accepted = question.ShowModal() == wxID_YES;
+    if (!accepted) {
+        if (question.IsCheckBoxChecked())
+            wxGetApp().app_config->set_bool("snapmaker_device_page", false);
+        return;
+    }
+
+    std::atomic<int>  percent{0};
+    std::atomic<bool> cancelled{false};
+    auto              download = std::async(std::launch::async, [&percent, &cancelled] {
+        return SnapmakerGateway::install([&percent, &cancelled](int value) {
+            percent = value;
+            return !cancelled;
+        });
+    });
+    {
+        ProgressDialog progress(_L("Snapmaker device page"), _L("Downloading Snapmaker Control") + dots, 100, this,
+                                wxPD_APP_MODAL | wxPD_CAN_ABORT | wxPD_AUTO_HIDE);
+        // Never the maximum: the dialog would end before the program is unpacked.
+        while (download.wait_for(std::chrono::milliseconds(50)) != std::future_status::ready)
+            if (!progress.Update(std::min(percent.load(), 99)))
+                cancelled = true;
+    }
+    const std::string error = download.get();
+    if (error.empty())
+        set_printer_url(m_printer_url, m_printer_api_key);
+    else if (!cancelled)
+        MessageDialog(this, format_wxstr(_L("Snapmaker Control could not be installed:\n%1%"), error), _L("Snapmaker device page"),
+                      wxOK | wxICON_ERROR)
+            .ShowModal();
+}
+
+wxString MainFrame::snapmaker_device_page()
+{
+    if (!m_snapmaker_gateway) {
+        AppConfig& app_config = *wxGetApp().app_config;
+        m_snapmaker_gateway   = std::make_unique<SnapmakerGateway>(
+            SnapmakerGateway::executable(), SnapmakerGateway::locale(app_config.get("language"), app_config.get_country_code()),
+            [this](const std::string& page) {
+                CallAfter([this, page] {
+                    if (!wxGetApp().is_closing() && wants_snapmaker_device_page())
+                        set_printer_url(from_u8(page), {});
+                });
+            });
+    }
+    return from_u8(m_snapmaker_gateway->device_page());
 }
 
 void MainFrame::refresh_printer_url()

@@ -74,6 +74,7 @@ class wxProgressDialog;
 namespace Slic3r {
 
 class PluginPages;
+class SnapmakerGateway;
 struct PublishedSelection;
 
 namespace GUI
@@ -189,6 +190,15 @@ class MainFrame : public DPIFrame
     wxString              m_printer_api_key;
     bool                  m_printer_url_refresh_pending{false};
     void                  set_printer_url(wxString url, wxString apikey);
+    // Serves the device page of the Snapmaker printers that have one. Started when the first of them is selected.
+    std::unique_ptr<SnapmakerGateway> m_snapmaker_gateway;
+    // The address of that page, empty while the gateway is starting.
+    wxString              snapmaker_device_page();
+    // Whether the Device tab is to show that page for the selected printer.
+    static bool           wants_snapmaker_device_page();
+    // Asks once per session whether to download the program behind the page, and does.
+    void                  offer_snapmaker_device_page();
+    bool                  m_snapmaker_device_page_offered{false};
     void                  refresh_printer_url();
 
     wxString    m_qs_last_input_file = wxEmptyString;
