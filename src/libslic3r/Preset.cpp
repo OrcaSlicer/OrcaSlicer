@@ -1450,6 +1450,8 @@ static std::vector<std::string> s_Preset_print_options{
     "argentum_small_areas",
     "argentum_wall_count_preference",
     "argentum_min_inner_wall_length",
+    "argentum_corner_type",
+    "argentum_corner_walls",
     "wall_transition_length",
     "wall_transition_filter_deviation",
     "wall_transition_angle",

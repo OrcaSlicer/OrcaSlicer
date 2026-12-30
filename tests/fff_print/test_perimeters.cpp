@@ -69,6 +69,8 @@ void set_argentum_limits(DynamicPrintConfig &config)
         { "argentum_small_areas",           "solid_infill" },
         { "argentum_wall_count_preference", "fewest" },
         { "argentum_min_inner_wall_length", "2000%" },
+        { "argentum_corner_type",           "sharp" },
+        { "argentum_corner_walls",          "inner_walls" },
     });
 }
 
@@ -3211,6 +3213,35 @@ TEST_CASE("Argentum prints short inner walls together with the longer one beside
     const auto [joined, volume_joined] = walls();
     CHECK(joined == 1);
     CHECK_THAT(volume_joined, Catch::Matchers::WithinRel(volume, 0.001));
+}
+
+// The hole of a square ring has four inner corners.
+TEST_CASE("Argentum corner type changes the walls it applies to", "[Perimeters]")
+{
+    const std::string type  = GENERATE("sharp", "round", "chamfer");
+    const std::string which = GENERATE("inner_walls", "all_walls");
+    CAPTURE(type, which);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.42 },
+        { "inner_wall_line_width", 0.45 },
+        { "wall_loops",            3 },
+        { "argentum_corner_type",  type },
+        { "argentum_corner_walls", which },
+    });
+    Print print;
+    Model model;
+    init_print({ mesh(TestMesh::cube_with_hole) }, print, model, config);
+    print.process();
+    // The points of the outer and of the inner walls.
+    size_t outer = 0, inner = 0;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            (entity->role() == erExternalPerimeter ? outer : inner) += entity->as_polyline().points.size();
+    CAPTURE(outer, inner);
+    CHECK((outer > 12) == (type != "sharp" && which == "all_walls"));
+    CHECK((inner > 24) == (type != "sharp"));
 }
 
 // The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the

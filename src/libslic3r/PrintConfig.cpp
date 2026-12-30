@@ -853,6 +853,19 @@ static t_config_enum_values s_keys_map_ArgentumWallCount{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumWallCount)
 
+static t_config_enum_values s_keys_map_ArgentumCornerType{
+    { "sharp",   int(ArgentumCornerType::Sharp) },
+    { "round",   int(ArgentumCornerType::Round) },
+    { "chamfer", int(ArgentumCornerType::Chamfer) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumCornerType)
+
+static t_config_enum_values s_keys_map_ArgentumCornerWalls{
+    { "inner_walls", int(ArgentumCornerWalls::Inner) },
+    { "all_walls",   int(ArgentumCornerWalls::All) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumCornerWalls)
+
 static t_config_enum_values s_keys_map_ToolChangeOrderingType {
     { "default", int(ToolChangeOrderingType::Default) },
     { "cyclic",  int(ToolChangeOrderingType::Cyclic) }
@@ -10148,6 +10161,41 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max_literal = 1000;
     def->set_default_value(new ConfigOptionFloatOrPercent(1000., true));
+
+    def = this->add("argentum_corner_type", coEnum);
+    def->label = L("Corner type");
+    def->category = L("Quality");
+    def->tooltip = L("How the walls turn around an inner corner of the part, like the one of an L shape. "
+                     "Outer corners always stay sharp, and so do inner corners between thin parts, where another type would leave a hole.\n\n"
+                     "Sharp: The walls turn at a point.\n\n"
+                     "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion.\n\n"
+                     "Chamfer: A short straight line cuts the corner. This is smoother than a sharp corner and takes fewer G-code commands than an arc.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerType>::get_enum_values();
+    def->enum_values.push_back("sharp");
+    def->enum_values.push_back("round");
+    def->enum_values.push_back("chamfer");
+    // TRN How walls turn at a corner: see "Corner type".
+    def->enum_labels.push_back(L("Sharp"));
+    // TRN How walls turn at a corner: see "Corner type".
+    def->enum_labels.push_back(L("Round"));
+    // TRN How walls turn at a corner: see "Corner type".
+    def->enum_labels.push_back(L("Chamfer"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ArgentumCornerType>(ArgentumCornerType::Sharp));
+
+    def = this->add("argentum_corner_walls", coEnum);
+    def->label = L("Apply corner type to");
+    def->category = L("Quality");
+    def->tooltip = L("The walls that get round or chamfered corners.\n\n"
+                     "Inner walls: The outer wall stays sharp.\n\n"
+                     "All walls: Also the outer wall. The corner of the part keeps its shape, as the wall turns around it.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerWalls>::get_enum_values();
+    def->enum_values.push_back("inner_walls");
+    def->enum_values.push_back("all_walls");
+    def->enum_labels.push_back(L("Inner walls"));
+    def->enum_labels.push_back(L("All walls"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ArgentumCornerWalls>(ArgentumCornerWalls::Inner));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include <Eigen/Geometry>
+
 #include "AABBTreeLines.hpp"
 #include "Arachne/WallToolPaths.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
@@ -2063,6 +2065,181 @@ std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, cons
     return std::nullopt;
 }
 
+// Shapes the corners of the walls around the inner corners of an outline that have infill behind them.
+class CornerShaper
+{
+public:
+    CornerShaper(std::vector<VariableWidthLines> &walls, const ExPolygons &outline, ArgentumCornerType type)
+        : m_outline(to_lines(outline)), m_type(type)
+    {
+        for (VariableWidthLines &lines : walls)
+            for (ExtrusionLine &line : lines)
+                collect(line);
+    }
+
+    void shape(bool outer_walls, ExPolygons &inner_area)
+    {
+        ExPolygons freed;
+        for (auto &[corner, bends] : m_bends)
+            shape(m_outline.get_line(corner).b, bends, outer_walls, inner_area, freed);
+        if (freed.empty())
+            return;
+        for (auto &[line, shaped] : m_shaped)
+            replace(*line, shaped);
+        append(freed, std::move(inner_area));
+        inner_area = union_ex(freed);
+    }
+
+private:
+    // Rounded corners stay this close to the curve.
+    static double tolerance() { return scaled<double>(0.0025); }
+    // Corners that rounding would move less than this stay as they are.
+    static double min_change() { return scaled<double>(0.01); }
+
+    // Where a wall turns around a corner of the outline.
+    struct Bend
+    {
+        ExtrusionLine *line;
+        size_t         junction;
+        Vec2d          in, on;
+        // The shorter edge beside it.
+        double         edge;
+        // From the corner to the edges.
+        double         depth;
+        double         width;
+    };
+    using ShapedCorners = std::map<size_t, Points>;
+
+    void collect(ExtrusionLine &line)
+    {
+        const std::vector<ExtrusionJunction> &junctions = line.junctions;
+        for (size_t i = line.is_closed ? 0 : 1; i + 1 < junctions.size(); ++i) {
+            const ExtrusionJunction &before = junctions[i > 0 ? i - 1 : junctions.size() - 2], &here = junctions[i], &after = junctions[i + 1];
+            // The width changes where a wall starts.
+            if (i == 0 && junctions.back().w != here.w)
+                continue;
+            Bend         bend{ &line, i, (here.p - before.p).cast<double>(), (after.p - here.p).cast<double>() };
+            const double in_length = bend.in.norm(), on_length = bend.on.norm();
+            bend.edge  = std::min(in_length, on_length);
+            bend.width = double(here.w);
+            if (bend.edge < scaled<double>(0.01))
+                continue;
+            bend.in /= in_length;
+            bend.on /= on_length;
+            if (const double cos = bend.in.dot(bend.on); cos > 0.985 || cos < -0.99)
+                continue;
+            // The nearest point of the outline is the corner.
+            const auto [distance, idx, nearest] = m_outline.distance_from_lines_extra<false>(here.p);
+            const Line  &side   = m_outline.get_line(idx);
+            const bool   at_end = (nearest - side.b.cast<double>()).squaredNorm() < (nearest - side.a.cast<double>()).squaredNorm();
+            const size_t corner = at_end ? idx : previous(idx);
+            const Vec2d  back   = m_outline.get_line(corner).b.cast<double>() - here.p.cast<double>();
+            const double turn   = cross2(bend.in, bend.on) > 0. ? 1. : -1.;
+            const double from_in = turn * cross2(bend.in, back), from_on = turn * cross2(bend.on, back);
+            bend.depth = 0.5 * (from_in + from_on);
+            if (std::min(from_in, from_on) <= 0. || std::abs(from_in - from_on) > scaled<double>(0.02) || ! same_turn(bend, corner))
+                continue;
+            m_bends[corner].push_back(bend);
+        }
+    }
+
+    // The line of the outline that ends where another one starts.
+    size_t previous(size_t idx) const
+    {
+        if (idx > 0 && m_outline.get_line(idx - 1).b == m_outline.get_line(idx).a)
+            return idx - 1;
+        while (idx + 1 < m_outline.get_lines().size() && m_outline.get_line(idx).b == m_outline.get_line(idx + 1).a)
+            ++idx;
+        return idx;
+    }
+    size_t next(size_t idx) const
+    {
+        if (idx + 1 < m_outline.get_lines().size() && m_outline.get_line(idx).b == m_outline.get_line(idx + 1).a)
+            return idx + 1;
+        while (idx > 0 && m_outline.get_line(idx - 1).b == m_outline.get_line(idx).a)
+            --idx;
+        return idx;
+    }
+
+    bool same_turn(const Bend &bend, size_t corner) const
+    {
+        const Vec2d in = m_outline.get_line(corner).vector().cast<double>().normalized(), on = m_outline.get_line(next(corner)).vector().cast<double>().normalized();
+        const auto  same = [](const Vec2d &a, const Vec2d &b) { return a.dot(b) > 0.999; };
+        return (same(in, bend.in) && same(on, bend.on)) || (same(in, -bend.on) && same(on, -bend.in));
+    }
+
+    // The corners of the curve around a center, starting beside the edge that arrives.
+    Points curve(const Vec2d &center, double radius, const Bend &bend) const
+    {
+        const double turn  = std::atan2(cross2(bend.in, bend.on), bend.in.dot(bend.on));
+        const int    count = m_type == ArgentumCornerType::Chamfer ? 2 : std::max(2, int(std::ceil(0.5 * std::abs(turn) / std::acos(radius / (radius + tolerance())))));
+        const Vec2d  out   = Vec2d(bend.in.y(), -bend.in.x()) * (turn > 0. ? 1. : -1.) * radius / std::cos(0.5 * turn / count);
+        Points       points;
+        for (int i = 0; i < count; ++i)
+            points.emplace_back((center + Eigen::Rotation2Dd(turn * (i + 0.5) / count) * out).cast<coord_t>());
+        return points;
+    }
+
+    void shape(const Point &corner, std::vector<Bend> &bends, bool outer_walls, const ExPolygons &inner_area, ExPolygons &freed)
+    {
+        std::sort(bends.begin(), bends.end(), [](const Bend &a, const Bend &b) { return a.depth < b.depth; });
+        // All the walls have to turn here, one beside the other.
+        double reach = 0.;
+        for (const Bend &bend : bends) {
+            if (std::abs(bend.depth - 0.5 * bend.width - reach) > 0.1 * bend.width)
+                return;
+            reach = bend.depth + 0.5 * bend.width;
+        }
+        const Bend  &last = bends.back();
+        const double half = 0.5 * std::acos(last.in.dot(last.on));
+        const Vec2d  inwards = (last.in - last.on).normalized();
+        // Around the corner of the outline, or that of the outer wall.
+        const double inner_radius = outer_walls ? 0. : bends.front().depth;
+        const Vec2d  center       = corner.cast<double>() + inwards * (inner_radius / std::cos(half));
+        const size_t first        = outer_walls ? 0 : 1;
+        if (first == bends.size() || (reach - inner_radius) * (1. / std::cos(half) - 1.) < min_change())
+            return;
+        for (size_t i = first; i < bends.size(); ++i)
+            if ((bends[i].depth - inner_radius) * std::tan(half) > bends[i].edge + SCALED_EPSILON)
+                return;
+        // Between thin parts there would be a hole.
+        const double room  = reach + last.width;
+        const double side  = cross2(last.in, last.on) > 0. ? 1. : -1.;
+        const auto   point = [&](const Vec2d &direction, double length) { return Point((corner.cast<double>() + direction * length).cast<coord_t>()); };
+        for (const Point &behind : { point(Vec2d(last.in.y(), -last.in.x()) * side, room), point(inwards, room / std::cos(half)), point(Vec2d(last.on.y(), -last.on.x()) * side, room) })
+            if (std::none_of(inner_area.begin(), inner_area.end(), [&behind](const ExPolygon &area) { return area.contains(behind); }))
+                return;
+
+        for (size_t i = first; i < bends.size(); ++i)
+            m_shaped[bends[i].line][bends[i].junction] = curve(center, bends[i].depth - inner_radius, bends[i]);
+        Polygon beside(curve(center, reach - inner_radius, last));
+        beside.points.push_back((corner.cast<double>() + inwards * (reach / std::cos(half))).cast<coord_t>());
+        beside.make_counter_clockwise();
+        append(freed, offset_ex(ExPolygon(beside), scaled<float>(0.005)));
+    }
+
+    static void replace(ExtrusionLine &line, const ShapedCorners &shaped)
+    {
+        std::vector<ExtrusionJunction> junctions;
+        for (size_t i = 0; i < line.size(); ++i)
+            if (const auto points = shaped.find(i); points == shaped.end())
+                junctions.push_back(line.junctions[i]);
+            else
+                for (const Point &point : points->second)
+                    junctions.emplace_back(point, line.junctions[i].w, coord_t(line.junctions[i].perimeter_index));
+        if (shaped.count(0) > 0)
+            junctions.back() = junctions.front();
+        junctions.erase(std::unique(junctions.begin(), junctions.end(), [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w == b.w; }), junctions.end());
+        line.junctions = std::move(junctions);
+    }
+
+    const AABBTreeLines::LinesDistancer<Line> m_outline;
+    const ArgentumCornerType                  m_type;
+    // By the line of the outline that ends at the corner.
+    std::map<size_t, std::vector<Bend>>       m_bends;
+    std::map<ExtrusionLine *, ShapedCorners>  m_shaped;
+};
+
 } // namespace
 
 ArgentumWalls generate_argentum_walls(const ExPolygons &outline, const ArgentumWallsParams &params)
@@ -2134,6 +2311,12 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
     }
     for (VariableWidthLines &lines : walls)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
+}
+
+void shape_inner_corners(std::vector<VariableWidthLines> &walls, ExPolygons &inner_area, const ExPolygons &outline, ArgentumCornerType type, bool outer_walls)
+{
+    if (type != ArgentumCornerType::Sharp && ! outline.empty() && ! walls.empty())
+        CornerShaper(walls, outline, type).shape(outer_walls, inner_area);
 }
 
 ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)

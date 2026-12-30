@@ -1647,3 +1647,89 @@ TEST_CASE("Argentum finds the rooms too small for infill", "[ArgentumWalls]")
     // Beside a large room, with the neck between both.
     CHECK_THAT(rooms({ box(0., 0., 10., 10.), box(9.9, 4., 13., 4.7), box(13., 3., 16., 6.) }), WithinAbs(9. + 3. * 0.7, 0.05));
 }
+
+namespace {
+
+// The area that lines with round ends cover, in mm2.
+double covered_area(const ArgentumWalls &walls)
+{
+    Polygons out;
+    for_each_wall(walls, [&out](const Arachne::ExtrusionLine &line) {
+        for (size_t i = 1; i < line.size(); ++i)
+            append(out, offset(Polyline(line.junctions[i - 1].p, line.junctions[i].p), 0.5f * float(line.junctions[i].w), jtRound, scaled<double>(0.002), etOpenRound));
+    });
+    return area_mm2(union_ex(out));
+}
+
+// The junctions of the closed walls of a depth within a distance of a point.
+std::vector<Point> bends_near(const ArgentumWalls &walls, size_t depth, const Point &center, double distance)
+{
+    std::vector<Point> out;
+    for (const Arachne::ExtrusionLine &line : walls.walls[depth])
+        for (size_t i = 1; i < line.size(); ++i)
+            if ((line.junctions[i].p - center).cast<double>().norm() < scaled<double>(distance))
+                out.push_back(line.junctions[i].p);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Argentum shapes the walls around an inner corner", "[ArgentumWalls]")
+{
+    const Point      corner = Point::new_scale(10., 10.);
+    // In both directions, and starting at the corner or elsewhere.
+    Polygon          contour({ corner, Point::new_scale(10., 20.), Point::new_scale(0., 20.), Point::new_scale(0., 0.), Point::new_scale(20., 0.), Point::new_scale(20., 10.) });
+    std::rotate(contour.points.begin(), contour.points.begin() + GENERATE(0, 1, 5), contour.points.end());
+    const ExPolygons part{ ExPolygon(contour) };
+    const ArgentumWalls sharp = generate_argentum_walls(part, argentum_params(3));
+    REQUIRE(sharp.walls.size() == 3);
+
+    const ArgentumCornerType type        = GENERATE(ArgentumCornerType::Sharp, ArgentumCornerType::Round, ArgentumCornerType::Chamfer);
+    const bool               outer_walls = GENERATE(false, true);
+    CAPTURE(int(type), outer_walls);
+    ArgentumWalls walls = sharp;
+    shape_inner_corners(walls.walls, walls.inner_area, part, type, outer_walls);
+
+    for (size_t depth = 0; depth < 3; ++depth) {
+        CAPTURE(depth);
+        const std::vector<Point> bends = bends_near(walls, depth, corner, 2.);
+        if (type == ArgentumCornerType::Sharp || (depth == 0 && ! outer_walls)) {
+            CHECK(bends == bends_near(sharp, depth, corner, 2.));
+            CHECK(bends.size() == 1);
+            continue;
+        }
+        if (type == ArgentumCornerType::Chamfer)
+            CHECK(bends.size() == 2);
+        else
+            CHECK(bends.size() > 3);
+        // As far from the corner of the outline, or that of the outer wall, as the wall is from its sides.
+        const Point  center = outer_walls ? corner : Point::new_scale(9.8, 9.8);
+        const double radius = 0.4 * double(depth) + (outer_walls ? 0.2 : 0.);
+        double       least  = 100., most = 0.;
+        for (const Arachne::ExtrusionLine &line : walls.walls[depth])
+            for (size_t i = 1; i < line.size(); ++i)
+                least = std::min(least, unscaled(Line(line.junctions[i - 1].p, line.junctions[i].p).distance_to(center)));
+        for (const Point &bend : bends)
+            most = std::max(most, unscaled((bend - center).cast<double>().norm()));
+        CHECK_THAT(least, WithinAbs(radius, 0.002));
+        CHECK_THAT(most, WithinAbs(type == ArgentumCornerType::Chamfer ? radius / std::cos(PI / 8.) : radius, 0.004));
+    }
+    for_each_wall(walls, [](const Arachne::ExtrusionLine &line) { CHECK(line.junctions.front().p == line.junctions.back().p); });
+    // Infill gets what the walls leave.
+    if (type == ArgentumCornerType::Round)
+        CHECK_THAT(covered_area(walls) + area_mm2(walls.inner_area), WithinAbs(area_mm2(part), outer_walls ? 0.2 : 0.23));
+    CHECK(area_mm2(walls.inner_area) >= area_mm2(sharp.inner_area));
+    CHECK((area_mm2(walls.inner_area) > area_mm2(sharp.inner_area) + 0.05) == (type != ArgentumCornerType::Sharp));
+}
+
+TEST_CASE("Argentum corners between thin parts stay sharp", "[ArgentumWalls]")
+{
+    // Walls fill the bars that cross, and the arm beside a body with infill.
+    const Polygons outline = GENERATE(Polygons{ box(0., 9., 20., 11.), box(9., 0., 11., 20.) }, Polygons{ box(0., 0., 10., 10.), box(9., 4., 20., 6.) });
+    const ExPolygons part  = union_ex(outline);
+    const ArgentumWalls sharp = generate_argentum_walls(part, argentum_params(3));
+    ArgentumWalls       walls = sharp;
+    shape_inner_corners(walls.walls, walls.inner_area, part, ArgentumCornerType::Round, true);
+    CHECK(extruded_area(walls) == extruded_area(sharp));
+    CHECK(area_mm2(walls.inner_area) == area_mm2(sharp.inner_area));
+}

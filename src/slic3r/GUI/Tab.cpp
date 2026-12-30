@@ -3546,6 +3546,8 @@ void TabPrint::build()
         optgroup->append_single_option_line("argentum_small_areas", "quality_settings_wall_generator#argentum-small-area-filling");
         optgroup->append_single_option_line("argentum_wall_count_preference", "quality_settings_wall_generator#argentum-wall-count-preference");
         optgroup->append_single_option_line("argentum_min_inner_wall_length", "quality_settings_wall_generator#argentum-minimum-inner-wall-length");
+        optgroup->append_single_option_line("argentum_corner_type", "quality_settings_wall_generator#argentum-corner-type");
+        optgroup->append_single_option_line("argentum_corner_walls", "quality_settings_wall_generator#argentum-apply-corner-type-to");
         optgroup->append_single_option_line("wall_transition_angle", "quality_settings_wall_generator#wall-transitioning-threshold-angle");
         optgroup->append_single_option_line("wall_transition_filter_deviation", "quality_settings_wall_generator#wall-transitioning-filter-margin");
         optgroup->append_single_option_line("wall_transition_length", "quality_settings_wall_generator#wall-transitioning-length");

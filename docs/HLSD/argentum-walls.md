@@ -5,7 +5,7 @@
 `wall_generator = argentum` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
-extrusions. It has eight settings, against the ten of Arachne:
+extrusions. Its settings:
 
 | Setting | Meaning |
 |---|---|
@@ -17,14 +17,16 @@ extrusions. It has eight settings, against the ten of Arachne:
 | `argentum_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
 | `argentum_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
+| `argentum_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer |
+| `argentum_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
 
 `ArgentumWalls.cpp` holds the geometry: `generate_argentum_walls()` takes an outline and returns the walls, the area
-inside them and the gaps that are left. `join_short_walls()` then makes one path of the short inner walls and the longer
-ones beside them. `PerimeterGenerator::process_arachne()` does the rest for both variable width generators: wall order,
-overhangs, fuzzy skin, one wall on top and bottom surfaces, precise outer wall and infill overlap. The walls therefore
-come out as `Arachne::ExtrusionLine`s, with contours clockwise and holes counterclockwise. An open wall of this
-generator starts at its nearer end, to save travel, unless that end overhangs. Spiral vase uses the classic generator,
-whatever the setting.
+inside them and the gaps that are left. `shape_inner_corners()` can round their corners, and `join_short_walls()` makes
+one path of the short inner walls and the longer ones beside them. `PerimeterGenerator::process_arachne()` does the rest
+for both variable width generators: wall order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise
+outer wall and infill overlap. The walls therefore come out as `Arachne::ExtrusionLine`s, with contours clockwise and
+holes counterclockwise. An open wall of this generator starts at its nearer end, to save travel, unless that end
+overhangs. Spiral vase uses the classic generator, whatever the setting.
 
 ## How the space is shared
 
@@ -156,6 +158,26 @@ walls to make a difference. The outer walls of a part with no room for others fi
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
+
+## Shape of inner corners
+
+The walls are offsets with sharp corners, which is what the widths are measured for: where thin parts meet, a rounded
+corner leaves a hole that needs a small loop or gap infill. Around an inner corner of the outline that has infill behind
+the walls, a curve costs nothing and gives smoother motion. So `shape_inner_corners()` changes finished walls, and only
+there. With `argentum_corner_type` at `sharp` it does nothing.
+
+- **The curve.** All the walls around a corner turn around the same center, so they stay as far apart as on the straight
+  stretches. It is the corner of the outline, or the corner of the outer wall's centerline if that wall stays sharp
+  (`argentum_corner_walls`). An arc is a polygon around the curve, at most 2.5 um away from it, and a chamfer the same
+  polygon with two corners. Neither gets closer to the outline than the wall was, so the part keeps its shape.
+- **Which corners.** Every wall has to turn there, side by side with the next, without a change of width and with edges
+  long enough for the curve. There has to be room for one more line behind the innermost wall, at both ends of the
+  curve and in its middle. Otherwise the whole corner stays sharp, as walls of both kinds would not fit together. Outer
+  corners are never changed: a curve there would leave gaps between the walls.
+- **Infill.** What the innermost wall no longer fills is added to the area inside the walls.
+
+It works on the walls of an island once they are complete, so walls that were generated apart, as with one wall on top
+surfaces, share their centers too.
 
 ## Joining short inner walls
 

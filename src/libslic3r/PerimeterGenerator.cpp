@@ -3191,6 +3191,10 @@ void PerimeterGenerator::process_arachne()
                 }
             }
 
+            if (argentum)
+                shape_inner_corners(perimeters, infill_contour, last, this->object_config->argentum_corner_type,
+                                    this->object_config->argentum_corner_walls == ArgentumCornerWalls::All);
+
             // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
             const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
             if (min_length > 0. && ! perimeters.empty())

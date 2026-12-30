@@ -60,6 +60,10 @@ ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWal
 // The parts of it that are too small for infill, where more inner walls fit better.
 ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params);
 
+// Rounds or cuts the corners of the walls around the inner corners of the outline that have infill behind them, and
+// gives the inner area what they no longer fill. The outer walls may stay sharp.
+void shape_inner_corners(std::vector<Arachne::VariableWidthLines> &walls, ExPolygons &inner_area, const ExPolygons &outline, ArgentumCornerType type, bool outer_walls);
+
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
 void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double min_length);
 

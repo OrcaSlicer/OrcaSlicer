@@ -1876,6 +1876,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "argentum_small_areas"
             || opt_key == "argentum_wall_count_preference"
             || opt_key == "argentum_min_inner_wall_length"
+            || opt_key == "argentum_corner_type"
+            || opt_key == "argentum_corner_walls"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"

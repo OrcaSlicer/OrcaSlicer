@@ -1346,10 +1346,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution", "wall_maximum_deviation", "wall_sharp_inner_corners"})
         toggle_line(el, have_arachne, -1, _L("Select the Arachne wall generator to use this setting."));
     for (auto el : {"argentum_min_line_width", "argentum_max_line_width", "argentum_fill_narrow_spaces", "argentum_max_gap_fill_width",
-        "argentum_max_surface_gap_fill_width", "argentum_small_areas", "argentum_wall_count_preference", "argentum_min_inner_wall_length"})
+        "argentum_max_surface_gap_fill_width", "argentum_small_areas", "argentum_wall_count_preference", "argentum_min_inner_wall_length",
+        "argentum_corner_type", "argentum_corner_walls"})
         toggle_line(el, have_argentum, -1, _L("Select the Argentum wall generator to use this setting."));
     toggle_field("argentum_max_gap_fill_width", config->opt_enum<ArgentumNarrowSpaces>("argentum_fill_narrow_spaces") == ArgentumNarrowSpaces::Walls, -1,
                  _L("Set \"Fill narrow spaces\" to Walls to use this setting."));
+    toggle_field("argentum_corner_walls", config->opt_enum<ArgentumCornerType>("argentum_corner_type") != ArgentumCornerType::Sharp, -1,
+                 _L("Set \"Corner type\" to Round or Chamfer to use this setting."));
     toggle_field("detect_thin_wall", !has_variable_width_walls(wall_generator), -1,
                  have_argentum ? _L("The Argentum wall generator always detects thin walls.") :
                                  _L("Thin wall detection is unavailable with the Arachne wall generator."));
