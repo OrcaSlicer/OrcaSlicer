@@ -10,7 +10,6 @@
 #include "Widgets/RadioBox.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/LabeledCheckBox.hpp"
-#include "Widgets/StaticLine.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "miniz.h"

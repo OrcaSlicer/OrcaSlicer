@@ -82,17 +82,13 @@
 #include "Plater.hpp"
 
 #define NAME_OPTION_COMBOBOX_SIZE wxSize(FromDIP(200), FromDIP(24))
-#define FILAMENT_PRESET_COMBOBOX_SIZE wxSize(FromDIP(300), FromDIP(24))
-#define OPTION_SIZE wxSize(FromDIP(150), FromDIP(24))
 #define PRINTER_LIST_SIZE wxSize(-1, FromDIP(100))
-#define FILAMENT_LIST_SIZE wxSize(FromDIP(560), FromDIP(100))
-#define FILAMENT_OPTION_SIZE wxSize(FromDIP(-1), FromDIP(30))
 #define PRESET_TEMPLATE_SIZE wxSize(FromDIP(-1), FromDIP(100))
 #define PRINTER_SPACE_SIZE wxSize(FromDIP(100), FromDIP(24)) // ORCA Match size with other components
-#define ORIGIN_TEXT_SIZE wxSize(FromDIP(10), FromDIP(24))
 #define STATIC_TEXT_COLOUR wxColour("#363636")
 #define DIVIDER_COLOUR wxColour("#EEEEEE")
 #define DEFAULT_PROMPT_TEXT_COLOUR wxColour("#ACACAC")
+#define GRID_CHECKBOX_WRAP_WIDTH 400 // this decides max width of grid. multiplies with 3 columns 
 
 using json = nlohmann::json;
 
@@ -388,6 +384,28 @@ static void set_text_style(wxWindow *w, const wxFont &font = Label::Body_14, con
     w->SetForegroundColour(color);
 }
 
+static wxGridSizer* create_grid_sizer(wxWindow *parent, int cols = 3)
+{
+    const int gap = parent->FromDIP(3);
+    auto *grid = new wxFlexGridSizer(cols, gap, gap);
+    grid->SetFlexibleDirection(wxVERTICAL);             // each row is as tall as its tallest item
+    grid->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_ALL);  // columns share the width equally
+    for (int c = 0; c < cols; ++c)
+        grid->AddGrowableCol(c);                        // without this, extra width goes to no column
+    return grid;
+}
+
+static void fit_scrolled_list(wxScrolledWindow *list, const wxSize &limit)
+{
+    wxSize size = list->GetSizer()->GetMinSize();
+    if (size.y > limit.y) size.x += std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, list));
+    if (size.x > limit.x) size.y += std::max(0, wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, list));
+    size.DecTo(limit);
+    list->SetMinSize(size);
+    list->SetMaxSize(size);
+    list->SetSize(size);
+}
+
 static StaticLine* create_section_title(wxWindow *parent, const wxString &label)
 {
     StaticLine *title = new StaticLine(parent, false, label);
@@ -397,11 +415,15 @@ static StaticLine* create_section_title(wxWindow *parent, const wxString &label)
 
 static wxBoxSizer* create_option_label(wxWindow *parent, wxString label)
 {
-    wxBoxSizer *  sizer = new wxBoxSizer(wxVERTICAL);
-    wxStaticText* text  = new wxStaticText(parent, wxID_ANY, label);
+    wxStaticText *text = new wxStaticText(parent, wxID_ANY, label);
     set_text_style(text);
-    sizer->Add(text, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, parent->FromDIP(10));
-    sizer->SetMinSize(parent->FromDIP(wxSize(150, 24)));
+
+    wxBoxSizer *line = new wxBoxSizer(wxHORIZONTAL);   // text centred on the first control's height
+    line->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, parent->FromDIP(10));
+    line->SetMinSize(parent->FromDIP(wxSize(150, 24)));
+
+    wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);    // keeps that line at the top of taller rows
+    sizer->Add(line, 0);
     return sizer;
 }
 
@@ -419,9 +441,9 @@ static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& p
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
 
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, get_preset_display_name(preset_name));
-    //checkbox->GetLabelCtrl()->SetWindowStyleFlag(wxST_ELLIPSIZE_MIDDLE);
     checkbox->SetName(preset_name);  // so automation finds the row by the text beside the box
     checkbox->SetToolTip(preset_name);
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, preset));
     return sizer;
@@ -430,7 +452,11 @@ static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& p
 static wxBoxSizer *create_checkbox(wxWindow *parent, std::string &compatible_printer, Preset* preset, std::unordered_map<LabeledCheckBox *, std::pair<std::string, Preset *>> &ptinter_compatible_filament_preset)
 {
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
-    LabeledCheckBox *checkbox = new LabeledCheckBox(parent, wxString::FromUTF8(compatible_printer));
+    const wxString printer_name = wxString::FromUTF8(compatible_printer);
+    LabeledCheckBox *checkbox = new LabeledCheckBox(parent, get_preset_display_name(printer_name));
+    checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
+    checkbox->SetToolTip(printer_name);
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
     sizer->Add(checkbox, 0, 0, 0);
     ptinter_compatible_filament_preset[checkbox] = std::make_pair(compatible_printer, preset);
     return sizer;
@@ -441,9 +467,9 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, wxString &preset_name, std:
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
 
     LabeledCheckBox *checkbox = new LabeledCheckBox(parent, get_preset_display_name(preset_name));
-    //checkbox->GetLabelCtrl()->SetWindowStyleFlag(wxST_ELLIPSIZE_MIDDLE);
     checkbox->SetName(preset_name); // so automation finds the row by the text beside the box
     checkbox->SetToolTip(preset_name);
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, into_u8(preset_name)));
     return sizer;
@@ -534,10 +560,15 @@ static wxBoxSizer *create_select_filament_preset_checkbox(wxWindow *            
                                                           std::unordered_map<LabeledCheckBox*, std::pair<std::string, Preset *>> &machine_filament_preset)
 {
     wxBoxSizer*      v_sizer  = new wxBoxSizer(wxVERTICAL);
-    LabeledCheckBox* checkbox = new LabeledCheckBox(parent, wxString::FromUTF8(compatible_printer));
+    const wxString printer_name = wxString::FromUTF8(compatible_printer);
+    LabeledCheckBox* checkbox = new LabeledCheckBox(parent, get_preset_display_name(printer_name));
+    checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
+    checkbox->SetToolTip(printer_name);
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
 
     ComboBox *    combobox        = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, parent->FromDIP(wxSize(200, 24)), 0, nullptr, wxCB_READONLY);
     combobox->SetLabel(_L("Select filament preset"));
+    combobox->GetDropDown().SetUseContentWidth(true);
     combobox->Bind(wxEVT_COMBOBOX, [combobox, checkbox, presets, &machine_filament_preset, compatible_printer](wxCommandEvent &e) {
         combobox->SetLabelColor(*wxBLACK);
         wxString preset_name = combobox->GetStringSelection();
@@ -890,6 +921,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_vendor_item()
     m_filament_vendor_combobox->SetLabel(_L("Select Vendor"));
     m_filament_vendor_combobox->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
     m_filament_vendor_combobox->Set(choices);
+    m_filament_vendor_combobox->GetDropDown().SetUseContentWidth(true);
     m_filament_vendor_combobox->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &e) {
         m_filament_vendor_combobox->SetLabelColor(*wxBLACK);
         e.Skip();
@@ -933,7 +965,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_vendor_item()
         e.Skip();
     });
 
-    comboBoxSizer->Add(vendor_sizer, 0, wxEXPAND | wxTOP, FromDIP(5));
+    comboBoxSizer->Add(vendor_sizer, 0, wxEXPAND);
     comboBoxSizer->Add(m_can_not_find_vendor_checkbox, 0, wxEXPAND | wxTOP, FromDIP(5));
     horizontal_sizer->Add(comboBoxSizer, 0, wxEXPAND);
 
@@ -945,7 +977,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_type_item()
 {
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-    horizontal_sizer->Add(create_option_label(this, _L("Type")), 0, wxEXPAND);
+    horizontal_sizer->Add(create_option_label(this, _L("Type")), 0, wxALIGN_CENTER_VERTICAL);
 
     wxArrayString filament_type;
     for (const wxString filament : m_system_filament_types_set) {
@@ -958,6 +990,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_type_item()
     m_filament_type_combobox->SetLabel(_L("Select Type"));
     m_filament_type_combobox->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
     m_filament_type_combobox->Set(filament_type);
+    m_filament_type_combobox->GetDropDown().SetUseContentWidth(true);
     comboBoxSizer->Add(m_filament_type_combobox, 0, wxEXPAND | wxALL, 0);
     horizontal_sizer->Add(comboBoxSizer, 0, wxEXPAND);
 
@@ -987,7 +1020,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_serial_item()
 {
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-    horizontal_sizer->Add(create_option_label(this, _L("Serial")), 0, wxEXPAND);
+    horizontal_sizer->Add(create_option_label(this, _L("Serial")), 0, wxALIGN_CENTER_VERTICAL);
 
     m_filament_serial_input   = new TextInput(this, "", "", "", wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, wxTE_PROCESS_ENTER);
     m_filament_serial_input->GetTextCtrl()->SetMaxLength(50);
@@ -1014,9 +1047,10 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
     wxBoxSizer *  comboBoxSizer  = new wxBoxSizer(wxVERTICAL);
     comboBoxSizer->Add(create_radio_item(m_create_type.base_filament, this, wxEmptyString, m_create_type_btns), 0, wxEXPAND | wxALL, 0);
 
-    m_filament_preset_combobox = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, FILAMENT_PRESET_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_filament_preset_combobox = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     m_filament_preset_combobox->SetLabel(_L("Select Filament Preset"));
     m_filament_preset_combobox->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
+    m_filament_preset_combobox->GetDropDown().SetUseContentWidth(true);
 
 
     m_filament_preset_combobox->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &e) {
@@ -1118,7 +1152,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_for_printer_item(
     m_filament_preset_panel = new wxPanel(m_scrolled_preset_panel, wxID_ANY);
     m_filament_preset_panel->SetBackgroundColour(*wxWHITE);
     m_filament_preset_panel->SetSize(PRINTER_LIST_SIZE);
-    m_filament_presets_sizer = new wxGridSizer(3, FromDIP(3), FromDIP(3));
+    m_filament_presets_sizer = create_grid_sizer(m_filament_preset_panel);
     m_filament_preset_panel->SetSizer(m_filament_presets_sizer);
     vertical_sizer->Add(m_filament_preset_panel, 0, wxEXPAND);
 
@@ -1584,24 +1618,15 @@ void CreateFilamentPresetDialog::get_all_visible_printer_name()
 void CreateFilamentPresetDialog::update_dialog_size()
 {
     this->Freeze();
-    int height_before = m_filament_preset_panel->GetSize().GetHeight();
 
     m_filament_preset_panel->SetSizerAndFit(m_filament_presets_sizer);
 
-    int width  = m_filament_preset_panel->GetSize().GetWidth();
-    int height = m_filament_preset_panel->GetSize().GetHeight();
+    // The list may use the screen height left over by the rest of the dialog
+    int max_available_height   = wxGetDisplaySize().GetHeight() - FromDIP(100);
+    int other_parts_height     = GetSize().GetHeight() - m_scrolled_preset_panel->GetSize().GetHeight() + FromDIP(12);
+    int max_safe_scroll_height = max_available_height - other_parts_height;
 
-    int    screen_height          = wxGetDisplaySize().GetHeight();
-    wxSize dialog_size            = this->GetSize();
-    int    max_available_height   = screen_height - FromDIP(100);
-    int    ideal_scroll_height    = height + FromDIP(26);
-    int    other_parts_height     = dialog_size.GetHeight() - m_scrolled_preset_panel->GetSize().GetHeight() + FromDIP(12);
-    int    max_safe_scroll_height = max_available_height - other_parts_height;
-    int    final_scroll_height    = std::min(ideal_scroll_height, max_safe_scroll_height);
-
-    m_scrolled_preset_panel->SetMinSize(wxSize(std::min(1400, width + FromDIP(26)), final_scroll_height));
-    m_scrolled_preset_panel->SetMaxSize(wxSize(std::min(1400, width + FromDIP(26)), final_scroll_height));
-    m_scrolled_preset_panel->SetSize(wxSize(std::min(1500, width + FromDIP(26)), final_scroll_height));
+    fit_scrolled_list(m_scrolled_preset_panel, wxSize(FromDIP(1400), max_safe_scroll_height));
 
     Layout();
     Fit();
@@ -1813,6 +1838,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_item(wxWindow *parent)
     m_select_vendor            = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     m_select_vendor->SetValue(_L("Select Vendor"));
     m_select_vendor->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
+    m_select_vendor->GetDropDown().SetUseContentWidth(true);
     wxArrayString printer_vendor;
     for (const std::string &vendor : printer_vendors) {
         assert(printer_model_map.find(vendor) != printer_model_map.end());
@@ -1849,6 +1875,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_item(wxWindow *parent)
     comboBoxSizer->Add(m_select_vendor, 0, wxEXPAND | wxALL, 0);
 
     m_select_model = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_select_model->GetDropDown().SetUseContentWidth(true);
     comboBoxSizer->Add(m_select_model, 0, wxEXPAND | wxLEFT, FromDIP(5));
     m_select_model->SetValue(_L("Select Model"));
     m_select_model->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
@@ -1858,6 +1885,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_item(wxWindow *parent)
     });
 
     m_select_printer = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_select_printer->GetDropDown().SetUseContentWidth(true);
     comboBoxSizer->Add(m_select_printer, 0, wxEXPAND | wxALL, 0);
     m_select_printer->SetValue(_L("Select Printer"));
     m_select_printer->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
@@ -2067,7 +2095,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_hot_bed_svg_item(wxWindow *parent)
 {
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-    horizontal_sizer->Add(create_option_label(parent, _L("Hot Bed SVG")), 0, wxEXPAND);
+    horizontal_sizer->Add(create_option_label(parent, _L("Hot Bed SVG")), 0, wxALIGN_CENTER_VERTICAL);
 
     m_button_bed_svg = new Button(parent, _L("Load..."));
     m_button_bed_svg->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
@@ -2386,14 +2414,9 @@ void CreatePrinterPresetDialog::generate_process_presets_data(std::vector<Preset
 void CreatePrinterPresetDialog::update_preset_list_size()
 {
     m_scrolled_preset_window->Freeze();
+    m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1));
     m_preset_template_panel->SetSizerAndFit(m_filament_sizer);
-    m_preset_template_panel->SetMinSize(wxSize(FromDIP(660), -1));
-    m_preset_template_panel->SetSize(wxSize(FromDIP(660), -1));
-    int width = m_preset_template_panel->GetSize().GetWidth();
-    int height = m_preset_template_panel->GetSize().GetHeight();
-    m_scrolled_preset_window->SetMinSize(wxSize(std::min(1500, width + FromDIP(26)), std::min(600, height)));
-    m_scrolled_preset_window->SetMaxSize(wxSize(std::min(1500, width + FromDIP(26)), std::min(600, height)));
-    m_scrolled_preset_window->SetSize(wxSize(std::min(1500, width + FromDIP(26)), std::min(600, height)));
+    fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(1500, 600)));
     m_page2->SetSizerAndFit(m_page2_sizer);
     Layout();
     Fit();
@@ -2609,6 +2632,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_preset_item(wxWindow *pare
     m_printer_vendor           = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     m_printer_vendor->SetValue(_L("Select Vendor"));
     m_printer_vendor->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
+    m_printer_vendor->GetDropDown().SetUseContentWidth(true);
 
     VendorMap     vendors;
     wxArrayString exist_vendor_choice = get_exist_vendor_choices(vendors);
@@ -2622,6 +2646,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_preset_item(wxWindow *pare
     m_printer_model = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     m_printer_model->SetLabelColor(DEFAULT_PROMPT_TEXT_COLOUR);
     m_printer_model->SetValue(_L("Select Model"));
+    m_printer_model->GetDropDown().SetUseContentWidth(true);
 
     m_printer_model->Bind(wxEVT_COMBOBOX, &CreatePrinterPresetDialog::on_preset_model_value_change, this);
 
@@ -2693,7 +2718,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_filament_sizer->Add(create_title(_L("Filament Preset Template"), m_filament_preset), 0, wxEXPAND | wxBOTTOM, FromDIP(10));
 
     m_filament_preset_panel          = new wxPanel(m_preset_template_panel);
-    m_filament_preset_template_sizer = new wxGridSizer(3, FromDIP(3), FromDIP(3));
+    m_filament_preset_template_sizer = create_grid_sizer(m_preset_template_panel);
     m_filament_preset_panel->SetSize(PRESET_TEMPLATE_SIZE);
     m_filament_preset_panel->SetSizer(m_filament_preset_template_sizer);
     m_filament_sizer->Add(m_filament_preset_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
@@ -2706,7 +2731,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
 
     m_process_preset_panel = new wxPanel(m_preset_template_panel);
     m_process_preset_panel->SetSize(PRESET_TEMPLATE_SIZE);
-    m_process_preset_template_sizer = new wxGridSizer(3, FromDIP(3), FromDIP(3));
+    m_process_preset_template_sizer = create_grid_sizer(m_preset_template_panel);
     m_process_preset_panel->SetSizer(m_process_preset_template_sizer);
     m_filament_sizer->Add(m_process_preset_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
 
@@ -3887,20 +3912,10 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
                 }
                 m_serial_text->SetLabel(_L("Only printer names with changed process presets will be displayed,\nand all user process presets in each printer name you select will be exported as a ZIP archive."));
             }
-            //m_presets_window->SetSizerAndFit(m_preset_sizer);
-            int max_width  = FromDIP(1200);
-            int max_height = FromDIP(600);
-            m_presets_window->SetMaxSize(wxSize(max_width, -1)); // ORCA Limit grid width. each column will get max 400px width
+            
             m_presets_window->Layout();
             m_presets_window->Fit();
-            int width  = m_presets_window->GetSize().GetWidth();
-            int height = m_presets_window->GetSize().GetHeight();
-            // Past the width cap the list gets a horizontal scrollbar, which takes its height from the list and can cover the checkboxes
-            if (width > max_width)
-                height += wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, m_scrolled_preset_window);
-            m_scrolled_preset_window->SetMinSize(wxSize(std::min(max_width, width), std::min(max_height, height)));
-            m_scrolled_preset_window->SetMaxSize(wxSize(std::min(max_width, width), std::min(max_height, height)));
-            m_scrolled_preset_window->SetSize(   wxSize(std::min(max_width, width), std::min(max_height, height)));
+            fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(1200, 600)));
             this->SetSizerAndFit(m_main_sizer);
             Layout();
             Fit();
@@ -4314,7 +4329,7 @@ wxBoxSizer *ExportConfigsDialog::create_select_printer(wxWindow *parent)
     m_presets_window->SetBackgroundColour(*wxWHITE);
     wxBoxSizer *select_printer_sizer  = new wxBoxSizer(wxVERTICAL);
 
-    m_preset_sizer = new wxGridSizer(3, FromDIP(3), FromDIP(3));
+    m_preset_sizer = create_grid_sizer(m_presets_window);
     select_printer_sizer->Add(m_preset_sizer, 0, wxEXPAND, FromDIP(5));
     m_presets_window->SetSizer(select_printer_sizer);
     scrolled_window->Add(m_presets_window, 0, wxEXPAND, 0);
@@ -4514,21 +4529,11 @@ void EditFilamentPresetDialog::update_preset_tree()
     }
 
     m_preset_tree_panel->SetSizerAndFit(m_preset_tree_sizer);
-    int width  = m_preset_tree_panel->GetSize().GetWidth();
-    int height = m_preset_tree_panel->GetSize().GetHeight();
-    if (width < m_note_text->GetSize().GetWidth()) {
-        width = m_note_text->GetSize().GetWidth();
-        m_preset_tree_panel->SetMinSize(wxSize(width, -1));
-    }
-    int width_extend = 0;
-    int height_extend = 0;
-    int max_width  = FromDIP(1000);
-    int max_height = FromDIP(400);
-    if (width  > max_width)  height_extend = FromDIP(22);
-    if (height > max_height) width_extend  = FromDIP(22);
-    m_preset_tree_window->SetMinSize(wxSize(std::min(max_width, width + width_extend), std::min(max_height, height + height_extend)));
-    m_preset_tree_window->SetMaxSize(wxSize(std::min(max_width, width + width_extend), std::min(max_height, height + height_extend)));
-    m_preset_tree_window->SetSize(   wxSize(std::min(max_width, width + width_extend), std::min(max_height, height + height_extend)));
+    // A short tree is widened to the note shown under it
+    const int note_width = m_note_text->GetSize().GetWidth();
+    if (m_preset_tree_panel->GetSize().GetWidth() < note_width)
+        m_preset_tree_panel->SetMinSize(wxSize(note_width, -1));
+    fit_scrolled_list(m_preset_tree_window, FromDIP(wxSize(1000, 400)));
     this->SetSizerAndFit(m_main_sizer);
 
     this->Layout();
@@ -4651,21 +4656,21 @@ wxBoxSizer *EditFilamentPresetDialog::create_filament_basic_info()
     wxBoxSizer *serial_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     //vendor
-    vendor_sizer->Add(create_option_label(this, _L("Vendor")), 0, wxEXPAND);
+    vendor_sizer->Add(create_option_label(this, _L("Vendor")), 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *vendor_text = new wxStaticText(this, wxID_ANY, from_u8(m_vendor_name), wxDefaultPosition, wxDefaultSize);
     set_text_style(vendor_text);
-    vendor_sizer->Add(vendor_text, 0, wxEXPAND);
+    vendor_sizer->Add(vendor_text, 0, wxALIGN_CENTER_VERTICAL);
 
     //type
-    type_sizer->Add(create_option_label(this, _L("Type")), 0, wxEXPAND);
+    type_sizer->Add(create_option_label(this, _L("Type")), 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *type_text        = new wxStaticText(this, wxID_ANY, from_u8(m_filament_type), wxDefaultPosition, wxDefaultSize);
     set_text_style(type_text);
-    type_sizer->Add(type_text, 0, wxEXPAND);
+    type_sizer->Add(type_text, 0, wxALIGN_CENTER_VERTICAL);
 
     //serial
-    serial_sizer->Add(create_option_label(this, _L("Serial")), 0, wxEXPAND);
+    serial_sizer->Add(create_option_label(this, _L("Serial")), 0, wxALIGN_CENTER_VERTICAL);
 
     wxString      full_filamnet_serial = from_u8(m_filament_serial);
     wxString      show_filament_serial = full_filamnet_serial;
@@ -4676,7 +4681,7 @@ wxBoxSizer *EditFilamentPresetDialog::create_filament_basic_info()
     set_text_style(serial_text);
     wxToolTip *   toolTip     = new wxToolTip(full_filamnet_serial);
     serial_text->SetToolTip(toolTip);
-    serial_sizer->Add(serial_text, 0, wxEXPAND);
+    serial_sizer->Add(serial_text, 0, wxALIGN_CENTER_VERTICAL);
 
     basic_info_sizer->Add(vendor_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
     basic_info_sizer->Add(type_sizer  , 0, wxEXPAND | wxBOTTOM, FromDIP(5));
@@ -4848,6 +4853,7 @@ wxBoxSizer *CreatePresetForPrinterDialog::create_selected_printer_preset_sizer()
     set_text_style(printer_text);
     select_preseter_preset_sizer->Add(printer_text, 0, wxEXPAND | wxALL, 0);
     m_selected_printer = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_selected_printer->GetDropDown().SetUseContentWidth(true);
     select_preseter_preset_sizer->Add(m_selected_printer, 0, wxEXPAND | wxTOP, FromDIP(5));
 
     wxArrayString printer_choices;
@@ -4873,6 +4879,7 @@ wxBoxSizer *CreatePresetForPrinterDialog::create_selected_filament_preset_sizer(
     set_text_style(printer_text);
     select_filament_preset_sizer->Add(printer_text, 0, wxEXPAND | wxALL, 0);
     m_selected_filament = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_selected_filament->GetDropDown().SetUseContentWidth(true);
     select_filament_preset_sizer->Add(m_selected_filament, 0, wxEXPAND | wxTOP, FromDIP(5));
 
     m_selected_printer->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &e) {
