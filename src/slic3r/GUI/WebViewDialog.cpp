@@ -5,8 +5,12 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/SyntheticInput.hpp"
+#include "slic3r/Utils/Http.hpp"
 #include "libslic3r_version.h"
 
+#include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/log/trivial.hpp>
 #include <algorithm>
@@ -545,6 +549,11 @@ void WebViewPanel::cloud_signed_out(const wxString& signout_url)
 
 void WebViewPanel::set_cloud_mode(bool on, const wxString& url, const wxString& page_url)
 {
+    if (on && print_cloud_mode_active()) {
+        // One pane at a time beside the nav column.
+        m_print_cloud_browser->Hide();
+        RunScript("SetPrintCloudMode(false)");
+    }
     if (on) {
         // load_cloud_url records the origin from whatever it loads, including the plain cloud
         // fallback used when `url` is empty.
@@ -599,7 +608,8 @@ void WebViewPanel::reset_browser()
         m_cloud_seed_url.clear();
     }
 
-    apply_cloud_layout(cloud_on);
+    // The Print Cloud pane is not rebuilt: it keeps its page, and OnDocumentLoaded re-marks the homepage.
+    apply_cloud_layout(cloud_on || print_cloud_mode_active());
 }
 
 bool WebViewPanel::Show(bool show)
@@ -886,6 +896,22 @@ void WebViewPanel::ShowNetpluginTip()
     RunScript(strJS);
 }
 
+// The address as the pane loads it: as entered, with http:// added where no scheme was given. Only http and
+// https are opened; any other scheme gives an empty address, so nothing is listed or loaded.
+static wxString print_cloud_address()
+{
+    std::string url = wxGetApp().app_config ? wxGetApp().app_config->get("print_cloud_url") : std::string();
+    boost::algorithm::trim(url);
+    if (url.empty())
+        return {};
+    if (!boost::algorithm::istarts_with(url, "http://") && !boost::algorithm::istarts_with(url, "https://")) {
+        if (url.find("://") != std::string::npos)
+            return {};
+        url = "http://" + url;
+    }
+    return from_u8(url);
+}
+
 void WebViewPanel::SendCloudProvidersInfo()
 {
     auto* app_config = wxGetApp().app_config;
@@ -905,10 +931,128 @@ void WebViewPanel::SendCloudProvidersInfo()
     }
 
     data["providers"] = provider_array;
+    // Preferences > Online > Print Cloud: the user's own server; the homepage lists it only when a usable
+    // address is set.
+    const wxString print_cloud_url  = print_cloud_address();
+    std::string    print_cloud_name = app_config->get("print_cloud_name");
+    if (print_cloud_name.empty())
+        print_cloud_name = "Print Cloud";
+    data["print_cloud"] = {{"name", print_cloud_name}, {"url", into_u8(print_cloud_url)}};
     j["data"] = data;
 
-    wxString strJS = wxString::Format("window.postMessage(%s)", j.dump());
+    // ASCII-only JSON: the server name is free text, and \u escapes reach the page intact.
+    wxString strJS = wxString::Format("window.postMessage(%s)", j.dump(-1, ' ', true));
     RunScript(strJS);
+
+    // An open pane follows an address changed in Preferences (an emptied address closes it).
+    if (print_cloud_mode_active())
+        set_print_cloud_mode(!print_cloud_url.empty());
+    check_print_cloud();
+}
+
+void WebViewPanel::set_print_cloud_mode(bool on)
+{
+    const wxString url = on ? print_cloud_address() : wxString();
+    if (on && url.empty()) {
+        // No usable address: nothing to open (the homepage does not list Print Cloud then).
+        on = false;
+    }
+
+    if (on) {
+        // One pane at a time beside the nav column.
+        if (m_cloud_browser && m_cloud_browser->IsShown()) {
+            m_cloud_browser->Hide();
+            RunScript("SetCloudMode(false)");
+        }
+        if (!m_print_cloud_browser) {
+            m_print_cloud_browser = WebView::CreateWebView(this, wxEmptyString);
+#ifdef __linux__
+            // WebKitGTK keeps cookies in memory only unless given a store; the server's sign-in would be
+            // lost on every restart. A store of its own, apart from the OrcaCloud pane's.
+            if (auto* wv = static_cast<WebKitWebView*>(m_print_cloud_browser->GetNativeBackend())) {
+                const auto cookies_path   = boost::filesystem::path(data_dir() + "/cache/print_cloud_cookies.db");
+                auto*      cookie_manager = webkit_web_context_get_cookie_manager(webkit_web_view_get_context(wv));
+                webkit_cookie_manager_set_persistent_storage(cookie_manager, cookies_path.c_str(),
+                                                             WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+            }
+#endif
+            // Command events: keep them off the homepage handlers (see create_cloud_browser).
+            for (const auto type : {wxEVT_WEBVIEW_NAVIGATING, wxEVT_WEBVIEW_NAVIGATED, wxEVT_WEBVIEW_LOADED,
+                                    wxEVT_WEBVIEW_TITLE_CHANGED, wxEVT_WEBVIEW_ERROR, wxEVT_WEBVIEW_NEWWINDOW,
+                                    wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED})
+                m_print_cloud_browser->Bind(type, &WebViewPanel::OnPrintCloudWebViewEvent, this);
+            if (m_content_sizer)
+                m_content_sizer->Add(m_print_cloud_browser, wxSizerFlags().Expand().Proportion(1));
+        }
+        if (url != m_print_cloud_loaded_url) {
+            m_print_cloud_loaded_url = url;
+            m_print_cloud_origin     = http_origin_of(url);
+            BOOST_LOG_TRIVIAL(info) << "Print Cloud: loading " << WebView::RedactUrl(url).ToUTF8().data();
+            m_print_cloud_browser->LoadURL(url);
+        }
+        m_print_cloud_browser->Show();
+        RunScript("SetPrintCloudMode(true)");
+    } else if (m_print_cloud_browser) {
+        // Kept alive with its page and session, so re-opening does not sign in again.
+        m_print_cloud_browser->Hide();
+        RunScript("SetPrintCloudMode(false)");
+    }
+    apply_cloud_layout(print_cloud_mode_active() || cloud_mode_active());
+}
+
+void WebViewPanel::OnPrintCloudWebViewEvent(wxWebViewEvent& evt)
+{
+    const wxEventType event_type = evt.GetEventType();
+    if (event_type == wxEVT_WEBVIEW_NAVIGATING) {
+        // Pages of the server stay in the pane; a top-level move to another site opens in the browser.
+        const wxString url    = evt.GetURL();
+        const wxString origin = http_origin_of(url);
+        if (!origin.IsEmpty() && !m_print_cloud_origin.IsEmpty() && origin != m_print_cloud_origin &&
+            cloud_navigation_is_top_level(evt)) {
+            evt.Veto();
+            open_cloud_url_externally(url);
+        }
+    } else if (event_type == wxEVT_WEBVIEW_NEWWINDOW) {
+        const wxString url = evt.GetURL();
+        if (!url.empty()) {
+            if (!m_print_cloud_origin.IsEmpty() && http_origin_of(url) == m_print_cloud_origin)
+                m_print_cloud_browser->LoadURL(url);
+            else
+                open_cloud_url_externally(url);
+        }
+        evt.Veto();
+    }
+    // Every other event is consumed here (no Skip), so none reaches the homepage handlers.
+}
+
+void WebViewPanel::check_print_cloud()
+{
+    const wxString url  = print_cloud_address();
+    const unsigned seq  = ++m_print_cloud_check_seq;
+    if (url.empty())
+        return;
+    // Answered on the UI thread through the app, not `this`: the request can outlive a rebuilt panel.
+    auto report = [seq](bool online, std::string detail) {
+        wxGetApp().CallAfter([seq, online, detail = std::move(detail)]() {
+            WebViewPanel* home = WebViewPanel::if_built();
+            if (home == nullptr || seq != home->m_print_cloud_check_seq)
+                return;
+            const json status = {{"online", online}, {"detail", detail}};
+            home->RunScript(wxString::Format("SetPrintCloudStatus(%s)", status.dump(-1, ' ', true)));
+        });
+    };
+    Http::get(into_u8(url))
+        .timeout_connect(4)
+        .timeout_max(8)
+        .on_complete([report](std::string, unsigned status) { report(true, "HTTP " + std::to_string(status)); })
+        .on_error([report](std::string, std::string error, unsigned status) {
+            // An HTTP error status is still an answer from the server.
+            if (status > 0)
+                report(true, "HTTP " + std::to_string(status));
+            else
+                report(false, error);
+        })
+        .perform();
 }
 
 void WebViewPanel::get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback)
@@ -1017,6 +1161,8 @@ void WebViewPanel::OnDocumentLoaded(wxWebViewEvent& evt)
     // A reloaded homepage loses its cloud-mode class; restore it if the pane is open.
     if (m_cloud_browser && m_cloud_browser->IsShown())
         RunScript("SetCloudMode(true)");
+    if (print_cloud_mode_active())
+        RunScript("SetPrintCloudMode(true)");
     UpdateState();
     SendCloudProvidersInfo();
 }

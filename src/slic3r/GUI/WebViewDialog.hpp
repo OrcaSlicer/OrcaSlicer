@@ -134,10 +134,21 @@ public:
     // been created yet, the sign-out is remembered and applied when it is first opened.
     void cloud_signed_out(const wxString& signout_url);
 
+    // Print Cloud: the user's own server (Preferences > Online > Print Cloud > print_cloud_url), in a
+    // native pane of its own beside the homepage nav column, the way OrcaCloud is shown. It never shares
+    // the OrcaCloud pane, so the two sessions stay apart. Pages on the server's origin stay in the pane;
+    // links to other sites open in the system browser.
+    void set_print_cloud_mode(bool on);
+    bool print_cloud_mode_active() const { return m_print_cloud_browser && m_print_cloud_browser->IsShown(); }
+    // Asks the server whether it answers and tells the homepage (SetPrintCloudStatus). Any HTTP answer,
+    // a login page or an error status included, counts as online; no answer within a few seconds is offline.
+    void check_print_cloud();
+
     bool Show(bool show = true) override;
 private:
     void create_browser();
     void create_cloud_browser();
+    void OnPrintCloudWebViewEvent(wxWebViewEvent& evt);
     void reset_browser();
     // Consumes the cloud pane's webview events so they stay off the homepage handlers.
     void OnCloudWebViewEvent(wxWebViewEvent& evt);
@@ -160,6 +171,12 @@ private:
 
     wxWebView* m_browser;
     wxWebView* m_cloud_browser{nullptr};
+    wxWebView* m_print_cloud_browser{nullptr};
+    // The Print Cloud address the pane last loaded and its origin (scheme://host[:port]).
+    wxString m_print_cloud_loaded_url;
+    wxString m_print_cloud_origin;
+    // Counts checks so only the newest one's answer reaches the homepage.
+    unsigned m_print_cloud_check_seq{0};
     wxBoxSizer* m_content_sizer{nullptr};
     wxString m_home_url;
     bool m_reset_on_show{false};

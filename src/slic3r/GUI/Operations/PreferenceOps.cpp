@@ -586,6 +586,20 @@ std::vector<Preference> build_table()
                   "enable this option.\n\nNote: When Stealth Mode is enabled, your user profiles will not be backed up to Orca Cloud.")});
     t.checkbox("hide_login_side_panel", L("Hide login side panel"), {L("Hide the login side panel on the home page.")});
 
+    //// ONLINE > Print Cloud
+    // The user's own print server (OctoPrint, Fluidd, Mainsail, FlashForgeWebUI or any other web page), listed on the
+    // Home page and opened in a pane of its own. Nothing changes until an address is set.
+    t.section(kOnline, L("Print Cloud"));
+    Preference& print_cloud_name = t.text("print_cloud_name", L("Print Cloud name"),
+                                          {L("The name the Home page shows for your own server.")});
+    print_cloud_name.own_row  = true; // a free text field
+    print_cloud_name.fallback = "Print Cloud";
+    Preference& print_cloud_url = t.text("print_cloud_url", L("Print Cloud address"),
+                                         {L("The web address (http or https) of your own server, for example http://192.168.1.20:3000."),
+                                          L("When set, the Home page lists it, shows whether it answers, and opens it inside OrcaSlicer."),
+                                          L("Empty: nothing is added to the Home page.")});
+    print_cloud_url.own_row = true; // a free text field
+
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
     // Ordered by risk: Stable, Pre-Release. The stored value is the key, never the index.
@@ -902,7 +916,7 @@ void apply_preference(const std::string& key)
     } else if (key == "use_12h_time_format") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendRecentList(-1);
-    } else if (key == "hide_login_side_panel") {
+    } else if (key == "hide_login_side_panel" || key == "print_cloud_name" || key == "print_cloud_url") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
     } else if (key == "ui_color_set") {

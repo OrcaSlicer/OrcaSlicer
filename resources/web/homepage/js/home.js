@@ -135,6 +135,8 @@ function HandleStudio( pVal )
       $("#BambuCloudSection").hide();
     }
 
+    SetPrintCloud(pVal["data"] && pVal["data"]["print_cloud"]);
+
     if (providers.indexOf("orca") >= 0) {
       $("#LeftBoard").show();
     } else {
@@ -166,6 +168,23 @@ function HandleStudio( pVal )
 /*---- OrcaCloud opens as a native pane beside this page, so the shell only switches its
       own cloud-mode state and asks the app to show or hide that pane (WebViewPanel::set_cloud_mode). ----*/
 var m_CloudMode=false;
+/*---- Print Cloud (the user's own server) is a second native pane of the same kind
+      (WebViewPanel::set_print_cloud_mode); at most one of the two is open. ----*/
+var m_PrintCloudMode=false;
+var m_PrintCloud={ name: "Print Cloud", url: "" };
+
+/*---- The page is reduced to its nav column while either pane is open. ----*/
+function UpdatePaneMode()
+{
+	$("body").toggleClass("cloud-mode", m_CloudMode || m_PrintCloudMode);
+
+	let strMenu = m_CloudMode ? "orca_cloud" : m_PrintCloudMode ? "print_cloud" : $("div[board]:visible").attr("board");
+	if( strMenu )
+	{
+		$(".BtnItem").removeClass("BtnItemSelected");
+		$(".BtnItem[menu='"+strMenu+"']").addClass("BtnItemSelected");
+	}
+}
 
 function SetCloudMode( bOn )
 {
@@ -173,13 +192,20 @@ function SetCloudMode( bOn )
 		return;
 
 	m_CloudMode=bOn;
-	$("body").toggleClass("cloud-mode", bOn);
-
 	if( bOn )
-	{
-		$(".BtnItem").removeClass("BtnItemSelected");
-		$(".BtnItem[menu='orca_cloud']").addClass("BtnItemSelected");
-	}
+		m_PrintCloudMode=false;
+	UpdatePaneMode();
+}
+
+function SetPrintCloudMode( bOn )
+{
+	if( m_PrintCloudMode==bOn )
+		return;
+
+	m_PrintCloudMode=bOn;
+	if( bOn )
+		m_CloudMode=false;
+	UpdatePaneMode();
 }
 
 function GotoCloud()
@@ -188,6 +214,47 @@ function GotoCloud()
 	SendSimpleCommand("homepage_open_cloud");
 }
 
+function GotoPrintCloud()
+{
+	if( !m_PrintCloud.url )
+		return;
+	SetPrintCloudMode(true);
+	SendSimpleCommand("homepage_open_print_cloud");
+	SendSimpleCommand("homepage_print_cloud_check");
+}
+
+function SetPrintCloud( pc )
+{
+	m_PrintCloud.name = (pc && pc["name"]) || "Print Cloud";
+	m_PrintCloud.url  = (pc && pc["url"]) || "";
+
+	/*---- Listed only when an address is set in Preferences > Online > Print Cloud. ----*/
+	$("#PrintCloudName").text(m_PrintCloud.name);
+	$("#PrintCloudDot").removeClass("Online Offline");
+	$("#PrintCloudBtn").attr("title", m_PrintCloud.url).toggle(!!m_PrintCloud.url);
+	if( !m_PrintCloud.url && m_PrintCloudMode )
+	{
+		SetPrintCloudMode(false);
+		SendSimpleCommand("homepage_close_print_cloud");
+	}
+}
+
+/*---- The app's answer to homepage_print_cloud_check: {online, detail}. ----*/
+function SetPrintCloudStatus( st )
+{
+	if( !m_PrintCloud.url )
+		return;
+	let bOnline = !!(st && st["online"]);
+	$("#PrintCloudDot").toggleClass("Online", bOnline).toggleClass("Offline", !bOnline);
+	$("#PrintCloudBtn").attr("title", m_PrintCloud.url + " - " + (bOnline ? "online" : "offline") + (st && st["detail"] ? " (" + st["detail"] + ")" : ""));
+}
+
+/*---- Re-checked every 30 s while the Home page is on screen. ----*/
+setInterval(function() {
+	if( m_PrintCloud.url && !document.hidden )
+		SendSimpleCommand("homepage_print_cloud_check");
+}, 30000);
+
 function GotoMenu( strMenu )
 {
 	/*---- Any board in the right region means leaving the cloud pane. ----*/
@@ -195,6 +262,11 @@ function GotoMenu( strMenu )
 	{
 		SetCloudMode(false);
 		SendSimpleCommand("homepage_close_cloud");
+	}
+	if( m_PrintCloudMode )
+	{
+		SetPrintCloudMode(false);
+		SendSimpleCommand("homepage_close_print_cloud");
 	}
 
 	let MenuList=$(".BtnItem");
