@@ -16872,8 +16872,10 @@ LoadType determine_load_type(std::string filename, std::string override_setting 
 
 // BBS: FIXME, missing resotre logic
 bool Plater::load_project(wxString const& filename2,
-    wxString const& originfile)
+    wxString const& originfile, bool* replaced)
 {
+    if (replaced != nullptr)
+        *replaced = false;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
     auto filename = filename2;
@@ -16945,6 +16947,8 @@ bool Plater::load_project(wxString const& filename2,
         reset();
         // Take the Undo / Redo snapshot.
         snapshot.emplace(this, "Load Project", UndoRedo::SnapshotType::ProjectSeparator);
+        if (replaced != nullptr)
+            *replaced = true;
     };
     // A CAD 3MF passes its import dialogs first: the project is replaced only once the file is ready,
     // so a Cancel there keeps the current project.

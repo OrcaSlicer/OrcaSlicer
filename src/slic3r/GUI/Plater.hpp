@@ -447,7 +447,9 @@ public:
                     bool reload_presets = true);
     // BBS: save & backup
     // True when the project was replaced and the file loaded; false when it was cancelled or loaded nothing.
-    bool load_project(wxString const & filename = "", wxString const & originfile = "-");
+    // `replaced`, when given, tells whether the current project was closed: a false return with it set means the
+    // load failed after the current project was already gone.
+    bool load_project(wxString const & filename = "", wxString const & originfile = "-", bool* replaced = nullptr);
     // `path` saves there without asking (automation); empty keeps the interactive behaviour.
     int save_project(bool saveAs = false, const wxString& path = {});
     //BBS download project by project id
