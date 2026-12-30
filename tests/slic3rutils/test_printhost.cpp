@@ -1,5 +1,6 @@
 #include <catch2/catch_all.hpp>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -137,9 +138,15 @@ struct MoonrakerUpload
     http::status upload_status = http::status::created;
     http::status start_status  = http::status::ok;
     std::string  upload_reply  = "{}";
+    // Answer to a look at print_stats, or none.
+    std::string  print_stats;
+    std::chrono::milliseconds answer_delay{0};
     std::string  multipart;
+    int          uploads = 0;
+    int          looks   = 0;
     std::vector<std::string> starts;
     std::vector<std::string> errors;
+    std::vector<std::string> notes;
 
     bool send(const std::string& plate, PrintHostPostUploadAction action = PrintHostPostUploadAction::StartPrint)
     {
@@ -168,7 +175,8 @@ struct MoonrakerUpload
             server.join();
         });
         return Moonraker(&config).upload(std::move(data), [](Http::Progress, bool&) {},
-                                        [&](wxString error) { errors.push_back(error.ToStdString()); }, [](wxString, wxString) {});
+                                        [&](wxString error) { errors.push_back(error.ToStdString()); },
+                                        [&](wxString tag, wxString note) { notes.push_back((tag + ": " + note).ToStdString()); });
     }
 
 private:
@@ -188,6 +196,8 @@ private:
                 reply.result(http::status::ok);
                 reply.body() = R"({"result":{"klippy_state":"ready"}})";
             } else if (request.method() == http::verb::post && request.target() == "/server/files/upload") {
+                ++uploads;
+                std::this_thread::sleep_for(answer_delay);
                 multipart = request.body();
                 reply.result(upload_status);
                 reply.body() = upload_reply;
@@ -195,6 +205,13 @@ private:
                 starts.push_back(request.body());
                 reply.result(start_status);
                 reply.body() = start_status == http::status::ok ? R"({"result":"ok"})" : "start rejected";
+            }
+            else if (request.method() == http::verb::get && request.target() == "/printer/objects/query?print_stats") {
+                ++looks;
+                if (!print_stats.empty()) {
+                    reply.result(http::status::ok);
+                    reply.body() = R"({"result":{"eventtime":1.0,"status":{"print_stats":)" + print_stats + "}}}";
+                }
             }
             reply.keep_alive(false);
             reply.prepare_payload();
@@ -291,6 +308,57 @@ TEST_CASE("The Moonraker print host skips a separate start for started or queued
     REQUIRE(job.send("7"));
     CHECK_THAT(job.multipart, Catch::Matchers::ContainsSubstring("name=\"print\"\r\n\r\ntrue\r\n"));
     CHECK(job.starts.empty());
+}
+
+TEST_CASE("The Moonraker print host does not call a job failed that a proxy stopped waiting for", "[PrintHost][Moonraker][Regression]")
+{
+    MoonrakerUpload job;
+    job.upload_reply = "<html><body>504 Gateway Time-out</body></html>";
+    SECTION("the printer runs its startup checks") {
+        job.print_stats = R"({"filename":"","state":"preprinting","message":"","info":{"prep_stage":"heating_bed"}})";
+        const bool separate_start = GENERATE(false, true);
+        CAPTURE(separate_start);
+        if (separate_start) {
+            job.upload_reply = "{}";
+            job.start_status = http::status::gateway_timeout;
+        } else {
+            job.upload_status = http::status::gateway_timeout;
+            job.answer_delay  = std::chrono::milliseconds(300);
+        }
+        REQUIRE(job.send(""));
+        CHECK(job.notes == std::vector<std::string>{"job_sent: The job was sent. The printer is running its startup checks."});
+        CHECK(job.starts.size() == (separate_start ? 1 : 0));
+    }
+    SECTION("the printer does not say") {
+        job.upload_status = http::status::gateway_timeout;
+        job.print_stats   = GENERATE("", R"({"filename":"","state":"standby","message":""})");
+        REQUIRE(job.send(""));
+        REQUIRE(job.notes.size() == 1);
+        CHECK_THAT(job.notes.front(), Catch::Matchers::ContainsSubstring("has not confirmed the start yet"));
+        CHECK(job.starts.empty());
+    }
+    CHECK(job.errors.empty());
+    CHECK(job.uploads == 1);
+    CHECK(job.looks == 1);
+}
+
+TEST_CASE("The Moonraker print host reports an unanswered start that failed", "[PrintHost][Moonraker]")
+{
+    MoonrakerUpload job;
+    job.upload_status = http::status::gateway_timeout;
+    SECTION("the printer reports an error") {
+        job.print_stats = R"({"filename":"job.gcode","state":"error","message":"Heater not heating"})";
+        CHECK_FALSE(job.send(""));
+        CHECK(job.errors == std::vector<std::string>{"The file was sent, but the printer reports an error: Heater not heating"});
+    }
+    SECTION("no print was requested") {
+        CHECK_FALSE(job.send("", PrintHostPostUploadAction::None));
+        CHECK(job.errors.size() == 1);
+        CHECK(job.looks == 0);
+    }
+    CHECK(job.notes.empty());
+    CHECK(job.starts.empty());
+    CHECK(job.uploads == 1);
 }
 
 TEST_CASE("The Moonraker print host reports upload and fallback start failures", "[PrintHost][Moonraker]")
