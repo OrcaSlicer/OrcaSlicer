@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -14,6 +15,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -23,7 +25,6 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/Clipboard/Core/SelectionClipboard.hpp"
 #include "slic3r/GUI/Clipboard/Core/SelectionClipboardApply.hpp"
-#include "slic3r/GUI/Clipboard/Core/SelectionClipboardCodec.hpp"
 
 using namespace Slic3r;
 
@@ -33,6 +34,8 @@ TEST_CASE("A selection clipboard round trips typed process overrides", "[Selecti
     settings.config.set_deserialize_strict("wall_loops", "4");
     settings.config.set_deserialize_strict("sparse_infill_density", "27%");
     settings.config.set_deserialize_strict("extruder", "0");
+    settings.config.set_key_value("extruder_nozzle_diameter", new ConfigOptionFloats());
+    settings.config.set_deserialize_strict("filament_retraction_length", "nil,0.5");
     const auto encoded = encode_selection_clipboard(settings);
     REQUIRE(encoded);
     const auto decoded = decode_selection_clipboard(*encoded);
@@ -41,6 +44,8 @@ TEST_CASE("A selection clipboard round trips typed process overrides", "[Selecti
     const auto& result = std::get<ClipboardProcessSettings>(*decoded);
     CHECK(result.source == ClipboardProcessSettings::Level::Part);
     CHECK(result.config == settings.config);
+    CHECK(result.config.opt_serialize("extruder_nozzle_diameter").empty());
+    CHECK(result.config.opt_serialize("filament_retraction_length") == "nil,0.5");
     CHECK_FALSE(result.config.has("layer_height"));
 }
 
@@ -69,6 +74,7 @@ TEST_CASE("A selection clipboard rejects incomplete or invalid data", "[Selectio
     for (size_t len = 0; len < encoded->size(); ++len)
         CHECK_FALSE(decode_selection_clipboard(std::string_view(*encoded).substr(0, len)));
     CHECK_FALSE(decode_selection_clipboard(*encoded + 'x'));
+    // The eight-byte signature precedes the variant index, settings level and option count.
     auto wrong_version = *encoded;
     wrong_version[7] = 2;
     CHECK_FALSE(decode_selection_clipboard(wrong_version));
@@ -76,11 +82,19 @@ TEST_CASE("A selection clipboard rejects incomplete or invalid data", "[Selectio
     wrong_kind[8] = 100;
     CHECK_FALSE(decode_selection_clipboard(wrong_kind));
     auto wrong_level = *encoded;
-    wrong_level[9] = 10;
+    wrong_level[12] = 10;
     CHECK_FALSE(decode_selection_clipboard(wrong_level));
     auto invalid_count = *encoded;
-    invalid_count.replace(10, 4, 4, static_cast<char>(0xff));
+    invalid_count.replace(16, sizeof(size_t), sizeof(size_t), static_cast<char>(0xff));
     CHECK_FALSE(decode_selection_clipboard(invalid_count));
+    auto invalid_key = *encoded;
+    invalid_key.replace(16 + sizeof(size_t), sizeof(size_t), sizeof(size_t), '\0');
+    CHECK_FALSE(decode_selection_clipboard(invalid_key));
+
+    auto duplicate = *encoded;
+    duplicate[16] = 2;
+    duplicate += encoded->substr(16 + sizeof(size_t));
+    CHECK_FALSE(decode_selection_clipboard(duplicate));
 }
 
 TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted hosts", "[SelectionClipboard]")
@@ -97,6 +111,7 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     object.add_instance()->set_offset({45., 20., 3.});
     auto* host = object.add_volume(TriangleMesh(its_make_cube(4., 6., 10.)));
     host->name = "Host";
+    host->cut_info.is_from_upper = false;
     host->seam_facets.set_triangle_from_string(0, "4");
     host->texture_uv.assign(host->mesh().its.indices.size() * 3, Vec2f(0.25f, 0.75f));
     TextureDisplacementLayer layer;
@@ -114,6 +129,8 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     auto* text = object.add_volume(TriangleMesh(its_make_cube(1., 2., 1.)));
     text->text_configuration.emplace().text = "Editable label";
     text->text_configuration->style.prop.arc_radius = 32.f;
+    text->text_configuration->style.prop.family = "Test Family";
+    text->text_configuration->style.prop.weight = "Bold";
     EmbossShape shape{};
     shape.final_shape.is_healed = true;
     shape.svg_file = EmbossShape::SvgFile{"label.svg", "Metadata/label.svg", nullptr,
@@ -140,6 +157,7 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     const auto& placed_paint = *paste.volumes[1];
     const auto& placed_text = *paste.volumes[2];
     CHECK(placed_host.id() != host->id());
+    CHECK_FALSE(placed_host.cut_info.is_from_upper);
     CHECK(placed_paint.painted_modifier_host == placed_host.id());
     CHECK(placed_paint.mesh_ptr() == placed_host.mesh_ptr());
     CHECK(placed_host.mesh().its.indices == host->mesh().its.indices);
@@ -152,6 +170,8 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     REQUIRE(placed_text.text_configuration);
     CHECK(placed_text.text_configuration->text == text->text_configuration->text);
     CHECK(placed_text.text_configuration->style.prop.arc_radius.has_value());
+    CHECK(placed_text.text_configuration->style.prop.family == "Test Family");
+    CHECK(placed_text.text_configuration->style.prop.weight == "Bold");
     REQUIRE(placed_text.emboss_shape);
     REQUIRE(placed_text.emboss_shape->svg_file);
     CHECK(placed_text.emboss_shape->svg_file->path == "label.svg");
@@ -159,6 +179,99 @@ TEST_CASE("Geometry clipboard rebuilds the selected objects and remaps painted h
     REQUIRE(placed_text.emboss_shape->svg_file->file_data);
     CHECK(*placed_text.emboss_shape->svg_file->file_data == "<svg/>");
     CHECK_FALSE(decode_selection_clipboard(std::string_view(*encoded).substr(0, encoded->size() - 1)));
+
+    // Empty but present data must stay distinguishable from missing assets.
+    host->texture_displacement_layers.front().image_data->clear();
+    text->emboss_shape->svg_file->file_data->clear();
+    const auto empty_bytes = encode_selection_clipboard(source);
+    REQUIRE(empty_bytes);
+    const auto empty_copy = decode_selection_clipboard(*empty_bytes);
+    REQUIRE(empty_copy);
+    const auto& volumes = std::get<ClipboardGeometry>(*empty_copy).model.objects.front()->volumes;
+    REQUIRE(volumes.at(0)->texture_displacement_layers.at(0).image_data);
+    CHECK(volumes.at(0)->texture_displacement_layers.at(0).image_data->empty());
+    REQUIRE(volumes.at(2)->emboss_shape->svg_file->file_data);
+    CHECK(volumes.at(2)->emboss_shape->svg_file->file_data->empty());
+}
+
+TEST_CASE("Part transfers resolve forward host references and reject invalid mesh links", "[SelectionClipboard]")
+{
+    ClipboardGeometry selection{ClipboardGeometry::Mode::Parts, {}, {}};
+    auto* object = selection.model.add_object();
+    object->add_instance();
+    auto* host = object->add_volume(make_cube(2, 3, 4));
+    host->name = "Shared mesh host";
+    auto* paint = object->add_painted_modifier(*host);
+    paint->painted_modifier_facets.set_triangle_from_string(1, "8");
+    std::swap(object->volumes[0], object->volumes[1]);
+
+    const auto bytes = encode_selection_clipboard(selection);
+    REQUIRE(bytes);
+    const auto decoded = decode_selection_clipboard(*bytes);
+    REQUIRE(decoded);
+    const auto& volumes = std::get<ClipboardGeometry>(*decoded).model.objects.front()->volumes;
+    REQUIRE(volumes.size() == 2);
+    CHECK(volumes[0]->mesh_ptr() == volumes[1]->mesh_ptr());
+    CHECK(volumes[0]->painted_modifier_host == volumes[1]->id());
+    CHECK(volumes[1]->id() != host->id());
+
+    // The second record reuses a mesh. Its two indices precede the length-prefixed name.
+    const size_t name = bytes->find(host->name);
+    REQUIRE(name != std::string::npos);
+    const size_t mesh = name - sizeof(uint64_t) - sizeof(uint32_t);
+    auto corrupt = *bytes;
+    corrupt.at(mesh) = 42;
+    CHECK_FALSE(decode_selection_clipboard(corrupt));
+    corrupt = *bytes;
+    corrupt.replace(mesh - sizeof(int), sizeof(int), sizeof(int), '\0');
+    CHECK_FALSE(decode_selection_clipboard(corrupt));
+
+    paint->painted_modifier_host = paint->id();
+    const auto self_link = encode_selection_clipboard(selection);
+    REQUIRE(self_link);
+    CHECK_FALSE(decode_selection_clipboard(*self_link));
+}
+
+TEST_CASE("Geometry decoding bounds nested containers and checks the transformation and painted faces", "[SelectionClipboard]")
+{
+    ClipboardGeometry selection{ClipboardGeometry::Mode::Objects, {}, {}};
+    auto* object = selection.model.add_object();
+    auto* instance = object->add_instance();
+    auto* volume = object->add_volume(make_cube(2, 3, 4));
+    volume->name = "Part name";
+    volume->source.input_file = "source.3mf";
+    volume->seam_facets.set_triangle_from_string(0, "4");
+    const auto bytes = encode_selection_clipboard(selection);
+    REQUIRE(bytes);
+    const auto name = bytes->find(volume->name);
+    REQUIRE(name != std::string::npos);
+    auto corrupt = *bytes;
+    corrupt.replace(name - sizeof(uint64_t), sizeof(uint64_t), sizeof(uint64_t), char(0xff));
+    CHECK_FALSE(decode_selection_clipboard(corrupt));
+
+    // A cube has 8 vertices and 12 faces, each stored as a triple of 32-bit scalars.
+    const size_t faces = name - sizeof(uint64_t) - 12 * 3 * sizeof(int32_t);
+    const size_t vertices = faces - sizeof(uint64_t) - 8 * 3 * sizeof(float);
+    corrupt = *bytes;
+    corrupt.replace(vertices - sizeof(uint64_t), sizeof(uint64_t), sizeof(uint64_t), char(0xff));
+    CHECK_FALSE(decode_selection_clipboard(corrupt));
+    corrupt = *bytes;
+    corrupt.at(faces) = 8;
+    CHECK_FALSE(decode_selection_clipboard(corrupt));
+
+    auto matrix = Transform3d::Identity();
+    matrix(0, 0) = 0;
+    instance->set_transformation(Geometry::Transformation(matrix));
+    const auto singular = encode_selection_clipboard(selection);
+    REQUIRE(singular);
+    CHECK_FALSE(decode_selection_clipboard(*singular));
+    instance->set_transformation(Geometry::Transformation{});
+    auto data = volume->seam_facets.get_data();
+    data.triangles_to_split.front().triangle_idx = 12;
+    volume->seam_facets.set_data(std::move(data));
+    const auto bad_face = encode_selection_clipboard(selection);
+    REQUIRE(bad_face);
+    CHECK_FALSE(decode_selection_clipboard(*bad_face));
 }
 
 TEST_CASE("A part selection cannot link to a source object's local identity", "[SelectionClipboard]")

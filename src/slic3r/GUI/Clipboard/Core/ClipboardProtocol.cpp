@@ -3,7 +3,6 @@
 #include "ClipboardTransfer.hpp"
 
 #include "SelectionClipboard.hpp"
-#include "SelectionClipboardCodec.hpp"
 #include "SelectionClipboardFilaments.hpp"
 
 #include "libslic3r/Config.hpp"
@@ -158,7 +157,7 @@ std::optional<std::string> encode_selection_payload(const SelectionClipboardOffe
     if (!data)
         return {};
     std::string prefix = offer.id + encode_clipboard_filaments(snapshot.filaments) + '\n';
-    if (prefix.size() > max_filament_header)
+    if (prefix.size() > max_filament_header || data->size() > clipboard_payload_limit - prefix.size())
         return {};
     data->insert(0, prefix);
     return data;
@@ -176,7 +175,7 @@ std::optional<SelectionClipboardOffer> decode_selection_offer(std::string_view t
 
 std::shared_ptr<const SelectionClipboardSnapshot> decode_selection_payload(const SelectionClipboardOffer& offer, std::string_view payload)
 {
-    if (payload.size() < offer.id.size() || payload.compare(0, offer.id.size(), offer.id) != 0)
+    if (payload.size() > clipboard_payload_limit || payload.size() < offer.id.size() || payload.compare(0, offer.id.size(), offer.id) != 0)
         return {};
     const auto boundary = payload.find('\n', offer.id.size());
     if (boundary == std::string::npos || boundary > max_filament_header)

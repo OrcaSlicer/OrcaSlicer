@@ -23,9 +23,6 @@ namespace {
 
 constexpr auto id = "01234567-89ab-4cde-8123-456789abcdef"sv;
 constexpr auto catalog = R"([["Generic PLA","PLA","#00FF00",false,[],"",false,"","",false]])"sv;
-constexpr auto binary = "ORCASLC\x01\x01\x00\x01\x00\x00\x00\x0a\x00\x00\x00"
-                        "wall_loops\x01\x00\x00\x00"
-                        "7"sv;
 
 SelectionClipboardOffer settings_offer(std::string_view uuid = id)
 {
@@ -37,7 +34,9 @@ std::string fixture_payload()
     auto result = std::string(id);
     result += catalog;
     result += '\n';
-    result += binary;
+    ClipboardProcessSettings settings{ClipboardProcessSettings::Level::Object, {}};
+    settings.config.set_key_value("wall_loops", new ConfigOptionInt(7));
+    result += encode_selection_clipboard(settings).value();
     return result;
 }
 
@@ -72,7 +71,7 @@ public:
 
 } // namespace
 
-TEST_CASE("Selection clipboard metadata and payload retain the v1 layout", "[ClipboardProtocol]")
+TEST_CASE("Selection clipboard uses v1 metadata and a v1 selection payload", "[ClipboardProtocol]")
 {
     const auto offer = settings_offer();
     const auto metadata = "ORCA_SELECTION_12" + offer.id;
@@ -82,6 +81,7 @@ TEST_CASE("Selection clipboard metadata and payload retain the v1 layout", "[Cli
     CHECK_FALSE(decode_selection_offer("ORCA_SELECTION_16" + offer.id));
 
     const auto payload = fixture_payload();
+    CHECK(payload.substr(id.size() + catalog.size() + 1, 8) == "ORCASLC\x01"sv);
     const auto snapshot = decode_selection_payload(offer, payload);
     REQUIRE(snapshot);
     const auto& settings = std::get<ClipboardProcessSettings>(snapshot->selection);

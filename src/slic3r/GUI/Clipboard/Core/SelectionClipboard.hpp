@@ -5,6 +5,9 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Slicing.hpp"
 
+#include <optional>
+#include <string>
+#include <string_view>
 #include <variant>
 
 namespace Slic3r {
@@ -32,5 +35,9 @@ struct ClipboardHeightRanges
 };
 
 using SelectionClipboard = std::variant<std::monostate, ClipboardGeometry, ClipboardProcessSettings, ClipboardHeightRanges>;
+
+// The bytes are independent of a project's lifetime and the sender's object IDs.
+std::optional<std::string> encode_selection_clipboard(const SelectionClipboard& selection);
+std::optional<SelectionClipboard> decode_selection_clipboard(std::string_view bytes);
 
 } // namespace Slic3r

@@ -4,7 +4,7 @@ Objects, parts, process overrides, height ranges and parameter table cells can b
 
 ## Core and platform code
 
-The clipboard Core owns the wire format, the source and received snapshots, and the model and configuration rules for paste. Core prepares the publication and reads and decodes offers through its backend interface. Core builds with libslic3r, Boost, and the shared JSON library. Its headers and build target are independent of wxWidgets.
+The clipboard Core owns the wire format, the source and received snapshots, and the model and configuration rules for paste. Core prepares the publication and reads and decodes offers through its backend interface. Core builds with libslic3r, cereal, Boost and the shared JSON library. Its headers and build target are independent of wxWidgets.
 
 The Platform code defines and selects the native clipboard format names, implements system clipboard reads and publication, and handles table interaction and filament mapping dialogs. The same Core target is linked by the GUI and the headless tests.
 
@@ -18,9 +18,17 @@ Windows and Linux publish through wxWidgets. On macOS, wxWidgets' `wxClipboard::
 
 To defer serialization on macOS, OrcaSlicer writes the metadata directly to an AppKit `NSPasteboardItem` and registers an `NSPasteboardItemDataProvider` for the payload. The provider invokes the payload producer when AppKit requests that format. All three platforms use wxWidgets to read the advertised formats. On macOS, wxWidgets reads through AppKit's `dataForType:`, which requests the payload from the provider. Clipboard contents are only guaranteed while the original process remains open.
 
-## Applying a selection
+## Selection payload
 
-The binary format carries a version and uses indices owned by each payload for its mesh and painted modifier references. The decoder creates fresh model IDs and accepts data only after checking the version, structure and lengths. A clipboard payload has a bounded size. OrcaSlicer does not need the original project file to paste the captured geometry or embedded editing assets.
+The metadata contains the `ORCA_SELECTION_1` prefix, a selection kind and a UUID. The payload starts with the same UUID, the source filament catalog in JSON and a newline. The remaining bytes contain the `ORCASLC` signature, a version byte (`1`) and a cereal archive of the selection variant. The recipient checks the UUID and selection kind before accepting a snapshot. Table cells use a separate format.
+
+`SelectionClipboard.cpp` defines the cereal archives and the fields that travel for each selection. The binary data is intended for processes running the same build. It uses native scalar representations, variant order and the print configuration's option ordinals. The reader resolves each ordinal against the local definitions and reads the option in its native type, preserving empty vectors and nullable values.
+
+The archive stores each mesh on first use. Later volumes can reuse its index across the entire selection. A painted modifier refers to a volume index within its own object. After creating all volumes with fresh IDs, the reader resolves the host and checks that it is a model part sharing the modifier's mesh. This also handles modifiers that precede their hosts. Process-local IDs, the original part source ID and undo history stay in the source process. Embedded editing assets travel with the selection.
+
+The complete payload is limited to 256 MiB. The reader checks lengths against the remaining input before allocating strings and vectors. It applies a cumulative 512 MiB budget to estimated storage for containers, model records and hull vertices. This budget does not measure total process memory. The reader also checks mesh indices, painting trees, transformations and object references, and rejects incomplete records or trailing bytes before applying the selection.
+
+## Applying a selection
 
 An object paste preserves relative positions within the copied group and looks for space on the current plate. If no space fits, OrcaSlicer offsets the pasted group for manual placement. A part paste requires a selection that belongs to a single FFF instance and adds the parts to that instance's object. Process overrides and height ranges use the same application paths inside and between instances. When copied settings are applied, a target's extruder override is preserved. Height ranges with identical endpoints retain the target configuration. When pasting process settings into a range, an explicit source layer height replaces its height. Otherwise the range retains its own height. Pasting unchanged settings or ranges leaves undo history alone.
 
