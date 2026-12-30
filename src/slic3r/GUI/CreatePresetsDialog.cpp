@@ -92,8 +92,6 @@
 #define ORIGIN_TEXT_SIZE wxSize(FromDIP(10), FromDIP(24))
 #define STATIC_TEXT_COLOUR wxColour("#363636")
 #define DIVIDER_COLOUR wxColour("#EEEEEE")
-#define FILAMENT_OPTION_COLOUR wxColour("#D9D9D9")
-#define SELECT_ALL_OPTION_COLOUR wxColour("#009688")
 #define DEFAULT_PROMPT_TEXT_COLOUR wxColour("#ACACAC")
 
 using json = nlohmann::json;
@@ -377,12 +375,31 @@ static void get_filament_compatible_printer(Preset* preset, std::vector<std::str
     }
 }
 
+static void add_top_line(wxWindow *parent, wxSizer *sizer)
+{
+    auto *line = new wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(-1, 1));
+    line->SetBackgroundColour(wxColour("#A6A9AA"));
+    sizer->Add(line, 0, wxEXPAND);
+}
+
+static void set_text_style(wxWindow *w, const wxFont &font = Label::Body_14, const wxColour color = STATIC_TEXT_COLOUR)
+{
+    w->SetFont(font);
+    w->SetForegroundColour(color);
+}
+
+static StaticLine* create_section_title(wxWindow *parent, const wxString &label)
+{
+    StaticLine *title = new StaticLine(parent, false, label);
+    set_text_style(title, Label::Head_14);
+    return title;
+}
+
 static wxBoxSizer* create_option_label(wxWindow *parent, wxString label)
 {
     wxBoxSizer *  sizer = new wxBoxSizer(wxVERTICAL);
     wxStaticText* text  = new wxStaticText(parent, wxID_ANY, label);
-    text->SetFont(Label::Body_14);
-    text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(text);
     sizer->Add(text, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, parent->FromDIP(10));
     sizer->SetMinSize(parent->FromDIP(wxSize(150, 24)));
     return sizer;
@@ -519,7 +536,7 @@ static wxBoxSizer *create_select_filament_preset_checkbox(wxWindow *            
     wxBoxSizer*      v_sizer  = new wxBoxSizer(wxVERTICAL);
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, wxString::FromUTF8(compatible_printer));
 
-    ComboBox *    combobox        = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(200, 24), 0, nullptr, wxCB_READONLY);
+    ComboBox *    combobox        = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, parent->FromDIP(wxSize(200, 24)), 0, nullptr, wxCB_READONLY);
     combobox->SetLabel(_L("Select filament preset"));
     combobox->Bind(wxEVT_COMBOBOX, [combobox, checkbox, presets, &machine_filament_preset, compatible_printer](wxCommandEvent &e) {
         combobox->SetLabelColor(*wxBLACK);
@@ -761,15 +778,9 @@ CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
 
 	wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
     wxBoxSizer *content_sizer = new wxBoxSizer(wxVERTICAL);
-    // top line
-    auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
-    m_main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
+    add_top_line(this, m_main_sizer);
 
-    StaticLine *basic_information = new StaticLine(this, false, _L("Basic Information"));
-    basic_information->SetFont(Label::Head_14);
-    basic_information->SetForegroundColour(wxColour("#363636"));
-    content_sizer->Add(basic_information, 0, wxEXPAND | wxBOTTOM, FromDIP(15));
+    content_sizer->Add(create_section_title(this, _L("Basic Information")), 0, wxEXPAND | wxBOTTOM, FromDIP(15));
 
     content_sizer->Add(create_item(FilamentOptionType::VENDOR), 0, wxEXPAND | wxBOTTOM, FromDIP(10));
     content_sizer->Add(create_item(FilamentOptionType::TYPE)  , 0, wxEXPAND | wxBOTTOM, FromDIP(10));
@@ -777,16 +788,12 @@ CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
 
     content_sizer->AddSpacer(FromDIP(10));
 
-    StaticLine *presets_information = new StaticLine(this, false, _L("Add Filament Preset under this filament"));
-    presets_information->SetFont(Label::Head_14);
-    presets_information->SetForegroundColour(wxColour("#363636"));
-    content_sizer->Add(presets_information, 0, wxEXPAND | wxBOTTOM, FromDIP(15));
+    content_sizer->Add(create_section_title(this, _L("Add Filament Preset under this filament")), 0, wxEXPAND | wxBOTTOM, FromDIP(15));
 
     content_sizer->Add(create_item(FilamentOptionType::FILAMENT_PRESET), 0, wxEXPAND | wxBOTTOM, FromDIP(15));
 
     m_filament_preset_text = new wxStaticText(this, wxID_ANY, _L("We could create the filament presets for your following printer:"), wxDefaultPosition, wxDefaultSize);
-    m_filament_preset_text->SetFont(Label::Body_14);
-    m_filament_preset_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(m_filament_preset_text);
     content_sizer->Add(m_filament_preset_text, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
 
     m_scrolled_preset_panel = new wxScrolledWindow(this, wxID_ANY);
@@ -982,10 +989,10 @@ wxBoxSizer *CreateFilamentPresetDialog::create_serial_item()
 
     horizontal_sizer->Add(create_option_label(this, _L("Serial")), 0, wxEXPAND);
 
-    wxBoxSizer *comboBoxSizer = new wxBoxSizer(wxVERTICAL);
     m_filament_serial_input   = new TextInput(this, "", "", "", wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, wxTE_PROCESS_ENTER);
     m_filament_serial_input->GetTextCtrl()->SetMaxLength(50);
-    comboBoxSizer->Add(m_filament_serial_input, 0, wxEXPAND | wxALL, 0);
+    m_filament_serial_input->GetTextCtrl()->SetHint(_L("e.g. Basic, Matte, Silk, Marble"));
+    horizontal_sizer->Add(m_filament_serial_input, 0, wxEXPAND | wxALL, 0);
     m_filament_serial_input->GetTextCtrl()->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
         int key = event.GetKeyCode();
         if (cannot_input_key.find(key) != cannot_input_key.end()) {
@@ -993,13 +1000,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_serial_item()
             return;
         }
         event.Skip();
-        });
-
-    wxStaticText *static_eg_text = new wxStaticText(this, wxID_ANY, _L("e.g. Basic, Matte, Silk, Marble"), wxDefaultPosition, wxDefaultSize);
-    static_eg_text->SetForegroundColour(wxColour("#6B6B6B"));
-    static_eg_text->SetFont(::Label::Body_12);
-    comboBoxSizer->Add(static_eg_text, 0, wxEXPAND | wxTOP, FromDIP(5));
-    horizontal_sizer->Add(comboBoxSizer, 0, wxEXPAND);
+    });
 
     return horizontal_sizer;
 }
@@ -1369,8 +1370,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_radio_item(wxString title, wxWind
     radiobox->Bind(wxEVT_LEFT_DOWN, [this, &radiobox_list, btn_idx](wxMouseEvent &e) { select_curr_radiobox(radiobox_list, btn_idx); });
 
     wxStaticText *text = new wxStaticText(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize);
-    text->SetFont(Label::Body_14);
-    text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(text);
     text->Bind(wxEVT_LEFT_DOWN, [this, &radiobox_list, btn_idx](wxMouseEvent &e) { select_curr_radiobox(radiobox_list, btn_idx); });
     horizontal_sizer->Add(text, 0, wxEXPAND | wxLEFT, 0);
 
@@ -1672,10 +1672,8 @@ CreatePrinterPresetDialog::CreatePrinterPresetDialog(wxWindow *parent)
     SetSizeHints(wxDefaultSize, wxDefaultSize);
 
     wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    // top line
-    auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 2), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
-    m_main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
+    add_top_line(this, m_main_sizer);
+
     m_main_sizer->Add(create_step_switch_item(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
 
     wxBoxSizer *page_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -1734,8 +1732,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     h_sizer->Add(m_step_1, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_create_printer_text = new wxStaticText(this, wxID_ANY, m_create_type.create_printer, wxDefaultPosition, wxDefaultSize);
-    static_create_printer_text->SetFont(Label::Body_14);
-    static_create_printer_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(static_create_printer_text);
     h_sizer->Add(static_create_printer_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
 
     auto divider_line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(50), 1));
@@ -1746,8 +1743,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     h_sizer->Add(m_step_2, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_import_presets_text = new wxStaticText(this, wxID_ANY, _L("Import Preset"), wxDefaultPosition, wxDefaultSize);
-    static_import_presets_text->SetFont(Label::Body_14);
-    static_import_presets_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(static_import_presets_text);
     h_sizer->Add(static_import_presets_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
 
     auto line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
@@ -1874,7 +1870,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_item(wxWindow *parent)
 
     m_custom_vendor_text_ctrl = new TextInput(parent, "", "", "", wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE);
     m_custom_vendor_text_ctrl->GetTextCtrl()->SetHint(_L("Input Custom Vendor"));
-    m_custom_vendor_text_ctrl->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
+    m_custom_vendor_text_ctrl->GetTextCtrl()->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
         int key = event.GetKeyCode();
         if (cannot_input_key.find(key) != cannot_input_key.end()) { // "@" can not be inputed
             event.Skip(false);
@@ -1886,7 +1882,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_item(wxWindow *parent)
     m_custom_vendor_text_ctrl->Hide();
     m_custom_model_text_ctrl = new TextInput(parent, "", "", "", wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE);
     m_custom_model_text_ctrl->GetTextCtrl()->SetHint(_L("Input Custom Model"));
-    m_custom_model_text_ctrl->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
+    m_custom_model_text_ctrl->GetTextCtrl()->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
         int key = event.GetKeyCode();
         if (cannot_input_key.find(key) != cannot_input_key.end()) { // "@" can not be inputed
             event.Skip(false);
@@ -1955,7 +1951,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_nozzle_diameter_item(wxWindow *par
 
     m_custom_nozzle_diameter_ctrl = new TextInput(parent, "", "", "", wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE);
     m_custom_nozzle_diameter_ctrl->GetTextCtrl()->SetHint(_L("Input Custom Nozzle Diameter"));
-    m_custom_nozzle_diameter_ctrl->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
+    m_custom_nozzle_diameter_ctrl->GetTextCtrl()->Bind(wxEVT_CHAR, [](wxKeyEvent &event) {
         int key = event.GetKeyCode();
         if (key != 44 && key != 46 && cannot_input_key.find(key) != cannot_input_key.end()) { // "@" can not be inputed
             event.Skip(false);
@@ -2001,8 +1997,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_bed_shape_item(wxWindow *parent)
     horizontal_sizer->Add(create_option_label(parent, _L("Bed Shape")), 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_bed_shape_text = new wxStaticText(parent, wxID_ANY, _L("Rectangle"), wxDefaultPosition, wxDefaultSize);
-    static_bed_shape_text->SetFont(Label::Body_14);
-    static_bed_shape_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(static_bed_shape_text);
     horizontal_sizer->Add(static_bed_shape_text, 0, wxALIGN_CENTER_VERTICAL);
 
     return horizontal_sizer;
@@ -2063,8 +2058,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_hot_bed_stl_item(wxWindow *parent)
 
     m_upload_stl_tip_text = new wxStaticText(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize);
     m_upload_stl_tip_text->SetLabelText(_L("Empty"));
-    m_upload_stl_tip_text->SetFont(Label::Body_14);
-    m_upload_stl_tip_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(m_upload_stl_tip_text);
     horizontal_sizer->Add(m_upload_stl_tip_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     return horizontal_sizer;
 }
@@ -2083,8 +2077,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_hot_bed_svg_item(wxWindow *parent)
 
     m_upload_svg_tip_text = new wxStaticText(parent, wxID_ANY, "", wxDefaultPosition, wxDefaultSize);
     m_upload_svg_tip_text->SetLabelText(_L("Empty"));
-    m_upload_svg_tip_text->SetFont(Label::Body_14);
-    m_upload_svg_tip_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(m_upload_svg_tip_text);
     horizontal_sizer->Add(m_upload_svg_tip_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     return horizontal_sizer;
 }
@@ -2501,8 +2494,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_radio_item(wxString title, wxWindo
     });
 
     wxStaticText *text = new wxStaticText(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize);
-    text->SetFont(Label::Body_14);
-    text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(text);
     text->Bind(wxEVT_LEFT_DOWN, [this, &radiobox_list, btn_idx](wxMouseEvent &e) {
         select_curr_radiobox(radiobox_list, btn_idx);
     });
@@ -2607,8 +2599,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_printer_preset_item(wxWindow *pare
 
     wxBoxSizer *  vertical_sizer = new wxBoxSizer(wxVERTICAL);
     wxStaticText *combobox_title = new wxStaticText(parent, wxID_ANY, m_create_type.base_curr_printer, wxDefaultPosition, wxDefaultSize, 0);
-    combobox_title->SetFont(Label::Body_14);
-    combobox_title->SetForegroundColour(wxColour("#363636"));
+    set_text_style(combobox_title);
     auto size = combobox_title->GetTextExtent(m_create_type.base_curr_printer);
     combobox_title->SetMinSize(wxSize(size.x + FromDIP(4), -1));
     combobox_title->Wrap(-1);
@@ -2676,26 +2667,24 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_preset_template_panel->SetMinSize(wxSize(FromDIP(660), -1));
     m_filament_sizer              = new wxBoxSizer(wxVERTICAL);
 
-    auto create_title = [this](const wxString title, std::vector<std::pair<LabeledCheckBox*, Preset*>> profile_pair){
+    auto create_title = [this](const wxString title, std::vector<std::pair<LabeledCheckBox*, Preset*>>& profile_pair){
+        auto* list = &profile_pair;
         wxBoxSizer *title_sizer = new wxBoxSizer(wxHORIZONTAL);
-        StaticLine *title_str = new StaticLine(m_preset_template_panel, false, title);
-        title_str->SetFont(Label::Head_14);
-        title_str->SetForegroundColour(wxColour("#363636"));
 
         Button* btn_all = new Button(m_preset_template_panel, _L("All"));
         btn_all->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
-        btn_all->Bind(wxEVT_BUTTON, [this, &profile_pair](wxCommandEvent &e) {
-            select_all_preset_template(profile_pair);
+        btn_all->Bind(wxEVT_BUTTON, [this, list](wxCommandEvent &e) {
+            select_all_preset_template(*list);
             e.Skip();
         });
         Button* btn_none = new Button(m_preset_template_panel, _L("None"));
         btn_none->SetStyle(ButtonStyle::Confirm, ButtonType::Compact);
-        btn_none->Bind(wxEVT_BUTTON, [this, &profile_pair](wxCommandEvent &e) {
-            deselect_all_preset_template(profile_pair);
+        btn_none->Bind(wxEVT_BUTTON, [this, list](wxCommandEvent &e) {
+            deselect_all_preset_template(*list);
             e.Skip();
         });
 
-        title_sizer->Add(title_str, 1, wxALIGN_CENTER_VERTICAL);
+        title_sizer->Add(create_section_title(m_preset_template_panel, title), 1, wxALIGN_CENTER_VERTICAL);
         title_sizer->Add(btn_all  , 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
         title_sizer->Add(btn_none , 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(10));
         return title_sizer;
@@ -3455,11 +3444,7 @@ CreatePresetSuccessfulDialog::CreatePresetSuccessfulDialog(wxWindow *parent, con
     this->SetSize(wxSize(FromDIP(450), FromDIP(200)));
 
     wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    // top line
-    auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
-    m_main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
-    m_main_sizer->Add(0, 0, 0, wxTOP, FromDIP(5));
+    add_top_line(this, m_main_sizer);
 
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxHORIZONTAL);
     horizontal_sizer->Add(0, 0, 0, wxLEFT, FromDIP(30));
@@ -3541,21 +3526,15 @@ ExportConfigsDialog::ExportConfigsDialog(wxWindow *parent, const wxString &expor
 
     this->SetBackgroundColour(*wxWHITE);
     this->SetSize(wxSize(FromDIP(600), FromDIP(600)));
-    this->SetMinSize(wxSize(FromDIP(600), -1));
+
 
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    // top line
-    auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
-    m_main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
+    m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
 
-    StaticLine* title_type = new StaticLine(this, false, _L("Please select a preset type you want to export"));
-    title_type->SetFont(Label::Head_14);
-    title_type->SetForegroundColour(wxColour("#363636"));
+    add_top_line(this, m_main_sizer);
 
-    StaticLine* title_presets = new StaticLine(this, false, _L("Presets"));
-    title_presets->SetFont(Label::Head_14);
-    title_presets->SetForegroundColour(wxColour("#363636"));
+    StaticLine* title_type    = create_section_title(this, _L("Please select a preset type you want to export"));
+    StaticLine* title_presets = create_section_title(this, _L("Presets"));
 
     m_main_sizer->Add(title_type                     , 0, wxEXPAND | wxALL, FromDIP(15));
     m_main_sizer->Add(create_export_config_item(this), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
@@ -3760,11 +3739,11 @@ wxBoxSizer *ExportConfigsDialog::create_export_config_item(wxWindow *parent)
     radioBoxSizer->Add(0, 0, 0, wxTOP, FromDIP(6));
     wxStaticText *static_export_printer_preset_bundle_text = new wxStaticText(parent, wxID_ANY, _L("Printer and all the filament and process presets that belongs to the printer.\n"
                                                                                                    "Can be shared with others."), wxDefaultPosition, wxDefaultSize);
-    static_export_printer_preset_bundle_text->SetFont(Label::Body_13);
-    static_export_printer_preset_bundle_text->SetForegroundColour(wxColour("#6B6B6B"));
+    set_text_style(static_export_printer_preset_bundle_text, Label::Body_13);
     radioBoxSizer->Add(static_export_printer_preset_bundle_text, 0, wxEXPAND | wxLEFT, FromDIP(22));
-    wxBoxSizer *include_bed_sizer = new wxBoxSizer(wxHORIZONTAL);
+
     m_include_bed_assets = new LabeledCheckBox(parent, _L("Include custom bed texture and model"));
+    m_include_bed_assets->SetValue(true);
     m_include_bed_assets->SetFont(Label::Body_13);
     radioBoxSizer->AddSpacer(FromDIP(5));
     radioBoxSizer->Add(m_include_bed_assets, 0, wxEXPAND | wxLEFT, FromDIP(22));
@@ -3772,8 +3751,7 @@ wxBoxSizer *ExportConfigsDialog::create_export_config_item(wxWindow *parent)
     radioBoxSizer->Add(create_radio_item(m_exprot_type.filament_bundle, parent, wxEmptyString, m_export_type_btns), 0, wxEXPAND | wxTOP, FromDIP(10));
     wxStaticText *static_export_filament_preset_bundle_text = new wxStaticText(parent, wxID_ANY, _L("User's filament preset set.\nCan be shared with others."),
                                                                                                     wxDefaultPosition, wxDefaultSize);
-    static_export_filament_preset_bundle_text->SetFont(Label::Body_13);
-    static_export_filament_preset_bundle_text->SetForegroundColour(wxColour("#6B6B6B"));
+    set_text_style(static_export_filament_preset_bundle_text, Label::Body_13);
     radioBoxSizer->Add(static_export_filament_preset_bundle_text, 0, wxEXPAND | wxLEFT, FromDIP(22));
     radioBoxSizer->Add(create_radio_item(m_exprot_type.printer_preset, parent, wxEmptyString, m_export_type_btns), 0, wxEXPAND | wxTOP, FromDIP(10));
     radioBoxSizer->Add(create_radio_item(m_exprot_type.filament_preset, parent, wxEmptyString, m_export_type_btns), 0, wxEXPAND | wxTOP, FromDIP(10));
@@ -3796,8 +3774,7 @@ wxBoxSizer *ExportConfigsDialog::create_radio_item(wxString title, wxWindow *par
         });
 
     wxStaticText *text = new wxStaticText(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize);
-    text->SetFont(Label::Body_14);
-    text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(text);
     text->Bind(wxEVT_LEFT_DOWN, [this, &radiobox_list, btn_idx](wxMouseEvent &e) {
         select_curr_radiobox(radiobox_list, btn_idx);
         });
@@ -4323,8 +4300,7 @@ wxBoxSizer *ExportConfigsDialog::create_select_printer(wxWindow *parent)
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxVERTICAL);
 
     m_serial_text = new wxStaticText(parent, wxID_ANY, wxEmptyString);
-    m_serial_text->SetFont(Label::Body_14);
-    m_serial_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(m_serial_text);
     horizontal_sizer->Add(m_serial_text, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
 
     m_scrolled_preset_window = new wxScrolledWindow(parent);
@@ -4431,17 +4407,12 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     m_preset_tree_creater = new PresetTree(this);
 
     this->SetBackgroundColour(*wxWHITE);
-    this->SetMinSize(wxSize(FromDIP(600), -1));
 
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    // top line
-    auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
-    m_main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
+    m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
+    add_top_line(this, m_main_sizer);
 
-    StaticLine* basic_information = new StaticLine(this, false, _L("Basic Information")); 
-    basic_information->SetFont(Label::Head_14);
-    basic_information->SetForegroundColour(wxColour("#363636"));
+    StaticLine* basic_information = create_section_title(this, _L("Basic Information")); 
 
     m_filament_id = filament_info->filament_id;
     //std::string filament_name = filament_info->filament_name;
@@ -4474,15 +4445,12 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     }
 
     auto title_sizer = new wxBoxSizer(wxHORIZONTAL);
-    StaticLine *presets_information = new StaticLine(this, false, _L("Filament presets under this filament"));
-    presets_information->SetFont(Label::Head_14);
-    presets_information->SetForegroundColour(wxColour("#363636"));
+    StaticLine* presets_information = create_section_title(this, _L("Filament presets under this filament"));
     title_sizer->Add(presets_information, 1, wxALIGN_CENTER_VERTICAL);
     title_sizer->Add(create_add_filament_btn(), 0, wxALIGN_CENTER_VERTICAL);
 
     m_note_text = new wxStaticText(this, wxID_ANY, _L("Note: If the only preset under this filament is deleted, the filament will be deleted after exiting the dialog."));
-    m_note_text->SetFont(Label::Body_13);
-    m_note_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(m_note_text, Label::Body_13);
     m_note_text->Hide();
 
     auto content_sizer = new wxBoxSizer(wxVERTICAL);
@@ -4686,16 +4654,14 @@ wxBoxSizer *EditFilamentPresetDialog::create_filament_basic_info()
     vendor_sizer->Add(create_option_label(this, _L("Vendor")), 0, wxEXPAND);
 
     wxStaticText *vendor_text = new wxStaticText(this, wxID_ANY, from_u8(m_vendor_name), wxDefaultPosition, wxDefaultSize);
-    vendor_text->SetFont(Label::Body_14);
-    vendor_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(vendor_text);
     vendor_sizer->Add(vendor_text, 0, wxEXPAND);
 
     //type
     type_sizer->Add(create_option_label(this, _L("Type")), 0, wxEXPAND);
 
     wxStaticText *type_text        = new wxStaticText(this, wxID_ANY, from_u8(m_filament_type), wxDefaultPosition, wxDefaultSize);
-    type_text->SetFont(Label::Body_14);
-    type_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(type_text);
     type_sizer->Add(type_text, 0, wxEXPAND);
 
     //serial
@@ -4707,8 +4673,7 @@ wxBoxSizer *EditFilamentPresetDialog::create_filament_basic_info()
         show_filament_serial = from_u8(m_filament_serial.substr(0, 20)) + "...";
     }
     wxStaticText *serial_text = new wxStaticText(this, wxID_ANY, show_filament_serial, wxDefaultPosition, wxDefaultSize);
-    serial_text->SetFont(Label::Body_14);
-    serial_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(serial_text);
     wxToolTip *   toolTip     = new wxToolTip(full_filamnet_serial);
     serial_text->SetToolTip(toolTip);
     serial_sizer->Add(serial_text, 0, wxEXPAND);
@@ -4753,7 +4718,7 @@ wxBoxSizer *EditFilamentPresetDialog::create_preset_tree_sizer()
     m_preset_tree_panel = new wxPanel(m_preset_tree_window);
     m_preset_tree_sizer = new wxBoxSizer(wxVERTICAL);
     m_preset_tree_panel->SetSizer(m_preset_tree_sizer);
-    m_preset_tree_panel->SetMinSize(wxSize(580, -1));
+    m_preset_tree_panel->SetMinSize(wxSize(FromDIP(580), -1));
     m_preset_tree_panel->SetBackgroundColour(*wxWHITE);
     wxBoxSizer* m_preset_tree_window_sizer = new wxBoxSizer(wxVERTICAL);
     m_preset_tree_window_sizer->Add(m_preset_tree_panel, 0, wxEXPAND);
@@ -4824,22 +4789,15 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
 
     this->SetBackgroundColour(*wxWHITE);
 
-    wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
-    // top line
-    auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
-    m_line_top->SetBackgroundColour(wxColour(0xA6, 0xa9, 0xAA));
-    main_sizer->Add(m_line_top, 0, wxEXPAND, 0);
+    wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
+    add_top_line(this, m_main_sizer);
 
-    StaticLine *basic_information = new StaticLine(this, false, _L("Add preset for new printer"));
-    basic_information->SetFont(Label::Head_14);
-    basic_information->SetForegroundColour(wxColour("#363636"));
-    main_sizer->Add(basic_information, 0, wxEXPAND | wxALL, FromDIP(10));
+    m_main_sizer->Add(create_section_title(this, _L("Add preset for new printer")), 0, wxEXPAND | wxALL, FromDIP(10));
+    m_main_sizer->Add(create_selected_printer_preset_sizer(), 0, wxALL, FromDIP(10));
+    m_main_sizer->Add(create_selected_filament_preset_sizer(), 0, wxALL, FromDIP(10));
+    m_main_sizer->Add(create_dialog_buttons(), 0, wxEXPAND);
 
-    main_sizer->Add(create_selected_printer_preset_sizer(), 0, wxALL, FromDIP(10));
-    main_sizer->Add(create_selected_filament_preset_sizer(), 0, wxALL, FromDIP(10));
-    main_sizer->Add(create_dialog_buttons(), 0, wxEXPAND);
-
-    this->SetSizer(main_sizer);
+    this->SetSizer(m_main_sizer);
     this->Layout();
     this->Fit();
     wxGetApp().UpdateDlgDarkUI(this);
@@ -4887,8 +4845,7 @@ wxBoxSizer *CreatePresetForPrinterDialog::create_selected_printer_preset_sizer()
 {
     wxBoxSizer *select_preseter_preset_sizer = new wxBoxSizer(wxVERTICAL);
     wxStaticText *printer_text = new wxStaticText(this, wxID_ANY, _L("Printer"), wxDefaultPosition, wxDefaultSize);
-    printer_text->SetFont(Label::Body_14);
-    printer_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(printer_text);
     select_preseter_preset_sizer->Add(printer_text, 0, wxEXPAND | wxALL, 0);
     m_selected_printer = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     select_preseter_preset_sizer->Add(m_selected_printer, 0, wxEXPAND | wxTOP, FromDIP(5));
@@ -4913,8 +4870,7 @@ wxBoxSizer *CreatePresetForPrinterDialog::create_selected_filament_preset_sizer(
 {
     wxBoxSizer *  select_filament_preset_sizer = new wxBoxSizer(wxVERTICAL);
     wxStaticText *printer_text                 = new wxStaticText(this, wxID_ANY, _L("Copy preset from filament"), wxDefaultPosition, wxDefaultSize);
-    printer_text->SetFont(Label::Body_14);
-    printer_text->SetForegroundColour(wxColour("#363636"));
+    set_text_style(printer_text);
     select_filament_preset_sizer->Add(printer_text, 0, wxEXPAND | wxALL, 0);
     m_selected_filament = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
     select_filament_preset_sizer->Add(m_selected_filament, 0, wxEXPAND | wxTOP, FromDIP(5));
@@ -5025,8 +4981,7 @@ wxPanel *PresetTree::get_root_item(wxPanel *parent, const std::string &printer_n
     wxColour    backgroundColor = parent->GetBackgroundColour();
     panel->SetBackgroundColour(backgroundColor);
     wxStaticText *preset_name = new wxStaticText(panel, wxID_ANY, from_u8(printer_name));
-    preset_name->SetFont(Label::Head_13);
-    preset_name->SetForegroundColour(wxColour("#363636"));
+    set_text_style(preset_name, Label::Head_13);
     sizer->Add(preset_name, 0, wxEXPAND | wxBOTTOM, parent->FromDIP(5));
     panel->SetSizer(sizer);
 
@@ -5042,15 +4997,14 @@ wxPanel *PresetTree::get_child_item(wxPanel *parent, std::shared_ptr<Preset> pre
 
     sizer->AddSpacer(parent->FromDIP(5));
     wxPanel *line_left = new wxPanel(panel, wxID_ANY, wxDefaultPosition, parent->FromDIP(is_last ? wxSize(1, 12) : wxSize(1, -1)));
-    line_left->SetBackgroundColour(wxColour("#363636"));
+    line_left->SetBackgroundColour(STATIC_TEXT_COLOUR);
     sizer->Add(line_left, 0, is_last ? wxALL : wxEXPAND | wxALL, 0);
     wxPanel *line_right = new wxPanel(panel, wxID_ANY, wxDefaultPosition, parent->FromDIP(wxSize(10, 1)));
-    line_right->SetBackgroundColour(wxColour("#363636"));
+    line_right->SetBackgroundColour(STATIC_TEXT_COLOUR);
     sizer->Add(line_right, 0, wxALL | wxALIGN_CENTER_VERTICAL, 0);
     sizer->AddSpacer(parent->FromDIP(5));
     wxStaticText *preset_name = new wxStaticText(panel, wxID_ANY, from_u8(preset->name));
-    preset_name->SetFont(Label::Body_13);
-    preset_name->SetForegroundColour(wxColour("#363636"));
+    set_text_style(preset_name, Label::Body_13);
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " create child item: " << preset->name;
     sizer->Add(preset_name, 0, wxEXPAND | wxALL, parent->FromDIP(5));
     bool base_id_error = false;
@@ -5069,11 +5023,7 @@ wxPanel *PresetTree::get_child_item(wxPanel *parent, std::shared_ptr<Preset> pre
     sizer->Add(edit_preset_btn, 0, wxALL | wxALIGN_CENTER_VERTICAL, 0);
 
     Button *del_preset_btn = new Button(panel, _L("Delete"));
-    if (base_id_error) {
-        del_preset_btn->SetStyle(ButtonStyle::Alert, ButtonType::Window);
-    } else {
-        del_preset_btn->SetStyle(ButtonStyle::Alert, ButtonType::Window);
-    }
+    del_preset_btn->SetStyle(base_id_error ? ButtonStyle::Confirm : ButtonStyle::Alert, ButtonType::Window);
 
     //del_preset_btn->Hide();
     sizer->Add(del_preset_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, parent->FromDIP(5));
