@@ -1109,6 +1109,16 @@ bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync
     return false;
 }
 
+std::string NetworkAgent::filament_sync_note() const
+{
+    return m_printer_agent ? m_printer_agent->filament_sync_note() : std::string();
+}
+
+bool NetworkAgent::filament_slots_are_toolheads() const
+{
+    return m_printer_agent && m_printer_agent->filament_slots_are_toolheads();
+}
+
 std::vector<MachineTopology::MaterialUnit> NetworkAgent::material_units() const
 {
     if (m_printer_agent)

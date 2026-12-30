@@ -553,6 +553,17 @@ public:
     virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
 
     /**
+     * What the last fetch_filament_info() has to tell the user beyond the filament slots, translated; empty for nothing.
+     */
+    virtual std::string filament_sync_note() const { return {}; }
+
+    /**
+     * Whether slot n always feeds toolhead n, which filament n of the project prints with. A sync then copies each slot to
+     * its filament, with no mapping to choose.
+     */
+    virtual bool filament_slots_are_toolheads() const { return false; }
+
+    /**
      * Get the printer's material units and the tool each of their lanes feeds, in OPCP's shape, as last reported.
      * A lane whose tool the printer did not report has -1 in lane_feeds.
      *

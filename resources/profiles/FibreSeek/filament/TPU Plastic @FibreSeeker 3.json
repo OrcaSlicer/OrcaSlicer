@@ -1,0 +1,85 @@
+{
+	"type": "filament",
+	"name": "TPU Plastic @FibreSeeker 3",
+	"inherits": "Generic TPU @System",
+	"from": "system",
+	"setting_id": "Sm6REk5lziqzdni4",
+	"filament_id": "OFsFRCv1",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.2"
+	],
+	"filament_max_volumetric_speed": [
+		"3.2",
+		"3.2",
+		"3.2",
+		"3.2",
+		"3.2",
+		"3.2"
+	],
+	"filament_retraction_length": [
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40",
+		"40",
+		"40",
+		"40",
+		"40",
+		"40"
+	],
+	"filament_type": [
+		"TPU"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_z_hop": [
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"220",
+		"220",
+		"220",
+		"220",
+		"220",
+		"220"
+	],
+	"nozzle_temperature_initial_layer": [
+		"220",
+		"220",
+		"220",
+		"220",
+		"220",
+		"220"
+	],
+	"nozzle_temperature_range_high": [
+		"240",
+		"240",
+		"240",
+		"240",
+		"240",
+		"240"
+	],
+	"nozzle_temperature_range_low": [
+		"200",
+		"200",
+		"200",
+		"200",
+		"200",
+		"200"
+	]
+}
