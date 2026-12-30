@@ -234,7 +234,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
         } else if(used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPUHighFlow){
             nozzle_info["vol"] = "TPU Flow";
         } else if (used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPU285) {
-            nozzle_info["vol"] = "TPU285";
+            nozzle_info["vol"] = DevNozzle::ToNozzleFlowString(NozzleFlowType::T_FLOW);
         } else {
             assert(0);
             continue;
