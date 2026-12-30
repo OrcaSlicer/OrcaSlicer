@@ -42,6 +42,7 @@ add_executable(${_TEST_NAME}_tests
     test_frame_pacer.cpp
     test_gcodereader.cpp
     test_fiber_gcode_check.cpp
+    test_fiber_infill.cpp
     test_fiber_perimeters.cpp
     test_fiber_strand_emitter.cpp
     test_fibreseek_gcode.cpp

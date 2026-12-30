@@ -723,6 +723,16 @@ static const t_config_enum_values s_keys_map_BrimType = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimType)
 
+static const t_config_enum_values s_keys_map_FiberInfillPattern = {
+    {"none",        int(FiberInfillPattern::None)},
+    {"lines",       int(FiberInfillPattern::Lines)},
+    {"grid",        int(FiberInfillPattern::Grid)},
+    {"spiral",      int(FiberInfillPattern::Spiral)},
+    {"spiral_grid", int(FiberInfillPattern::SpiralGrid)},
+    {"custom",      int(FiberInfillPattern::Custom)}
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FiberInfillPattern)
+
 // using 0,1 to compatible with old files
 static const t_config_enum_values s_keys_map_TimelapseType = {
     {"0",       tlTraditional},
@@ -6241,6 +6251,68 @@ void PrintConfigDef::init_fff_params()
     def->max = 50;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(5.));
+
+    def = this->add("fiber_infill_pattern", coEnum);
+    def->label = L("Fiber infill");
+    def->category = L("Strength");
+    def->tooltip = L("Continuous fiber inside the fiber perimeters or walls. The pattern changes from layer to layer:\n"
+                     "Lines: straight strands side by side, cut at each end, crossed at 90 degrees by those of the next layer. "
+                     "Where the part is too narrow for them, a grid is used.\n"
+                     "Grid: one strand that goes back and forth with wide turns, crossed at 90 degrees by that of the next layer.\n"
+                     "Spiral: one strand that winds from the middle to the border, turned a little further on each layer.\n"
+                     "Spiral and grid: spiral, grid, spiral wound the other way, grid at 90 degrees.\n"
+                     "Custom: the fiber infill sequence.\n"
+                     "Fiber cannot bend tightly, so the middle of a spiral and the turns of a grid leave gaps, which sparse infill fills. "
+                     "The layers of the top and bottom shells contain no fiber.");
+    def->enum_keys_map = &ConfigOptionEnum<FiberInfillPattern>::get_enum_values();
+    def->enum_values = {"none", "lines", "grid", "spiral", "spiral_grid", "custom"};
+    def->enum_labels = {L("None"), L("Lines"), L("Grid"), L("Spiral"), L("Spiral and grid"), L("Custom")};
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionEnum<FiberInfillPattern>(FiberInfillPattern::None));
+
+    def = this->add("fiber_infill_sequence", coString);
+    def->label = L("Fiber infill sequence");
+    def->category = L("Strength");
+    // TRN Do not translate the words in quotes, they are keywords.
+    def->tooltip = L("Fiber infill of successive layers, separated by commas and repeated from the start after the last one. "
+                     "Each can be \"lines\" or \"grid\" with an angle in degrees, \"spiral\", \"spiral reversed\" or \"none\". "
+                     "Example: spiral, grid 0, spiral reversed, grid 90");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString("spiral, grid 0, spiral reversed, grid 90"));
+
+    def = this->add("fiber_infill_direction", coFloat);
+    def->label = L("Fiber infill direction");
+    def->category = L("Strength");
+    def->tooltip = L("Direction of the first layer of lines or grid. All angles are counted from it. Use 45 for diagonal lines.");
+    def->sidetext = u8"°";	// degrees, don't need translation
+    def->min = -180;
+    def->max = 180;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fiber_infill_density", coPercent);
+    def->label = L("Fiber infill density");
+    def->category = L("Strength");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("At 100% the lines or loops of fiber lie side by side. The rows of a grid are always further apart, "
+                     "at least two fiber corner radii. Sparse infill fills the space in between.");
+    def->sidetext = "%";
+    def->min = 5;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("fiber_infill_overlap", coPercent);
+    def->label = L("Fiber infill overlap");
+    def->category = L("Strength");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("How far the ends of fiber infill reach into the fiber perimeter or wall beside it, as a share of the fiber line width. "
+                     "At 0% they only touch. More than 30% would lay fiber on top of fiber, where the nozzle could catch it.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 30;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(15));
 
     def = this->add("fiber_speed", coFloat);
     def->label = L("Fiber");

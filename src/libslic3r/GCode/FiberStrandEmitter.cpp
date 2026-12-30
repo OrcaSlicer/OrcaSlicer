@@ -221,8 +221,12 @@ private:
             v.erase(std::unique(v.begin(), v.end(), [](double a, double b) { return b - a < PATH_EPSILON; }), v.end());
         };
         sort_unique(stops);
-        std::vector<double> added;
-        for (const double border : borders) {
+        std::vector<double> added, sorted = borders;
+        std::sort(sorted.begin(), sorted.end());
+        for (const double border : sorted) {
+            // Two borders next to each other would leave a move too short for the G-code's three decimals.
+            if (!added.empty() && border - added.back() <= SNAP_DISTANCE)
+                continue;
             const auto next = std::lower_bound(stops.begin(), stops.end(), border);
             if (next != stops.end() && next != stops.begin() && *next - border > SNAP_DISTANCE && border - *std::prev(next) > SNAP_DISTANCE)
                 added.push_back(border);

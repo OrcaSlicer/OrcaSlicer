@@ -509,6 +509,16 @@ enum BrimType {
     btLeadingEdgeOnly,
 };
 
+// Patterns of the continuous fiber infill, layer by layer.
+enum class FiberInfillPattern {
+    None,
+    Lines,
+    Grid,
+    Spiral,
+    SpiralGrid,
+    Custom
+};
+
 enum TimelapseType : int {
     tlTraditional = 0,
     tlSmooth
@@ -929,6 +939,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SeamScarfType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FiberInfillPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TimelapseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SideScrapeFace)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BedType)
@@ -1675,6 +1686,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                  fiber_perimeters))
     ((ConfigOptionFloat,                fiber_line_width))
     ((ConfigOptionFloat,                fiber_corner_radius))
+    ((ConfigOptionEnum<FiberInfillPattern>, fiber_infill_pattern))
+    ((ConfigOptionString,               fiber_infill_sequence))
+    ((ConfigOptionFloat,                fiber_infill_direction))
+    ((ConfigOptionPercent,              fiber_infill_density))
+    ((ConfigOptionPercent,              fiber_infill_overlap))
     ((ConfigOptionFloat,                fiber_speed))
     ((ConfigOptionFloat,                fiber_corner_speed))
     ((ConfigOptionPercent,              infill_wall_overlap))

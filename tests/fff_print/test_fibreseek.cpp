@@ -10,6 +10,7 @@
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include "libslic3r/TriangleMesh.hpp"
@@ -129,6 +130,72 @@ TEST_CASE("A cube with fiber perimeters passes the G-code check", "[FibreSeek]")
     CHECK(count(gcode, "M2800") == 14 + 1);
     CHECK(count(gcode, "\nT0 ;") == 15);
     CHECK(count(gcode, "EXTENSION|") == 0);
+}
+
+TEST_CASE("Fiber infill passes the G-code check", "[FibreSeek]")
+{
+    const std::string pattern = GENERATE(as<std::string>(), "lines", "grid", "spiral", "spiral_grid", "custom");
+    INFO(pattern);
+    DynamicPrintConfig config = fiber_config(2);
+    config.set_deserialize_strict({{"fiber_infill_pattern", pattern}, {"fiber_infill_sequence", "spiral, lines 0, lines 45, spiral reversed, grid 90"}});
+    Print print;
+    init_and_process_print({make_cube(100, 60, 3)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    for (size_t i = 0; i < object.layer_count(); ++i) {
+        INFO("layer " << i);
+        const LayerRegion &region = *object.get_layer(int(i))->regions().front();
+        const bool         inside = i >= 3 && i + 3 < object.layer_count();
+        CHECK((region.fiber_strands.size() + region.fiber_lines.size() > 1) == inside);
+    }
+
+    const std::string gcode = Slic3r::Test::gcode(print);
+    for (const FiberViolation &violation : check_fiber_gcode(gcode))
+        FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
+    CHECK(count(gcode, "M1001 L") == count(gcode, "M2800"));
+}
+
+TEST_CASE("Spirals fit on a small cube", "[FibreSeek]")
+{
+    // The spiral keeps clear of the notch that three joined loops leave.
+    const std::string  pattern = GENERATE(as<std::string>(), "spiral", "spiral_grid");
+    DynamicPrintConfig config  = fiber_config(3);
+    config.set_deserialize_strict({{"fiber_infill_pattern", pattern}, {"wall_loops", "2"}, {"top_shell_layers", "2"}});
+    INFO(pattern);
+    const std::string gcode = slice({make_cube(37, 37, 2.4)}, config);
+    for (const FiberViolation &violation : check_fiber_gcode(gcode))
+        FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
+    CHECK(count(gcode, "M1001 L") > 8);
+}
+
+TEST_CASE("Fiber infill does not depend on where the part is on the plate", "[FibreSeek]")
+{
+    const std::string  pattern = GENERATE(as<std::string>(), "lines", "spiral_grid");
+    DynamicPrintConfig config  = fiber_config(2);
+    config.set_deserialize_strict({{"fiber_infill_pattern", pattern}, {"fiber_infill_direction", "17"}});
+    INFO(pattern);
+    // The rounding to three decimals must not make other corners than those the planner has checked.
+    for (const Vec2d &offset : {Vec2d(100., 100.), Vec2d(98.12345, 103.45678), Vec2d(101.33333, 97.66666), Vec2d(120.00049, 110.00051)}) {
+        INFO("at " << offset.x() << ", " << offset.y());
+        Print print;
+        Model model;
+        init_print({make_cube(58, 49, 3)}, print, model, config);
+        model.objects.front()->instances.front()->set_offset(Vec3d(offset.x(), offset.y(), 0.));
+        print.apply(model, config);
+        print.process();
+        const std::string gcode = Slic3r::Test::gcode(print);
+        CHECK(count(gcode, "M1001 L") > 5);
+        CHECK(check_fiber_gcode(gcode).empty());
+    }
+}
+
+TEST_CASE("An infill sequence that cannot be read is refused", "[FibreSeek]")
+{
+    DynamicPrintConfig config = fiber_config(1);
+    config.set_deserialize_strict({{"fiber_infill_pattern", "custom"}, {"fiber_infill_sequence", "spiral, sideways"}});
+    Print print;
+    Model model;
+    init_print({make_cube(40, 40, 4)}, print, model, config);
+    CHECK(!print.validate().string.empty());
 }
 
 TEST_CASE("Fiber keeps clear of the top and bottom shells and takes the place of infill", "[FibreSeek]")

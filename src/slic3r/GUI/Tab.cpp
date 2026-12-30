@@ -3695,6 +3695,11 @@ void TabPrint::build()
         optgroup->append_single_option_line("fiber_perimeters");
         optgroup->append_single_option_line("fiber_line_width");
         optgroup->append_single_option_line("fiber_corner_radius");
+        optgroup->append_single_option_line("fiber_infill_pattern");
+        optgroup->append_single_option_line("fiber_infill_sequence");
+        optgroup->append_single_option_line("fiber_infill_direction");
+        optgroup->append_single_option_line("fiber_infill_density");
+        optgroup->append_single_option_line("fiber_infill_overlap");
 
         optgroup = page->new_optgroup(L("Advanced"), L"param_advanced");
         optgroup->append_single_option_line("align_infill_direction_to_model", "strength_settings_advanced#align-directions-to-model");
