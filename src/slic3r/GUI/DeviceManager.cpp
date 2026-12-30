@@ -1,3 +1,4 @@
+#include "PrinterAgentErrors.hpp"
 #include "PrinterNetworkTypes.hpp"
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
@@ -86,6 +87,7 @@
 #include "fast_float/fast_float.h"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevFilamentBoxHeater.h"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/DevExtensionTool.h"
 #include "DeviceCore/DevExtruderSystem.h"
@@ -136,15 +138,6 @@ float string_to_float(const std::string& str_value) {
     float value = 0.0;
     fast_float::from_chars(str_value.c_str(), str_value.c_str() + str_value.size(), value);
     return value;
-}
-
-int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
-{
-    if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-        return ams_id;
-    } else {
-        return ams_id * 4 + slot_id;
-    }
 }
 
 namespace {
@@ -364,10 +357,48 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Measuring Surface");
     case 58:
         return _L("Thermal Preconditioning for first layer optimization");
+    case 59:
+        return _L("Homing Blade Holder");
+    case 60:
+        return _L("Calibrating Camera Offset");
+    case 61:
+        return _L("Calibrating Blade Holder Position");
+    case 62:
+        return _L("Hotend Pick and Place Test");
+    case 63:
+        return _L("Waiting for the Chamber temperature to equalize");
+    case 64:
+        return _L("Preparing Hotend");
     case 65:
         return _L("Calibrating the detection position of nozzle clumping"); // N7
     case 66:
         return _L("Purifying the chamber air");
+    case 67:
+        return _L("Measuring Rotary Attachment");
+    case 68:
+        return _L("The toolhead moves above the purge chute");
+    case 69:
+        return _L("Cooling down the nozzle");
+    case 70:
+        return _L("The toolhead moves to the center of the heatbed");
+    case 71:
+        return _L("Active Arc Fitting");
+    case 72:
+        return _L("Hotend Type Detection");
+    case 73:
+        return _L("Build plate alignment detection");
+    case 74:
+        return _L("Heatbed surface foreign object detection");
+    case 75:
+        return _L("Heatbed underside foreign object detection");
+    case 76:
+        return _L("Pre-extrusion before printing");
+    case 77:
+        return _L("Preparing AMS");
+    case 82:
+        // Not named by Bambu. The H3C reports it before Flow Dynamics calibration lines: a timed
+        // countdown with the nozzle and bed held at a fixed temperature and the toolhead still.
+        return _L("Waiting for temperatures to settle");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
@@ -1435,29 +1466,54 @@ void MachineObject::parse_external_slots(const json& print, bool key_field_only)
     };
 
     try {
-        const auto vir_slot_it = print.find("vir_slot");
-        const bool has_vir_slots = vir_slot_it != print.end() && vir_slot_it->is_array();
-        if (!has_vir_slots) {
+        const auto vir = print.find("vir_slot");
+        const bool has_standard = vir != print.end() && vir->is_array();
+        const auto ext = opcp_extension_state("orca.rack_feeds");
+        const std::shared_ptr<DevNozzleRack> rack =
+            m_nozzle_system ? m_nozzle_system->GetNozzleRack() : nullptr;
+        const auto* topo =
+            ext && rack && ext->contains("rack_id") &&
+            ext->at("rack_id").is_string()
+                ? rack->FindTopologyRack(ext->at("rack_id").get<std::string>())
+                : nullptr;
+
+        std::set<std::size_t> reported;
+        const auto read_slots = [&](const json& entries, bool additional) {
+            for (const json& tray_json : entries) {
+                try {
+                    int tray_id = 0;
+                    if (!parse_slot_id(tray_json, tray_id))
+                        continue;
+                    const int pos = VIRTUAL_TRAY_MAIN_ID - tray_id;
+                    const auto index = static_cast<std::size_t>(pos);
+                    if (additional &&
+                        (tray_id < 241 || is_opcp_spool_holder(tray_id) ||
+                         !topo || !topo->direct || !topo->positions.count(pos) ||
+                         reported.count(index)))
+                        continue;
+
+                    const auto vslot = read_entry(tray_json);
+                    if (!vslot)
+                        continue;
+                    grow_virtual_tray_slots(vt_slot,
+                                            static_cast<std::size_t>(tray_id));
+                    vt_slot[index] = *vslot;
+                    reported.insert(index);
+                } catch (...) {
+                    continue;
+                }
+            }
+        };
+
+        if (has_standard)
+            read_slots(*vir, false);
+        if (ext && ext->contains("holders") && ext->at("holders").is_array())
+            read_slots(ext->at("holders"), true);
+
+        if (!has_standard && reported.empty()) {
             ams_support_virtual_tray = false;
             vt_slot.clear();
             return;
-        }
-        std::set<std::size_t> reported;
-        for (const auto& tray_json : *vir_slot_it) {
-            try {
-                int tray_id = 0;
-                if (!parse_slot_id(tray_json, tray_id))
-                    continue;
-                const auto vslot = read_entry(tray_json);
-                if (!vslot)
-                    continue;
-                grow_virtual_tray_slots(vt_slot, static_cast<std::size_t>(tray_id));
-                const auto index = static_cast<std::vector<DevAmsTray>::size_type>(VIRTUAL_TRAY_MAIN_ID - tray_id);
-                vt_slot[index] = *vslot;
-                reported.insert(index);
-            } catch (...) {
-                continue;
-            }
         }
         const std::size_t keep = reported.empty() ? 1 : *reported.rbegin() + 1;
         if (vt_slot.size() > keep)
@@ -2093,6 +2149,17 @@ int MachineObject::command_set_chamber(int temp)
     return this->publish_json(j, 1);
 }
 
+int MachineObject::command_set_filament_box(int id, int temp)
+{
+    json j;
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["command"]     = "set_filament_box_temp";
+    j["print"]["id"]          = id;
+    j["print"]["temp"]        = temp;
+
+    return this->publish_json(j, 1);
+}
+
 bool MachineObject::resume_only_at_printer() const
 {
     return jobState_ > 1;
@@ -2110,6 +2177,24 @@ bool MachineObject::is_opcp_spool_holder(int ams_id) const
 {
     const int tools = std::max(1, m_extder_system->GetTotalExtderCount());
     return ams_id <= VIRTUAL_TRAY_MAIN_ID && ams_id >= VIRTUAL_TRAY_MAIN_ID + 1 - tools;
+}
+
+// A calibration slot address that names an external spool: an ordinary tool holder or an
+// additional holder a direct-connected rack reports. Box slots keep their (ams_id, slot_id) pair.
+static bool is_calibration_external_slot(const MachineObject* obj, int ams_id)
+{
+    if (!obj)
+        return false;
+    if (obj->is_opcp_spool_holder(ams_id))
+        return true;
+    if (ams_id < 241 || ams_id > VIRTUAL_TRAY_MAIN_ID)
+        return false;
+    const DevNozzleSystem* nozzle_system = obj->GetNozzleSystem();
+    const auto             rack          = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
+    if (!rack || !rack->IsDirectConnectedRack())
+        return false;
+    const DevAmsTray* tray = obj->get_vt_slot(std::to_string(ams_id));
+    return tray && !tray->is_slot_placeholder;
 }
 
 std::set<int> MachineObject::opcp_slot_tools(int ams_id, int slot_id) const
@@ -2542,7 +2627,7 @@ int MachineObject::command_set_pa_calibration(const std::vector<PACalibResult> &
             int slot_id = pa_calib_values[i].slot_id;
             if ((ams_id < 0 || slot_id < 0) && pa_calib_values[i].tray_id >= 0) {
                 const int tray_id = pa_calib_values[i].tray_id;
-                if (is_opcp_spool_holder(tray_id)) {
+                if (is_calibration_external_slot(this, tray_id)) {
                     ams_id  = tray_id;
                     slot_id = 0;
                 } else {
@@ -5031,7 +5116,10 @@ void MachineObject::parse_opcp_command_notices(json& jj, const std::string& comm
         targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
 
     if (own && failure < 0 && !told) {
-        const wxString notice = opcp_refusal_notice("print." + command, opcp_string(jj, "reason"));
+        wxString notice = opcp_refusal_notice("print." + command, opcp_string(jj, "reason"));
+        // The calibration commands present their own failure notice in parse_opcp_print_reply.
+        if (notice.empty() && command != "extrusion_cali" && command != "flowrate_cali")
+            notice = wxString::FromUTF8(opcp_reply_error_detail(jj, true));
         if (!notice.empty())
             notify_command_refused(notice, wxEmptyString, feedback);
     }
@@ -5157,9 +5245,12 @@ void MachineObject::notify_command_refused(const wxString& text, const wxString&
     BOOST_LOG_TRIVIAL(warning) << "command refused: dev_id=" << dev_id
                                << " notice=" << redact_diagnostic_field(text.ToUTF8().data());
     // Only the running app shows notifications; a D notice has already presented the condition.
-    if (feedback == OpcpReplyFeedback::Fallback && wxTheApp != nullptr)
-        GUI::wxGetApp().push_notification(this, text, title,
-                                          title.empty() ? UserNotificationStyle::UNS_NORMAL : UserNotificationStyle::UNS_WARNING_CONFIRM);
+    if (feedback == OpcpReplyFeedback::Fallback) {
+        ++command_notice_presentations;
+        if (wxTheApp != nullptr)
+            GUI::wxGetApp().push_notification(this, text, title,
+                                              title.empty() ? UserNotificationStyle::UNS_NORMAL : UserNotificationStyle::UNS_WARNING_CONFIRM);
+    }
 }
 
 // print.push_status, field by field as OPCP 04's field registry lists them.
@@ -5292,6 +5383,7 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
             BOOST_LOG_TRIVIAL(warning) << "parse_json: axis/chamber parse failed";
         }
         DevBed::ParseOpcp(jj, m_bed);
+        m_filament_box_heaters = DevFilamentBoxHeater::Parse(jj);
         if (jj.contains("frame_temper") && jj["frame_temper"].is_number())
             frame_temp = jj["frame_temper"].get<float>();
         // device.extruder reports whole degrees, and the flat fields add tool 0's decimals.
@@ -5646,16 +5738,105 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
         }
         return;
     }
-    // The id the calibration pages key a slot by: a spool holder's own id, else the slot's pair.
+    // The id the calibration pages key a slot by: a spool holder's or direct-connected rack's own
+    // id, an AMS HT's or N3S unit's own id, else the slot's pair.
     const auto calibration_tray_id = [this](int ams_id, int slot_id) {
         if (ams_id < 0 || slot_id < 0)
             return -1;
-        return is_opcp_spool_holder(ams_id) ? ams_id : opcp_slot_key(ams_id, slot_id);
+        if (is_calibration_external_slot(this, ams_id))
+            return ams_id;
+        if (ams_id >= 128 && ams_id < 153 && slot_id == 0)
+            return ams_id;
+        if (const DevAms* unit = m_fila_system->GetAmsById(std::to_string(ams_id));
+            unit && unit->GetAmsType() == DevAms::N3S)
+            return ams_id;
+        return opcp_slot_key(ams_id, slot_id);
     };
     if (command == "ams_filament_setting" && !key_field_only) {
         handle_ams_filament_setting_ack(jj);
     } else if (command == "xcam_control_set" && !key_field_only) {
         handle_legacy_xcam_control_echo(jj);
+    } else if (command == "print_option" && !key_field_only) {
+        if (reply_echo_failed(jj))
+            return;
+        const time_t now = time(nullptr);
+        const auto apply_bool = [&jj, now](const char* key, time_t hold_start, bool& target) {
+            const auto it = jj.find(key);
+            if (it == jj.end() || !it->is_boolean() || now - hold_start <= HOLD_TIME_3SEC)
+                return;
+            target = it->get<bool>();
+        };
+        if (now - xcam_auto_recovery_hold_start > HOLD_TIME_3SEC) {
+            if (const auto it = jj.find("option"); it != jj.end() && it->is_number_integer())
+                xcam_auto_recovery_step_loss = ((it->get<int>() >> static_cast<int>(PRINT_OP_AUTO_RECOVERY)) & 0x01) != 0;
+            if (const auto it = jj.find("auto_recovery"); it != jj.end() && it->is_boolean())
+                xcam_auto_recovery_step_loss = it->get<bool>();
+        }
+        apply_bool("sound_enable", xcam_prompt_sound_hold_start, xcam_allow_prompt_sound);
+        apply_bool("filament_tangle_detect", xcam_filament_tangle_detect_hold_start, xcam_filament_tangle_detect);
+        apply_bool("nozzle_blob_detect", nozzle_blob_detection_hold_start, nozzle_blob_detection_enabled);
+        if (const auto it = jj.find("auto_switch_filament");
+            it != jj.end() && it->is_boolean() && now - ams_switch_filament_start > HOLD_TIME_3SEC)
+            m_fila_system->GetAmsSystemSetting().SetAutoRefillEnabled(it->get<bool>());
+        apply_bool("air_print_detect", ams_air_print_hold_start, ams_air_print_status);
+        if (const auto it = jj.find("idle_heating_protection");
+            it != jj.end() && (it->is_number_integer() || it->is_boolean())) {
+            if (PrintOptionData* data = m_print_options->GetDetectionOption(PrintOptionEnum::Idle_Heating_Protect_Detection);
+                data && now - data->detect_hold_start > HOLD_TIME_3SEC)
+                data->current_detect_value = it->is_boolean() ? (it->get<bool>() ? 1 : 0) : it->get<int>();
+        }
+        if (const auto it = jj.find("air_purification"); it != jj.end() && it->is_number_integer()) {
+            const int level = it->get<int>();
+            if (PrintOptionData* data = m_print_options->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End);
+                data && level >= 0 && level <= 2 && now - data->detect_hold_start > HOLD_TIME_3SEC)
+                data->current_detect_value = level;
+        }
+        if (const auto it = jj.find("nozzle_blob_detect_v2"); it != jj.end() && it->is_number_integer()) {
+            if (PrintOptionData* data = m_print_options->GetDetectionOption(PrintOptionEnum::Smart_Nozzle_Blob_Detection);
+                data && now - data->detect_hold_start > HOLD_TIME_3SEC)
+                data->current_detect_value = it->get<int>();
+        }
+    } else if (command == "extrusion_cali_set" && !key_field_only) {
+        if (reply_echo_failed(jj))
+            return;
+        int ams_id       = -1;
+        int tray_id      = -1;
+        int curr_tray_id = -1;
+        if (const auto tray_it = jj.find("tray_id"); tray_it != jj.end() && tray_it->is_number_integer()) {
+            curr_tray_id = tray_it->get<int>();
+            if (curr_tray_id == VIRTUAL_TRAY_MAIN_ID || get_vt_slot(std::to_string(curr_tray_id))) {
+                tray_id = curr_tray_id;
+            } else {
+                // decode through the tray map, as Bambu Studio DevCalib::ExtrusionCalibSetParse
+                // (rack AMS trays are 28+slot / 37+slot)
+                const auto tray_ams_slot_map = m_fila_system->GetTrayIndexMap();
+                if (const auto it = tray_ams_slot_map.find(curr_tray_id); it != tray_ams_slot_map.end()) {
+                    ams_id  = it->second.first;
+                    tray_id = it->second.second;
+                } else {
+                    BOOST_LOG_TRIVIAL(trace) << "extrusion_cali_set: unsupported tray_id = " << curr_tray_id;
+                }
+            }
+        }
+        const auto apply_k_n = [&jj](DevAmsTray* tray) {
+            if (!tray)
+                return;
+            if (jj.contains("k_value"))
+                tray->k = opcp_number(jj, "k_value");
+            if (jj.contains("n_coef"))
+                tray->n = opcp_number(jj, "n_coef");
+        };
+        if (ams_id < 0 && tray_id > 0) {
+            apply_k_n(get_vt_slot(std::to_string(tray_id)));
+        } else if (ams_id >= 0 && tray_id >= 0) {
+            if (DevAms* ams_item = m_fila_system->GetAmsById(std::to_string(ams_id))) {
+                const auto tray_item = ams_item->GetTrays().find(std::to_string(tray_id));
+                if (tray_item != ams_item->GetTrays().end())
+                    apply_k_n(tray_item->second);
+            }
+        }
+        extrusion_cali_set_tray_id    = curr_tray_id;
+        extrusion_cali_set_hold_start = std::chrono::system_clock::now();
     } else if (command == "extrusion_cali" || command == "flowrate_cali") {
         if (OPCP::reply_failure(jj) < 0) {
             const std::string reason = opcp_string(jj, "reason");
@@ -5747,9 +5928,9 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
         // Calibration commands). A failed reply answers the request with no result.
         BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get_result: " << redact_diagnostic_text(jj);
         reset_pa_cali_result();
-        get_pa_calib_result = true;
         if (!OPCP::reply_succeeded(jj))
             return;
+        get_pa_calib_result = true;
         const float diameter = opcp_number(jj, "nozzle_diameter");
         if (const auto filaments_it = jj.find("filaments"); filaments_it != jj.end() && filaments_it->is_array()) {
             for (const json& filament : *filaments_it) {
@@ -5782,9 +5963,9 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
     } else if (command == "flowrate_get_result" && !key_field_only) {
         // As above, each result names its slot by its pair.
         reset_flow_rate_cali_result();
-        get_flow_calib_result = true;
         if (!OPCP::reply_succeeded(jj))
             return;
+        get_flow_calib_result = true;
         const float diameter = opcp_number(jj, "nozzle_diameter");
         if (const auto filaments_it = jj.find("filaments"); filaments_it != jj.end() && filaments_it->is_array()) {
             for (const json& filament : *filaments_it) {
@@ -5824,7 +6005,14 @@ void MachineObject::parse_opcp_camera_reply(json& camera)
     try {
         const std::string command     = opcp_string(camera, "command");
         const int         sequence_id = opcp_reply_sequence_id(camera);
-        if (command == "ipcam_get_media_info" && sequence_id >= 0 && sequence_id == timelapse_check_sequence_id) {
+        const bool        no_sequence_id = camera.find("sequence_id") == camera.end();
+        const bool        legacy_check =
+            command == "ipcam_get_media_info" && no_sequence_id && timelapse_check_sequence_id < 0 &&
+            opcp_string(camera, "sub_command") == "is_timelapse_storage_enough";
+        if (command == "ipcam_get_media_info" &&
+            ((sequence_id >= 0 && sequence_id == timelapse_check_sequence_id) || legacy_check)) {
+            if (sequence_id >= 0 && sequence_id == timelapse_check_sequence_id)
+                timelapse_check_sequence_id = -1;
             // A failed check counts as no answer: the print goes ahead.
             const int  failure             = OPCP::reply_failure(camera);
             timelapse_storage_check_result = OPCP::reply_succeeded(camera) ? 0 : failure < 0 ? failure : -1;
@@ -5839,7 +6027,7 @@ void MachineObject::parse_opcp_camera_reply(json& camera)
             // Any reply ends the wait, including one sent before the deletions finish (OPCP 08, Timelapse storage).
             timelapse_delete_done = true;
             BOOST_LOG_TRIVIAL(info) << "timelapse deletion answered: result=" << camera.value("result", json()).dump();
-        } else if (!OPCP::reply_succeeded(camera)) {
+        } else if (reply_echo_failed(camera)) {
             BOOST_LOG_TRIVIAL(info) << "camera." << command << " failed: "
                                     << redact_diagnostic_field(opcp_string(camera, "reason"));
             if (command == "ipcam_timelapse" && sequence_id >= 0 && sequence_id == camera_timelapse_sequence_id) {
@@ -5911,6 +6099,10 @@ void MachineObject::set_ctt_dlg( wxString text){
 
 void MachineObject::show_unsupported_dlg(int code)
 {
+    if (wxTheApp == nullptr || GUI::wxGetApp().mainframe == nullptr) {
+        m_unsupported_dlg_shown = false;
+        return;
+    }
     // why: a dead control invites repeat clicks, and the frame is modeless - without the guard
     // every click stacks another one. Same shape as set_ctt_dlg above, including the reset on
     // both hide and close so a dismissed dialog can reappear on the next attempt.
@@ -6407,7 +6599,10 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
         vt_tray.is_remain_measured = vtray.contains("remain_measured") && vtray["remain_measured"].is_boolean()
                                          ? vtray["remain_measured"].get<bool>()
                                          : false;
-        vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"), !vtray.contains("tray_slot_placeholder"));
+        const bool configured = vtray.contains("tray_info_idx") &&
+                                vtray.contains("tray_type");
+        vt_tray.UpdateEmptyState(configured, !vt_tray.is_slot_placeholder);
+        vt_tray.is_exists = configured && !vt_tray.is_slot_placeholder;
     }
 
     return vt_tray;
@@ -6567,14 +6762,25 @@ void MachineObject::apply_manifest_info(const json& info)
     // result 0 is a usable manifest.
     if (!OPCP::reply_succeeded(info))
         return;
+    const bool had_rack_feeds =
+        opcp_extension_state("orca.rack_feeds").has_value();
     static const json none     = json::object();
     const auto capabilities_it = info.find("capabilities");
     parse_opcp_manifest(capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none);
     parse_opcp_extensions(info);
     apply_capability_manifest(info);
     const json& merged = print_json.merged();
-    if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object())
+    if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object()) {
         parse_opcp_capability_flags(*print_it);
+        if (had_rack_feeds ||
+            m_opcp_extension_capabilities.count("orca.rack_feeds")) {
+            if (!m_nozzle_system->GetOpcpNozzles().empty())
+                DevNozzleSystemParser::MountOpcp(
+                    m_nozzle_system, m_extder_system->GetOpcpMountedNozzles());
+            parse_external_slots(*print_it, false);
+            ensure_external_virtual_tray_slots();
+        }
+    }
 }
 
 void MachineObject::apply_capability_manifest(const json& info)
@@ -6584,10 +6790,15 @@ void MachineObject::apply_capability_manifest(const json& info)
 
     // An OPCP manifest is sent whole, so each one replaces every flag read here: one it leaves out or
     // sends as null is unknown, which opens no gate and reads as off (OPCP 04, Capability flags).
-    m_opcp_manifest_received = true;
-    static const json none    = json::object();
+    // Another agent's report changes only the flags it carries.
+    const bool        replace          = is_opcp();
+    m_opcp_manifest_received           = true;
+    static const json none             = json::object();
     const auto        capabilities_it  = info.find("capabilities");
-    const json& capabilities = capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none;
+    const bool        has_capabilities = capabilities_it != info.end() && capabilities_it->is_object();
+    if (!has_capabilities && !replace)
+        return;
+    const json& capabilities = has_capabilities ? *capabilities_it : none;
 
     // A get_capabilities report carries the printer's own model identity, which is a fresh
     // advertisement like a status printer_type field. An empty or malformed field makes no claim,
@@ -6609,14 +6820,22 @@ void MachineObject::apply_capability_manifest(const json& info)
     }
 
     const auto  flags_it  = capabilities.find("flags");
-    const json& flags = flags_it != capabilities.end() && flags_it->is_object() ? *flags_it : none;
+    const bool  has_flags = flags_it != capabilities.end() && flags_it->is_object();
+    if (!has_flags && !replace)
+        return;
+    const json& flags = has_flags ? *flags_it : none;
     BOOST_LOG_TRIVIAL(info) << "apply_capability_manifest: capability flags=" << redact_diagnostic_text(flags);
 
-    auto parse_bool = [&flags](const char* name, bool& target) {
+    const auto flag_bool = [&flags](const char* name) -> std::optional<bool> {
         const auto it = flags.find(name);
-        if (it != flags.end() && it->is_boolean())
-            target = it->get<bool>();
-        else
+        if (it == flags.end() || !it->is_boolean())
+            return std::nullopt;
+        return it->get<bool>();
+    };
+    auto parse_bool = [&flag_bool, replace](const char* name, bool& target) {
+        if (const auto value = flag_bool(name))
+            target = *value;
+        else if (replace)
             target = false;
     };
 
@@ -6646,11 +6865,10 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_model_download", is_support_model_download);
     file_model_download = is_support_model_download;
     parse_bool("support_manual_multicolor", is_support_filament_manual_multi_color);
-    if (const auto it = flags.find("support_filament_change_abort");
-        it != flags.end() && it->is_boolean()) {
-        is_support_fila_change_abort = it->get<bool>();
-        opcp_manifest_filament_change_abort = is_support_fila_change_abort;
-    } else {
+    if (const auto value = flag_bool("support_filament_change_abort")) {
+        is_support_fila_change_abort        = *value;
+        opcp_manifest_filament_change_abort = *value;
+    } else if (replace) {
         is_support_fila_change_abort = false;
         opcp_manifest_filament_change_abort.reset();
     }
@@ -6666,8 +6884,13 @@ void MachineObject::apply_capability_manifest(const json& info)
     // OPCP's own flags for the commands outside its levels, which only the manifest carries
     // (OPCP 04, Capability flags): the wizard's Auto-Calibration of each kind, the door option and
     // skipping objects. Pressure-advance calibration is a level, which also offers a print's own.
-    opcp_pa_calibration       = opcp_level(flags, "support_pa_calibration").value_or(0);
-    is_support_pa_calibration = opcp_pa_calibration >= 1;
+    if (const auto level = opcp_level(flags, "support_pa_calibration")) {
+        opcp_pa_calibration       = *level;
+        is_support_pa_calibration = opcp_pa_calibration >= 1;
+    } else if (replace) {
+        opcp_pa_calibration       = 0;
+        is_support_pa_calibration = false;
+    }
     parse_bool("support_flow_ratio_calibration", is_support_flow_calibration);
     parse_bool("support_door_check", is_support_door_open_check);
     parse_bool("support_skip_objects", is_support_skip_objects);
@@ -6676,41 +6899,60 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_nozzle_blob_detect", is_support_nozzle_blob_detection);
     parse_bool("support_air_print_detect", is_support_air_print_detection);
     // A level, 1 purifying inside and 2 outside too.
-    opcp_air_purification = opcp_level(flags, "support_air_purification").value_or(0);
-    if (auto* purify = m_print_options->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End))
-        purify->is_support_detect = opcp_air_purification >= 1;
+    if (const auto level = opcp_level(flags, "support_air_purification")) {
+        opcp_air_purification = *level;
+        if (auto* purify = m_print_options->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End))
+            purify->is_support_detect = opcp_air_purification >= 1;
+    } else if (replace) {
+        opcp_air_purification = 0;
+        if (auto* purify = m_print_options->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End))
+            purify->is_support_detect = false;
+    }
 
-    const auto read_flag_bool = [&flags](const char* name) {
-        const auto it = flags.find(name);
-        return it != flags.end() && it->is_boolean() && it->get<bool>();
+    auto set_detection_support = [this, replace, &flag_bool](PrintOptionEnum option, const char* name) {
+        PrintOptionData* data = m_print_options->GetDetectionOption(option);
+        if (!data)
+            return;
+        if (const auto value = flag_bool(name))
+            data->is_support_detect = *value;
+        else if (replace)
+            data->is_support_detect = false;
     };
-    auto set_detection_support = [this](PrintOptionEnum option, bool supported) {
-        if (PrintOptionData* data = m_print_options->GetDetectionOption(option))
-            data->is_support_detect = supported;
-    };
-    set_detection_support(PrintOptionEnum::Idle_Heating_Protect_Detection, read_flag_bool("support_idle_heating_protection"));
-    set_detection_support(PrintOptionEnum::Buildplate_Align_Detection, read_flag_bool("support_xcam_plate_offset_switch"));
-    set_detection_support(PrintOptionEnum::FOD_Check_Detection, read_flag_bool("support_xcam_fod_check"));
-    set_detection_support(PrintOptionEnum::Displacement_Detection, read_flag_bool("support_xcam_model_movement_check"));
-    if (auto* filters = m_fan)
-        filters->SetSupportCoolingFilter(read_flag_bool("support_cooling_filter"));
-    m_fan->SetSupportAirflow(read_flag_bool("support_airflow_control"));
+    set_detection_support(PrintOptionEnum::Idle_Heating_Protect_Detection, "support_idle_heating_protection");
+    set_detection_support(PrintOptionEnum::Buildplate_Align_Detection, "support_xcam_plate_offset_switch");
+    set_detection_support(PrintOptionEnum::FOD_Check_Detection, "support_xcam_fod_check");
+    set_detection_support(PrintOptionEnum::Displacement_Detection, "support_xcam_model_movement_check");
+    if (auto* filters = m_fan) {
+        if (const auto value = flag_bool("support_cooling_filter"))
+            filters->SetSupportCoolingFilter(*value);
+        else if (replace)
+            filters->SetSupportCoolingFilter(false);
+    }
+    if (const auto value = flag_bool("support_airflow_control"))
+        m_fan->SetSupportAirflow(*value);
+    else if (replace)
+        m_fan->SetSupportAirflow(false);
 
-    is_support_new_auto_cali_method = false;
     if (const auto calibration_it = capabilities.find("calibration");
         calibration_it != capabilities.end() && calibration_it->is_object()) {
+        is_support_new_auto_cali_method = false;
         if (const auto method_it = calibration_it->find("pa_auto_method");
             method_it != calibration_it->end() && method_it->is_string())
             is_support_new_auto_cali_method = method_it->get_ref<const std::string&>() == "slot_aware";
+    } else if (replace) {
+        is_support_new_auto_cali_method = false;
     }
 
-    is_support_bed_leveling = opcp_level(flags, "support_bed_leveling").value_or(0);
+    if (const auto level = opcp_level(flags, "support_bed_leveling"))
+        is_support_bed_leveling = *level;
+    else if (replace)
+        is_support_bed_leveling = 0;
 
-    auto copy_bool = [&flags](json& target, const char* name) {
+    auto copy_bool = [&flags, replace](json& target, const char* name) {
         const auto it = flags.find(name);
         if (it != flags.end() && it->is_boolean())
             target[name] = *it;
-        else
+        else if (replace)
             target[name] = false;
     };
 
@@ -6723,8 +6965,13 @@ void MachineObject::apply_capability_manifest(const json& info)
     copy_bool(device_config, "support_lidar_calibration");
     // Flags an OPCP printer reports in both places, which a gate may take from either (OPCP 05, Summary).
     // A level, which the device config reads as whether the calibration is offered at all.
-    opcp_nozzle_offset_calibration                     = opcp_level(flags, "support_nozzle_offset_calibration").value_or(0);
-    device_config["support_nozzle_offset_calibration"] = opcp_nozzle_offset_calibration >= 1;
+    if (const auto level = opcp_level(flags, "support_nozzle_offset_calibration")) {
+        opcp_nozzle_offset_calibration                     = *level;
+        device_config["support_nozzle_offset_calibration"] = opcp_nozzle_offset_calibration >= 1;
+    } else if (replace) {
+        opcp_nozzle_offset_calibration                     = 0;
+        device_config["support_nozzle_offset_calibration"] = false;
+    }
     copy_bool(device_config, "support_high_tempbed_calibration");
     copy_bool(device_config, "support_clump_position_calibration");
     copy_bool(device_config, "support_save_remote_print_file_to_storage");
@@ -6739,7 +6986,7 @@ void MachineObject::apply_capability_manifest(const json& info)
             device_config["support_chamber_temp_edit_range"] = {*min_it, *max_it};
         }
     }
-    if (!device_config.contains("support_chamber_temp_edit"))
+    if (replace && !device_config.contains("support_chamber_temp_edit"))
         device_config["support_chamber_temp_edit"] = false;
 
     m_config->ParseConfig(device_config);

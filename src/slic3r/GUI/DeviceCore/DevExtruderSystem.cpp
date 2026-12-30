@@ -288,6 +288,8 @@ namespace Slic3r
             for (const char* key : {"id", "temp", "info", "snow", "star", "spre", "hnow"})
                 if (!is_int(entry, key))
                     return false;
+            if (const auto stat_it = entry.find("stat"); stat_it != entry.end() && !stat_it->is_number_integer())
+                return false;
             if (entry["id"].get<int>() != id)
                 return false;
             // OPCP 1.1 makes filam_bak empty-only: [] or omitted. Refill candidates use

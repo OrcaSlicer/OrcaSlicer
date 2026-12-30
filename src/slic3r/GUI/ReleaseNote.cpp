@@ -1,5 +1,6 @@
 #include "ReleaseNote.hpp"
 #include "I18N.hpp"
+#include "PrinterAgentErrors.hpp"
 #include "format.hpp"
 #include "libslic3r_version.h"
 

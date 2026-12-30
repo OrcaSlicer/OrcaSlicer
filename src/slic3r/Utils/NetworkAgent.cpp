@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include "IPrinterFileOperations.hpp"
+#include "PrinterAgentErrors.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>

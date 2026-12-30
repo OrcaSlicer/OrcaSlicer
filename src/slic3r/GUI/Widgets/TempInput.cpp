@@ -117,6 +117,7 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
         auto temp = text_ctrl->GetValue();
         if (temp.length() > 0 && temp[0] == (0x5f)) {
             text_ctrl->SetValue(wxEmptyString);
+            m_settled_text.clear();
         }
         if (wdialog != nullptr) { wdialog->Dismiss(); }
     });
@@ -133,7 +134,9 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
             const bool sent = m_sent_on_enter && *m_sent_on_enter == text_ctrl->GetValue();
             m_sent_on_enter.reset();
             ResetWaringDlg();
-            if (!sent)
+            // Sending an unchanged target would undo one set elsewhere in the meantime; an Enter
+            // already sent this exact text, so the loss of focus that follows must not send it again.
+            if (!sent && text_ctrl->GetValue() != m_settled_text)
                 SetFinish();
         }
     });
@@ -189,8 +192,12 @@ bool TempInput::AllisNum(std::string str)
 
 void TempInput::SetFinish()
 {
+    m_settled_text = text_ctrl->GetValue();
     wxCommandEvent event(wxCUSTOMEVT_SET_TEMP_FINISH);
     event.SetInt(temp_type);
+    // The target itself, as a status update may replace the text before the event is handled; -1 when there is none
+    long target = -1;
+    event.SetExtraLong(m_settled_text.ToLong(&target) ? target : -1);
     event.SetString(wxString::Format("%d", m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE ? m_extruder_id : int(m_input_type)));
     // N-extruder temp controls all share TEMP_OF_NORMAL_TYPE, so the string payload above can't
     // tell them apart; carry widget identity so the listener can find which one fired.
@@ -215,16 +222,12 @@ wxString TempInput::erasePending(wxString &str)
 
 void TempInput::SetTagTemp(int temp)
 {
-    auto tp = wxString::Format("%d", temp);
-    if (text_ctrl->GetValue() != tp) {
-        text_ctrl->SetValue(tp);
-        messureSize();
-        Refresh();
-    }
+    SetTagTemp(wxString::Format("%d", temp));
 }
 
 void TempInput::SetTagTemp(wxString temp)
 {
+    m_settled_text = temp;
     if (text_ctrl->GetValue() != temp) {
         text_ctrl->SetValue(temp);
         messureSize();

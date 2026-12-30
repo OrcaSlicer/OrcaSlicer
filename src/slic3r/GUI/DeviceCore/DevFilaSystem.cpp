@@ -449,6 +449,15 @@ int DevFilaSystem::GetExtruderIdByAmsId(const std::string& ams_id) const
     {
         return it->second->GetExtruderId();
     }
+    if (m_owner && !m_owner->is_multi_extruders()) {
+        // A topology that names more than one tool describes a multi-tool printer even before
+        // its extruder status has set the extruder count.
+        std::set<int> tools;
+        for (const auto& entry : GetTopologyUnits())
+            tools.insert(entry.second.feeds.begin(), entry.second.feeds.end());
+        if (tools.size() <= 1)
+            return MAIN_EXTRUDER_ID;
+    }
 
     if (GetOwner()) {
         for (const auto& tray : GetOwner()->vt_slot) {
@@ -620,6 +629,13 @@ int DevFilaSystem::GetTrayIdByAmsSlotId(int ams_id, int slot_id)
         return -1;
 }
 
+int DevFilaSystem::GetCalibrationTrayId(int ams_id, int slot_id)
+{
+    const int tray_id = GetTrayIdByAmsSlotId(ams_id, slot_id);
+    // A result can arrive before the printer has reported its AMS units.
+    return tray_id == -1 ? ams_id * 4 + slot_id : tray_id;
+}
+
 bool DevFilaSystem::IsAmsSettingUp() const
 {
     int setting_up_stat = DevUtil::get_flag_bits(m_ams_cali_stat, 0, 8);
@@ -629,6 +645,52 @@ bool DevFilaSystem::IsAmsSettingUp() const
     }
 
     return false;
+}
+
+std::optional<std::vector<std::string>> DevFilaSystem::GetMappableExtSpoolIds() const
+{
+    if (!m_owner) return std::nullopt;
+
+    std::vector<std::pair<int, std::string>> reported; // id, as the printer spells it
+    bool                                     has_other = false;
+    for (const auto& spool : m_owner->vt_slot) {
+        int id = -1;
+        try {
+            id = std::stoi(spool.id);
+        } catch (...) {
+            continue;
+        }
+        if (id < 241 || id > VIRTUAL_TRAY_MAIN_ID)
+            continue;
+        has_other |= id != VIRTUAL_TRAY_MAIN_ID &&
+                     id != VIRTUAL_TRAY_DEPUTY_ID;
+        if (!spool.is_slot_placeholder)
+            reported.emplace_back(id, spool.id);
+    }
+    // On a direct-connected rack, keep the spools a hotend is fed from, by the feed the printer reports for it. A
+    // rack with two hotends reports only 255 and 254, and still needs this: the old slots hide 254 on one extruder.
+    const DevNozzleSystem* nozzle_system = m_owner->GetNozzleSystem();
+    const auto             rack          = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
+    const bool             direct_rack   = rack && rack->IsDirectConnectedRack();
+    if (!has_other && !direct_rack) return std::nullopt;
+
+    if (direct_rack) {
+        std::set<int> fed;
+        for (int addr = 0; addr < rack->GetTotalRackNozzleCount(); ++addr) {
+            const std::optional<DevNozzle> nozzle = nozzle_system->GetNozzleByAddrId(addr);
+            if (!nozzle) continue;
+            const std::optional<DevAmsSlotId> slot = nozzle_system->GetBindAmsSlot(*nozzle);
+            if (slot && m_owner->get_vt_slot(std::to_string(slot->first)) != nullptr) fed.insert(slot->first);
+        }
+        reported.erase(std::remove_if(reported.begin(), reported.end(), [&fed](const auto& r) { return fed.count(r.first) == 0; }),
+                       reported.end());
+    }
+
+    std::sort(reported.begin(), reported.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<std::string> ids;
+    for (const auto& [id, id_str] : reported)
+        if (ids.empty() || ids.back() != id_str) ids.push_back(id_str);
+    return ids;
 }
 
 bool DevFilaSystem::IsBBL_Filament(std::string tag_uid)
@@ -697,6 +759,13 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
         const json& ams_json = *ams_group_it;
         if (ams_json.contains("cali_stat"))
             system->m_ams_cali_stat = ams_json["cali_stat"].get<int>();
+        // Legacy additive masks: kept for readers outside the slot model, never for tray existence.
+        if (obj) {
+            if (ams_json.contains("ams_exist_bits"))
+                DevJsonValParser::ParseLongLongVal(ams_json["ams_exist_bits"], obj->ams_exist_bits, 16);
+            if (ams_json.contains("tray_exist_bits"))
+                DevJsonValParser::ParseLongLongVal(ams_json["tray_exist_bits"], obj->tray_exist_bits, 16);
+        }
 
         if (!key_field_only) {
             // backup_groups belongs to the whole slot group: a report that omits it, or a group it
@@ -843,6 +912,60 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                                                  std::nullopt;
                 if (curr_ams->m_opcp_dry_range.has_value() || curr_ams->m_dry_status.has_value())
                     curr_ams->m_zones.clear();
+
+                // Per-zone environment and dryer status ("zone_info").
+                if (const auto zones_it = unit_json.find("zone_info"); zones_it != unit_json.end()) {
+                    curr_ams->m_zones.clear();
+                    if (zones_it->is_array()) {
+                        for (const auto& j_zone : *zones_it) {
+                            DevAms::DevAmsZone zone;
+                            DevJsonValParser::ParseVal(j_zone, "zone_id", zone.zone_id);
+                            if (const auto slots_it = j_zone.find("zone_slots");
+                                slots_it != j_zone.end() && slots_it->is_array()) {
+                                for (const auto& j_slot : *slots_it) {
+                                    try {
+                                        if (j_slot.is_number_integer())
+                                            zone.zone_slots.insert(j_slot.get<int>());
+                                        else if (j_slot.is_string())
+                                            zone.zone_slots.insert(std::stoi(j_slot.get<std::string>()));
+                                    } catch (...) {}
+                                }
+                            }
+                            if (const auto temp_it = j_zone.find("temp");
+                                temp_it != j_zone.end() && temp_it->is_string()) {
+                                try {
+                                    zone.current_temperature = DevUtil::string_to_float(temp_it->get<std::string>());
+                                } catch (...) { zone.current_temperature = INVALID_AMS_TEMPERATURE; }
+                            }
+                            if (const auto humidity_it = j_zone.find("humidity");
+                                humidity_it != j_zone.end() && humidity_it->is_string())
+                                zone.humidity_level = atoi(humidity_it->get<std::string>().c_str());
+                            if (const auto humidity_raw_it = j_zone.find("humidity_raw");
+                                humidity_raw_it != j_zone.end() && humidity_raw_it->is_string())
+                                zone.humidity_percent = atoi(humidity_raw_it->get<std::string>().c_str());
+                            DevJsonValParser::ParseVal(j_zone, "dry_time", zone.left_dry_time);
+                            if (const auto info_it = j_zone.find("info");
+                                info_it != j_zone.end() && info_it->is_string()) {
+                                zone.info            = info_it->get<std::string>();
+                                zone.dry_status      = (DevAms::DryStatus) DevUtil::get_flag_bits(zone.info, 4, 4);
+                                zone.dry_fan1_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 18, 2);
+                                zone.dry_fan2_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 20, 2);
+                                zone.dry_sub_status  = (DevAms::DrySubStatus) DevUtil::get_flag_bits(zone.info, 22, 2);
+                            }
+                            if (const auto ds_it = j_zone.find("dry_setting"); ds_it != j_zone.end()) {
+                                DevAms::DrySettings ds;
+                                DevJsonValParser::ParseVal(*ds_it, "dry_filament", ds.dry_filament);
+                                DevJsonValParser::ParseVal(*ds_it, "dry_temperature", ds.dry_temp);
+                                DevJsonValParser::ParseVal(*ds_it, "dry_duration", ds.dry_hour);
+                                zone.dry_settings = ds;
+                            }
+                            if (j_zone.contains("dry_sf_reason"))
+                                zone.dry_cannot_reasons =
+                                    DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>(j_zone, "dry_sf_reason");
+                            curr_ams->m_zones[zone.zone_id] = zone;
+                        }
+                    }
+                }
 
                 if (unit_json.contains("tray"))
                     ParseOpcpTrays(unit_json["tray"], curr_ams, ams_id, unit ? unit->lane_count : 64,

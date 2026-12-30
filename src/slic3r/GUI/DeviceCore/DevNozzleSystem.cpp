@@ -180,6 +180,11 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
     return DevFirmwareVersionInfo();
 }
 
+std::string DevNozzle::GetSerialNumber() const
+{
+    return m_sn.empty() ? GetFirmwareInfo().sn : m_sn;
+}
+
 // ---- DevNozzle: location ----------------------------------------------------------------------------
 
 int DevNozzle::GetLogicExtruderId() const
@@ -583,8 +588,16 @@ DevNozzle DevNozzleSystemParser::decode_entry(const json& njon, DevNozzleSystem*
         else if (state == "cooling")
             nozzle_obj.m_temp_status = DevNozzle::NozzleTempStatus::Cooling;
     }
+    if (const auto it = njon.find("wear"); it != njon.end() && it->is_number())
+        nozzle_obj.m_wear = it->get<float>();
+    if (const auto it = njon.find("fila_id"); it != njon.end() && it->is_string())
+        nozzle_obj.m_fila_id = it->get<std::string>();
+    if (const auto it = njon.find("color_m"); it != njon.end() && it->is_string())
+        nozzle_obj.m_filament_clr = it->get<std::string>();
     if (const auto it = njon.find("wear_percent"); it != njon.end() && it->is_number())
         nozzle_obj.m_wear = it->get<float>();
+    if (const auto it = njon.find("sn"); it != njon.end() && it->is_string())
+        nozzle_obj.m_sn = it->get<std::string>();
     return nozzle_obj;
 }
 
@@ -642,7 +655,9 @@ bool DevNozzleSystemParser::ParseOpcp(const json& nozzle_json, DevNozzleSystem* 
         const auto type_it = entry.find("type");
         if (type_it == entry.end() || !type_it->is_string())
             return false;
-        if (!is_int_in_range(entry, "p_t", 0, 2147483647) || !is_int_in_range(entry, "c_t", 0, 2147483647) ||
+        if (!has_type(entry, "stat", &json::is_number_integer) || !has_type(entry, "color_m", &json::is_string) ||
+            !has_type(entry, "fila_id", &json::is_string) || !has_type(entry, "wear", &json::is_number) ||
+            !is_int_in_range(entry, "p_t", 0, 2147483647) || !is_int_in_range(entry, "c_t", 0, 2147483647) ||
             !has_type(entry, "metadata_reliable", &json::is_boolean) ||
             !is_valid_choice(entry, "condition", {"normal", "abnormal", "unknown"}) ||
             !is_valid_choice(entry, "thermal_state", {"idle", "heating", "holding", "cooling"}) ||
@@ -778,6 +793,68 @@ void DevNozzleSystemParser::ClearOpcp(DevNozzleSystem* system)
 void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector<int>& mounted)
 {
     system->ClearNozzles();
+    const auto* owner = system->GetOwner();
+    const std::optional<json> ext =
+        owner ? owner->opcp_extension_state("orca.rack_feeds") : std::nullopt;
+
+    const auto number = [](const json& v, unsigned limit) {
+        if (!v.is_number_integer())
+            return -1;
+        if (v.is_number_unsigned())
+            return v.get<std::uint64_t>() <= limit ? v.get<int>() : -1;
+        const long long value = v.get<long long>();
+        return value >= 0 && value <= static_cast<long long>(limit)
+            ? static_cast<int>(value) : -1;
+    };
+
+    const auto apply_feed = [&](DevNozzle& n, int nozzle_id) {
+        const auto rid = n.IsOnRack() ? n.GetRackId() : n.GetHomeRackId();
+        const auto addr = n.GetAddrId();
+        if (!rid || !addr || !system->m_nozzle_rack)
+            return;
+
+        const auto* rack = system->m_nozzle_rack->FindOpcpRack(*rid);
+        if (!rack || !rack->direct)
+            return;
+
+        const auto pos = rack->positions.find(*addr);
+        if (pos == rack->positions.end())
+            return;
+        n.m_hc_state = pos->second.connected.value_or(true);
+
+        if (nozzle_id < 0 || !ext || !ext->contains("rack_id") ||
+            ext->at("rack_id") != *rid || !ext->contains("feeds") ||
+            !ext->at("feeds").is_array())
+            return;
+
+        for (const json& f : ext->at("feeds")) {
+            if (!f.is_object() ||
+                number(f.value("nozzle_id", json()), 63) != nozzle_id)
+                continue;
+
+            if (const auto it = f.find("filament_at_inlet");
+                it != f.end() && it->is_boolean())
+                n.m_has_filament_in_nozzle = it->get<bool>();
+
+            if (const auto it = f.find("bound_units");
+                it != f.end() && it->is_array()) {
+                for (const auto& v : *it)
+                    if (const int unit = number(v, 239); unit >= 0)
+                        n.m_bind_ams.push_back(unit);
+            }
+
+            if (const auto it = f.find("source");
+                it != f.end() && it->is_object()) {
+                const int unit = number(it->value("ams_id", json()), 255);
+                const int slot = number(it->value("slot_id", json()), 63);
+                if (unit >= 0 && unit != 240 && slot >= 0 &&
+                    (unit < 240 || slot == 0))
+                    n.m_slot_now = DevAmsSlotId{unit, slot};
+            }
+            break;
+        }
+    };
+
     for (int tool = 0; tool < static_cast<int>(mounted.size()); ++tool) {
         const auto it = system->m_opcp_nozzles.find(mounted[tool]);
         if (it == system->m_opcp_nozzles.end())
@@ -785,6 +862,7 @@ void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector
         json entry  = it->second;
         entry["id"] = tool;
         DevNozzle nozzle_obj = decode_entry(entry, system, tool);
+        apply_feed(nozzle_obj, mounted[tool]);
         system->m_ext_nozzles[nozzle_obj.m_nozzle_id] = nozzle_obj;
     }
 
@@ -821,6 +899,7 @@ void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector
                         rack_nozzle.m_rack_kind = "direct";
                     else if (!rack.kind.empty())
                         rack_nozzle.m_rack_kind = rack.kind;
+                    apply_feed(rack_nozzle, *position.nozzle_id);
                     rack_nozzles[rack_id][position_id] = std::move(rack_nozzle);
                 } else {
                     DevNozzle rack_nozzle;
@@ -835,6 +914,7 @@ void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector
                         rack_nozzle.m_rack_kind = rack.kind;
                     rack_nozzle.m_metadata_reliable = false;
                     rack_nozzle.m_condition = DevNozzle::NozzleCondition::Unknown;
+                    apply_feed(rack_nozzle, -1);
                     rack_nozzles[rack_id][position_id] = std::move(rack_nozzle);
                 }
             }
@@ -882,6 +962,15 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
     return std::nullopt;
 }
 
+DevNozzle DevNozzleSystem::GetNozzleByIdCode(int id_code) const
+{
+    if (id_code >= RACK_NOZZLE_POS_BASE && m_nozzle_rack->IsDirectConnectedRack()) {
+        // a hotend the toolhead picked up keeps its address but leaves the rack map
+        return GetNozzleByAddrId(id_code - RACK_NOZZLE_POS_BASE).value_or(DevNozzle());
+    }
+    return GetNozzleByPosId(id_code);
+}
+
 std::optional<int> DevNozzleSystem::GetMountedNozzleAddrId(int ext_id) const
 {
     auto it = m_ext_nozzles.find(ext_id);
@@ -902,11 +991,16 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     auto fila_sys = m_owner->GetFilaSystem();
     if (!fila_sys) { return std::nullopt; }
 
+    const auto usable_external = [this](int id) {
+        const auto* tray = m_owner->get_vt_slot(std::to_string(id));
+        return tray && !tray->is_slot_placeholder && !tray->is_empty;
+    };
+
     // 1. the slot currently feeding this nozzle
     if (nozzle.GetSlotNowId().has_value()) {
         const DevAmsSlotId sn = nozzle.GetSlotNowId().value();
         const bool in_ams = fila_sys->GetAmsTray(std::to_string(sn.first), std::to_string(sn.second)) != nullptr;
-        const bool in_vt  = m_owner->get_vt_slot(std::to_string(sn.first)) != nullptr;
+        const bool in_vt  = sn.second == 0 && usable_external(sn.first);
         if (in_ams || in_vt) {
             if (!nozzle.IsInBindAms(sn.first) || nozzle.HasFilamentAtNozzleInlet()) { return sn; }
         }
@@ -924,7 +1018,7 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
 
     // 3. the matching external spool (255 - addr)
     const int vt_id = 255 - addr;
-    if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
+    if (usable_external(vt_id)) { return DevAmsSlotId{ vt_id, 0 }; }
     return std::nullopt;
 }
 

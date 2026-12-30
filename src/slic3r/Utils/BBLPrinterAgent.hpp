@@ -40,6 +40,7 @@ public:
         std::size_t                tool_count               = 0;  // 0 until the printer has reported
         std::map<int, std::string> unit_models;               // ams_id -> manifest model
         std::map<int, int>         unit_lane_counts;          // ams_id -> manifest lane_count
+        std::set<int>              rack_holder_ids;           // reported additional external holder ids (241-255)
     };
 
     BambuToOpcpAdapter();

@@ -3548,6 +3548,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("min_length_factor", "quality_settings_wall_generator#minimum-wall-length");
         optgroup->append_single_option_line("wall_maximum_resolution", "quality_settings_wall_generator#maximum-wall-resolution");
         optgroup->append_single_option_line("wall_maximum_deviation", "quality_settings_wall_generator#maximum-wall-deviation");
+        optgroup->append_single_option_line("wall_sharp_inner_corners", "quality_settings_wall_generator#sharp-inner-corners");
 
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
@@ -3744,14 +3745,16 @@ void TabPrint::build()
             "Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. "
             "The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. "
             "Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. "
-            "Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; "
-            "neighboring targets can still change speed in between.") };
+            "Setting the first target to 0 disables interpolation below 10%. For the targets from 25% to 87%, 0 uses wall speed at that point; "
+            "neighboring targets can still change speed in between. "
+            "The 100% speed is for fully overhanging walls that are not straight lines, and 0 there leaves them at the speed they get without it.") };
         line.label_path = "speed_settings_overhang_speed#speed";
         line.append_option(optgroup->get_option("overhang_0_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_1_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_2_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_3_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_4_4_speed", 0));
+        line.append_option(optgroup->get_option("overhang_totally_speed", 0));
         optgroup->append_line(line);
         optgroup->append_separator();
         line = { L("Bridge"), L("Set speed for external and internal bridges") };

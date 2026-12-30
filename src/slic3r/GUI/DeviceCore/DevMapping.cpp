@@ -5,6 +5,7 @@
 #include <boost/log/trivial.hpp>
 #include <limits>
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <vector>
@@ -16,6 +17,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "DevMapping.h"
 #include "DevFilaSystem.h"
+#include "DevNozzleSystem.h"
 #include "DevUtil.h"
 
 // TODO: remove this include
@@ -80,6 +82,27 @@ namespace Slic3r
             return extruder_id == MAIN_EXTRUDER_ID;
         if (use_left)
             return extruder_id == DEPUTY_EXTRUDER_ID;
+        return false;
+    }
+
+    bool DevMappingUtil::has_ext_and_ams_on_one_hotend(MachineObject* obj, const std::vector<FilamentInfo>& mapping)
+    {
+        // Key: the rack position a slot feeds, where the printer has a direct-connected rack and the slot feeds one;
+        // otherwise the extruder. Value: {from an AMS, from an external spool}.
+        std::map<std::pair<bool, int>, std::pair<bool, bool>> feeds;
+        for (const FilamentInfo& item : mapping) {
+            if (item.ams_id.empty()) continue;
+
+            const bool is_ext = obj ? obj->is_vt_slot_id(item.ams_id) : devPrinterUtil::IsVirtualSlot(item.ams_id);
+            std::pair<bool, int> key{false, obj ? obj->get_extruder_id_by_ams_id(item.ams_id) : 0};
+            if (obj && obj->GetNozzleSystem() && item.get_ams_id() >= 0) {
+                const DevAmsSlotId slot{item.get_ams_id(), std::max(item.get_slot_id(), 0)};
+                if (const std::optional<int> addr = obj->GetNozzleSystem()->GetRackPositionByBindSlot(slot)) { key = {true, *addr}; }
+            }
+            auto& feed = feeds[key];
+            (is_ext ? feed.second : feed.first) = true;
+            if (feed.first && feed.second) { return true; }
+        }
         return false;
     }
 
@@ -234,6 +257,8 @@ namespace Slic3r
 
         if (map_opt[MappingOption::USE_RIGHT_EXT] || map_opt[MappingOption::USE_LEFT_EXT])
         {
+            const auto allowed = obj->GetFilaSystem()->GetMappableExtSpoolIds();
+            const bool sole_rack = obj->GetNozzleSystem()->IsRackOnSoleExtruder();
             for (auto tray : obj->vt_slot)
             {
                 // A reported id-only holder remains a candidate. Synthetic
@@ -247,11 +272,13 @@ namespace Slic3r
                 // explicit extruder filter selects only that extruder's spool; otherwise keep
                 // to the selected side when only one legacy flag is enabled. Drop the spool when
                 // its extruder already has AMS filament in this mapping and suppression is on.
-                const int extruder_id = _virtual_tray_extruder_id(tray.id);
-                if (extruder_id < 0)
+                const int ordinal = _virtual_tray_extruder_id(tray.id);
+                if (ordinal < 0 ||
+                    (allowed && std::find(allowed->begin(), allowed->end(), tray.id) == allowed->end()))
                 {
                     continue;
                 }
+                const int extruder_id = sole_rack ? MAIN_EXTRUDER_ID : ordinal;
                 const bool extruder_selected = only_extruder_id.has_value()
                     ? extruder_id == *only_extruder_id
                     : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_EXT], map_opt[MappingOption::USE_LEFT_EXT]);
@@ -259,7 +286,8 @@ namespace Slic3r
                 {
                     continue;
                 }
-                if (nozzle_has_ams_then_ignore_ext && generic_extruders_with_ams.count(extruder_id) != 0)
+                if (nozzle_has_ams_then_ignore_ext && !sole_rack &&
+                    generic_extruders_with_ams.count(extruder_id) != 0)
                 {
                     continue;
                 }
@@ -435,7 +463,8 @@ namespace Slic3r
         }
 
         // Orca: special cases that no AMS available, we select ext slot automatically because we don't have other choice anyway
-        if (tray_filaments.size() == 1 && devPrinterUtil::IsVirtualSlot(tray_filaments.begin()->first)) {
+        if (tray_filaments.size() == 1 &&
+            obj->is_vt_slot_id(tray_filaments.begin()->second.ams_id)) {
             auto ext_tray = tray_filaments.begin();
             for (auto & r : result) {
                 if (r.tray_id < 0) {

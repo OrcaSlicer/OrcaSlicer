@@ -410,7 +410,9 @@ TEST_CASE("every command that runs from arguments is in the tool list, by place"
     const std::vector<std::string> keys = keys_of(with_design.commands());
     REQUIRE(keys.size() > 4);
     std::vector<std::string> with_design_headings = places;
+#ifdef SLIC3R_CAD
     with_design_headings.insert(with_design_headings.end() - 1, Slic3r::GUI::kDesignGroup);
+#endif
     CHECK(group_runs(with_design, std::vector<std::string>(keys.begin() + 4, keys.end())) == with_design_headings);
 }
 

@@ -1061,19 +1061,23 @@ std::string Preset::get_printer_type(PresetBundle *preset_bundle)
     return "";
 }
 
-std::string Preset::get_current_printer_type(PresetBundle *preset_bundle)
+static const VendorProfile::PrinterModel* find_printer_model(const PresetBundle* preset_bundle, const DynamicPrintConfig& config)
 {
-    if (preset_bundle) {
-        auto config = &(this->config);
-        const auto& printer_model = config->opt_string("printer_model");
+    const auto* printer_model = config.option<ConfigOptionString>("printer_model");
+    if (preset_bundle && printer_model) {
         for (const auto& vendor_profile : preset_bundle->vendors) {
             for (const auto& vendor_model : vendor_profile.second.models)
-                if (vendor_model.name == printer_model) {
-                    return vendor_model.model_id;
-                }
+                if (vendor_model.name == printer_model->value)
+                    return &vendor_model;
         }
     }
-    return "";
+    return nullptr;
+}
+
+std::string Preset::get_current_printer_type(PresetBundle *preset_bundle)
+{
+    const VendorProfile::PrinterModel* model = find_printer_model(preset_bundle, config);
+    return model ? model->model_id : "";
 }
 
 void Preset::get_extruder_names_and_keysets(Type type, std::string& extruder_id_name, std::string& extruder_variant_name, std::set<std::string>** p_key_set1, std::set<std::string>** p_key_set2)
@@ -1153,9 +1157,15 @@ bool Preset::has_lidar(PresetBundle *preset_bundle)
 
 BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)
 {
-    if (config.has("default_bed_type") && !config.opt_string("default_bed_type").empty()) {
+    //ORCA: the CLI asks about a printer that is not the edited preset.
+    const VendorProfile::PrinterModel* model = find_printer_model(preset_bundle, config);
+
+    std::string str_bed_type = config.has("default_bed_type") ? config.opt_string("default_bed_type") : "";
+    if (str_bed_type.empty() && model)
+        str_bed_type = model->default_bed_type;
+
+    if (!str_bed_type.empty()) {
         try {
-            std::string str_bed_type = config.opt_string("default_bed_type");
             BedType bed_type;
             if (ConfigOptionEnum<BedType>::from_string(str_bed_type, bed_type) &&
                 bed_type > btDefault && bed_type < btCount) {
@@ -1176,9 +1186,7 @@ BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)
         }
     }
 
-    //ORCA: this preset's model, not the edited one's: the CLI asks about a printer it is
-    //      loading, which is not the printer a previous GUI session left selected.
-    std::string model_id = this->get_current_printer_type(preset_bundle);
+    const std::string model_id = model ? model->model_id : "";
     if (model_id == "BL-P001" || model_id == "BL-P002" || model_id == "C13") {
         return BedType::btPC;
     } else if (model_id == "C11") {
@@ -1416,6 +1424,7 @@ static std::vector<std::string> s_Preset_print_options{
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "overhang_totally_speed",
     "initial_layer_infill_speed",
     "enable_volumetric_speeds",
     "initial_layer_volumetric_flow",
@@ -1447,6 +1456,7 @@ static std::vector<std::string> s_Preset_print_options{
     "min_length_factor",
     "wall_maximum_resolution",
     "wall_maximum_deviation",
+    "wall_sharp_inner_corners",
     "small_perimeter_speed",
     "small_perimeter_threshold",
     "small_support_perimeter_speed",

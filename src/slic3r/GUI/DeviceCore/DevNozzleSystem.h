@@ -131,8 +131,11 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
 
        // direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
        enum class NozzleTempStatus : int { Idle = 0, Heating = 1, Keeping = 2, Cooling = 3 };
-       // Legacy vendor address; canonical OPCP status has no addr_id field.
-       std::optional<int> GetAddrId() const { return m_addr_id; }
+       // Canonical rack address: the rack position or the dock a mounted hotend came from.
+       std::optional<int> GetAddrId() const
+       {
+           return m_rack_position_id ? m_rack_position_id : m_home_position_id;
+       }
        bool IsToolConnected() const { return m_hc_state; }
        int  GetCurrentTemp() const { return m_current_temp; }
        int  GetTargetTemp() const { return m_target_temp; }
@@ -142,6 +145,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::vector<int> GetBindAms() const { return m_bind_ams; }
        bool IsInBindAms(int ams_id) const { for (int id : m_bind_ams) { if (id == ams_id) return true; } return false; }
        int  GetSwitchCount() const { return m_nozzle_switch_count; }
+       std::string GetSerialNumber() const;// the hotend's own "sn", else the one in its firmware info
 
    private:
        int  GetTotalExtruderCount() const;
@@ -170,7 +174,6 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::optional<std::string> m_rack_kind;
        std::optional<int> m_rack_position_id;
 
-       std::optional<int> m_addr_id;            // legacy address; canonical status has no addr_id
        bool m_hc_state = true;                  // legacy connection bit
        int  m_current_temp = -1;                // legacy packed temp
        int  m_target_temp  = -1;                // legacy packed temp
@@ -179,6 +182,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        std::optional<DevAmsSlotId> m_slot_now;  // legacy snow field
        std::vector<int> m_bind_ams;             // legacy bind_ams field
        int  m_nozzle_switch_count = -1;         // canonical c_t
+       std::string m_sn;                        // "sn"
    };
 
    class DevNozzleSystem
@@ -256,6 +260,9 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
         std::optional<int>          GetRackPositionByBindSlot(const DevAmsSlotId& slot) const; // the rack position a slot feeds, with or without a hotend
         std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
+        // nozzle by the id code calibration uses ("nozzle_pos"): 0/1 the toolhead's, 0x10 + n rack nozzle n,
+        // where n is the address on a direct-connected rack (Bambu Studio MachineObject::get_nozzle_by_id_code)
+        DevNozzle                   GetNozzleByIdCode(int id_code) const;
 
         // One slot whose filament can reach a hotend of a direct-connected rack, for the Auto For Match grouping.
         struct RackHotendSlot

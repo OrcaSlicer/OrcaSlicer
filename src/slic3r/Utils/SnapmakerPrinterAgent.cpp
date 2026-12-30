@@ -1,5 +1,4 @@
 #include "SnapmakerPrinterAgent.hpp"
-#include "Http.hpp"
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
@@ -7,12 +6,12 @@
 
 #include "libslic3r/Preset.hpp"
 #include "nlohmann/json.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <algorithm>
-#include <atomic>
 #include <chrono>
-#include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -22,7 +21,6 @@ namespace Slic3r {
 namespace {
 
 constexpr const char* SNAPMAKER_AGENT_VERSION = "0.0.1";
-constexpr int64_t     CAMERA_REFRESH_INTERVAL_MS = 300'000;
 
 template<typename T>
 T safe_at(const std::vector<T>& vec, int index, const T& fallback)
@@ -30,44 +28,69 @@ T safe_at(const std::vector<T>& vec, int index, const T& fallback)
     return (index >= 0 && index < static_cast<int>(vec.size())) ? vec[index] : fallback;
 }
 
-int64_t now_ms()
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
-}
-
 } // anonymous namespace
 
 SnapmakerPrinterAgent::SnapmakerPrinterAgent(std::string log_dir) : MoonrakerPrinterAgent(std::move(log_dir)) {}
 
-void SnapmakerPrinterAgent::start_camera_monitor()
-{
-    enqueue_command([this] {
-        send_ws_rpc("camera.start_monitor",
-                    {{"domain", "lan"}, {"interval", 0}, {"expect_pw", false}});
-    });
-    m_camera_last_fire_ms.store(now_ms());
-}
-
-void SnapmakerPrinterAgent::on_status_loop_tick(const std::string& dev_id)
-{
-    (void) dev_id;
-    const int64_t last = m_camera_last_fire_ms.load();
-    if (last == 0 || now_ms() - last >= CAMERA_REFRESH_INTERVAL_MS) {
-        start_camera_monitor();
-    }
-}
-
 int SnapmakerPrinterAgent::command_start_camera(std::string dev_id)
 {
     (void) dev_id;
-    start_camera_monitor();
+    // The Device tab opened the camera: keep the stock picture current while it is shown
+    m_camera_watched = std::chrono::steady_clock::now().time_since_epoch().count();
     return BAMBU_NETWORK_SUCCESS;
 }
 
 AgentInfo SnapmakerPrinterAgent::get_agent_info_static()
 {
     return AgentInfo{SNAPMAKER_PRINTER_AGENT_ID, "Snapmaker", SNAPMAKER_AGENT_VERSION, "Snapmaker printer agent"};
+}
+
+std::vector<CameraInfo> SnapmakerPrinterAgent::fetch_cameras(const std::string&           base_url,
+                                                             const std::string&           api_key,
+                                                             const std::function<bool()>& cancelled) const
+{
+    return with_stock_camera(MoonrakerPrinterAgent::fetch_cameras(base_url, api_key, cancelled), join_url(base_url, STOCK_CAMERA_PATH));
+}
+
+std::vector<CameraInfo> SnapmakerPrinterAgent::with_stock_camera(std::vector<CameraInfo> listed, const std::string& stock_url)
+{
+    if (listed.empty()) {
+        listed.push_back({"Camera", STOCK_CAMERA_UID, CameraStreamMode::http_snapshot, stock_url, {}});
+    }
+    return listed;
+}
+
+std::string SnapmakerPrinterAgent::get_camera_url() const
+{
+    // The Device tab asks for the URL on every update while it shows the printer
+    m_camera_watched = std::chrono::steady_clock::now().time_since_epoch().count();
+    return MoonrakerPrinterAgent::get_camera_url();
+}
+
+bool SnapmakerPrinterAgent::camera_request_due(std::chrono::steady_clock::time_point now,
+                                               std::chrono::steady_clock::time_point last_watched,
+                                               std::chrono::steady_clock::time_point last_request)
+{
+    // The firmware stops renewing the picture about a minute after the last request
+    constexpr std::chrono::seconds watching{10};
+    constexpr std::chrono::seconds keepalive{50};
+    return now - last_watched <= watching && (last_request == std::chrono::steady_clock::time_point{} || now - last_request >= keepalive);
+}
+
+std::vector<nlohmann::json> SnapmakerPrinterAgent::take_ws_requests()
+{
+    if (get_camera_stream_mode() != CameraStreamMode::http_snapshot ||
+        !boost::algorithm::ends_with(MoonrakerPrinterAgent::get_camera_url(), STOCK_CAMERA_PATH)) {
+        return {};
+    }
+    const auto now     = std::chrono::steady_clock::now();
+    const auto watched = std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(m_camera_watched.load()));
+    if (!camera_request_due(now, watched, m_camera_requested)) {
+        return {};
+    }
+    m_camera_requested = now;
+    // Registered for websocket clients only, not over HTTP
+    return {{{"method", "camera.start_monitor"}, {"params", {{"domain", "lan"}, {"interval", 0}}}}};
 }
 
 std::string SnapmakerPrinterAgent::find_closest_color_preset_by_vendor_and_type(
@@ -83,9 +106,10 @@ std::string SnapmakerPrinterAgent::combine_filament_type(const std::string& type
     return MoonrakerPrinterAgent::combine_filament_type(type, sub_type);
 }
 
-std::string SnapmakerPrinterAgent::get_camera_url() const
+void SnapmakerPrinterAgent::on_status_stream_connected()
 {
-    return join_url(get_connection_settings().base_url, "/server/files/camera/monitor.jpg");
+    // A restarted printer, or another U1 on the same agent, has not been asked for the camera picture yet
+    m_camera_requested = {};
 }
 
 bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     status,
@@ -135,6 +159,7 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
         for (int i = 0; i < slot_count; ++i) {
             AmsTrayData tray;
             tray.slot_index   = i;
+            tray.extruder_id  = i;
             tray.has_filament = filament_exist[i];
 
             if (!tray.has_filament) {

@@ -4,7 +4,11 @@
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
 
+#include <atomic>
 #include <boost/log/trivial.hpp>
+#include <mutex>
+#include <slic3r/plugin/PythonPluginInterface.hpp>
+#include <cstdint>
 #include <wx/app.h>
 #include <wx/event.h>
 

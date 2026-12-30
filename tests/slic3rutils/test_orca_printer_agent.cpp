@@ -7,6 +7,7 @@
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
 #include <slic3r/Utils/CloudPrinterConnection.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/IPrinterFileOperations.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <slic3r/Utils/OrcaCloudPrintError.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
@@ -42,6 +43,7 @@
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
 #include <thread>

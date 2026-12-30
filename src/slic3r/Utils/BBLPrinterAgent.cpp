@@ -821,6 +821,8 @@ std::optional<int> resolve_calibration_tray_id(int ams_id, int slot_id, const Ba
 {
     if (slot_id < 0 || slot_id > 63)
         return std::nullopt;
+    if (slot_id == 0 && ctx.rack_holder_ids.count(ams_id) != 0)
+        return ams_id;
     if (ams_id == 254 || ams_id == 255) {
         if (!ctx.per_tool_known)
             return std::nullopt;
@@ -2384,6 +2386,8 @@ void clear_absent_raw_trays(json& raw_print)
         if (!unit_id)
             continue;
         const int ams_id = std::stoi(*unit_id);
+        const auto info_bits = read_hex_bits(unit, "info", 64);
+        const int  type_id   = info_bits ? info_bits->bit(0, 4) : 1;
         const auto trays_it = unit.find("tray");
         if (trays_it == unit.end() || !trays_it->is_array())
             continue;
@@ -2394,7 +2398,10 @@ void clear_absent_raw_trays(json& raw_print)
             const auto tray_id = tray_id_it == tray.end() ? std::nullopt : numeric_id_string(*tray_id_it, 0, 63);
             if (!tray_id)
                 continue;
-            const int index = raw_tray_mask_index(ams_id, std::stoi(*tray_id));
+            const int slot  = std::stoi(*tray_id);
+            const int index = type_id == 6 ? 28 + slot :
+                              type_id == 7 ? 37 + slot :
+                              raw_tray_mask_index(ams_id, slot);
             if (index >= 0 && mask->bit(index) == 0)
                 clear_raw_tray_material_fields(tray);
         }
@@ -2630,9 +2637,24 @@ struct RawNozzleRackState
         int id = 0;
         bool occupied = false;
         std::optional<int> nozzle_id;
+        std::optional<bool> connected;
     };
     std::vector<Position> positions;
 };
+
+std::optional<int> raw_rack_address(const RawNozzleRackState& rack,
+                                    const json& entry, int id)
+{
+    if (!rack.present)
+        return std::nullopt;
+    if (rack.kind == "direct") {
+        if (const auto addr = read_int_field(entry, "addr_id", 0, 15))
+            return static_cast<int>(*addr);
+    }
+    if (id >= 16 && id <= 31)
+        return id - 16;
+    return std::nullopt;
+}
 
 RawNozzleRackState translate_raw_nozzle_rack(const json& raw)
 {
@@ -2723,9 +2745,13 @@ RawNozzleRackState translate_raw_nozzle_rack(const json& raw)
                 if (!entry.is_object())
                     continue;
                 const auto id = read_int_field(entry, "id", 0, 63);
-                if (!id || *id < 16 || *id > 31)
+                if (!id || ((*id < 16 || *id > 31) &&
+                            !mounted.count(static_cast<int>(*id))))
                     continue;
-                const int position = static_cast<int>(*id) - 16;
+                const auto addr = raw_rack_address(rack, entry, static_cast<int>(*id));
+                if (!addr)
+                    continue;
+                const int position = *addr;
                 max_position = std::max(max_position, position);
                 bool present = true;
                 if (exist_bits)
@@ -2737,6 +2763,9 @@ RawNozzleRackState translate_raw_nozzle_rack(const json& raw)
             }
         }
     }
+    const auto hc = nozzle && rack.kind == "direct"
+        ? read_packed_u32_field(*nozzle, "hc")
+        : std::nullopt;
     for (int pos = 0; pos <= max_position; ++pos) {
         RawNozzleRackState::Position position;
         position.id = pos;
@@ -2744,6 +2773,8 @@ RawNozzleRackState translate_raw_nozzle_rack(const json& raw)
             position.occupied = true;
             position.nozzle_id = it->second;
         }
+        if (hc)
+            position.connected = bit_value(*hc, pos) != 0;
         rack.positions.push_back(position);
     }
     return rack;
@@ -2759,6 +2790,8 @@ json raw_nozzle_rack_status_json(const RawNozzleRackState& rack)
         json item = json{{"id", position.id}, {"occupied", position.occupied}};
         if (position.occupied && position.nozzle_id)
             item["nozzle_id"] = *position.nozzle_id;
+        if (position.connected.has_value())
+            item["connected"] = *position.connected;
         positions.push_back(std::move(item));
     }
     out["positions"] = std::move(positions);
@@ -3014,9 +3047,8 @@ json project_unit(const json& raw_unit)
     return unit;
 }
 
-void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_ams_flags, json& print_out)
+void project_slot_group(const json& raw, json& rack_feeds, json& print_out)
 {
-    (void) cfg_bits;
     const auto raw_ams_it = raw.find("ams");
     const bool has_ams_object = raw_ams_it != raw.end() && raw_ams_it->is_object();
     const bool has_slot_group = has_ams_object || raw.contains("vir_slot") || raw.contains("vt_tray");
@@ -3122,6 +3154,11 @@ void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_a
             const auto parsed = parse_int_string(id, 241, 255);
             if (!parsed)
                 return;
+            if (rack_feeds.is_object() && 255 - *parsed >= tool_count) {
+                if (seen_ids.insert(id).second)
+                    rack_feeds["holders"].push_back(std::move(tray));
+                return;
+            }
             if (tool_count <= 1 && *parsed == 254) {
                 id = "255"; // legacy single-tool vendor external id
             } else {
@@ -3149,7 +3186,6 @@ void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_a
     // Only holders the report actually carries become canonical vir_slot entries; an unreported
     // external spool holder is not synthesized for every tool.
     print_out["vir_slot"] = std::move(vir_slot);
-    (void) raw_ams_flags;
 }
 
 std::optional<std::string> map_xcam_sensitivity(int code)
@@ -4344,11 +4380,12 @@ std::optional<json> project_nozzle_exchange(const json& raw_exchange)
     return exchange;
 }
 
-void project_tools_and_nozzles(const json& raw, const json& projected_print, json& device_out)
+void project_tools_and_nozzles(const json& raw,
+                               const RawNozzleRackState& raw_rack,
+                               json& rack_feeds, json& device_out)
 {
     const auto raw_device_it = raw.find("device");
     const json* raw_device = raw_device_it != raw.end() && raw_device_it->is_object() ? &*raw_device_it : nullptr;
-    const RawNozzleRackState raw_rack = translate_raw_nozzle_rack(raw);
 
     json nozzles = json::array();
     std::set<int> nozzle_ids;
@@ -4387,9 +4424,12 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                         if (rack_id && !rack_id->empty() && pos_id)
                             nozzle["home_position"] =
                                 json{{"rack_id", *rack_id}, {"position_id", static_cast<int>(*pos_id)}};
-                    } else if (raw_rack.present && id >= 16 && id <= 31) {
-                        nozzle["home_position"] =
-                            json{{"rack_id", raw_rack.id}, {"position_id", id - 16}};
+                    }
+                    if (!nozzle.contains("home_position")) {
+                        if (const auto addr = raw_rack_address(
+                                raw_rack, raw_nozzle, static_cast<int>(id)))
+                            nozzle["home_position"] = {
+                                {"rack_id", raw_rack.id}, {"position_id", *addr}};
                     }
                     if (const auto value = raw_bool_field(raw_nozzle, "metadata_reliable"))
                         nozzle["metadata_reliable"] = *value;
@@ -4465,6 +4505,34 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                                     nozzle["flow_class"] = *flow_class;
                             }
                         }
+                    }
+                    if (rack_feeds.is_object() && nozzle.contains("home_position") &&
+                        nozzle["home_position"]["rack_id"] == raw_rack.id) {
+                        const auto bits = read_packed_u32_field(raw_nozzle, "stat").value_or(0);
+                        json feed = {
+                            {"nozzle_id", id},
+                            {"bound_units", json::array()},
+                            {"filament_at_inlet",
+                             bit_value(bits, 5) != 0 || bit_value(bits, 6, 3) != 0}
+                        };
+
+                        const int packed = normalize_packed_slot(
+                            read_int_field(raw_nozzle, "snow", 0, 65535).value_or(65535));
+                        if (packed != 65535) {
+                            const int unit = packed >> 8;
+                            feed["source"] = {
+                                {"ams_id", unit},
+                                {"slot_id", unit >= 241 ? 0 : (packed & 255)}
+                            };
+                        }
+
+                        if (const auto it = raw_nozzle.find("bind_ams");
+                            it != raw_nozzle.end() && it->is_array()) {
+                            for (const json& value : *it)
+                                if (const auto unit = read_int_json(value, 0, 239))
+                                    feed["bound_units"].push_back(static_cast<int>(*unit));
+                        }
+                        rack_feeds["feeds"].push_back(std::move(feed));
                     }
                     nozzles.push_back(std::move(nozzle));
                 }
@@ -4703,7 +4771,6 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
         }
         device_out["nozzle"] = std::move(nozzle_block);
     }
-    (void) projected_print;
 }
 
 json build_topology(const json& raw, const json& projected, const json& version_modules, const std::string& model,
@@ -4927,6 +4994,21 @@ json build_topology(const json& raw, const json& projected, const json& version_
     return topology;
 }
 
+void merge_generated_rack_topology(json& caps, const json& generated)
+{
+    if (!generated.contains("nozzle_racks"))
+        return;
+
+    json& topology = caps["topology"];
+    if (!topology.is_object())
+        topology = json::object();
+
+    topology["nozzle_racks"] = generated.at("nozzle_racks");
+    for (const char* key : {"tools", "material_units"})
+        if (!topology.contains(key) && generated.contains(key))
+            topology[key] = generated.at(key);
+}
+
 json build_manifest_info(const json& raw, const json& profile_print, const json& flags,
                          const json& topology, const json& native_manifest)
 {
@@ -4952,6 +5034,8 @@ json build_manifest_info(const json& raw, const json& profile_print, const json&
             capabilities["flags"] = json::object();
         if (!capabilities.contains("topology") && topology.is_object() && !topology.empty())
             capabilities["topology"] = topology;
+        else
+            merge_generated_rack_topology(capabilities, topology);
         if (!capabilities.contains("machine_model") && !advertised_model.empty())
             capabilities["machine_model"] = json{{"model_id", advertised_model}};
         info["capabilities"] = std::move(capabilities);
@@ -5427,7 +5511,14 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
 
     // Slots: the source group is the only vendor AMS representation; masks and unit info stay
     // private and only canonical slot records are projected.
-    project_slot_group(raw, flags, json::object(), out);
+    const auto raw_rack = translate_raw_nozzle_rack(raw);
+    json rack_feeds;
+    if (raw_rack.present && raw_rack.kind == "direct") {
+        rack_feeds = {{"rack_id", raw_rack.id},
+                      {"holders", json::array()},
+                      {"feeds", json::array()}};
+    }
+    project_slot_group(raw, rack_feeds, out);
 
     // Camera and AI modules
     project_xcam(raw, flags, out);
@@ -5538,11 +5629,13 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
     // Device block
     {
         json device = json::object();
-        project_tools_and_nozzles(raw, out, device);
+        project_tools_and_nozzles(raw, raw_rack, rack_feeds, device);
         project_device_hardware(raw, profile_print, out, device);
         if (!device.empty())
             out["device"] = std::move(device);
     }
+    if (rack_feeds.is_object())
+        out["extensions"]["orca.rack_feeds"] = std::move(rack_feeds);
 
     // The flat nozzle temperatures report tool 0. When the vendor sent a packed tool block, derive
     // them from canonical tool 0 so the tool block and flat fields cannot disagree (and never let
@@ -6526,8 +6619,14 @@ std::vector<std::string> build_status_envelopes(AdapterState& state, AdapterStat
     const json flags      = build_capability_flags(raw_print, device.profile_print, model, native_flags);
     const json projection = build_canonical_print(raw_print, device.profile_print, model, flags);
     const json topology   = build_topology(raw_print, projection, device.version_modules, model, device.profile_print);
-    const json manifest   = build_manifest_info(raw_print, device.profile_print, flags, topology,
+    json       manifest   = build_manifest_info(raw_print, device.profile_print, flags, topology,
                                                 device.has_native_manifest ? device.native_manifest_info : json::object());
+    if (projection.contains("extensions") &&
+        projection.at("extensions").contains("orca.rack_feeds")) {
+        if (!manifest["extensions"].is_object())
+            manifest["extensions"] = json::object();
+        manifest["extensions"]["orca.rack_feeds"] = json::object();
+    }
 
     if (!device.manifest_initialized || manifest != device.last_manifest_info) {
         envelopes.push_back(json{{"info", manifest}}.dump());
@@ -6800,6 +6899,25 @@ BambuToOpcpAdapter::OutgoingContext BambuToOpcpAdapter::outgoing_context(const s
             out.per_tool_commands = device.raw_print.contains("cfg") && device.raw_print.contains("fun") &&
                                     device.raw_print.contains("aux") && device.raw_print.contains("stat");
     }
+    if (device.has_projection && device.last_projection.is_object()) {
+        if (const auto ext_it = device.last_projection.find("extensions");
+            ext_it != device.last_projection.end() && ext_it->is_object()) {
+            if (const auto feeds_it = ext_it->find("orca.rack_feeds");
+                feeds_it != ext_it->end() && feeds_it->is_object()) {
+                if (const auto holders_it = feeds_it->find("holders");
+                    holders_it != feeds_it->end() && holders_it->is_array()) {
+                    for (const json& holder : *holders_it) {
+                        if (!holder.is_object())
+                            continue;
+                        const auto id_it = holder.find("id");
+                        const auto id = id_it == holder.end() ? std::nullopt : numeric_id_string(*id_it, 241, 255);
+                        if (id)
+                            out.rack_holder_ids.insert(std::stoi(*id));
+                    }
+                }
+            }
+        }
+    }
     const auto read_cooling_filter_flag = [](const json& manifest) -> std::optional<bool> {
         const auto capabilities_it = manifest.find("capabilities");
         if (capabilities_it == manifest.end() || !capabilities_it->is_object())
@@ -6988,6 +7106,22 @@ BambuToOpcpAdapter::IngestResult BambuToOpcpAdapter::ingest(const std::string& d
                 base.erase("sequence_id");
                 device.native_manifest_info = std::move(base);
                 device.has_native_manifest  = true;
+
+                // Forwarded native manifests replace the client's manifest as a whole, so keep
+                // the adapter's rack extension advertisement and generated rack topology.
+                if (device.has_raw_base) {
+                    const RawNozzleRackState rack = translate_raw_nozzle_rack(device.raw_print);
+                    if (rack.present && rack.kind == "direct") {
+                        if (!info["extensions"].is_object())
+                            info["extensions"] = json::object();
+                        info["extensions"]["orca.rack_feeds"] = json::object();
+                    }
+                    const json topology = build_topology(
+                        device.raw_print,
+                        device.has_projection ? device.last_projection : json::object(),
+                        device.version_modules, device.profile_model, device.profile_print);
+                    merge_generated_rack_topology(info["capabilities"], topology);
+                }
             }
         }
     }

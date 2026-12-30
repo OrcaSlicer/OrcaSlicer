@@ -55,8 +55,11 @@
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 
+#include "device_report_helpers.hpp"
+
 using json = nlohmann::json;
 using namespace Slic3r;
+using namespace Slic3r::test;
 
 namespace {
 
@@ -74,6 +77,7 @@ struct Unit
     int               ams_id;
     std::vector<int>  feeds;
     std::vector<Lane> lanes;
+    std::string       model = "Box";
 };
 
 json opcp_tray(const std::string& id, const Lane& lane)
@@ -108,7 +112,7 @@ void feed_opcp(MachineObject& obj, int tool_count, const std::vector<Unit>& unit
             feeds.push_back("T" + std::to_string(tool));
         topology["material_units"].push_back(
             json{{"ams_id", unit.ams_id},
-                 {"model", "Box"},
+                 {"model", unit.model},
                  {"lane_count", static_cast<int>(unit.lanes.size())},
                  {"feeds", feeds},
                  {"dryer", false},
@@ -1018,68 +1022,6 @@ TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]
     CHECK(DevAmsTray::decode_color("") == wxColour(255, 255, 255, 255));
 }
 
-// Sets the rack topology: a direct-connected rack feeds each hotend from its own AMS slot,
-// while a shared rack (H2C) takes hotends from either.
-static void set_rack_topology(MachineObject& obj, bool direct, int positions = 5)
-{
-    json position_list = json::array();
-    for (int id = 0; id < positions; ++id)
-        position_list.push_back({{"id", id}, {"tools", {"T0"}}});
-    json rack = {{"id", "rack0"}, {"kind", direct ? "direct" : "shared"}, {"positions", position_list}};
-    obj.GetNozzleSystem()->ParseOpcpRackTopology(json{{"nozzle_racks", json::array({rack})}});
-}
-
-static bool parse_opcp_extruders(MachineObject& obj, int count, int mounted_nozzle)
-{
-    json info = json::array();
-    for (int id = 0; id < count; ++id) {
-        const bool mounted = id == 0 && mounted_nozzle >= 0;
-        info.push_back({{"id", id},
-                        {"temp", 0},
-                        {"info", mounted ? 1 << 3 : 0},
-                        {"snow", 65535},
-                        {"star", 65535},
-                        {"spre", 65535},
-                        {"hnow", mounted ? mounted_nozzle : 0}});
-    }
-    return ExtderSystemParser::ParseOpcp(json{{"state", count}, {"info", info}}, obj.GetExtderSystem());
-}
-
-// A canonical device.nozzle with one nozzle at each occupied position; `occupied` maps rack
-// position to nozzle id, and positions not listed are empty.
-static json opcp_nozzle_report(const std::map<int, int>& occupied)
-{
-    json info = json::array();
-    json positions = json::array();
-    for (const auto& [position, nozzle] : occupied) {
-        info.push_back({{"id", nozzle},
-                        {"diameter", 0.4},
-                        {"type", "HS01"},
-                        {"home_position", {{"rack_id", "rack0"}, {"position_id", position}}}});
-    }
-    for (int position = 0; position < 7; ++position) {
-        json entry = {{"id", position}, {"occupied", false}, {"connected", true}};
-        if (const auto it = occupied.find(position); it != occupied.end()) {
-            entry["occupied"]  = true;
-            entry["nozzle_id"] = it->second;
-        }
-        positions.push_back(std::move(entry));
-    }
-    json rack = {{"id", "rack0"},
-                 {"position", "center"},
-                 {"state", "idle"},
-                 {"calibrated", true},
-                 {"positions", positions}};
-    return json{{"info", info}, {"racks", json::array({rack})}};
-}
-
-static void parse_device_report(MachineObject& obj, const json& nozzle, int extruder_count, int mounted_nozzle)
-{
-    REQUIRE(DevNozzleSystemParser::ParseOpcp(nozzle, obj.GetNozzleSystem()));
-    REQUIRE(parse_opcp_extruders(obj, extruder_count, mounted_nozzle));
-    DevNozzleSystemParser::MountOpcp(obj.GetNozzleSystem(), obj.GetExtderSystem()->GetOpcpMountedNozzles());
-}
-
 TEST_CASE("The rack topology kind decides a direct-connected rack", "[DevNozzleRack]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
@@ -1184,6 +1126,8 @@ static void parse_rack_ams(MachineObject& obj)
     json unit = {{"ams_id", 33}, {"model", "AMS-3P"}, {"lane_count", 7}, {"feeds", {"T0"}}};
     DevFilaSystemParser::ParseTopology(json{{"material_units", json::array({unit})}}, obj.GetFilaSystem().get());
     json slot = {{"id", "33"}, {"tray", json::array()}};
+    for (int i = 0; i < 7; ++i)
+        slot["tray"].push_back({{"id", std::to_string(i)}});
     DevFilaSystemParser::ParseOpcp(json{{"ams", {{"ams", json::array({slot})}}}}, &obj, obj.GetFilaSystem().get(), false);
 }
 
@@ -1221,6 +1165,61 @@ TEST_CASE("A direct-connected rack on a printer with two extruders does not hold
     CHECK(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
     CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
     CHECK(obj.GetNozzleSystem()->GetRackLogicExtruderId() == LOGIC_R_EXTRUDER_ID);
+    CHECK(obj.GetFilaSystem()->GetExtruderIdByAmsId("254") == DEPUTY_EXTRUDER_ID);
+}
+
+TEST_CASE("External spools on a single-extruder rack share its extruder", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    set_rack_topology(obj, true);
+    parse_device_report(obj, opcp_nozzle_report(
+        {{0, 0}, {1, 1}, {2, 2}, {3, 3}, {4, 4}}), 1, -1);
+    REQUIRE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+    obj.vt_slot.emplace_back("254");
+    obj.vt_slot.emplace_back("248");
+    CHECK(obj.GetFilaSystem()->GetExtruderIdByAmsId("254") == MAIN_EXTRUDER_ID);
+    CHECK(obj.GetFilaSystem()->GetExtruderIdByAmsId("248") == MAIN_EXTRUDER_ID);
+
+    MachineObject single(nullptr, nullptr, "test", "single", "127.0.0.1");
+    CHECK(single.GetFilaSystem()->GetExtruderIdByAmsId("254") == MAIN_EXTRUDER_ID);
+}
+
+TEST_CASE("Auto calibration uses the AMS HT tray address and falls back for an unknown unit", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    feed_opcp(obj, 2, {{128, {0}, std::vector<Lane>(1), "AMS HT"}});
+    auto system = obj.GetFilaSystem();
+    CHECK(system->GetCalibrationTrayId(128, 0) == opcp_slot_key(128, 0));
+    CHECK(system->GetCalibrationTrayId(2, 3) == 11);
+    CHECK(system->GetCalibrationTrayId(254, 0) == 254);
+}
+
+TEST_CASE("Adjacent rack AMS units keep distinct tray addresses above bit 31", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    Unit a{32, {0}, std::vector<Lane>(9), "AMS-3H"};
+    Unit b{33, {0}, std::vector<Lane>(7), "AMS-3P"};
+    a.lanes[8] = b.lanes[0] = b.lanes[6] = {"PLA", "FF0000FF", ""};
+    feed_opcp(obj, 1, {a, b});
+    auto system = obj.GetFilaSystem();
+    const auto* first = system->GetAmsById("32");
+    const auto* second = system->GetAmsById("33");
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    CHECK(first->GetSidebarTrayId(4) == 32);
+    CHECK(first->GetTrayId(8) == 36);
+    CHECK(second->GetSidebarTrayId(0) == 37);
+    CHECK(system->GetCalibrationTrayId(32, 4) == opcp_slot_key(32, 4));
+    CHECK(system->GetCalibrationTrayId(33, 0) == opcp_slot_key(33, 0));
+    CHECK(second->GetTrayId(6) == 43);
+    REQUIRE(first->GetTray("4") != nullptr);
+    REQUIRE(first->GetTray("8") != nullptr);
+    REQUIRE(second->GetTray("0") != nullptr);
+    REQUIRE(second->GetTray("6") != nullptr);
+    CHECK_FALSE(first->GetTray("4")->has_spool());
+    CHECK(first->GetTray("8")->has_spool());
+    CHECK(second->GetTray("0")->has_spool());
+    CHECK(second->GetTray("6")->has_spool());
 }
 
 TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]")

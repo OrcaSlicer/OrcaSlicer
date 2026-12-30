@@ -1,5 +1,6 @@
 #include "GUI_Utils.hpp"
 #include "GUI_App.hpp"
+#include "PrinterAgentErrors.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <atomic>

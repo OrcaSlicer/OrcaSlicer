@@ -7,6 +7,7 @@
 #include "libslic3r/FramePacer.hpp"
 #include <cassert>
 #include <memory>
+#include <slic3r/GUI/Printer/BambuTunnel.h>
 #include <string>
 #include <chrono>
 #include <thread>

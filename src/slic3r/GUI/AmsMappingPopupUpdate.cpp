@@ -192,6 +192,13 @@ void AmsMapingPopup::update(MachineObject* obj,
         }
     }
 
+    // The printer's per-hotend external spools are listed in their own container, so the single main/deputy slots stay hidden.
+    if (m_ext_spools_listed) {
+        m_left_extra_slot->Show(false);
+        m_right_extra_slot->Show(false);
+        m_right_split_ext_sizer->Show(false);
+    }
+
     Layout();
     Fit();
     Refresh();
@@ -224,12 +231,12 @@ static std::optional<TrayData> sGetTrayData(DevAmsTray* tray,
     }
 
     // A reported external holder with unknown contents stays pickable.
-    // Empty slots and unknown box slots do not. Placeholders remain
-    // addressable for multi-machine mapping.
+    // Empty slots, placeholders and unknown box slots do not.
     const bool external = ams_type == DevAmsType::EXT_SPOOL;
-    td.mappable = tray->is_slot_placeholder ||
-                  (!tray->is_empty && (external || tray->is_tray_info_ready()));
-    if ((!external && !tray->is_exists) || tray->is_empty) {
+    td.mappable = !tray->is_slot_placeholder && !tray->is_empty &&
+                  (external || tray->is_tray_info_ready());
+    if (tray->is_slot_placeholder || tray->is_empty ||
+        (!external && !tray->is_exists)) {
         td.type = EMPTY;
     } else {
         if (!tray->is_tray_info_ready()) {
@@ -408,31 +415,45 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
     }
 
-    // More virtual slots than main/deputy (e.g. H3C 247..255): as Bambu Studio, list them all in one
-    // "External Spools" container when no AMS is in use; otherwise keep showing only main/deputy here.
-    const bool has_extra_vt_slots = obj->vt_slot.size() > 2;
-    bool       vt_slots_listed    = false;
-    if (!m_tool_filter && has_extra_vt_slots && m_amsmapping_container_list.empty()) {
-        auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
-        auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("External Spools"), obj->vt_slot.size());
-        ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
-        ams_mapping_item_container->SetSizer(sizer_mapping_list);
-        ams_mapping_item_container->Layout();
-
+    // A printer that reports external spools besides main/deputy (one per rack hotend, e.g. 247..255) feeds
+    // each hotend from its own spool. List the ones a hotend is fed from now in one "External Spools" container,
+    // whether or not an AMS is in use too, so a filament can be mapped to that hotend's own spool, not only to 255.
+    const auto ext_spool_ids = obj->GetFilaSystem()->GetMappableExtSpoolIds();
+    m_ext_spools_listed      = ext_spool_ids.has_value(); // the single main/deputy slots then stay hidden
+    const auto nozzle_rack   = obj->GetNozzleSystem() ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
+    const bool direct_rack   = nozzle_rack && nozzle_rack->IsDirectConnectedRack();
+    if (ext_spool_ids && !ext_spool_ids->empty() && (!m_tool_filter || direct_rack)) {
+        const bool tool_filter_valid = !m_tool_filter || *m_tool_filter >= 0;
         std::vector<TrayData> tray_datas;
-        for (auto& vt_tray : obj->vt_slot) {
-            const auto& td_opt = sGetTrayData(&vt_tray, vt_tray.id, DevAmsType::EXT_SPOOL);
-            if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
+        if (tool_filter_valid) {
+            for (const auto& ext_id : *ext_spool_ids) {
+                DevAmsTray* vt_tray = obj->get_vt_slot(ext_id);
+                if (!vt_tray || vt_tray->is_slot_placeholder)
+                    continue;
+                if (m_tool_filter &&
+                    (switch_blocks_external_spool(obj, *m_tool_filter) ||
+                     obj->GetFilaSystem()->GetExtruderIdByAmsId(ext_id) != *m_tool_filter))
+                    continue;
+                const auto& td_opt = sGetTrayData(vt_tray, vt_tray->id, DevAmsType::EXT_SPOOL);
+                if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
+            }
         }
 
-        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
-        m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
-        m_amsmapping_container_list.push_back(ams_mapping_item_container);
-        right_four_slot_containers.push_back(ams_mapping_item_container);
-        vt_slots_listed = true;
+        if (!tray_datas.empty()) {
+            auto sizer_mapping_list = new wxBoxSizer(wxHORIZONTAL);
+            auto ams_mapping_item_container = new MappingContainer(m_right_marea_panel, _L("External Spools"), tray_datas.size());
+            ams_mapping_item_container->SetName(m_right_marea_panel->GetName());
+            ams_mapping_item_container->SetSizer(sizer_mapping_list);
+            ams_mapping_item_container->Layout();
+
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
+            m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
+            m_amsmapping_container_list.push_back(ams_mapping_item_container);
+            right_four_slot_containers.push_back(ams_mapping_item_container);
+        }
     }
 
-    for (int i = obj->vt_slot.size() - 1; i >= 0 && !vt_slots_listed; i--) {
+    for (int i = obj->vt_slot.size() - 1; i >= 0 && (!m_ext_spools_listed || (m_tool_filter && !direct_rack)); i--) {
         DevAmsTray* tray_data = &obj->vt_slot[i];
         const auto& td_opt = sGetTrayData(tray_data, tray_data->id, DevAmsType::EXT_SPOOL);
         if (!td_opt.has_value()) {
@@ -790,8 +811,9 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
 
         // check filament type
         if (can_pick_the_item) {
-            const bool filtered_ext = m_tool_filter && *m_tool_filter >= 0 &&
-                                      tray_data[i].ams_id == VIRTUAL_TRAY_MAIN_ID - *m_tool_filter;
+            // A reported rack external spool is an external holder even when its id is not main/deputy.
+            const bool filtered_ext = m_tool_filter && *m_tool_filter >= 0 && obj &&
+                                      obj->is_vt_slot_id(std::to_string(tray_data[i].ams_id));
             if (tray_data[i].type == NORMAL && !(filtered_ext && !m_ext_mapping_filatype_check) &&
                 !is_match_material(tray_data[i].filament_type)){
                 can_pick_the_item = false;
