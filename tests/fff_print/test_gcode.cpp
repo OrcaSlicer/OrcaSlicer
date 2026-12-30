@@ -1872,6 +1872,8 @@ TEST_CASE("The time estimate of a hotend rack print loads each hotend once", "[G
     constexpr double unload_time = 28.;
     constexpr double swap_time   = 4.;
     DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
         { "enable_prime_tower", 0 },
         { "enable_pre_heating", pre_heating },
         { "extruder_max_nozzle_count", "2" },
@@ -1886,7 +1888,7 @@ TEST_CASE("The time estimate of a hotend rack print loads each hotend once", "[G
     print.set_machine(Machine::from_bambu_flag(true));
     Model model;
     const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
-    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
+    Test::init_print({make_cube(20., 20., 4.), make_cube(20., 20., 4.)}, print, model, config, &overrides);
     GCodeProcessorResult result;
     const std::string gcode = Test::gcode(print, &result);
     REQUIRE((gcode.find(GCodeProcessor::Machine_Start_GCode_End_Tag) != std::string::npos) == pre_heating);
@@ -1895,6 +1897,7 @@ TEST_CASE("The time estimate of a hotend rack print loads each hotend once", "[G
     REQUIRE_FALSE(group->are_filaments_same_nozzle(0, 1));
 
     const PrintEstimatedStatistics &stats = result.print_statistics;
+    // Both filaments print on each of the 20 layers.
     REQUIRE(stats.total_filament_changes > 10);
     CHECK_THAT(stats.total_filament_load_time, Catch::Matchers::WithinAbs(2 * load_time, 1e-3));
     CHECK_THAT(stats.total_filament_unload_time, Catch::Matchers::WithinAbs(unload_time, 1e-3));

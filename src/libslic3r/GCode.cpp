@@ -3239,8 +3239,8 @@ namespace DoExport {
     {
         processor.reset();
         // Slot-resolution context for the streaming replay (reset() just cleared it). This is NOT
-        // the post-stream result-field handover at the end of do_export, which gates the richer
-        // change-time model (except on a hotend rack) and must stay after the stream.
+        // the post-stream result-field handover at the end of do_export, which must stay after the
+        // stream (see m_nozzle_group_result).
         processor.initialize_from_context(nozzle_group_result);
         processor.initialize_result_moves();
         processor.apply_config(config);
