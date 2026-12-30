@@ -5,6 +5,7 @@
 #include "MsgDialog.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/Button.hpp"
+#include "Widgets/CheckBox.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include <string>
 #include <vector>
@@ -60,6 +61,8 @@ private:
 
     Mode m_mode;
     ComboBox* m_version_combo{nullptr};
+    // "Don't Ask Again" of the missing or corrupted plug-in prompt; null in update mode.
+    CheckBox* m_dont_ask_chk{nullptr};
     std::string m_error_message;
     std::string m_error_details;
     std::vector<NetworkLibraryVersionInfo> m_available_versions;

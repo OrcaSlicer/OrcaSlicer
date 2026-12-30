@@ -127,13 +127,48 @@ void NetworkPluginDownloadDialog::create_missing_plugin_ui()
     main_sizer->Add(m_version_combo, 0, wxLEFT | wxRIGHT | wxEXPAND, BORDER_W);
     main_sizer->AddSpacer(15);
 
+    // Unticked by default, so "Skip for Now" only skips this start. Ticked, skipping turns the plug-in
+    // off (see on_skip), and Download is disabled so the two choices cannot be mixed.
+    auto daa_sizer = new wxBoxSizer(wxHORIZONTAL);
+    m_dont_ask_chk = new CheckBox(this);
+    m_dont_ask_chk->SetValue(false);
+
+    auto daa_str = new Label(this, _L("Don't Ask Again"));
+    auto on_toggle = [this]() {
+        m_dont_ask_chk->SetValue(!m_dont_ask_chk->GetValue());
+        wxCommandEvent evt(wxEVT_TOGGLEBUTTON, m_dont_ask_chk->GetId());
+        evt.SetEventObject(m_dont_ask_chk);
+        m_dont_ask_chk->GetEventHandler()->ProcessEvent(evt);
+    };
+    daa_str->Bind(wxEVT_LEFT_DOWN,   [on_toggle](wxMouseEvent& e) {if(!e.LeftDClick()) on_toggle();});
+    daa_str->Bind(wxEVT_LEFT_DCLICK, [on_toggle](wxMouseEvent& e) {on_toggle();});
+
+    daa_sizer->Add(m_dont_ask_chk, 0, wxALIGN_CENTER_VERTICAL);
+    daa_sizer->Add(daa_str, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
+    main_sizer->Add(daa_sizer, 0, wxLEFT | wxRIGHT | wxEXPAND, BORDER_W);
+    main_sizer->AddSpacer(FromDIP(3));
+
+    auto* daa_hint = new Label(this, ::Label::Body_12,
+        // TRN Shown under "Don't Ask Again" in the dialog that offers to download the missing or corrupted Bambu network plug-in.
+        _L("Skipping then turns off the Bambu network plug-in. You can turn it on again in Preferences > Online."));
+    daa_hint->SetForegroundColour(wxColour(144, 144, 144));
+    daa_hint->Wrap(TEXT_WRAP);
+    daa_hint->SetMaxSize(wxSize(TEXT_WRAP, -1));
+    main_sizer->Add(daa_hint, 0, wxLEFT | wxRIGHT, BORDER_W);
+    main_sizer->AddSpacer(FromDIP(10));
+
     auto dlg_btns = new DialogButtons(this,
         {L("Download and Install"), L("Skip for Now")},
         _L("Download and Install")  // Primary button
     );
 
-    dlg_btns->GetButtonFromIndex(0)->Bind(wxEVT_BUTTON, &NetworkPluginDownloadDialog::on_download, this);
+    auto* download_btn = dlg_btns->GetButtonFromIndex(0);
+    download_btn->Bind(wxEVT_BUTTON, &NetworkPluginDownloadDialog::on_download, this);
     dlg_btns->GetButtonFromIndex(1)->Bind(wxEVT_BUTTON, &NetworkPluginDownloadDialog::on_skip, this);
+    m_dont_ask_chk->Bind(wxEVT_TOGGLEBUTTON, [this, download_btn](wxCommandEvent& e) {
+        download_btn->Enable(!m_dont_ask_chk->GetValue());
+        e.Skip();
+    });
 
     main_sizer->Add(dlg_btns, 0, wxLEFT | wxRIGHT | wxBOTTOM | wxEXPAND, FromDIP(10));
 }
@@ -257,7 +292,7 @@ void NetworkPluginDownloadDialog::on_download(wxCommandEvent& evt)
 
 void NetworkPluginDownloadDialog::on_skip(wxCommandEvent& evt)
 {
-    EndModal(RESULT_SKIP);
+    EndModal(m_dont_ask_chk && m_dont_ask_chk->GetValue() ? RESULT_DONT_ASK : RESULT_SKIP);
 }
 
 void NetworkPluginDownloadDialog::on_remind_later(wxCommandEvent& evt)
