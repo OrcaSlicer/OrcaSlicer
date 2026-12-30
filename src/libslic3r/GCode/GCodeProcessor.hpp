@@ -1502,7 +1502,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Nozzle grouping context for slot resolution during the streaming pass. Set before the
         // replay begins (see initialize_from_context); deliberately separate from
         // m_result.nozzle_group_result, which is handed over only after the stream for the
-        // pre-heat injector's second pass and gates the richer change-time model.
+        // pre-heat injector's second pass and gates the richer change-time model, except on a
+        // hotend rack, where that model runs from this one during the stream.
         std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> m_nozzle_group_result;
         bool m_manual_filament_change{ false };
 

@@ -3280,6 +3280,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_filament_pre_cooling_temp          = config.filament_pre_cooling_temperature.values;
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
     m_enable_pre_heating                 = config.enable_pre_heating.value;
+    m_handle_hotend_as_extruder          = config.handle_hotend_as_extruder.value;
     if (const ConfigOptionBool* has_switcher = config.option<ConfigOptionBool>("has_filament_switcher"))
         m_has_filament_switcher = has_switcher->value;
     m_result.extruder_types.resize(config.extruder_type.values.size());
@@ -3477,8 +3478,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     }
 
     // Pre-heat / pre-cool injector estimator inputs. Gated on enable_pre_heating; consumed later by the
-    // injector side-pass. handle_hotend_as_extruder is read only in this overload; nozzle_diameter uses
-    // the non-nullable ConfigOptionFloats type.
+    // injector side-pass. nozzle_diameter uses the non-nullable ConfigOptionFloats type.
     const ConfigOptionFloatsNullable* hotend_cooling_rate = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate");
     if (hotend_cooling_rate != nullptr)
         m_hotend_cooling_rate = hotend_cooling_rate->values;
@@ -7841,7 +7841,10 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
 {
     // Gate: outside the multi-nozzle context, or when the nozzle-grouping result is not available
     // (e.g. re-importing a bare g-code file), run the existing single-arg model byte-for-byte.
-    if (!use_multi_nozzle_change_time_model() || !m_result.nozzle_group_result) {
+    // The hotends of a rack keep their filament, which the single-arg model cannot tell, so a rack printer
+    // takes the grouping handed over before the stream.
+    const auto& nozzle_group = m_handle_hotend_as_extruder ? m_nozzle_group_result : m_result.nozzle_group_result;
+    if (!use_multi_nozzle_change_time_model() || !nozzle_group) {
         // Orca: occupancy bookkeeping is deliberately decoupled from the gated change-time model:
         // the per-slot machine-limit resolution needs the recorder during the streaming pass,
         // where the richer time model stays byte-frozen behind the result-field gate above.
@@ -7867,7 +7870,7 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
         m_last_filament_id[prev_extruder_id] = static_cast<unsigned char>(prev_filament_id);
 
     // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
-    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*m_result.nozzle_group_result, id, nozzle_id);
+    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
     if (!target_nozzle_info)
         return;
 
@@ -7879,8 +7882,10 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     const int old_filament_in_nozzle   = m_nozzle_status_recorder.get_filament_in_nozzle(new_nozzle_id_in_extruder);
     const int old_filament_in_extruder = m_nozzle_status_recorder.get_filament_in_nozzle(old_nozzle_id_in_extruder);
 
-    const bool extruder_change          = new_extruder_id != old_extruder_id;
-    const bool nozzle_in_extruder_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
+    // Swapping rack hotends is a tool change. The filament is unloaded and loaded only if the hotend held another one.
+    const bool nozzle_change             = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
+    const bool extruder_change           = new_extruder_id != old_extruder_id || (m_handle_hotend_as_extruder && nozzle_change);
+    const bool nozzle_in_extruder_change = !m_handle_hotend_as_extruder && nozzle_change;
     const bool filament_in_nozzle_change = new_filament_id != old_filament_in_nozzle;
 
     // Orca: attribute the accumulated volume usage to the OLD extruder before switching state. Unlike
