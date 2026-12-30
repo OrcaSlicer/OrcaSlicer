@@ -357,7 +357,8 @@ bool PrusaConnectLocal::upload(PrintHostUpload upload_data, ProgressFn progress_
         return false;
     }
 
-    // The server answers once the printer has taken the file, which can be most of a minute after the last byte.
+    // The server answers when it has the file and starts passing it on, before the printer has it. If that last step fails,
+    // only the server knows.
     using Clock      = std::chrono::steady_clock;
     size_t sent      = 0;
     bool   all_sent  = false;
