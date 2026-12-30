@@ -305,7 +305,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `print.gcode_line` | Yes | The device page's *Console* ([The device page's own controls](#the-device-pages-own-controls)) |
 | `print.print_speed` | Yes | Speed menu |
 | `print.print_option` | Gated | One flag per switch ([Capability flags](#capability-flags)) |
-| `system.ledctrl` | Yes | Lamp switch, shown while status `lights_report` lists `chamber_light`; a toggle sends `chamber_light`, and then `chamber_light2` when `lights_report` lists it ([Temperatures, lights and parts](#temperatures-lights-and-parts)) |
+| `system.ledctrl` | Yes | Lamp switch, shown while status `lights_report` lists `chamber_light`; a toggle sends `chamber_light`, and then each of `chamber_light2`, `toolhead_light` and `work_light` that `lights_report` lists ([Temperatures, lights and parts](#temperatures-lights-and-parts)) |
 | `print.calibration` | Yes | Calibration dialog while not printing; each step by its flag, the vibration step always |
 | `print.extrusion_cali_get` | Gated | Status `cali_version` ≥ 0: each change of it reads the whole table in one request, or one per nozzle diameter from a Printer whose table does not fit a reply ([Calibration](#calibration)) |
 | `print.extrusion_cali_del` | Gated | Status `cali_version` ≥ 0: deleting an entry of the result history |
@@ -315,6 +315,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `print.flowrate_cali`, `print.flowrate_get_result` | Gated | The manifest's `support_flow_ratio_calibration`: the Flow ratio wizard's *Auto-Calibration* |
 | `print.select_extruder` | Gated | `support_tool_select`: the device page's tool selector, not while a job is loaded, paused included |
 | `print.refresh_nozzle` | Gated | `support_refresh_nozzle`: *Refresh* in *Printer Parts*, or an error-dialog button |
+| `print.nozzle_rack_move`, `print.nozzle_rack_read`, `print.nozzle_rack_confirm` | Gated | The manifest's `support_nozzle_rack_control` and a rack in `capabilities.topology.nozzle_racks[]`: the nozzle-rack panel, shown only while both hold; its move, read and confirm controls send these commands instead of the Bambu legacy ones |
 | `upgrade.upgrade_confirm` | Gated | *Update firmware* ([Firmware update](#firmware-update)), its retry after a failed update, or the forced-update prompt |
 | `upgrade.consistency_confirm` | Gated | Status `upgrade_state.consistency_request`, or the manifest's `support_consistency_recovery` |
 | `system.print_cache_set` | Gated | `support_save_remote_print_file_to_storage`, from the manifest or status; status `device.settings` reports the setting when present |
@@ -355,9 +356,14 @@ An OPCP Printer meets these of them:
   `air_purification` only with a level its `support_air_purification` offers. The smart clumping form
   `nozzle_blob_detect_v2` never goes, and its switch is not shown
   ([`print.print_option`](../OPCP/opcp/05-commands.md#printprint_option)).
-- The remaining device-layer commands outside the protocol (the nozzle-rack commands and others) reach
-  a Printer unchanged when their control is shown, and a Printer answers them `-19`
-  ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
+- The nozzle-rack panel and its controls are shown only while the manifest reports
+  `support_nozzle_rack_control` and the topology lists a rack. The move, read and confirm controls send
+  `print.nozzle_rack_move`, `print.nozzle_rack_read` and `print.nozzle_rack_confirm`, which the agent
+  gates on the same flag; a translated Bambu manifest also reports `support_nozzle_auto_mapping` for a
+  Printer with a rack, so the send dialog's printer-side auto nozzle mapping is skipped for an OPCP Printer
+  that does not offer it.
+- The remaining device-layer commands outside the protocol reach a Printer unchanged when their control
+  is shown, and a Printer answers them `-19` ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
 
 ### The device page's own controls
 
@@ -705,6 +711,9 @@ device has. The fan flags are the manifest's alone.
 | `support_cloud_print_only` | Manifest, status | A print to a Cloud printer skips the LAN upload attempt |
 | `support_user_preset` | Manifest, status | User filament presets in the slot-edit, history and drying dialogs |
 | `support_refresh_nozzle` | Manifest, status | Nozzle refresh of the *Printer Parts* dialog |
+| `support_nozzle_rack_control` | Manifest | The nozzle-rack panel, its move, read and confirm controls, and `print.nozzle_rack_move`, `print.nozzle_rack_read` and `print.nozzle_rack_confirm` |
+| `support_xcam_refined_detectors` | Manifest (Bambu translation) | Keeps the Bambu refined-detector rule that hides the AI monitoring row when one of `support_xcam_pileup_detector`, `support_xcam_clump_detector` or `support_xcam_airprint_detector` is true; OPCP Printers keep the AI monitoring row under `support_ai_monitoring` |
+| `support_nozzle_auto_mapping` | Manifest (Bambu translation) | Printer-side auto nozzle mapping of the send dialog; when absent, no `get_auto_nozzle_mapping` request is sent |
 | `support_pa_calibration`, `support_flow_ratio_calibration` | Manifest | The Flow Dynamics and the Flow ratio wizard's *Auto-Calibration* ([Calibration](#calibration)). `support_pa_calibration` is a level, which also offers the print dialog's *Flow Dynamics Calibration* option ([A LAN print](#a-lan-print)) |
 | `support_door_check` | Manifest | The *Print Options* door option and `system.set_door_stat` |
 | `support_skip_objects` | Manifest | The job panel's *Skip*, while a sliced project prints ([Skipping objects](#skipping-objects)) |
@@ -862,7 +871,9 @@ filament's softening temperature as the one the unit cools below before it ends.
 drying values, as the presets of Orca's own filament library, gives its softening temperature
 (`temperature_vitrification`) for both. The window offers *Stop* while the unit reports checking, drying or
 a drying error. The unit's `dry_status`, `dry_sub_status`, `dry_setting`, `dry_time` and `dry_sf_reason` come
-with the slot group, so each one a report leaves out is cleared. The window shows no drying picture for such
+with the slot group, and a report that leaves one out folds it to zero. A Printer may now dry without
+`dry_time` or `dry_setting` ([Drying](../OPCP/opcp/06-filament.md#units)), so `dry_status` decides whether a unit
+dries and the window shows no countdown when `dry_time` is absent. The window shows no drying picture for such
 a unit, since Bambu's pictures are drawn for its own boxes: the unit keeps its humidity picture, and the
 status label reads "Drying" while it dries without naming a step.
 

@@ -2055,7 +2055,7 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"hms stop", [](MachineObject& m) { return m.command_hms_stop("0300-1A00-0001", "job-42"); }, R"(1 {"print":{"command":"stop","err":"0300-1A00-0001","job_id":"job-42","param":"reserve","sequence_id":"#"}})"},
         {"buzzer_ctrl", [](MachineObject& m) { return m.command_stop_buzzer(50348038); }, R"(1 {"print":{"command":"buzzer_ctrl","mode":0,"sequence_id":"#"}})", [](MachineObject& m) { report_fault(m, 50348038); }},
         {"set_nozzle_temp", [](MachineObject& m) { return m.command_set_nozzle_new(1, 215); }, R"(1 {"print":{"command":"set_nozzle_temp","extruder_index":1,"sequence_id":"#","target_temp":215}})"},
-        {"refresh_nozzle", [](MachineObject& m) { return m.command_refresh_nozzle(); }, R"(1 {"print":{"command":"refresh_nozzle","sequence_id":"#"}})"},
+        {"refresh_nozzle", [](MachineObject& m) { return m.command_refresh_nozzle(); }, R"(1 {"print":{"command":"refresh_nozzle","sequence_id":"#"}})", [](MachineObject& m) { report_capabilities(m, R"({"flags":{"support_refresh_nozzle":true}})"); }},
         {"set_ctt", [](MachineObject& m) { return m.command_set_chamber(45); }, R"(1 {"print":{"command":"set_ctt","ctt_val":45,"sequence_id":"#"}})"},
         {"set_airflow cooling filter", [](MachineObject& m) {
              REQUIRE(m.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_airflow_control":true,"support_cooling_filter":true}}}})") == 0);
@@ -2120,6 +2120,30 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
             CHECK(published_command(p) == command.expected);
         }
     }
+}
+
+TEST_CASE("Nozzle rack commands follow the rack control capability", "[DeviceManager][OPCP][Commands]")
+{
+    const std::string manifest =
+        R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_nozzle_rack_control":true},"topology":{"tools":[{"id":"T0"}],"nozzle_racks":[{"id":"rack-a","kind":"shared","positions":[{"id":0,"tools":["T0"]},{"id":1,"tools":["T0"]}]}]}}}})";
+    ConnectedPrinter p("IDLE");
+    REQUIRE(p.printer.parse_json("lan", manifest) == 0);
+    CHECK(p.printer.GetNozzleSystem()->GetNozzleRack()->CanControl());
+
+    p.printer.GetNozzleSystem()->GetNozzleRack()->CrtlRackReadNozzle(1);
+    CHECK(published_command(p) == R"(0 {"print":{"command":"nozzle_rack_read","position_id":1,"rack_id":"rack-a","sequence_id":"#"}})");
+
+    p.agent->sent.clear();
+    p.printer.GetNozzleSystem()->GetNozzleRack()->CtrlRackConfirmNozzle(0);
+    CHECK(published_command(p) == R"(0 {"print":{"command":"nozzle_rack_confirm","position_id":0,"rack_id":"rack-a","sequence_id":"#"}})");
+
+    p.agent->sent.clear();
+    p.printer.GetNozzleSystem()->GetNozzleRack()->CtrlRackReadAll(false);
+    CHECK(published_command(p) == R"(0 {"print":{"command":"nozzle_rack_read","rack_id":"rack-a","sequence_id":"#"}})");
+
+    p.agent->sent.clear();
+    p.printer.GetNozzleSystem()->GetNozzleRack()->CtrlRackConfirmAll();
+    CHECK(published_command(p) == R"(0 {"print":{"command":"nozzle_rack_confirm","rack_id":"rack-a","sequence_id":"#"}})");
 }
 
 TEST_CASE("The firmware repair is confirmed when status asks for it or the manifest offers it", "[DeviceManager][OPCP]")
@@ -5370,9 +5394,11 @@ TEST_CASE("A refused command the user asked for tells the printer's reason; anot
     reply("print", "set_extrusion_length", "20014", R"("result":0)");
     CHECK(object.last_command_refusal.empty());
 
-    // A start the printer refused says the print did not start.
+    // A start the printer refused says the print did not start, and tells once.
+    object.command_notice_presentations = 0;
     reply("print", "gcode_file", "20055", R"("result":-19,"reason":"printer already printing")");
     CHECK(object.last_command_refusal == opcp_refusal_notice("print.gcode_file", "printer already printing"));
+    CHECK(object.command_notice_presentations == 1);
     CHECK(opcp_refusal_notice("print.gcode_file", "") != opcp_refusal_notice("print.xyz_ctrl", ""));
     // So does a project's.
     reply("print", "project_file", "20056", R"("result":-19,"reason":"the archive holds no G-code for plate 2")");

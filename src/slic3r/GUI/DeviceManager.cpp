@@ -2134,6 +2134,9 @@ int MachineObject::command_set_nozzle_new(int nozzle_id, int temp)
 }
 
 int MachineObject::command_refresh_nozzle(){
+    // print.refresh_nozzle is gated on support_refresh_nozzle (OPCP 05, print.refresh_nozzle).
+    if (!is_support_refresh_nozzle)
+        return -1;
     json j = OPCP::print::refresh_nozzle(MachineObject::m_sequence_id++);
 
     return this->publish_json(j, 1);
@@ -5063,7 +5066,8 @@ void MachineObject::parse_opcp_capability_flags(const json& jj)
             member = jj[key].get<bool>();
     };
     read_bool("support_build_plate_marker_detect", is_support_build_plate_marker_detect);
-    read_bool("support_ai_monitoring", is_support_spaghetti_detection);
+    // support_ai_monitoring gates printing_monitor, not spaghetti_detector, which OPCP gives no signal
+    // for (OPCP 08, Camera AI modules). DevConfig reads the flag for the AI monitoring row.
     read_bool("support_send_to_sd", is_support_send_to_sdcard);
     read_bool("support_filament_backup", is_support_filament_backup);
     read_bool("support_update_remain", is_support_update_remain);
@@ -5449,22 +5453,22 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
     // into keeps it through the diffs, so a status without it, or with a list that leaves
     // chamber_light out, has no chamber light to switch, and it is off (OPCP 04, Fans, speed and lights).
     if (!key_field_only) {
-        bool listed = false, second_listed = false;
+        std::set<std::string> listed_lights;
         const auto lights_it = jj.find("lights_report");
         const bool has_lights_report = lights_it != jj.end() && lights_it->is_array();
         if (has_lights_report)
             for (const auto& light : *lights_it) {
-                const std::string node = light.is_object() ? opcp_string(light, "node") : std::string();
-                if (node == "chamber_light") {
-                    listed = true;
+                if (!light.is_object())
+                    continue;
+                const std::string node = opcp_string(light, "node");
+                if (node == "chamber_light")
                     m_lamp->SetChamberLight(opcp_string(light, "mode"));
-                }
-                second_listed = second_listed || node == "chamber_light2";
+                if (!node.empty())
+                    listed_lights.insert(node);
             }
-        if (!listed)
+        if (listed_lights.count("chamber_light") == 0)
             m_lamp->SetChamberLight(DevLamp::LIGHT_EFFECT_OFF);
-        m_lamp->SetChamberLightListed(listed);
-        m_lamp->SetChamberLight2Listed(second_listed);
+        m_lamp->SetListedLights(std::move(listed_lights));
     }
 
     parse_opcp_upgrade_state(jj);
@@ -5636,10 +5640,9 @@ void MachineObject::parse_opcp_camera_state(json& jj)
     } catch (...) {}
 
     try {
-        const bool refined_detector_support =
-            is_support_spaghetti_detection || is_support_purgechutepileup_detection ||
-            is_support_nozzleclumping_detection || is_support_airprinting_detection;
-        xcam_disable_ai_detection_display = xcam != nullptr && refined_detector_support;
+        // BBL reports its refined detectors in place of the legacy AI monitoring row; OPCP gives each
+        // detector its own gate and keeps the AI monitoring switch under its own flag.
+        xcam_disable_ai_detection_display = xcam != nullptr && is_support_xcam_refined_detectors;
 
         if (xcam) {
             const json& xcam_json = *xcam;
@@ -6838,6 +6841,9 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_timelapse", is_support_timelapse);
     parse_bool("support_user_preset", is_support_user_preset);
     parse_bool("support_refresh_nozzle", is_support_refresh_nozzle);
+    parse_bool("support_nozzle_rack_control", is_support_nozzle_rack_control);
+    parse_bool("support_xcam_refined_detectors", is_support_xcam_refined_detectors);
+    parse_bool("support_nozzle_auto_mapping", is_support_nozzle_auto_mapping);
     parse_bool("support_build_plate_marker_detect", is_support_build_plate_marker_detect);
     parse_bool("support_internal_timelapse", is_support_internal_timelapse);
     parse_bool("support_upgrade_kit", is_support_upgrade_kit);
@@ -6859,7 +6865,8 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_internal_storage_print", is_support_print_with_emmc);
     parse_bool("support_pa_profile_mode", is_support_pa_mode);
     parse_bool("support_external_change_assist", is_support_ext_change_assist);
-    parse_bool("support_ai_monitoring", is_support_spaghetti_detection);
+    // support_ai_monitoring gates printing_monitor, never spaghetti_detector (OPCP 08, Camera AI
+    // modules).
     parse_bool("support_xcam_pileup_detector", is_support_purgechutepileup_detection);
     parse_bool("support_xcam_clump_detector", is_support_nozzleclumping_detection);
     parse_bool("support_xcam_airprint_detector", is_support_airprinting_detection);

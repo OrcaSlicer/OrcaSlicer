@@ -1508,6 +1508,7 @@ void AMSControl::UpdateAms(const std::string   &series_name,
                 humidity_info.humidity_display_idx = the_info.get_humidity_display_idx();
                 humidity_info.humidity_percent = the_info.humidity_raw;
                 humidity_info.left_dry_time = the_info.left_dray_time;
+                humidity_info.is_drying = the_info.is_drying;
                 humidity_info.current_temperature = the_info.current_temperature;
                 m_percent_humidity_dry_popup->UpdateInfo(&humidity_info);
                 break;

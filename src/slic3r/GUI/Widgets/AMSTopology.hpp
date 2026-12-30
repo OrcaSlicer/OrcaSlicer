@@ -42,6 +42,7 @@ struct AMSTopologyUnit
     int                       humidity_raw = -1;
     bool                      support_drying = false;
     int                       left_dry_time = 0;
+    bool                      is_drying = false;
     std::vector<int>          feeds;
     std::optional<int>        routed_tool;
     std::vector<AMSTopologyLane> lanes;

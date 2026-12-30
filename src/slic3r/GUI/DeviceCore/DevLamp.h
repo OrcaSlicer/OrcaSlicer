@@ -1,6 +1,8 @@
 #pragma once
 
+#include <set>
 #include <string>
+#include <utility>
 
 namespace Slic3r
 {
@@ -25,13 +27,12 @@ namespace Slic3r
         void SetChamberLight(LIGHT_EFFECT effect) { m_chamber_light = effect; }
         bool IsChamberLightOn() const { return m_chamber_light == LIGHT_EFFECT_ON || m_chamber_light == LIGHT_EFFECT_FLASHING; }
 
-        // Whether an OPCP printer's latest lights_report lists its chamber light, which the Device tab
-        // then offers to switch; false until a report lists it.
-        void SetChamberLightListed(bool listed) { m_chamber_light_listed = listed; }
-        bool IsChamberLightListed() const { return m_chamber_light_listed; }
-        // Whether that report lists chamber_light2, which the lamp switch then sets with chamber_light.
-        void SetChamberLight2Listed(bool listed) { m_chamber_light2_listed = listed; }
-        bool IsChamberLight2Listed() const { return m_chamber_light2_listed; }
+        // The light nodes an OPCP printer's latest lights_report lists. The Device tab offers the lamp
+        // switch while it lists chamber_light, and a toggle sets every listed node: a node the report
+        // does not list is refused (OPCP 05, system.ledctrl).
+        void SetListedLights(std::set<std::string> nodes) { m_listed_lights = std::move(nodes); }
+        bool IsChamberLightListed() const { return m_listed_lights.count("chamber_light") != 0; }
+        bool IsChamberLight2Listed() const { return m_listed_lights.count("chamber_light2") != 0; }
 
         void SetLampCloseRecheck(bool enable) { m_lamp_close_recheck = enable;};
         bool HasLampCloseRecheck() const { return m_lamp_close_recheck; }
@@ -40,15 +41,13 @@ namespace Slic3r
         void CtrlSetChamberLight(LIGHT_EFFECT effect);
 
     private:
-        int command_set_chamber_light(LIGHT_EFFECT effect, int on_time = 500, int off_time = 500, int loops = 1, int interval = 1000);
-        int command_set_chamber_light2(LIGHT_EFFECT effect, int on_time = 500, int off_time = 500, int loops = 1, int interval = 1000);
+        int command_set_light(const std::string& node, LIGHT_EFFECT effect, int on_time = 500, int off_time = 500, int loops = 1, int interval = 1000);
 
     private:
         MachineObject* m_owner = nullptr;
 
         bool m_lamp_close_recheck = false;
         LIGHT_EFFECT m_chamber_light = LIGHT_EFFECT_UNKOWN;
-        bool m_chamber_light_listed = false;
-        bool m_chamber_light2_listed = false;
+        std::set<std::string> m_listed_lights;
     };
 }

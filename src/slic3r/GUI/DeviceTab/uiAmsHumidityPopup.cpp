@@ -106,14 +106,16 @@ void uiAmsPercentHumidityDryPopup::Create()
     Refresh();
 }
 
-void uiAmsPercentHumidityDryPopup::UpdateInfo(int humidiy_level, int humidity_percent, int left_dry_time, float current_temperature)
+void uiAmsPercentHumidityDryPopup::UpdateInfo(int humidiy_level, int humidity_percent, int left_dry_time, bool is_drying, float current_temperature)
 {
     if (m_humidity_level != humidiy_level || m_humidity_percent != humidity_percent ||
-        m_left_dry_time != left_dry_time || m_current_temperature != current_temperature)
+        m_left_dry_time != left_dry_time || m_is_drying != is_drying ||
+        m_current_temperature != current_temperature)
     {
         m_humidity_level   = humidiy_level;
         m_humidity_percent = humidity_percent;
         m_left_dry_time    = left_dry_time;
+        m_is_drying        = is_drying;
         m_current_temperature = current_temperature;
 
         UpdateContents();
@@ -139,7 +141,7 @@ void uiAmsPercentHumidityDryPopup::UpdateContents()
     }
 
     // dry state
-    if (m_left_dry_time > 0)
+    if (m_is_drying)
     {
         m_dry_state_img->SetBitmap(drying_img.bmp());
         m_dry_state->SetLabel(_L("Drying"));
@@ -159,7 +161,7 @@ void uiAmsPercentHumidityDryPopup::UpdateContents()
     const wxString& temp_str = wxString::Format(wxString::FromUTF8(u8"%d\u2103" /* \u00b0C */), (int)std::round(m_current_temperature));
     m_temperature_label->SetLabel(temp_str);
 
-    if (m_left_dry_time > 0)
+    if (m_is_drying && m_left_dry_time > 0)
     {
         wxString display_hour_str;
         int left_hours = m_left_dry_time / 60;

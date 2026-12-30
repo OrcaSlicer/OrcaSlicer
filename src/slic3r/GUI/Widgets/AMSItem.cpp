@@ -156,6 +156,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     this->current_temperature = ams->GetCurrentTemperature();
     this->ams_type = AMSModel(ams->GetAmsType());
     this->drying_supported = ams->SupportDrying();
+    this->is_drying = ams->AmsIsDrying();
 
     nozzle_id = ams->GetExtruderId();
     switch_pos = ams->GetSwitcherPos(); // Orca: carry the switch inlet for inlet-aware panel placement
@@ -3056,7 +3057,7 @@ void AMSHumidity::doRender(wxDC& dc)
             // sun image
             dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
             pot.x += ((size.GetWidth() - pot.x) - ams_drying_img.GetBmpWidth()) / 2;// spacing
-            if (m_amsinfo.left_dray_time > 0) {
+            if (m_amsinfo.is_drying) {
                 pot.y = (size.y - ams_drying_img.GetBmpHeight()) / 2;
                 dc.DrawBitmap(ams_drying_img.bmp(), pot);
             } else {

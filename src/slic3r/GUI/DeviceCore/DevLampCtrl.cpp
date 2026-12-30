@@ -30,22 +30,17 @@ static std::string _light_effect_str(DevLamp::LIGHT_EFFECT effect)
 
 void DevLamp::CtrlSetChamberLight(LIGHT_EFFECT effect)
 {
-    command_set_chamber_light(effect);
-    // A printer's second chamber light goes with the first. A printer is sent only the lights its
-    // lights_report lists, since one without chamber_light2 refuses it (OPCP 05, system.ledctrl).
-    if (m_chamber_light2_listed)
-        command_set_chamber_light2(effect);
+    command_set_light("chamber_light", effect);
+    // The printer's other lights go with the first.
+    static const char* const s_other_lights[] = {"chamber_light2", "toolhead_light", "work_light"};
+    for (const char* node : s_other_lights)
+        if (m_listed_lights.count(node) != 0)
+            command_set_light(node, effect);
 }
 
-int DevLamp::command_set_chamber_light(LIGHT_EFFECT effect, int on_time, int off_time, int loops, int interval)
+int DevLamp::command_set_light(const std::string& node, LIGHT_EFFECT effect, int on_time, int off_time, int loops, int interval)
 {
-    json j = OPCP::system::ledctrl(MachineObject::m_sequence_id++, "chamber_light", _light_effect_str(effect), on_time, off_time, loops, interval);
-    return m_owner->publish_json(j);
-}
-
-int DevLamp::command_set_chamber_light2(LIGHT_EFFECT effect, int on_time, int off_time, int loops, int interval)
-{
-    json j = OPCP::system::ledctrl(MachineObject::m_sequence_id++, "chamber_light2", _light_effect_str(effect), on_time, off_time, loops, interval);
+    json j = OPCP::system::ledctrl(MachineObject::m_sequence_id++, node, _light_effect_str(effect), on_time, off_time, loops, interval);
     return m_owner->publish_json(j);
 }
 

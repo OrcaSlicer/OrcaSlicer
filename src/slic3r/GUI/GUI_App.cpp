@@ -2410,7 +2410,10 @@ void GUI_App::init_networking_callbacks()
                     if (!obj->is_opcp() || obj->is_lan_mode_printer()) {
                         obj->command_request_push_all(true);
                         obj->command_get_version();
-                        obj->command_get_access_code();
+                        // OPCP defines no system.get_access_code: a protocol printer answers it -19, and
+                        // the access code came from the user anyway.
+                        if (!obj->is_opcp())
+                            obj->command_get_access_code();
                         if (m_agent)
                             m_agent->install_device_cert(obj->get_dev_id(), obj->is_lan_mode_printer());
 

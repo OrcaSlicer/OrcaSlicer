@@ -990,12 +990,22 @@ void DevFilaSystemParser::ParseOpcpDrying(const json& unit_json, DevAms* curr_am
         const auto it = unit_json.find(key);
         return it != unit_json.end() && it->is_number_integer() ? std::make_optional(it->get<int>()) : std::nullopt;
     };
-    curr_ams->m_left_dry_time = integer("dry_time").value_or(0);
+    curr_ams->m_left_dry_time = integer("dry_time");
 
     const std::optional<int> status = integer("dry_status");
     curr_ams->m_dry_status          = status ? std::make_optional(static_cast<DevAms::DryStatus>(*status)) : std::nullopt;
     curr_ams->m_dry_sub_status      = status ? std::make_optional(static_cast<DevAms::DrySubStatus>(integer("dry_sub_status").value_or(0))) :
                                                std::nullopt;
+
+    // dry_fan1_on and dry_fan2_on say whether the unit's drying fans run (OPCP 06, Units).
+    const auto fan = [&unit_json](const char* key) -> std::optional<DevAms::DryFanStatus> {
+        const auto it = unit_json.find(key);
+        if (it == unit_json.end() || !it->is_boolean())
+            return std::nullopt;
+        return it->get<bool>() ? DevAms::DryFanStatus::On : DevAms::DryFanStatus::Off;
+    };
+    curr_ams->m_dry_fan1_status = fan("dry_fan1_on");
+    curr_ams->m_dry_fan2_status = fan("dry_fan2_on");
 
     curr_ams->m_dry_settings.reset();
     if (const auto setting_it = unit_json.find("dry_setting"); setting_it != unit_json.end() && setting_it->is_object()) {

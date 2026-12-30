@@ -27,6 +27,7 @@ struct uiAmsHumidityInfo
     int humidity_percent = -1;
     float current_temperature;
     int left_dry_time = -1;
+    bool is_drying = false;
 };
 
 /// </summary>
@@ -40,14 +41,14 @@ public:
     ~uiAmsPercentHumidityDryPopup() = default;
 
 public:
-    void UpdateInfo(uiAmsHumidityInfo *info) { m_ams_id = info->ams_id; UpdateInfo(info->humidity_display_idx, info->humidity_percent, info->left_dry_time, info->current_temperature); };
+    void UpdateInfo(uiAmsHumidityInfo *info) { m_ams_id = info->ams_id; UpdateInfo(info->humidity_display_idx, info->humidity_percent, info->left_dry_time, info->is_drying, info->current_temperature); };
 
     std::string get_owner_ams_id() const { return m_ams_id; }
 
     void msw_rescale();
 
 private:
-    void UpdateInfo(int humidiy_level, int humidity_percent, int left_dry_time, float current_temperature);
+    void UpdateInfo(int humidiy_level, int humidity_percent, int left_dry_time, bool is_drying, float current_temperature);
     void UpdateContents();
 
     void Create();
@@ -59,6 +60,7 @@ private:
     int m_humidity_level   = 0;
     int m_humidity_percent = 0;
     int m_left_dry_time    = 0;
+    bool m_is_drying       = false;
     float m_current_temperature = 0;
 
     // Bitmap

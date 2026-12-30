@@ -679,6 +679,9 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
         {
             need_remove_close_btn |= (button_id == REMOVE_CLOSE_BTN); // special case, do not show close button
 
+            if (button_id == REFRESH_NOZZLE && (!m_obj || !m_obj->is_support_refresh_nozzle))
+                continue;
+
             auto iter = m_button_list.find(button_id);
             if (iter != m_button_list.end())
             {

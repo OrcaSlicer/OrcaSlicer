@@ -1177,6 +1177,43 @@ OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpc
             result.changed = true;
             return result;
         }
+    } else if (command == "nozzle_rack_move") {
+        int action = -1;
+        if (const auto pos_it = print.find("position"); pos_it != print.end() && pos_it->is_string()) {
+            const std::string& position = pos_it->get_ref<const std::string&>();
+            if (position == "center")
+                action = 0;
+            else if (position == "a_top")
+                action = 1;
+            else if (position == "b_top")
+                action = 2;
+        }
+        if (action < 0) {
+            if (strict)
+                result.rejected = true;
+            return result;
+        }
+        print["command"] = "nozzle_holder_ctrl";
+        print["action"]  = action;
+        print.erase("rack_id");
+        print.erase("position");
+        result.changed = true;
+    } else if (command == "nozzle_rack_read" || command == "nozzle_rack_confirm") {
+        int id = 0xFF;
+        if (print.contains("position_id")) {
+            const auto position_id = read_int_field(print, "position_id", 0, 238);
+            if (!position_id) {
+                if (strict)
+                    result.rejected = true;
+                return result;
+            }
+            id = 0x10 + static_cast<int>(*position_id);
+        }
+        print["command"] = command == "nozzle_rack_read" ? "holder_nozzle_refresh" : "nozzle_info_confirm";
+        print["id"]      = id;
+        print.erase("rack_id");
+        print.erase("position_id");
+        result.changed = true;
     }
     return result;
 }
@@ -1711,7 +1748,8 @@ bool is_manifest_only_flag(const std::string& key)
         "support_pa_calibration", "support_flow_ratio_calibration", "support_door_check",
         "support_skip_objects", "support_pa_profile_mode", "support_external_change_assist",
         "support_filament_setting_while_printing", "support_filament_change_abort",
-        "support_filament_32_colors", "support_tool_select"};
+        "support_filament_32_colors", "support_tool_select", "support_nozzle_rack_control",
+        "support_xcam_refined_detectors", "support_nozzle_auto_mapping"};
     return manifest_only.count(key) != 0;
 }
 
@@ -1738,7 +1776,8 @@ bool is_canonical_support_flag(const std::string& key)
         "support_save_remote_print_file_to_storage", "support_skip_objects", "support_pa_calibration",
         "support_pa_profile_mode", "support_external_change_assist", "support_flow_ratio_calibration",
         "support_door_check", "support_filament_setting_while_printing",
-        "support_filament_change_abort", "support_filament_32_colors", "support_tool_select"};
+        "support_filament_change_abort", "support_filament_32_colors", "support_tool_select",
+        "support_nozzle_rack_control", "support_xcam_refined_detectors", "support_nozzle_auto_mapping"};
     return canonical.count(key) != 0;
 }
 
@@ -2012,6 +2051,13 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     }
     set_bool("support_cloud_print_only", raw_or_profile_bool("support_cloud_print_only"));
     set_bool("support_refresh_nozzle", raw_or_profile_bool("support_refresh_nozzle"));
+    if (raw.contains("device") && raw["device"].is_object()) {
+        const auto holder_it = raw["device"].find("holder");
+        if (holder_it != raw["device"].end() && holder_it->is_object()) {
+            flags["support_nozzle_rack_control"] = true;
+            flags["support_nozzle_auto_mapping"]  = true;
+        }
+    }
     set_bool("support_filament_backup", raw_or_profile_bool("support_filament_backup"));
     set_bool("support_update_remain", raw_or_profile_bool("support_update_remain"));
     set_bool("support_auto_recovery_step_loss", raw_or_profile_bool("support_auto_recovery_step_loss"));
@@ -2090,6 +2136,13 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     set_fun("support_xcam_pileup_detector", 43);
     set_fun("support_xcam_clump_detector", 44);
     set_fun("support_xcam_airprint_detector", 45);
+    const auto flag_true = [&flags](const char* key) {
+        const auto it = flags.find(key);
+        return it != flags.end() && it->is_boolean() && it->get<bool>();
+    };
+    if (flag_true("support_xcam_pileup_detector") || flag_true("support_xcam_clump_detector") ||
+        flag_true("support_xcam_airprint_detector"))
+        flags["support_xcam_refined_detectors"] = true;
     if (const auto value = first_bool({raw_bool("support_xcam_plate_offset_switch"), fun2_bit(2), profile_bool("support_xcam_plate_offset_switch")}))
         flags["support_xcam_plate_offset_switch"] = *value;
     if (const auto value = first_bool({raw_bool("support_xcam_fod_check"), fun2_bit(13), profile_bool("support_xcam_fod_check")}))
@@ -7414,8 +7467,9 @@ int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::st
                              command == "extrusion_cali_sel" || command == "flowrate_cali";
     const bool airflow = command == "set_airflow";
     const bool control = command == "set_nozzle_temp" || command == "set_fan" || command == "set_extrusion_length";
+    const bool rack = command == "nozzle_rack_move" || command == "nozzle_rack_read" || command == "nozzle_rack_confirm";
     OutgoingTranslationResult result;
-    if (calibration || airflow || control) {
+    if (calibration || airflow || control || rack) {
         BambuToOpcpAdapter::OutgoingContext ctx;
         if (m_opcp_adapter)
             ctx = m_opcp_adapter->outgoing_context(dev_id);

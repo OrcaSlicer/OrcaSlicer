@@ -52,6 +52,9 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
 {
     Clear();
 
+    if (!m_obj || !m_obj->is_support_nozzle_auto_mapping)
+        return -1;
+
     m_plater = plater;
     if (!plater) {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": plater is nullptr";
@@ -192,6 +195,8 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
 int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater)
 {
     Clear();
+    if (!m_obj || !m_obj->is_support_nozzle_auto_mapping)
+        return -1;
     m_plater = plater;
     if (!m_plater) {
         return -1;

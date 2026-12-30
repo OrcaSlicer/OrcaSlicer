@@ -310,7 +310,10 @@ public:
         }
         return false;
     }
-    int   GetLeftDryTime() const { return m_left_dry_time; }
+    int   GetLeftDryTime() const { return m_left_dry_time.value_or(0); }
+    // Whether the unit reported dry_time at all: a Printer may dry without a countdown
+    // (OPCP 06, Units).
+    bool  HasDryTime() const { return m_left_dry_time.has_value(); }
 
     // Studio devAmsTypeUtil::CanAutoRetract - an external spool or a rack AMS cannot pull its filament back out
     bool  CanAutoRetract() const { return m_ams_type != EXT_SPOOL && !IsRackAms(); }
@@ -388,7 +391,7 @@ private:
     float  m_current_temperature = INVALID_AMS_TEMPERATURE; // the temperature
     int    m_humidity_level = 5; // AmsType::AMS
     int    m_humidity_percent = -1; // N3F N3S, the percentage, -1 means invalid. eg. 100 means 100%
-    int    m_left_dry_time = 0;
+    std::optional<int> m_left_dry_time;
 
     // see is_support_remote_dry
     std::optional<DryStatus> m_dry_status;

@@ -87,6 +87,9 @@ json hms_action(int sequence_id, const std::string& command, const std::string& 
 json stop_buzzer(int sequence_id);
 json set_nozzle_temp(int sequence_id, int extruder_index, int target_temp);
 json refresh_nozzle(int sequence_id);
+json nozzle_rack_move(int sequence_id, const std::string& rack_id, const std::string& position);
+json nozzle_rack_read(int sequence_id, const std::string& rack_id, std::optional<int> position_id = std::nullopt);
+json nozzle_rack_confirm(int sequence_id, const std::string& rack_id, std::optional<int> position_id = std::nullopt);
 json set_chamber_temp(int sequence_id, int temp);
 json select_extruder(int sequence_id, int extruder_index);
 json set_extrusion_length(int sequence_id, int extruder_index, int length);

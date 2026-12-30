@@ -450,6 +450,32 @@ TEST_CASE("a tool switch goes only to a printer whose manifest says support_tool
                                          command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
+TEST_CASE("the manifest's support_nozzle_rack_control gates the nozzle rack commands", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    const std::vector<std::string> requests = {
+        R"({"print":{"command":"nozzle_rack_move","sequence_id":"20071","rack_id":"rack-a","position":"a_top"}})",
+        R"({"print":{"command":"nozzle_rack_read","sequence_id":"20072","rack_id":"rack-a","position_id":1}})",
+        R"({"print":{"command":"nozzle_rack_confirm","sequence_id":"20073","rack_id":"rack-a","position_id":1}})",
+    };
+    std::string command, prepared;
+    for (const std::string& request : requests) {
+        INFO(request);
+        CHECK(agent.prepare_outgoing_request("dev-rack", request, command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    }
+
+    agent.observe_manifest("dev-rack", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_nozzle_rack_control":true}}}})");
+    for (const std::string& request : requests) {
+        INFO(request);
+        CHECK(agent.prepare_outgoing_request("dev-rack", request, command, prepared) == BAMBU_NETWORK_SUCCESS);
+    }
+
+    agent.observe_manifest("dev-rack", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{}}}})");
+    for (const std::string& request : requests) {
+        INFO(request);
+        CHECK(agent.prepare_outgoing_request("dev-rack", request, command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    }
+}
+
 TEST_CASE("the manifest's support_files_batch and support_print_history_delete gate their requests", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     CHECK_FALSE(agent.supports_command("dev-b", "info.delete_print_history"));

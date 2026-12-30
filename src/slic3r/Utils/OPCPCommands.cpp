@@ -239,6 +239,32 @@ json set_nozzle_temp(int sequence_id, int extruder_index, int target_temp)
 
 json refresh_nozzle(int sequence_id) { return command("print", "refresh_nozzle", sequence_id); }
 
+json nozzle_rack_move(int sequence_id, const std::string& rack_id, const std::string& position)
+{
+    json j                 = command("print", "nozzle_rack_move", sequence_id);
+    j["print"]["rack_id"] = rack_id;
+    j["print"]["position"] = position;
+    return j;
+}
+
+json nozzle_rack_read(int sequence_id, const std::string& rack_id, std::optional<int> position_id)
+{
+    json j                 = command("print", "nozzle_rack_read", sequence_id);
+    j["print"]["rack_id"] = rack_id;
+    if (position_id)
+        j["print"]["position_id"] = *position_id;
+    return j;
+}
+
+json nozzle_rack_confirm(int sequence_id, const std::string& rack_id, std::optional<int> position_id)
+{
+    json j                 = command("print", "nozzle_rack_confirm", sequence_id);
+    j["print"]["rack_id"] = rack_id;
+    if (position_id)
+        j["print"]["position_id"] = *position_id;
+    return j;
+}
+
 json set_chamber_temp(int sequence_id, int temp)
 {
     json j                = command("print", "set_ctt", sequence_id);

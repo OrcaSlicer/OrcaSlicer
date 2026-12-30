@@ -1378,7 +1378,7 @@ std::optional<NozzleOption> tryPopUpMultiNozzleDialog(MachineObject* obj)
     if (!obj)
         return std::nullopt;
     auto rack = obj->GetNozzleSystem()->GetNozzleRack();
-    if (!rack || !rack->IsSupported())
+    if (!rack || !rack->CanControl())
         return std::nullopt;
     MultiNozzleSyncDialog dialog(wxGetApp().plater_,rack);
 
