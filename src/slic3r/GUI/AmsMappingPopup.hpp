@@ -238,6 +238,7 @@ private:
     int       m_slots_num = 4;/*1, 4, or the slot count of a larger unit*/
     wxString  m_ams_type;
     wxBitmap  ams_mapping_item_container;
+    bool      m_drawn_frame = false;/*the title is wider than the frame image, so doRender draws a frame that fits*/
 
 public:
     MappingContainer(wxWindow* parent, const wxString& ams_type, int slots_num = 4);
@@ -299,6 +300,7 @@ public:
     std::vector<MappingItem*> m_mapping_item_list;
 
     bool        m_has_unmatch_filament {false};
+    bool        m_ext_spools_listed {false}; // the printer reports an external spool per hotend; those in use are listed in their own container
     int         m_current_filament_id;
     ShowType    m_show_type{ShowType::RIGHT};
     std::string m_tag_material;

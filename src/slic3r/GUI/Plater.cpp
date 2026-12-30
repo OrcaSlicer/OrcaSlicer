@@ -5,6 +5,7 @@
 #include "CalibUtils.hpp"
 #include "Flashforge.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Memory.hpp"
 #include "libslic3r_version.h"
 
 #include <boost/assert/source_location.hpp>
@@ -6261,9 +6262,16 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     };
 
     if (obj->ams_support_virtual_tray) {
+        // A printer with an external spool per hotend syncs only the spools a hotend is fed from, as Bambu Studio
+        // does; a spool that feeds no hotend is not a filament the printer can print with. Others keep main/deputy.
+        const auto mappable_ext = obj->GetFilaSystem()->GetMappableExtSpoolIds();
         int extruder = 0x10000; // Main (first) extruder at right
         for (auto & vt_tray : obj->vt_slot) {
-            filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, "Ext",vt_tray.id, "0"));//254 or 255
+            if (mappable_ext && std::find(mappable_ext->begin(), mappable_ext->end(), vt_tray.id) == mappable_ext->end())
+                continue;
+            // "3-Ext" by the hotend it feeds, as in Send; other printers keep "Ext", which PresetComboBoxes compares
+            const std::string name = mappable_ext ? into_u8(wxGetApp().transition_tridid(stoi(vt_tray.id), obj)) : std::string("Ext");
+            filament_ams_list.emplace(extruder + stoi(vt_tray.id), build_tray_config(vt_tray, name, vt_tray.id, "0"));//254 or 255
             if (obj->is_multi_extruders())
                 extruder = 0;
         }
@@ -11651,6 +11659,7 @@ void Plater::priv::reset(bool apply_presets_change, bool reload_presets)
         keep("run_script", m_aui_mgr.GetPane("run_script").IsOk());
         wxGetApp().app_config->set("window_layout", layout.utf8_string());
     }
+    Slic3r::trim_process_memory();
 }
 
 void Plater::priv::center_selection()
@@ -14527,6 +14536,7 @@ void Plater::priv::on_process_completed(SlicingProcessCompletedEvent &evt)
         this->preview->reload_print(false);
         q->mark_plate_toolbar_image_dirty();
         q->SetDropTarget(new PlaterDropTarget(*main_frame, *q));
+        Slic3r::trim_process_memory();
     }
     else
     {
