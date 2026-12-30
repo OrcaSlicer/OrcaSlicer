@@ -476,8 +476,12 @@ void TreeModelVolumes::calculateCollision(const coord_t radius, const LayerIndex
         [this](size_t i, size_t j) { return m_layer_outlines[i].second.size() < m_layer_outlines[j].second.size(); });
 
     // Layer range for which the collisions will be calculated.
+    const LayerIndex            start_layer = m_collision_cache.getMaxCalculatedLayer(radius) + 1;
+    if (start_layer > max_layer_idx)
+        // Another thread has calculated these layers since the caller missed them in the cache.
+        return;
     LayerPolygonCache           data;
-    data.allocate(m_collision_cache.getMaxCalculatedLayer(radius) + 1, max_layer_idx + 1);
+    data.allocate(start_layer, max_layer_idx + 1);
 
     const bool                  calculate_placable = m_support_rests_on_model && radius == 0;
     LayerPolygonCache           data_placeable;
@@ -922,21 +926,19 @@ coord_t TreeModelVolumes::ceilRadius(const coord_t radius) const
 
 void TreeModelVolumes::RadiusLayerPolygonCache::allocate_layers(size_t num_layers)
 {
-    if (num_layers > m_data.size()) {
-        if (num_layers > m_data.capacity())
-            reserve_power_of_2(m_data, num_layers);
-        m_data.resize(num_layers, {});
-    }
+    if (num_layers > m_data.size())
+        m_data.resize(num_layers);
 }
 
 // For debugging purposes, sorted by layer index, then by radius.
 std::vector<std::pair<TreeModelVolumes::RadiusLayerPair, std::reference_wrapper<const Polygons>>> TreeModelVolumes::RadiusLayerPolygonCache::sorted() const
 {
     std::vector<std::pair<RadiusLayerPair, std::reference_wrapper<const Polygons>>> out;
+    LayerIndex layer_idx = 0;
     for (auto &layer : m_data) {
-        auto layer_idx = LayerIndex(&layer - m_data.data());
         for (auto &radius_polygons : layer)
             out.emplace_back(std::make_pair(radius_polygons.first, layer_idx), radius_polygons.second);
+        ++ layer_idx;
     }
     assert(std::is_sorted(out.begin(), out.end(), [](auto &l, auto &r){ return l.first.second < r.first.second || (l.first.second == r.first.second) && l.first.first < r.first.first; }));
     return out;

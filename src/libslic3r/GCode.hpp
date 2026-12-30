@@ -22,7 +22,9 @@
 #include "GCode/ToolOrdering.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/SeamPlacer.hpp"
+#include "GCode/SpareBlocks.hpp"
 #include "GCode/GCodeProcessor.hpp"
+#include "GCodeReader.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
@@ -455,6 +457,11 @@ protected:
         // Write a string into a file.
         void write(const std::string& what) { this->write(what.c_str()); }
         void write(const char* what);
+        // The two halves of write(), which can run on different threads: the first one collects the masses of the extrusions,
+        // the second one writes the string into a file and adds up these masses.
+        void estimate(const GCodeReader::ParsedBuffer& what, std::vector<GCodeProcessor::ExtrusionMass>& masses, SpareBlocks& spare_blocks)
+            { m_processor.process_buffer(what, masses, &spare_blocks); }
+        void write_estimated(const GCodeReader::ParsedBuffer& what, const std::vector<GCodeProcessor::ExtrusionMass>& masses);
 
         // Write a string into a file.
         // Add a newline, if the string does not end with a newline already.
@@ -465,6 +472,8 @@ protected:
         void write_format(const char* format, ...);
 
     private:
+        void write_to_file(const char* what);
+
         FILE *f = nullptr;
         GCodeProcessor &m_processor;
         int m_write_errno = 0;
