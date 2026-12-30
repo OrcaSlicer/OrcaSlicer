@@ -1,0 +1,215 @@
+# Publishes the profile library (docs/HLSD/profile-library.md) that OrcaSonar and OrcaCloud read:
+# one file built from main's profiles (nightly) and one from the latest stable release's (release),
+# with the schema and the shared test fixture, as assets of the profile-library release in
+# OrcaSlicer/orcaslicer-profiles.
+#
+# It runs after every successful Build all on main, with that run's profile validator, and by hand.
+# A release event can't start it: that event runs the workflow file found at the release's tag, and
+# stable tags are cut from release branches that don't carry this file. So every run builds the
+# release file too, and a new stable release is published by the next run.
+#
+# The decisions are subcommands of scripts/profile_library.py, tested in
+# scripts/tests/test_profile_library.py. Only `publish` writes. It runs one at a time and decides
+# from the release's state, read inside its slot and recorded in the release's description, so a
+# run that is older than one already published, or that stops part way, can't leave older data.
+name: Publish profile library
+
+on:
+  workflow_run:
+    workflows: ["Build all"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build both files and report what a publish would do, without uploading"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# bash -eo pipefail, so a script piped through tee fails its step when the script fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  resolve:
+    name: Pick the Build all run
+    # A pull request's Build all also reports head_branch main, so the event decides. `resolve`
+    # checks the same again.
+    if: >-
+      github.repository == 'OrcaSlicer/OrcaSlicer' && (github.event_name == 'workflow_dispatch' ||
+      (contains(fromJSON('["push", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event) &&
+      github.event.workflow_run.head_repository.full_name == 'OrcaSlicer/OrcaSlicer'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      run_id: ${{ steps.resolve.outputs.run_id }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      artifact: ${{ steps.resolve.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Pick the Build all run whose validator and commit this run uses
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SELF_HOSTED: ${{ vars.SELF_HOSTED }}
+        run: python3 scripts/profile_library.py resolve --event "$EVENT" --self-hosted "$SELF_HOSTED" | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    name: Build both channels
+    needs: resolve
+    if: needs.resolve.outputs.run_id != ''
+    # Follows whichever Linux leg of Build all built the validator, as slice_check_linux does.
+    runs-on: ${{ vars.SELF_HOSTED && 'orca-lnx-server' || 'ubuntu-24.04-arm' }}
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      built: ${{ steps.done.outputs.built }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+      RUN_ID: ${{ needs.resolve.outputs.run_id }}
+    steps:
+      # The script, schema and fixture come from this workflow's own commit; the profiles come from
+      # Build all's commit and the stable tag. Everything is fetched at depth 1.
+      - uses: actions/checkout@v7
+      - name: Check the publish tooling is main's
+        id: tooling
+        run: |
+          git fetch --no-tags --depth=1 origin main
+          python3 scripts/profile_library.py tooling --against FETCH_HEAD | tee -a "$GITHUB_OUTPUT"
+      - name: Stop on older tooling
+        if: steps.tooling.outputs.same != 'true'
+        run: echo "::notice::The publish tooling changed on main since this run started; the next run uses it."
+      - name: Download the profile validator
+        if: steps.tooling.outputs.same == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.resolve.outputs.artifact }}
+          run-id: ${{ needs.resolve.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: validator-bin
+      - name: Export and fold both channels
+        if: steps.tooling.outputs.same == 'true'
+        run: |
+          set -euo pipefail
+          validator="$PWD/validator-bin/OrcaSlicer_profile_validator"
+          chmod +x "$validator"
+          python3 scripts/profile_library.py check-validator --validator "$validator"
+
+          python3 -m venv "$RUNNER_TEMP/jsonschema"
+          "$RUNNER_TEMP/jsonschema/bin/pip" install --quiet check-jsonschema==0.40.0
+
+          tag="$(python3 scripts/profile_library.py latest-tag | sed -n 's/^tag=//p')"
+          git fetch --no-tags --depth=1 origin "$HEAD_SHA"
+          git fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+
+          out="$RUNNER_TEMP/library"
+          work="$RUNNER_TEMP/work"
+          mkdir -p "$out" "$work/current"
+          summary="$RUNNER_TEMP/summary.md"
+          printf '### Profile library\nBuild all run %s (%s), stable release %s\n\n' \
+            "$RUN_ID" "$HEAD_SHA" "$tag" > "$summary"
+          # The release's description and current files feed only this report; publish decides from
+          # the release itself, in its slot. A release that can't be read reports as having none.
+          gh release view profile-library --repo OrcaSlicer/orcaslicer-profiles --json body,assets \
+            > "$work/release.json" 2>/dev/null || echo '{}' > "$work/release.json"
+
+          for channel in nightly release; do
+            if [ "$channel" = nightly ]; then ref="$HEAD_SHA"; tag_args=(); else ref="$tag"; tag_args=(--tag "$tag"); fi
+            tree="$work/$channel"
+            mkdir -p "$tree"
+            git archive "$ref" resources/profiles resources/info version.inc | tar -x -C "$tree"
+            "$validator" -p "$tree/resources/profiles" --export-library "$work/raw-$channel.json" -l 1
+            version="$(python3 scripts/profile_library.py orca-version --version-inc "$tree/version.inc" | sed -n 's/^version=//p')"
+
+            current_args=()
+            asset="profile-library_$channel.json.gz"
+            if gh release download profile-library --repo OrcaSlicer/orcaslicer-profiles --pattern "$asset" --dir "$work/current" --clobber; then
+              current_args=(--current "$work/current/$asset")
+            else
+              echo "::notice::No current $asset could be read; the report counts it as changed."
+            fi
+            # Publish stamps above the version the description records, and checks the record against
+            # the release's asset list; the preview reads the same two.
+            recorded="$(python3 scripts/profile_library.py recorded --release "$work/release.json" \
+              --channel "$channel" | sed -n 's/^version=//p')"
+
+            python3 scripts/profile_library.py fold --raw "$work/raw-$channel.json" --channel "$channel" \
+              --orca-version "$version" --commit "$(git rev-parse "$ref^{commit}")" "${tag_args[@]}" \
+              "${current_args[@]}" --out "$out/$channel.json" | tee "$work/fold-$channel.txt"
+            # The schema requires version, which publish sets, so check a copy stamped now.
+            python3 scripts/profile_library.py stamp --in "$out/$channel.json" --recorded "$recorded" \
+              --out "$work/preview-$channel.json" | tee "$work/stamp-$channel.txt"
+            "$RUNNER_TEMP/jsonschema/bin/check-jsonschema" --schemafile scripts/profile_library.schema.json "$work/preview-$channel.json"
+
+            printf -- '- %s: %s, %s\n' "$channel" \
+              "$(sed -n 's/^changed=//p' "$work/fold-$channel.txt" | sed 's/true/changed/; s/false/unchanged/')" \
+              "a publish would be $(sed -n 's/^version=//p' "$work/stamp-$channel.txt")" >> "$summary"
+          done
+
+          cp scripts/profile_library.schema.json "$out/profile-library.schema.json"
+          cp scripts/tests/profile_library_fixture.json "$out/profile-library-fixture.json"
+          printf '{"run_attempt": "%s", "head_sha": "%s", "release_tag": "%s"}\n' \
+            "$GITHUB_RUN_ATTEMPT" "$HEAD_SHA" "$tag" > "$out/meta.json"
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the build
+        if: steps.tooling.outputs.same == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: profile-library-build
+          path: ${{ runner.temp }}/library
+          retention-days: 1
+          # A rerun of all jobs replaces the earlier attempt's build; publish checks the attempt.
+          overwrite: true
+      - name: Done
+        id: done
+        if: steps.tooling.outputs.same == 'true'
+        run: echo "built=true" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Publish
+    needs: [resolve, build]
+    # On main only: merge-delegation has no branch policy, so this keeps a dispatch of this file
+    # from another branch away from the App token.
+    if: needs.build.outputs.built == 'true' && github.ref == 'refs/heads/main' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    environment: merge-delegation
+    # Every queued publish runs, one at a time; each decides from the state it reads in its slot.
+    concurrency:
+      group: profile-library-publish
+      queue: max
+    permissions:
+      contents: read
+    steps:
+      # Runs no downloaded program: the script comes from this workflow's own commit, and the
+      # build's artifact is data.
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: profile-library-build
+          path: build-out
+      - name: Mint profiles-repo token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.PROFILES_APP_ID }}
+          private-key: ${{ secrets.PROFILES_APP_PRIVATE_KEY }}
+          owner: OrcaSlicer
+          repositories: orcaslicer-profiles
+      - name: Publish what changed
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          SOURCE_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin main
+          python3 scripts/profile_library.py publish --artifact-dir build-out --attempt "$GITHUB_RUN_ATTEMPT" \
+            --against FETCH_HEAD | tee -a "$GITHUB_STEP_SUMMARY"

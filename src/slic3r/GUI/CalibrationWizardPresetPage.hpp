@@ -256,9 +256,20 @@ public:
     NozzleVolumeType get_nozzle_volume_type(int extruder_id) const;
     ExtruderType get_extruder_type(int extruder_id) const;
 
+    // On a direct-connected rack (H3C) each slot feeds one hotend: its id code (0x10 + rack address), the
+    // "nozzle_pos" the printer keys calibration results by. -1 on other printers or with no hotend there.
+    int get_nozzle_pos_id_by_tray_id(int tray_id) const;
+    std::string get_nozzle_sn(int nozzle_pos_id) const;
+
 protected:
     void create_selection_panel(wxWindow* parent);
     void create_filament_list_panel(wxWindow* parent);
+    // One slot row (radio button, check box, filament combo box) added to a slot list. The calibration templates
+    // have 4 objects per extruder: rows 0-3 use model_index_base + row, later rows take a free object when the
+    // calibration starts (get_index_by_tray_id).
+    FilamentComboBox* add_filament_combobox_row(wxWindow* row_parent, wxSizer* rows_sizer, FilamentComboBoxList& list, int model_index_base);
+    // Adds rows until the list holds slot_count, for a unit that reports more slots than the list has.
+    void ensure_filament_combobox_rows(wxWindow* row_parent, wxSizer* rows_sizer, FilamentComboBoxList& list, int model_index_base, int slot_count);
     wxBoxSizer* create_ams_items_sizer(MachineObject* obj, wxPanel* ams_preview_panel, std::vector<AMSPreview*> &ams_preview_list, std::vector<AMSinfo> &ams_info, int nozzle_id);
 
     void init_selection_values();
@@ -326,6 +337,10 @@ protected:
     void create_multi_extruder_filament_list_panel(wxWindow *parent);
     void on_select_nozzle_volume_type(wxCommandEvent &evt, size_t extruder_id);
 
+    // direct-connected rack: name each slot's hotend and leave only those of the selected size and flow selectable
+    bool is_direct_connected_rack() const;
+    void update_filament_nozzle_info();
+
     Button *m_btn_sync{nullptr};
     Label* m_sync_button_text;
 
@@ -364,6 +379,7 @@ protected:
 
     ScalableButton*      m_ams_sync_button;
     FilamentComboBoxList m_filament_comboBox_list;
+    wxFlexGridSizer*     m_filament_fgSizer{nullptr};
 
 
     std::vector<AMSPreview*> m_ams_preview_list;

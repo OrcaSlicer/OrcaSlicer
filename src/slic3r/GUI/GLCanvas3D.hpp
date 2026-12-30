@@ -469,6 +469,7 @@ class GLCanvas3D
             int move_volume_idx{ -1 };
             bool move_requires_threshold{ false };
             Point move_start_threshold_position_2D{ Invalid_2D_Point };
+            Point camera_start_position_2D{ Invalid_2D_Point };
             // Orca: Keep the world-space point selected at the start of a mouse pan.
             std::optional<Vec3d> camera_pan_anchor;
         };
@@ -490,13 +491,21 @@ class GLCanvas3D
         }
         void set_start_position_3D_as_invalid() { drag.start_position_3D = Drag::Invalid_3D_Point; }
         void set_move_start_threshold_position_2D_as_invalid() { drag.move_start_threshold_position_2D = Drag::Invalid_2D_Point; }
+        void set_camera_start_position_2D_as_invalid() { drag.camera_start_position_2D = Drag::Invalid_2D_Point; }
 
         bool is_start_position_2D_defined() const { return (drag.start_position_2D != Drag::Invalid_2D_Point); }
         bool is_start_position_3D_defined() const { return (drag.start_position_3D != Drag::Invalid_3D_Point); }
         bool is_move_start_threshold_position_2D_defined() const { return (drag.move_start_threshold_position_2D != Drag::Invalid_2D_Point); }
-        bool is_move_threshold_met(const Point& mouse_pos) const {
-            return (std::abs(mouse_pos(0) - drag.move_start_threshold_position_2D(0)) > Drag::MoveThresholdPx)
-                || (std::abs(mouse_pos(1) - drag.move_start_threshold_position_2D(1)) > Drag::MoveThresholdPx);
+        static bool is_threshold_met(const Point& mouse_pos, const Point& start_pos) {
+            return (std::abs(mouse_pos(0) - start_pos(0)) > Drag::MoveThresholdPx)
+                || (std::abs(mouse_pos(1) - start_pos(1)) > Drag::MoveThresholdPx);
+        }
+        bool is_move_threshold_met(const Point& mouse_pos) const { return is_threshold_met(mouse_pos, drag.move_start_threshold_position_2D); }
+        // Pointer jitter during a plain click must not read as a camera drag, or it silently cancels
+        // the context menu. An undefined start position means the drag began elsewhere: assume a drag.
+        bool is_camera_drag_threshold_met(const Point& mouse_pos) const {
+            return drag.camera_start_position_2D == Drag::Invalid_2D_Point
+                || is_threshold_met(mouse_pos, drag.camera_start_position_2D);
         }
     };
 
@@ -710,6 +719,15 @@ public:
         Cross
     };
 
+    // Totals since the canvas was made, unlike the rates for the last second in RenderStats.
+    struct FrameCounts
+    {
+        uint64_t presented{ 0 }; // swapped to the screen
+        uint64_t scene{ 0 };     // drew the scene
+        uint64_t reused{ 0 };    // drew the cached scene instead
+        uint64_t unchanged{ 0 }; // reused, and identical to the frame on screen, so not presented
+    };
+
     struct ArrangeSettings
     {
         float distance           = 0.f;
@@ -765,8 +783,7 @@ private:
     bool m_in_render;
     // Set only during render_and_capture(): the frame is read back into it before the swap.
     wxImage* m_frame_capture{ nullptr };
-    // Frames presented so far; see presented_frames().
-    uint64_t m_presented_frames{ 0 };
+    FrameCounts m_frame_counts;
     // How many canvases are inside _render_frame() right now - see is_frame_in_progress().
     static int s_frames_in_progress;
     wxTimer m_timer;
@@ -1307,6 +1324,10 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
+    // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
+    float get_canvas_corner_height() const;
+    // What the one layer mode and preview menu buttons take at the bottom-right corner of the sliced preview.
+    float get_preview_toolbar_height() const;
     // Right edge, in canvas pixels, of the bottom-left corner the 3D navigator and the round
     // canvas buttons own. An overlay along the bottom edge starts past it.
     float get_canvas_toolbar_right() const;
@@ -1324,7 +1345,12 @@ public:
     bool render_and_capture(wxImage& out, std::string& err);
     // How many frames this canvas has presented. While it stays the same, the frame on screen is the last
     // one presented, so a recording can reuse its capture of it instead of drawing another.
-    uint64_t presented_frames() const { return m_presented_frames; }
+    uint64_t presented_frames() const { return m_frame_counts.presented; }
+    const FrameCounts& frame_counts() const { return m_frame_counts; }
+    // Whether the canvas is shown with rendering on and has a frame asked for that it has yet to draw.
+    bool has_frame_pending() const;
+    // The keys whose key-down a canvas has had and whose key-up none has had yet.
+    static const std::set<int>& keys_down();
     bool is_rendering_enabled()
     {
         return m_enable_render;
@@ -1454,6 +1480,8 @@ public:
     // Runs the Plater/Preview shortcut bound to chord, swallowing auto-repeats of one-shot
     // shortcuts; false when nothing is bound.
     bool handle_shortcut(const KeyChord& chord);
+    // handle_shortcut() for a key press another window received; repeat says whether it was an auto-repeat.
+    bool handle_forwarded_shortcut(const KeyChord& chord, bool repeat);
     void apply_selection_move(bool slow, bool camera_space);
     void apply_selection_rotate(double angle_z_rad);
     void finish_selection_edit();
@@ -1790,6 +1818,7 @@ private:
     void _render_assemble_view_toolbar() const;
     void _render_return_toolbar() const;
     void _render_canvas_toolbar();
+    void _render_preview_toolbar();
     void _render_section_view_panel(const ImVec2& bottom_left);
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;

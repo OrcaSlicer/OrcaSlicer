@@ -7,9 +7,9 @@
 #include "PrintConfig.hpp"
 #include "Config.hpp"
 #include <algorithm>
-#include <iterator>
 #include "libslic3r.h"
 #include "MultiNozzleUtils.hpp"
+#include "MachineTopology.hpp"
 #include <regex>
 #include <set>
 #include <sstream>
@@ -84,24 +84,24 @@ namespace FilamentGroupUtils
     }
 
 
-    // TODO: add explanation
-    std::vector<int> calc_max_group_size(const std::vector<std::map<int, int>>& ams_counts, bool ignore_ext_filament) {
-        // add default value to 2
-        std::vector<int>group_size(2, 0);
-        for (size_t idx = 0; idx < ams_counts.size(); ++idx) {
-            const auto& ams_count = ams_counts[idx];
-            for (auto iter = ams_count.begin(); iter != ams_count.end(); ++iter) {
-                group_size[idx] += iter->first * iter->second;
-            }
-        }
-
-        for (size_t idx = 0; idx < group_size.size(); ++idx) {
-            if (!ignore_ext_filament && group_size[idx] == 0)
-                group_size[idx] = 1;
-        }
-        return group_size;
+    std::vector<int> bambu_tool_capacities(const MachineTopology& topology, bool has_filament_switcher, int filament_count)
+    {
+        std::vector<int> capacities(std::max<size_t>(topology.tools.size(), 2), 1);
+        for (size_t idx = 0; idx < topology.tools.size(); ++idx)
+            capacities[idx] = std::max(topology.own_lanes(int(idx)), 1);
+        if (has_filament_switcher)
+            for (int& capacity : capacities)
+                capacity = std::max(capacity, filament_count);
+        return capacities;
     }
 
+    std::vector<int> reported_tool_capacities(const MachineTopology& topology)
+    {
+        std::vector<int> capacities(std::max<size_t>(topology.tools.size(), 2), 1);
+        for (size_t idx = 0; idx < topology.tools.size(); ++idx)
+            capacities[idx] = topology.lanes_reaching(int(idx)) + 1;
+        return capacities;
+    }
 
     std::vector<std::vector<MachineFilamentInfo>> build_full_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs)
     {
@@ -193,21 +193,11 @@ namespace FilamentGroupUtils
         return false;
     }
 
-    std::vector<std::vector<MachineFilamentInfo>> build_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs, const std::vector<std::map<int, int>>& ams_counts, bool ignore_ext_filament)
+    std::vector<std::vector<MachineFilamentInfo>> build_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs, size_t extruder_count, bool ignore_ext_filament)
     {
-        std::vector<std::vector<MachineFilamentInfo>> ret(2);
-        std::vector<int> ams_size(2, 0);
+        std::vector<std::vector<MachineFilamentInfo>> ret(std::max<size_t>(extruder_count, 2));
         std::vector<std::vector<MachineFilamentInfo>> full_machine_filaments = build_full_machine_filaments(filament_configs);
-        assert(full_machine_filaments.size() >= 2);
-        for (size_t idx = 0; idx < std::min(ams_counts.size(),ams_size.size()); ++idx) {
-            const auto& ams_count = ams_counts[idx];
-            for (auto iter = ams_count.begin(); iter != ams_count.end(); ++iter) {
-                ams_size[idx] += iter->first * iter->second;
-            }
-        }
-
-        assert(full_machine_filaments.size() >= ams_size.size());
-        for (size_t idx = 0; idx < std::min(ams_size.size(), full_machine_filaments.size()); ++idx) {
+        for (size_t idx = 0; idx < std::min(ret.size(), full_machine_filaments.size()); ++idx) {
             std::vector<MachineFilamentInfo> tmp;
             for (size_t j = 0; j < full_machine_filaments[idx].size(); ++j) {
                 auto& machine_filament = full_machine_filaments[idx][j];
@@ -229,46 +219,55 @@ namespace FilamentGroupUtils
         return ret;
     }
 
-    bool collect_unprintable_limits(const std::vector<std::set<int>>& physical_unprintables, const std::vector<std::set<int>>& geometric_unprintables, std::vector<std::set<int>>& unprintable_limits)
+    bool collect_unprintable_limits(const std::vector<std::set<int>>& physical_unprintables, const std::vector<std::set<int>>& geometric_unprintables, size_t extruder_count, std::vector<std::set<int>>& unprintable_limits)
     {
+        const size_t size = std::max<size_t>(extruder_count, 2);
         unprintable_limits.clear();
-        unprintable_limits.resize(2);
-        // resize unprintables to 2
+        unprintable_limits.resize(size);
         auto resized_physical_unprintables = physical_unprintables;
-        resized_physical_unprintables.resize(2);
+        resized_physical_unprintables.resize(size);
         auto resized_geometric_unprintables = geometric_unprintables;
-        resized_geometric_unprintables.resize(2);
+        resized_geometric_unprintables.resize(size);
 
         bool conflict = false;
-        conflict |= remove_intersection(resized_physical_unprintables[0], resized_physical_unprintables[1]);
-        conflict |= remove_intersection(resized_geometric_unprintables[0], resized_geometric_unprintables[1]);
+        conflict |= remove_shared(resized_physical_unprintables);
+        conflict |= remove_shared(resized_geometric_unprintables);
 
-        std::map<int, int>filament_unprintable_exts;
+        // Physical limits merge first, so they win a conflict.
+        std::map<int, std::set<int>> filament_unprintable_exts;
         for (auto& ext_unprintables : { resized_physical_unprintables,resized_geometric_unprintables }) {
-            for (int eid = 0; eid < ext_unprintables.size(); ++eid) {
-                for (int fid : ext_unprintables[eid]) {
-                    if (auto iter = filament_unprintable_exts.find(fid); iter != filament_unprintable_exts.end() && iter->second != eid)
-                        conflict = true;
-                    else
-                        filament_unprintable_exts[fid] = eid;
-                }
+            std::map<int, std::set<int>> source_exts;
+            for (int eid = 0; eid < (int)ext_unprintables.size(); ++eid)
+                for (int fid : ext_unprintables[eid])
+                    source_exts[fid].insert(eid);
+            for (auto& [fid, eids] : source_exts) {
+                std::set<int> merged = filament_unprintable_exts[fid];
+                merged.insert(eids.begin(), eids.end());
+                if (merged.size() == size)
+                    conflict = true;
+                else
+                    filament_unprintable_exts[fid] = std::move(merged);
             }
         }
-        for (auto& elem : filament_unprintable_exts)
-            unprintable_limits[elem.second].insert(elem.first);
+        for (auto& [fid, eids] : filament_unprintable_exts)
+            for (int eid : eids)
+                unprintable_limits[eid].insert(fid);
 
         return !conflict;
     }
 
-    bool remove_intersection(std::set<int>& a, std::set<int>& b) {
-        std::vector<int>intersection;
-        std::set_intersection(a.begin(), a.end(), b.begin(), b.end(), std::back_inserter(intersection));
-        bool have_intersection = !intersection.empty();
-        for (auto& item : intersection) {
-            a.erase(item);
-            b.erase(item);
-        }
-        return have_intersection;
+    bool remove_shared(std::vector<std::set<int>>& sets)
+    {
+        if (sets.size() < 2)
+            return false;
+        std::vector<int> shared;
+        for (int item : sets.front())
+            if (std::all_of(sets.begin() + 1, sets.end(), [item](const std::set<int>& s) { return s.count(item) > 0; }))
+                shared.emplace_back(item);
+        for (auto& s : sets)
+            for (int item : shared)
+                s.erase(item);
+        return !shared.empty();
     }
 
     void extract_indices(const std::vector<unsigned int>& used_filaments, const std::vector<std::set<int>>& unprintable_elems, std::vector<std::set<int>>& unprintable_idxs)
@@ -289,8 +288,7 @@ namespace FilamentGroupUtils
         // map the unprintable filaments to idx of used filaments , if not used ,just ignore
         std::vector<std::set<int>> unprintable_idxs;
         extract_indices(used_filaments, unprintable_elems, unprintable_idxs);
-        if (unprintable_idxs.size() > 1)
-            remove_intersection(unprintable_idxs[0], unprintable_idxs[1]);
+        remove_shared(unprintable_idxs);
 
         for (size_t idx = 0; idx < unprintable_idxs.size(); ++idx) {
             for (auto f : unprintable_idxs[idx])
@@ -306,9 +304,8 @@ namespace FilamentGroupUtils
         std::vector<std::set<int>>unprintable_idxs;
         // map the unprintable filaments to idx of used filaments , if not used ,just ignore
         extract_indices(used_filaments, unprintable_elems, unprintable_idxs);
-        // remove elems that cannot be printed in both extruder
-        if (unprintable_idxs.size() > 1)
-            remove_intersection(unprintable_idxs[0], unprintable_idxs[1]);
+        // remove elems that no extruder can print
+        remove_shared(unprintable_idxs);
 
         for (size_t group_id = 0; group_id < unprintable_idxs.size(); ++group_id)
             for (auto f : unprintable_idxs[group_id])

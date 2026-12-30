@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "VS30SC",
-	"model_id": "V300A",
+	"model_id": "volumic-vs30sc",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",

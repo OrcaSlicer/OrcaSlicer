@@ -18,6 +18,9 @@
 	"hot_plate_temp": [
 		"100"
 	],
+	"textured_plate_temp": [
+		"100"
+	],
 	"cool_plate_temp_initial_layer": [
 		"100"
 	],
@@ -25,6 +28,9 @@
 		"100"
 	],
 	"hot_plate_temp_initial_layer": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
 		"100"
 	],
 	"filament_max_volumetric_speed": [

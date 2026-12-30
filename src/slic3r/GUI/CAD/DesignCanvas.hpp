@@ -23,6 +23,7 @@
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
+#include "slic3r/GUI/CAD/DesignQuotes.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 
 class wxActivateEvent;
@@ -400,6 +401,11 @@ public:
     // The view's GL canvas, which MCP captures and sends input to as it does Prepare's.
     GLCanvas3D* gl_canvas() const { return m_canvas; }
 
+    // The body's dimensions drawn over the viewport (design_show_dimensions); the panel supplies the quotes.
+    DesignQuoteOverlay& quote_overlay() { return m_quotes; }
+    bool quotes_on() const { return m_quotes_on; }
+    void set_quotes_on(bool on) { m_quotes_on = on; request_repaint(); }
+
     void request_repaint();
     // Repaint synchronously, once the pending show/resize has settled. Needed when the
     // notebook re-shows the Design page: an invalidation issued while the page is still
@@ -469,6 +475,8 @@ private:
     // follow its frame, so it floated over other applications and outlived the tab.
     std::string   m_hud_last;
     wxString      m_status_hud_last;
+    DesignQuoteOverlay m_quotes;
+    bool          m_quotes_on{false};
     wxColour      m_status_hud_colour;   // wxNullColour: the overlay's own text colour
     void set_readout(const std::string& text);
     void render_hud();

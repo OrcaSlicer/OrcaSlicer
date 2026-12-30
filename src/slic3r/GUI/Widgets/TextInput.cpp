@@ -70,7 +70,15 @@ void TextInput::Create(wxWindow *     parent,
 {
         text_ctrl = nullptr;
     StaticBox::Create(parent, wxID_ANY, pos, size, style);
-    apply_input_corner_radius();
+    if (style & wxBORDER_NONE) {
+        // The enclosing control owns the shape of a borderless input.
+        // If there is no enclosing box and rounded corners are wanted,
+        // the caller can set them explicitly with SetCornerRadius().
+        radius = 0;
+        input_corner_radius = false;
+    } else {
+        apply_input_corner_radius();
+    }
     wxWindow::SetLabel(label);
     assert((style & wxRIGHT) == 0);
     style &= ~wxALIGN_MASK;

@@ -582,7 +582,7 @@ std::vector<double> gcode_layer_zs(const GCodeProcessorResult& result);
 // plate_list's layer_gcode of a plate's codes: [{z, layer, type, filament, color, gcode}] by height, z
 // rounded to the G-code's 0.001 mm; layer (1-based, as the slider numbers it) where `layer_zs` has a layer
 // at or above z, the slider's rule for a stored height; filament and color for a filament or colour
-// change, gcode for custom G-code.
+// change, gcode for custom G-code; inside_layer for a code of the moves slider, which runs inside its layer.
 nlohmann::json layer_gcode_json(const CustomGCode::Info& codes, const std::vector<double>& layer_zs);
 
 // The names plate_set_custom_gcode and plate_list give the types of layer codes: pause, custom, template,
@@ -596,8 +596,9 @@ CustomGCode::Type custom_gcode_type_from_name(const std::string& name);
 // rules of its menus: one code per layer, a template only when the printer has one (`has_template`), a
 // filament change only with two or more filaments, as many as the slider has (`filaments`, the slots now),
 // and while the slider offers it (else `no_filament_change` says why). Then the slider's own edits run:
-// delete, add, and on a layer with a code of the same type Edit Custom G-code or Change Filament. Returns
-// whether the codes changed; the slider then has their hand-over to the plater pending. Throws ToolFailure.
+// delete, add, and on a layer with a code of the same type Edit Custom G-code or Change Filament. Of the
+// codes inside layers, clear alone removes any. Returns whether the codes changed; the slider then has
+// their hand-over to the plater pending. Throws ToolFailure.
 bool edit_layer_gcode(IMSlider& slider, const nlohmann::json& args, int filaments, bool has_template,
                       const std::string& no_filament_change);
 
@@ -674,7 +675,7 @@ nlohmann::json view_state(Plater& plater);
 
 // The page of the main window's notebook that view_set's `tab` names, of `pages`, the notebook's page ids: the page
 // of one of the words of kTabWords (CommandCatalog.hpp), device being the page monitor; else the page of that id,
-// when no word names that page (a plugin's page, the web Device page); else nothing.
+// when no word names that page (a plugin's page); else nothing.
 std::optional<std::string> view_tab_page(const std::string& tab, const std::vector<std::string>& pages);
 
 // The camera view_set leaves, as its reply's camera_state and app_state.camera give it: type ("ortho"

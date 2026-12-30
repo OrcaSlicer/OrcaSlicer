@@ -12,7 +12,9 @@
 #include "libslic3r_version.h"
 #include <libslic3r/PrintConfig.hpp>
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -31,6 +33,8 @@
 #include <wx/utils.h>
 #include <wx/webview.h>
 
+#include <algorithm>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -38,6 +42,9 @@ class wxWindow;
 
 #ifdef __linux__
 #include <webkit2/webkit2.h>
+#endif
+#ifdef __APPLE__
+#include "slic3r/Utils/MacDarkMode.hpp"
 #endif
 
 namespace Slic3r {
@@ -118,6 +125,59 @@ static void inject_vue_resize_workaround(wxWebView *webView)
 }
 #endif
 
+static const char* const ZOOM_KEY = "printer_webview_zoom";
+
+// WKWebView and WebKitGTK leave zooming to the application, so the page asks for the zoom steps
+// through the "wx" message handler. WebView2 zooms on Ctrl+wheel itself and would handle the keys
+// too, but its Ctrl+0 returns to the zoom last set by SetZoomFactor(), the saved one, not to 100%.
+static void add_zoom_shortcuts(wxWebView *webView)
+{
+    webView->AddUserScript(
+        "(function() {"
+        "  function zoom(step) {"
+        "    if (window.wx) window.wx.postMessage('orca_zoom:' + step);"
+        "  }"
+        "  window.addEventListener('keydown', function(e) {"
+        "    if (!e.metaKey && !e.ctrlKey) return;"
+        "    var step = e.key === '-' ? -1 : (e.key === '=' || e.key === '+') ? 1 : e.key === '0' ? 0 : null;"
+        "    if (step === null) return;"
+        "    e.preventDefault();"
+        "    zoom(step);"
+        "  }, true);"
+#ifndef __WXMSW__
+        // A touchpad sends a stream of small wheel events, so take at most one step per 100 ms.
+        "  var last = 0;"
+        "  window.addEventListener('wheel', function(e) {"
+        "    if (!e.ctrlKey || e.deltaY === 0) return;"
+        "    e.preventDefault();"
+        "    if (e.timeStamp - last < 100) return;"
+        "    last = e.timeStamp;"
+        "    zoom(e.deltaY < 0 ? 1 : -1);"
+        "  }, { capture: true, passive: false });"
+#endif
+        "})();",
+        wxWEBVIEW_INJECT_AT_DOCUMENT_START
+    );
+}
+
+static double zoom_factor(wxWebView *webView)
+{
+#ifdef __APPLE__
+    return WKWebView_pageZoom(webView->GetNativeBackend());
+#else
+    return webView->GetZoomFactor();
+#endif
+}
+
+static void set_zoom_factor(wxWebView *webView, double zoom)
+{
+#ifdef __APPLE__
+    WKWebView_setPageZoom(webView->GetNativeBackend(), zoom);
+#else
+    webView->SetZoomFactor(zoom);
+#endif
+}
+
 // The strings of the page shown when the printer has no connection set up
 // (resources/web/orca/missing_connection.html), keyed by its data-i18n ids.
 static void add_page_strings(wxWebView *webView)
@@ -127,9 +187,14 @@ static void add_page_strings(wxWebView *webView)
         {"printer_connection_setup", _u8L("Please set up your printer connection to view the device.")},
     };
     webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
+    // Stamps data-orca-theme before first paint; the view is in g_webviews, so a theme change reloads it.
+    // This view also shows third-party printer UIs (OctoPrint, Fluidd, Mainsail), so the theme is
+    // limited to Orca's own local pages.
+    webView->AddUserScript(wxString::FromUTF8(
+        "if(location.protocol==='file:'){" + WebViewHostDialog::theme_user_script() + "}"));
 }
 
-PrinterWebView::PrinterWebView(wxWindow *parent)
+PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
     , m_browser(nullptr)
     , m_zoomFactor(100)
@@ -137,6 +202,7 @@ PrinterWebView::PrinterWebView(wxWindow *parent)
     , m_apikey_sent(false)
     , m_url_deferred()
     , m_handler(std::make_unique<PrinterWebViewHandler>(*this))
+    , m_agent_view(agent_view)
  {
 
     wxBoxSizer* topsizer = new wxBoxSizer(wxVERTICAL);
@@ -184,6 +250,7 @@ void PrinterWebView::create_browser()
 {
     m_browser = WebView::CreateWebView(this, "");
     add_page_strings(m_browser);
+    add_zoom_shortcuts(m_browser);
 
 #ifdef __linux__
     inject_vue_resize_workaround(m_browser);
@@ -213,6 +280,8 @@ void PrinterWebView::reset_browser()
     m_apikey_sent  = false;
     m_url_loaded   = false;
     m_url_deferred = m_url;
+    m_agent_loading = false;
+    m_agent_attempted = false;
 }
 
 // Same lookup as create_printer_webview_handler().
@@ -235,6 +304,8 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     m_url = url;
     m_apikey = apikey;
     m_host_type = host_type;
+    // WebView2 drops the zoom the user set on the page when it navigates.
+    save_zoom();
     m_apikey_sent = false;
     m_url_loaded = false;
     m_handler = create_printer_webview_handler(*this);
@@ -253,12 +324,45 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     UpdateState();
 }
 
+void PrinterWebView::load_agent_url(const wxString& url)
+{
+    if (url == m_url)
+        return;
+    clear_agent_page();
+    m_url = url;
+    m_url_deferred = url;
+    m_url_loaded = false;
+    if (!url.empty() && IsShownOnScreen()) {
+        m_agent_loading = true;
+        m_agent_attempted = true;
+        m_browser->LoadURL(url);
+    }
+}
+
+void PrinterWebView::clear_agent_page()
+{
+    if (m_url.empty())
+        return;
+    m_url.clear();
+    m_url_deferred.clear();
+    // Navigation to about:blank is asynchronous. Hide and replace the old browser
+    // immediately so its printer page cannot remain visible during a switch.
+    m_browser->Hide();
+    reset_browser();
+}
+
 bool PrinterWebView::Show(bool show)
 {
     if (show && std::exchange(m_reset_on_show, false))
         reset_browser();
-    if (show && !m_url_deferred.empty()) {
-        m_browser->LoadURL(m_url_deferred);
+    if (show && !m_url_deferred.empty() &&
+        (!m_agent_view || (!m_agent_loading && (!m_agent_attempted || !IsShown())))) {
+        const wxString url = m_url_deferred;
+        if (m_agent_view) {
+            m_agent_loading = true;
+            m_agent_attempted = true;
+        }
+        m_browser->LoadURL(url);
         //ORCA: m_url_deferred will be cleared on load success
         //m_url_deferred.clear();
     }
@@ -268,6 +372,33 @@ bool PrinterWebView::Show(bool show)
 void PrinterWebView::reload()
 {
     m_browser->Reload();
+}
+
+void PrinterWebView::save_zoom()
+{
+    // Before a page has loaded, WebView2 may not have created the controller GetZoomFactor() reads.
+    if (!m_url_loaded)
+        return;
+    // The stub used when no web view backend is available reports 0.
+    if (const double zoom = zoom_factor(m_browser); zoom > 0.)
+        wxGetApp().app_config->set(ZOOM_KEY, float_to_string_decimal_point(zoom));
+}
+
+void PrinterWebView::step_zoom(int step)
+{
+    // The zoom levels of Chromium-based browsers, WebView2 included.
+    static constexpr double levels[] = {0.25, 1. / 3., 0.5, 2. / 3., 0.75, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 2.5, 3., 4., 5.};
+    const double zoom = zoom_factor(m_browser);
+    double next = 1.;
+    if (step > 0) {
+        const auto it = std::upper_bound(std::begin(levels), std::end(levels), zoom + 0.001);
+        next = it == std::end(levels) ? *std::prev(it) : *it;
+    } else if (step < 0) {
+        const auto it = std::lower_bound(std::begin(levels), std::end(levels), zoom - 0.001);
+        next = it == std::begin(levels) ? *it : *std::prev(it);
+    }
+    set_zoom_factor(m_browser, next);
+    save_zoom();
 }
 
 void PrinterWebView::update_mode()
@@ -308,6 +439,11 @@ void PrinterWebView::SendAPIKey()
                                        m_apikey);
     m_browser->RemoveAllUserScripts();
     
+#ifdef __WXGTK__
+    // WebKitGTK keeps the handler and loses only its window.wx alias. Adding the handler again would
+    // connect a second signal handler, which delivers every message twice.
+    m_browser->AddUserScript("window.wx = window.webkit.messageHandlers.wx;");
+#else
     // RemoveAllUserScripts causes WebView to forget about our script message handler, 
     // so re-add it here.
     m_browser->RemoveScriptMessageHandler("wx");
@@ -315,12 +451,14 @@ void PrinterWebView::SendAPIKey()
     WebView::MarkScriptMessageHandlerAdded(m_browser);
     if (!m_browser->AddScriptMessageHandler("wx"))
         wxLogError("Could not add script message handler");
+#endif
 
 #ifdef __linux__
     // Re-inject the vue-resize/WebKitGTK workaround that RemoveAllUserScripts just cleared.
     inject_vue_resize_workaround(m_browser);
 #endif
     add_page_strings(m_browser);
+    add_zoom_shortcuts(m_browser);
 
     m_browser->AddUserScript(script);
     m_browser->Reload();
@@ -356,6 +494,9 @@ void PrinterWebView::OnError(wxWebViewEvent &evt)
         break;
       }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": error loading page %1% %2% %3% %4%") %evt.GetURL() %evt.GetTarget() %e %evt.GetString();
+    // Some wx backends do not set the event object, but all supply the browser's id.
+    if (m_agent_view && evt.GetId() == m_browser->GetId() && m_agent_loading)
+        m_agent_loading = false;
 }
 
 void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
@@ -363,9 +504,21 @@ void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
     // The web view's initial empty document (about:blank on WebKit) is not the requested page.
     if (evt.GetURL().IsEmpty() || evt.GetURL() == "about:blank")
         return;
+    if (m_agent_view) {
+        if (evt.GetId() == m_browser->GetId() && m_agent_loading) {
+            m_agent_loading = false;
+            m_url_loaded = true;
+            m_url_deferred.clear();
+        }
+        return;
+    }
     //ORCA: url loaded successfully, safe to clear
     m_url_deferred.clear();
-    m_url_loaded = true;
+    // WebView2 also reports in-page route changes as loads, and the zoom set here lasts across navigations.
+    if (!std::exchange(m_url_loaded, true)) {
+        if (const double zoom = string_to_double_decimal_point(wxGetApp().app_config->get(ZOOM_KEY)); zoom > 0.)
+            set_zoom_factor(m_browser, zoom);
+    }
     SendAPIKey();
   
     if (m_handler != nullptr) {
@@ -384,6 +537,11 @@ void PrinterWebView::OnNewWindow(wxWebViewEvent& evt)
 
 void PrinterWebView::OnScriptMessage(wxWebViewEvent& evt)
 {
+  long step = 0;
+  if (wxString arg; evt.GetString().StartsWith("orca_zoom:", &arg) && arg.ToLong(&step)) {
+    step_zoom(int(step));
+    return;
+  }
   if (m_handler != nullptr)
     m_handler->on_script_message(evt);
 }

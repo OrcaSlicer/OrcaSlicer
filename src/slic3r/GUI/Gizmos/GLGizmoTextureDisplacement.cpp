@@ -6,6 +6,7 @@
 #include <boost/log/trivial.hpp>
 
 #include "ColorSpaceConvert.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
@@ -673,11 +674,10 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
 
     // Once anything is painted, m_preview_glmodel holds the true displaced result (same algorithm
     // Bake uses). The untouched original topology (what render_triangles() draws) coincides exactly
-    // with it everywhere except the displaced area, so both can be drawn: the real preview geometry
-    // first, then the selectors' highlight with a small depth bias so it wins the depth test on the
+    // with it everywhere except the displaced area, so both can be drawn: the real preview geometry,
+    // and the selectors' highlight with a small depth bias so it wins the depth test on the
     // coincident surface. Where the surface has actually been displaced, the raised preview geometry
-    // legitimately occludes the flat highlight - that visible relief is itself the "this is painted"
-    // indicator in that area.
+    // stands in front of the flat highlight, so during a stroke it is drawn see-through.
     //
     // The shaded preview never actually moves geometry (it only shades), so its depth is identical to
     // the highlight's *everywhere*: the depth-biased opaque highlight would win the depth test across the
@@ -756,13 +756,18 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
         render_triangles(selection, previewed);
         textured_selector_drawn = false;
     } else if (use_true_preview) {
-        render_preview_mesh();
+        // While painting, draw preview see-through and after highlight, which existing relief would otherwise hide
+        const bool see_through = is_painting() && m_debug_stage < 0;
+        if (!see_through)
+            render_preview_mesh();
         glsafe(::glEnable(GL_POLYGON_OFFSET_FILL));
         glsafe(::glPolygonOffset(-1.0f, -1.0f));
         // Without paint feedback, only the parts with no preview over them: render_preview_mesh() draws
         // the rest.
         render_triangles(selection, paint_feedback ? std::vector<const ModelVolume *>{} : previewed);
         glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
+        if (see_through)
+            render_preview_mesh(0.35f);
         textured_selector_drawn = paint_feedback;
     } else {
         // render_triangles() *is* the model in a painter gizmo (it draws every model-part volume with the
@@ -790,8 +795,15 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     // preview, the highlight is the selectors' own, except during a stroke over the colour paint: the paint
     // there is not flushed yet, so the colours are still drawn over the stroke's highlight.
     const bool preview_drawn = use_shaded || use_true_preview;
-    if (show_paint_overlay && (preview_drawn ? paint_feedback : painted_colors_drawn && is_painting()))
+    if (show_paint_overlay && (preview_drawn ? paint_feedback : painted_colors_drawn && is_painting())) {
+        // GLModel::render() re-sets "uniform_color" from the model's own color just before drawing, so the
+        // color is set on the model rather than as a uniform.
+        // ORCA: the tint takes the color of the brush
+        ColorRGBA tint = ui_colors().enforcer;
+        tint.a(0.38f);
+        m_paint_overlay_glmodel.set_color(tint);
         render_paint_overlay(m_paint_overlay_glmodel);
+    }
 
     // A fill tool's contour is drawn with the selectors, under the colour paint drawn since - which covers it
     // on a steep face, where the paint's slope-scaled offset outruns the contour's fixed one. Put it back on top,
@@ -1266,7 +1278,7 @@ void GLGizmoTextureDisplacement::render_seam_overlay()
     shader->stop_using();
 }
 
-void GLGizmoTextureDisplacement::render_preview_mesh()
+void GLGizmoTextureDisplacement::render_preview_mesh(float alpha)
 {
     const ModelObject *mo = m_c->selection_info()->model_object();
     if (mo == nullptr)
@@ -1281,6 +1293,11 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
     const Camera      &camera          = wxGetApp().plater()->get_camera();
     const Transform3d &view_matrix     = camera.get_view_matrix();
 
+    const auto faded = [alpha](ColorRGBA color) {
+        color.a(color.a() * alpha);
+        return color;
+    };
+
     shader->start_using();
     // Each part is drawn through its own matrix: a multibody object's parts sit in different places
     // inside the object, so one matrix for all of them would pile every preview onto the first part.
@@ -1294,22 +1311,43 @@ void GLGizmoTextureDisplacement::render_preview_mesh()
                                             trafo_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
         shader->set_uniform("view_normal_matrix", view_normal_matrix);
         if (runs.empty()) {
+            const ColorRGBA own = model.get_color();
+            model.set_color(faded(own));
             model.render();
+            model.set_color(own);
         } else {
             // set_color() writes the uniform the shader reads, so one call per group is all the
             // per-triangle colour this needs.
             for (const PreviewColorRun &run : runs) {
-                model.set_color(run.color);
+                model.set_color(faded(run.color));
                 model.render(run.range, shader);
             }
         }
     };
+    const auto draw_all = [&]() {
+        if (const ModelVolume *owner = texture_volume(); owner != nullptr)
+            draw(*owner, m_preview_glmodel, m_preview_color_runs);
+        for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
+            if (const ModelVolume *part = preview_part(*preview); part != nullptr)
+                draw(*part, preview->glmodel, preview->color_runs);
+    };
 
-    if (const ModelVolume *owner = texture_volume(); owner != nullptr)
-        draw(*owner, m_preview_glmodel, m_preview_color_runs);
-    for (const std::unique_ptr<PartPreview> &preview : m_part_previews)
-        if (const ModelVolume *part = preview_part(*preview); part != nullptr)
-            draw(*part, preview->glmodel, preview->color_runs);
+    GLint depth_func = GL_LESS;
+    if (alpha < 1.f) {
+        // Depth only first, so overlapping relief blends as one layer whatever the triangle order.
+        glsafe(::glGetIntegerv(GL_DEPTH_FUNC, &depth_func));
+        glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+        draw_all();
+        glsafe(::glDepthFunc(GL_LEQUAL));
+        // No alpha writes: destination alpha stays 1, so a compositor (Wayland) does not see the
+        // canvas as transparent here.
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_FALSE));
+    }
+    draw_all();
+    if (alpha < 1.f) {
+        glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+        glsafe(::glDepthFunc(GLenum(depth_func)));
+    }
     shader->stop_using();
 }
 
@@ -1987,6 +2025,7 @@ bool GLGizmoTextureDisplacement::render_painted_colors(bool whole_stack)
     shader->set_uniform("volume_world_matrix", trafo_matrix);
     shader->set_uniform("volume_mirrored", trafo_matrix.matrix().determinant() < 0.);
     shader->set_uniform("slope.actived", m_parent.is_using_slope());
+    shader->set_uniform("overhang_color", ui_colors().overhang);
     shader->set_uniform("slope.volume_world_normal_matrix", Matrix3f(normal_matrix.cast<float>()));
     shader->set_uniform("slope.normal_z", float(-std::cos(Geometry::deg2rad(get_highlight_angle_limit_deg()))));
     shader->set_uniform("slope.up_direction", get_tilt_up_direction());
@@ -2040,9 +2079,6 @@ void GLGizmoTextureDisplacement::rebuild_paint_overlay()
     init_data.reserve_indices(patch.indices.size() * 3);
     append_paint_patch(init_data, patch, displaced);
     m_paint_overlay_glmodel.init_from(std::move(init_data));
-    // GLModel::render() re-sets "uniform_color" from this field just before drawing, so the colour
-    // has to be set here rather than as a uniform at draw time.
-    m_paint_overlay_glmodel.set_color(ColorRGBA(0.16f, 0.79f, 0.35f, 0.38f));
 }
 
 void GLGizmoTextureDisplacement::render_paint_overlay(GLModel &overlay)
@@ -3957,10 +3993,6 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
     // still on: a new set of selectors has none.
     m_seed_fill_last_mesh_id = -1;
 
-    std::vector<ColorRGBA> ebt_colors;
-    ebt_colors.push_back(GLVolume::NEUTRAL_COLOR);
-    ebt_colors.push_back(TriangleSelectorGUI::enforcers_color);
-    ebt_colors.push_back(TriangleSelectorGUI::blockers_color);
     m_selectors_stale = false;
     for (const ModelVolume *mv : mo->volumes) {
         if (!mv->is_model_part())
@@ -3981,7 +4013,7 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
                 m_selectors_stale = true;
                 break;
             }
-        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors));
+        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh));
         // The mask uses a single state (ENFORCER): a higher state in the file is reset to NONE.
         m_triangle_selectors.back()->deserialize(data, false, EnforcerBlockerType::ENFORCER);
         m_triangle_selectors.back()->request_update_render_data();
@@ -6404,21 +6436,12 @@ void GLGizmoTextureDisplacement::smooth_model()
     Plater *plater = wxGetApp().plater();
     Plater::TakeSnapshot snapshot(plater, _u8L("Smooth texture displacement"), UndoRedo::SnapshotType::GizmoAction);
 
-    // No save/restore-painting dance here, unlike subdivide and remesh: smoothing only moves vertices,
-    // it does not touch the triangle list, so every paint channel still refers to exactly the triangles
-    // it did before. set_mesh() clears the extra facets, so this saves and puts back the
-    // texture-displacement masks verbatim - no remap needed, and none of them is lost.
-    std::optional<TriangleSelector::SavedPainting>                    saved_painting = mv->save_painting();
-    std::array<TriangleSelector::TriangleSplittingData, TEXTURE_DISPLACEMENT_MAX_LAYERS> saved_texture;
-    for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
-        saved_texture[size_t(i)] = mv->texture_displacement_facet(i).get_data();
-
+    // No save/restore-painting here, unlike subdivide and remesh: smoothing only moves vertices and keeps
+    // the triangle list, so every paint channel, texture-displacement mask and the UV channel still refer
+    // to the same triangles, and set_mesh() leaves them all in place.
     mv->set_mesh(TriangleMesh(std::move(smoothed)));
     mv->set_new_unique_id();
     mv->calculate_convex_hull();
-    mv->restore_painting(saved_painting);
-    for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
-        mv->texture_displacement_facet(i).set_data(std::move(saved_texture[size_t(i)]));
 
     if (ObjectList *obj_list = wxGetApp().obj_list()) {
         const ModelObjectPtrs &objs = plater->model().objects;

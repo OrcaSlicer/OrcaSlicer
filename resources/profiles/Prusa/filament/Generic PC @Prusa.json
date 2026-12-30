@@ -43,7 +43,7 @@
 		"0"
 	],
 	"textured_plate_temp": [
-		"45"
+		"100"
 	],
 	"filament_multitool_ramming_flow": [
 		"10",
@@ -62,7 +62,7 @@
 		"18"
 	],
 	"textured_plate_temp_initial_layer": [
-		"45"
+		"100"
 	],
 	"filament_multitool_ramming_volume": [
 		"10",

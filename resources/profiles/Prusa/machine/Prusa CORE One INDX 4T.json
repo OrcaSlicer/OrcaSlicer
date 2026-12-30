@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Prusa CORE One INDX 4T",
-	"model_id": "prusa_coreone_indx_4t",
+	"model_id": "prusa-prusa-core-one-indx-4t",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Prusa",

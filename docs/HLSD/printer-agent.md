@@ -75,12 +75,42 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - printer subscriptions and callbacks;
 - print operations;
 - filament synchronization;
-- camera capability and local camera URL reporting;
+- camera capability and local camera URL reporting, the camera list and selection, and camera
+  orientation;
+- optional device-scoped web interface URL reporting;
 - printer command methods.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
 other printer-agent implementations registered by the application. A printer agent may use either
 the cloud agent, a direct LAN connection, or both.
+
+#### Cameras
+
+`get_camera_stream_mode()`, `get_camera_url()` and `get_camera_orientation()` describe the camera the
+Device tab plays. An agent for a printer with several cameras also lists them with `get_cameras()`, a
+vector of `CameraInfo`:
+
+- `name` is shown in the camera picker; when it is empty the Device tab labels the camera with the
+  translated "Camera N";
+- `uid` is stable across connections and never shown; the Device tab saves it per printer to restore
+  the user's choice on the next connection, falling back to `name` when it is empty;
+- `mode`, `url` and `orientation` are the same values the single-camera getters return for it.
+
+`get_selected_camera_index()` is the index in `get_cameras()` that the single-camera getters describe,
+and `select_camera(index)` changes it, returning whether the selection changed. The Device tab shows the
+camera picker only when the list has more than one camera, and restarts playback on the newly selected
+camera when one was playing. The defaults list no cameras, so agents with one camera need not implement
+them.
+
+`CameraOrientation` describes how a camera is mounted: its picture is turned clockwise by `rotation`
+degrees (0, 90, 180 or 270), then mirrored by `flip_horizontal` and `flip_vertical`, matching
+Moonraker's webcam settings and the web frontends. `wxMediaCtrl3` applies it to every decoded frame of
+a stream it plays and reports the turned video size, while `WebMediaController` applies the same order
+with CSS. The default is the identity orientation. The minimum stream width check in `MediaPlayCtrl`
+uses the width the camera sends, before rotation, so a camera turned a quarter is not rejected.
+
+The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
+Moonraker returns the connected host and scheme, including the connection port when present.
 
 ### `ICloudServiceAgent`
 
@@ -198,6 +228,45 @@ status is intentionally optional:
 The Python camera binding exposes HTTP, HTTPS, RTSP, and HTTP-snapshot modes. WebRTC remains a
 built-in C++ camera mode, but is not exposed as a Python mode because the current Python capability
 does not provide the corresponding cloud signaling-channel contract.
+
+### Device panel capabilities
+
+Agents can advertise `print.support_chamber_temp_display` alongside the numeric `print.chamber_temper`
+to display the measured chamber temperature, independently of target-temperature control. The Device
+panel also accepts the optional boolean `print.support_external_spool`. A value of false omits the
+external spool from the AMS panel; it defaults to true for compatibility with existing agents.
+As with other device capabilities, partial status updates retain the last reported value. Real AMS
+slots remain available in either case.
+
+An agent whose printer has a chamber heater can make the chamber temperature editable: while it reports the
+boolean `print.support_chamber_temp_edit`, the range `print.support_chamber_temp_edit_range`
+(`[min, max]`) and the target `print.ctt`, the Device tab sends
+`{ "print": { "command": "set_ctt", "ctt_val": <target> } }`, where 0 turns the heater off even when `min`
+is higher. The agent reports the boolean as false once the printer no longer has the heater.
+`MoonrakerPrinterAgent` reads `min` from the heater's section of Klipper's configuration on connecting,
+since Klipper refuses a lower target.
+
+An agent for a printer with heated filament boxes whose target temperature is set directly, such as the
+Qidi Box, can report them in the optional `print.filament_box_heaters` array of
+`{ "id", "temp", "target", "max" }` objects, one per box, with integer values. The Device tab shows a
+temperature control for the first one below the chamber's while it is reported, and sends
+`{ "print": { "command": "set_filament_box_temp", "id": <id>, "temp": <target> } }`, where 0 turns the
+heater off. `QidiPrinterAgent` reports only the first Qidi Box.
+
+An agent for a printer with several toolheads that are not a Bambu `DevExtderSystem`, such as a Klipper
+toolchanger, can report them in the optional `print.toolheads` object, which `DevAgentToolheads` parses
+separately from the Bambu extruder system:
+
+- `list` is an array of `{ "id", "temp", "target" }` objects, one per toolhead, with integer values; at
+  most `DevAgentToolheads::MAX_TOOLHEADS` are shown;
+- `active` is the id of the active toolhead, defaulting to the first listed;
+- `switch_state` is a `DevExtderSwitchState` value: 0 idle, 1 busy, 2 switching, 3 the last switch failed.
+
+When toolheads are reported, the Device tab shows a toolhead selector and sends
+`{ "print": { "command": "select_extruder", "extruder_index": <id> } }` when the user picks one. The
+agent reports `switch_state` as switching while the change runs, then the new `active` toolhead, or
+the failed state when the printer refuses the change. The Device tab treats the switch as ended when
+`active` changes, switching stops, or the switch fails.
 
 ## Camera playback boundary
 

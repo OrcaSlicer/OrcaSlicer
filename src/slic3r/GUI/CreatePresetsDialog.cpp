@@ -6,6 +6,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/log/trivial.hpp>
 #include <string>
+#include <tuple>
 #include <cctype>
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstddef>
@@ -1046,7 +1047,25 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         std::vector<std::pair<std::string, Preset *>> printer_name_to_filament_preset;
         if (iter != m_filament_choice_map.end()) {
             std::unordered_map<std::string, float> nozzle_diameter = nozzle_diameter_map;
-            for (Preset* preset : iter->second) {
+            // List each printer once: the first preset to reach a printer keeps it.
+            // Order: selected filament first (a user preset detached from a system one shares its filament_id),
+            // then printer-specific presets, then generic ones (empty "compatible_printers" list), preset name settles the rest
+            auto filament_name = [](const Preset *preset) { return preset->name.substr(0, preset->name.find(" @")); };
+            // Combo box entry is filament name, followed by "_N" if another filament_id has the same name
+            // (e.g. a user preset from cloud or one saved before system filament ids were changed)
+            std::string selected_name = into_u8(filament_type);
+            if (std::none_of(iter->second.begin(), iter->second.end(), [&](const Preset *preset) { return filament_name(preset) == selected_name; }))
+                selected_name = selected_name.substr(0, selected_name.rfind('_'));
+            auto rank = [&selected_name, &filament_name](Preset *preset) {
+                auto compatible_printers = preset->config.option<ConfigOptionStrings>("compatible_printers");
+                bool is_other_filament   = filament_name(preset) != selected_name;
+                bool is_generic          = !compatible_printers || compatible_printers->values.empty();
+                return std::tuple<bool, bool, const std::string &>(is_other_filament, is_generic, preset->name);
+            };
+            std::vector<Preset *> presets = iter->second;
+            std::sort(presets.begin(), presets.end(), [&rank](Preset *a, Preset *b) { return rank(a) < rank(b); });
+            std::set<std::string> listed_printers;
+            for (Preset* preset : presets) {
                 auto compatible_printers = preset->config.option<ConfigOptionStrings>("compatible_printers", true);
                 if (!compatible_printers || compatible_printers->values.empty()) {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "there is a preset has no compatible printers and the preset name is: " << preset->name;
@@ -1058,6 +1077,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
                                 << __FUNCTION__ << " compatible printer nozzle encounter exception and name is: " << visible_printer;
                             continue;
                         }
+                        if (!listed_printers.insert(visible_printer).second) continue;
                         // Add to the list of available printer-preset pairs
                         printer_name_to_filament_preset.push_back(std::make_pair(visible_printer, preset));
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "show compatible printer name: " << visible_printer
@@ -1077,6 +1097,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " compatible printer nozzle encounter exception and name is: " << compatible_printer_name;
                         continue;
                     }
+                    if (!listed_printers.insert(compatible_printer_name).second) continue;
                     printer_name_to_filament_preset.push_back(std::make_pair(compatible_printer_name,preset));
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "show compatible printer name: " << compatible_printer_name << "and preset name is: " << preset;
                 }
@@ -3370,7 +3391,9 @@ bool CreatePrinterPresetDialog::save_printable_area_config(Preset *preset)
         assert(m_printer_name_to_preset.end() != itor);
         if (m_printer_name_to_preset.end() != itor) {
             std::shared_ptr<Preset> printer_preset = itor->second;
-            std::vector<std::string> keys = {"printable_area", "printable_height", "bed_custom_model", "bed_custom_texture"};
+            // The bed files may be printer asset pack references, so the packs and manifest come along.
+            std::vector<std::string> keys = {"printable_area", "printable_height", "bed_custom_model", "bed_custom_texture",
+                                             "printer_asset_plugins", "printer_plugins"};
             config.apply_only(printer_preset->config, keys, true);
         }
     }
@@ -3966,30 +3989,19 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
             m_preset.clear();
             PresetBundle *preset_bundle = wxGetApp().preset_bundle;
             this->Freeze();
-            if (export_type == m_exprot_type.preset_bundle) {
-                for (std::pair<std::string, Preset *> preset : m_printer_presets) {
-                    std::string preset_name = preset.first;
-                    //printer preset mast have user's filament or process preset or printer preset is user preset
-                    if (m_filament_presets.find(preset_name) == m_filament_presets.end() && m_process_presets.find(preset_name) == m_process_presets.end() && preset.second->is_system) continue;
-                    wxString printer_name = wxString::FromUTF8(preset_name);
-                    m_preset_sizer->Add(create_checkbox(m_presets_window, preset.second, printer_name, m_preset), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(5));
+            if (export_type == m_exprot_type.preset_bundle || export_type == m_exprot_type.printer_preset) {
+                for (const auto &[name, preset] : m_printer_presets) {
+                    wxString printer_name = from_u8(name);
+                    m_preset_sizer->Add(create_checkbox(m_presets_window, preset, printer_name, m_preset), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(5));
                 }
-                m_serial_text->SetLabel(_L("Only display printers with changes to printer, filament, and process presets are displayed."));
-            }else if (export_type == m_exprot_type.filament_bundle) {
+                m_serial_text->SetLabel(_L("User presets"));
+            } else if (export_type == m_exprot_type.filament_bundle) {
                 for (std::pair<std::string, std::vector<std::pair<std::string, Preset*>>> filament_name_to_preset : m_filament_name_to_presets) {
                     if (filament_name_to_preset.second.empty()) continue;
                     wxString filament_name = wxString::FromUTF8(filament_name_to_preset.first);
                     m_preset_sizer->Add(create_checkbox(m_presets_window, filament_name, m_printer_name), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(5));
                 }
                 m_serial_text->SetLabel(_L("Only display the filament names with changes to filament presets."));
-            } else if (export_type == m_exprot_type.printer_preset) {
-                for (std::pair<std::string, Preset *> preset : m_printer_presets) {
-                    if (preset.second->is_system) continue;
-                    wxString printer_name = wxString::FromUTF8(preset.first);
-                    m_preset_sizer->Add(create_checkbox(m_presets_window, preset.second, printer_name, m_preset), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT,
-                                        FromDIP(5));
-                }
-                m_serial_text->SetLabel(_L("Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."));
             } else if (export_type == m_exprot_type.filament_preset) {
                 for (std::pair<std::string, std::vector<std::pair<std::string, Preset *>>> filament_name_to_preset : m_filament_name_to_presets) {
                     if (filament_name_to_preset.second.empty()) continue;
@@ -4482,28 +4494,22 @@ void ExportConfigsDialog::data_init()
 
     const std::deque<Preset> & printer_presets = preset_bundle.printers.get_presets();
     for (const Preset &printer_preset : printer_presets) {
-
-        std::string preset_name        = printer_preset.name;
-        if (!printer_preset.is_visible || printer_preset.is_default || printer_preset.is_project_embedded) continue;
+        const bool user_printer = printer_preset.is_user();
+        if (!printer_preset.is_visible || (!user_printer && !printer_preset.is_system)) continue;
+        const std::string &preset_name = printer_preset.name;
         if (preset_bundle.printers.select_preset_by_name(preset_name, true)) {
             preset_bundle.update_compatible(PresetSelectCompatibleType::Always);
 
-            const std::deque<Preset> &filament_presets = preset_bundle.filaments.get_presets();
-            for (const Preset &filament_preset : filament_presets) {
-                if (!filament_preset.is_user()) continue;
-                if (filament_preset.is_compatible) {
-                    Preset *new_filament_preset = new Preset(filament_preset);
-                    m_filament_presets[preset_name].push_back(new_filament_preset);
-                }
+            // The process ZIP groups user presets by system printer.
+            for (const Preset &process_preset : preset_bundle.prints.get_presets()) {
+                if (process_preset.is_user() && process_preset.is_compatible)
+                    m_process_presets[preset_name].push_back(new Preset(process_preset));
             }
+            if (!user_printer) continue;
 
-            const std::deque<Preset> &process_presets = preset_bundle.prints.get_presets();
-            for (const Preset &process_preset : process_presets) {
-                if (!process_preset.is_user()) continue;
-                if (process_preset.is_compatible) {
-                    Preset *new_prpcess_preset = new Preset(process_preset);
-                    m_process_presets[preset_name].push_back(new_prpcess_preset);
-                }
+            for (const Preset &filament_preset : preset_bundle.filaments.get_presets()) {
+                if (filament_preset.is_user() && filament_preset.is_compatible)
+                    m_filament_presets[preset_name].push_back(new Preset(filament_preset));
             }
 
             Preset *new_printer_preset     = new Preset(printer_preset);
@@ -4513,17 +4519,17 @@ void ExportConfigsDialog::data_init()
     }
     const std::deque<Preset> &filament_presets = preset_bundle.filaments.get_presets();
     for (const Preset &filament_preset : filament_presets) {
-        if (!filament_preset.can_overwrite()) continue;
-        Preset *new_filament_preset = new Preset(filament_preset);
-        const Preset *base_filament_preset = preset_bundle.filaments.get_preset_base(*new_filament_preset);
+        if (!filament_preset.is_user()) continue;
+        const Preset *base_filament_preset = preset_bundle.filaments.get_preset_base(filament_preset);
 
         if (base_filament_preset == nullptr) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " Failed to find base preset";
             continue;
         }
-        std::string filament_preset_name = base_filament_preset->name;
-        std::string machine_name         = get_machine_name(filament_preset_name);
-        m_filament_name_to_presets[get_filament_name(filament_preset_name)].push_back(std::make_pair(get_vendor_name(machine_name), new_filament_preset));
+        // Group variants by their user-defined base, using the variant's name for system or bundled bases.
+        std::string filament_preset_name = base_filament_preset->is_user() ? base_filament_preset->name : filament_preset.name;
+        std::string machine_name         = get_machine_name(base_filament_preset->name);
+        m_filament_name_to_presets[get_filament_name(filament_preset_name)].emplace_back(get_vendor_name(machine_name), new Preset(filament_preset));
     }
 }
 

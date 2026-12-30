@@ -34,6 +34,7 @@
 #include "Event.hpp"
 #include "IdleScheduler.hpp"
 #include "wxExtensions.hpp"
+#include "CalibrationRegistry.hpp"
 
 
 #include <boost/property_tree/ptree_fwd.hpp>
@@ -60,6 +61,7 @@
 
 class Notebook;
 class BBLTopbar;
+class Button;
 class SideButton;
 class SidePopup;
 class wxLogWindow;
@@ -72,6 +74,7 @@ class wxProgressDialog;
 namespace Slic3r {
 
 class PluginPages;
+struct PublishedSelection;
 
 namespace GUI
 {
@@ -87,15 +90,6 @@ class ProjectPanel;
 class CalibrationPanel;
 class PrinterWebView;
 class FilamentGroupPopup;
-class PA_Calibration_Dlg;
-class FlowRateCalibrationDialog;
-class Temp_Calibration_Dlg;
-class MaxVolumetricSpeed_Test_Dlg;
-class VFA_Test_Dlg;
-class Retraction_Test_Dlg;
-class Input_Shaping_Freq_Test_Dlg;
-class Input_Shaping_Damp_Test_Dlg;
-class Cornering_Test_Dlg;
 template <class Panel> class LazyPage;
 class Plater;
 #ifdef SLIC3R_CAD
@@ -146,20 +140,6 @@ protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;
 };
 
-// Calibration wizard identity, shared by MainFrame::run_calibration and the Speed Dial command runners.
-enum class CalibKind : int
-{ 
-    Temperature, 
-    MaxVolumetric, 
-    PressureAdvance, 
-    FlowRatio, 
-    Retraction,
-    Cornering, 
-    InputShapingFreq, 
-    InputShapingDamp,
-    VFA
-};
-
 class MainFrame : public DPIFrame
 {
 #ifdef __APPLE__
@@ -207,6 +187,9 @@ class MainFrame : public DPIFrame
     // The latest EVT_LOAD_PRINTER_URL, applied when the web Device view is built.
     wxString              m_printer_url;
     wxString              m_printer_api_key;
+    bool                  m_printer_url_refresh_pending{false};
+    void                  set_printer_url(wxString url, wxString apikey);
+    void                  refresh_printer_url();
 
     wxString    m_qs_last_input_file = wxEmptyString;
     wxString    m_qs_last_output_file = wxEmptyString;
@@ -215,6 +198,11 @@ class MainFrame : public DPIFrame
     wxMenuBar*  m_menubar{ nullptr };
     //wxMenu* publishMenu{ nullptr };
     wxMenu *    m_calib_menu{nullptr};
+    // A pending idle refresh of the Calibration menu, coalesced across registry changes.
+    void        schedule_calibration_menu_refresh();
+    void        retire_removed_calibration_dialogs();
+    bool        m_calibration_menu_refresh_pending{false};
+    bool        m_calibration_closing{false};
     bool        enable_multi_machine{ false };
 
 #if 0
@@ -300,6 +288,8 @@ class MainFrame : public DPIFrame
     }
     // Runs the Global shortcut bound to chord; false when the focused control should see the key as well.
     bool handle_global_shortcut(const KeyChord& chord);
+    // Runs a canvas edit shortcut (cut, copy, paste, delete) pressed while the canvas lacks the focus.
+    bool handle_canvas_edit_shortcut(const KeyChord& chord, bool repeat);
     // Sends a Save or Edit menu action to the code editor that has the focus; false when none has it.
     bool forward_to_editor(const char* action);
     // Cut ('x'), copy ('c') or paste ('v') in the code editor that has the focus; false when none has it.
@@ -482,7 +472,6 @@ public:
     void        prebuild_pages_when_idle();
     bool        prebuild_pending() const { return m_idle.pending(); }
     bool        Show(bool show = true) override;
-    int         get_calibration_curr_tab();
     void        select_view(const std::string& direction);
     void        update_shortcut_labels();
     // A menu item's label without the key shown after it, the name automation gives the item. GetItemLabelText()
@@ -507,8 +496,11 @@ public:
     bool can_upload() const;
     void save_project();
     bool save_project_as(const wxString& filename = wxString());
-    // Open the Publish dialog and export the selected settings as a published 3MF.
-    void publish_project();
+    // Open the Publish dialog and export the selected settings as a published 3MF. With `selection`
+    // the file is written from those settings instead, and `path` writes it without the save dialog.
+    // Returns the path written, empty when nothing was, and `error` says why when the write failed.
+    std::string publish_project(const Slic3r::PublishedSelection* selection = nullptr, const std::string* path = nullptr,
+                                std::string* error = nullptr);
 
     void        add_to_recent_projects(const wxString& filename);
     void        get_recent_projects(boost::property_tree::wptree &tree, int images);
@@ -517,11 +509,14 @@ public:
 
     void        technology_changed();
 
-    // Opens the calibration wizard for `kind`. Single source of truth for the wizard lifecycle:
-    // the Calibration menu handlers and the Speed Dial native commands both call this. Most wizards
-    // are cached members; cornering/input-shaping are transient. Call while the Prepare (3D) panel
-    // is shown (menu items are gated on is_view3D_shown; the speed dial ensures it first).
-    void        run_calibration(CalibKind calib_kind);
+    // Opens a calibration wizard for `calibration_id`. Single source of truth for the wizard lifecycle:
+    // the Calibration menu handlers and the Speed Dial native commands both call this. Cached wizards
+    // reuse their dialog from m_calibration_dialogs; cornering and input shaping create and destroy a
+    // fresh dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
+    // is_view3D_shown; the speed dial ensures it first). Returns whether the wizard or page opened.
+    bool        run_calibration(const std::string& calibration_id);
+    // Rebuilds the Calibration menu after the registry gains or loses an entry.
+    void        refresh_calibration_menu();
 
     //BBS
     void        load_url(wxString url);
@@ -534,21 +529,21 @@ public:
     //SoftFever
     void show_device(bool should_use_native);
     void fit_tab_labels(); // ORCA
+    bool update_filament_group_btn(bool allowed); // ORCA: shows the button on printers that use filament grouping; true if it changed
     // True while either of the two tabs backed by m_plater is selected.
     bool is_prepare_or_preview_tab() const;
     PluginPages& plugin_pages() { return *m_plugin_pages; }
 
-    PA_Calibration_Dlg* m_pa_calib_dlg{ nullptr };
-    FlowRateCalibrationDialog* m_flow_rate_calib_dlg{ nullptr };
-    Temp_Calibration_Dlg* m_temp_calib_dlg{ nullptr };
-    MaxVolumetricSpeed_Test_Dlg* m_vol_test_dlg { nullptr };
-    VFA_Test_Dlg* m_vfa_test_dlg { nullptr };
-    Retraction_Test_Dlg* m_retraction_calib_dlg{ nullptr };
-    Input_Shaping_Freq_Test_Dlg* m_IS_freq_calib_dlg{ nullptr };
-    Input_Shaping_Damp_Test_Dlg* m_IS_damp_calib_dlg{ nullptr };
-    Cornering_Test_Dlg* m_cornering_calib_dlg{ nullptr };
     // Modeless and owned by this frame; the weak ref clears when it is destroyed.
     wxWeakRef<wxDialog> m_action_replay;
+
+    // Key by registration identity, not ID: an ID may be removed and registered again. Shared slots
+    // stay valid while an open_ui call runs a nested event loop.
+    std::map<std::weak_ptr<const CalibrationEntry>, std::shared_ptr<wxWeakRef<wxDialog>>,
+             std::owner_less<std::weak_ptr<const CalibrationEntry>>> m_calibration_dialogs;
+    // Keeps the Calibration menus in step with runtime registry changes; the subscription unsubscribes
+    // when this frame is destroyed.
+    CalibrationSubscription m_calibration_subscription;
 
     // BBS. Replace title bar and menu bar with top bar.
     BBLTopbar*            m_topbar{ nullptr };
@@ -602,6 +597,7 @@ public:
     SidePopup*  m_slice_option_pop_up{ nullptr };
 
     FilamentGroupPopup* m_filament_group_popup{ nullptr };
+    Button*             m_filament_group_btn{ nullptr }; // ORCA: opens m_filament_group_popup
     mutable bool          m_slice_enable{ true };
     mutable bool          m_print_enable{ true };
     bool get_enable_slice_status();

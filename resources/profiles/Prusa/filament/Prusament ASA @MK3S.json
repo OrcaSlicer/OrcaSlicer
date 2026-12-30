@@ -6,6 +6,18 @@
     "setting_id": "6axLRDqyMzSKivpv",
     "filament_id": "OFmFwUWM",
     "instantiation": "true",
+    "hot_plate_temp": [
+        "110"
+    ],
+    "textured_plate_temp": [
+        "110"
+    ],
+    "hot_plate_temp_initial_layer": [
+        "105"
+    ],
+    "textured_plate_temp_initial_layer": [
+        "105"
+    ],
     "compatible_printers": [
         "Prusa MK3S 0.25 nozzle",
         "Prusa MK3S 0.4 nozzle",

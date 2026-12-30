@@ -20,6 +20,7 @@ bool DevConfig::SupportChamberTempDisplay() const
 void DevConfig::ParseConfig(const json& print_json)
 {
     ParseChamberConfig(print_json);
+    DevJsonValParser::ParseVal(print_json, "support_external_spool", m_support_external_spool);
     ParsePrintOptionsConfig(print_json);
     ParseCalibrationConfig(print_json);
 }

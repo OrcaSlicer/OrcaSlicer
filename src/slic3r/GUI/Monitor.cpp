@@ -3,10 +3,13 @@
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <utility>
+#include <string>
 #include "slic3r/GUI/Field.hpp"
 #include <cstddef>
 #include "slic3r/GUI/SelectMachinePop.hpp"
@@ -43,6 +46,8 @@
 #include "GUI_ObjectList.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
+#include "LazyPage.hpp"
+#include "PrinterWebView.hpp"
 #include "MediaPlayCtrl.h"
 #include "MediaFilePanel.h"
 #include "BindDialog.hpp"
@@ -60,6 +65,15 @@ using json = nlohmann::json;
 
 namespace Slic3r {
 namespace GUI {
+
+// A separate holder avoids moving a native webview between books when the preference changes.
+// Lazy<SidebarPrinterWebView> does not register as LazyInstance<PrinterWebView>, so the
+// legacy page retains its singleton and both views can coexist.
+class SidebarPrinterWebView : public PrinterWebView
+{
+public:
+    explicit SidebarPrinterWebView(wxWindow* parent) : PrinterWebView(parent, true) {}
+};
 
 #define REFRESH_INTERVAL       1000
 
@@ -205,6 +219,8 @@ void MonitorPanel::init_tabpanel()
             auto title = m_tabpanel->GetPageText(m_tabpanel->GetSelection());
             m_media_file_panel->SwitchStorage(title == _L("Storage"));
         }
+        if (page == m_web_page)
+            wxGetApp().mainframe->load_printer_url();
         // The first page is selected while the panel is built off screen.
         if (page->IsShownOnScreen())
             page->SetFocus();
@@ -227,6 +243,12 @@ void MonitorPanel::init_tabpanel()
     add_build_step([this] {
         m_hms_panel = new HMSPanel(m_tabpanel);
         m_tabpanel->AddPage(m_hms_panel, _L("Assistant(HMS)"), false);
+        m_web_page = new LazyPage<SidebarPrinterWebView>(m_tabpanel, "device_sidebar_web", -1,
+            [this](wxWindow* parent) {
+                auto* view = new SidebarPrinterWebView(parent);
+                view->load_agent_url(m_web_url);
+                return view;
+            });
 
         std::string network_ver = Slic3r::NetworkAgent::get_version();
         if (!network_ver.empty()) {
@@ -234,7 +256,51 @@ void MonitorPanel::init_tabpanel()
         }
 
         show_status((int)MonitorStatus::MONITOR_NO_PRINTER);
+        update_web_tab();
     });
+}
+
+void MonitorPanel::update_web_tab()
+{
+    if (!m_web_page)
+        return;
+
+    auto& app = wxGetApp();
+    auto* network = app.getAgent();
+    auto agent = app.app_config->get_bool("use_printer_agents") && network ? network->get_printer_agent() : nullptr;
+    auto* manager = app.getDeviceManager();
+    auto* machine = manager && agent ? manager->get_selected_machine() : nullptr;
+    const std::string agent_id = agent ? agent->get_agent_info().id : std::string();
+    if (agent_id.empty() || (machine && machine->printer_agent_id != agent_id))
+        machine = nullptr;
+    const std::string device_id = machine ? machine->get_dev_id() : std::string();
+
+    const std::string url_str = machine ? agent->get_printer_web_url(device_id) : std::string();
+    const wxString url = wxString::FromUTF8(url_str.c_str());
+
+    if (m_web_agent.lock() != agent || m_web_device_id != device_id) {
+        if (auto* view = m_web_page->get())
+            view->clear_agent_page();
+    }
+    m_web_agent = agent;
+    m_web_device_id = device_id;
+    m_web_url = url;
+    if (auto* view = m_web_page->get())
+        view->load_agent_url(url);
+
+    const bool show_web = !url.empty();
+    const int side_index = m_tabpanel->FindPage(m_web_page);
+    if (show_web && side_index == wxNOT_FOUND) {
+        m_tabpanel->AddPage(m_web_page, _L("Web interface"), false);
+    } else if (!show_web && side_index != wxNOT_FOUND) {
+        m_tabpanel->RemovePage(side_index);
+        m_web_page->Hide();
+    }
+}
+
+PrinterWebView* MonitorPanel::web_view() const
+{
+    return m_web_page ? m_web_page->get() : nullptr;
 }
 
 void MonitorPanel::set_default()
@@ -487,7 +553,14 @@ bool MonitorPanel::Show(bool show)
         stop_update();
         m_refresh_timer->Stop();
     }
-    return wxPanel::Show(show);
+    const bool changed = wxPanel::Show(show);
+    if (show)
+        update_web_tab();
+    // A parent becoming visible does not call Show() on its children. The web view
+    // may have deferred a new URL while the top-level Device tab was hidden.
+    if (show && m_web_page && m_tabpanel->GetCurrentPage() == m_web_page)
+        m_web_page->Show(true);
+    return changed;
 }
 
 void MonitorPanel::show_status(int status)

@@ -45,6 +45,8 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 #include "slic3r/GUI/CAD/SketchInlineEditor.hpp"
+#include "libslic3r/LocalesUtils.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -827,4 +829,31 @@ TEST_CASE("A Constrain-mode click on empty space drops the selected constraint",
 
     tool.constrain_pick(Vec2d(0., 0.), 1.);   // the rectangle's centre, 30 mm from every side
     CHECK(tool.selected_constraint() == -1);
+}
+
+TEST_CASE("A sketch value reads a point or a comma as the decimal separator in a comma locale", "[DesignSketchTool]")
+{
+    CommaNumericLocale comma;
+    CNumericLocalesSetter outer;
+    if (!comma.apply())
+        SKIP("no locale with a comma decimal separator is installed");
+
+    const auto [text, expected] = GENERATE(table<const char*, double>({
+        {"10", 10.},
+        {"10.5", 10.5},
+        {"10,5", 10.5},
+        {"-2.25", -2.25},
+        {" 3.5 ", 3.5},
+    }));
+    double value = 0.;
+    REQUIRE(SketchInlineEditor::parse_value(text, value));
+    CHECK_THAT(value, WithinAbs(expected, 1e-12));
+}
+
+TEST_CASE("A sketch value refuses text that is not only a number", "[DesignSketchTool]")
+{
+    const char* text = GENERATE("", "abc", "12mm", "1.5.2");
+    double value = 7.;
+    CHECK_FALSE(SketchInlineEditor::parse_value(text, value));
+    CHECK_THAT(value, WithinAbs(7., 1e-12));
 }

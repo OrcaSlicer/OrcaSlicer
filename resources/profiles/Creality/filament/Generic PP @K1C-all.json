@@ -123,7 +123,7 @@
 	"filament_end_gcode": [
 		";filament end gcode \n"
 	],
-	"activate_chamber_temp_control": "1",
+	"activate_chamber_temp_control": "0",
 	"chamber_temperature": "50",
 	"default_filament_colour": "\"\"",
 	"enable_overhang_bridge_fan": "1",
