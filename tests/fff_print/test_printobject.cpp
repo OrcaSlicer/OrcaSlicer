@@ -359,7 +359,8 @@ TEST_CASE("Internal bridge angles follow a ranged rotation template of the infil
 TEST_CASE("Internal bridge angles follow a rotation template range in infill steps", "[PrintObject][InternalBridge][RotateTemplate]")
 {
     auto config = internal_bridge_config("hilbertcurve", 1);
-    // One step of 0.45mm lines at 15% is 3mm, or 15 layers. 112.5% of the 0.4mm nozzle is 0.45mm.
+    // One step is the distance between lines of 0.45mm x 0.2mm at 15%. 112.5% of the 0.4mm nozzle is 0.45mm.
+    const double step = Flow::rounded_rectangle_extrusion_spacing(0.45f, 0.2f) / 0.15;
     config.set_deserialize_strict({{"sparse_infill_rotate_template", "+90/1@"},
                                    {"nozzle_diameter", "0.4"},
                                    {"sparse_infill_line_width", "112.5%"}});
@@ -368,8 +369,8 @@ TEST_CASE("Internal bridge angles follow a rotation template range in infill ste
     const PrintObject &object = *print.objects().front();
     size_t bridges = 0;
     for (size_t i = 1; i < object.layer_count(); ++i) {
-        // The template puts layer i - 1 at 6 * i degrees, and the bridge crosses it.
-        const double expected = 6. * double(i) + 90.;
+        // The template turns 90 degrees over each step up to the top of layer i - 1, and the bridge crosses it.
+        const double expected = 90. * 0.2 * double(i) / step + 90.;
         for (const LayerRegion *region : object.get_layer(i)->regions())
             for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge)) {
                 const double bridge_angle = Geometry::rad2deg(surface->bridge_angle);

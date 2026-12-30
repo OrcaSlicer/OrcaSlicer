@@ -1588,8 +1588,8 @@ void ConfigBase::save_to_json(std::ostream &os, const std::string &name, const s
         const ConfigOption* opt = this->option(opt_key);
         if ( opt->is_scalar() ) {
             if (opt->type() == coString && (opt_key != "bed_custom_texture" && opt_key != "bed_custom_model"))
-                //keep \n, \r, \t
-                j[opt_key] = (dynamic_cast<const ConfigOptionString *>(opt))->value;
+                // Keep \n, \r and \t. load_from_json() unescapes the text, so only the backslashes need escaping.
+                j[opt_key] = boost::replace_all_copy((dynamic_cast<const ConfigOptionString *>(opt))->value, "\\", "\\\\");
             else
                 j[opt_key] = opt->serialize();
         }
