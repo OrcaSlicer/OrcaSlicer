@@ -1345,9 +1345,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : {"wall_transition_length", "wall_transition_filter_deviation", "wall_transition_angle", "min_feature_size", "min_length_factor",
         "min_bead_width", "wall_distribution_count", "initial_layer_min_bead_width", "wall_maximum_resolution", "wall_maximum_deviation", "wall_sharp_inner_corners"})
         toggle_line(el, have_arachne, -1, _L("Select the Arachne wall generator to use this setting."));
-    for (auto el : {"argentum_min_line_width", "argentum_max_line_width", "argentum_fill_narrow_spaces", "argentum_max_gap_fill_width",
-        "argentum_max_surface_gap_fill_width", "argentum_small_areas", "argentum_wall_count_preference", "argentum_min_inner_wall_length",
-        "argentum_corner_type", "argentum_corner_walls"})
+    for (auto el : {"argentum_min_line_width", "argentum_max_line_width", "argentum_corner_type", "argentum_corner_walls", "argentum_fill_narrow_spaces",
+        "argentum_max_gap_fill_width", "argentum_max_surface_gap_fill_width", "argentum_small_areas", "argentum_wall_count_preference",
+        "argentum_min_inner_wall_length"})
         toggle_line(el, have_argentum, -1, _L("Select the Argentum wall generator to use this setting."));
     toggle_field("argentum_max_gap_fill_width", config->opt_enum<ArgentumNarrowSpaces>("argentum_fill_narrow_spaces") == ArgentumNarrowSpaces::Walls, -1,
                  _L("Set \"Fill narrow spaces\" to Walls to use this setting."));

@@ -10074,6 +10074,44 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
+    def = this->add("argentum_corner_type", coEnum);
+    def->label = L("Corner type");
+    def->category = L("Quality");
+    def->tooltip = L("How the walls turn around an inner corner of the part, like the one of an L shape. Outer corners always stay sharp.\n\n"
+                     "Sharp: The walls turn at a point. This fills thin parts that meet with the fewest short lines.\n\n"
+                     "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion and leaves no gaps between the walls, but a hole where thin parts meet, which takes a small loop or a short line to close.\n\n"
+                     "Chamfer: A short straight line cuts the corner. It leaves such holes too.\n\n"
+                     "Auto: Round where there is infill behind the walls, and sharp where thin parts meet.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerType>::get_enum_values();
+    def->enum_values.push_back("sharp");
+    def->enum_values.push_back("round");
+    def->enum_values.push_back("chamfer");
+    // Not "auto", which has an icon.
+    def->enum_values.push_back("automatic");
+    // TRN How walls turn at a corner: see "Corner type".
+    def->enum_labels.push_back(L("Sharp"));
+    // TRN How walls turn at a corner: see "Corner type".
+    def->enum_labels.push_back(L("Round"));
+    // TRN How walls turn at a corner: see "Corner type".
+    def->enum_labels.push_back(L("Chamfer"));
+    def->enum_labels.push_back(L("Auto"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ArgentumCornerType>(ArgentumCornerType::Auto));
+
+    def = this->add("argentum_corner_walls", coEnum);
+    def->label = L("Corner walls");
+    def->category = L("Quality");
+    def->tooltip = L("The walls that get round or chamfered corners.\n\n"
+                     "Inner walls: The outer wall stays sharp.\n\n"
+                     "All walls: Also the outer wall. The corner of the part keeps its shape, as the wall turns around it.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerWalls>::get_enum_values();
+    def->enum_values.push_back("inner_walls");
+    def->enum_values.push_back("all_walls");
+    def->enum_labels.push_back(L("Inner walls"));
+    def->enum_labels.push_back(L("All walls"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ArgentumCornerWalls>(ArgentumCornerWalls::Inner));
+
     def = this->add("argentum_fill_narrow_spaces", coEnum);
     def->label = L("Fill narrow spaces");
     def->category = L("Quality");
@@ -10090,7 +10128,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionEnum<ArgentumNarrowSpaces>(ArgentumNarrowSpaces::Walls));
 
     def = this->add("argentum_max_gap_fill_width", coPercent);
-    def->label = L("Maximum gap fill width");
+    def->label = L("Max gap fill");
     def->category = L("Quality");
     def->tooltip = L("Once all the walls fit, a strip left between the innermost walls is closed with a single line of gap infill if it is narrower than this. "
                      "Wider strips are left to infill. It's expressed as a percentage of the nozzle diameter.\n\n"
@@ -10103,9 +10141,9 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionPercent(160));
 
     def = this->add("argentum_max_surface_gap_fill_width", coPercent);
-    def->label = L("Maximum surface gap fill width");
+    def->label = L("Max surface gap fill");
     def->category = L("Quality");
-    def->tooltip = L("The maximum gap fill width where the strip is on a top or bottom surface. It's expressed as a percentage of the nozzle diameter.\n\n"
+    def->tooltip = L("The widest strip that a single line of gap infill closes where the strip is on a top or bottom surface. It's expressed as a percentage of the nozzle diameter.\n\n"
                      "At 0 these strips get the pattern of the surface, which looks the same everywhere but prints narrow strips as many short lines. "
                      "Higher values close more of them with a single line of gap infill. "
                      "Gaps that infill can't reach are always left to gap infill.");
@@ -10162,44 +10200,6 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max_literal = 1000;
     def->set_default_value(new ConfigOptionFloatOrPercent(1000., true));
-
-    def = this->add("argentum_corner_type", coEnum);
-    def->label = L("Corner type");
-    def->category = L("Quality");
-    def->tooltip = L("How the walls turn around an inner corner of the part, like the one of an L shape. Outer corners always stay sharp.\n\n"
-                     "Sharp: The walls turn at a point. This fills thin parts that meet with the fewest short lines.\n\n"
-                     "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion and leaves no gaps between the walls, but a hole where thin parts meet, which takes a small loop or a short line to close.\n\n"
-                     "Chamfer: A short straight line cuts the corner. It leaves such holes too.\n\n"
-                     "Auto: Round where there is infill behind the walls, and sharp where thin parts meet.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerType>::get_enum_values();
-    def->enum_values.push_back("sharp");
-    def->enum_values.push_back("round");
-    def->enum_values.push_back("chamfer");
-    // Not "auto", which has an icon.
-    def->enum_values.push_back("automatic");
-    // TRN How walls turn at a corner: see "Corner type".
-    def->enum_labels.push_back(L("Sharp"));
-    // TRN How walls turn at a corner: see "Corner type".
-    def->enum_labels.push_back(L("Round"));
-    // TRN How walls turn at a corner: see "Corner type".
-    def->enum_labels.push_back(L("Chamfer"));
-    def->enum_labels.push_back(L("Auto"));
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumCornerType>(ArgentumCornerType::Sharp));
-
-    def = this->add("argentum_corner_walls", coEnum);
-    def->label = L("Apply corner type to");
-    def->category = L("Quality");
-    def->tooltip = L("The walls that get round or chamfered corners.\n\n"
-                     "Inner walls: The outer wall stays sharp.\n\n"
-                     "All walls: Also the outer wall. The corner of the part keeps its shape, as the wall turns around it.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerWalls>::get_enum_values();
-    def->enum_values.push_back("inner_walls");
-    def->enum_values.push_back("all_walls");
-    def->enum_labels.push_back(L("Inner walls"));
-    def->enum_labels.push_back(L("All walls"));
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumCornerWalls>(ArgentumCornerWalls::Inner));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

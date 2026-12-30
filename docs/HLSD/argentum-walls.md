@@ -11,14 +11,14 @@ extrusions. Its settings:
 |---|---|
 | `argentum_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
 | `argentum_max_line_width` | The widest line, as a percentage of the nozzle diameter |
+| `argentum_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or along an arc only where infill is behind them |
+| `argentum_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
 | `argentum_fill_narrow_spaces` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
 | `argentum_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 | `argentum_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
 | `argentum_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
 | `argentum_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
-| `argentum_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or along an arc only where infill is behind them |
-| `argentum_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
 
 `ArgentumWalls.cpp` holds the geometry: `generate_argentum_walls()` takes an outline and returns the walls, the area
 inside them and the gaps that are left. `shape_inner_corners()` can round their corners, and `join_short_walls()` makes
@@ -163,7 +163,7 @@ left.
 
 The walls are offsets with sharp corners, which is what the widths are measured for. `shape_inner_corners()` changes the
 finished walls where they turn around an inner corner of the outline, so the shape of the corners has no effect on the
-widths or on the count of the walls. With `argentum_corner_type` at `sharp` it does nothing.
+widths or on the count of the walls. With `argentum_corner_type` at `sharp` it does nothing. The default is `automatic`.
 
 - **The curve.** All the walls around a corner turn around the same center, so they stay as far apart as on the straight
   stretches. It is the corner of the outline, or the corner of the outer wall's centerline if that wall stays sharp
