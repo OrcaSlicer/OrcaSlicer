@@ -898,9 +898,11 @@ class CadGui:
             if not sketches:
                 raise RuntimeError("no sketch feature to reopen")
             row = sketches[-1]
+        self.settle()   # a project just opened may still have work queued that redraws the tree
         self.row(row, double=True)
         if not until(self._sketch_ok):
-            raise RuntimeError(f"no sketch opened from the row {row}")
+            shown = [(w.kind, w.name, w.label, w.rect) for w in self.widgets() if row in w.label or w.kind == "text"]
+            raise RuntimeError(f"no sketch opened from the row {row}; on screen: {shown}")
         self.calibrate()
         return self.sketch()
 
