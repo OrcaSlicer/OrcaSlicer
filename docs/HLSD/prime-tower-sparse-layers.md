@@ -32,10 +32,11 @@ the tower is continuous from the bed to its last purge. `wipe_tower_layer_height
 is the distance from the previous tower layer, which is the object's layer height
 whenever the tower prints on every layer.
 
-A tower layer thinner than the printer's minimum layer height (by more than
-`EPSILON`, so layers sliced at exactly the minimum stay apart; never less than the
-towers' own 1e-3 mm merge) is not printed on its own: it joins the tower layer
-below, unless a compacted tower can give it the height it lacks (see
+Tool ordering and both planners use `WipeTower::starts_new_layer` on the same
+single-precision Z values. Layers within the planner's 0.001 mm tolerance share a
+tower layer even with a zero minimum height. For larger gaps, a layer thinner
+than the printer's minimum by more than `EPSILON` joins the tower layer below
+unless a compacted tower can give it the height it lacks (see
 [Folding skipped heights](#folding-skipped-heights)). Precise Z height leaves such
 layers when it ends each object at its exact top, moving one object's last layers
 off another's by anything up to a layer height; a purge sized for a layer a few
@@ -46,8 +47,8 @@ travels over the tower first, descends, and climbs back to the object layer, the
 same sequence it uses for a tower compacted below the objects. After a custom
 `change_filament_gcode` the descent happens wherever the macro leaves the head, so
 a macro has to end over the tower, as it already must for the compacted tower.
-Layers from the minimum layer height up stay tower layers of their own, sized for
-their height.
+Beyond the planner's tolerance, layers at the minimum height or taller keep
+their own tower layers.
 
 The emitter takes one tower result per toolchange, and a layer without one takes
 a result only to finish the tower layer. So `wipe_tower_layer_ends` marks the last
