@@ -16,10 +16,6 @@ struct FiberHead
     double cut_distance             = 58.;
 };
 
-// Marks a strand whose curves are laid without swings of the nozzle. The check follows the fiber along such a strand like a
-// rope behind the nozzle, and has stricter rules for it.
-constexpr const char *SMOOTH_FIBER_TAG = "; Smooth fiber curves";
-
 struct FiberViolation
 {
     // R1 to R13, numbered as in scripts/fibre_check.py.
@@ -37,8 +33,5 @@ std::vector<FiberViolation> check_fiber_gcode(std::string_view gcode, const Fibe
 // Does the fiber path bend too tightly (rule R9)? `points` is where the fiber lies, in mm.
 // With `closed`, the last point is followed by the first one, which must not be repeated.
 bool fiber_path_bends_too_tightly(const std::vector<std::pair<double, double>> &points, bool closed);
-
-// Where the fiber of the first strand in `gcode` ends up, for strands with SMOOTH_FIBER_TAG.
-std::vector<std::pair<double, double>> smooth_fiber_path(std::string_view gcode, const FiberHead &head = {});
 
 } // namespace Slic3r

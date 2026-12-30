@@ -6216,7 +6216,6 @@ const std::string PrintStatistics::TotalFilamentUsedWipeTowerValueMask = "; tota
 #define JSON_LAYER_REGION_FILL_SURFACES               "fill_surfaces"
 #define JSON_LAYER_REGION_FILL_NO_OVERLAP             "fill_no_overlap_expolygons"
 #define JSON_LAYER_REGION_FIBER_STRANDS               "fiber_strands"
-#define JSON_LAYER_REGION_FIBER_LINES                 "fiber_lines"
 #define JSON_LAYER_REGION_UNSUPPORTED_BRIDGE_EDGES    "unsupported_bridge_edges"
 #define JSON_LAYER_REGION_PERIMETERS                  "perimeters"
 #define JSON_LAYER_REGION_FILLS                  "fills"
@@ -6479,17 +6478,13 @@ static void to_json(json& j, const LayerRegion& layer_region) {
     }
     j.push_back({JSON_LAYER_REGION_FILL_NO_OVERLAP, std::move(fill_no_overlap_expolygons_json)});
 
-    //fiber_strands and fiber_lines
-    const auto fiber_json = [](const Polylines &strands) {
-        json out = json::array();
-        for (const Polyline &strand : strands) {
-            json strand_json = strand;
-            out.push_back(std::move(strand_json));
-        }
-        return out;
-    };
-    j.push_back({JSON_LAYER_REGION_FIBER_STRANDS, fiber_json(layer_region.fiber_strands)});
-    j.push_back({JSON_LAYER_REGION_FIBER_LINES, fiber_json(layer_region.fiber_lines)});
+    //fiber_strands
+    json fiber_strands_json = json::array();
+    for (const Polyline &strand : layer_region.fiber_strands) {
+        json strand_json = strand;
+        fiber_strands_json.push_back(std::move(strand_json));
+    }
+    j.push_back({JSON_LAYER_REGION_FIBER_STRANDS, std::move(fiber_strands_json)});
 
     //unsupported_bridge_edges
     for (const Polyline& poly_line : layer_region.unsupported_bridge_edges)
@@ -6784,17 +6779,13 @@ static void convert_layer_region_from_json(const json& j, LayerRegion& layer_reg
         layer_region.fill_no_overlap_expolygons.push_back(std::move(polygon));
     }
 
-    //fiber_strands and fiber_lines, missing in files written by older versions
-    const auto load_fiber = [&j](const char *key, Polylines &out) {
-        if (const auto strands = j.find(key); strands != j.end())
-            for (const json &strand_json : *strands) {
-                Polyline strand;
-                strand = strand_json;
-                out.push_back(std::move(strand));
-            }
-    };
-    load_fiber(JSON_LAYER_REGION_FIBER_STRANDS, layer_region.fiber_strands);
-    load_fiber(JSON_LAYER_REGION_FIBER_LINES, layer_region.fiber_lines);
+    //fiber_strands, missing in files written by older versions
+    if (const auto strands = j.find(JSON_LAYER_REGION_FIBER_STRANDS); strands != j.end())
+        for (const json &strand_json : *strands) {
+            Polyline strand;
+            strand = strand_json;
+            layer_region.fiber_strands.push_back(std::move(strand));
+        }
 
     //unsupported_bridge_edges
     int unsupported_bridge_edges_count = j[JSON_LAYER_REGION_UNSUPPORTED_BRIDGE_EDGES].size();

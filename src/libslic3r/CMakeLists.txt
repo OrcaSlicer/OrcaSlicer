@@ -151,8 +151,6 @@ set(lisbslic3r_sources
     Extruder.hpp
     ExtrusionEntityCollection.cpp
     ExtrusionEntityCollection.hpp
-    FiberInfill.cpp
-    FiberInfill.hpp
     FiberPerimeters.cpp
     FiberPerimeters.hpp
     ExtrusionEntity.cpp

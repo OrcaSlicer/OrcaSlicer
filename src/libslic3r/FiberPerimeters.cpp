@@ -1,6 +1,5 @@
 #include "FiberPerimeters.hpp"
 
-#include "AABBTreeLines.hpp"
 #include "ClipperUtils.hpp"
 #include "ExPolygon.hpp"
 #include "GCode/FiberGCodeCheck.hpp"
@@ -26,32 +25,18 @@ namespace {
 
 // Smallest radius a corner is rounded to. Below about 3 mm the round corner breaks the bend rule of the G-code check.
 constexpr double MIN_CORNER_RADIUS = 3.2;
-// Deviation of rounded corners from a circle.
-constexpr double ARC_TOLERANCE = 0.002;
-// How curves are split into chords.
-struct ChordRule
-{
-    // Deviation from the curve.
-    double tolerance;
-    // Turn at each joint, and the largest one where the curvature varies.
-    double turn;
-    double max_turn;
-    // Shortest chord. Longer ones smooth the bumps of an uneven outline that would bend the fiber too tightly.
-    std::vector<double> min_chords;
-    // The chords are shorter than the first and last line of a strand, which then get a chord of their own.
-    bool   long_ends;
-};
+// Deviation of rounded corners from a circle before and after splitting them into chords.
+constexpr double ARC_TOLERANCE   = 0.002;
+constexpr double CHORD_TOLERANCE = 0.03;
 // The nozzle swings at each joint. The vendor's slicer turns 9 degrees there, up to 10, whatever the radius is, so that a
 // chord is 0.157 radii long: 0.37 mm at a radius of 2.4 mm, 0.9 mm at 5.7 mm and 1.84 mm at 11.7 mm. On wider curves the
 // deviation from the circle is what limits the chord.
-const ChordRule SWING_CHORDS{0.03, 9. * PI / 180., 10. * PI / 180., {0.3, 1.1}, false};
-// Without swings nothing speaks against short chords.
-const ChordRule SMOOTH_CHORDS{0.004, 3. * PI / 180., 5. * PI / 180., {0.15, 0.4, 0.8}, true};
+constexpr double CHORD_TURN     = 9. * PI / 180.;
+constexpr double MAX_CHORD_TURN = 10. * PI / 180.;
+constexpr double MIN_CHORD      = 0.3;
+// Longer chords smooth the bumps of an uneven outline that would bend the fiber too tightly.
+constexpr double SMOOTHING_CHORD = 1.1;
 constexpr double MAX_CHORD = 3.5;
-// Turns from here on are corners at which the nozzle swings.
-constexpr double MIN_SMOOTH_CORNER    = PI / 6.;
-// A smooth strand may lie this far from where it was planned.
-constexpr double MAX_SMOOTH_DEVIATION = 0.04;
 // Lines at least this long are straight. A sharper turn between shorter ones is a corner and not part of a curve.
 constexpr double MIN_STRAIGHT = 4.;
 constexpr double CORNER_TURN  = PI / 6.;
@@ -65,7 +50,6 @@ constexpr double MAX_OVERLAP = 0.05;
 // room. The vendor's slicer does it within 1 to 3 mm.
 constexpr double CHANGE_LENGTHS[] = {8., 5.};
 constexpr int    CHANGE_STEPS     = 8;
-constexpr double SMOOTH_CHANGE    = 0.3;
 constexpr int    MAX_JOIN_TRIES   = 60;
 // Strips narrower than this are not filled with plastic.
 constexpr double MIN_PLASTIC_WIDTH = 0.3;
@@ -121,8 +105,7 @@ Points start_on_longest_line(const Points &loop)
 }
 
 // Replace the many short lines of each curve by equal chords. `loop` starts on a line, and corners stay.
-// `ends` is whether the strand starts and ends here.
-Points split_curves(const Points &loop, const ChordRule &rule, double min_chord, bool ends = true)
+Points split_curves(const Points &loop, double min_chord)
 {
     const size_t count    = loop.size();
     const auto   at       = [&](size_t i) -> const Point & { return loop[i % count]; };
@@ -142,36 +125,31 @@ Points split_curves(const Points &loop, const ChordRule &rule, double min_chord,
         if (end == count)
             curve.append(loop.front());
         // The curve that closes the loop ends with a longer line.
-        const bool is_last = ends && end == count && end > begin + 1 && curve.length() > scale_(MIN_LAST_LINE + min_chord);
+        const bool is_last = end == count && end > begin + 1 && curve.length() > scale_(MIN_LAST_LINE + min_chord);
         if (is_last)
             curve.clip_end(scale_(MIN_LAST_LINE + 0.05));
-        const bool is_first = ends && rule.long_ends && begin == 0 && end > begin + 1 && curve.length() > scale_(2. * MIN_FIRST_LINE);
-        if (is_first)
-            curve.clip_start(scale_(MIN_FIRST_LINE + 0.02));
         const double length = curve.length();
         if (end > begin + 1 && turn > 0.) {
             const double radius = unscale<double>(length) / turn;
-            const double chord  = std::clamp(std::min(std::sqrt(8. * radius * rule.tolerance), radius * rule.turn), min_chord, MAX_CHORD);
+            const double chord  = std::clamp(std::min(std::sqrt(8. * radius * CHORD_TOLERANCE), radius * CHORD_TURN), min_chord, MAX_CHORD);
             const size_t most   = std::max<size_t>(1, size_t(unscale<double>(length) / min_chord));
             // Where the curvature varies, the average radius asks for too few chords. Take the first division that is close to
             // the curve and turns evenly. If there is none, the curve is uneven itself, and being close to it has to do.
-            const Points &shape = rule.long_ends ? curve.points : piece;
-            const auto close = [&shape, &rule](const Polyline &split) {
-                return std::all_of(shape.begin(), shape.end(), [&split, &rule](const Point &point) {
-                    return (foot_pt(split.points, point).second - point).cast<double>().norm() < scale_(1.3 * rule.tolerance);
+            const auto close = [&piece](const Polyline &split) {
+                return std::all_of(piece.begin(), piece.end(), [&split](const Point &point) {
+                    return (foot_pt(split.points, point).second - point).cast<double>().norm() < scale_(1.3 * CHORD_TOLERANCE);
                 });
             };
-            const auto even = [&rule](const Polyline &split) {
+            const auto even = [](const Polyline &split) {
                 for (size_t i = 2; i < split.size(); ++i)
-                    if (turn_at(split.points[i - 2], split.points[i - 1], split.points[i]) > rule.max_turn)
+                    if (turn_at(split.points[i - 2], split.points[i - 1], split.points[i]) > MAX_CHORD_TURN)
                         return false;
                 return true;
             };
             Polyline best;
             for (size_t chords = std::min(most, std::max<size_t>(1, size_t(std::ceil(unscale<double>(length) / chord - EPSILON)))); chords <= most;
                  chords = chords == most ? most + 1 : std::min(most, chords + std::max<size_t>(1, chords / 10))) {
-                Polyline     split{loop[begin]};
-                split.append(curve.first_point());
+                Polyline     split{curve.first_point()};
                 const Points points = curve.equally_spaced_points(length / double(chords));
                 for (size_t i = 1; i < points.size() && i < chords; ++i)
                     split.append(points[i]);
@@ -192,6 +170,14 @@ Points split_curves(const Points &loop, const ChordRule &rule, double min_chord,
         begin = end;
     }
     return out;
+}
+
+ExPolygons area_around(const Polyline &line, double distance)
+{
+    if (line.first_point() != line.last_point())
+        return union_ex(offset(line, float(distance), jtMiter, 3., etOpenButt));
+    const Polygon loop(Points(line.points.begin(), line.points.end() - 1));
+    return diff_ex(offset(loop, float(distance)), offset(loop, float(-distance)));
 }
 
 // A closed line that is addressed by the length along it.
@@ -270,8 +256,7 @@ class Planner
 {
 public:
     Planner(const ExPolygons &area, const ExPolygons *supported, const FiberPerimeterSettings &settings)
-        : m_area(area), m_supported(supported), m_settings(settings), m_width(scale_(settings.line_width)),
-          m_gap(std::max(0., scale_(settings.spacing) - m_width))
+        : m_area(area), m_supported(supported), m_settings(settings), m_width(scale_(settings.line_width))
     {
         // Around a hole the chords of a curve reach a little into the wall.
         m_allowed = offset_ex(area, float(MAX_OVERLAP * m_width + scale_(0.01)));
@@ -301,14 +286,13 @@ public:
                 size_t branches = 0;
                 for (const Polygon &border : offset(chain.border, float(chain.hole ? m_width / 2. : -m_width / 2.)))
                     if (border.is_counter_clockwise())
-                        if (const std::optional<Points> strand = loop == 0 && m_settings.short_loops ? lay_first(border, chain.hole, radius) :
-                                                                                                        lay(border, chain.hole, radius)) {
+                        if (const std::optional<Points> strand = lay(border, chain.hole, radius)) {
                             // Where the area parts, the first branch goes on with the group.
                             const size_t group = branches++ == 0 ? chain.group : m_groups.size();
                             if (group == m_groups.size())
                                 m_groups.emplace_back();
                             m_groups[group].push_back(m_result.strands.size() - 1);
-                            for (Polygon &inner : offset(Polygon(*strand), float((chain.hole ? 1. : -1.) * (m_width / 2. + m_gap))))
+                            for (Polygon &inner : offset(Polygon(*strand), float(chain.hole ? m_width / 2. : -m_width / 2.)))
                                 if (inner.is_counter_clockwise())
                                     next.push_back({std::move(inner), chain.hole, group});
                         }
@@ -325,14 +309,10 @@ private:
     const ExPolygons             *m_supported;
     const FiberPerimeterSettings &m_settings;
     const double                  m_width;
-    // Between loops side by side.
-    const double                  m_gap;
     ExPolygons                    m_allowed;
     ExPolygons                    m_resting;
     FiberPerimeters               m_result;
     LoopGroups                    m_groups;
-    // The strands as they are joined, without longer lines where they start and end.
-    Polylines                     m_loops;
 
     // Put the loops of each group into one strand, or as few as possible, and move the start of each strand.
     void join_loops()
@@ -342,17 +322,9 @@ private:
             for (size_t first = 0; first < group.size();) {
                 size_t                  count = m_settings.join_loops ? group.size() - first : 1;
                 std::optional<Polyline> strand;
-                for (int tries = 1; count > 0 && !strand; ++tries) {
+                for (; count > 0 && !strand; count -= strand ? 0 : 1)
                     strand = join({group.begin() + first, group.begin() + first + count});
-                    if (!strand)
-                        // Often it is the small loops in the middle that cannot be joined.
-                        count = tries > 3 && count > 5 ? count * 3 / 4 : count - 1;
-                }
                 if (!strand) {
-                    if (too_short(m_result.strands[group[first]].length())) {
-                        ++first;
-                        continue;
-                    }
                     strand = m_result.strands[group[first]];
                     count  = 1;
                 }
@@ -370,8 +342,8 @@ private:
         std::vector<Track> tracks;
         ExPolygons         room;
         for (size_t loop : loops) {
-            tracks.emplace_back(m_loops[loop]);
-            append(room, area_around(m_result.strands[loop], (0.5 + MAX_OVERLAP) * m_width + 0.5 * m_gap));
+            tracks.emplace_back(m_result.strands[loop]);
+            append(room, area_around(m_result.strands[loop], (0.5 + MAX_OVERLAP) * m_width));
         }
         room = union_ex(room);
 
@@ -390,8 +362,7 @@ private:
         for (bool straight : {true, false})
             for (double change : CHANGE_LENGTHS)
                 for (double place : places) {
-                    // As gentle between loops that are further apart.
-                    const double length = tracks.size() > 1 ? change * std::sqrt(1. + m_gap / m_width) : 0.;
+                    const double length = tracks.size() > 1 ? change : 0.;
                     if (straight != outer.straight(place - length - MIN_LAST_LINE - 0.1, place + MIN_FIRST_LINE + 0.1))
                         continue;
                     const std::optional<Polyline> strand = join_at(tracks, place, length);
@@ -399,7 +370,7 @@ private:
                         continue;
                     if (++tries > MAX_JOIN_TRIES)
                         return {};
-                    if (diff_ex(area_around(*strand, m_width / 2.), room).empty() && fiber_can_be_laid(*strand, true, m_settings.strand))
+                    if (diff_ex(area_around(*strand, m_width / 2.), room).empty() && can_be_laid(*strand))
                         return strand;
                 }
         return {};
@@ -408,9 +379,7 @@ private:
     // The strand passes from loop to loop within `change` mm before the place on the next loop where that one begins.
     std::optional<Polyline> join_at(const std::vector<Track> &tracks, double place, double change) const
     {
-        const double        width  = unscale<double>(m_width + m_gap);
-        const bool          smooth = m_settings.strand.smooth_curves;
-        const int           steps  = smooth ? std::max(CHANGE_STEPS, int(std::ceil(change / SMOOTH_CHANGE))) : CHANGE_STEPS;
+        const double        width = m_settings.line_width;
         std::vector<double> begins{place};
         for (size_t i = 1; i < tracks.size(); ++i)
             begins.push_back(tracks[i].project(tracks[i - 1].at(begins.back())));
@@ -420,8 +389,8 @@ private:
             const Track       &from = tracks[i], &to = tracks[i - 1];
             std::vector<Vec2d> crossing;
             double             leave = 0.;
-            for (int step = 0; step <= steps; ++step) {
-                const double share   = double(step) / steps;
+            for (int step = 0; step <= CHANGE_STEPS; ++step) {
+                const double share   = double(step) / CHANGE_STEPS;
                 const Vec2d  target  = to.at(begins[i - 1] - change * (1. - share));
                 const double beside  = from.project(target);
                 const Vec2d  source  = from.at(beside);
@@ -445,43 +414,10 @@ private:
             path.erase(path.begin() + 1);
         while (path.size() > 3 && (path.back() - path[path.size() - 2]).norm() < MIN_LAST_LINE + 0.01)
             path.erase(path.end() - 2);
-        if (smooth && tracks.size() > 1 && path.size() > 4) {
-            // On a curve such a line meets the next one at an angle. Halve it by turning the line at the end of the strand.
-            const auto turned = [](const Vec2d &end, const Vec2d &joint, const Vec2d &next) {
-                const Vec2d line = joint - end;
-                return Vec2d(joint - (line.normalized() + (next - joint).normalized()).normalized() * line.norm());
-            };
-            const auto is_curve = [](const Vec2d &a, const Vec2d &b, const Vec2d &c) {
-                return std::abs(std::atan2(cross2(Vec2d(b - a), Vec2d(c - b)), (b - a).dot(c - b))) < 0.5;
-            };
-            const size_t n = path.size();
-            if (is_curve(path[0], path[1], path[2]))
-                path[0] = turned(path[0], path[1], path[2]);
-            if (is_curve(path[n - 3], path[n - 2], path[n - 1]))
-                path[n - 1] = turned(path[n - 1], path[n - 2], path[n - 3]);
-        }
         Polyline strand;
         for (const Vec2d &point : path)
             strand.points.emplace_back(scaled<coord_t>(point));
         return strand;
-    }
-
-    // The border of an infill follows the fiber perimeters, with a notch where they change from loop to loop. All other loops
-    // follow the first one, so where it cannot be laid into the notch it keeps clear of it. Plastic fills the rest.
-    std::optional<Points> lay_first(const Polygon &loop, bool hole, double radius)
-    {
-        if (std::optional<Points> strand = lay(loop, hole, radius))
-            return strand;
-        for (double distance : {0.25, 0.5, 1., 2.}) {
-            // Out again half the way: that rounds the corners that point into the area.
-            const float    delta   = float(scale_(hole ? distance : -distance) * 2.);
-            const Polygons rounded = offset(offset(loop, delta, jtRound, scale_(ARC_TOLERANCE)), -delta / 2.f, jtRound, scale_(ARC_TOLERANCE));
-            if (rounded.size() != 1)
-                return {};
-            if (std::optional<Points> strand = lay(rounded.front(), hole, radius))
-                return strand;
-        }
-        return {};
     }
 
     // Lay a strand along the loop, with the largest corner radius that works.
@@ -508,41 +444,46 @@ private:
         return rounded.front();
     }
 
-    bool too_short(double scaled_length) const { return unscale<double>(scaled_length) < m_settings.strand.min_strand_length() + 0.1; }
+    // Try it: the nozzle has to follow the strand without leaving it. Faults that do not come from the shape are left for
+    // the check of the finished G-code, which refuses the print instead of quietly dropping the fiber.
+    bool can_be_laid(const Polyline &polyline) const
+    {
+        FiberStrand strand;
+        strand.print_z = 1.;
+        strand.closed  = true;
+        for (const Point &point : polyline.points)
+            strand.centerline.emplace_back(unscale(point));
+        const FiberHead head{m_settings.strand.contact_radius, m_settings.strand.contact_radius_after_cut, m_settings.strand.cut_distance};
+        for (const FiberViolation &violation : check_fiber_gcode(emit_fiber_strand(strand, m_settings.strand).gcode, head))
+            if (violation.rule == 4 || violation.rule == 6 || violation.rule == 8 || violation.rule == 9)
+                return false;
+        return true;
+    }
 
     std::optional<Points> try_strand(const Polygon &loop)
     {
-        const ChordRule &rule = m_settings.strand.smooth_curves ? SMOOTH_CHORDS : SWING_CHORDS;
-        for (double min_chord : rule.min_chords)
-            if (std::optional<Points> strand = try_strand(loop, rule, min_chord))
+        for (double min_chord : {MIN_CHORD, SMOOTHING_CHORD})
+            if (std::optional<Points> strand = try_strand(loop, min_chord))
                 return strand;
         return {};
     }
 
-    std::optional<Points> try_strand(Polygon loop, const ChordRule &rule, double min_chord)
+    std::optional<Points> try_strand(Polygon loop, double min_chord)
     {
         // Merge lines that are straight up to rounding errors.
         const Polygons simplified = loop.simplify(scale_(ARC_TOLERANCE));
         if (simplified.size() != 1 || simplified.front().size() < 3)
             return {};
         loop = simplified.front();
-        if ((!m_settings.short_loops && too_short(loop.length())) || bends_too_tightly(loop.points))
+        if (unscale<double>(loop.length()) < m_settings.strand.min_strand_length() + 0.1 || bends_too_tightly(loop.points))
             return {};
-        const Points points = split_curves(start_on_longest_line(loop.points), rule, min_chord);
+        const Points points = split_curves(start_on_longest_line(loop.points), min_chord);
         const Polygon path(points);
-        if (points.size() < 4 || (!m_settings.short_loops && too_short(path.length())) || bends_too_tightly(points))
+        if (points.size() < 4 || unscale<double>(path.length()) < m_settings.strand.min_strand_length() + 0.1 || bends_too_tightly(points))
             return {};
         if ((points[1] - points[0]).cast<double>().norm() < scale_(MIN_FIRST_LINE) ||
             (points.front() - points.back()).cast<double>().norm() < scale_(MIN_LAST_LINE))
             return {};
-
-        if (m_settings.strand.smooth_curves)
-            // Joints that are neither smooth nor a corner come from chords too long for the curve, which hide how tight it is.
-            for (size_t i = 0; i < points.size(); ++i) {
-                const double turn = turn_at(points[i], points[(i + 1) % points.size()], points[(i + 2) % points.size()]);
-                if (turn > FiberStrandSettings::MAX_SMOOTH_TURN && turn < MIN_SMOOTH_CORNER)
-                    return {};
-            }
 
         const ExPolygons covered = diff_ex(offset(path, float(m_width / 2.)), offset(path, float(-m_width / 2.)));
         // Smaller than its length suggests: the loop runs into itself.
@@ -559,14 +500,8 @@ private:
 
         Polyline strand(points);
         strand.append(points.front());
-        if (!too_short(path.length()) && !fiber_can_be_laid(strand, true, m_settings.strand))
+        if (!can_be_laid(strand))
             return {};
-        if (rule.long_ends) {
-            Points even = split_curves(start_on_longest_line(loop.points), rule, min_chord, false);
-            even.push_back(even.front());
-            m_loops.emplace_back(std::move(even));
-        } else
-            m_loops.push_back(strand);
         m_result.strands.push_back(std::move(strand));
         append(m_result.covered, covered);
         m_result.covered = union_ex(m_result.covered);
@@ -575,49 +510,6 @@ private:
 };
 
 } // namespace
-
-ExPolygons area_around(const Polyline &line, double distance)
-{
-    if (line.first_point() != line.last_point())
-        return union_ex(offset(line, float(distance), jtMiter, 3., etOpenButt));
-    const Polygon loop(Points(line.points.begin(), line.points.end() - 1));
-    return diff_ex(offset(loop, float(distance)), offset(loop, float(-distance)));
-}
-
-// Faults that do not come from the shape are left for the check of the finished G-code, which refuses the print instead of
-// quietly dropping the fiber.
-bool fiber_can_be_laid(const Polyline &line, bool closed, const FiberStrandSettings &settings)
-{
-    if (unscale<double>(line.length()) < settings.min_strand_length())
-        return false;
-    FiberStrand strand;
-    strand.print_z = 1.;
-    strand.closed  = closed;
-    for (const Point &point : line.points)
-        strand.centerline.emplace_back(unscale(point));
-    const FiberHead head{settings.contact_radius, settings.contact_radius_after_cut, settings.cut_distance};
-    const std::string gcode = emit_fiber_strand(strand, settings).gcode;
-    for (const FiberViolation &violation : check_fiber_gcode(gcode, head))
-        if (violation.rule == 4 || violation.rule == 6 || violation.rule == 8 || violation.rule == 9)
-            return false;
-    if (settings.smooth_curves) {
-        // The check of the G-code cannot know where the fiber should be. Both ways, so that no part is left out either.
-        Polyline laid;
-        for (const auto &[x, y] : smooth_fiber_path(gcode, head))
-            laid.append(Point::new_scale(x, y));
-        if (laid.size() < 2 || std::abs(unscale<double>(laid.length() - line.length())) > 0.1 + 0.001 * unscale<double>(line.length()))
-            return false;
-        const auto close = [](const Polyline &path, const Polyline &other) {
-            const AABBTreeLines::LinesDistancer<Line> distance(other.lines());
-            return std::all_of(path.points.begin(), path.points.end(), [&distance](const Point &point) {
-                return std::abs(distance.distance_from_lines<false>(point)) < scale_(MAX_SMOOTH_DEVIATION);
-            });
-        };
-        if (!close(laid, line) || !close(line, laid))
-            return false;
-    }
-    return true;
-}
 
 FiberPerimeters plan_fiber_perimeters(const ExPolygons &area, const ExPolygons *supported, const FiberPerimeterSettings &settings)
 {

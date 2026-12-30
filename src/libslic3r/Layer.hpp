@@ -88,8 +88,6 @@ public:
     // Loops of continuous fiber inside the walls, in the order they are laid. The last point repeats the first one.
     // Made by ContinuousFiberExtension, and empty on other printers. Their area is taken out of the fill areas above.
     Polylines                   fiber_strands;
-    // Strands of fiber infill with two loose ends. Spirals are among fiber_strands.
-    Polylines                   fiber_lines;
 
     // ordered collection of extrusion paths to fill surfaces
     // (this collection contains only ExtrusionEntityCollection objects)

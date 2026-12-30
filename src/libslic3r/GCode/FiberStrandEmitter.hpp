@@ -56,11 +56,6 @@ struct FiberStrandSettings
     double tension_length           = 0.;
     double tension_feed             = 0.5;
 
-    // Experimental. Guide the nozzle around curves without stopping the feed to swing it at each joint. Joints up to
-    // MAX_SMOOTH_TURN are taken this way, sharper ones still with a swing.
-    bool   smooth_curves            = false;
-    static constexpr double MAX_SMOOTH_TURN = 0.175;
-
     // Length of the path laid after the cut.
     double tail_length() const { return cut_distance - contact_radius_after_cut; }
     // Shortest strand that can be laid at all.

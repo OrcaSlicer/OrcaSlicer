@@ -6,7 +6,6 @@
 #include "Exception.hpp"
 #include "ExPolygon.hpp"
 #include "ExtrusionEntity.hpp"
-#include "FiberInfill.hpp"
 #include "FiberPerimeters.hpp"
 #include "GCode/FiberGCodeCheck.hpp"
 #include "GCode/FiberStrandEmitter.hpp"
@@ -39,17 +38,11 @@
 
 namespace Slic3r {
 
-// Used for the infill only.
-static const std::vector<std::string> INFILL_OPTIONS = {"fiber_infill_sequence", "fiber_infill_direction", "fiber_infill_density", "fiber_infill_overlap"};
-static const std::vector<std::string> REGION_OPTIONS = {"fiber_perimeters", "fiber_infill_pattern", "fiber_line_width", "fiber_corner_radius",
-                                                        "fiber_smooth_curves", "fiber_speed", "fiber_corner_speed"};
-
-static bool contains(const std::vector<std::string> &keys, const std::string &key) { return std::find(keys.begin(), keys.end(), key) != keys.end(); }
+static const std::vector<std::string> REGION_OPTIONS = {"fiber_perimeters", "fiber_line_width", "fiber_corner_radius", "fiber_speed", "fiber_corner_speed"};
 
 std::vector<std::string> ContinuousFiberExtension::option_keys() const
 {
     std::vector<std::string> keys = REGION_OPTIONS;
-    keys.insert(keys.end(), INFILL_OPTIONS.begin(), INFILL_OPTIONS.end());
     keys.insert(keys.end(), {"fibreseek_fiber_diameter", "fibreseek_restart_feed", "fibreseek_cut_distance", "fibreseek_contact_radius",
                              "fibreseek_contact_radius_after_cut", "fibreseek_matrix_prime", "fibreseek_retract_length",
                              "fibreseek_toolchange_retract_length"});
@@ -58,22 +51,14 @@ std::vector<std::string> ContinuousFiberExtension::option_keys() const
 
 std::string ContinuousFiberExtension::hidden_option_reason(const std::string &opt_key, const ConfigBase &config, bool active) const
 {
-    const bool  is_infill_option = contains(INFILL_OPTIONS, opt_key);
-    const bool  is_region_option = is_infill_option || contains(REGION_OPTIONS, opt_key);
-    const auto *loops            = is_region_option ? config.option<ConfigOptionInt>("fiber_perimeters") : nullptr;
-    const auto *pattern          = is_region_option ? config.option<ConfigOptionEnum<FiberInfillPattern>>("fiber_infill_pattern") : nullptr;
-    const bool  has_loops        = loops != nullptr && loops->value > 0;
-    const bool  has_infill       = pattern != nullptr && pattern->value != FiberInfillPattern::None;
-    // Leftover fiber has to stay visible, as it makes the print invalid.
-    if (!active && !(opt_key == "fiber_perimeters" && has_loops) && !(opt_key == "fiber_infill_pattern" && has_infill))
+    const bool is_region_option = std::find(REGION_OPTIONS.begin(), REGION_OPTIONS.end(), opt_key) != REGION_OPTIONS.end();
+    const auto *loops           = is_region_option ? config.option<ConfigOptionInt>("fiber_perimeters") : nullptr;
+    const bool  has_loops       = loops != nullptr && loops->value > 0;
+    // A leftover number of loops has to stay visible, as it makes the print invalid.
+    if (!active && !(opt_key == "fiber_perimeters" && has_loops))
         return L("This setting requires a printer with a continuous fiber head.");
-    if (!is_region_option || opt_key == "fiber_perimeters" || opt_key == "fiber_infill_pattern")
-        return {};
-    if (is_infill_option ? !has_infill : !has_loops && !has_infill)
-        return L("Choose fiber perimeters or fiber infill to edit this setting.");
-    if ((opt_key == "fiber_infill_sequence" && pattern->value != FiberInfillPattern::Custom) ||
-        (opt_key == "fiber_infill_direction" && pattern->value == FiberInfillPattern::Spiral))
-        return L("The selected fiber infill does not use this setting.");
+    if (is_region_option && opt_key != "fiber_perimeters" && !has_loops)
+        return L("Set the number of fiber perimeters to edit this setting.");
     return {};
 }
 
@@ -81,7 +66,7 @@ StringObjectException ContinuousFiberExtension::validate(const Print &print, boo
 {
     const bool wants_fiber = std::any_of(print.objects().begin(), print.objects().end(), [](const PrintObject *object) {
         const auto regions = object->all_regions();
-        return std::any_of(regions.begin(), regions.end(), [](const PrintRegion &region) { return has_continuous_fiber(region.config()); });
+        return std::any_of(regions.begin(), regions.end(), [](const PrintRegion &region) { return region.config().fiber_perimeters.value > 0; });
     });
     if (!wants_fiber)
         return {};
@@ -89,27 +74,16 @@ StringObjectException ContinuousFiberExtension::validate(const Print &print, boo
     const PrintConfig    &config = print.config();
     StringObjectException err;
     if (!active)
-        err.string = _u8L("Continuous fiber needs a printer with a continuous fiber head. Set the number of fiber perimeters to 0 and the fiber infill to none.");
+        err.string = _u8L("Fiber perimeters need a printer with a continuous fiber head. Set the number of fiber perimeters to 0.");
     else if (config.nozzle_diameter.size() < 2 || config.filament_diameter.size() < 2)
-        err.string = _u8L("Continuous fiber needs the matrix filament as the first filament and plastic as the second one.");
+        err.string = _u8L("Fiber perimeters need the matrix filament as the first filament and plastic as the second one.");
     else if (config.spiral_mode.value)
-        err.string = _u8L("Continuous fiber cannot be printed in spiral vase mode.");
+        err.string = _u8L("Fiber perimeters cannot be printed in spiral vase mode.");
     // The head is lifted only a little to change tools.
     else if (config.print_sequence == PrintSequence::ByObject && (print.objects().size() > 1 || print.objects().front()->instances().size() > 1))
-        err.string = _u8L("Continuous fiber cannot be printed object by object: the head would hit finished objects when it changes tools.");
-    if (!err.string.empty()) {
+        err.string = _u8L("Fiber perimeters cannot be printed object by object: the head would hit finished objects when it changes tools.");
+    if (!err.string.empty())
         err.opt_key = "fiber_perimeters";
-        return err;
-    }
-    for (const PrintObject *object : print.objects())
-        for (const PrintRegion &region : object->all_regions())
-            if (region.config().fiber_infill_pattern.value == FiberInfillPattern::Custom && !parse_fiber_infill_sequence(region.config().fiber_infill_sequence.value)) {
-                err.opt_key = "fiber_infill_sequence";
-                // TRN Do not translate the words in quotes, they are keywords.
-                err.string  = _u8L("The fiber infill sequence is a list of \"lines\", \"grid\", \"spiral\" and \"none\", separated by commas. "
-                                   "An angle can follow \"lines\" and \"grid\", and \"reversed\" can follow \"spiral\".");
-                return err;
-            }
     return err;
 }
 
@@ -124,11 +98,10 @@ void ContinuousFiberExtension::after_perimeters(Layer &layer) const
 
     for (LayerRegion *layerm : layer.regions()) {
         const PrintRegionConfig &config = layerm->region().config();
-        if (!has_continuous_fiber(config) || layerm->is_spiral_vase_active() || layer.print_z + TOOL_CHANGE_LIFT > print_config.printable_height.value)
+        if (config.fiber_perimeters.value <= 0 || layerm->is_spiral_vase_active() || layer.print_z + TOOL_CHANGE_LIFT > print_config.printable_height.value)
             continue;
         // Plastic below and above.
-        const int bottom = std::max(1, config.bottom_shell_layers.value), top = std::max(1, config.top_shell_layers.value);
-        if (index < bottom || index >= layers - top)
+        if (index < std::max(1, config.bottom_shell_layers.value) || index >= layers - std::max(1, config.top_shell_layers.value))
             continue;
         // The fiber has to fit into the line with at least as much plastic around it.
         const double fiber_area = 0.25 * PI * sqr(print_config.fibreseek_fiber_diameter.value);
@@ -142,29 +115,10 @@ void ContinuousFiberExtension::after_perimeters(Layer &layer) const
         settings.join_loops    = true;
         settings.seam          = index;
         settings.strand        = fiber_strand_settings(print_config);
-        settings.strand.smooth_curves = config.fiber_smooth_curves.value;
         FiberPerimeters fiber  = plan_fiber_perimeters(union_ex(layerm->fill_no_overlap_expolygons), &layer.lower_layer->lslices, settings);
-        layerm->fiber_strands  = std::move(fiber.strands);
-
-        FiberInfillSettings infill;
-        infill.step = fiber_infill_step(config, size_t(index - bottom));
-        if (infill.step.pattern != FiberInfillStep::Pattern::None) {
-            infill.spacing = settings.line_width / std::clamp(0.01 * config.fiber_infill_density.value, 0.05, 1.);
-            infill.overlap = 0.01 * config.fiber_infill_overlap.value * settings.line_width;
-            infill.layout  = settings;
-            // The shells above and below stay plastic also where the part has steps.
-            ExPolygons area = diff_ex(layerm->fill_no_overlap_expolygons, fiber.covered);
-            for (int other = index - bottom; other <= index + top && !area.empty(); ++other)
-                if (other != index)
-                    area = intersection_ex(area, object.get_layer(other)->lslices);
-            FiberInfill lines = plan_fiber_infill(area, layer.lower_layer->lslices, infill);
-            append(layerm->fiber_strands, std::move(lines.spirals));
-            layerm->fiber_lines = std::move(lines.lines);
-            append(fiber.covered, std::move(lines.covered));
-            fiber.covered = union_ex(fiber.covered);
-        }
-        if (layerm->fiber_strands.empty() && layerm->fiber_lines.empty())
+        if (fiber.strands.empty())
             continue;
+        layerm->fiber_strands              = std::move(fiber.strands);
         layerm->fill_no_overlap_expolygons = without_fiber(layerm->fill_no_overlap_expolygons, fiber.covered);
         Surfaces fill;
         for (const Surface &surface : layerm->fill_surfaces.surfaces)
@@ -180,7 +134,7 @@ bool ContinuousFiberExtension::has_fiber(const Print &print)
     for (const PrintObject *object : print.objects())
         for (const Layer *layer : object->layers())
             for (const LayerRegion *region : layer->regions())
-                if (!region->fiber_strands.empty() || !region->fiber_lines.empty())
+                if (!region->fiber_strands.empty())
                     return true;
     return false;
 }
@@ -203,20 +157,17 @@ std::string ContinuousFiberExtension::layer_gcode(const Print &, const std::vect
         const Layer &layer = *printed.layer;
         for (const Vec2d &shift : printed.shifts)
             for (const LayerRegion *region : layer.regions()) {
-                if (region->fiber_strands.empty() && region->fiber_lines.empty())
+                if (region->fiber_strands.empty())
                     continue;
                 const PrintRegionConfig &config   = region->region().config();
                 FiberStrandSettings      settings = strand_settings(state, m_fiber_tool, config.fiber_line_width.value, layer.height);
                 settings.max_speed                = config.fiber_speed.value;
-                settings.smooth_curves            = config.fiber_smooth_curves.value;
                 settings.max_speed_after_cut      = std::min(settings.max_speed_after_cut, settings.max_speed);
                 settings.start_speed = settings.min_speed = settings.curve_speed = std::min(config.fiber_corner_speed.value, settings.max_speed);
-                const size_t loops = region->fiber_strands.size();
-                for (size_t i = 0; i < loops + region->fiber_lines.size(); ++i) {
-                    const Polyline &polyline = i < loops ? region->fiber_strands[i] : region->fiber_lines[i - loops];
-                    FiberStrand     strand;
+                for (const Polyline &polyline : region->fiber_strands) {
+                    FiberStrand strand;
                     strand.print_z = layer.print_z + state.config.z_offset.value;
-                    strand.closed  = i < loops;
+                    strand.closed  = true;
                     for (const Point &point : polyline.points)
                         strand.centerline.emplace_back(unscale(point) + shift);
                     FiberStrandSettings this_strand = settings;

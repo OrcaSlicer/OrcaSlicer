@@ -35,14 +35,6 @@ constexpr double MIN_RADIUS             = 2.5;
 constexpr double MAX_LONE_CORNER        = 100.5 * PI / 180.;
 constexpr double STRAIGHT_BESIDE_CORNER = 5.;
 constexpr double MIN_TOOL_CHANGE_LIFT   = 1.;
-// Smooth strands: how the fiber is followed, what may go wrong at a swing, and how well the feed has to match.
-constexpr double FOLLOW_STEP            = 0.05;
-constexpr double MAX_DRAG               = 0.02;
-constexpr double MIN_SWING_TURN         = PI / 18.;
-constexpr double MAX_FEED_ERROR         = 0.01;
-constexpr double MAX_FEED_ERROR_SHARE   = 0.02;
-constexpr double MAX_FEED_DRIFT         = 0.05;
-constexpr double MAX_FEED_DRIFT_SHARE   = 0.0005;
 // G-code coordinates have three decimals.
 constexpr double ROUNDING               = 0.001;
 
@@ -75,7 +67,6 @@ struct Strand
     std::optional<double> budget;
     std::vector<Move>     moves;
     std::vector<size_t>   cut_lines;
-    bool                  smooth = false;
 };
 
 struct LaidMove
@@ -132,12 +123,6 @@ public:
             return a.line != b.line ? a.line < b.line : a.rule < b.rule;
         });
         return std::move(m_violations);
-    }
-
-    std::vector<Point2> smooth_path()
-    {
-        read();
-        return m_strands.empty() ? std::vector<Point2>() : follow(m_strands.front()).points;
     }
 
 private:
@@ -218,8 +203,6 @@ private:
             if (!raw.empty() && raw.front() == ';') {
                 if (const std::optional<double> height = layer_height(raw))
                     layer = height;
-                if (in_strand && raw == SMOOTH_FIBER_TAG)
-                    m_strands.back().smooth = true;
                 continue;
             }
             const std::string_view code = trim(raw.substr(0, raw.find(';')));
@@ -260,7 +243,7 @@ private:
             } else if (command == "M1001") {
                 check(3, !in_strand, line, "the strand before is not closed");
                 const std::map<char, double> words = read_words(code.substr(command.size()));
-                m_strands.push_back({line, {}, {}, {}, false});
+                m_strands.push_back({line, {}, {}, {}});
                 if (words.count('L'))
                     m_strands.back().budget = words.at('L');
                 in_strand = true;
@@ -358,141 +341,6 @@ private:
             check(9, false, corner->line, "fiber turns %.0f degrees within 2 mm, a radius of %.1f mm", near * 180. / PI, 2. / near);
     }
 
-    // The fiber of a smooth strand. It is pulled along like a rope as long as the lead.
-    struct Followed
-    {
-        struct Step { const Move *move; double laid; };
-        // For every move in the plane up to the last one that feeds.
-        std::vector<Step>   steps;
-        std::vector<Point2> points;
-        std::vector<size_t> lines;
-    };
-
-    Followed follow(const Strand &strand) const
-    {
-        Followed out;
-        size_t   first = strand.moves.size(), last = 0;
-        double   left = 0.;
-        for (size_t i = 0; i < strand.moves.size(); ++i)
-            if (const Move &move = strand.moves[i]; move.feeds() && move.length > 0.) {
-                first = std::min(first, i);
-                last  = i;
-                if (move.after_cut)
-                    left += move.length;
-            }
-        if (first == strand.moves.size())
-            return out;
-        Point2 fiber{strand.moves[first].x0, strand.moves[first].y0};
-        out.points.push_back(fiber);
-        out.lines.push_back(strand.moves[first].line);
-        for (size_t i = first; i <= last; ++i) {
-            const Move &move = strand.moves[i];
-            if (move.length == 0.)
-                continue;
-            double    laid  = 0.;
-            const int steps = std::max(1, int(std::ceil(move.length / FOLLOW_STEP)));
-            for (int step = 1; step <= steps; ++step) {
-                if (move.after_cut && move.feeds())
-                    left = std::max(0., left - move.length / steps);
-                // Near the end the nozzle gives up its longer reach.
-                const double reach = !move.after_cut ? m_head.contact_radius :
-                                                       m_head.contact_radius + (m_head.contact_radius_after_cut - m_head.contact_radius) *
-                                                                                   std::min(1., left / m_head.contact_radius);
-                const double share = double(step) / steps;
-                const Point2 nozzle{move.x0 + (move.x - move.x0) * share, move.y0 + (move.y - move.y0) * share};
-                const double away = distance(fiber, nozzle);
-                if (away <= reach)
-                    continue;
-                const double pull = (away - reach) / away;
-                fiber.first += (nozzle.first - fiber.first) * pull;
-                fiber.second += (nozzle.second - fiber.second) * pull;
-                laid += away - reach;
-                if (distance(out.points.back(), fiber) > 0.1) {
-                    out.points.push_back(fiber);
-                    out.lines.push_back(move.line);
-                }
-            }
-            // A sharp corner is where the nozzle swings.
-            if (!move.feeds() && laid <= MAX_DRAG) {
-                if (out.points.size() > 1 && distance(out.points.back(), fiber) <= 0.1)
-                    out.points.back() = fiber;
-                else if (distance(out.points.back(), fiber) > 0.1) {
-                    out.points.push_back(fiber);
-                    out.lines.push_back(move.line);
-                }
-            }
-            out.steps.push_back({&move, laid});
-        }
-        if (distance(out.points.back(), fiber) > 1e-6) {
-            out.points.push_back(fiber);
-            out.lines.push_back(strand.moves[last].line);
-        }
-        return out;
-    }
-
-    // Lengths are those of the fiber itself here, which differ from those of the nozzle on a curve.
-    void check_smooth_strand(const Strand &strand)
-    {
-        const Followed followed = follow(strand);
-        double         before = 0., tail = 0., fed = 0.;
-        bool           reached = false;
-        for (size_t i = 0; i < followed.steps.size(); ++i) {
-            const auto* const move = followed.steps[i].move;
-            const double      laid = followed.steps[i].laid;
-            if (!move->feeds()) {
-                // The only moves without feed are the swing at a sharp corner and the longer reach after the cut.
-                const auto feeding = [&](size_t j, int step) {
-                    for (j += step; j < followed.steps.size(); j += step)
-                        if (followed.steps[j].move->feeds())
-                            return followed.steps[j].move;
-                    return move;
-                };
-                const double turn = turn_between(feeding(i, -1)->direction(), feeding(i, 1)->direction());
-                const bool   reach = move->after_cut && !reached;
-                reached |= move->after_cut;
-                check(6, laid <= MAX_DRAG, move->line, "the nozzle drags the fiber by %.3f mm without feeding it", laid);
-                check(6, reach || turn >= MIN_SWING_TURN, move->line, "the nozzle swings at a turn of only %.1f degrees on a smooth curve", turn * 180. / PI);
-                check(7, reach || move->speed <= MAX_SWING_SPEED + 0.01, move->line, "swing through %.0f degrees at %.1f mm/s", turn * 180. / PI, move->speed);
-                continue;
-            }
-            (move->after_cut ? tail : before) += laid;
-            if (move->after_cut)
-                continue;
-            fed += move->u;
-            // The first move only brings the nozzle ahead of the start point.
-            if (i > 0)
-                check(6, std::abs(move->u - laid) <= MAX_FEED_ERROR + MAX_FEED_ERROR_SHARE * laid, move->line, "%.3f mm of fiber fed for %.3f mm of path", move->u, laid);
-            check(6, std::abs(fed - before - m_head.contact_radius) <= MAX_FEED_DRIFT + MAX_FEED_DRIFT_SHARE * before, move->line,
-                  "%.3f mm of fiber fed for %.3f mm of path since the start", fed - m_head.contact_radius, before);
-        }
-        check_lengths(strand, before, tail);
-
-        std::vector<Corner> corners;
-        double              length = 0.;
-        const std::vector<Point2> &points = followed.points;
-        for (size_t i = 1; i < points.size(); ++i) {
-            const Point2 a{points[i].first - points[i - 1].first, points[i].second - points[i - 1].second};
-            length += std::hypot(a.first, a.second);
-            if (i + 1 < points.size())
-                corners.push_back({length, turn_between(a, {points[i + 1].first - points[i].first, points[i + 1].second - points[i].second}), followed.lines[i]});
-        }
-        for (const auto &[corner, near] : tight_corners(corners, length, false))
-            check(9, false, corner->line, "fiber turns %.0f degrees within 2 mm, a radius of %.1f mm", near * 180. / PI, 2. / near);
-    }
-
-    // Lengths of fiber laid before and after the cut.
-    void check_lengths(const Strand &strand, double before, double tail)
-    {
-        check(8, before >= MIN_LENGTH_BEFORE_CUT - JOINT_TOLERANCE, strand.line, "only %.1f mm laid before the cut", std::max(0., before));
-        if (!strand.cut_lines.empty())
-            check(4, tail >= MIN_TAIL_LENGTH && tail <= MAX_TAIL_LENGTH, strand.cut_lines.front(), "tail of %.1f mm laid after the cut", tail);
-        const double announced = before + m_head.cut_distance - m_head.contact_radius_after_cut;
-        // Along a curve the rope is not exactly as long as the path it was planned on.
-        const double tolerance = JOINT_TOLERANCE + (strand.smooth ? MAX_FEED_DRIFT_SHARE * before : 0.);
-        check(10, strand.budget && std::floor(announced - tolerance) <= *strand.budget && *strand.budget <= std::floor(announced + tolerance), strand.line,
-              "M1001 announces %.0f mm for a strand of %.2f mm", strand.budget.value_or(0.), announced);
-    }
-
     void check_strand(const Strand &strand)
     {
         const std::vector<Move> &moves = strand.moves;
@@ -523,16 +371,17 @@ private:
         if (late != moves.end())
             check(3, false, late->line, "fiber fed after the cut");
 
-        if (strand.smooth) {
-            check_smooth_strand(strand);
-            return;
-        }
-
         // Up to the cut the fiber laid trails the nozzle by the lead.
         double length_before = 0., tail = 0.;
         for (const Move *move : path)
             (move->after_cut ? tail : length_before) += move->length;
-        check_lengths(strand, length_before - m_head.contact_radius, tail);
+        check(8, length_before - m_head.contact_radius >= MIN_LENGTH_BEFORE_CUT - JOINT_TOLERANCE, strand.line, "only %.1f mm laid before the cut",
+              std::max(0., length_before - m_head.contact_radius));
+        if (!strand.cut_lines.empty())
+            check(4, tail >= MIN_TAIL_LENGTH && tail <= MAX_TAIL_LENGTH, strand.cut_lines.front(), "tail of %.1f mm laid after the cut", tail);
+        const double announced = length_before + m_head.cut_distance - m_head.contact_radius - m_head.contact_radius_after_cut;
+        check(10, strand.budget && std::floor(announced - JOINT_TOLERANCE) <= *strand.budget && *strand.budget <= std::floor(announced + JOINT_TOLERANCE),
+              strand.line, "M1001 announces %.0f mm for a strand of %.2f mm", strand.budget.value_or(0.), announced);
 
         std::vector<LaidMove> laid = laid_moves(path);
         // The first move only brings the nozzle ahead of the start point.
@@ -546,8 +395,6 @@ private:
 } // namespace
 
 std::vector<FiberViolation> check_fiber_gcode(std::string_view gcode, const FiberHead &head) { return Checker(gcode, head).run(); }
-
-std::vector<std::pair<double, double>> smooth_fiber_path(std::string_view gcode, const FiberHead &head) { return Checker(gcode, head).smooth_path(); }
 
 bool fiber_path_bends_too_tightly(const std::vector<std::pair<double, double>> &points, bool closed)
 {

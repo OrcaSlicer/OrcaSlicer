@@ -21,10 +21,6 @@ way for a mistake to pass.
     R12 fiber is fed by T0 only, the head is lifted for tool changes, SET_EXTRUDER_MODE is not used
     R13 no fiber is fed while the nozzle stands still, except for the restart
 
-A strand with the comment "; Smooth fiber curves" is laid without swinging the nozzle at each joint of a curve. There the
-fiber is followed like a rope behind the nozzle. All rules hold for the fiber itself, and R6 becomes: the fiber fed in each
-move is as long as what it lays, and the nozzle swings only at sharp corners, without dragging the fiber along.
-
 Rule set "orca" is for our own output. "vendor" is for files of the vendor's slicer: shorter strands pass, tight
 bends are only counted, and up to 3 % of the joints, swings and strands (at least one) may miss R6, R7 and R10.
 
@@ -50,13 +46,6 @@ MIN_RADIUS = 2.5
 MAX_LONE_CORNER = math.radians(100.5)
 STRAIGHT_BESIDE_CORNER = 5.0
 MIN_TOOL_CHANGE_LIFT = 1.0
-# Smooth strands: how the fiber is followed, what may go wrong at a swing, and how well the feed has to match.
-SMOOTH_TAG = "; Smooth fiber curves"
-FOLLOW_STEP = 0.05
-MAX_DRAG = 0.02
-MIN_SWING_TURN = math.radians(10)
-MAX_FEED_ERROR = (0.01, 0.02)
-MAX_FEED_DRIFT = (0.05, 0.0005)
 # G-code coordinates have three decimals.
 ROUNDING = 0.001
 
@@ -101,7 +90,6 @@ class Strand:
         self.budget = budget
         self.moves = []
         self.cut_lines = []
-        self.smooth = False
 
 
 class Report:
@@ -155,8 +143,6 @@ def read(lines, report):
             match = LAYER.match(raw)
             if match:
                 layer = float(match.group(1))
-            elif raw == SMOOTH_TAG and strand is not None:
-                strand.smooth = True
             elif raw.startswith("; SESSION: "):
                 head = head_from_session(raw[len("; SESSION: "):]) or head
             continue
@@ -268,10 +254,6 @@ def check_bends(laid, report):
             if not points or math.dist(points[-1], point) > 0.1:
                 points.append(point)
                 lines.append(move.line)
-    check_corners(points, lines, report)
-
-
-def check_corners(points, lines, report):
     # Position along the path, turn and line of each corner.
     corners = []
     total = 0.0
@@ -300,95 +282,6 @@ def check_corners(points, lines, report):
                      "fiber turns %.0f degrees within 2 mm, a radius of %.1f mm" % (math.degrees(near), radius))
 
 
-def follow(moves, head):
-    """The fiber of a smooth strand, pulled along like a rope as long as the lead.
-
-    Returns [(move, length laid)] for every move in the plane up to the last one that feeds, and [(point, line)]."""
-    feeding = [i for i, m in enumerate(moves) if m.feeds() and m.length > 0]
-    if not feeding:
-        return [], []
-    left = sum(moves[i].length for i in feeding if moves[i].after_cut)
-    start = moves[feeding[0]]
-    fx, fy = start.x0, start.y0
-    steps, points = [], [((fx, fy), start.line)]
-    for move in moves[feeding[0]:feeding[-1] + 1]:
-        if move.length == 0:
-            continue
-        laid = 0.0
-        count = max(1, math.ceil(move.length / FOLLOW_STEP))
-        for step in range(1, count + 1):
-            reach = head.lead
-            if move.after_cut:
-                if move.feeds():
-                    left = max(0.0, left - move.length / count)
-                # Near the end the nozzle gives up its longer reach.
-                reach += (head.lead_after_cut - head.lead) * min(1.0, left / head.lead)
-            share = step / count
-            nx, ny = move.x0 + (move.x - move.x0) * share, move.y0 + (move.y - move.y0) * share
-            away = math.hypot(nx - fx, ny - fy)
-            if away <= reach:
-                continue
-            pull = (away - reach) / away
-            fx, fy = fx + (nx - fx) * pull, fy + (ny - fy) * pull
-            laid += away - reach
-            if math.dist(points[-1][0], (fx, fy)) > 0.1:
-                points.append(((fx, fy), move.line))
-        # A sharp corner is where the nozzle swings.
-        if not move.feeds() and laid <= MAX_DRAG:
-            if len(points) > 1 and math.dist(points[-1][0], (fx, fy)) <= 0.1:
-                points[-1] = ((fx, fy), points[-1][1])
-            elif math.dist(points[-1][0], (fx, fy)) > 0.1:
-                points.append(((fx, fy), move.line))
-        steps.append((move, laid))
-    if math.dist(points[-1][0], (fx, fy)) > 1e-6:
-        points.append(((fx, fy), moves[feeding[-1]].line))
-    return steps, points
-
-
-def check_smooth_strand(strand, head, rules, report):
-    steps, points = follow(strand.moves, head)
-    before = tail = fed = 0.0
-    reached = False
-    for i, (move, laid) in enumerate(steps):
-        if not move.feeds():
-            # The only moves without feed are the swing at a sharp corner and the longer reach after the cut.
-            earlier = next(m for m, _ in reversed(steps[:i]) if m.feeds())
-            later = next(m for m, _ in steps[i + 1:] if m.feeds())
-            turn = turn_between(earlier.direction(), later.direction())
-            reach = move.after_cut and not reached
-            reached = reached or move.after_cut
-            report.check("R6", laid <= MAX_DRAG, move.line, "the nozzle drags the fiber by %.3f mm without feeding it" % laid)
-            report.check("R6", reach or turn >= MIN_SWING_TURN, move.line,
-                         "the nozzle swings at a turn of only %.1f degrees on a smooth curve" % math.degrees(turn))
-            report.check("R7", reach or move.speed <= MAX_SWING_SPEED + 0.01, move.line,
-                         "swing through %.0f degrees at %.1f mm/s" % (math.degrees(turn), move.speed))
-        elif move.after_cut:
-            tail += laid
-        else:
-            before += laid
-            fed += move.u
-            # The first move only brings the nozzle ahead of the start point.
-            report.check("R6", i == 0 or abs(move.u - laid) <= MAX_FEED_ERROR[0] + MAX_FEED_ERROR[1] * laid, move.line,
-                         "%.3f mm of fiber fed for %.3f mm of path" % (move.u, laid))
-            report.check("R6", abs(fed - before - head.lead) <= MAX_FEED_DRIFT[0] + MAX_FEED_DRIFT[1] * before, move.line,
-                         "%.3f mm of fiber fed for %.3f mm of path since the start" % (fed - head.lead, before))
-    check_lengths(strand, before, tail, head, rules, report)
-    check_corners([p for p, _ in points], [l for _, l in points], report)
-
-
-def check_lengths(strand, before, tail, head, rules, report):
-    """Lengths of fiber laid before and after the cut."""
-    report.check("R8", before >= rules.min_length_before_cut - JOINT_TOLERANCE, strand.line,
-                 "only %.1f mm laid before the cut" % max(0.0, before))
-    if strand.cut_lines:
-        report.check("R4", TAIL_LENGTH[0] <= tail <= TAIL_LENGTH[1], strand.cut_lines[0], "tail of %.1f mm laid after the cut" % tail)
-    announced = before + head.cut_distance - head.lead_after_cut
-    # Along a curve the rope is not exactly as long as the path it was planned on.
-    tolerance = JOINT_TOLERANCE + (MAX_FEED_DRIFT[1] * before if strand.smooth else 0)
-    good = strand.budget is not None and math.floor(announced - tolerance) <= strand.budget <= math.floor(announced + tolerance)
-    report.check("R10", good, strand.line, "M1001 announces %s mm for a strand of %.2f mm" % (strand.budget, announced))
-
-
 def check_strand(strand, head, rules, report):
     moves = strand.moves
     path = [m for m in moves if m.feeds() and m.length > 0]
@@ -410,13 +303,16 @@ def check_strand(strand, head, rules, report):
     late = [m for m in moves if m.after_cut and m.u > 0]
     report.check("R3", not late, late[0].line if late else strand.line, "fiber fed after the cut")
 
-    if strand.smooth:
-        check_smooth_strand(strand, head, rules, report)
-        return
-
     # Up to the cut the fiber laid trails the nozzle by the lead.
     length_before = sum(m.length for m in before)
-    check_lengths(strand, length_before - head.lead, sum(m.length for m in after), head, rules, report)
+    report.check("R8", length_before - head.lead >= rules.min_length_before_cut - JOINT_TOLERANCE, strand.line,
+                 "only %.1f mm laid before the cut" % max(0.0, length_before - head.lead))
+    if strand.cut_lines:
+        tail = sum(m.length for m in after)
+        report.check("R4", TAIL_LENGTH[0] <= tail <= TAIL_LENGTH[1], strand.cut_lines[0], "tail of %.1f mm laid after the cut" % tail)
+    announced = length_before + head.cut_distance - head.lead - head.lead_after_cut
+    good = strand.budget is not None and math.floor(announced - JOINT_TOLERANCE) <= strand.budget <= math.floor(announced + JOINT_TOLERANCE)
+    report.check("R10", good, strand.line, "M1001 announces %s mm for a strand of %.2f mm" % (strand.budget, announced))
 
     laid = laid_points(path, head)
     # The first move only brings the nozzle ahead of the start point.
