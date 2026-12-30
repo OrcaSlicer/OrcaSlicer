@@ -435,9 +435,13 @@ TEST_CASE("The shipped defaults size the tower from the flush matrix", "[WipeTow
     config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({0., 200., 300., 0.}));
     config.set_key_value("flush_multiplier", new ConfigOptionFloats({1.}));
     config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(0.2));
+    config.set_key_value("enable_filament_ramming", new ConfigOptionBool(false));
 
     // One change per layer, in either direction: 300 mm3 are 68 rows.
     CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(34.5, 1e-5));
+    // Cyclic ordering changes in both directions on every layer: 46 more rows for 200 mm3.
+    config.set_deserialize_strict("toolchange_ordering", "cyclic");
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(57.5, 1e-5));
     // A lone filament makes no tool change.
     CHECK_THAT(estimate(config, 1, 0.2, 5.).depth, WithinAbs(0., 1e-9));
 }
@@ -458,6 +462,13 @@ TEST_CASE("The flush estimate counts the filaments on the plate in the order tha
     CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1, 2}) == std::vector<float>{200.f, 50.f});
     CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1}) == std::vector<float>{100.f});
     CHECK(WipeTower2::estimate_semm_flush_volumes(config, {2}).empty());
+    // Cyclic ordering keeps its sequence whatever it flushes, and changes back to its first filament.
+    config.set_deserialize_strict("toolchange_ordering", "cyclic");
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1, 2}) == std::vector<float>{50.f, 40.f, 200.f});
+    config.set_deserialize_strict("toolchange_cyclic_order", "4,3,2");
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1, 2}) == std::vector<float>{250.f, 100.f, 150.f});
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {2}).empty());
+    config.set_deserialize_strict("toolchange_ordering", "default");
     // An empty plate is sized for filaments the matrix may not hold.
     config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({0.}));
     CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1}).size() == 1);

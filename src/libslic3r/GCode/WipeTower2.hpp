@@ -38,10 +38,25 @@ public:
 	// and generate_support_cone_wall stays within it. Brim not included.
 	static Polygon cone_base_polygon(double width, double depth, double height, double angle_deg);
 	static std::vector<std::vector<float>> extract_wipe_volumes(const ConfigBase& config);
+	// Whether every layer starts on the same filament, so it also changes back to it from the last one.
+	static bool is_cyclic_order(const ConfigBase& config);
 	// Estimated flush volume of each tool change of a SEMM layer that prints all the given filaments.
 	static std::vector<float> estimate_semm_flush_volumes(const ConfigBase& config, const std::vector<unsigned int>& filament_ids);
-	// Depth of a tower whose layers wipe the given volumes, one per tool change, without ramming.
-	static float estimate_tower_depth(const std::vector<float>& wipe_volumes, float width, float layer_height, float nozzle_diameter, float extra_flow, float extra_spacing);
+
+	// What the filament that leaves the nozzle rams into the tower before the next one is wiped.
+	struct Ramming {
+		bool  enabled = false;
+		float volume = 0.f;             // mm3
+		float line_width_ratio = 1.f;   // of the perimeter width
+		float step_ratio = 1.f;         // row pitch, of the ramming line width
+		bool  wipe_on_new_row = false;  // otherwise the wipe first fills the last ramming row
+	};
+	struct ToolChangePlan {
+		Ramming ramming;
+		float   wipe_volume = 0.f;
+	};
+	// Depth of a tower whose layers make the given tool changes.
+	static float estimate_tower_depth(const std::vector<ToolChangePlan>& tool_changes, float width, float layer_height, float nozzle_diameter, float extra_flow, float extra_spacing);
 
     
     // Construct ToolChangeResult from current state of WipeTower2 and WipeTowerWriter2.
