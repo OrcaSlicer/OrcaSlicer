@@ -5566,6 +5566,7 @@ TEST_CASE("Organic support stubs hanging beside a wall and dots there are droppe
         bool        closed       = false;       // whether the walls are closed, over the stub with the seam over it
         double      gap_from     = 0.;          // where a gap of the wall of the second layer beside the stub starts
         double      gap_to       = 0.;          // and where it ends, 0 for none
+        double      wide         = 1.;          // how wide the wall over it is on both sides of the corner
     };
     const auto with = [](Case c, auto set) { set(c); return c; };
     const std::vector<Case> cases{
@@ -5616,14 +5617,18 @@ TEST_CASE("Organic support stubs hanging beside a wall and dots there are droppe
         with({ "held by a bead below, with a dot beside it", 2, 2. }, [](Case &c) { c.dot = .9; c.post = -.5; }),
         with({ "under a corner that would hang, with a dot beside it that the corner does without", 1, 2.5 },
             [](Case &c) { c.corner = .9; c.dot = .9; c.post = 1.2; }),
+        with({ "under a corner that would hang, with a dot overlapping it", 1, 2.5 },
+            [](Case &c) { c.corner = .9; c.dot = .4; c.post = .7; }),
         with({ "under the seam at a corner that would hang for longer than a line and a half", 1, 2.5 },
             [](Case &c) { c.corner = .9; c.closed = true; }),
         with({ "under the seam at a corner the wall goes round without it", 0, 2.5 },
             [](Case &c) { c.corner = .7; c.closed = true; }),
         with({ "at the edge of a gap the wall over it bridges without it", 0, 2. },
-            [](Case &c) { c.gap_from = -.2; c.gap_to = 2.; }) };
-    REQUIRE(cases.size() == 39);
-    const Case c = cases[GENERATE(range(size_t(0), size_t(39)))];
+            [](Case &c) { c.gap_from = -.2; c.gap_to = 2.; }),
+        with({ "beside a corner whose sides it holds, narrower than the rest of the wall", 1, 1.9 },
+            [](Case &c) { c.corner = 2.5; c.corner_width = 1.3; c.wide = 4.; }) };
+    REQUIRE(cases.size() == 41);
+    const Case c = cases[GENERATE(range(size_t(0), size_t(41)))];
     CAPTURE(c.name);
     DynamicPrintConfig settings = config("default");
     settings.set_deserialize_strict({{"layer_height", .1}, {"initial_layer_print_height", .1},
@@ -5667,7 +5672,18 @@ TEST_CASE("Organic support stubs hanging beside a wall and dots there are droppe
                 add(i, Polyline({ at(0., c.corner), at(side, c.corner), at(side, 0.), at(5., 0.), at(5., -4.),
                     at(-5., -4.), at(-5., 0.), at(-side, 0.), at(-side, c.corner), at(0., c.corner) }),
                     erSupportMaterial);
-            else
+            else if (c.wide != 1.) {
+                const Flow         wide(float(c.wide * line_width), .1f, .2f);
+                ExtrusionMultiPath wall;
+                const auto         add_path = [&wall](const Points &points, const Flow &flow) {
+                    wall.paths.emplace_back(erSupportMaterial, flow.mm3_per_mm(), flow.width(), flow.height());
+                    wall.paths.back().polyline = Polyline3(Polyline(points));
+                };
+                add_path({ at(-5., 0.), at(-side, 0.) }, wide);
+                add_path({ at(-side, 0.), at(-side, c.corner), at(side, c.corner), at(side, 0.) }, flow);
+                add_path({ at(side, 0.), at(5., 0.) }, wide);
+                object.support_layers()[i]->support_fills.append(std::move(wall));
+            } else
                 add(i, Polyline({ at(-5., 0.), at(-side, 0.), at(-side, c.corner), at(side, c.corner), at(side, 0.),
                     at(5., 0.) }), erSupportMaterial);
         } else if (c.closed)

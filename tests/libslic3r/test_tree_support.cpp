@@ -109,16 +109,18 @@ TEST_CASE("Organic material of a layer found again is that of the beads it has b
     for (int i = 0; i < 100; ++ i)
         beads.emplace_back(i % 10 == 9 ? bead(0.1 * i, -1., 0.1 * i, 51.) : bead(0., 0.5 * i, 10., 0.5 * i), width);
     OrganicLayerMaterial material;
-    // Whether it covers what the beads do, each grown by itself, and how many groups were united for that. The same
-    // beads give the very same polygons again.
+    // Whether it covers what the beads do, each grown by itself, to within microns and in two thirds of the points at
+    // most, and how many groups were united for that. The same beads give the very same polygons again.
     const auto check = [&material](const Beads &now, const size_t united) {
         const Polygons found = material.unite(now);
         Polygons       all;
         for (const auto &[axis, width] : now)
             append(all, organic_bead(axis, width));
         all = union_(all);
-        CHECK(diff(found, offset(all, float(SCALED_EPSILON))).empty());
-        CHECK(diff(all, offset(found, float(SCALED_EPSILON))).empty());
+        // Its arcs lie inside those of the beads by up to about two microns, and by less than a tenth of one outside.
+        CHECK(offset(diff(found, all), - float(SCALED_EPSILON)).empty());
+        CHECK(offset(diff(all, found), - scaled<float>(0.0012)).empty());
+        CHECK(3 * count_points(found) <= 2 * count_points(all));
         CHECK(material.united() == united);
         OrganicLayerMaterial again = material;
         CHECK(again.unite(now) == found);

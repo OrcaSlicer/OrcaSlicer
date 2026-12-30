@@ -1652,9 +1652,15 @@ bool NearPolygons::touch(const Polygons &part) const
     return ! near.empty() && ! intersection(part, offset(near, grow)).empty();
 }
 
+// The area of a bead, see organic_bead(), with arcs of arc_tolerance at its ends and bends.
+static Polygons organic_bead(const Polyline &axis, const double width, const double arc_tolerance)
+{
+    return offset(axis, float(0.5 * width), jtRound, arc_tolerance, etOpenRound);
+}
+
 Polygons organic_bead(const Polyline &axis, double width)
 {
-    return offset(axis, float(0.5 * width), jtRound, SCALED_EPSILON, etOpenRound);
+    return organic_bead(axis, width, SCALED_EPSILON);
 }
 
 Polygons organic_bead(const ThickPolyline &middle)
@@ -2123,6 +2129,15 @@ bool support_role_has_no_flow(const PrintObjectConfig &config, const ExtrusionRo
          (role == erSupportMaterialInterface && config.support_interface_flow_ratio == 0.));
 }
 
+// How far the arcs around all the beads of a layer, and around where a bead may stand on them, lie inside the circles
+// they stand for: Clipper2 rounds the number of their steps, so the last one may be half a step longer and lie about
+// twice as far inside. With a tolerance of SCALED_EPSILON a round end takes about fifty points, and uniting and
+// clipping them took up to a tenth of the time of slicing.
+static double layer_arc_tolerance()
+{
+    return scaled<double>(.001);
+}
+
 Polygons OrganicLayerMaterial::unite(std::vector<Bead> beads)
 {
     // United in groups of beads printed one after another, mostly beside each other, in parallel, and then together:
@@ -2182,7 +2197,7 @@ Polygons OrganicLayerMaterial::unite(std::vector<Bead> beads)
     // Not kept: with their round ends the outlines take far more memory than the axes.
     std::vector<Polygons> outlines(grown.size());
     tbb::parallel_for(size_t(0), grown.size(), [&](const size_t i) {
-        outlines[i] = organic_bead(grown[i]->first, grown[i]->second);
+        outlines[i] = organic_bead(grown[i]->first, grown[i]->second, layer_arc_tolerance());
     });
     tbb::parallel_for(tbb::blocked_range<size_t>(0, changed.size(), 1), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t i = range.begin(); i < range.end(); ++ i) {
@@ -2657,14 +2672,16 @@ static Polygons support_footing(const PrintObject &object, const std::vector<Pol
 
 // Where the axis of a bead width wide stands on footing: within half its width of it. trim_unsupported_base() joins the
 // ends it cuts along the edge of that reach grown by SCALED_EPSILON, which holds them, and the reach takes such a join in
-// with a margin of as much again: lying on its edge, rounding would leave the join over nothing.
+// with a margin of as much again: lying on its edge, rounding would leave the join over nothing. Round a corner a join
+// comes out of the reach between the points of its arcs, see layer_arc_tolerance(), a few hundredths of a millimetre at
+// a time, which it bridges.
 static float bead_reach_offset(const double width)
 {
     return float(.5 * width + 2. * SCALED_EPSILON);
 }
 static Polygons bead_reach(const Polygons &footing, const double width)
 {
-    return offset(footing, bead_reach_offset(width), jtRound, SCALED_EPSILON);
+    return offset(footing, bead_reach_offset(width), jtRound, layer_arc_tolerance());
 }
 
 // Where the axes of a layer leave what holds up the narrowest of them, a wider bead reaching only farther. Clipping all the
@@ -2694,7 +2711,8 @@ public:
     // Whether the axis of a path width wide may leave its reach. The box of a wall round a body holds all that lies
     // outside in it, so its segments tell: one away from all of that lies in the reach of the narrowest, and so in that
     // of its own width, but where that is wider by no more than the points offset() drops from an outline, see
-    // ClipperOffsetShortestEdgeFactor, and rounding move it: there the whole box tells.
+    // ClipperOffsetShortestEdgeFactor, its arcs, see layer_arc_tolerance(), and rounding move it: there the whole box
+    // tells.
     bool left_by(const Polyline &axis, const coord_t width) const
     {
         const BoundingBox        box = get_extents(axis);
@@ -2704,7 +2722,7 @@ public:
         if (close.empty())
             return false;
         if (width != m_narrowest && double(width - m_narrowest) <=
-                ClipperOffsetShortestEdgeFactor * double(width + m_narrowest) + 20. * SCALED_EPSILON)
+                ClipperOffsetShortestEdgeFactor * double(width + m_narrowest) + 6. * layer_arc_tolerance())
             return true;
         for (size_t i = 0; i + 1 < axis.size(); ++ i) {
             BoundingBox segment;
@@ -4970,6 +4988,7 @@ struct FlatBead {
     bool                    base    = true; // Whether all of it prints as base.
     bool                    dropped = false;
     double                  hangs   = 0.;   // How much of the axis of a stub lies over nothing.
+    Polygons                bared;          // Of a stub dropped, what goes with it, see find_bared().
     size_t                  order   = std::numeric_limits<size_t>::max(); // Of a stub dropped, which it is judged in.
 
     // A stub is short enough for the wall over it to do without it.
@@ -5183,6 +5202,18 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
     const auto cut_near = [](const NearPolygons &from, const BoundingBox &box) {
         return organic_footing_near_box(from, box, footing_reach(), DefaultJoinType);
     };
+    // What of a stub dropped goes with it, but for what other stubs of the base cover, see footing_near(). Only those
+    // may go too, so what all other beads of the layer cover of it is found once, not for each stub judged near it.
+    const auto find_bared = [&](FlatBead &stub, const size_t i) {
+        // Grown a little, or a rim of the stub is left where its outline is not rounded as that of the layer is.
+        const Polygons    gone  = offset(stub.material_near(stub.box), 10.f * float(SCALED_EPSILON));
+        const BoundingBox where = get_extents(gone);
+        Polygons          held;
+        for (const FlatBead &bead : beads[i])
+            if (! (bead.base && bead.stub()) && bead.box.overlap(where))
+                append(held, bead.material_near(where));
+        stub.bared = diff(gone, held);
+    };
     // What holds layer i near box, grown as LayerFooting grows it: near, the support below cut there, without the stubs
     // dropped, but for kept, and the model where it is given. For a stub being judged, those judged after it still
     // count as dropped.
@@ -5192,19 +5223,30 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
             return &bead != kept && ((judged != nullptr && bead.order >= judged->order &&
                 bead.order != std::numeric_limits<size_t>::max()) || bead.dropped);
         };
-        Polygons   gone, held;
+        Polygons                 gone, held;
+        // The boxes of the stubs, not of what goes with them, which reaches farther: whether a stub out of them is
+        // dropped may not be known yet.
+        std::vector<BoundingBox> places;
         for (const size_t j : below[i])
             for (const FlatBead &bead : beads[j])
-                if (bead.box.overlap(box) && left_out(bead))
-                    append(gone, bead.material_near(box));
+                if (bead.box.overlap(box) && left_out(bead) && ! bead.bared.empty()) {
+                    append(gone, bead.bared);
+                    places.push_back(bead.box);
+                }
         if (! gone.empty()) {
             const BoundingBox where = get_extents(gone);
+            const auto        there = [&places](const BoundingBox &other) {
+                return std::any_of(places.begin(), places.end(),
+                    [&other](const BoundingBox &place) { return place.overlap(other); });
+            };
+            // Of its own layer only other stubs of the base are left to take out of what goes with a stub, see
+            // find_bared().
+            const bool        one   = below[i].size() == 1;
             for (const size_t j : below[i])
                 for (const FlatBead &bead : beads[j])
-                    if (bead.box.overlap(where) && ! left_out(bead))
+                    if ((! one || (bead.base && bead.stub())) && there(bead.box) && ! left_out(bead))
                         append(held, bead.material_near(where));
-            // Grown a little, or a rim of the stub is left where its outline is not rounded as that of the layer is.
-            near = diff(near, diff(offset(gone, 10.f * float(SCALED_EPSILON)), held));
+            near = diff(near, held.empty() ? gone : diff(gone, held));
         }
         if (model != nullptr)
             append(near, cut_near(*model, box));
@@ -5224,11 +5266,19 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
         const auto reach_near = [&near](const coord_t width, const Polyline &path, const coord_t around) {
             return bead_reach_near(near, width, path, around);
         };
+        // Mostly none of it hangs, which the reach of its narrowest path tells.
+        std::vector<PiecedBead> stretches = bead.near(box);
+        AxesOutsideReach        outside;
+        for (const PiecedBead &stretch : stretches)
+            for (const BeadPiece &piece : stretch.pieces)
+                outside.add(piece.axis, piece.width);
+        outside.clip(reach);
         double length = 0.;
-        for (const PiecedBead &stretch : bead.near(box))
-            for (const BeadRun &run : bead_hanging_runs(stretch.pieces, stretch.axis, reach, reach_near,
-                     [&](const double width) { return free_span(config, base_span, width); }))
-                length += run.axis.length();
+        for (PiecedBead &stretch : stretches)
+            if (outside.mark_held(stretch.pieces))
+                for (const BeadRun &run : bead_hanging_runs(stretch.pieces, stretch.axis, reach, reach_near,
+                         [&](const double width) { return free_span(config, base_span, width); }))
+                    length += run.axis.length();
         return length;
     };
     // Going up, the stubs of a layer near one another are judged together, as one may go for lying beside another that
@@ -5364,6 +5414,7 @@ static size_t drop_hanging_stubs(PrintObject &object, std::vector<Polygons> &cov
             };
             if (held_at(stub.front()) && held_at(stub.back()))
                 return false;
+            find_bared(stub, i);
             return stub.dropped = true;
         };
         bool gone = false;
