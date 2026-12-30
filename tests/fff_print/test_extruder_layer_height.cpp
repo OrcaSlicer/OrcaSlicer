@@ -12,6 +12,7 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
@@ -330,6 +331,58 @@ TEST_CASE("Supports use the selected extruder's process height", "[ExtruderLayer
         has_requested_height |= std::abs(layer->height - 0.2) < 1e-5;
     }
     REQUIRE(has_requested_height);
+}
+
+TEST_CASE("A Type 1 tower reserves the full PVA layer between fine PLA passes", "[ExtruderLayerHeight][WipeTower][Regression]")
+{
+    const auto fine = GENERATE("0.08", "0.12");
+    CAPTURE(fine);
+    auto config = layer_config();
+    config.set_deserialize_strict({
+        {"enable_prime_tower", "1"}, {"wipe_tower_type", "type1"}, {"wipe_tower_x", "60"}, {"wipe_tower_y", "60"},
+        {"nozzle_diameter", "0.2,0.4"}, {"nozzle_volume_type", "Standard,High Flow"},
+        {"min_layer_height", "0.04,0.08"}, {"max_layer_height", "0.14,0.28"},
+        {"layer_height", fine}, {"extruder_layer_height", std::string(fine) + ",0.24"},
+        {"filament_type", "PLA;PVA"}, {"filament_soluble", "0,1"}, {"filament_is_support", "0,1"},
+        {"filament_adhesiveness_category", "100,704"}, {"filament_prime_volume", "30,45"},
+        {"enable_tower_interface_features", "1"}, {"change_filament_gcode", "T[next_filament_id]\n"}});
+    for (const char *key : {"line_width", "outer_wall_line_width", "inner_wall_line_width", "sparse_infill_line_width",
+                            "internal_solid_infill_line_width", "top_surface_line_width", "initial_layer_line_width"})
+        config.set_deserialize_strict(key, "100%");
+
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "1"}}, {{"extruder", "2"}}};
+    init_print({make_cube(8., 8., 2.5), make_cube(8., 8., 2.5)}, print, model, config, &overrides);
+    print.set_status_silent();
+    GCodeProcessorResult processed;
+    gcode(print, &processed);
+    REQUIRE(print.has_wipe_tower());
+
+    const double pla_height = std::stod(fine);
+    std::map<int, BoundingBoxf> pva_layers;
+    for (const auto &move : processed.moves) {
+        if (move.type != EMoveType::Extrude || move.extrusion_role != erWipeTower || move.position.z() < 0.10001)
+            continue;
+        const bool pva = move.extruder_id == 1;
+        const double height = pva ? 0.24 : pla_height;
+        REQUIRE_THAT(move.height, WithinAbs(height, 1e-5));
+        if (pva)
+            pva_layers[int(std::lround(move.position.z() * 1000.))].merge(Vec2d(move.position.x(), move.position.y()));
+    }
+    // A ram can follow a purge before the next full PVA layer. Their
+    // footprints must be disjoint until the previous strip is clear.
+    constexpr int pva_height_um = 240;
+    REQUIRE(pva_layers.size() >= 3);
+    bool consecutive = false;
+    for (auto current = pva_layers.begin(); current != pva_layers.end(); ++current) {
+        for (auto previous = pva_layers.upper_bound(current->first - pva_height_um); previous != current; ++previous) {
+            consecutive = true;
+            CHECK_FALSE(current->second.overlap(previous->second));
+        }
+    }
+    CHECK(consecutive);
 }
 
 TEST_CASE("One prime tower uses per-tool heights on a fine object grid", "[ExtruderLayerHeight][WipeTower]")

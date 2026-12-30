@@ -476,6 +476,7 @@ public:
 
 
     void set_used_filament_ids(const std::vector<int> &used_filament_ids) { m_used_filament_ids = used_filament_ids; };
+    void set_tool_layer_heights(const PrintConfig &config, double default_height, const std::vector<unsigned int> &used_filaments);
     // Print::uses_multiple_nozzle_diameters(), handed in so the tower gates its multi-diameter ladder on the
     // same fact the model and the support merges use instead of deriving one of its own.
     void set_multi_diameter_print(bool multi_diameter) { m_multi_diameter_print = multi_diameter; }
@@ -870,6 +871,7 @@ private:
     float m_tower_grid_nozzle_diameter = 0.f;
     float m_tower_grid_reference_nozzle = 0.f;
     float m_tower_grid_layer_height = 0.f;
+    std::vector<size_t> m_tool_band_steps;
 	float m_extrusion_flow = 0.038f; //0.029f;// Extrusion flow is derived from m_perimeter_width, layer height and filament diameter.
     std::unordered_map<int, std::pair<float,float>> m_block_infill_gap_width; // categories to infill_gap: toolchange gap, nozzlechange gap
 	// Extruder specific parameters.
