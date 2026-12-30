@@ -76,6 +76,7 @@
 #include "fast_float/fast_float.h"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevFilamentBoxHeater.h"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/DevExtensionTool.h"
 #include "DeviceCore/DevExtruderSystem.h"
@@ -436,6 +437,10 @@ static wxString _generate_nozzle_id(NozzleVolumeType nozzle_type, const std::str
         nozzle_id += "H";
         break;
     }
+    case NozzleVolumeType::nvtTPU285: {
+        nozzle_id += "T";
+        break;
+    }
     case NozzleVolumeType::nvtE3DHighFlow: {
         nozzle_id += "B";
         break;
@@ -461,6 +466,8 @@ NozzleVolumeType convert_to_nozzle_type(const std::string &str)
         res = NozzleVolumeType::nvtStandard;
     else if (str[1] == 'H')
         res = NozzleVolumeType::nvtHighFlow;
+    else if (str[1] == 'T')
+        res = NozzleVolumeType::nvtTPU285;
     else if (str[1] == 'B')
         res = NozzleVolumeType::nvtE3DHighFlow;
     return res;
@@ -1767,6 +1774,17 @@ int MachineObject::command_set_chamber(int temp)
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
     j["print"]["command"] = "set_ctt";
     j["print"]["ctt_val"] = temp;
+
+    return this->publish_json(j, 1);
+}
+
+int MachineObject::command_set_filament_box(int id, int temp)
+{
+    json j;
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["command"]     = "set_filament_box_temp";
+    j["print"]["id"]          = id;
+    j["print"]["temp"]        = temp;
 
     return this->publish_json(j, 1);
 }
@@ -3793,6 +3811,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
                         }
                         m_agent_toolheads = std::move(toolheads);
+                        m_filament_box_heaters = DevFilamentBoxHeater::Parse(jj);
 
                         if (jj.contains("chamber_temper")) {
                             if (jj["chamber_temper"].is_number()) {
