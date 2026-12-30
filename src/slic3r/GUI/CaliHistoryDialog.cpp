@@ -472,6 +472,7 @@ void HistoryWindow::sync_history_data() {
             PACalibIndexInfo cali_info;
             cali_info.tray_id         = result.tray_id;
             cali_info.cali_idx        = result.cali_idx;
+            cali_info.nozzle_volume_type = result.nozzle_volume_type;
             cali_info.nozzle_diameter = result.nozzle_diameter;
             cali_info.filament_id     = result.filament_id;
             cali_info.nozzle_pos_id   = result.nozzle_pos_id;
