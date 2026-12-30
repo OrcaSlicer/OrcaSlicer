@@ -404,6 +404,10 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
 
     static bool pending_right_up = false;
     static Vec2d click_pos = Vec2d::Zero();
+    // A right press is no longer a click once the cursor leaves the click radius, even if it comes back.
+    if (pending_right_up && (click_pos - mouse_pos).norm() >= 5.)
+        pending_right_up = false;
+
     if (mouse_event.LeftDown()) {
         bool grabber_contains_mouse = (get_hover_id() != -1);
         const bool shift_down = mouse_event.ShiftDown();
@@ -452,9 +456,6 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
     }
     else if (pending_right_up && mouse_event.RightUp()) {
         pending_right_up = false;
-        if ((click_pos - mouse_pos).norm() >= 5.)
-            return false; // a camera drag, not a click
-
         if (m_connectors_editing) {
             // Removes the connector under the cursor.
             if (m_parent.get_selection().get_object_idx() != -1)
