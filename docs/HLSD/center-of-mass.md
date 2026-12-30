@@ -85,9 +85,13 @@ transformations they were sliced from.
 
 ## Preview: from the toolpaths
 
-`GCodeProcessor` sums the masses while it processes the G-code, in the same pass that builds the
-moves, and leaves them in `GCodeProcessorResult`; `GCodeViewer` keeps a copy of them when it loads a
-result. Nothing is stored per move.
+`GCodeProcessor` sums the masses of the extrusions it finds while it processes the G-code, and leaves
+them in `GCodeProcessorResult`; `GCodeViewer` keeps a copy of them when it loads a result. The result
+stores nothing per move. For G-code read from a file, each extrusion is added as its move is built. The
+export adds the extrusions of its layers in the next stage of its pipeline instead, which takes that
+work off the stage that builds the moves and estimates their time: `process_buffer()` lists the
+extrusions of a layer, each with all that its mass needs, and `add_masses()` finds their objects and
+adds them up. It takes the layers in order, so the sums are the same either way.
 
 Each extrusion weighs the volume of filament its E extrudes times the density of the filament that
 extrudes it, so a print of several materials weighs each as it is. Flow ratio, line widths, ironing

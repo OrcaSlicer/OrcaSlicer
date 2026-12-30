@@ -10,6 +10,7 @@ runs only when --only names it, since its menus show over every window on the de
 """
 
 import argparse
+import collections
 import ctypes
 import json
 import os
@@ -21,8 +22,8 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orca_mcp  # noqa: E402
-from checks import (GENERIC_PLA, KLIPPER, KLIPPER_STD, WINDOW_SIZE, Checks, menus_left, plates, refusal,  # noqa: E402
-                    run, slot_colours, start, until, wait)
+from checks import (GENERIC_PLA, KLIPPER, KLIPPER_STD, WINDOW_SIZE, Checks, menus_left, plates, png_pixels,  # noqa: E402
+                    refusal, run, slot_colours, start, until, wait)
 
 ADD_CUBE = "orca_command:add_primitive_cube:orca"
 UNDO = "orca_command:undo:orca"
@@ -82,6 +83,12 @@ class PersonMouse:
         self.user32.EnumChildWindows.argtypes = [wintypes.HWND, self.callback, wintypes.LPARAM]
         for send in (self.user32.PostMessageW, self.user32.SendMessageW):
             send.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        self.user32.GetAncestor.argtypes, self.user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
+        self.user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        self.user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.c_void_p]
+        self.user32.GetThreadDesktop.restype = wintypes.HANDLE
+        self.user32.GetUserObjectInformationW.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+                                                          ctypes.c_void_p]
 
         class GuiThreadInfo(ctypes.Structure):
             _fields_ = [("size", wintypes.DWORD), ("flags", wintypes.DWORD), ("active", wintypes.HWND),
@@ -116,13 +123,33 @@ class PersonMouse:
         self.user32.PostMessageW(view, self.WM_RBUTTONDOWN, self.MK_RBUTTON, where)
         self.user32.PostMessageW(view, self.WM_RBUTTONUP, 0, where)
 
-    def menu_place(self):
-        """The screen position of the menu shown, or None."""
+    def menu_rect(self):
+        """The screen rectangle (left, top, right, bottom) of the menu shown, or None."""
         rect = self.types.RECT()
         menus = self.windows("#32768")
         if not menus or not self.user32.GetWindowRect(menus[0], ctypes.byref(rect)):
             return None
-        return rect.left, rect.top
+        return rect.left, rect.top, rect.right, rect.bottom
+
+    def menu_place(self):
+        """The screen position of the menu shown, or None."""
+        rect = self.menu_rect()
+        return rect and rect[:2]
+
+    def client_area(self):
+        """The screen position of the main window's client area, and its width."""
+        root = self.user32.GetAncestor(self.windows("wxGLCanvas")[0], 2)  # GA_ROOT
+        origin, rect = self.types.POINT(), self.types.RECT()
+        self.user32.ClientToScreen(root, ctypes.byref(origin))
+        self.user32.GetClientRect(root, ctypes.byref(rect))
+        return origin.x, origin.y, rect.right
+
+    def on_shown_desktop(self):
+        """Whether the desktop the test and the app run on is the one the screen shows."""
+        io = self.types.BOOL()
+        desktop = self.user32.GetThreadDesktop(ctypes.windll.kernel32.GetCurrentThreadId())
+        self.user32.GetUserObjectInformationW(desktop, 6, ctypes.byref(io), ctypes.sizeof(io), None)  # UOI_IO
+        return bool(io)
 
     def menu_owner(self):
         """The window showing a menu, which closes it on WM_CANCELMODE, or None."""
@@ -270,6 +297,12 @@ class GuiToolsTest:
         self.c.call("window_screenshot", target="canvas", include_image=False, save_path=path, overwrite=True)
         with open(path, "rb") as f:
             return f.read()
+
+    def main_picture(self, name):
+        """The main window's screenshot, saved as OUT/<name>.png, decoded to (width, height, channels, rows)."""
+        path = os.path.join(self.folder, name + ".png")
+        self.c.call("window_screenshot", target="main", include_image=False, save_path=path, overwrite=True)
+        return png_pixels(path)
 
     def process_settings(self, *keys):
         items = self.c.call("settings_get", type="process", keys=list(keys))["items"]
@@ -473,6 +506,10 @@ class GuiToolsTest:
         self.start(s)
         self.run("view_set", camera="iso")
         person = PersonMouse(self.pid)
+        print("the app runs on", "the desktop the screen shows" if person.on_shown_desktop() else "a desktop out of sight", flush=True)
+        self.idle()
+        no_menu = self.main_picture("no_menu")
+        measured = "no menu shown"
 
         def click():
             return self.c.call("mouse_gesture", action="click", button="right", **EMPTY)
@@ -490,6 +527,31 @@ class GuiToolsTest:
             if time.monotonic() - began >= MENU_GRACE_S:
                 return False
             return all(self.state() and person.shown() for _ in range(3))
+
+        def pictured():
+            """Whether the main window's screenshot draws the menu shown; with none, opens one for the next attempt."""
+            nonlocal measured
+            if not person.shown():
+                person.right_click(**EMPTY)
+                return False
+            rect = person.menu_rect()
+            picture = self.main_picture("person_menu")
+            if rect is None or person.menu_rect() != rect:
+                return False
+            width, height, channels, rows = picture
+            x, y, client_width = person.client_area()
+            scale = width / client_width
+            left, right = (min(max(round((v - x) * scale), 0), width) for v in (rect[0], rect[2]))
+            top, bottom = (min(max(round((v - y) * scale), 0), height) for v in (rect[1], rect[3]))
+            colours, differ = collections.Counter(), 0
+            for row, before in zip(rows[top:bottom], no_menu[3][top:bottom]):
+                for i in range(left * channels, right * channels, channels):
+                    colours[row[i:i + 3]] += 1
+                    differ += row[i:i + 3] != before[i:i + 3]
+            total = sum(colours.values())
+            most = max(colours.values(), default=0)
+            measured = f"{differ} of {total} pixels differ, {most} of one colour"
+            return picture[:3] == no_menu[:3] and total > 0 and differ >= 0.9 * total and most < 0.98 * total
 
         def holds_elsewhere():
             """Whether a right click elsewhere shows its menu and leaves it open, after a call made under a first menu."""
@@ -511,21 +573,23 @@ class GuiToolsTest:
         try:
             self.holds(f"{s} 1: right after a call that only reads, the menu shows and stays open",
                        lambda: holds_after(self.state), "a person's menu shown and left open")
-            self.holds(f"{s} 2: a right click elsewhere shows its menu, with a call made under the first one",
+            self.holds(f"{s} 2: the main window's screenshot shows the menu", pictured, "a menu drawn in the screenshot",
+                       lambda: measured)
+            self.holds(f"{s} 3: a right click elsewhere shows its menu, with a call made under the first one",
                        holds_elsewhere, "a person's second menu shown and left open")
             person.close()
-            self.t.check(f"{s} 3: the menu closes", not person.shown())
+            self.t.check(f"{s} 4: the menu closes", not person.shown())
             reply = click()
             self.idle()
-            self.t.equal(f"{s} 4: the click of a call lists the menu", self.menu(reply),
+            self.t.equal(f"{s} 5: the click of a call lists the menu", self.menu(reply),
                          {"items": DEFAULT, "checked": [], "disabled": ["Paste"]})
-            self.t.check(f"{s} 4: the click of a call shows no menu", not person.shown())
-            self.holds(f"{s} 5: right after a call that took a menu, the menu shows and stays open",
+            self.t.check(f"{s} 5: the click of a call shows no menu", not person.shown())
+            self.holds(f"{s} 6: right after a call that took a menu, the menu shows and stays open",
                        lambda: holds_after(click), "a person's menu shown and left open")
         finally:
             person.close()
-        self.t.check(f"{s} 6: the menu closes", not person.shown())
-        self.dialogs_are(f"{s} 6")
+        self.t.check(f"{s} 7: the menu closes", not person.shown())
+        self.dialogs_are(f"{s} 7")
 
     def object_rows(self):
         s = "object list rows"

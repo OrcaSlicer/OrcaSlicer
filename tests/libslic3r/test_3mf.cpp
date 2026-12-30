@@ -6,6 +6,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "catch2/generators/catch_generators_range.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -1293,6 +1294,63 @@ SCENARIO("H2C multi-nozzle .3mf round-trip", "[3mf][MultiNozzle]") {
         }
         delete plate; // store_bbs_3mf does not take ownership of the source plate
     }
+}
+
+// A per-hotend map (Nozzle Manual, on a hotend rack) names each filament's hotend in filament_nozzle_map and its
+// hotend's flow type in filament_volume_map, so both come back as saved, apart from a value that names no hotend's
+// flow type (Hybrid, a negative one or one past the last type), which becomes Standard. A plate with a per-tool map saves no
+// hotend positions, since its filament_nozzle_map is the slicer's output.
+TEST_CASE("A plate's per-hotend filament map survives a save and reload", "[3mf][MultiNozzle]")
+{
+    Model model;
+    REQUIRE(load_stl((std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl").c_str(), &model));
+    model.add_default_instances();
+    ScopedTemporaryDir backup_dir("orca_rack");
+    model.set_backup_path(backup_dir.string());
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+
+    const FilamentMapMode mode = GENERATE(fmmNozzleManual, fmmManual);
+    CAPTURE(int(mode));
+    PlateData plate;
+    plate.plate_index = 0;
+    plate.config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(mode));
+    plate.config.set_key_value("filament_map", new ConfigOptionInts({ 1, 1, 1, 1, 1, 1 }));
+    plate.config.set_key_value("filament_volume_map", new ConfigOptionInts({ 0, int(nvtTPU285), 0, int(nvtHybrid), -1, int(nvtMaxNozzleVolumeType) + 1 }));
+    plate.config.set_key_value("filament_nozzle_map", new ConfigOptionInts({ 0, 7, 3, 4, 5, 6 }));
+
+    ScopedTemporaryFile temp(".3mf");
+    StoreParams         store_params;
+    const std::string path = temp.string();
+    store_params.path     = path.c_str();
+    store_params.model    = &model;
+    store_params.config   = &config;
+    store_params.plate_data_list.push_back(&plate);
+    store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(store_params));
+
+    Model                     dst_model;
+    DynamicPrintConfig        dst_config;
+    ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Enable};
+    PlateDataPtrs             dst_plates;
+    std::vector<Preset *>     project_presets;
+    bool                      is_bbl_3mf = false, is_orca_3mf = false;
+    Semver                    file_version;
+    REQUIRE(load_bbs_3mf(path.c_str(), &dst_config, &ctxt, &dst_model, &dst_plates, &project_presets, &is_bbl_3mf,
+                         &is_orca_3mf, &file_version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+    REQUIRE(dst_plates.size() >= 1);
+    const DynamicPrintConfig &loaded = dst_plates.front()->config;
+    const auto *nozzle_map = loaded.option<ConfigOptionInts>("filament_nozzle_map");
+    const auto *volume_map = loaded.option<ConfigOptionInts>("filament_volume_map");
+    REQUIRE(volume_map != nullptr);
+    if (mode == fmmNozzleManual) {
+        REQUIRE(nozzle_map != nullptr);
+        CHECK(nozzle_map->values == std::vector<int>{0, 7, 3, 4, 5, 6});
+        CHECK(volume_map->values == std::vector<int>{0, int(nvtTPU285), 0, 0, 0, 0});
+    } else {
+        CHECK(nozzle_map == nullptr);
+        CHECK(volume_map->values == std::vector<int>{0, 0, 0, 0, -1, 0});
+    }
+    release_PlateData_list(dst_plates);
 }
 
 // Saved nozzle diameter for a single-nozzle-per-extruder printer with a non-standard nozzle.
@@ -3139,6 +3197,46 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
         CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
         CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
+}
+
+TEST_CASE("Layer codes keep their place before or inside the layer through a 3MF round trip", "[3mf]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_layer_codes");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    CustomGCode::Info &codes = model.plates_custom_gcodes[0];
+    codes.mode   = CustomGCode::MultiAsSingle;
+    codes.gcodes = {
+        { 0.6, CustomGCode::PausePrint, 1, "", "" },
+        { 0.6, CustomGCode::Custom, 1, "", "M117 inside", CustomGCode::LayerPosition{ 1234.567, 10.125, -3.5 } },
+        { 1.2, CustomGCode::ToolChange, 2, "#00FF00", "", CustomGCode::LayerPosition{ 0., 0.1, 0.2 } },
+    };
+    DynamicPrintConfig source = DynamicPrintConfig::full_print_config();
+    const std::string path = (temporary_dir.path() / "layer_codes.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    CHECK(reloaded_model.plates_custom_gcodes[0] == codes);
 }
 
 TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")

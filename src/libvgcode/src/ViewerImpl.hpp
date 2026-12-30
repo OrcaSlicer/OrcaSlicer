@@ -398,6 +398,8 @@ private:
     // OpenGL shaders ids
     //
     unsigned int m_segments_shader_id{ 0 };
+    // ORCA: the segments shaders built with SECTION_VIEW, drawing the opaque segments while a section is on
+    unsigned int m_segments_section_shader_id{ 0 };
     // ORCA: realistic view. Depth-only ribbons for the shadow caster pass, and the empty vertex array they draw with.
     unsigned int m_segments_caster_shader_id{ 0 };
     unsigned int m_segments_caster_vao_id{ 0 };
@@ -426,16 +428,6 @@ private:
 
         void init(unsigned int shader_id);
     };
-    SegmentsUniforms m_uni_segments;
-    SegmentsUniforms m_uni_segments_caster;
-    int m_uni_segments_shadow_map_id{ -1 };
-    int m_uni_segments_shadow_light_vp_id{ -1 };
-    int m_uni_segments_shadow_intensity_id{ -1 };
-    int m_uni_segments_shadow_map_texel_id{ -1 };
-    int m_uni_segments_exposure_id{ -1 };
-    int m_uni_segments_saturation_id{ -1 };
-    int m_uni_segments_light_top_dir_id{ -1 };
-    int m_uni_segments_gloss_id{ -1 };
     // ORCA: the layers greyed or dimmed around the one the sliders show, in the segments and options shaders.
     struct LayerColorsUniforms
     {
@@ -446,7 +438,30 @@ private:
 
         void init(unsigned int shader_id);
     };
-    LayerColorsUniforms m_uni_segments_layer_colors;
+    // ORCA: the uniforms only the shaded programs have.
+    struct ShadedSegmentsUniforms : SegmentsUniforms
+    {
+        int shadow_map{ -1 };
+        int shadow_light_vp{ -1 };
+        int shadow_intensity{ -1 };
+        int shadow_map_texel{ -1 };
+        int exposure{ -1 };
+        int saturation{ -1 };
+        int light_top_dir{ -1 };
+        int gloss{ -1 };
+        LayerColorsUniforms layer_colors;
+#ifndef ENABLE_OPENGL_ES
+        int oit_pass{ -1 };
+        int opaque_depth{ -1 };
+        int front_depth{ -1 };
+        int oit_depth_range{ -1 };
+#endif // ENABLE_OPENGL_ES
+
+        void init(unsigned int shader_id);
+    };
+    ShadedSegmentsUniforms m_uni_segments;
+    ShadedSegmentsUniforms m_uni_segments_section;
+    SegmentsUniforms m_uni_segments_caster;
     //
     // Caches for OpenGL uniforms id for options shader
     //
@@ -684,10 +699,6 @@ private:
     int m_uni_translucent_composite_reveal_tex_id{ -1 };
     int m_uni_translucent_composite_front_tex_id{ -1 };
     int m_uni_translucent_composite_origin_id{ -1 };
-    int m_uni_segments_oit_pass_id{ -1 };
-    int m_uni_segments_opaque_depth_id{ -1 };
-    int m_uni_segments_front_depth_id{ -1 };
-    int m_uni_segments_oit_depth_range_id{ -1 };
     // the segments shaders built with DEPTH_ONLY, drawing the depth of the nearest translucent surface
     unsigned int m_segments_depth_shader_id{ 0 };
     SegmentsUniforms m_uni_segments_depth;

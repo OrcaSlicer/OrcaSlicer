@@ -63,9 +63,9 @@ public:
      *
      * \param[in] query_pt The point to search around.
      * \param[in] radius The search radius.
-     * \return Vector of elements found
+     * \param[out] out The elements found. Pass the same vector to consecutive searches to reuse its memory.
      */
-    std::vector<Elem> getNearby(const Point &query_pt, coord_t radius) const;
+    void getNearby(const Point &query_pt, coord_t radius, std::vector<Elem> &out) const;
 
     /*! \brief Process elements from cells that might contain sought after points.
      *
@@ -119,15 +119,13 @@ bool SparseGrid<ElemT>::processNearby(const Point &query_pt, coord_t radius, con
     return SquareGrid::processNearby(query_pt, radius, [&process_func, this](const GridPoint &grid_pt) { return processFromCell(grid_pt, process_func); });
 }
 
-template<class ElemT> std::vector<typename SparseGrid<ElemT>::Elem> SparseGrid<ElemT>::getNearby(const Point &query_pt, coord_t radius) const
+template<class ElemT> void SparseGrid<ElemT>::getNearby(const Point &query_pt, coord_t radius, std::vector<Elem> &out) const
 {
-    std::vector<Elem>                       ret;
-    const std::function<bool(const Elem &)> process_func = [&ret](const Elem &elem) {
-        ret.push_back(elem);
+    out.clear();
+    processNearby(query_pt, radius, [&out](const Elem &elem) {
+        out.push_back(elem);
         return true;
-    };
-    processNearby(query_pt, radius, process_func);
-    return ret;
+    });
 }
 
 } // namespace Slic3r::Arachne

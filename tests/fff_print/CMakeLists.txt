@@ -25,6 +25,7 @@ add_executable(${_TEST_NAME}_tests
 	test_imex_mode_gcode.cpp
 	test_imex_slice_offset.cpp
 	test_lane_feeds.cpp
+	test_in_layer_codes.cpp
 	test_cardinality.cpp
 	test_fine_layers.cpp
 	test_model.cpp

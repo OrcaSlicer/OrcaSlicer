@@ -10,7 +10,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iomanip>
@@ -130,6 +132,25 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
         std::cout << gline.m_raw << std::endl;
 
     return c;
+}
+
+GCodeReader::ParsedBuffer::ParsedBuffer(std::string buffer) : m_text(std::move(buffer))
+{
+    GCodeReader reader;
+    GCodeLine   gline;
+    const char *begin = m_text.c_str(), *end = begin + m_text.size();
+    m_lines.reserve(m_text.size() / 24);
+    for (const char *ptr = begin; *ptr != 0;) {
+        std::pair<const char*, const char*> command;
+        gline.reset();
+        const char *next = reader.parse_line_internal(ptr, end, gline, command);
+        Line       &line = m_lines.emplace_back();
+        line.begin  = size_t(ptr - begin);
+        line.length = uint32_t(gline.m_raw.size());
+        line.mask   = gline.m_mask;
+        memcpy(line.axis, gline.m_axis, sizeof(line.axis));
+        ptr = next;
+    }
 }
 
 void GCodeReader::update_coordinates(GCodeLine &gline, std::pair<const char*, const char*> &command)

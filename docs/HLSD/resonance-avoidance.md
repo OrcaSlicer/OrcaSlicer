@@ -36,7 +36,7 @@ describes. It lowers the fastest moves first, so most features end at one shared
 speed. Without resonance avoidance, that speed can
 fall anywhere, including inside the range.
 
-`CoolingBuffer::process_layer()` handles this in up to three passes of that
+`CoolingBuffer::slow_down_layer()` handles this in up to three passes of that
 slowdown over the parsed layer:
 
 1. The normal slowdown runs. If no outer wall ends inside the range, its result
