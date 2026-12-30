@@ -1373,11 +1373,14 @@ public:
     // the G-code again instead of reusing it.
     void invalidate_gcode_export_from_worker() { this->invalidate_step_from_worker(psGCodeExport); }
     void export_gcode_from_previous_file(const std::string& file, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb = nullptr);
-    // Re-reads the moves and line offsets of `result` from its G-code file after the file was rewritten in
-    // place (post-processing scripts or plugins), so the preview and its G-code window follow the file on
-    // disk. Everything else in `result` was computed while slicing and is kept. If the file cannot be
-    // re-read, the moves are kept and the line offsets are cleared, which hides the G-code window.
-    void reload_gcode_moves(GCodeProcessorResult* result) const;
+    // Re-reads the moves, the line offsets and the time and filament estimates of `result` from its G-code
+    // file after the file was rewritten in place (post-processing scripts or plugins), so the preview, its
+    // G-code window and the print statistics follow the file on disk. Everything else in `result` was computed
+    // while slicing and is kept. If the file cannot be re-read, the moves and the estimates are kept and the
+    // line offsets are cleared, which hides the G-code window.
+    void reload_gcode_moves(GCodeProcessorResult* result);
+    // Takes the print times and the filament length, weight and cost from the estimates of the processed G-code.
+    void update_estimated_statistics(const GCodeProcessorResult& result, bool stealth_time_enabled);
     //BBS: add modify_count logic
     int get_modified_count() const {return m_modified_count;}
     //BBS: add status for whether support used

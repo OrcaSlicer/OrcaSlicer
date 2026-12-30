@@ -496,6 +496,59 @@ TEST_CASE("Reloaded moves take the overhang metadata of the edited G-code", "[GC
     CHECK(changed == 0);
 }
 
+TEST_CASE("Reloaded G-code brings its own time and filament estimates", "[GCodeProcessor]")
+{
+    // A script that rewrites the file as it was, or one that adds an extrusion of 100 mm of filament over 100 mm at 10 mm/s.
+    const bool extrude = GENERATE(false, true);
+    CAPTURE(extrude);
+    Print print;
+    Model model;
+    Test::init_print({ Test::cube(20), Test::cube(20) }, print, model,
+                     { { "filament_density", "1.25" }, { "filament_cost", "20" }, { "enable_support", 1 } });
+    GCodeProcessorResult result;
+    std::string          gcode    = Test::gcode(print, &result);
+    const auto           exported = result.print_statistics;
+    const auto           totals   = print.print_statistics();
+    const auto normal_time = [](const PrintEstimatedStatistics &statistics) {
+        return statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
+    };
+    const auto volume = [](const PrintEstimatedStatistics &statistics) {
+        double sum = 0.;
+        for (const auto &[filament_id, mm3] : statistics.total_volumes_per_extruder)
+            sum += mm3;
+        return sum;
+    };
+    REQUIRE(normal_time(exported) > 0.);
+    REQUIRE(volume(exported) > 0.);
+
+    const double length = 100.;
+    if (extrude) {
+        const size_t layer = gcode.find(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, print.is_BBL_printer()), gcode.size() / 2);
+        REQUIRE(layer != std::string::npos);
+        gcode.insert(gcode.rfind('\n', layer) + 1, "G91\nM83\nG1 X100 E100 F600\nG1 X-100 F600\nG90\n");
+    }
+    ScopedTemporaryFile temp(".gcode");
+    save_string_file(temp.path(), gcode);
+    result.filename = temp.string();
+    // Known to the G-code generator only.
+    result.print_statistics.total_seam_gap_distance = 12.f;
+    print.reload_gcode_moves(&result);
+
+    const double area  = PI * 0.25 * 1.75 * 1.75;
+    const double added = extrude ? length * area : 0.;
+    CHECK_THAT(volume(result.print_statistics), Catch::Matchers::WithinRel(volume(exported) + added, 1e-4));
+    CHECK_THAT(normal_time(result.print_statistics), Catch::Matchers::WithinAbs(normal_time(exported) + (extrude ? 20. : 0.), 1.));
+    CHECK(result.print_statistics.used_filaments_per_role.size() >= exported.used_filaments_per_role.size());
+    CHECK(result.print_statistics.total_seam_gap_distance == 12.f);
+
+    // The totals of the print follow.
+    const PrintStatistics &reloaded = print.print_statistics();
+    CHECK_THAT(reloaded.total_used_filament, Catch::Matchers::WithinRel(totals.total_used_filament + (extrude ? length : 0.), 1e-4));
+    CHECK_THAT(reloaded.total_weight, Catch::Matchers::WithinRel(totals.total_weight + added * 1.25 * 0.001, 1e-4));
+    CHECK_THAT(reloaded.total_cost, Catch::Matchers::WithinRel(totals.total_cost + added * 1.25 * 0.001 * 20. * 0.001, 1e-4));
+    CHECK((reloaded.estimated_normal_print_time == totals.estimated_normal_print_time) == !extrude);
+}
+
 TEST_CASE("Rewritten G-code that cannot be re-read keeps the moves and hides the G-code window", "[GCodeProcessor]")
 {
     Print print;
@@ -504,6 +557,7 @@ TEST_CASE("Rewritten G-code that cannot be re-read keeps the moves and hides the
     GCodeProcessorResult result;
     const std::string    gcode          = Test::gcode(print, &result);
     const auto           exported_moves = result.moves;
+    const auto           exported_volumes = result.print_statistics.total_volumes_per_extruder;
 
     // A script that strips the trailing config block, which the G-code reader needs.
     const size_t config_block = gcode.find("; CONFIG_BLOCK_START");
@@ -516,6 +570,7 @@ TEST_CASE("Rewritten G-code that cannot be re-read keeps the moves and hides the
     CHECK(result.lines_ends.empty());
     REQUIRE(result.moves.size() == exported_moves.size());
     CHECK(result.moves.back().gcode_id == exported_moves.back().gcode_id);
+    CHECK(result.print_statistics.total_volumes_per_extruder == exported_volumes);
 }
 
 TEST_CASE("The plate's center of mass takes every extrusion of G-code without a print behind it", "[GCodeProcessor]")

@@ -2664,45 +2664,6 @@ namespace DoExport {
 //            get_time_dhms(result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Stealth)].time) : "N/A";
 //    }
 
-    static void update_print_estimated_stats(const GCodeProcessor& processor, const std::vector<Extruder>& extruders, PrintStatistics& print_statistics, const PrintConfig& config)
-    {
-        const GCodeProcessorResult& result = processor.get_result();
-        double normal_print_time = result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
-        print_statistics.estimated_normal_print_time = get_time_dhms(normal_print_time);
-        print_statistics.estimated_silent_print_time = processor.is_stealth_time_estimator_enabled() ?
-            get_time_dhms(result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Stealth)].time) : "N/A";
-
-        // update filament statictics
-        double total_extruded_volume = 0.0;
-        double total_used_filament   = 0.0;
-        double total_weight          = 0.0;
-        double total_cost            = 0.0;
-
-        for (auto volume : result.print_statistics.total_volumes_per_extruder) {
-            total_extruded_volume += volume.second;
-
-            size_t extruder_id = volume.first;
-            auto extruder = std::find_if(extruders.begin(), extruders.end(), [extruder_id](const Extruder& extr) {return extr.id() == extruder_id; });
-            if (extruder == extruders.end())
-                continue;
-
-            double s = PI * sqr(0.5* extruder->filament_diameter());
-            double weight = volume.second * extruder->filament_density() * 0.001;
-            total_used_filament += volume.second/s;
-            total_weight        += weight;
-            total_cost          += weight * extruder->filament_cost() * 0.001;
-        }
-
-        total_cost += config.time_cost.getFloat() * (normal_print_time/3600.0);
-
-        print_statistics.total_extruded_volume = total_extruded_volume;
-        print_statistics.total_used_filament   = total_used_filament;
-        print_statistics.total_weight          = total_weight;
-        print_statistics.total_cost            = total_cost;
-
-        print_statistics.filament_stats = result.print_statistics.model_volumes_per_extruder;
-    }
-
     // if any reserved keyword is found, returns a std::vector containing the first MAX_COUNT keywords found
     // into pairs containing:
     // first: source
@@ -3164,7 +3125,7 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             PrintStateBase::SlicingExclusionVolumeToolpath);
     }
 //    DoExport::update_print_estimated_times_stats(m_processor, print->m_print_statistics);
-    DoExport::update_print_estimated_stats(m_processor, m_writer.extruders(), print->m_print_statistics, print->config());
+    print->update_estimated_statistics(m_processor.get_result(), m_processor.is_stealth_time_estimator_enabled());
     // Printed-mass safety check. Flushed filament leaves the bed, so subtract it
     // from the total to get the mass actually resting on the plate. Gated on machine_max_printed_mass
     // (>0 only for A2L machines), so no existing printer's gcode_check_result changes.
