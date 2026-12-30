@@ -3261,6 +3261,14 @@ void StatusPanel::wire_controls()
             DevAms* ams = obj->GetFilaSystem()->GetAmsById(ams_id);
             if (ams && ams->IsSupportRemoteDry(obj)) { m_ams_control->ShowAmsDryControl(ams_id); }
         });
+        m_h3c_fila_panel->SetEditClicked([this](const std::string& ams_id, const std::string& slot_id) {
+            if (!obj) return;
+            const bool external = obj->is_vt_slot_id(ams_id);
+            auto*      evt      = new wxCommandEvent(external ? EVT_VAMS_ON_FILAMENT_EDIT : EVT_AMS_ON_FILAMENT_EDIT);
+            evt->SetInt(std::stoi(ams_id));
+            evt->SetString(external ? "0" : slot_id); // an external spool has one slot, 0
+            wxQueueEvent(this, evt);
+        });
     }
     Bind(EVT_AMS_SWITCH, &StatusPanel::on_ams_switch, this);
     Bind(EVT_AMS_FILAMENT_BACKUP, &StatusPanel::on_ams_filament_backup, this);
@@ -6451,6 +6459,7 @@ void StatusPanel::msw_rescale()
 
     m_ams_control->msw_rescale();
     m_panel_nozzle_rack->Rescale();
+    m_h3c_fila_panel->Rescale();
     // m_filament_step->Rescale();
 
 

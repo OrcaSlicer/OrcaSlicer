@@ -559,6 +559,8 @@ static const int RACK_FILA_NOZZLE_Y = 340;
 
 wgtDeviceRackFilament::wgtDeviceRackFilament(wxWindow* parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxFULL_REPAINT_ON_RESIZE)
+    , m_edit_icon(this, "ams_editable", 10)
+    , m_readonly_icon(this, "ams_readonly", 10)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetBackgroundColour(*wxWHITE);
@@ -632,6 +634,7 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
                             p.colour = tray->get_color();
                             p.name   = wxString::FromUTF8(type);
                         }
+                        p.readonly = !obj->is_fdm_type() || (!p.ext && DevFilaSystem::IsBBL_Filament(tray->tag_uid));
                     }
                 }
             }
@@ -666,7 +669,7 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
     std::ostringstream sig;
     sig << env_humidity << '|' << env_temp << '|' << wxGetApp().dark_mode() << '#';
     for (const PosInfo& p : pos) {
-        sig << p.nozzle << p.mounted << p.bound << p.ext << p.tray << p.feed << ',' << p.dryer << ','
+        sig << p.nozzle << p.mounted << p.bound << p.ext << p.tray << p.feed << p.readonly << ',' << p.dryer << ','
             << (p.colour.IsOk() ? p.colour.GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : std::string("-")) << ','
             << p.name.ToStdString() << ',' << p.diameter.ToStdString() << ',' << p.flow.ToStdString() << ';';
     }
@@ -692,6 +695,8 @@ void wgtDeviceRackFilament::Rescale()
 {
     SetMinSize(WX_DIP_SIZE(RACK_FILA_W, RACK_FILA_H));
     SetMaxSize(WX_DIP_SIZE(RACK_FILA_W, RACK_FILA_H));
+    m_edit_icon.msw_rescale();
+    m_readonly_icon.msw_rescale();
     m_signature.clear();
     Refresh();
 }
@@ -742,12 +747,15 @@ void wgtDeviceRackFilament::OnLeftDown(wxMouseEvent& evt)
             }
         }
     }
-    const int sel = (idx >= 0 && m_pos[idx].bound && !m_pos[idx].ams_id.empty()) ? idx : -1;
+    const int  sel  = (idx >= 0 && m_pos[idx].bound && !m_pos[idx].ams_id.empty()) ? idx : -1;
+    const bool edit = sel >= 0 && m_pos[sel].has_settings() &&
+                      (sel == m_selected || (sel < (int) m_edit_rects.size() && m_edit_rects[sel].Contains(evt.GetPosition())));
     if (sel != m_selected) {
         m_selected = sel;
         Refresh();
         if (m_on_selection) m_on_selection();
     }
+    if (edit && m_on_edit) m_on_edit(m_pos[sel].ams_id, m_pos[sel].slot_id);
     evt.Skip();
 }
 
@@ -883,6 +891,7 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
         dc.DrawLine(cx(idx), y_from, cx(idx), nozzle_y + FromDIP(2));
     }
 
+    m_edit_rects.assign(count, wxRect());
     for (int idx = 0; idx < count; ++idx) {
         const PosInfo& p  = m_pos[idx];
         const wxRect   rc(cx(idx) - card_w / 2, top_y(idx), card_w, card_h);
@@ -928,6 +937,13 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
             dc.SetBrush(*wxTRANSPARENT_BRUSH);
             dc.DrawCircle(scx, scy, sr);
             dc.DrawCircle(scx, scy, FromDIP(8));
+        }
+        if (p.has_settings()) {
+            const ScalableBitmap& icon = p.readonly ? m_readonly_icon : m_edit_icon;
+            const wxSize          is   = icon.GetBmpSize();
+            dc.DrawBitmap(icon.bmp(), scx - is.x / 2, scy - is.y / 2);
+            const int hit = FromDIP(12);
+            m_edit_rects[idx] = wxRect(scx - hit, scy - hit, 2 * hit, 2 * hit);
         }
 
         // name strip
