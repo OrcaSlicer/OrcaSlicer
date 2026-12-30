@@ -10170,8 +10170,7 @@ void PrintConfigDef::init_fff_params()
                      "Sharp: The walls turn at a point. This fills thin parts that meet with the fewest short lines.\n\n"
                      "Round: The walls follow an arc around the corner, which is wider the deeper the wall is. This gives the smoothest motion and leaves no gaps between the walls, but a hole where thin parts meet, which takes a small loop or a short line to close.\n\n"
                      "Chamfer: A short straight line cuts the corner. It leaves such holes too.\n\n"
-                     "Auto: At each corner with infill behind the walls, the type that the printer finishes first at the speed and acceleration of the walls. "
-                     "Corners between thin parts stay sharp.");
+                     "Auto: Round where there is infill behind the walls, and sharp where thin parts meet.");
     def->enum_keys_map = &ConfigOptionEnum<ArgentumCornerType>::get_enum_values();
     def->enum_values.push_back("sharp");
     def->enum_values.push_back("round");

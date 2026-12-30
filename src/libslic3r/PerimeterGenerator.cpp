@@ -2789,53 +2789,6 @@ static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &genera
     return params;
 }
 
-static ArgentumCorners make_argentum_corners(const PerimeterGenerator &generator)
-{
-    const PrintConfig       &print  = *generator.print_config;
-    const PrintObjectConfig &object = *generator.object_config;
-    const PrintRegionConfig &region = *generator.config;
-    ArgentumCorners corners;
-    corners.type        = object.argentum_corner_type;
-    corners.outer_walls = object.argentum_corner_walls == ArgentumCornerWalls::All;
-    corners.resolution  = print.resolution;
-    if (corners.type != ArgentumCornerType::Auto)
-        return corners;
-
-    // The same limits as for the time estimate.
-    const bool first_layer = generator.layer_id == 0;
-    const auto motion      = [&](int filament_id, const Flow &flow, const ConfigOptionFloatsNullable &speed, const ConfigOptionFloatsNullable &acceleration,
-                                 const ConfigOptionFloatsNullable &jerk) {
-        const size_t filament = size_t(std::max(filament_id - 1, 0));
-        const size_t extruder = get_extruder_index(print, unsigned(filament));
-        const auto   limit    = [](double value, const ConfigOptionFloats &most) { return most.values.empty() || most.values.front() <= 0. ? value : std::min(value, most.values.front()); };
-        const auto   value    = [&](const ConfigOptionFloatsNullable &here, const ConfigOptionFloatsNullable &initial, const ConfigOptionFloatsNullable &other) {
-            const double own = first_layer ? initial.get_at(extruder) : here.get_at(extruder);
-            return own > 0. ? own : other.get_at(extruder);
-        };
-        ArgentumCorners::Motion out;
-        out.speed = first_layer ? print.initial_layer_speed.get_at(extruder) : speed.get_at(extruder);
-        if (const double most = print.filament_max_volumetric_speed.get_at(filament); most > 0.)
-            out.speed = std::min(out.speed, most / flow.mm3_per_mm());
-        out.acceleration = object.default_acceleration.get_at(extruder) > 0. ? value(acceleration, object.initial_layer_acceleration, object.default_acceleration) :
-                                                                              print.machine_max_acceleration_extruding.get_at(0);
-        for (const ConfigOptionFloats *most : { &print.machine_max_acceleration_extruding, &print.machine_max_acceleration_x, &print.machine_max_acceleration_y })
-            out.acceleration = limit(out.acceleration, *most);
-        out.jerk = object.default_jerk.get_at(extruder) > 0. ? value(jerk, object.initial_layer_jerk, object.default_jerk) : print.machine_max_jerk_x.get_at(0);
-        out.jerk = limit(limit(out.jerk, print.machine_max_jerk_x), print.machine_max_jerk_y);
-        if (print.gcode_flavor == gcfKlipper)
-            // Its square corner velocity.
-            out.junction_deviation = out.acceleration > 0. ? Slic3r::sqr(out.jerk) * (std::sqrt(2.) - 1.) / out.acceleration : 0.;
-        else if (print.gcode_flavor == gcfMarlinFirmware)
-            out.junction_deviation = print.machine_max_junction_deviation.get_at(0);
-        // The firmware of Bambu printers.
-        out.smooth_arcs = print.gcode_flavor == gcfMarlinLegacy && print.enable_arc_fitting == ArcFittingMode::Enabled;
-        return out;
-    };
-    corners.outer = motion(region.outer_wall_filament_id, generator.ext_perimeter_flow, region.outer_wall_speed, object.outer_wall_acceleration, object.outer_wall_jerk);
-    corners.inner = motion(region.inner_wall_filament_id, generator.perimeter_flow, region.inner_wall_speed, object.inner_wall_acceleration, object.inner_wall_jerk);
-    return corners;
-}
-
 static coord_t max_argentum_gap_fill_spacing(const ConfigOptionPercent &max_width, const Flow &flow)
 {
     const double width = max_width.get_abs_value(flow.nozzle_diameter());
@@ -2926,7 +2879,6 @@ void PerimeterGenerator::process_arachne()
         ExtrusionEntityCollection gap_fill;
     };
     const bool           argentum        = this->object_config->wall_generator.value == PerimeterGeneratorType::Argentum;
-    const ArgentumCorners argentum_corners = argentum ? make_argentum_corners(*this) : ArgentumCorners();
     ArgentumWallsParams  argentum_params = argentum ? make_argentum_params(*this) : ArgentumWallsParams();
     // The filament of these walls prints gap fill.
     const bool           inner_gap_fill = this->config->wall_loops > 1;
@@ -3241,7 +3193,9 @@ void PerimeterGenerator::process_arachne()
             }
 
             if (argentum)
-                shape_inner_corners(perimeters, infill_contour, gaps, last, argentum_corners, argentum_params);
+                shape_inner_corners(perimeters, infill_contour, gaps, last,
+                                    { this->object_config->argentum_corner_type, this->object_config->argentum_corner_walls == ArgentumCornerWalls::All, print_config->resolution },
+                                    argentum_params);
 
             // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
             const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;

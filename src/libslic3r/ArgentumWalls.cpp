@@ -2292,80 +2292,6 @@ private:
         return points;
     }
 
-    // How long the printer takes from one straight stretch beside a corner to the other, in seconds.
-    double corner_time(const Bend &bend, double radius, ArgentumCornerType type) const
-    {
-        const ArgentumCorners::Motion &motion = bend.path->line->inset_idx == 0 ? m_corners.outer : m_corners.inner;
-        struct Move { double length, speed; Vec2d enter, leave; };
-        std::vector<Move>        moves;
-        const double             most   = scaled<double>(10.), a = motion.acceleration;
-        const std::vector<Vec2d> points = curve(Vec2d::Zero(), bend.in, bend.on, radius, type);
-        const auto               add    = [&moves, &motion](const Vec2d &from, const Vec2d &to) {
-            if (const double length = (to - from).norm(); length > 1.)
-                moves.push_back({ unscaled(length), motion.speed, (to - from) / length, (to - from) / length });
-        };
-        add(bend.in * -std::max(radius * std::tan(bend.half_turn()), std::min(most, bend.in_length)), points.front());
-        if (motion.smooth_arcs && points.size() > 2) {
-            const double turn = 2. * bend.half_turn() * (1. - 1. / double(points.size()));
-            const double half = std::atan2(cross2(bend.in, bend.on), bend.in.dot(bend.on)) / (2. * double(points.size()));
-            moves.push_back({ unscaled(radius * turn), std::min(motion.speed, std::sqrt(a * unscaled(radius))), Eigen::Rotation2Dd(half) * bend.in, Eigen::Rotation2Dd(-half) * bend.on });
-        } else
-            for (size_t i = 1; i < points.size(); ++i)
-                add(points[i - 1], points[i]);
-        add(points.back(), bend.on * std::max(radius * std::tan(bend.half_turn()), std::min(most, bend.on_length)));
-
-        // The squared speeds between the moves.
-        std::vector<double> speeds(moves.size() + 1, Slic3r::sqr(motion.speed));
-        for (size_t i = 1; i < moves.size(); ++i) {
-            const Move  &one  = moves[i - 1], &other = moves[i];
-            const Vec2d  change = other.enter - one.leave;
-            const double sin  = 0.5 * change.norm(), cos = std::sqrt(std::max(0., 1. - sin * sin));
-            double      &limit = speeds[i];
-            limit = Slic3r::sqr(std::min(one.speed, other.speed));
-            if (sin < 1e-6)
-                continue;
-            if (motion.junction_deviation > 0.)
-                limit = std::min(limit, a * motion.junction_deviation * cos / (1. - cos));
-            else if (const double most_change = std::max(std::abs(change.x()), std::abs(change.y())); motion.jerk > 0.)
-                limit = std::min(limit, Slic3r::sqr(motion.jerk / most_change));
-            if (motion.junction_deviation > 0. || sin < 0.25)
-                limit = std::min(limit, 0.5 * a * std::min(one.length, other.length) * cos / sin);
-        }
-        for (size_t i = 0; i < moves.size(); ++i)
-            speeds[i + 1] = std::min(speeds[i + 1], speeds[i] + 2. * a * moves[i].length);
-        for (size_t i = moves.size(); i-- > 0;)
-            speeds[i] = std::min(speeds[i], speeds[i + 1] + 2. * a * moves[i].length);
-        double time = 0.;
-        for (size_t i = 0; i < moves.size(); ++i) {
-            const double peak   = std::min(Slic3r::sqr(moves[i].speed), a * moves[i].length + 0.5 * (speeds[i] + speeds[i + 1]));
-            const double cruise = std::max(0., moves[i].length - (peak - 0.5 * (speeds[i] + speeds[i + 1])) / a);
-            time += (2. * std::sqrt(peak) - std::sqrt(speeds[i]) - std::sqrt(speeds[i + 1])) / a + cruise / std::sqrt(peak);
-        }
-        return time;
-    }
-
-    // The type that takes the least time for all the walls of a corner. A round one also closes the gaps between them, so it wins a tie.
-    ArgentumCornerType fastest(const std::vector<Bend> &bends, size_t first, double inner_radius) const
-    {
-        const auto time = [&](ArgentumCornerType type) {
-            double sum = 0.;
-            for (size_t i = first; i < bends.size(); ++i)
-                sum += corner_time(bends[i], bends[i].depth - inner_radius, type);
-            return sum;
-        };
-        for (const ArgentumCorners::Motion *motion : { &m_corners.outer, &m_corners.inner })
-            if (motion->speed <= 0. || motion->acceleration <= 0.)
-                return ArgentumCornerType::Round;
-        ArgentumCornerType best  = ArgentumCornerType::Round;
-        double             least = time(best) - 0.0001 * double(bends.size() - first);
-        for (const ArgentumCornerType type : { ArgentumCornerType::Chamfer, ArgentumCornerType::Sharp })
-            if (const double other = time(type); other < least) {
-                best  = type;
-                least = other;
-            }
-        return best;
-    }
-
     // Shapes all the walls around a corner that has infill behind them, if all of them turn there, one beside the other.
     bool shape_together(const Point &corner, std::vector<Bend> &bends, const ExPolygons &inner_area, ExPolygons &freed)
     {
@@ -2394,9 +2320,7 @@ private:
             if (std::none_of(inner_area.begin(), inner_area.end(), [&behind](const ExPolygon &area) { return area.contains(behind); }))
                 return false;
 
-        const ArgentumCornerType type = m_corners.type == ArgentumCornerType::Auto ? fastest(bends, first, inner_radius) : m_corners.type;
-        if (type == ArgentumCornerType::Sharp)
-            return true;
+        const ArgentumCornerType type = m_corners.type == ArgentumCornerType::Auto ? ArgentumCornerType::Round : m_corners.type;
         for (size_t i = first; i < bends.size(); ++i) {
             Vertex &vertex = bends[i].path->vertices[bends[i].vertex];
             vertex.radius  = bends[i].depth - inner_radius;

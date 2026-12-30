@@ -17,7 +17,7 @@ extrusions. Its settings:
 | `argentum_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
 | `argentum_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
-| `argentum_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or the fastest of them |
+| `argentum_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or along an arc only where infill is behind them |
 | `argentum_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
 
 `ArgentumWalls.cpp` holds the geometry: `generate_argentum_walls()` takes an outline and returns the walls, the area
@@ -183,15 +183,13 @@ widths or on the count of the walls. With `argentum_corner_type` at `sharp` it d
 - **Gaps under a curve.** A gap at the tip of a sharp corner is cut where a curve takes its place, and becomes infill if
   the curve leaves it there.
 
-`automatic` chooses the shape of each corner:
+`automatic` rounds the corners with infill behind them and leaves those between thin parts sharp:
 
-- Between thin parts it is sharp. A curve leaves a hole there that needs a small loop, a short line or gap infill, which
-  takes longer than what the curve saves.
-- With infill behind the walls it is the shape that takes the least time, for all the walls of the corner together, as
-  walls of two shapes would not fit together. `corner_time()` plans the moves from one straight stretch to the other like
-  the printer does, with the speed and acceleration of the walls and the jerk or junction deviation of the printer. Fast
-  printers with a low jerk may gain nothing from many small turns, so a sharp corner or a chamfer can be faster than an
-  arc. If the times are the same, the arc is used, as it leaves no gaps between the walls.
+- With infill behind the walls an arc costs nothing. It is faster than a sharp corner at usual speeds and leaves no gaps
+  between the walls. At high speed and acceleration with a low jerk another shape can win, but by too little to be worth
+  an estimate, which would also make the walls depend on the speed.
+- Between thin parts a curve leaves a hole that needs a small loop, a short line or gap infill, which takes longer than
+  what the curve saves.
 
 It works on the walls of an island once they are complete, so walls that were generated apart, as with one wall on top
 surfaces, share their centers too.

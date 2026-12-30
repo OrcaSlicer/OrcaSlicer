@@ -63,25 +63,11 @@ ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWall
 // How the walls turn around the inner corners of the outline.
 struct ArgentumCorners
 {
-    // How the printer moves along a wall, in mm and seconds, which decides how long a corner takes.
-    struct Motion
-    {
-        double speed              = 0.;
-        double acceleration       = 0.;
-        double jerk               = 0.;
-        // Counts instead of the jerk if there is one.
-        double junction_deviation = 0.;
-        // Whether a rounded corner becomes one arc that is printed without slowing down inside.
-        bool   smooth_arcs        = false;
-    };
-
     ArgentumCornerType type        = ArgentumCornerType::Sharp;
     // Whether the outer walls get it too.
     bool               outer_walls = false;
     // Of the G-code, in mm.
     double             resolution  = 0.;
-    Motion             outer;
-    Motion             inner;
 };
 
 // Rounds or cuts the corners of the walls around the inner corners of the outline. What they no longer fill goes to the
