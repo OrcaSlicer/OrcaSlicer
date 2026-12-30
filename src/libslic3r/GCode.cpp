@@ -887,14 +887,27 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                      custom_gcode_line_has_xy_parameter(line.raw()))
                 changes.jerk = true;
             else if (ascii_iequals(cmd, "SET_VELOCITY_LIMIT")) {
-                changes.acceleration |= boost::icontains(line.raw(), "ACCEL=");
-                changes.jerk         |= boost::icontains(line.raw(), "SQUARE_CORNER_VELOCITY=");
+                // Klipper ends the parameters of this command at '#' as well as at ';'.
+                const std::string_view code = std::string_view(line.raw()).substr(0, line.raw().find_first_of("#;"));
+                changes.acceleration |= boost::icontains(code, "ACCEL=");
+                changes.jerk         |= boost::icontains(code, "SQUARE_CORNER_VELOCITY=");
             }
 
             if (changes.acceleration && changes.jerk)
                 parser.quit_parsing();
         });
         return changes;
+    }
+
+    // Custom G-code changes motion limits without the writer knowing. Make the writer forget those it sets, so that it
+    // writes its own value the next time it needs one, even if that value has not changed.
+    static void invalidate_changed_motion_state(GCodeWriter &writer, const std::string &gcode)
+    {
+        const CustomGCodeMotionStateChanges changes = custom_gcode_motion_state_changes(gcode);
+        if (changes.acceleration)
+            writer.invalidate_acceleration();
+        if (changes.jerk)
+            writer.invalidate_jerk();
     }
 
     // Clearance the tower-approach router keeps around the tower: the avoid box is
@@ -5671,11 +5684,7 @@ PlaceholderParserIntegration &ppi = m_placeholder_parser_integration;
         ppi.update_from_gcodewriter(m_writer);
         std::string output = ppi.parser.process(templ, current_filament_id, config_override, &ppi.output_config, &ppi.context);
         ppi.validate_output_vector_variables();
-        const CustomGCodeMotionStateChanges motion_state_changes = custom_gcode_motion_state_changes(output);
-        if (motion_state_changes.acceleration)
-            m_writer.invalidate_acceleration();
-        if (motion_state_changes.jerk)
-            m_writer.invalidate_jerk();
+        invalidate_changed_motion_state(m_writer, output);
 
         if (const std::vector<double> &pos = ppi.opt_position->values; ppi.position != pos) {
             // Update G-code writer.
@@ -6054,6 +6063,9 @@ namespace ProcessLayer
                     else                                        // custom Gcode
                         gcode += custom_gcode->extra;
 
+                    // placeholder_parser_process() has already checked the template.
+                    if (gcode_type != CustomGCode::Template)
+                        invalidate_changed_motion_state(gcodegen.writer(), custom_gcode->extra);
                 }
                 gcode += "\n";
 #if 0
