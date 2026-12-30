@@ -260,11 +260,6 @@ void MonitorPanel::init_tabpanel()
                 return view;
             });
 
-        std::string network_ver = Slic3r::NetworkAgent::get_version();
-        if (!network_ver.empty()) {
-            m_tabpanel->SetFooterText(wxString::Format(_L("Network plug-in v%s"), network_ver));
-        }
-
         show_status((int)MonitorStatus::MONITOR_NO_PRINTER);
         update_web_tab();
     });
@@ -471,6 +466,8 @@ void MonitorPanel::on_size(wxSizeEvent &event)
 
 void MonitorPanel::update_all()
 {
+    update_network_version_footer();
+
     // Every page exists once the last build step has run.
     if (!built())
         return;
@@ -586,7 +583,6 @@ bool MonitorPanel::Show(bool show)
         wxGetApp().mainframe->SetMinSize(wxGetApp().plater()->GetMinSize());
 #endif
         start_update();
-        update_network_version_footer();
 
         m_refresh_timer->Stop();
         m_refresh_timer->SetOwner(this);
@@ -732,19 +728,21 @@ void MonitorPanel::jump_to_Rack()
 
 void MonitorPanel::update_network_version_footer()
 {
-    std::string binary_version = Slic3r::NetworkAgent::get_version();
-    if (binary_version.empty())
-        return;
-
-    std::string configured_version = wxGetApp().app_config->get_network_plugin_version();
-    std::string suffix = extract_suffix(configured_version);
-    std::string configured_base = extract_base_version(configured_version);
-
     wxString footer_text;
-    if (!suffix.empty() && configured_base == binary_version) {
-        footer_text = wxString::Format(_L("Network plug-in v%s (%s)"), binary_version, suffix);
-    } else {
-        footer_text = wxString::Format(_L("Network plug-in v%s"), binary_version);
+    auto* dev = wxGetApp().getDeviceManager();
+    auto* machine = dev ? dev->get_selected_machine() : nullptr;
+    if (machine && machine->effective_printer_agent_id() == BBL_PRINTER_AGENT_ID) {
+        const std::string binary_version = Slic3r::NetworkAgent::get_version();
+        const std::string configured_version = wxGetApp().app_config->get_network_plugin_version();
+        const std::string suffix = extract_suffix(configured_version);
+        const std::string configured_base = extract_base_version(configured_version);
+
+        if (!binary_version.empty()) {
+            if (!suffix.empty() && configured_base == binary_version)
+                footer_text = wxString::Format(_L("Network plug-in v%s (%s)"), binary_version, suffix);
+            else
+                footer_text = wxString::Format(_L("Network plug-in v%s"), binary_version);
+        }
     }
 
     m_tabpanel->SetFooterText(footer_text);

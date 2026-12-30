@@ -260,13 +260,18 @@ void TabButtonsListCtrl::SetPaddingSize(const wxSize& size) {
 void TabButtonsListCtrl::SetFooterText(const wxString& text)
 {
     if (!m_footer_text) {
+        if (text.empty())
+            return;
         m_footer_text = new wxStaticText(this, wxID_ANY, text);
         m_footer_text->SetForegroundColour(wxColour(128, 128, 128));
         m_footer_text->SetFont(Label::Body_10);
         int em = em_unit(this);
         m_sizer->Add(m_footer_text, 0, wxALL, FromDIP(18)); // ORCA reduce / match left margin buttons on sidebars
     } else {
+        if (m_footer_text->GetLabel() == text && m_footer_text->IsShown() == !text.empty())
+            return;
         m_footer_text->SetLabel(text);
+        m_footer_text->Show(!text.empty());
     }
     m_sizer->Layout();
 }
