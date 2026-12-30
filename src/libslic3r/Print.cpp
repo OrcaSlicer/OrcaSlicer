@@ -2447,6 +2447,15 @@ bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config,
     return true;
 }
 
+static bool offers_tpu285(const ConfigBase &config)
+{
+    if (const auto *variants = config.option<ConfigOptionStrings>("extruder_variant_list"))
+        for (size_t tool = 0; tool < variants->size(); ++tool)
+            if (get_extruder_supported_nozzle_volume_types(config, int(tool)).count(nvtTPU285))
+                return true;
+    return false;
+}
+
 StringObjectException Print::validate(std::vector<StringObjectException> *warnings, Polygons* collison_polygons, std::vector<std::pair<Polygon, float>>* height_polygons) const
 {
     auto add_warning = [warnings](StringObjectException w) {
@@ -2595,30 +2604,6 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         }
     }
 
-    // Orca: validate the dedicated filament path before grouping can fall back to
-    // a different nozzle. Other printers keep their existing diameter behaviour.
-    // Variant availability is metadata in the full config, not the static slicing config.
-    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(m_full_print_config, 0).count(nvtTPU285) > 0;
-    if (supports_tpu285) {
-        const auto available = get_configured_nozzle_volume_types(m_config);
-        for (unsigned int filament : extruders) {
-            auto candidates = available;
-            const auto mode = m_config.filament_map_mode.value;
-            if ((mode == fmmManual || mode == fmmNozzleManual) && filament < m_config.filament_volume_map.size()) {
-                const auto assigned = static_cast<NozzleVolumeType>(m_config.filament_volume_map.values[filament]);
-                if (assigned != nvtHybrid) {
-                    candidates.clear();
-                    if (available.count(assigned)) candidates.insert(assigned);
-                }
-            }
-            const bool uses_285 = m_config.filament_diameter.get_at(filament) > 2.5;
-            if (!available.empty() && std::none_of(candidates.begin(), candidates.end(), [uses_285](NozzleVolumeType type) {
-                    return uses_285 == (type == nvtTPU285);
-                }))
-                return { L("The selected nozzle cannot print this filament diameter.") };
-        }
-    }
-
     // extruders includes the wipe tower. Add plate tool changes that match ToolOrdering's mode,
     // sequence and index conditions, then expand mixed slots. Layers do not exist yet here, so
     // a change stored above the final printed layer can still be included.
@@ -2699,6 +2684,46 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                            "choose another nozzle size for the filament."), sizes);
             err.opt_key = "filament_diameter_map";
             return err;
+        }
+    }
+
+    // Use the same installed hotends and size filter as grouping. A rack can have the requested
+    // nozzle size and the right filament path on two different hotends.
+    if (offers_tpu285(m_full_print_config)) {
+        auto usable = MultiNozzleUtils::build_nozzle_list(*this->topology());
+        const bool multi_diameter = multi_nozzle_diameter_mode_enabled(m_full_print_config);
+        if (!multi_diameter)
+            MultiNozzleUtils::leave_out_other_sizes(usable, m_config.nozzle_diameter.values);
+        const bool use_pins = FilamentGroupUtils::uses_filament_volume_map(m_config, m_config.filament_map_mode.value);
+        for (unsigned int filament : used_filaments()) {
+            const float diameter = float(m_config.filament_diameter.get_at(filament));
+            const auto &sizes = m_config.filament_diameter_map.values;
+            const auto pinned = use_pins && filament < m_config.filament_volume_map.size() ?
+                                    NozzleVolumeType(m_config.filament_volume_map.values[filament]) : nvtHybrid;
+            bool installed = false;
+            bool fits = false;
+            bool matches_pin = false;
+            for (const auto &nozzle : usable) {
+                if (!nozzle.installed || (multi_diameter && filament < sizes.size() && !sizes[filament].empty() &&
+                                          !MultiNozzleUtils::same_nozzle_diameter(sizes[filament], nozzle.diameter)))
+                    continue;
+                installed = true;
+                if (!FilamentGroupUtils::filament_diameter_matches_nozzle_volume(diameter, nozzle.volume_type))
+                    continue;
+                fits = true;
+                if (pinned == nvtHybrid || pinned == nozzle.volume_type) {
+                    matches_pin = true;
+                    break;
+                }
+            }
+            if (!installed)
+                return {L("No hotend of the selected nozzle size is installed. Check the nozzle rack."), nullptr, "nozzle_diameter"};
+            if (!fits)
+                return {L("The selected nozzle cannot print this filament diameter."), nullptr, "filament_diameter"};
+            if (!matches_pin)
+                // TRN %1% is the filament number, starting from 1.
+                return {Slic3r::format(L("The hotend type selected for filament %1% is unavailable or cannot print its diameter."), filament + 1),
+                        nullptr, "filament_volume_map"};
         }
     }
 
@@ -5985,11 +6010,14 @@ std::map<int, std::set<NozzleVolumeType>> filament_unprintable_flow(const Config
     std::map<int, std::set<NozzleVolumeType>> ret;
     const auto *diameters = full_config.option<ConfigOptionFloats>("filament_diameter");
     const auto *hotend_as_extruder = full_config.option<ConfigOptionBool>("handle_hotend_as_extruder");
-    if ((hotend_as_extruder && hotend_as_extruder->value) || get_extruder_supported_nozzle_volume_types(full_config, 0).count(nvtTPU285)) {
+    const bool has_tpu285 = std::any_of(extruder_variant_list.begin(), extruder_variant_list.end(),
+                                       [](const std::string &variant) { return convert_to_nvt_type(variant) == nvtTPU285; });
+    if (diameters && ((hotend_as_extruder && hotend_as_extruder->value) || has_tpu285 || offers_tpu285(full_config))) {
         for (unsigned int filament : used_filaments) {
-            const bool uses_285 = diameters && !diameters->values.empty() && diameters->get_at(filament) > 2.0;
+            if (filament >= diameters->size())
+                continue;
             for (NozzleVolumeType type : get_valid_nozzle_volume_type())
-                if (uses_285 != (type == nvtTPU285))
+                if (!FilamentGroupUtils::filament_diameter_matches_nozzle_volume(float(diameters->get_at(filament)), type))
                     ret[int(filament)].insert(type);
         }
     }

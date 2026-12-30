@@ -1775,9 +1775,8 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
     const std::vector<std::string>  no_diameters;
     const auto                     &selected_diameters = multi_diameter ? print_config.filament_diameter_map.values : no_diameters;
 
-    auto compatible = [](int nozzle_vt, int filament_vt) {
-        return nozzle_vt == nvtHybrid || filament_vt == nvtHybrid || nozzle_vt == filament_vt;
-    };
+    const bool has_tpu285 = std::any_of(nozzle_list.begin(), nozzle_list.end(),
+                                       [](const auto &nozzle) { return nozzle.volume_type == nvtTPU285; });
     auto in_ams_group = [&](unsigned int f) { return ams_nozzle_idx >= 0 && f < ufnm.size() && ufnm[f] == ams_nozzle_idx; };
 
     std::set<int>     used_fixed;
@@ -1788,9 +1787,17 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
         if (req_vol < 0 || req_vol > int(nvtMaxNozzleVolumeType))
             req_vol = int(nvtStandard);
 
+        // A Hybrid flow choice leaves the type open, but the filament still needs the right path.
+        auto compatible = [&](NozzleVolumeType type) {
+            if (has_tpu285 && f < print_config.filament_diameter.size() &&
+                !FilamentGroupUtils::filament_diameter_matches_nozzle_volume(float(print_config.filament_diameter.get_at(f)), type))
+                return false;
+            return type == nvtHybrid || req_vol == nvtHybrid || type == req_vol;
+        };
+
         // The AMS-fed nozzle keeps a filament only when it can print its flow.
         const bool ams_flow_ok = ams_nozzle_idx >= 0 && ams_nozzle_idx < int(nozzle_list.size()) &&
-                                 compatible(int(nozzle_list[ams_nozzle_idx].volume_type), req_vol);
+                                 compatible(nozzle_list[ams_nozzle_idx].volume_type);
         if (in_ams_group(f) && ams_flow_ok) {
             if (f < selected_diameters.size() && !selected_diameters[f].empty() && !MultiNozzleUtils::same_nozzle_diameter(nozzle_list[ams_nozzle_idx].diameter, selected_diameters[f]))
                 return {};
@@ -1804,7 +1811,7 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
                 continue;
             if (f < selected_diameters.size() && !selected_diameters[f].empty() && !MultiNozzleUtils::same_nozzle_diameter(n.diameter, selected_diameters[f]))
                 continue;
-            if (compatible(int(n.volume_type), req_vol)) {
+            if (compatible(n.volume_type)) {
                 chosen = n.group_id;
                 break;
             }
@@ -1813,6 +1820,16 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
             MultiNozzleUtils::NozzleInfo virtual_nozzle;
             virtual_nozzle.diameter    = f < selected_diameters.size() && !selected_diameters[f].empty() ? selected_diameters[f] : virtual_diameter;
             virtual_nozzle.volume_type = NozzleVolumeType(req_vol);
+            if (has_tpu285 && req_vol == nvtHybrid) {
+                // A virtual hotend must still use a physical flow type that can feed this filament.
+                const auto source = std::find_if(nozzle_list.begin(), nozzle_list.end(), [&](const auto &nozzle) {
+                    return nozzle.installed && compatible(nozzle.volume_type) &&
+                           MultiNozzleUtils::same_nozzle_diameter(nozzle.diameter, virtual_nozzle.diameter);
+                });
+                if (source == nozzle_list.end())
+                    return {};
+                virtual_nozzle.volume_type = source->volume_type;
+            }
             virtual_nozzle.extruder_id = 0;
             virtual_nozzle.group_id    = int(nozzle_list.size());
             virtual_nozzle.installed   = true;
@@ -1961,10 +1978,6 @@ static FilamentGroupContext build_filament_group_context(
     // Consumers index filament_info by filament id, so it must span the filament count: a partial
     // or legacy config can leave any of these arrays short, and get_at clamps.
     const std::vector<FilamentUsageType> usage_types = get_filament_usage_types(*print);
-    const bool supports_tpu285 = get_extruder_supported_nozzle_volume_types(print->full_print_config(), 0).count(nvtTPU285) > 0;
-    if (multi_nozzle_diameter_mode_enabled(print->full_print_config()))
-        if (const auto *selected = print->full_print_config().option<ConfigOptionStrings>("filament_diameter_map"))
-            context.model_info.selected_nozzle_diameters = selected->values;
     context.model_info.filament_info.reserve(filament_nums);
     for (size_t idx = 0; idx < filament_nums; ++idx) {
         FilamentGroupUtils::FilamentInfo info;
@@ -1974,8 +1987,6 @@ static FilamentGroupContext build_filament_group_context(
         if (idx < print_config.filament_diameter.size())
             info.diameter = float(print_config.filament_diameter.get_at(idx));
         info.usage_type = usage_types[idx];
-        if (supports_tpu285)
-            info.diameter = print_config.filament_diameter.get_at(idx);
         context.model_info.filament_info.emplace_back(std::move(info));
     }
 
@@ -2007,14 +2018,8 @@ static FilamentGroupContext build_filament_group_context(
     context.group_info.ignore_ext_filament = ignore_ext_filament;
     context.group_info.has_filament_switcher = has_filament_switcher;
 
-    // hybrid flow means no special per-filament nozzle-volume request.
-    // Orca: honour the config's per-filament volume map only when it is sized to the filament
-    // count. The full-config producers (PresetBundle injection, engine write-back) always size
-    // it; a mis-sized map (stale project value, CLI runs until the per-filament synthesis lands
-    // there) must not displace the hybrid fallback rebuild_nozzle_unprintables relies on, nor be
-    // indexed out of bounds.
-    if ((mode == FilamentMapMode::fmmManual || multi_nozzle_diameter_mode_enabled(print->full_print_config())) &&
-        print_config.filament_volume_map.values.size() == filament_nums)
+    // Hybrid flow lets grouping choose the flow type for the filament.
+    if (uses_filament_volume_map(print_config, mode))
         context.group_info.filament_volume_map = print_config.filament_volume_map.values;
     else
         context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));

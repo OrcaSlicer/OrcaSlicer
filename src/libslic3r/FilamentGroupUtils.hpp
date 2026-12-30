@@ -47,6 +47,20 @@ namespace Slic3r
             float diameter{0.f};
         };
 
+        // Only a TPU285 hotend takes 2.85 mm filament. Unknown diameters impose no restriction.
+        inline bool filament_diameter_matches_nozzle_volume(float diameter, NozzleVolumeType volume_type)
+        {
+            return diameter <= 0.f || (diameter > 2.5f) == (volume_type == nvtTPU285);
+        }
+
+        // Auto can replace the previous flow assignments unless each filament has an explicit nozzle size and flow.
+        // A stale map from another filament list does not specify pins.
+        inline bool uses_filament_volume_map(const PrintConfig &config, FilamentMapMode mode)
+        {
+            return (mode == fmmManual || mode == fmmNozzleManual || config.multi_nozzle_diameter_mode.value) &&
+                   config.filament_volume_map.size() == config.filament_colour.size();
+        }
+
         struct MachineFilamentInfo: public FilamentInfo {
             int extruder_id;
             bool is_extended;

@@ -61,16 +61,6 @@ namespace Slic3r
         return weighted_color_cost + (filament_id_match ? 0 : 1);
     }
 
-    static bool filament_diameter_matches_nozzle_volume(const FilamentGroupUtils::FilamentInfo &filament,
-                                                        NozzleVolumeType volume_type)
-    {
-        if (filament.diameter <= 0.f)
-            return true;
-        const bool uses_285_filament = filament.diameter > 2.5f;
-        const bool uses_285_path     = volume_type == NozzleVolumeType::nvtTPU285;
-        return uses_285_filament == uses_285_path;
-    }
-
     static bool filament_matches_nozzle(const FilamentGroupContext &ctx, unsigned int filament,
                                         const MultiNozzleUtils::NozzleInfo &nozzle)
     {
@@ -82,14 +72,10 @@ namespace Slic3r
             (!selected[filament].empty() && !MultiNozzleUtils::same_nozzle_diameter(selected[filament], nozzle.diameter))))
             return false;
         return filament >= ctx.model_info.filament_info.size() ||
-               filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament], nozzle.volume_type);
+               filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament].diameter, nozzle.volume_type);
     }
 
     // clear the array and heap,save the groups in heap to the array
-    // A 2.85mm filament prints only on the dedicated TPU285 hotend, and that hotend takes nothing
-    // else. Unknown diameters (0) are not restricted. Ported from BambuStudio.
-
-
     static void change_memoryed_heaps_to_arrays(MemoryedGroupHeap& heap,const int total_filament_num,const std::vector<unsigned int>& used_filaments, std::vector<std::vector<int>>& arrs)
     {
         // switch the label idx
@@ -1947,7 +1933,7 @@ namespace Slic3r
             if (!diameter_matches(filament_id, nozzle))
                 return false;
 
-            if (!filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament_id], nozzle.volume_type))
+            if (!filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament_id].diameter, nozzle.volume_type))
                 return false;
 
             if (nozzle.extruder_id >= 0 && nozzle.extruder_id < static_cast<int>(ctx.model_info.unprintable_filaments.size()) &&

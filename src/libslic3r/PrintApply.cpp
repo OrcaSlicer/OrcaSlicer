@@ -1475,10 +1475,21 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             new_full_config.set_key_value(key, new ConfigOptionFloatOrPercent(multi_nozzle_initial_layer_line_width, false));
 
     // A plate's filament maps can be longer than the filament list after a printer switch removes filaments.
-    if (const auto* diameter_opt = new_full_config.option<ConfigOptionFloats>("filament_diameter"); diameter_opt && !diameter_opt->values.empty())
+    if (const auto* diameter_opt = new_full_config.option<ConfigOptionFloats>("filament_diameter"); diameter_opt && !diameter_opt->values.empty()) {
         for (const char* key : {"filament_map", "filament_volume_map", "filament_nozzle_map"})
             if (auto* map_opt = new_full_config.option<ConfigOptionInts>(key); map_opt && map_opt->values.size() > diameter_opt->values.size())
                 map_opt->values.resize(diameter_opt->values.size());
+
+        // Cardinality normally extends a list by copying its first value. On a TPU285 rack
+        // this would force a new filament onto the first filament's path. Keep the existing
+        // manual choices and let grouping choose a compatible flow for the new filaments.
+        auto *flows = new_full_config.option<ConfigOptionInts>("filament_volume_map");
+        const auto *mode = new_full_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
+        if (flows && flows->size() < diameter_opt->size() && mode && mode->value == fmmManual &&
+            !multi_nozzle_diameter_mode_enabled(new_full_config) && is_single_ext_multi_nozzle(new_full_config) &&
+            get_extruder_supported_nozzle_volume_types(new_full_config, 0).count(nvtTPU285))
+            flows->values.resize(diameter_opt->size(), nvtHybrid);
+    }
 
     // A printer whose lanes each feed a fixed toolhead prints with that wiring as its plan.
     apply_lane_feeds(new_full_config);
