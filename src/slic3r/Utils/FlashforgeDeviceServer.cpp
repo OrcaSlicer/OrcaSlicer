@@ -15,6 +15,7 @@
 #include <boost/asio/socket_base.hpp>
 #include <boost/asio/streambuf.hpp>
 #include <boost/asio/write.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
@@ -27,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <exception>
 #include <fstream>
 #include <functional>
@@ -50,13 +52,16 @@
 #include <wx/app.h>
 #include <wx/datetime.h>
 #include <wx/dirdlg.h>
+#include <wx/event.h>
 #include <wx/filedlg.h>
+#include <wx/string.h>
 #include <wx/toplevel.h>
 #include <wx/utils.h>
 
 #include "Flashforge.hpp"
 #include "FlashforgeMedia.hpp"
 #include "PrintHost.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/format.hpp"
