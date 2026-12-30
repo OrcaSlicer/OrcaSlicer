@@ -20,7 +20,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include <optional>
 #include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -45,30 +44,38 @@
 using json = nlohmann::json;
 using namespace Slic3r;
 
-TEST_CASE("Device flow letter T round trips through the TPU285 nozzle type", "[DevMapping][TPU285]")
+TEST_CASE("Device status and calibration distinguish TPU285 from TPU High Flow", "[DevMapping][TPU285]")
 {
+    const auto [code, flow, volume, name] = GENERATE(table<std::string, NozzleFlowType, NozzleVolumeType, std::string>({
+        {"HT00", T_FLOW, nvtTPU285, "TPU285"},
+        {"HU00", U_FLOW, nvtTPUHighFlow, "TPU High Flow"},
+    }));
+    CAPTURE(code);
+
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
     auto system = obj.GetNozzleSystem();
-    DevNozzleSystemParser::ParseV1_0(json("HT00"), json("0.4"), system, std::nullopt);
+    DevNozzleSystemParser::ParseV1_0(json(code), json("0.4"), system, std::nullopt);
     REQUIRE(system->GetExtNozzles().size() == 1);
-    CHECK(system->GetExtNozzles().begin()->second.GetNozzleFlowType() == T_FLOW);
-    CHECK(DevNozzle::ToNozzleVolumeType(T_FLOW) == nvtTPU285);
-    CHECK(DevNozzle::ToNozzleFlowType(nvtTPU285) == T_FLOW);
-    CHECK(DevNozzle::ToNozzleFlowString(T_FLOW) == "TPU285");
-    CHECK(DevNozzle::GetNozzleFlowTypeString(T_FLOW) == "TPU285");
-    // The V0 nozzle mapping request asks for a TPU285 hotend by that name, and keeps every other type as it was.
+    CHECK(system->GetExtNozzles().begin()->second.GetNozzleFlowType() == flow);
+    CHECK(DevNozzle::ToNozzleVolumeType(flow) == volume);
+    CHECK(DevNozzle::ToNozzleFlowType(volume) == flow);
+    CHECK(DevNozzle::ToNozzleFlowString(flow) == name);
+    CHECK(DevNozzle::GetNozzleFlowTypeString(flow) == name);
+
+    DevCalib calibration(&obj);
+    const json filament = {{"nozzle_id", code + "-0.4"}, {"k_value", 0.02}};
+    DevCalib::ParseV1_0({{"command", "extrusion_cali_get_result"}, {"filaments", {filament}}}, &calibration, false);
+    const auto results = calibration.GetPAResult();
+    REQUIRE(results.size() == 1);
+    CHECK(results.front().nozzle_volume_type == volume);
+}
+
+TEST_CASE("V0 mapping requests name TPU285 and preserve the legacy flow values", "[DevMapping][TPU285]")
+{
     CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtTPU285) == "TPU285");
     CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtHighFlow) == "High Flow");
     CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtStandard) == "Standard");
     CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtTPUHighFlow) == "Standard");
-    DevCalib calibration(&obj);
-    DevCalib::ParseV1_0(json::parse(R"({
-        "command": "extrusion_cali_get_result",
-        "filaments": [{"nozzle_id": "HT00-0.4", "k_value": 0.02}]
-    })"), &calibration, false);
-    const auto results = calibration.GetPAResult();
-    REQUIRE(results.size() == 1);
-    CHECK(results.front().nozzle_volume_type == nvtTPU285);
     CHECK(int(E_FLOW) == 4); // Existing cached flow values stay stable.
 }
 
