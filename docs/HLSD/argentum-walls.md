@@ -5,14 +5,16 @@
 `wall_generator = argentum` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
-extrusions. It has six settings, against the ten of Arachne:
+extrusions. It has eight settings, against the ten of Arachne:
 
 | Setting | Meaning |
 |---|---|
 | `argentum_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
 | `argentum_max_line_width` | The widest line, as a percentage of the nozzle diameter |
+| `argentum_inner_space` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
 | `argentum_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 | `argentum_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
+| `argentum_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
 | `argentum_prefer_wider_walls` | Whether fewer and wider inner walls fill a thin part, or as many as keep them closest to their line width |
 | `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 
@@ -55,8 +57,13 @@ make a difference. The outer walls of a part with no room for others fill it in 
   small patch of solid infill, or stay empty. Teeth on a thin rim are an example: the walls close the rim, but the tooth
   is a little too thick. The walls, with the outer one, widen up to the maximum there, if that closes the pocket
   everywhere it is wide enough for infill and the sides that face each other hold at least half of its area. A pocket in
-  a corner has sides that wider walls do not close, so it keeps its infill. Changing that setting therefore generates
-  the walls again.
+  a corner has sides that wider walls do not close, so it is a small area instead (below). Changing that
+  setting therefore generates the walls again.
+- **Space left for infill.** Closing the space cuts a part up: where the rim of a spoked wheel closes, each spoke becomes
+  an area of its own that is too small for sparse infill. With `argentum_inner_space = leave_for_infill` the walls are
+  nominal as soon as there is room for one more line between them, which is where Arachne stops widening its walls too.
+  Below that no infill line fits, and they widen as usual. Pockets and the strips below `argentum_max_gap_fill_width`
+  are left to infill as well. The parts that are too thin for all the walls do not change.
 - **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
   that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
   much narrower walls beside it.
@@ -135,6 +142,13 @@ make a difference. The outer walls of a part with no room for others fill it in 
   corners open. A hole narrower than a line stays open, as it is not worth the travel move, and a longer one is a strip
   for gap infill. Without gap infill the holes stay open too. So do those between outer walls generated on their own,
   where the inner walls are not known yet.
+- **Small areas.** What the walls do not close, and is smaller than `minimum_sparse_infill_area`, prints as solid infill,
+  as with every generator. With `argentum_small_areas = inner_walls` it gets inner walls up to its middle instead,
+  generated like the others, and the short ones are joined (below). That saves short lines, and adds loops. An area too
+  narrow for infill counts as small too. A single line shorter than three spacings is left out there, as at a tip. Some
+  areas are left to infill: at the top or bottom of the part, where the surface pattern belongs or a bridge has to span
+  what is below, on top of sparse infill, which walls would sag into, in a hollow part, and in one with a single wall.
+  The walls of the layer below are generated at the same time, so its infill is taken to start where nominal walls end.
 - **Regions.** Regions that share their walls, such as a part and a modifier with another infill density, use the
   `minimum_sparse_infill_area` of the one with the densest infill. Walls that end at the border of a modifier would be
   worse than that.
@@ -148,7 +162,7 @@ Widening comes first, as it closes a space without any new line. Where it does n
 longer to get to than to print. An inner wall shorter than `argentum_min_inner_wall_length` that runs along a longer one
 becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is
 2000% of the nozzle diameter, 8 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. At 0 every wall
-prints on its own. It adds no walls: an area they do not close gets infill, however small it is.
+prints on its own.
 
 - **The joint.** Both walls leave out a stretch as long as the two links between them are wide, which is the mean width
   of both walls. So the links take the place of what is left out, and the space filled and the plastic used do not

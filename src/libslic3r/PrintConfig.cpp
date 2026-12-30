@@ -834,6 +834,18 @@ static t_config_enum_values s_keys_map_PerimeterGeneratorType{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PerimeterGeneratorType)
 
+static t_config_enum_values s_keys_map_ArgentumInnerSpace{
+    { "fill_with_walls",  int(ArgentumInnerSpace::Walls) },
+    { "leave_for_infill", int(ArgentumInnerSpace::Infill) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumInnerSpace)
+
+static t_config_enum_values s_keys_map_ArgentumSmallAreas{
+    { "solid_infill", int(ArgentumSmallAreas::Infill) },
+    { "inner_walls",  int(ArgentumSmallAreas::Walls) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumSmallAreas)
+
 static t_config_enum_values s_keys_map_ToolChangeOrderingType {
     { "default", int(ToolChangeOrderingType::Default) },
     { "cyclic",  int(ToolChangeOrderingType::Cyclic) }
@@ -10041,6 +10053,21 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
+    def = this->add("argentum_inner_space", coEnum);
+    def->label = L("Space between inner walls");
+    def->category = L("Quality");
+    def->tooltip = L("What to do with the narrow space that is left between the innermost walls where all of them fit.\n\n"
+                     "Fill with walls: Wider walls and gap infill close it. This prints solid thin parts with fewer short lines.\n\n"
+                     "Leave for infill: The walls keep their line width if the space is wide enough for one more line, and infill gets it, as with Arachne. "
+                     "This takes less material, but infill may not print anything in the narrowest places at a low density.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumInnerSpace>::get_enum_values();
+    def->enum_values.push_back("fill_with_walls");
+    def->enum_values.push_back("leave_for_infill");
+    def->enum_labels.push_back(L("Fill with walls"));
+    def->enum_labels.push_back(L("Leave for infill"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ArgentumInnerSpace>(ArgentumInnerSpace::Walls));
+
     def = this->add("argentum_max_gap_fill_width", coPercent);
     def->label = L("Maximum gap fill width");
     def->category = L("Quality");
@@ -10066,6 +10093,21 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(0));
+
+    def = this->add("argentum_small_areas", coEnum);
+    def->label = L("Small area filling");
+    def->category = L("Quality");
+    def->tooltip = L("What fills an area inside the walls that is smaller than the minimum sparse infill threshold.\n\n"
+                     "Solid infill: The same as with the other wall generators.\n\n"
+                     "Inner walls: More inner walls fill it up to its middle, and also areas too narrow for infill. This prints fewer short lines, but adds loops. "
+                     "Top and bottom surfaces, bridges and areas above sparse infill still get infill.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumSmallAreas>::get_enum_values();
+    def->enum_values.push_back("solid_infill");
+    def->enum_values.push_back("inner_walls");
+    def->enum_labels.push_back(L("Solid infill"));
+    def->enum_labels.push_back(L("Inner walls"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<ArgentumSmallAreas>(ArgentumSmallAreas::Infill));
 
     def = this->add("argentum_prefer_wider_walls", coBool);
     def->label = L("Prefer wider walls");

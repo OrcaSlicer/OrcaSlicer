@@ -1859,7 +1859,7 @@ ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParam
             sharing.pocket_to     = 2. * left * (1. + max_open_share) * width.max;
             sharing.open_from     = sharing.nominal_from = std::min(2. * sharing.nominal_depth + double(std::max(params.narrow_infill, params.max_gap)), sharing.pocket_to);
         }
-        sharing.max_pocket_area = params.min_infill_area;
+        sharing.max_pocket_area = params.close_pockets ? params.min_infill_area : 0.;
 
         if (outer)
             view_length = 1.5 * sharing.room_from();
@@ -2130,6 +2130,26 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
     }
     for (VariableWidthLines &lines : walls)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
+}
+
+ExPolygons argentum_infill_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
+{
+    ExPolygons rooms = opening_ex(inner_area, 0.5f * float(std::max(params.max_gap, params.narrow_infill)));
+    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&params](const ExPolygon &room) {
+        return area(offset_ex(room, float(params.infill_overlap))) < params.min_infill_area; }), rooms.end());
+    return rooms;
+}
+
+ExPolygons argentum_small_rooms(const ExPolygons &inner_area, const ArgentumWallsParams &params)
+{
+    const ExPolygons large = argentum_infill_rooms(inner_area, params);
+    // Something narrower than this is a gap.
+    const double gap = params.max_gap > 0 ? params.max_gap : 0.5 * params.narrow_infill;
+    if (area(inner_area) - area(large) < Slic3r::sqr(gap))
+        return {};
+    ExPolygons rooms = large.empty() ? inner_area : opening_ex(diff_ex(inner_area, large, ApplySafetyOffset::Yes), 0.05f * float(params.inner.nominal));
+    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [gap](const ExPolygon &room) { return offset_ex(room, -0.5f * float(gap)).empty(); }), rooms.end());
+    return rooms;
 }
 
 ThickPolylines argentum_gap_lines(const ExPolygon &gap, const ArgentumWallsParams::Width &limits)

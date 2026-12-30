@@ -2777,8 +2777,12 @@ static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &genera
     params.min_step      = scaled<coord_t>(generator.ext_perimeter_flow.nozzle_diameter() / 3.);
     // The outline is already smaller by the rounded sides of the lines.
     params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
-    params.narrow_infill = 2 * generator.solid_infill_flow.scaled_spacing();
+    // Arachne leaves room for infill from one more line on.
+    const bool for_infill = generator.object_config->argentum_inner_space == ArgentumInnerSpace::Infill;
+    params.narrow_infill = for_infill ? params.inner.nominal : 2 * generator.solid_infill_flow.scaled_spacing();
+    params.infill_overlap = scaled<coord_t>(generator.config->infill_wall_overlap.get_abs_value(generator.perimeter_flow.spacing()));
     params.prefer_wider  = generator.object_config->argentum_prefer_wider_walls;
+    params.close_pockets = ! for_infill;
     if (generator.config->sparse_infill_density > 0)
         params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
     return params;
@@ -2879,7 +2883,8 @@ void PerimeterGenerator::process_arachne()
     const bool           inner_gap_fill = this->config->wall_loops > 1;
     const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
-    const coord_t        max_gap_fill = argentum ? max_argentum_gap_fill_spacing(this->object_config->argentum_max_gap_fill_width, gap_fill_flow) : 0;
+    const coord_t        max_gap_fill = argentum && this->object_config->argentum_inner_space == ArgentumInnerSpace::Walls ?
+                                        max_argentum_gap_fill_spacing(this->object_config->argentum_max_gap_fill_width, gap_fill_flow) : 0;
     const size_t         outer_wall_extruder = get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1);
     const bool           has_gap_fill = argentum && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;
     if (has_gap_fill)
@@ -3151,6 +3156,40 @@ void PerimeterGenerator::process_arachne()
                 }
             }
             //PS
+
+            // ORCA: more Argentum inner walls can fill the rooms too small for infill.
+            if (argentum && this->object_config->argentum_small_areas == ArgentumSmallAreas::Walls && ! perimeters.empty()) {
+                ExPolygons rooms;
+                if (argentum_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
+                    rooms = argentum_small_rooms(infill_contour, argentum_params);
+                if (! rooms.empty()) {
+                    // Except at the top and bottom of the part, and on top of sparse infill.
+                    const float       depth      = 0.5f * float(ext_perimeter_width + ext_perimeter_spacing) + float(this->config->wall_loops - 1) * float(perimeter_spacing);
+                    const BoundingBox bbox       = get_extents(last).inflated(coord_t(depth) + SCALED_EPSILON);
+                    const Polygons    lower      = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, bbox);
+                    ExPolygons        for_infill = argentum_infill_rooms(offset_ex(lower, -depth), argentum_params);
+                    append(for_infill, diff_ex(rooms, lower));
+                    append(for_infill, diff_ex(rooms, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*upper_slices, bbox)));
+                    append(for_infill, top_expolygons);
+                    append(for_infill, bottom_expolygons);
+                    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&](const ExPolygon &room) {
+                        return ! opening_ex(intersection_ex(ExPolygons{ room }, for_infill), 0.1f * float(ext_perimeter_width)).empty(); }), rooms.end());
+                }
+                if (! rooms.empty()) {
+                    VariableWidthWalls room_walls = generate_walls(to_polygons(rooms), false, 100, 0, input_params);
+                    infill_contour = diff_ex(infill_contour, rooms);
+                    append(gaps, std::move(room_walls.gaps));
+                    append(gaps, union_ex(room_walls.inner_contour));
+                    for (Arachne::VariableWidthLines &walls : room_walls.walls) {
+                        // A short line is not worth the travel move.
+                        walls.erase(std::remove_if(walls.begin(), walls.end(), [&](const Arachne::ExtrusionLine &wall) {
+                            return ! wall.is_closed && wall.getLength() < 3 * perimeter_spacing; }), walls.end());
+                        for (Arachne::ExtrusionLine &wall : walls)
+                            wall.inset_idx += perimeters.size();
+                    }
+                    append(perimeters, std::move(room_walls.walls));
+                }
+            }
 
             // ORCA: Argentum prints no inner wall shorter than this on its own beside a longer one.
             const double min_length = argentum ? scaled<double>(this->object_config->argentum_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;

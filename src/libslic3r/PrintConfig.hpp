@@ -539,6 +539,20 @@ enum class PerimeterGeneratorType
     Argentum
 };
 
+// What becomes of the space between the innermost Argentum walls where all of them fit.
+enum class ArgentumInnerSpace
+{
+    Walls,
+    Infill
+};
+
+// What fills the areas inside the Argentum walls that are too small for sparse infill.
+enum class ArgentumSmallAreas
+{
+    Infill,
+    Walls
+};
+
 inline bool has_variable_width_walls(PerimeterGeneratorType type) { return type != PerimeterGeneratorType::Classic; }
 
 enum class ToolChangeOrderingType
@@ -946,6 +960,8 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintHostType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumInnerSpace)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumSmallAreas)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArcFittingMode)
@@ -1546,8 +1562,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Orca
     ((ConfigOptionPercent,            argentum_min_line_width))
     ((ConfigOptionPercent,            argentum_max_line_width))
+    ((ConfigOptionEnum<ArgentumInnerSpace>, argentum_inner_space))
     ((ConfigOptionPercent,            argentum_max_gap_fill_width))
     ((ConfigOptionPercent,            argentum_max_surface_gap_fill_width))
+    ((ConfigOptionEnum<ArgentumSmallAreas>, argentum_small_areas))
     ((ConfigOptionBool,               argentum_prefer_wider_walls))
     ((ConfigOptionFloatOrPercent,     argentum_min_inner_wall_length))
     ((ConfigOptionFloat,              wall_maximum_resolution))

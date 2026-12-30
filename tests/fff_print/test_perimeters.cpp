@@ -63,8 +63,10 @@ void set_argentum_limits(DynamicPrintConfig &config)
     config.set_deserialize_strict({
         { "argentum_min_line_width",        "75%" },
         { "argentum_max_line_width",        "160%" },
+        { "argentum_inner_space",           "fill_with_walls" },
         { "argentum_max_gap_fill_width",    "160%" },
         { "argentum_max_surface_gap_fill_width", "0%" },
+        { "argentum_small_areas",           "solid_infill" },
         { "argentum_prefer_wider_walls",    true },
         { "argentum_min_inner_wall_length", "2000%" },
     });
@@ -3015,23 +3017,153 @@ TEST_CASE("Argentum prints wider walls or more of them", "[Perimeters]")
     CHECK(wall_count() == 4);
 }
 
-// Two walls leave 7.7mm2 in the 4.5mm column, too much for them to close.
-TEST_CASE("Argentum leaves small areas inside the walls to solid infill", "[Perimeters]")
+// Two walls a side leave a strip of 0.3, 0.55 and 0.7mm. One more line would be 0.41mm wide.
+TEST_CASE("Argentum leaves the space between the inner walls for infill if set to", "[Perimeters]")
 {
+    auto [thickness, for_infill] = GENERATE(table<double, bool>({ { 1.9, false }, { 2.15, true }, { 2.3, true } }));
+    CAPTURE(thickness);
     DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
-        { "nozzle_diameter",                "0.4" },
-        { "outer_wall_line_width",          0.42 },
-        { "inner_wall_line_width",          0.45 },
-        { "wall_loops",                     2 },
-        { "minimum_sparse_infill_area",     15 },
-        { "argentum_min_inner_wall_length", GENERATE("0", "2000%", "20") },
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "gap_infill_speed",           "50" },
+        { "filter_out_gap_fill",        0 },
+        { "minimum_sparse_infill_area", 15 },
+        { "argentum_inner_space",       "fill_with_walls" },
     });
     Print print;
-    init_and_process_print({ make_cube(4.5, 4.5, 4.) }, print, config);
+    Model model;
+    init_print({ make_cube(15., thickness, 4.) }, print, model, config);
+    print.process();
+    CHECK(infill_area(*print.objects().front()->layers()[10]) < 0.1);
+    CHECK(solid_share(*print.objects().front()->layers()[10]) > 0.93);
+
+    config.set_deserialize_strict("argentum_inner_space", "leave_for_infill");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
     const Layer &layer = *print.objects().front()->layers()[10];
-    CHECK(infill_area(layer) > 5.);
-    CHECK(solid_share(layer) > 0.95);
+    CHECK((infill_area(layer) > 5.) == for_infill);
+    CHECK(gap_fill_length(layer) < 1.);
+    if (! for_infill)
+        CHECK(solid_share(layer) > 0.93);
+}
+
+// Two walls leave a room of 7.7mm2 in the 4.5mm column. It stands on two legs, so the lowest layer of it is a bridge.
+TEST_CASE("Argentum inner walls fill rooms too small for infill inside the part only", "[Perimeters]")
+{
+    const char *one_wall_top = GENERATE("0", "1");
+    CAPTURE(one_wall_top);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "only_one_wall_top",          one_wall_top },
+        { "minimum_sparse_infill_area", 15 },
+        { "argentum_min_inner_wall_length", GENERATE("0", "2000%") },
+        { "argentum_small_areas",       "solid_infill" },
+    });
+    TriangleMesh mesh = make_cube(4.5, 4.5, 4.);
+    mesh.translate(0.f, 0.f, 2.f);
+    for (const float x : { 0.f, 3.5f }) {
+        TriangleMesh leg = make_cube(1., 4.5, 2.);
+        leg.translate(x, 0.f, 0.f);
+        mesh.merge(leg);
+    }
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    print.process();
+    // 0.2mm layers, so the block goes from the 11th to the 30th.
+    const auto layer = [&print](size_t number) -> const Layer & { return *print.objects().front()->layers()[number - 1]; };
+    REQUIRE(print.objects().front()->layer_count() == 30);
+    CHECK(infill_area(layer(20)) > 5.);
+    CHECK(solid_share(layer(20)) > 0.95);
+
+    config.set_deserialize_strict("argentum_small_areas", "inner_walls");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    CHECK(infill_area(layer(11)) > 5.);
+    for (const size_t number : { 12, 20, 29 }) {
+        CAPTURE(number);
+        CHECK(infill_area(layer(number)) < 0.1);
+        CHECK(solid_share(layer(number)) > 0.95);
+    }
+    CHECK(infill_area(layer(30)) > 5.);
+}
+
+// The room inside the walls shrinks from layer to layer until it is too small for infill.
+TEST_CASE("Argentum prints no inner walls of a small room on sparse infill", "[Perimeters]")
+{
+    const char *shell_thickness = GENERATE("none", "ensure_all");
+    CAPTURE(shell_thickness);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",                 "0.4" },
+        { "outer_wall_line_width",           0.42 },
+        { "inner_wall_line_width",           0.45 },
+        { "wall_loops",                      2 },
+        { "minimum_sparse_infill_area",      15 },
+        { "ensure_vertical_shell_thickness", shell_thickness },
+        { "argentum_small_areas",            "inner_walls" },
+    });
+    Print print;
+    init_and_process_print({ make_cone(6., 20.) }, print, config);
+    size_t rooms = 0, sparse = 0;
+    bool   sparse_below = false;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        // From 3.2mm on two walls leave a room inside.
+        if (infill_area(*layer) < 0.1 && unscaled(unscaled(area(layer->lslices))) > 8.) {
+            ++rooms;
+            CHECK_FALSE(sparse_below);
+        }
+        sparse_below = false;
+        for (const LayerRegion *region : layer->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                sparse_below |= surface.surface_type == stInternal;
+        sparse += sparse_below;
+    }
+    CHECK(rooms > 5);
+    CHECK(sparse > 5);
+}
+
+// A 4.5mm column whose upper half has a filament of its own. Interface shells print a top surface between the halves.
+TEST_CASE("Argentum fills a small room once under an interface shell", "[Perimeters]")
+{
+    const char *one_wall_top = GENERATE("0", "1");
+    CAPTURE(one_wall_top);
+    DynamicPrintConfig config = base_config("argentum");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4,0.4" },
+        { "filament_diameter",          "1.75,1.75" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "only_one_wall_top",          one_wall_top },
+        { "minimum_sparse_infill_area", 15 },
+        { "interface_shells",           true },
+        { "argentum_small_areas",       "inner_walls" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(4.5, 4.5, 2.) }, print, model, config, nullptr, false);
+    TriangleMesh upper = make_cube(4.5, 4.5, 2.);
+    upper.translate(0.f, 0.f, 2.f);
+    model.objects.front()->add_volume(std::move(upper), ModelVolumeType::MODEL_PART, false)->config.set("extruder", 2);
+    print.apply(model, config);
+    print.process();
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    for (const size_t i : { 8, 9, 10 }) {
+        CAPTURE(i);
+        CHECK_THAT(solid_share(*layers[i]), Catch::Matchers::WithinAbs(1., 0.05));
+    }
 }
 
 // The rim of a comb holds two walls a side, and the third one is a 13mm long loop in each of its four teeth.
