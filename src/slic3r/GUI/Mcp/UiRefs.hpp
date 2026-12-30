@@ -83,7 +83,7 @@ nlohmann::json row_locator(const std::vector<std::string>& path);
 bool row_matches(const std::vector<std::string>& path, const std::vector<std::string>& wanted, const std::string& current);
 
 // A plate's icons in the Prepare view, by the picking action PartPlate gives each: "plate" (0, the
-// plate itself), "delete", "orient", "arrange", "lock", "settings", "name", "move_to_front",
+// plate itself), "delete", "orient", "arrange", "lock", "settings", "name", "arrange_plates",
 // "filament_map", "imex_mode". The bed picking id of plate p's icon a is p * kPlateIconCount + a.
 constexpr int kPlateIconCount = 10;
 // The action an icon name stands for, or -1.
