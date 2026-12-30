@@ -6786,8 +6786,6 @@ void MachineObject::apply_capability_manifest(const json& info)
     static const json none             = json::object();
     const auto        capabilities_it  = info.find("capabilities");
     const bool        has_capabilities = capabilities_it != info.end() && capabilities_it->is_object();
-    if (!has_capabilities && !replace)
-        return;
     const json& capabilities = has_capabilities ? *capabilities_it : none;
 
     // A get_capabilities report carries the printer's own model identity, which is a fresh
@@ -6808,6 +6806,8 @@ void MachineObject::apply_capability_manifest(const json& info)
         printer_model_advertised = false;
         reported_printer_model.clear();
     }
+    if (!has_capabilities && !replace)
+        return;
 
     const auto  flags_it  = capabilities.find("flags");
     const bool  has_flags = flags_it != capabilities.end() && flags_it->is_object();

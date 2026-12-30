@@ -4746,7 +4746,7 @@ TEST_CASE("An OPCP printer's calibration results name their slots by ams_id and 
 
     // A failed reply answers the request with no results.
     REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20068","result":-19,"reason":"no result"}})") == 0);
-    CHECK(object.get_flow_calib_result);
+    CHECK_FALSE(object.get_flow_calib_result);
     CHECK(object.flow_ratio_results.empty());
 }
 
