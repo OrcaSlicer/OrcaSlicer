@@ -1708,6 +1708,27 @@ void Print::validate_compacted_wipe_tower_clearance() const
     }
 }
 
+// Whether the tower, estimated at the layer height settings alone, fits where it is placed or elsewhere on the
+// plate. The full estimate has every filament purge on the thinnest variable layer, which may print only one.
+static bool wipe_tower_fits_at_set_layer_height(const Print &print, const Vec2d &position)
+{
+    double max_height   = 0.;
+    double layer_height = std::numeric_limits<double>::max();
+    for (const PrintObject *object : print.objects()) {
+        max_height   = std::max(max_height, unscale_(double(object->size().z())));
+        layer_height = std::min(layer_height, object->config().layer_height.value);
+    }
+    const PrintConfig       &config = print.config();
+    const WipeTowerFootprint size   = estimate_wipe_tower_footprint(config, print.wipe_tower_type(), print.extruders(true), layer_height, max_height);
+    const double             brim   = config.prime_tower_brim_width.value >= 0 ? size.brim_width : 0.;
+    Polygon footprint = BoundingBox(Point(scale_(-brim), scale_(-brim)), Point(scale_(size.width + brim), scale_(size.depth + brim))).polygon();
+    footprint.rotate(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
+    Polygon placed = footprint;
+    placed.translate(Point(scale_(position.x()), scale_(position.y())));
+    return diff(Polygons{ placed }, print.get_extruder_shared_printable_polygon()).empty() ||
+           print.nearest_fitting_wipe_tower_position(footprint, position).has_value();
+}
+
 //BBS
 static StringObjectException layered_print_cleareance_valid(const Print &print, StringObjectException *warning)
 {
@@ -1873,8 +1894,8 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         if (!exact_footprint && tower_polys_checked.size() == 1) {
             Polygon footprint = tower_polys_checked.front();
             footprint.translate(-Point(scale_(x), scale_(y)));
-            if (print.nearest_fitting_wipe_tower_position(footprint, Vec2d(config.wipe_tower_x.get_at(plate_index),
-                                                                           config.wipe_tower_y.get_at(plate_index))))
+            const Vec2d position(config.wipe_tower_x.get_at(plate_index), config.wipe_tower_y.get_at(plate_index));
+            if (print.nearest_fitting_wipe_tower_position(footprint, position) || wipe_tower_fits_at_set_layer_height(print, position))
                 return {};
         }
         return {L("Prime tower is partially outside the printable area, and it cannot be printed.\n")};

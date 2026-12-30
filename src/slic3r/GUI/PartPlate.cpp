@@ -4023,7 +4023,7 @@ bool PartPlate::check_compatible_of_nozzle_and_filament(const DynamicPrintConfig
     return wipe_tower_size;
 }*/
 
-WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects) const
+WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects, bool variable_layers) const
 {
     // The CLI calls this too, so the plate's filaments are derived from the passed config:
     // get_extruders(bool) reads the same keys off wxGetApp()'s presets, which the CLI has none of.
@@ -4068,7 +4068,7 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         layer_height = std::min(layer_height, object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height);
         // A variable layer height or a layer range can slice it thinner. Only those objects pay for the
         // slicing parameters, as this runs on every scene reload.
-        if (!object->layer_height_profile.empty() || !object->layer_config_ranges.empty())
+        if (variable_layers && (!object->layer_height_profile.empty() || !object->layer_config_ranges.empty()))
             layer_height = std::min(layer_height, double(PrintObject::min_layer_height(
                 *object, PrintObject::slicing_parameters(config, *object, float(object->max_z()), Vec3d::Ones()))));
     }
@@ -4112,12 +4112,12 @@ Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const
 }
 
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size, bool use_global_objects,
-                                                            WipeTowerRelocation *relocation) const
+                                                            WipeTowerRelocation *relocation, bool variable_layers) const
 {
 	float x = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"))->get_at(plate_index);
 	float y = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"))->get_at(plate_index);
 	//float a = dynamic_cast<const ConfigOptionFloat*>(config.option("wipe_tower_rotation_angle"))->value;
-	const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(config, plate_extruder_size, use_global_objects);
+	const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(config, plate_extruder_size, use_global_objects, variable_layers);
 	wt_size = Vec3d(footprint.width, footprint.depth, footprint.height);
 	int plate_width=m_width, plate_depth=m_depth;
 	float w = wt_size(0); // effective width; differs from prime_tower_width when the rib wall squares the tower
@@ -4179,6 +4179,11 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 			if (clear) {
 				x = static_cast<float>(unscaled(clear->x()));
 				y = static_cast<float>(unscaled(clear->y()));
+			} else if (variable_layers) {
+				// The thinnest layer may change no filament, so the printed tower can still fit: place it
+				// by the layer height settings, and slicing moves it if it does not.
+				*relocation = WipeTowerRelocation();
+				return estimate_wipe_tower_polygon(config, plate_index, wt_pos, wt_size, plate_extruder_size, use_global_objects, relocation, false);
 			} else {
 				relocation->overlaps_objects = true;
 			}

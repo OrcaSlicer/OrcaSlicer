@@ -811,6 +811,37 @@ TEST_CASE("A tower a thinner layer grows past the bed is moved when sliced inste
     CHECK(unscaled(get_extents(footprint).max.y()) <= 200.);
 }
 
+TEST_CASE("Thin layers that change no filament do not refuse a tower that fits", "[WipeTower]")
+{
+    // Two filaments at 0.2 mm up to 10.2 mm and one at 0.05 mm above. Purging on the 0.05 mm layers would take
+    // more than the 200 mm bed, but none of them changes filament.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "layer_change_gcode",         "G92 E0\n" }, // validate() relative-E reset
+                                    { "prime_tower_width",          "20"  },
+                                    { "prime_volume",               "300" },
+                                    { "initial_layer_print_height", "0.2" },
+                                    { "min_layer_height",           "0.04" },
+                                    { "wipe_tower_x",               "120" },
+                                    { "wipe_tower_y",               "20"  } });
+    TriangleMesh mesh = cube(20);
+    mesh.translate(30.f, 30.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.05));
+    range.set_key_value("outer_wall_filament_id", new ConfigOptionInt(1));
+    model.objects.front()->layer_config_ranges[{ 10.2, 20. }].assign_config(std::move(range));
+    print.apply(model, config);
+    REQUIRE(print.wipe_tower_data(2).depth > 200.f);
+    CHECK(print.validate().string == "");
+
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    CHECK(print.wipe_tower_data().depth < 100.f);
+    CHECK_THAT(print.config().wipe_tower_y.get_at(0), Catch::Matchers::WithinAbs(20., 1e-6));
+}
+
 TEST_CASE("Validation refuses a tower whose estimate fits nowhere on the plate", "[WipeTower]")
 {
     // The 50 mm wide tower with its 3 mm brim on each side is 56 mm wide, wider than the 55 mm bed.
