@@ -1205,9 +1205,7 @@ bool Preset::has_cali_lines(PresetBundle* preset_bundle)
 }
 
 static std::vector<std::string> s_Preset_print_options{
-    "fiber_perimeters", "fiber_line_width", "fiber_corner_radius",
-    "fiber_infill_pattern", "fiber_infill_sequence", "fiber_infill_direction", "fiber_infill_density", "fiber_infill_overlap", "fiber_smooth_curves",
-    "fiber_speed", "fiber_corner_speed",
+    "fiber_perimeters", "fiber_line_width", "fiber_corner_radius", "fiber_speed", "fiber_corner_speed",
     "layer_height",
     "initial_layer_print_height",
     "wall_loops",

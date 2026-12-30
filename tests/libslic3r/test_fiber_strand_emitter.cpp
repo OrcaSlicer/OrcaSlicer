@@ -5,7 +5,6 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/Exception.hpp"
-#include "libslic3r/GCode/FiberGCodeCheck.hpp"
 #include "libslic3r/GCode/FiberStrandEmitter.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Point.hpp"
@@ -29,7 +28,6 @@
 #include <istream>
 #include <iterator>
 #include <limits>
-#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -306,74 +304,16 @@ TEST_CASE("Emitted strands match the reference file that the G-code checker acce
     hairpin.centerline.emplace_back(10., 30.);
     hairpin.print_z = 1.;
 
-    FiberStrandSettings settings;
-    settings.smooth_curves  = GENERATE(false, true);
-    const std::string name  = settings.smooth_curves ? "/fibreseek_smooth_strands.gcode" : "/fibreseek_strands.gcode";
-    std::string       gcode = "; LAYER:4 [1.000]\nG90\nT0\n";
+    std::string gcode = "; LAYER:4 [1.000]\nG90\nT0\n";
     for (const FiberStrand &strand : {rectangle(), hairpin})
-        gcode += emit_fiber_strand(strand, settings).gcode;
+        gcode += emit_fiber_strand(strand, FiberStrandSettings()).gcode;
     gcode += "G0 Z6 F600\nT1\nG0 X5 Y5 F30000\nG0 Z1 F600\nG1 X25 Y5 E0.8 F1800\n";
 
-    boost::nowide::ifstream file(std::string(TEST_DATA_DIR) + name, std::ios::binary);
+    boost::nowide::ifstream file(std::string(TEST_DATA_DIR) + "/fibreseek_strands.gcode", std::ios::binary);
     REQUIRE(file.good());
     std::string expected((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
     expected.erase(std::remove(expected.begin(), expected.end(), '\r'), expected.end());
     CHECK(gcode == expected);
-}
-
-TEST_CASE("On smooth curves the nozzle never stops feeding", "[FiberStrandEmitter]")
-{
-    const double radius = GENERATE(3.2, 5., 12., 40.);
-    // A straight line, a half circle in steps of 3 degrees and a straight line back.
-    FiberStrand hairpin;
-    hairpin.centerline = {{-60., 0.}};
-    for (int i = 0; i <= 60; ++i)
-        hairpin.centerline.emplace_back(radius * std::sin(PI * i / 60.), radius * (1. - std::cos(PI * i / 60.)));
-    hairpin.centerline.emplace_back(-60., 2. * radius);
-    hairpin.print_z = 1.;
-    FiberStrandSettings settings;
-    settings.smooth_curves  = true;
-    const std::string gcode = emit_fiber_strand(hairpin, settings).gcode;
-    INFO("radius " << radius);
-    for (const FiberViolation &violation : check_fiber_gcode("; LAYER:4 [1.000]\nG90\nT0\n" + gcode))
-        FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
-
-    // From the first move that lays fiber to the end of the tail, the only move that does not feed is the reach after the cut.
-    const size_t begin = gcode.find(" U1.2 "), end = gcode.find("; Cutting completed.");
-    REQUIRE(begin != std::string::npos);
-    REQUIRE(end != std::string::npos);
-    size_t standstills = 0;
-    for (size_t at = gcode.find("\nG0", begin); at < end; at = gcode.find("\nG0", at + 1))
-        ++standstills;
-    CHECK(standstills == 1);
-
-    // Followed from the moves alone, the fiber lies on the half circle and the lines.
-    const auto path = smooth_fiber_path(gcode);
-    REQUIRE(path.size() > 100);
-    double worst = 0.;
-    for (const auto &[x, y] : path) {
-        const double off = x > 0. ? std::abs(std::hypot(x, y - radius) - radius) : std::min(std::abs(y), std::abs(y - 2. * radius));
-        worst            = std::max(worst, off);
-    }
-    CHECK(worst < 0.03);
-    CHECK(path.front().first < -59.9);
-    CHECK(path.back().first < -59.9);
-}
-
-TEST_CASE("Smooth curves that are too tight for the fiber are found", "[FiberStrandEmitter]")
-{
-    FiberStrand hairpin;
-    hairpin.centerline = {{-60., 0.}};
-    for (int i = 0; i <= 60; ++i)
-        hairpin.centerline.emplace_back(2. * std::sin(PI * i / 60.), 2. * (1. - std::cos(PI * i / 60.)));
-    hairpin.centerline.emplace_back(-60., 4.);
-    hairpin.print_z = 1.;
-    FiberStrandSettings settings;
-    settings.smooth_curves = true;
-    std::set<int> broken;
-    for (const FiberViolation &violation : check_fiber_gcode("; LAYER:4 [1.000]\nG90\nT0\n" + emit_fiber_strand(hairpin, settings).gcode))
-        broken.insert(violation.rule);
-    CHECK(broken == std::set<int>{9});
 }
 
 TEST_CASE("Reduced feed on straights lowers the fiber fed and keeps the matrix", "[FiberStrandEmitter]")
