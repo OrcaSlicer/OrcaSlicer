@@ -91,8 +91,8 @@ bool read_bitmap(HDC dc, HBITMAP bmp, int w, int h, wxImage& out)
     return true;
 }
 
-// What the screen shows in `r`, layered windows such as a fading menu or tooltip included.
-bool read_screen(const RECT& r, wxImage& out)
+// The pixels `draw` puts in a bitmap of the size of `r`, given its device context and the screen's.
+template<class Draw> bool read_drawn(const RECT& r, wxImage& out, const Draw& draw)
 {
     const int w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0)
@@ -101,13 +101,84 @@ bool read_screen(const RECT& r, wxImage& out)
     HDC        mem    = CreateCompatibleDC(screen);
     HBITMAP    bmp    = CreateCompatibleBitmap(screen, w, h);
     HGDIOBJ    old    = SelectObject(mem, bmp);
-    const BOOL copied = BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
+    const BOOL drawn  = draw(mem, screen);
     SelectObject(mem, old);
-    const bool read = copied && read_bitmap(mem, bmp, w, h, out);
+    const bool read = drawn && read_bitmap(mem, bmp, w, h, out);
     DeleteObject(bmp);
     DeleteDC(mem);
     ReleaseDC(nullptr, screen);
     return read;
+}
+
+// What the screen shows in `r`, layered windows such as a fading menu or tooltip included.
+bool read_screen(const RECT& r, wxImage& out)
+{
+    return read_drawn(r, out, [&r](HDC mem, HDC screen) {
+        return BitBlt(mem, 0, 0, r.right - r.left, r.bottom - r.top, screen, r.left, r.top, SRCCOPY | CAPTUREBLT);
+    });
+}
+
+// False when the app runs on a desktop of its own (CreateDesktop); a failed query counts as shown.
+bool desktop_shown()
+{
+    BOOL input = TRUE;
+    return !GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_IO, &input, sizeof(input), nullptr) || input;
+}
+
+// False when a window of another process in `hwnd`, such as a web view's, hangs, which PrintWindow would wait for.
+bool answers(HWND hwnd)
+{
+    bool       all = true;
+    const auto ask = [](HWND w, LPARAM result) -> BOOL {
+        if (IsWindowVisible(w) && GetWindowThreadProcessId(w, nullptr) != GetCurrentThreadId())
+            *reinterpret_cast<bool*>(result) = SendMessageTimeoutW(w, WM_NULL, 0, 0, SMTO_ABORTIFHUNG, 2000, nullptr) != 0;
+        return *reinterpret_cast<bool*>(result);
+    };
+    if (ask(hwnd, reinterpret_cast<LPARAM>(&all)))
+        EnumChildWindows(hwnd, ask, reinterpret_cast<LPARAM>(&all));
+    return all;
+}
+
+// Clears WS_EX_COMPOSITED, which SetDoubleBuffered() sets, on `hwnd` and its children while it lives, because
+// PrintWindow can read a composited window before it is painted.
+class Uncomposited
+{
+public:
+    explicit Uncomposited(HWND hwnd)
+    {
+        const auto take_off = [](HWND w, LPARAM windows) -> BOOL {
+            const LONG style = GetWindowLongW(w, GWL_EXSTYLE);
+            if ((style & WS_EX_COMPOSITED) != 0 && IsWindowVisible(w) && GetWindowThreadProcessId(w, nullptr) == GetCurrentThreadId()) {
+                SetWindowLongW(w, GWL_EXSTYLE, style & ~WS_EX_COMPOSITED);
+                reinterpret_cast<std::vector<HWND>*>(windows)->push_back(w);
+            }
+            return TRUE;
+        };
+        take_off(hwnd, reinterpret_cast<LPARAM>(&m_windows));
+        EnumChildWindows(hwnd, take_off, reinterpret_cast<LPARAM>(&m_windows));
+    }
+    ~Uncomposited()
+    {
+        for (HWND w : m_windows)
+            SetWindowLongW(w, GWL_EXSTYLE, GetWindowLongW(w, GWL_EXSTYLE) | WS_EX_COMPOSITED);
+    }
+    Uncomposited(const Uncomposited&)            = delete;
+    Uncomposited& operator=(const Uncomposited&) = delete;
+
+private:
+    std::vector<HWND> m_windows;
+};
+
+// The popup in `r`, which draws itself on a desktop the screen does not show, where reading the screen fails.
+bool read_popup(HWND hwnd, const RECT& r, wxImage& out)
+{
+    if (desktop_shown())
+        return read_screen(r, out);
+    if (!answers(hwnd))
+        return false;
+    const Uncomposited uncomposited(hwnd);
+    // Without PW_RENDERFULLCONTENT a web view's drop-down list comes out black.
+    return read_drawn(r, out, [hwnd](HDC mem, HDC) { return PrintWindow(hwnd, mem, PW_RENDERFULLCONTENT); });
 }
 
 // PrintWindow makes the window and its children repaint into the bitmap, a repaint the screen can show as a
@@ -124,6 +195,11 @@ bool print_window(HWND hwnd, wxImage& out, bool& approximate, std::string& note,
         err = "The window has no client area";
         return false;
     }
+    if (!answers(hwnd)) {
+        err = "A web page in the window does not answer, so the window cannot be captured";
+        return false;
+    }
+    const Uncomposited uncomposited(hwnd);
     HDC     screen = GetDC(hwnd);
     HDC     mem    = CreateCompatibleDC(screen);
     HBITMAP bmp    = CreateCompatibleBitmap(screen, w, h);
@@ -648,7 +724,7 @@ bool capture_native_popup(wxWindow& popup, wxImage& out)
     if (it == windows.end() || cloaked(hwnd))
         return false;
     const auto i = std::size_t(it - windows.begin());
-    return !screen.covered(i, screen.shown_over(i)) && read_screen(it->rect, out);
+    return !screen.covered(i, screen.shown_over(i)) && read_popup(hwnd, it->rect, out);
 }
 
 std::vector<PopupCapture> capture_native_popups()
@@ -664,7 +740,7 @@ std::vector<PopupCapture> capture_native_popups()
             continue;
         PopupCapture p;
         p.owner = screen.shown_over(i);
-        if (p.owner == nullptr || screen.covered(i, p.owner) || !read_screen(w.rect, p.image))
+        if (p.owner == nullptr || screen.covered(i, p.owner) || !read_popup(w.hwnd, w.rect, p.image))
             continue;
         p.offset = wxPoint(w.rect.left, w.rect.top) - p.owner->ClientToScreen(wxPoint(0, 0));
         out.push_back(std::move(p));
