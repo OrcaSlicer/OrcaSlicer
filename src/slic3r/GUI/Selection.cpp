@@ -3260,7 +3260,7 @@ void Selection::paste_volumes(const ModelObject& source, ObjectID local_source)
 
         volumes.push_back(dst_volume);
 #ifdef _DEBUG
-            check_model_ids_validity(*m_model);
+        check_model_ids_validity(*m_model);
 #endif /* _DEBUG */
     }
     // The pasted painted modifiers go with the pasted parts.
@@ -3268,6 +3268,7 @@ void Selection::paste_volumes(const ModelObject& source, ObjectID local_source)
         if (const auto it = new_volume_ids.find(volume->painted_modifier_host); volume->is_painted_modifier() && it != new_volume_ids.end())
             volume->painted_modifier_host = it->second;
 
+    // Apply one shift to preserve the relative positions of the pasted volumes.
     if (!from_same_object && total_bb.defined) {
         const Vec3d corner(dst_instance_bb.max.x(), dst_instance_bb.min.y(), dst_instance_bb.min.z());
         const Vec3d shift = dst_matrix.inverse().linear() * (corner - dst_instance->get_offset() - total_bb.min);
@@ -3286,7 +3287,7 @@ void Selection::paste_objects(const ModelObjectPtrs& sources)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
-#endif
+#endif /* _DEBUG */
 
     PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
     BoundingBoxf3 bounds;
@@ -3322,7 +3323,9 @@ void Selection::paste_objects(const ModelObjectPtrs& sources)
             instance->set_offset(instance->get_offset() + shift);
             instance->set_assemble_transformation(instance->get_transformation());
         }
+        // Its pose on the plate would put it far from the other objects in the assembly view.
         m_model->set_assembly_pos(object);
+
         object_idxs.push_back(m_model->objects.size() - 1);
     }
 
@@ -3330,7 +3333,7 @@ void Selection::paste_objects(const ModelObjectPtrs& sources)
 
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
-#endif
+#endif /* _DEBUG */
 }
 
 void Selection::transform_instance_relative(GLVolume& volume, const VolumeCache& volume_data, TransformationType transformation_type,

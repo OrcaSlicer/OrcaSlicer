@@ -109,6 +109,7 @@ wxGridBlockCoords ObjectGrid::clipboard_block() const
     const wxGridBlocks blocks = GetSelectedBlocks();
     if (blocks.begin() != blocks.end())
         return *blocks.begin();
+    // With no selected block, use the current cell.
     return {GetGridCursorRow(), GetGridCursorCol(), GetGridCursorRow(), GetGridCursorCol()};
 }
 

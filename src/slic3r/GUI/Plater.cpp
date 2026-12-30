@@ -23985,6 +23985,7 @@ void Plater::copy_selection_to_clipboard()
 {
     if (!can_copy_to_clipboard())
         return;
+    // Give selected process settings or height ranges priority over the 3D selection.
     auto* list = p->sidebar->obj_list();
     if (list->has_clipboard_selection()) {
         p->publish_selection(list->capture_list_selection(false));
