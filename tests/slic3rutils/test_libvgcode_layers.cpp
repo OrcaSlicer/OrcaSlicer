@@ -1,17 +1,26 @@
 // The end bands of the reduced toolpath set, decided by libvgcode's layer table from the roles
 // each layer was printed with.
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "libvgcode/include/PathVertex.hpp"
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/src/Layers.hpp"
 #include "libvgcode/src/Utils.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/LibVGCode/LibVGCodeWrapper.hpp"
 
+using Slic3r::Transform3d;
+using Slic3r::Vec3d;
 using libvgcode::EGCodeExtrusionRole;
 using libvgcode::EMoveType;
 using libvgcode::Interval;
@@ -263,6 +272,66 @@ PathVertex move_of(EMoveType type, EGCodeExtrusionRole role = EGCodeExtrusionRol
 
 } // namespace
 
+TEST_CASE("The places for a code inside a layer lie before its extrusions and after the last one", "[Libvgcode]")
+{
+    std::vector<PathVertex> vertices;
+    const auto move_to = [&vertices](float x, float y, EMoveType type, EGCodeExtrusionRole role, uint32_t layer) {
+        PathVertex v;
+        v.type     = type;
+        v.role     = role;
+        v.layer_id = layer;
+        v.position = { x, y, 0.2f * static_cast<float>(layer + 1) };
+        vertices.push_back(v);
+        return vertices.size() - 1;
+    };
+    // The plate is 100 mm to the right of the origin.
+    move_to(100.0f, 0.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 0);
+    move_to(150.0f, 0.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 0);
+    const std::size_t travel = move_to(110.0f, 20.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    const std::size_t wall   = move_to(120.0f, 20.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 1);
+    move_to(180.0f, 80.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    move_to(190.0f, 80.0f, EMoveType::Extrude, EGCodeExtrusionRole::WipeTower, 1);
+    move_to(190.0f, 85.0f, EMoveType::Extrude, EGCodeExtrusionRole::Custom, 1);
+    move_to(120.0f, 30.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    // the vertex that opens a path repeats the position before it
+    move_to(120.0f, 30.0f, EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill, 1);
+    const std::size_t infill = move_to(123.0f, 34.0f, EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill, 1);
+    move_to(100.0f, 0.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    move_to(150.0f, 0.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 2);
+
+    Transform3d to_plate = Transform3d(Eigen::Translation3d(-100.0, 0.0, 0.0));
+    // A belt print can be shown upright.
+    const bool upright = GENERATE(false, true);
+    CAPTURE(upright);
+    if (upright) {
+        const Transform3d view = Transform3d(Eigen::AngleAxisd(0.25 * PI, Vec3d::UnitX()));
+        for (PathVertex& v : vertices) {
+            const Vec3d shown = view * Vec3d(v.position[0], v.position[1], v.position[2]);
+            v.position = { float(shown.x()), float(shown.y()), float(shown.z()) };
+        }
+        to_plate = to_plate * view.inverse();
+    }
+
+    const auto places_of = [&vertices, &to_plate](uint32_t layer) {
+        return libvgcode::code_places([&vertices](std::size_t id) -> const PathVertex& { return vertices[id]; }, vertices.size(), layer, to_plate);
+    };
+    const auto check = [](const libvgcode::CodePlace& place, std::size_t vertex, double length, double x, double y) {
+        CHECK(place.vertex == vertex);
+        CHECK_THAT(place.position.length, Catch::Matchers::WithinAbs(length, 1e-4));
+        CHECK_THAT(place.position.x, Catch::Matchers::WithinAbs(x, 1e-4));
+        CHECK_THAT(place.position.y, Catch::Matchers::WithinAbs(y, 1e-4));
+    };
+    const std::vector<libvgcode::CodePlace> places = places_of(1);
+    REQUIRE(places.size() == 3);
+    check(places[0], travel, 0.0, 10.0, 20.0);
+    check(places[1], wall, 10.0, 20.0, 30.0);
+    check(places[2], infill, 15.0, 23.0, 34.0);
+
+    CHECK(places_of(0).size() == 2);
+    CHECK(places_of(2).size() == 2);
+    CHECK(places_of(3).empty());
+}
+
 TEST_CASE("Between the end layers the solid model keeps the supports and the travels alone", "[Libvgcode]")
 {
     using libvgcode::EReducedDetailMode;
@@ -284,4 +353,107 @@ TEST_CASE("Between the end layers the shell view drops only the infill under the
     CHECK(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter), false));
     CHECK_FALSE(keep_in_reduced_set(shell, true, move_of(EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill), false));
     CHECK(keep_in_reduced_set(shell, false, move_of(EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill), false));
+}
+
+TEST_CASE("The layer table records which extrusion roles each layer has", "[Libvgcode]")
+{
+    const std::vector<EGCodeExtrusionRole> top = { EGCodeExtrusionRole::ExternalPerimeter, EGCodeExtrusionRole::TopSolidInfill };
+    const Layers layers = layers_with(3, { walls_and_infill, top, support_only });
+    CHECK(layers.layer_has_role(0, EGCodeExtrusionRole::InternalInfill));
+    CHECK(!layers.layer_has_role(0, EGCodeExtrusionRole::TopSolidInfill));
+    CHECK(layers.layer_has_role(1, EGCodeExtrusionRole::TopSolidInfill));
+    CHECK(layers.layer_has_role(1, EGCodeExtrusionRole::ExternalPerimeter));
+    CHECK(!layers.layer_has_role(2, EGCodeExtrusionRole::ExternalPerimeter));
+    // the travel that opens each layer counts for no role
+    CHECK(!layers.layer_has_role(2, EGCodeExtrusionRole::None));
+    CHECK(!layers.layer_has_role(3, EGCodeExtrusionRole::SupportMaterial));
+}
+
+TEST_CASE("A layer that opens with an extrusion records its role", "[Libvgcode]")
+{
+    Layers layers;
+    PathVertex v;
+    v.type = EMoveType::Extrude;
+    v.role = EGCodeExtrusionRole::BridgeInfill;
+    v.layer_id = 0;
+    v.position = { 0.0f, 0.0f, 0.2f };
+    layers.update(v, 0);
+    CHECK(layers.layer_has_role(0, EGCodeExtrusionRole::BridgeInfill));
+    CHECK(!layers.layer_has_role(0, EGCodeExtrusionRole::ExternalPerimeter));
+}
+
+namespace {
+
+// The given moves, in order, each on its layer: an extrusion opens the print on layer 0.
+Layers layers_of(const std::vector<std::pair<uint32_t, EMoveType>>& moves)
+{
+    Layers layers;
+    uint32_t id = 0;
+    for (const auto& [layer, type] : moves) {
+        PathVertex v;
+        v.layer_id = layer;
+        v.position = { 0.0f, 0.0f, 0.2f * static_cast<float>(layer + 1) };
+        v.type = type;
+        v.role = type == EMoveType::Extrude ? EGCodeExtrusionRole::ExternalPerimeter : EGCodeExtrusionRole::None;
+        layers.update(v, id++);
+    }
+    return layers;
+}
+
+} // namespace
+
+// A pause added at a layer, where the user may swap the filament by hand, with no tool change after it.
+TEST_CASE("A pause or custom G-code between extrusions of one tool leaves the color of its layer unknown", "[Libvgcode]")
+{
+    const EMoveType option = GENERATE(EMoveType::PausePrint, EMoveType::CustomGCode);
+    const EMoveType next = GENERATE(EMoveType::Travel, EMoveType::Retract, EMoveType::Unretract, EMoveType::Extrude);
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, option }, { 0, next }, { 0, EMoveType::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+// The processor stores the pause of a filament change G-code just before the next extrusion, after the tool change.
+TEST_CASE("A pause or custom G-code stored after its tool change keeps the layer's colors", "[Libvgcode]")
+{
+    const EMoveType option = GENERATE(EMoveType::PausePrint, EMoveType::CustomGCode);
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::ToolChange }, { 0, EMoveType::Travel },
+                                      { 0, EMoveType::Unretract }, { 0, option }, { 0, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("A pause or custom G-code before a tool change keeps the layer's colors", "[Libvgcode]")
+{
+    const EMoveType option = GENERATE(EMoveType::PausePrint, EMoveType::CustomGCode);
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, option }, { 0, EMoveType::Travel }, { 0, EMoveType::ToolChange },
+                                      { 0, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+// The start G-code loads the first filament with the filament change G-code.
+TEST_CASE("A pause with the first tool change before the first extrusion keeps the layer's colors", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::ToolChange }, { 0, EMoveType::Travel }, { 0, EMoveType::PausePrint },
+                                      { 0, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("A pause at the end of a layer is part of the tool change that opens the next one", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint }, { 1, EMoveType::ToolChange },
+                                      { 1, EMoveType::Extrude } });
+    CHECK_FALSE(layers.layer_contains_colorprint_options(0));
+    CHECK_FALSE(layers.layer_contains_colorprint_options(1));
+}
+
+TEST_CASE("A tool change before the extrusion that precedes a pause is not part of it", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::ToolChange }, { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint },
+                                      { 0, EMoveType::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+TEST_CASE("Of two pauses on a layer only the one at a tool change is part of it", "[Libvgcode]")
+{
+    const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint }, { 0, EMoveType::Extrude },
+                                      { 0, EMoveType::PausePrint }, { 0, EMoveType::ToolChange }, { 0, EMoveType::Extrude } });
+    CHECK(layers.layer_contains_colorprint_options(0));
 }

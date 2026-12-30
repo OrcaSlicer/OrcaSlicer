@@ -22,10 +22,24 @@
 #include <functional>
 #include <memory>
 #include <utility>
+#include "slic3r/GUI/CalibrationInterface.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+#include <cstddef>
+#include <string>
+#include <vector>
 
 namespace Slic3r { namespace GUI {
+
+// The input shaper types the input shaping dialogs offer for the printer's firmware, as
+// input_shaping_type values in the order of their radio buttons; the first is their default.
+std::vector<std::string> shaper_type_values(const DynamicPrintConfig& printer);
+
+// The extruder (0-based) that prints filament `filament_id` (0-based) by the slicer's rule for the project's filament
+// map, as the tests' filament lists show it; -1 while an automatic filament map leaves it to slicing.
+int calib_filament_extruder(size_t filament_id);
 
 // Filament a calibration prints with, chosen among the project's filaments; hidden with a single filament.
 class CalibFilamentSelector
@@ -54,7 +68,7 @@ private:
 class PA_Calibration_Dlg : public DPIDialog
 {
 public:
-    PA_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
+    PA_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~PA_Calibration_Dlg();
     void on_dpi_changed(const wxRect& suggested_rect) override;
 	void on_show(wxShowEvent& event);
@@ -79,13 +93,14 @@ protected:
 	TextInput* m_tiBMSpeeds;
 
 	Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class Temp_Calibration_Dlg : public DPIDialog
 {
 public:
-    Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
+    Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     void on_dpi_changed(const wxRect& suggested_rect) override;
 
 protected:
@@ -101,13 +116,14 @@ protected:
     TextInput* m_tiStep;
     LabeledCheckBox*  m_cbResize;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class MaxVolumetricSpeed_Test_Dlg : public DPIDialog
 {
 public:
-    MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
+    MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~MaxVolumetricSpeed_Test_Dlg();
     void on_dpi_changed(const wxRect& suggested_rect) override;
 
@@ -120,12 +136,13 @@ protected:
     TextInput* m_tiEnd;
     TextInput* m_tiStep;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class VFA_Test_Dlg : public DPIDialog {
 public:
-    VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
+    VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~VFA_Test_Dlg();
     void on_dpi_changed(const wxRect& suggested_rect) override;
 
@@ -139,6 +156,7 @@ protected:
     LabeledCheckBox*  m_cbAutoAdjust;
     LabeledCheckBox*  m_cbResize;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
@@ -146,7 +164,7 @@ protected:
 class Retraction_Test_Dlg : public DPIDialog
 {
 public:
-    Retraction_Test_Dlg (wxWindow* parent, wxWindowID id, Plater* plater);
+    Retraction_Test_Dlg (wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~Retraction_Test_Dlg ();
     void on_dpi_changed(const wxRect& suggested_rect) override;
 
@@ -159,13 +177,14 @@ protected:
     TextInput* m_tiEnd;
     TextInput* m_tiStep;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class Input_Shaping_Freq_Test_Dlg : public DPIDialog
 {
 public:
-    Input_Shaping_Freq_Test_Dlg (wxWindow* parent, wxWindowID id, Plater* plater);
+    Input_Shaping_Freq_Test_Dlg (wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~Input_Shaping_Freq_Test_Dlg ();
     void on_dpi_changed(const wxRect& suggested_rect) override;
     
@@ -182,13 +201,14 @@ protected:
     TextInput* m_tiFreqEndY;
     TextInput* m_tiDampingFactor;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class Input_Shaping_Damp_Test_Dlg : public DPIDialog
 {
 public:
-    Input_Shaping_Damp_Test_Dlg (wxWindow* parent, wxWindowID id, Plater* plater);
+    Input_Shaping_Damp_Test_Dlg (wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~Input_Shaping_Damp_Test_Dlg ();
     void on_dpi_changed(const wxRect& suggested_rect) override;
     
@@ -204,13 +224,14 @@ protected:
     TextInput* m_tiDampingFactorStart;
     TextInput* m_tiDampingFactorEnd;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class Cornering_Test_Dlg : public DPIDialog
 {
 public:
-    Cornering_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater);
+    Cornering_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~Cornering_Test_Dlg();
     void on_dpi_changed(const wxRect& suggested_rect) override;
     
@@ -222,13 +243,14 @@ protected:
     TextInput* m_tiJDStart;
     TextInput* m_tiJDEnd;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 
 class FlowRateCalibrationDialog : public DPIDialog
 {
 public:
-    FlowRateCalibrationDialog(wxWindow* parent, wxWindowID id, Plater* plater);
+    FlowRateCalibrationDialog(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry);
     ~FlowRateCalibrationDialog();
     void on_dpi_changed(const wxRect& suggested_rect) override;
 
@@ -239,6 +261,7 @@ protected:
     // ORCA: use standard OrcaSlicer ComboBox instead of BitmapComboBox
     ComboBox* m_rbPattern;
     Plater* m_plater;
+    CalibrationEntryHandle m_entry;
     std::unique_ptr<CalibFilamentSelector> m_filament;
 };
 }} // namespace Slic3r::GUI

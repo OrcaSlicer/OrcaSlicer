@@ -111,7 +111,7 @@
 		"35"
 	],
 	"textured_plate_temp": [
-		"45"
+		"60"
 	],
 	"filament_retraction_length": [
 		"nil",
@@ -130,7 +130,7 @@
 		"18"
 	],
 	"textured_plate_temp_initial_layer": [
-		"45"
+		"60"
 	],
 	"filament_multitool_ramming_volume": [
 		"10",

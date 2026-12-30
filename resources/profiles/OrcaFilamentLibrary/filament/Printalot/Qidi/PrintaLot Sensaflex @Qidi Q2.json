@@ -1,0 +1,13 @@
+{
+	"type": "filament",
+	"name": "PrintaLot Sensaflex @Qidi Q2",
+	"inherits": "PrintaLot Sensaflex @base",
+	"from": "system",
+	"setting_id": "fmiSCS8hqyHlFQ7z",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi Q2 0.4 nozzle",
+		"Qidi Q2 0.6 nozzle",
+		"Qidi Q2 0.8 nozzle"
+	]
+}

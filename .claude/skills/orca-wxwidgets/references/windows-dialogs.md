@@ -33,7 +33,7 @@ Contents: [Rules](#rules) · [1 Creating and parenting](#1-creating-and-parentin
 8. A `wxEVT_DESTROY` handler on a parent fires for every descendant: compare `GetEventObject()` and `Skip()`. For a top-level window it runs after the derived destructor — do derived cleanup in the destructor. §3
 9. Accessors reachable from teardown-time events return `nullptr` instead of dereferencing a pimpl or child; the real fix is still to stop the events first. §3
 10. Bring a top-level window forward with `if (!w->IsShown()) w->Show(); w->Raise();` — `Raise()` never shows, and a redundant `Show()` is not inert on GTK3. §4
-11. On macOS, after a native modal (file/dir dialog, native message box) or a generic progress dialog opened from a secondary top-level window, re-raise that window with a deferred, liveness-guarded `Raise()`. §4
+11. On macOS, after a native modal (file/dir dialog, native message box) or a generic progress dialog opened from a secondary top-level window, re-raise that window with a deferred, liveness-guarded `Raise()`. Dialogs stay above their parent by themselves; a frame that must do so calls `keep_window_above`. §4
 12. Remove style bits with `& ~flag`, never `!flag`. §5
 13. Always pass the style to a `DPIDialog`: the `DPIAware` default is `wxDEFAULT_FRAME_STYLE` (resizable, min/max boxes). §5, §7
 14. A `wxFRAME_FLOAT_ON_PARENT` frame takes a non-null top-level parent (parent to `mainframe`, not to a panel). §5
@@ -498,16 +498,30 @@ Linux on `wxEVT_SHOW` + `CallAfter`, macOS on `wxEVT_SHOW`.
   through `EndModal`. The `Raise()` is deferred to run after the modal has fully torn down, and guarded
   because the dialog may be destroyed while queued.
   ```cpp
-  void PluginsDialog::restore_z_order()
+  void WebViewHostDialog::restore_z_order()
   {
-      wxGetApp().CallAfter([this, alive = m_alive]() {
-          if (alive->load(std::memory_order_acquire) && IsShown())
+      wxGetApp().CallAfter([this, alive = m_host_alive] {
+          if (alive->load() && IsShown())
               Raise();
       });
   }
   ```
-  Cite: 0a0d59b76b (`PluginsDialog::restore_z_order`; also passed as the `restore` callback of
-  `detail::run_off_thread_with_progress`).
+  A `WebViewHostDialog` subclass calls the inherited `restore_z_order()` after each such modal, on every
+  outcome including Cancel.
+  Cite: 0a0d59b76b (`PluginsDialog`: also passed as the `restore` callback of
+  `detail::run_off_thread_with_progress`); `ActionReplayDialog::open_file`.
+- **Rule:** On macOS, never attach or detach a `wxDialog` yourself: `GUI_App::FilterEvent` makes every shown
+  dialog a Cocoa child window of its parent's top-level window (a modal one without a parent, of the main
+  window) on `wxEVT_INIT_DIALOG`, which `wxDialog::Show(true)` sends once the window is on screen
+  (`src/osx/dialog_osx.cpp:129-131`). A frame that must stay above the main window sends no such event and
+  attaches itself after `Show()`: `keep_window_above(GetHandle(), mainframe->GetHandle(), true)`
+  (`slic3r/Utils/MacDarkMode.hpp`).
+  **Why:** a raised main window, or Cmd+Tab back to the app, brings the main window to the front and buries
+  the dialog, which wx itself never attaches on macOS (§5), while an MSW owner or a GTK `transient_for`
+  parent keeps it above by itself. A child window stays above its parent without becoming key, so the main
+  window can take the focus; it also moves with its parent. wx detaches it on `Hide()` and in the window's
+  destructor (`src/osx/cocoa/nonownedwnd.mm:767-768, 990-991`), so closing it needs no extra step.
+  Cite: `SecondaryCheckDialog::on_show` (a frame).
 - **Rule:** Never position windows by absolute coordinates on Wayland, and never expect `SetIcon` to show on
   macOS or Wayland.
 
@@ -548,8 +562,8 @@ Linux on `wxEVT_SHOW` + `CallAfter`, macOS on `wxEVT_SHOW`.
 | `wxSTAY_ON_TOP` | `WS_EX_TOPMOST` | `NSModalPanelWindowLevel` | keep-above + `transient_for` in `Create` (`src/gtk/toplevel.cpp:774-791`); runtime change honoured |
 | runtime `SetWindowStyleFlag` | — | re-levels the window (`src/osx/cocoa/nonownedwnd.mm:1038-1056`) | updates only `STAY_ON_TOP` and `NO_TASKBAR` (`src/gtk/toplevel.cpp:1943-1968`) |
 
-macOS dialogs are not attached as Cocoa child windows (no `addChildWindow`, `src/osx/cocoa/nonownedwnd.mm:947-991`),
-so they do not move with their parent; non-tool windows get `setHidesOnDeactivate:NO`.
+wx does not attach macOS dialogs as Cocoa child windows (no `addChildWindow`, `src/osx/cocoa/nonownedwnd.mm:947-991`),
+but Orca does (§4), so they move with their parent; non-tool windows get `setHidesOnDeactivate:NO`.
 
 **OrcaSlicer.**
 - `DPIAware`'s constructor defaults `style = wxDEFAULT_FRAME_STYLE` and `name = wxFrameNameStr` for
@@ -631,7 +645,7 @@ so they do not move with their parent; non-tool windows get `setHidesOnDeactivat
 | `EndModal()` on a modeless dialog | sets the code and hides (assert compiled out) | sets the code, hides, raises the parent | sets the code, then `wxFAIL` + return: the dialog stays visible |
 | `IsModal()` between `EndModal()` and the return of `ShowModal()` | true (`m_modalData`, `include/wx/msw/dialog.h:48`) | false | false |
 | `EndModal()` raises the parent | no | yes ("Prevent app frame from taking z-order precedence") | no |
-| native owner / transient | fixed at `Create` (§1) | none (not a child window) | `transient_for` set in `ShowModal()` |
+| native owner / transient | fixed at `Create` (§1) | none in wx; Orca attaches it as a child window (§4) | `transient_for` set in `ShowModal()` |
 | how other windows are blocked | `wxWindowDisabler` in a generic `wxModalEventLoop` (`src/msw/dialog.cpp:70`) | Cocoa modal session (`src/osx/cocoa/evtloop.mm:424-456`) | `gtk_window_set_modal` grab; mouse capture released first |
 
 **Buttons, ESC and the close box. [source]**
@@ -676,7 +690,8 @@ hide-on-close and reused (§2 shapes).
   `wxFRAME_NO_TASKBAR` and removes `wxMINIMIZE_BOX` (`src/common/framecmn.cpp:159-195, 304-339`); it does not
   block — the caller keeps running.
 - Orca's pseudo-modal `ParamsDialog` (filament/printer settings): shown modeless with `Popup()` →
-  `Show()`, creates a heap `wxWindowDisabler(this)` in its `wxEVT_SHOW` handler and deletes it on hide; its
+  `Show()`, creates a heap `wxWindowDisabler(this)` in its `wxEVT_SHOW` handler (on macOS in `Popup()`, once
+  `Show()` has returned true; see Pitfalls) and deletes it on hide; its
   close handler validates (vetoes when validation fails and `CanVeto()`), hides, and never destroys, so the
   hosted tabs stay reusable; `ParamsDialog::Popup()` calls `Reparent(mainframe)` on Windows before showing.
 
@@ -714,6 +729,12 @@ hide-on-close and reused (§2 shapes).
   and the `WebViewHostDialog` contract: `references/webview-gl-aui-media.md`.
 - **Rule:** Scope a `wxWindowDisabler` on the stack or tie it strictly to show/hide; never let heap
   disablers outlive their window or end out of order (on macOS each one is a modal session).
+- **Rule:** On macOS, create `wxWindowDisabler(this)` after `Show()` has returned, not in `wxEVT_SHOW`.
+  **Why:** the modal session raises the window to `NSModalPanelWindowLevel`. `wxEVT_SHOW` comes before wx
+  orders the window in, and wx then records that level as the window's own (`src/osx/cocoa/nonownedwnd.mm:967-974`)
+  and restores it whenever the app is activated (`src/osx/cocoa/utils.mm:250-265`), so the window covers the
+  dialogs opened over it, which return to the normal level.
+  Cite: `ParamsDialog::Popup`.
 
 ---
 

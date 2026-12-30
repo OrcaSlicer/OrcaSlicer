@@ -45,6 +45,7 @@ public:
     bool SetPageImage(size_t n, const std::string& bmp_name);
     void SetPageText(size_t n, const wxString& strText);
     wxString GetPageText(size_t n) const;
+    int FindPageButton(const TabButton* button) const;
     const wxSize& GetPaddingSize(size_t n);
     void SetPaddingSize(const wxSize& size);
     void SetFooterText(const wxString& text);
@@ -106,7 +107,7 @@ public:
 
         this->Bind(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, [this](wxCommandEvent& evt)
         {
-            if (int page_idx = evt.GetId(); page_idx >= 0)
+            if (int page_idx = evt.GetId(); page_idx >= 0 && static_cast<size_t>(page_idx) < GetPageCount())
                 SetSelection(page_idx);
         });
 
@@ -182,23 +183,36 @@ public:
 
     bool RemovePage(size_t n) override
     {
-        if (!wxBookCtrlBase::RemovePage(n))
+        if (n >= GetPageCount())
             return false;
-
-        SetSelection(0);
-        return true;
+        const int selection = GetSelection();
+        if (selection >= 0 && selection >= static_cast<int>(n) && n != 0)
+            SetSelection(0);
+        return wxBookCtrlBase::RemovePage(n);
     }
 
     virtual int SetSelection(size_t n) override
     {
-        GetBtnsListCtrl()->SetSelection(n);
+        if (n >= GetPageCount()) {
+            GetBtnsListCtrl()->SetSelection(GetSelection());
+            return wxNOT_FOUND;
+        }
+
         int ret = DoSetSelection(n, SetSelection_SendEvent);
+        const int selection = GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= GetPageCount()) {
+            GetBtnsListCtrl()->SetSelection(wxNOT_FOUND);
+            return ret;
+        }
+
+        GetBtnsListCtrl()->SetSelection(selection);
+        if (selection != static_cast<int>(n))
+            return ret;
 
         // check that only the selected page is visible and others are hidden:
+        wxWindow* const selected = GetPage(static_cast<size_t>(selection));
         for (size_t page = 0; page < m_pages.size(); page++) {
-            wxWindow* win_a = GetPage(page);
-            wxWindow* win_b = GetPage(n);
-            if (page != n && GetPage(page) != GetPage(n)) {
+            if (page != static_cast<size_t>(selection) && GetPage(page) != selected) {
                 m_pages[page]->Hide();
             }
         }
@@ -208,9 +222,17 @@ public:
 
     virtual int ChangeSelection(size_t n) override
     {
-        GetBtnsListCtrl()->SetSelection(n);
-        return DoSetSelection(n);
+        if (n >= GetPageCount()) {
+            GetBtnsListCtrl()->SetSelection(GetSelection());
+            return wxNOT_FOUND;
+        }
+
+        int ret = DoSetSelection(n);
+        GetBtnsListCtrl()->SetSelection(GetSelection());
+        return ret;
     }
+
+    bool ProcessEvent(wxEvent& event) override;
 
     // Neither labels nor images are supported but we still store the labels
     // just in case the user code attaches some importance to them.
@@ -371,6 +393,9 @@ protected:
         wxWindow* const win = wxBookCtrlBase::DoRemovePage(page);
         if (win)
         {
+            // A button click updates the highlight before its queued selection event.
+            // Restore the actual page selection before the button can be removed.
+            GetBtnsListCtrl()->SetSelection(GetSelection());
             GetBtnsListCtrl()->RemovePage(page);
             DoSetSelectionAfterRemoval(page);
         }

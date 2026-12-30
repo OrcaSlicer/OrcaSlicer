@@ -20,6 +20,7 @@
 #include <wx/panel.h>
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include <wx/tglbtn.h>
+#include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/DeviceCore/DevFilaAmsSetting.h"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
@@ -62,24 +63,11 @@ void AMSSetting::create()
     wxBoxSizer* m_sizer_main_Insert_material = new wxBoxSizer(wxVERTICAL);
 
     // checkbox area 1
-    wxBoxSizer *m_sizer_Insert_material  = new wxBoxSizer(wxHORIZONTAL);
-    m_checkbox_Insert_material_auto_read = new ::CheckBox(m_panel_Insert_material);
-    m_checkbox_Insert_material_auto_read->Bind(wxEVT_TOGGLEBUTTON, &AMSSetting::on_insert_material_read, this);
-    m_sizer_Insert_material->Add(m_checkbox_Insert_material_auto_read, 0, wxALIGN_CENTER_VERTICAL);
+    m_checkbox_Insert_material_auto_read = new LabeledCheckBox(m_panel_Insert_material, _L("Insertion update"));
+    m_checkbox_Insert_material_auto_read->SetFont(::Label::Head_14);
+    m_checkbox_Insert_material_auto_read->Bind(wxEVT_CHECKBOX, &AMSSetting::on_insert_material_read, this);
 
-    m_sizer_Insert_material->Add(0, 0, 0, wxLEFT, 12);
-
-    m_title_Insert_material_auto_read = new wxStaticText(m_panel_Insert_material, wxID_ANY, _L("Insertion update"),
-                                                         wxDefaultPosition, wxDefaultSize, 0);
-
-    m_title_Insert_material_auto_read->SetFont(::Label::Head_13);
-    m_title_Insert_material_auto_read->SetForegroundColour(AMS_SETTING_GREY800);
-    m_title_Insert_material_auto_read->Wrap(AMS_SETTING_BODY_WIDTH);
-    m_sizer_Insert_material->Add(m_title_Insert_material_auto_read, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT, 0);
-
-    wxBoxSizer *m_sizer_Insert_material_tip = new wxBoxSizer(wxHORIZONTAL);
     m_sizer_Insert_material_tip_inline      = new wxBoxSizer(wxVERTICAL);
-    m_sizer_Insert_material_tip->Add(0, 0, 0, wxLEFT, 10);
 
     // tip line1
     m_tip_Insert_material_line1 = new Label(m_panel_Insert_material,
@@ -90,7 +78,7 @@ void AMSSetting::create()
     m_tip_Insert_material_line1->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_Insert_material_line1->Wrap(AMS_SETTING_BODY_WIDTH);
     m_tip_Insert_material_line1->Hide();
-    m_sizer_Insert_material_tip_inline->Add(m_tip_Insert_material_line1, 0, wxEXPAND, 0);
+    m_sizer_Insert_material_tip_inline->Add(m_tip_Insert_material_line1, 0, wxEXPAND | wxTOP, FromDIP(5));
 
     // tip line2
     m_tip_Insert_material_line2 = new Label(m_panel_Insert_material,
@@ -101,7 +89,7 @@ void AMSSetting::create()
     m_tip_Insert_material_line2->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_Insert_material_line2->Wrap(AMS_SETTING_BODY_WIDTH);
     m_tip_Insert_material_line2->Hide();
-    m_sizer_Insert_material_tip_inline->Add(m_tip_Insert_material_line2, 0, wxEXPAND | wxTOP, 8);
+    m_sizer_Insert_material_tip_inline->Add(m_tip_Insert_material_line2, 0, wxEXPAND | wxTOP, FromDIP(5));
 
     // tip line3
     m_tip_Insert_material_line3 = new Label(m_panel_Insert_material,
@@ -112,28 +100,18 @@ void AMSSetting::create()
     m_tip_Insert_material_line3->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_Insert_material_line3->Wrap(AMS_SETTING_BODY_WIDTH);
     m_tip_Insert_material_line3->Hide();
-    m_sizer_Insert_material_tip_inline->Add(m_tip_Insert_material_line3, 0, wxEXPAND, 0);
+    m_sizer_Insert_material_tip_inline->Add(m_tip_Insert_material_line3, 0, wxEXPAND | wxTOP, FromDIP(5));
 
-    m_sizer_Insert_material_tip->Add(m_sizer_Insert_material_tip_inline, 1, wxALIGN_CENTER, 0);
-
-    m_sizer_main_Insert_material->Add(m_sizer_Insert_material, 0, wxEXPAND | wxTOP, FromDIP(4));
-    m_sizer_main_Insert_material->Add(m_sizer_Insert_material_tip, 0, wxEXPAND | wxLEFT | wxTOP, FromDIP(10));
+    m_sizer_main_Insert_material->Add(m_checkbox_Insert_material_auto_read, 0, wxEXPAND);
+    m_sizer_main_Insert_material->Add(m_sizer_Insert_material_tip_inline  , 0, wxEXPAND | wxLEFT, FromDIP(24));
     m_panel_Insert_material->SetSizer(m_sizer_main_Insert_material);
 
     // checkbox area 2
-    wxBoxSizer *m_sizer_starting = new wxBoxSizer(wxHORIZONTAL);
-    m_checkbox_starting_auto_read = new ::CheckBox(m_panel_body);
-    m_checkbox_starting_auto_read->Bind(wxEVT_TOGGLEBUTTON, &AMSSetting::on_starting_read, this);
-    m_sizer_starting->Add(m_checkbox_starting_auto_read, 0, wxALIGN_CENTER_VERTICAL);
-    m_sizer_starting->Add(0, 0, 0, wxLEFT, 12);
-    m_title_starting_auto_read = new wxStaticText(m_panel_body, wxID_ANY, _L("Update on startup"), wxDefaultPosition,wxDefaultSize, 0);
-    m_title_starting_auto_read->SetFont(::Label::Head_13);
-    m_title_starting_auto_read->SetForegroundColour(AMS_SETTING_GREY800);
-    m_title_starting_auto_read->Wrap(AMS_SETTING_BODY_WIDTH);
-    m_sizer_starting->Add(m_title_starting_auto_read, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT, 0);
+    m_checkbox_starting_auto_read = new ::LabeledCheckBox(m_panel_body, _L("Update on startup"));
+    m_checkbox_starting_auto_read->SetFont(::Label::Head_14);
+    m_checkbox_starting_auto_read->Bind(wxEVT_CHECKBOX, &AMSSetting::on_starting_read, this);
 
     wxBoxSizer *m_sizer_starting_tip = new wxBoxSizer(wxHORIZONTAL);
-    m_sizer_starting_tip->Add(0, 0, 0, wxLEFT, 10);
 
     // tip line
     m_sizer_starting_tip_inline = new wxBoxSizer(wxVERTICAL);
@@ -155,24 +133,12 @@ void AMSSetting::create()
     m_tip_starting_line2->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_starting_line2->Wrap(AMS_SETTING_BODY_WIDTH);
     m_sizer_starting_tip_inline->Add(m_tip_starting_line2, 0, wxEXPAND,0);
-    m_sizer_starting_tip->Add(m_sizer_starting_tip_inline, 1, wxALIGN_CENTER, 0);
+    m_sizer_starting_tip->Add(m_sizer_starting_tip_inline, 1, wxEXPAND | wxLEFT, FromDIP(24));
 
     // checkbox area 3
-    wxBoxSizer* m_sizer_remain = new wxBoxSizer(wxHORIZONTAL);
-    m_checkbox_remain = new ::CheckBox(m_panel_body);
-    m_checkbox_remain->Bind(wxEVT_TOGGLEBUTTON, &AMSSetting::on_remain, this);
-    m_sizer_remain->Add(m_checkbox_remain, 0, wxALIGN_CENTER_VERTICAL);
-    m_sizer_remain->Add(0, 0, 0, wxLEFT, 12);
-    m_title_remain = new wxStaticText(m_panel_body, wxID_ANY, _L("Update remaining capacity"), wxDefaultPosition, wxDefaultSize, 0);
-    m_title_remain->SetFont(::Label::Head_13);
-    m_title_remain->SetForegroundColour(AMS_SETTING_GREY800);
-    m_title_remain->Wrap(AMS_SETTING_BODY_WIDTH);
-    m_sizer_remain->Add(m_title_remain, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT, 0);
-
-
-
-    wxBoxSizer* m_sizer_remain_tip = new wxBoxSizer(wxHORIZONTAL);
-    m_sizer_remain_tip->Add(0, 0, 0, wxLEFT, 10);
+    m_checkbox_remain = new LabeledCheckBox(m_panel_body, _L("Update remaining capacity"));
+    m_checkbox_remain->SetFont(::Label::Head_14);
+    m_checkbox_remain->Bind(wxEVT_CHECKBOX, &AMSSetting::on_remain, this);
 
     // tip line
     m_sizer_remain_inline = new wxBoxSizer(wxVERTICAL);
@@ -183,24 +149,17 @@ void AMSSetting::create()
     m_tip_remain_line1->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_remain_line1->Wrap(AMS_SETTING_BODY_WIDTH);
     m_sizer_remain_inline->Add(m_tip_remain_line1, 0, wxEXPAND, 0);
-    m_sizer_remain_tip->Add(m_sizer_remain_inline, 1, wxALIGN_CENTER, 0);
+
+    m_sizer_remain_block = new wxBoxSizer(wxVERTICAL);
+    m_sizer_remain_block->Add(m_checkbox_remain    , 0, wxEXPAND | wxBOTTOM, FromDIP(5));
+    m_sizer_remain_block->Add(m_sizer_remain_inline, 0, wxEXPAND | wxLEFT  , FromDIP(24));
 
     // checkbox area 4
-    wxBoxSizer* m_sizer_switch_filament = new wxBoxSizer(wxHORIZONTAL);
-    m_checkbox_switch_filament = new ::CheckBox(m_panel_body);
-    m_checkbox_switch_filament->Bind(wxEVT_TOGGLEBUTTON, &AMSSetting::on_switch_filament, this);
-    m_sizer_switch_filament->Add(m_checkbox_switch_filament, 0, wxALIGN_CENTER_VERTICAL);
-    m_sizer_switch_filament->Add(0, 0, 0, wxLEFT, 12);
-    m_title_switch_filament = new wxStaticText(m_panel_body, wxID_ANY, _L("AMS filament backup"), wxDefaultPosition, wxDefaultSize, 0);
-    m_title_switch_filament->SetFont(::Label::Head_13);
-    m_title_switch_filament->SetForegroundColour(AMS_SETTING_GREY800);
-    m_title_switch_filament->Wrap(AMS_SETTING_BODY_WIDTH);
-    m_sizer_switch_filament->Add(m_title_switch_filament, 0, wxALIGN_CENTER_VERTICAL | wxALIGN_LEFT, 0);
-
-
+    m_checkbox_switch_filament = new LabeledCheckBox(m_panel_body, _L("AMS filament backup"));
+    m_checkbox_switch_filament->SetFont(::Label::Head_14);
+    m_checkbox_switch_filament->Bind(wxEVT_CHECKBOX, &AMSSetting::on_switch_filament, this);
 
     wxBoxSizer* m_sizer_switch_filament_tip = new wxBoxSizer(wxHORIZONTAL);
-    m_sizer_switch_filament_tip->Add(0, 0, 0, wxLEFT, 10);
 
     // tip line
     m_sizer_switch_filament_inline = new wxBoxSizer(wxVERTICAL);
@@ -213,27 +172,17 @@ void AMSSetting::create()
     m_tip_switch_filament_line1->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_switch_filament_line1->Wrap(AMS_SETTING_BODY_WIDTH);
     m_sizer_switch_filament_inline->Add(m_tip_switch_filament_line1, 0, wxEXPAND, 0);
-    m_sizer_switch_filament_tip->Add(m_sizer_switch_filament_inline, 1, wxALIGN_CENTER, 0);
+    m_sizer_switch_filament_tip->Add(m_sizer_switch_filament_inline, 1, wxEXPAND | wxLEFT, FromDIP(24));
 
 
 
     // checkbox area 5
-    wxBoxSizer* m_sizer_air_print = new wxBoxSizer(wxHORIZONTAL);
-    m_checkbox_air_print = new ::CheckBox(m_panel_body);
-    m_checkbox_air_print->Bind(wxEVT_TOGGLEBUTTON, &AMSSetting::on_air_print_detect, this);
-    m_sizer_air_print->Add(m_checkbox_air_print, 0, wxTOP, 1);
-    m_sizer_air_print->Add(0, 0, 0, wxLEFT, 12);
-    m_title_air_print = new wxStaticText(m_panel_body, wxID_ANY, _L("Air Printing Detection"), wxDefaultPosition, wxDefaultSize, 0);
-    m_title_air_print->SetFont(::Label::Head_13);
-    m_title_air_print->SetForegroundColour(AMS_SETTING_GREY800);
-    m_title_air_print->Wrap(AMS_SETTING_BODY_WIDTH);
-    m_sizer_air_print->Add(m_title_air_print, 1, wxEXPAND, 0);
-
-    wxBoxSizer* m_sizer_air_print_tip = new wxBoxSizer(wxHORIZONTAL);
-    m_sizer_air_print_tip->Add(0, 0, 0, wxLEFT, 10);
+    m_checkbox_air_print = new LabeledCheckBox(m_panel_body, _L("Air Printing Detection"));
+    m_checkbox_air_print->SetFont(::Label::Head_14);
+    m_checkbox_air_print->Bind(wxEVT_CHECKBOX, &AMSSetting::on_air_print_detect, this);
 
     // tip line
-    auto m_sizer_air_print_inline = new wxBoxSizer(wxVERTICAL);
+    auto m_sizer_air_print_tip = new wxBoxSizer(wxVERTICAL);
 
     m_tip_air_print_line = new Label(m_panel_body,
         _L("Detects clogging and filament grinding, halting printing immediately to conserve time and filament.")
@@ -242,11 +191,9 @@ void AMSSetting::create()
     m_tip_air_print_line->SetForegroundColour(AMS_SETTING_GREY700);
     m_tip_air_print_line->SetSize(wxSize(AMS_SETTING_BODY_WIDTH, -1));
     m_tip_air_print_line->Wrap(AMS_SETTING_BODY_WIDTH);
-    m_sizer_air_print_inline->Add(m_tip_air_print_line, 0, wxEXPAND, 0);
-    m_sizer_air_print_tip->Add(m_sizer_air_print_inline, 1, wxALIGN_CENTER, 0);
+    m_sizer_air_print_tip->Add(m_tip_air_print_line, 1, wxEXPAND | wxLEFT, FromDIP(24));
 
     m_checkbox_air_print->Hide();
-    m_title_air_print->Hide();
     m_tip_air_print_line->Hide();
 
 
@@ -255,38 +202,29 @@ void AMSSetting::create()
     m_panel_img->SetBackgroundColour(AMS_SETTING_GREY200);
     wxBoxSizer *m_sizer_img = new wxBoxSizer(wxVERTICAL);
     m_am_img = new wxStaticBitmap(m_panel_img, wxID_ANY, create_scaled_bitmap("ams_icon", nullptr, 126), wxDefaultPosition, wxDefaultSize);
-    m_sizer_img->Add(m_am_img, 0, wxALIGN_CENTER | wxTOP, 26);
-    m_sizer_img->Add(0, 0, 0, wxTOP, 18);
+    m_sizer_img->Add(m_am_img, 0, wxALIGN_CENTER);
     m_panel_img->SetSizer(m_sizer_img);
     m_panel_img->Layout();
     m_sizer_img->Fit(m_panel_img);
 
-    m_sizer_remain_block = new wxBoxSizer(wxVERTICAL);
-    m_sizer_remain_block->Add(m_sizer_remain, 0, wxEXPAND | wxTOP, FromDIP(8));
-    m_sizer_remain_block->Add(0, 0, 0, wxTOP, 8);
-    m_sizer_remain_block->Add(m_sizer_remain_tip, 0, wxLEFT, 18);
-    m_sizer_remain_block->Add(0, 0, 0, wxTOP, 15);
-
-    m_sizerl_body->AddSpacer(FromDIP(12));
-    m_sizerl_body->Add(m_ams_type, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(12));
+    m_sizerl_body->Add(m_ams_type                    , 0, wxEXPAND | wxTOP, FromDIP(15));
     //m_sizerl_body->Add(m_ams_arrange_order, 0, wxEXPAND | wxTOP | wxBOTTOM, FromDIP(12));    
-    m_sizerl_body->Add(m_panel_Insert_material, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_starting, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_starting_tip, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_remain_block, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_switch_filament, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_switch_filament_tip, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_air_print, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_sizer_air_print_tip, 0, wxEXPAND | wxTOP, FromDIP(12));
-    m_sizerl_body->Add(m_panel_img, 1, wxEXPAND | wxALL, FromDIP(5));
+    m_sizerl_body->Add(m_panel_Insert_material       , 0, wxEXPAND | wxTOP, FromDIP(15));
+    m_sizerl_body->Add(m_checkbox_starting_auto_read , 0, wxEXPAND | wxTOP, FromDIP(15));
+    m_sizerl_body->Add(m_sizer_starting_tip          , 0, wxEXPAND | wxTOP, FromDIP(5 ));
+    m_sizerl_body->Add(m_sizer_remain_block          , 0, wxEXPAND | wxTOP, FromDIP(15));
+    m_sizerl_body->Add(m_checkbox_switch_filament    , 0, wxEXPAND | wxTOP, FromDIP(15));
+    m_sizerl_body->Add(m_sizer_switch_filament_tip   , 0, wxEXPAND | wxTOP, FromDIP(5));
+    m_sizerl_body->Add(m_checkbox_air_print          , 0, wxEXPAND | wxTOP, FromDIP(15));
+    m_sizerl_body->Add(m_sizer_air_print_tip         , 0, wxEXPAND | wxTOP, FromDIP(5));
+    m_sizerl_body->Add(m_panel_img                   , 1, wxEXPAND | wxTOP, FromDIP(25));
 
     m_panel_body->SetSizer(m_sizerl_body);
     m_panel_body->Layout();
     m_sizerl_body->Fit(m_panel_body);
-    m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(10));
-    m_sizer_main->Add(m_static_ams_settings, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(24));
-    m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(10));
-    m_sizer_main->Add(m_panel_body, 1, wxBOTTOM | wxLEFT | wxRIGHT | wxEXPAND, FromDIP(24)); // Orca: wxBOTTOM (REF uses the wxEdge enum by mistake)
+    m_sizer_main->Add(0, 0, 0, wxTOP, FromDIP(15));
+    m_sizer_main->Add(m_static_ams_settings, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(15));
+    m_sizer_main->Add(m_panel_body, 1, wxBOTTOM | wxLEFT | wxRIGHT | wxEXPAND, FromDIP(15)); // Orca: wxBOTTOM (REF uses the wxEdge enum by mistake)
 
     this->SetSizer(m_sizer_main);
     this->Layout();
@@ -391,7 +329,6 @@ void AMSSetting::update_insert_material_read_mode(bool selected, std::string ver
     if (!version.empty() && version >= AMS_F1_SUPPORT_INSERTION_UPDATE_DEFAULT) {
         m_checkbox_Insert_material_auto_read->SetValue(true);
         m_checkbox_Insert_material_auto_read->Hide();
-        m_title_Insert_material_auto_read->Hide();
         m_tip_Insert_material_line1->Hide();
         m_tip_Insert_material_line2->Hide();
         m_tip_Insert_material_line3->Hide();
@@ -401,7 +338,6 @@ void AMSSetting::update_insert_material_read_mode(bool selected, std::string ver
         m_panel_Insert_material->Show();
         m_checkbox_Insert_material_auto_read->SetValue(selected);
         m_checkbox_Insert_material_auto_read->Show();
-        m_title_Insert_material_auto_read->Show();
         if (selected) {
             m_tip_Insert_material_line1->Show();
             m_tip_Insert_material_line2->Show();
@@ -461,13 +397,11 @@ void AMSSetting::update_remain_mode(bool selected)
 {
     if (m_obj->is_support_update_remain) {
         m_checkbox_remain->Show();
-        m_title_remain->Show();
         m_tip_remain_line1->Show();
         Layout();
     }
     else {
         m_checkbox_remain->Hide();
-        m_title_remain->Hide();
         m_tip_remain_line1->Hide();
         Layout();
     }
@@ -478,12 +412,10 @@ void AMSSetting::update_switch_filament(bool selected)
 {
     if (m_obj->is_support_filament_backup) {
         m_checkbox_switch_filament->Show();
-        m_title_switch_filament->Show();
         m_tip_switch_filament_line1->Show();
         Layout();
     } else {
         m_checkbox_switch_filament->Hide();
-        m_title_switch_filament->Hide();
         m_tip_switch_filament_line1->Hide();
         Layout();
     }
@@ -499,11 +431,9 @@ void AMSSetting::update_air_printing_detection(MachineObject* obj)
 
     if (obj->is_support_air_print_detection) {
         m_checkbox_air_print->Show();
-        m_title_air_print->Show();
         m_tip_air_print_line->Show();
     } else {
         m_checkbox_air_print->Hide();
-        m_title_air_print->Hide();
         m_tip_air_print_line->Hide();
     }
     Layout();

@@ -9,6 +9,7 @@
 #include <vector>
 #include "libslic3r/CustomGCode.hpp"
 #include <string>
+#include <utility>
 #include <wx/event.h>
 #include <wx/slider.h>
 
@@ -70,6 +71,8 @@ public:
 
     int    GetMinValue() const { return m_min_value; }
     int    GetMaxValue() const { return m_max_value; }
+    // How many values the slider was given (SetSliderValues()): none until then, whatever its range says.
+    size_t values_count() const { return m_values.size(); }
     double GetMinValueD() { return m_values.empty() ? 0. : m_values[m_min_value]; }
     double GetMaxValueD() { return m_values.empty() ? 0. : m_values[m_max_value]; }
     int    GetLowerValue() const { return m_lower_value; }
@@ -78,6 +81,9 @@ public:
     double GetLowerValueD() { return get_double_value(ssLower); }
     double GetHigherValueD() { return get_double_value(ssHigher); }
     SelectedSlider GetSelection() { return m_selection; }
+    // The tick of the layer at a height (mm): the first layer whose top is at or above it, or, on a plate
+    // with a wipe tower and without force_lower_bound, only a layer at that height. -1 when there is none.
+    int    get_tick_from_value(double value, bool force_lower_bound = false) const;
 
     // Set low and high slider position. If the span is non-empty, disable the "one layer" mode.
     void SetLowerValue(const int lower_val);
@@ -86,10 +92,20 @@ public:
     void SetMaxValue(const int max_value);
     void SetKoefForLabels(const double koef) { m_label_koef = koef; }
     void SetSliderValues(const std::vector<double> &values);
+    int GetTickFromValue(double value) { return get_tick_from_value(value, true); }
     void SetSliderAlternateValues(const std::vector<double> &values) { m_alternate_values = values; }
 
+    const std::vector<double>& GetSliderValues() const { return m_values; }
+
     CustomGCode::Info GetTicksValues() const;
+    // The codes by layer index (tick), as the menus show them.
+    const std::set<TickCode>& GetTicks() const { return m_ticks.ticks; }
     void SetTicksValues(const CustomGCode::Info &custom_gcode_per_print_z);
+    // Moves slider: the codes by move.
+    void SetTicks(std::set<TickCode> ticks) { m_ticks.ticks = std::move(ticks); }
+    // Layers slider: the codes inside layers, part of its ticks' values. The moves slider shows and edits them.
+    const std::vector<CustomGCode::Item>& GetInLayerCodes() const { return m_in_layer_codes; }
+    void SetInLayerCodes(std::vector<CustomGCode::Item> codes) { m_in_layer_codes = std::move(codes); }
     void SetLayersTimes(const std::vector<float> &layers_times, float total_time);
     void SetLayersTimes(const std::vector<double> &layers_times);
 
@@ -101,6 +117,11 @@ public:
     CustomGCode::Mode GetManipulationMode() const { return m_mode; }
     void SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, const int only_extruder, bool can_change_color);
     void SetExtruderColors(const std::vector<std::string> &extruder_colors);
+    // The filaments the menus offer for a filament change, one colour each.
+    const std::vector<std::string>& GetExtruderColors() const { return m_extruder_colors; }
+    // Whether the menus offer Change Filament: the plate's objects print with one filament, not in spiral vase
+    // mode and not by object.
+    bool can_change_color() const { return m_can_change_color; }
 
     bool IsNewPrint();
 
@@ -129,6 +150,12 @@ public:
     // from the dirty flag, which is raised and consumed inside a single frame
     bool is_dragging() const;
     void set_as_dirty(bool dirty = true) { m_dirty = dirty; }
+    bool consume_user_interaction()
+    {
+        const bool interacted = m_user_interaction;
+        m_user_interaction = false;
+        return interacted;
+    }
     bool is_need_post_tick_event() { return m_is_need_post_tick_changed_event; }
     void reset_post_tick_event(bool val = false) {
         m_is_need_post_tick_changed_event = val;
@@ -138,15 +165,23 @@ public:
 
     float m_scale = 1.0;
     void set_scale(float scale = 1.0);
+    // Room above the horizontal slider for the labels of its ticks, before scaling
+    static constexpr float TICK_LABELS_HEIGHT = 16.0f;
     // ORCA: expose vertical slider width for right-margin alignment in the preview UI.
     static float vertical_slider_window_width();
+    // ORCA: space to keep free below the vertical slider, in pixels
+    void set_bottom_margin(float margin) { m_bottom_margin = margin; }
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
 
-protected:
-    void add_custom_gcode(std::string custom_gcode);
-    void add_code_as_tick(CustomGCode::Type type, int selected_extruder = -1);
+    // The menus' tick edits, on the layer `tick` or, with -1, on the active thumb's as the menus do. Each
+    // raises the event that hands the ticks to the plater at the next frame. add_code_as_tick returns
+    // whether the ticks changed; on a layer that holds a code it can only turn that code into a filament change.
+    void add_custom_gcode(std::string custom_gcode, int tick = -1);
+    bool add_code_as_tick(CustomGCode::Type type, int selected_extruder = -1, int tick = -1);
     void delete_tick(const TickCode& tick);
+
+protected:
     void do_go_to_layer(size_t layer_number); //menu
     void correct_lower_value();
     void correct_higher_value();
@@ -158,7 +193,8 @@ protected:
     void render_edit_menu(const TickCode& tick); //menu
     void draw_background_and_groove(const ImRect& bg_rect, const ImRect& groove);
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
-    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type);
+    // Outlined for a code inside the layer, filled for one before it.
+    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type, bool inside_layer = false);
     void draw_ticks(const ImRect& slideable_region);
     void draw_tick_on_mouse_position(const ImRect& slideable_region);
     void show_tooltip(const TickCode& tick); //menu
@@ -170,11 +206,13 @@ protected:
     bool is_wipe_tower_layer(int tick) const;
 
 private:
+    std::string get_code_description(CustomGCode::Type type, const std::string& extra) const;
     std::string get_label(int tick, LabelType label_type = ltHeightWithLayer);
     double get_double_value(const SelectedSlider& selection);
-    int    get_tick_from_value(double value, bool force_lower_bound = false);
     float get_pos_from_value(int v_min, int v_max, int value, const ImRect& rect);
     int    get_tick_near_point(int v_min, int v_max, const ImVec2& pt, const ImRect& rect);
+    // A box from its distances to the groove's centre line and its span along the groove.
+    ImRect get_box_on_groove(const ImRect& groove, float across_min, float across_max, float along_min, float along_max) const;
 
     std::string get_color_for_tool_change_tick(std::set<TickCode>::const_iterator it) const;
     // Get active extruders for tick.
@@ -185,6 +223,7 @@ private:
 
     // Use those values to disable selection of active extruders
     bool m_is_dark = false;
+    float m_bottom_margin = 0.0f;
 
     int  m_min_value;
     int  m_max_value;
@@ -192,8 +231,12 @@ private:
     int  m_higher_value;
     int  m_one_layer_value; // ORCA
     bool m_dirty = false;
+    bool m_user_interaction = false;
     // the ImGui id of the slider widget, as of its last render
     unsigned int m_imgui_id = 0;
+    // the tick under the mouse and its box, which a click goes to
+    int    m_tick_value = -1;
+    ImVec4 m_tick_rect;
 
     bool m_render_as_disabled{ false };
 
@@ -205,17 +248,8 @@ private:
     bool m_show_go_to_layer_dialog = false; //menu
     bool m_force_mode_apply   = true;
     bool m_is_wipe_tower      = false; // This flag indicates that there is multiple extruder print with wipe tower
-    bool m_is_spiral_vase     = false;
 
     /* BBS slider images */
-    void *m_one_layer_on_id;
-    void *m_one_layer_on_hover_id;
-    void *m_one_layer_off_id;
-    void *m_one_layer_off_hover_id;
-    void* m_one_layer_on_dark_id;
-    void* m_one_layer_on_hover_dark_id;
-    void* m_one_layer_off_dark_id;
-    void* m_one_layer_off_hover_dark_id;
     void *m_pause_icon_id;
     void *m_custom_icon_id;
     void *m_delete_icon_id;
@@ -230,6 +264,7 @@ private:
 
     std::vector<double>      m_values;
     TickCodeInfo             m_ticks;
+    std::vector<CustomGCode::Item> m_in_layer_codes;
     std::vector<double>      m_layers_times;
     std::vector<double>      m_layers_values;
     std::vector<std::string> m_extruder_colors;

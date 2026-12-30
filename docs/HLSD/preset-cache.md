@@ -42,7 +42,7 @@ presets are never serialized — they have their own storage and their own lifec
 | `resources/profiles/` | `<vendor>.opc` alone — the profile and its preset JSONs both pruned | What the app ships with and what installing copies from; read directly for vendors not installed |
 | `<data_dir>/system/` | `<vendor>.opc` alone, or `<vendor>.json` + `<vendor>/` after an update | What the user has installed |
 | `<data_dir>/system/` (dev build) | `<vendor>.json` + `<vendor>/` + `<vendor>.opc` written at runtime | A developer tree caches as it parses |
-| `<data_dir>/cache/wizard_profile_data.json` | The wizard's derived vendor catalog plus the stamps it was built from | Written and read by the setup wizard only; never shipped (see "The wizard's profile-data cache") |
+| `<data_dir>/cache/wizard_profile_data.json` | The wizard's derived vendor catalog plus the stamps it was built from | Written and read by the setup wizard and the commands that list and install printer models (`Ops::printer_profile_data()`); never shipped (see "The wizard's profile-data cache") |
 
 Two forms of the same vendor therefore exist, and the system's central rule is that
 **a vendor's cache is the whole of it**. Where a cache ships or is installed, no profile
@@ -72,7 +72,8 @@ tries to interpret it.
 The payload opens with the stamps that decide whether the cache may be used at all —
 format version, vendor name, vendor version — then a dictionary, and then the vendor's
 data: its vendor profile, three lists of preset entries (process, filament, machine),
-and the count of errors the original parse hit.
+the count of errors the original parse hit, and the default bed types of its printer
+models, if they name any.
 
 Each entry is one preset **in source form**: what its JSON sub-file states and nothing
 that resolving it derives — the preset's own config diff, the name of the preset it
@@ -273,7 +274,9 @@ function of the vendor set: each vendor's name and version, in load order. A pro
 change requires a version bump, so name and version determine a vendor's content
 wherever its copy sits; which directory served it is deliberately **not** stamped,
 and installing or removing a copy at an unchanged version leaves the cache valid. So
-the wizard caches the *derived JSON*, not another form of the inputs:
+the wizard caches the *derived JSON*, not another form of the inputs
+(`Ops::printer_profile_data()`, `GUI/Operations/InstallOps.cpp`, which `printer_list_models`,
+`printer_install` and `printer_uninstall` read the catalog through too):
 `<data_dir>/cache/wizard_profile_data.json` holds the stamp list and the catalog. On
 open, the wizard computes the current stamps (one version peek per vendor) and, when
 they match, serves the catalog from the file — no bundle built, no preset installed.
@@ -333,11 +336,13 @@ the build has. This matters most for the update check, which compares what is in
 against what installing *would* lay down: if those two disagreed about which form
 counts, a vendor could reinstall on every launch forever, or silently never update.
 
-Profile updates delivered over the air always arrive as JSONs, and they win — an
-updated vendor's real profile lands in the data directory, the installed cache beside it
-is older and gets rejected, and the vendor is parsed and re-cached. An update that touches only
-the filament library needs nothing more: every other vendor's cache stays valid and
-simply resolves against the new library on its next load.
+Profile updates delivered over the air are published as a `<vendor>.opc` alone. The
+updater installs one that is newer than what is installed and readable by this build, and
+deletes the vendor's profile and preset directory. It also accepts an update made of a
+profile and its preset JSONs: installing that deletes the vendor's `.opc`, and the vendor
+is parsed and re-cached. An update that touches only the filament library needs nothing
+more: every other vendor's cache stays valid and simply resolves against the new library
+on its next load.
 
 ## How the caches are produced
 
@@ -351,11 +356,11 @@ every preset JSON they replace — the vendor's own profile included. Only a ven
 actually has a cache is pruned, so a vendor the generator skipped keeps its JSONs and is
 simply parsed at startup.
 
-Caches are generated into the checkout's own `resources/profiles`, because that is what
-cpack re-installs from when it builds the NSIS installer — so that directory is also a
-prune target in CI. Pruning it deletes the checkout's preset JSONs, which is a packaging
-step, not something a build should do to a working tree by surprise: the Windows script
-refuses that target unless given `--prune-source`, and CI passes it.
+Caches are generated into the checkout's own `resources/profiles`, because that is what the
+Windows installer stages from — so that directory is also a prune target in CI. Pruning it
+deletes the checkout's preset JSONs, which is a packaging step, not something a build
+should do to a working tree by surprise: the Windows script refuses that target unless
+given `--prune-source`, and CI passes it.
 
 Generation runs after the build, in the same job, so the caches ship with a build that
 can read them. On Linux it runs while the package tree is staged (`build_linux.sh -P`), so
@@ -393,7 +398,8 @@ The one genuine limit: on a shipped build a vendor is its cache and nothing else
 rejected cache has nothing to fall back to for that vendor. This is by design — the
 alternative is shipping every preset twice — and it is why the acceptance gates are
 conservative and why CI generates the caches with the same build that ships them. The
-recovery path is a profile update, which delivers real JSONs.
+recovery path is a profile update, which replaces the rejected cache with one this build
+can read.
 
 It also means nothing may quietly assume a `<vendor>.json` exists. Discovery, version
 checks and the update decision all read whichever form is present, and a code path that
@@ -412,6 +418,13 @@ enumerates only `*.json` will find no vendors at all in a packaged build.
   the `CachedPreset` field list — written and read by `visit_entry` in
   `PresetCacheFormat.cpp`, one list for the save, the load and the name peek alike — or
   the cache's own layout or stamps, requires bumping `CACHE_VERSION` by hand.
+- **Appending data at the end of the payload** needs no bump, as the models' default bed
+  types show: a build that does not know the data stops reading before it, and one that
+  does accepts a cache that ends early. Write the data even when it is empty, so that
+  data appended after it keeps its place. Prefer this for a new field. Profile updates for
+  release branches are built with main's `generate_system_cache`, so after a bump the
+  released versions cannot read them. Bump the version of each vendor that uses the
+  field, or its installed cache stays without it.
 - **Adding a kind of reference between presets**, as `inherits` and `include` are:
   parse the names into `CachedPreset` (a field change, so `CACHE_VERSION` is bumped),
   have `install_vendor_entries` end a run before an entry that names one already in it

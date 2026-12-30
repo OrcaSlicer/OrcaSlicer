@@ -8,8 +8,10 @@
 #include "Plater.hpp"
 #include "MainFrame.hpp"
 #include "format.hpp"
+#include "GUI_Utils.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/AppConfig.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string/erase.hpp>
@@ -686,14 +688,124 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
         } else if (m_opt.opt_key == "sparse_infill_rotate_template" || m_opt.opt_key == "solid_infill_rotate_template") {
             std::string ustr(str.utf8_string());
             if (!ConfigOptionFloats::validate_string(ustr)) {
+                
+                // Orca: Keyboard layout corrector
+                // A set of meta commands in an incorrect keyboard layout breaks the command structure.
+                // There is an attempt to automatically correct this before the string is critically distorted.
+                // The layout table contains the correspondence of the pressed national letter in the English layout.
+                if (wxGetApp().app_config->get("keyboard_layout_corrector") == "true") {
+                    for (char& ch : ustr) { 
+                        if (static_cast<unsigned char>(ch) > 127) { // has any unicode symbol
+                            std::wstring wstr(str.ToStdWstring());
+
+                            // Orca: AI generated table
+                            // It works best with Cyrillic, Greek, and Armenian layouts.
+                            // For other world-wide layouts that do not support capitals letters, there may be limitations in the definition.
+                            static std::wstring const in_keyboard_layout[]{
+                                L"ФΑԱㅁちაשฤओش", L"фαաฟो", // A a
+                                L"ИΒԲㅠこბנฺऑذ", L"иβբิॉ", // B b
+                                L"СΨՑㅊそცבฉणزؤ", L"сψցแ", // C c
+                                L"ВΔԴㅇしდגฏअي", L"вδդก", // D d
+                                L"УΕԵㄸいეקฎआث", L"уεำ", // E e
+                                L"АΦՖㄹはფכโइب", L"аφֆด", // F f
+                                L"ПΓԳㅎきგעฌउل", L"пγգเ", // G g
+                                L"РΗՀㅗくჰי็ا", L"рηհ้", // H h
+                                L"ШΙԻㅑにიןณه", L"шιիร", // I i
+                                L"ОΞՃㅓまჯח๋ت", L"оξճ่", // J j
+                                L"ЛΚԿㅏのკלษकن", L"лκկา", // K k
+                                L"ДΛԼㅣりლךศतमم", L"дλլส", // L l
+                                L"ЬΜՄㅡもმצ؟सپة", L"ьμմท", // M m
+                                L"ТΝՆㅜみמ์लدى", L"тνնื", // N n
+                                L"ЩЎΟՈㅒらოםฯऐخ", L"щўοոน", // O o
+                                L"ЗΠՉㅖせპפญएح", L"зπչㅔย", // P p
+                                L"ЙՔㅃたქ๐औض", L"йքㅂๆ", // Q q
+                                L"КΡՐㄲすრרฑईق", L"кρրㄱพ", // R r
+                                L"ЫІΣՍㄴとსדฆس", L"ыіσսห", // S s
+                                L"ЕΤՏㅆかאธऊف", L"еτտㅅะ", // T t
+                                L"ГΘՒㅕなუו๊ع", L"гθւี", // U u
+                                L"МΩՎㅍひვהฮر", L"мωվอ", // V v
+                                L"ЦԾㅉてწص", L"цςծㅈไ", // W w
+                                L"ЧΧԽㅌさხסطء", L"чχխป", // X x
+                                L"НΥՅㅛんყטํغ", L"нυյั", // Y y
+                                L"ЯΖՁㅋつზזظئ", L"яζձผ", // Z z
+                                L"ЁҐّろ՜×", L"ёґ÷", // ~ `
+                                L"Хほฐढ", L"хบडج", // { [
+                                L"ЪЇへฅञ", L"ъїลچ", // } ]
+                                L"Жれซछ", L"жวचکك", // : ;
+                                L"ЭЄけठ", L"эєงटگ", // " '
+                                L"Бねฒषو", L"бม", // < ,
+                                L"Юるฬ", L"юใ", // > .
+                                L"№" // #
+                            };
+                            
+                            static std::string const out_symbol{"AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz~`{[}]:;\"'<,>.#"};
+                            for (int i = 0; i < out_symbol.size(); i++) {
+                                std::wstring kb = in_keyboard_layout[i];
+                                std::string out_string(out_symbol.substr(i, 1));
+                                std::wstring out_char(out_string.begin(), out_string.end());
+                                if (!kb.empty()) {
+                                    std::wregex kbstr(L"([" + kb + L"])");
+                                    wstr = std::regex_replace(wstr, kbstr, out_char);
+                                }
+                            }
+                            ustr = wxString(wstr).utf8_string();
+                            break;
+                        }
+                    }                
+                }
+                
+                // adjustment of the unnecessary separators
+                ustr = std::regex_replace(ustr, std::regex("\\s*;+\\s*;?\\s*"), ";");
+
+                // adjustment of the decimal separator
+                if (wxGetApp().app_config->get("decimal_separator_corrector") == "true")
+                    ustr = std::regex_replace(ustr, std::regex("(\\d)(,)(\\d+[^,.\\d\\s+\\-])"), "$1.$3");
+
+                // validate density percents
                 std::string v;
                 std::smatch match;
-                std::string ps = (m_opt.opt_key == "sparse_infill_rotate_template") ?
-                                     u8"[BT][!]?|[#][\\d]+[!]?|[+\\-]?[\\d.]+[%]?[*]?[\\d]*[/NnZz$LlUuQq~^|#]?[+\\-]?[\\d.]*[%#\'\"cm]?[m]?[BT]?[!*]?" :
-                                     u8"[#][\\d]+[!]?|[+\\-]?[\\d.]+[%]?[*]?[\\d]*[/NnZz$LlUuQq~^|#]?[+\\-]?[\\d.]*[%#\'\"cm]?[m]?[!*]?";
 
-                while (std::regex_search(ustr, match, std::regex(ps))) {
-                    for (auto x : match) v += x.str() + ", ";
+                // remove all unnecessary zeros 
+                std::regex pattern("([Dd][+\\-]?)([\\d.]*[<>]?[:=][+\\-]?)?([\\d.]*%?)"); 
+                while (std::regex_search(ustr, match, pattern)) {
+                    v += match.prefix().str() + match[1].str() + match[2].str();
+                    std::string match_str(match[3].str());
+                    if (!match_str.empty()) {
+                        if (match_str.back() == '%') {
+                            v += match_str;
+                        } else {
+                            size_t r(match_str.find_first_of("0123456789."));
+                            if (r < match_str.length()) {
+                                v += match_str.substr(0, r);
+                                double number(atof_decimal_point(&match_str[r]));
+                                v += get_str_value_wo_zeros(number) + ((number > 1) ? "%" : "");
+                            } else
+                                v += match_str;
+                        }
+                    }
+                    ustr = match.suffix().str();
+                }
+                ustr = v + ustr;
+                v    = "";
+
+                std::string const a_zone    = u8"[+\\-_]?[\\d.]+(?::[\\d.]+)?%?;?";
+                std::string const d_zone    = u8"[Dd](?:[+\\-]?[\\d.]+[<>]?[:=][+\\-]?[\\d.]*%?;?|(?:(?:[+\\-]?[\\d.]+)?[<>]?[:=])?[+\\-]?[\\d.]+%?);?";
+                std::string const xy_zone   = u8"(?:X[_\\-]?Y?|x[_\\-]?y?|[Yy])[+\\-_]?[\\d.]+(?::[\\d.]+)?(?:[&@%\'\"]|cm?|mm?)?;?";
+                std::string const z_joint   = u8"[\\\\^~/NnZz$LlUuQq#COoM|]";
+                std::string const z_zone    = u8"[BT]|" + z_joint + u8"+(?:[+\\-]?[\\d.]*(?::?[\\d.]+)(?:[@&%#\'\"]|cm?|mm?)?|B[#-]?|T[#_-]?)?";
+                std::string const r_zone    = u8"\\*?\\d*";
+                std::string const rz_zone   = u8"(?:(?:" + z_zone + u8");?(?:" + r_zone + u8")?|(?:" + r_zone + u8");?(?:" + z_zone + u8")|" + r_zone + u8")?!?";
+                std::string const ps_sparse = u8"[BT]!?|#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")*|(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
+                std::string const ps_solid  = u8"#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + xy_zone + u8")*|(?:A" + a_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
+                std::string ps = (m_opt.opt_key == "sparse_infill_rotate_template") ? ps_sparse : ps_solid;
+
+                // remove double joints
+                ustr = std::regex_replace(ustr, std::regex("(" + z_joint + ")" + z_joint + "+"), "$1");
+                ustr = std::regex_replace(ustr, std::regex("([:=])[:=]+"), "$1");
+
+                // split into separate commands
+                while (std::regex_search(ustr, match, std::regex(ps)) && ustr != "") {
+                    for (std::ssub_match const &x : match) v += x.str() + ", ";
                     ustr = match.suffix().str();
                 }
                 v = v.substr(0, v.length() - 2);
@@ -932,6 +1044,9 @@ void free_window(wxWindow *win)
     win->Reparent(wxGetApp().mainframe);
     if (win->GetClientData())
         reinterpret_cast<std::deque<wxWindow *>*>(win->GetClientData())->push_back(win);
+    else
+        // Not from a Builder pool, so nothing reuses it. Deferred, as this can run from one of its own event handlers.
+        wxGetApp().ScheduleForDestruction(win);
 #else
     delete win;
 #endif
@@ -1038,7 +1153,7 @@ void TextCtrl::BUILD() {
 		// This does not apply to the multi-line edit field, where the last line and a narrow frame around the text is not cleared.
 		temp->SetBackgroundStyle(wxBG_STYLE_PAINT);
 #ifdef __WXOSX__
-    text_ctrl->OSXDisableAllSmartSubstitutions(); // BBS
+    textctrl_set_substitutions(text_ctrl, m_opt.is_code);
 #endif // __WXOSX__
 
 	temp->SetToolTip(get_tooltip_text(text_value));
@@ -1858,6 +1973,7 @@ void Choice::set_value(const boost::any& value, bool change_event)
             if (m_opt_id == "top_surface_pattern" || m_opt_id == "bottom_surface_pattern" ||
                 m_opt_id == "internal_solid_infill_pattern" || m_opt_id == "sparse_infill_pattern" ||
                 m_opt_id == "support_base_pattern" || m_opt_id == "support_interface_pattern" ||
+                m_opt_id == "bridge_pattern" || m_opt_id == "cantilever_bridge_pattern" ||
                 m_opt_id == "ironing_pattern" || m_opt_id == "support_ironing_pattern" ||
                 m_opt_id == "support_style" || m_opt_id == "curr_bed_type" || m_opt_id == "wipe_tower_wall_type")
 		{
@@ -1961,6 +2077,7 @@ boost::any& Choice::get_value()
         else if (   m_opt_id == "top_surface_pattern" || m_opt_id == "bottom_surface_pattern" ||
                     m_opt_id == "internal_solid_infill_pattern" || m_opt_id == "sparse_infill_pattern" ||
                     m_opt_id == "support_base_pattern" || m_opt_id == "support_interface_pattern" ||
+                    m_opt_id == "bridge_pattern" || m_opt_id == "cantilever_bridge_pattern" ||
                     m_opt_id == "ironing_pattern" || m_opt_id == "support_ironing_pattern" ||
                     m_opt_id == "support_style" || m_opt_id == "curr_bed_type" || m_opt_id == "wipe_tower_wall_type")
         {
@@ -2087,6 +2204,114 @@ void Choice::msw_rescale()
 #endif
 }
 
+void StarredChoice::BUILD()
+{
+    Choice::BUILD();
+    m_star_filled = ScalableBitmap(window, "score_star_light", 16);
+    m_star_empty  = ScalableBitmap(window, "score_star_outline", 16);
+    m_rows        = m_opt.enum_values; // as Choice lists them
+    update_rows(true);
+    set_value(boost::any(m_opt.default_value->getInt()));
+
+    window->Bind(EVT_DROPDOWN_ITEM_ACTION, [this](wxCommandEvent& e) {
+        AppConfig*               app_config = wxGetApp().app_config;
+        std::vector<std::string> favorites  = app_config->get_favorite_sparse_infill_patterns();
+        const std::string&       pattern    = m_rows[e.GetInt()];
+        if (const auto it = std::find(favorites.begin(), favorites.end(), pattern); it != favorites.end())
+            favorites.erase(it);
+        else
+            favorites.push_back(pattern);
+        app_config->set_favorite_sparse_infill_patterns(favorites);
+        app_config->save();
+        update_stars();
+    }, window->GetId());
+
+    // The favorites are listed just before the list opens, so no row moves under the cursor when a star is clicked.
+    // These handlers run ahead of ComboBox's own, which then measure and show the list. The id lets free_window() unbind them.
+    auto update_before_opening = [this]() {
+        if (!dynamic_cast<choice_ctrl*>(window)->is_drop_down())
+            update_rows();
+    };
+    window->Bind(wxEVT_LEFT_DOWN, [update_before_opening](wxMouseEvent& e) { update_before_opening(); e.Skip(); }, window->GetId());
+    window->Bind(wxEVT_LEFT_DCLICK, [update_before_opening](wxMouseEvent& e) { update_before_opening(); e.Skip(); }, window->GetId());
+    window->Bind(wxEVT_KEY_DOWN, [update_before_opening](wxKeyEvent& e) {
+        if (e.GetKeyCode() == WXK_RETURN || e.GetKeyCode() == WXK_SPACE) // the keys that open the list
+            update_before_opening();
+        e.Skip();
+    }, window->GetId());
+}
+
+void StarredChoice::update_rows(bool force)
+{
+    const std::vector<std::string> favorites = wxGetApp().app_config->get_favorite_sparse_infill_patterns();
+    std::vector<std::string>       rows;
+    for (const std::string& pattern : m_opt.enum_values)
+        if (std::find(favorites.begin(), favorites.end(), pattern) != favorites.end())
+            rows.push_back(pattern);
+    if (!rows.empty()) {
+        rows.insert(rows.begin(), std::string());
+        rows.emplace_back();
+    }
+    rows.insert(rows.end(), m_opt.enum_values.begin(), m_opt.enum_values.end());
+    if (rows == m_rows && !force)
+        return;
+
+    auto*                         cb     = dynamic_cast<choice_ctrl*>(window);
+    const boost::any              value  = cb->GetSelection() < 0 ? boost::any() : get_value();
+    const boost::filesystem::path images = boost::filesystem::path(Slic3r::resources_dir()) / "images";
+    m_rows = std::move(rows);
+    cb->Clear();
+    for (const std::string& pattern : m_rows) {
+        if (pattern.empty()) {
+            cb->Append(cb->GetCount() == 0 ? _L("Favorites") : _L("Patterns"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM | DD_ITEM_STYLE_DISABLED);
+            continue;
+        }
+        const size_t      i    = std::find(m_opt.enum_values.begin(), m_opt.enum_values.end(), pattern) - m_opt.enum_values.begin();
+        const std::string icon = "param_" + pattern;
+        cb->Append(_(m_opt.enum_labels[i]), boost::filesystem::exists(images / (icon + ".svg")) ? ScalableBitmap(cb, icon, 24).bmp() : wxNullBitmap);
+    }
+    update_stars();
+    set_value(value);
+}
+
+void StarredChoice::update_stars()
+{
+    auto*                          cb        = dynamic_cast<choice_ctrl*>(window);
+    const std::vector<std::string> favorites = wxGetApp().app_config->get_favorite_sparse_infill_patterns();
+    for (size_t i = 0; i < m_rows.size(); ++i)
+        if (!m_rows[i].empty()) {
+            const bool favorite = std::find(favorites.begin(), favorites.end(), m_rows[i]) != favorites.end();
+            cb->SetItemActionBitmap(i, (favorite ? m_star_filled : m_star_empty).bmp());
+        }
+}
+
+void StarredChoice::set_value(const boost::any& value, bool change_event)
+{
+    if (value.empty()) { // BBS: null value
+        Choice::set_value(value, change_event);
+        return;
+    }
+    auto*              cb      = dynamic_cast<choice_ctrl*>(window);
+    const std::string& pattern = ConfigOptionEnum<InfillPattern>::get_enum_names()[boost::any_cast<int>(value)];
+    // A favorite has two rows. The checked one stays, so the arrow keys can go past the favorites.
+    if (const int row = cb->GetSelection(); row < 0 || m_rows[row] != pattern)
+        cb->SetSelection(int(std::find(m_rows.begin(), m_rows.end(), pattern) - m_rows.begin()));
+}
+
+boost::any& StarredChoice::get_value()
+{
+    if (const int row = dynamic_cast<choice_ctrl*>(window)->GetSelection(); row >= 0 && !m_rows[row].empty())
+        m_value = int(m_opt.enum_keys_map->at(m_rows[row]));
+    return m_value;
+}
+
+void StarredChoice::msw_rescale()
+{
+    Choice::msw_rescale();
+    m_star_filled.msw_rescale();
+    m_star_empty.msw_rescale();
+    update_rows(true);
+}
 
 // PrinterAgentChoice
 

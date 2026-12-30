@@ -1,0 +1,14 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG @Namma EVA 500 - 3DF05 - 0.4 nozzle",
+  "inherits": "fdm_filament_petg",
+  "from": "system",
+  "setting_id": "90YIdSOK8l0mghim",
+  "filament_id": "OFP3Id41",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.4 nozzle"],
+  "filament_retraction_length": ["0.5"],
+  "filament_z_hop": ["0.4"],
+  "filament_retract_lift_enforce": ["All Surfaces"],
+  "filament_max_volumetric_speed": ["15"]
+}

@@ -6,6 +6,6 @@
   "bed_texture": "Goofoo-Velo+-texture.svg",
   "family": "Goofoo",
   "machine_tech": "FFF",
-  "model_id": "V001",
+  "model_id": "goofoo-goofoo-velo-plus",
   "default_materials": "Goofoo ABS @System"
 }

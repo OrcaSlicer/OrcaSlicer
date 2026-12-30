@@ -60,6 +60,7 @@ VENDOR=""
 BASE_REF=""
 LOG_LEVEL=2
 PREFER_DOWNLOAD=0
+VALIDATOR_DOWNLOADED=0
 REFRESH=0
 
 ALL_CHECKS=(profile_tool version_bump legacy_compat validate_system validate_slice validate_filament_subtypes validate_custom)
@@ -82,7 +83,7 @@ Checks (default: all, in this order):
   legacy_compat                 scripts/orca_profile_tool.py legacy-compat --check against the
                                 v2.4.2 profiles
   validate_system               validator -p <profiles> -l <level>
-  validate_slice                validator -p <profiles> -s -l <level>
+  validate_slice                validator -p <profiles> -s --grouping -l <level>
   validate_filament_subtypes    validator -p <profiles> -l <level> -f
   validate_custom               validator against every released custom-preset fixture
 
@@ -112,9 +113,9 @@ origin/main to compare with when no --base is given.
 Note: --vendor narrows validate_custom too, by keeping only that vendor's presets in each
 fixture tree. The one check it cannot narrow is validate_slice for a vendor that ships no
 printers; the summary reports that one as skipped, and naming it explicitly still runs it.
-profile_tool keeps its two cross-vendor checks (setting_id and filament_id) tree-wide, so a
-scoped run can still fail on another vendor's files, and legacy_compat is tree-wide too: the map
-it checks covers every vendor.
+profile_tool keeps its cross-vendor checks (setting_id, filament_id, model_id and printer model
+names) tree-wide, so a scoped run can still fail on another vendor's files, and legacy_compat is
+tree-wide too: the map it checks covers every vendor.
 EOF
 }
 
@@ -253,7 +254,8 @@ stash_user_presets
 
 # fetch URL DEST [force] - cached; --refresh, or a non-empty third argument, forces a new
 # download. Release assets never change, so caching them is safe; the fixture manifest is the
-# index that grows with every release, and CI re-reads it on every run.
+# index that grows with every release, and CI re-reads it on every run. The nightly validator is
+# replaced with each build of main, so nightly_fixtures_skip_reason checks it against the checkout.
 fetch() {
     local url="$1" dest="$2" force="${3:-}"
     if [ "${REFRESH}" -eq 0 ] && [ -z "${force}" ] && [ -s "${dest}" ]; then
@@ -385,6 +387,7 @@ resolve_validator() {
         fi
     fi
     VALIDATOR="$(download_validator)" || die "could not obtain a profile validator"
+    VALIDATOR_DOWNLOADED=1
     msg "using downloaded validator: ${VALIDATOR}"
 }
 
@@ -459,10 +462,62 @@ check_validate_system() {
     "${VALIDATOR}" -p "${PROFILES_DIR}" -v "${VENDOR}" -l "${LOG_LEVEL}"
 }
 
+# Why the downloaded nightly may have other grouping fixtures than this checkout, on stdout; nothing,
+# and status 1, when git shows no reason. A nightly is uploaded within about three hours of the
+# merge it is built from, so one downloaded less than four hours after the checkout's last commit
+# to OrcaSlicer_profile_validator.cpp may predate it.
+nightly_fixtures_skip_reason() {
+    local file=src/dev-utils/OrcaSlicer_profile_validator.cpp changed downloaded main mains=()
+    for main in upstream/main origin/main; do
+        if git -C "${REPO_ROOT}" rev-parse -q --verify "${main}^{commit}" >/dev/null 2>&1; then
+            mains+=("${main}")
+        fi
+    done
+    if [ "${#mains[@]}" -eq 0 ]; then
+        echo "git cannot compare this checkout with upstream/main or origin/main, so the grouping fixtures are not sliced"
+        return 0
+    fi
+    if ! git -C "${REPO_ROOT}" diff --quiet HEAD -- "${file}" 2>/dev/null ||
+        [ -n "$(git -C "${REPO_ROOT}" log -1 --format=%H HEAD --not "${mains[@]}" -- "${file}" 2>/dev/null)" ]; then
+        echo "this checkout changes OrcaSlicer_profile_validator.cpp, so the nightly's grouping fixtures are not sliced; build the validator from it"
+        return 0
+    fi
+    if [ -n "$(git -C "${REPO_ROOT}" log -1 --format=%H "${mains[@]}" --not HEAD -- "${file}" 2>/dev/null)" ]; then
+        echo "main has changed the grouping fixtures since this checkout, so they are not sliced; rebase onto it"
+        return 0
+    fi
+    changed="$(git -C "${REPO_ROOT}" log -1 --format=%ct -- "${file}" 2>/dev/null)"
+    case "${HOST_OS}" in
+        Darwin) downloaded="$(stat -f %m "${VALIDATOR}" 2>/dev/null)" ;;
+        *) downloaded="$(date -r "${VALIDATOR}" +%s 2>/dev/null)" ;;
+    esac
+    if [ -n "${changed}" ] && [ -n "${downloaded}" ] && [ $((changed + 4 * 3600)) -gt "${downloaded}" ]; then
+        echo "the downloaded validator may predate this checkout's grouping fixtures, so they are not sliced; pass --refresh once a nightly has been built from them"
+        return 0
+    fi
+    return 1
+}
+
 # Slices a two-colour cube through every printer so all custom g-code (incl. change_filament_gcode)
 # is expanded - catches undefined-placeholder / invalid-flow bugs the static checks cannot see.
+# --grouping also slices the multi-material grouping fixtures, which load shipped presets by name.
+# The fixtures are compiled into the validator, so a downloaded nightly that may not match this
+# checkout is run without --grouping.
 check_validate_slice() {
-    "${VALIDATOR}" -p "${PROFILES_DIR}" -v "${VENDOR}" -s -l "${LOG_LEVEL}"
+    local grouping=--grouping why
+    case "$("${VALIDATOR}" --help 2>&1)" in
+        *--grouping*)
+            if [ "${VALIDATOR_DOWNLOADED}" -eq 1 ] && why="$(nightly_fixtures_skip_reason)"; then
+                grouping=""
+                msg "${why}"
+            fi
+            ;;
+        *)
+            grouping=""
+            msg "this validator predates --grouping, so the grouping fixtures are not sliced; rebuild it or pass --download --refresh"
+            ;;
+    esac
+    "${VALIDATOR}" -p "${PROFILES_DIR}" -v "${VENDOR}" -s ${grouping:+"${grouping}"} -l "${LOG_LEVEL}"
 }
 
 check_validate_filament_subtypes() {
@@ -642,7 +697,7 @@ comment_heading() {
         version_bump) echo "### Profile Version Not Bumped" ;;
         legacy_compat) echo "### Legacy Compatible Printers Map Out of Date" ;;
         validate_system) echo "### System Profile Validation Failed" ;;
-        validate_slice) echo "### Slice Validation Failed (custom g-code expansion)" ;;
+        validate_slice) echo "### Slice Validation Failed" ;;
         validate_filament_subtypes) echo "### Filament Subtype Validation Failed" ;;
         validate_custom) echo "### Custom Preset Validation Failed" ;;
     esac

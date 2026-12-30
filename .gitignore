@@ -55,3 +55,6 @@ __pycache__/
 /.test/
 docs/superpowers/
 ctest_results.xml
+.superpowers/
+docs/sf-plan/
+compile_commands.json

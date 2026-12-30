@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Anycubic Predator",
-	"model_id": "Anycubic_Predator",
+	"model_id": "anycubic-anycubic-predator",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Anycubic",

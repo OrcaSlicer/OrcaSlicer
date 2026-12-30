@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "BabyBelt Pro",
-	"model_id": "Printcepts_BabyBelt_Pro",
+	"model_id": "printcepts-babybelt-pro",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Printcepts",

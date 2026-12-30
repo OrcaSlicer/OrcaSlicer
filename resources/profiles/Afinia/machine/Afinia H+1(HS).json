@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Afinia H+1(HS)",
-	"model_id": "my_afinia_h_1_hs_01",
+	"model_id": "afinia-afinia-h-plus-1-hs",
 	"nozzle_diameter": "0.4;0.6",
 	"machine_tech": "FFF",
 	"family": "Afinia",

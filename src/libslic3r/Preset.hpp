@@ -90,6 +90,7 @@
 #define BBL_JSON_KEY_HOTEND_MODEL               "hotend_model"
 #define BBL_JSON_KEY_DEFAULT_MATERIALS          "default_materials"
 #define BBL_JSON_KEY_NOT_SUPPORT_BED_TYPE       "not_support_bed_type"
+#define BBL_JSON_KEY_DEFAULT_BED_TYPE           "default_bed_type"
 #define BBL_JSON_KEY_MODEL_ID                   "model_id"
 
 // Orca extension
@@ -160,6 +161,7 @@ public:
         std::vector<PrinterVariant> variants;
         std::vector<std::string>	default_materials;
         std::vector<std::string>    not_support_bed_types;
+        std::string                 default_bed_type;
         // Vendor & Printer Model specific print bed model & texture.
         std::string 			 	bed_model;
         std::string 				bed_texture;
@@ -179,7 +181,8 @@ public:
 
         const PrinterVariant* variant(const std::string &name) const { return const_cast<PrinterModel*>(this)->variant(name); }
 
-        // All fields, declaration order — keep in sync; bump CACHE_VERSION on change.
+        // All fields but default_bed_type (VendorCacheFile appends it), declaration order — keep in sync;
+        // bump CACHE_VERSION on change.
         template<class Archive>
         void serialize(Archive& ar)                                     // PrinterModel
         {
@@ -429,6 +432,7 @@ public:
     bool has_lidar(PresetBundle *preset_bundle);
     bool is_custom_defined();
 
+    // This preset's default_bed_type, or its printer model's when the preset sets none.
     BedType get_default_bed_type(PresetBundle *preset_bundle);
     bool has_cali_lines(PresetBundle* preset_bundle);
 
@@ -480,6 +484,9 @@ protected:
 
     Preset() = default;
 };
+
+void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const DynamicPrintConfig& child_config, Preset::Type type);
+void pad_printer_variant_vectors(DynamicPrintConfig &config);
 
 bool is_compatible_with_print  (const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_print, const PresetWithVendorProfile &active_printer);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config);
@@ -702,6 +709,11 @@ public:
     // All presets are marked as not modified and the new preset is activated.
     //BBS: add project embedded preset logic
     void            save_current_preset(const std::string &new_name, bool detach = false, bool save_to_project = false, Preset* _curr_preset = nullptr);
+    // Runs on the config save_current_preset is about to store, with the selected (saved) preset's
+    // config for context, so values derived from others stay in step whichever dialog saves. The GUI
+    // installs it (plugin_hooks::install); without one, configs are saved as they are.
+    using BeforeSaveFn = std::function<void(Preset::Type type, DynamicPrintConfig &config, const DynamicPrintConfig &selected)>;
+    static void     set_before_save_fn(BeforeSaveFn fn) { s_before_save_fn = std::move(fn); }
     // Insert a standalone user preset holding the full resolved config (no inheritance,
     // no vendor links): the libslic3r equivalent of "Detach from parent". Takes a
     // resolved config, clears parent/vendor/alias metadata, stamps filament_settings_id.
@@ -966,6 +978,8 @@ protected:
     void            set_custom_preset_alias(Preset &preset);
 
 private:
+    static BeforeSaveFn s_before_save_fn;
+
     // A preset file and its .info as read from disk, std::nullopt for one that is missing.
     struct PresetFilesOnDisk
     {
@@ -981,29 +995,32 @@ private:
     struct UserPresetLoad
     {
         Preset      preset;
-        // Joins the collection. A file that threw partway still joins it, without
-        // the steps that did not run.
+        // Joins the collection. A file that threw partway does not.
         bool        install { false };
         // The whole of the load ran, so the preset is ready to be aliased.
         bool        complete { false };
         // A filament preset that named no compatible printer and was given one from
         // its name, which commit writes back to its file.
         bool        save_compatible_printers { false };
-        // Unreadable, so commit removes it and its .info file.
-        bool        discard_file { false };
         // The .info file read beside the preset, which commit logs.
         std::string info_file;
         // Both files as they were before the preset was read from them. Resolve runs
         // without the instance lock, so commit compares this with the disk under it.
         PresetFilesOnDisk on_disk;
-        // Counted and logged by commit, in the order the directory listed the files.
+        // Counted and logged by commit. A missing parent is reported only once the retry in
+        // load_presets() gives up, so these no longer follow the order of the files.
         std::vector<std::string>   errors;
         PresetsConfigSubstitutions substitutions;
+        // ORCA: the named parent was not in the collection. It may still be a sibling of
+        // this pass, so load_presets() publishes the pass and retries, for as many passes as
+        // keep resolving something.
+        bool        missing_parent { false };
     };
 
     // Read and flatten one preset file. It reads only, and resolves against the presets
     // loaded before this pass, never another file of the same pass, so the files of a
-    // pass are independent of each other.
+    // pass are independent of each other. A file whose parent is a sibling is retried by
+    // load_presets() in a later pass, once that parent has joined the collection.
     UserPresetLoad  resolve_user_preset(const boost::filesystem::path &file, const std::string &canonical_name,
                                         const PresetOrigin &load_origin, ForwardCompatibilitySubstitutionRule substitution_rule,
                                         const std::string &extruder_id_name, const std::string &extruder_variant_name,

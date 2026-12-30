@@ -69,7 +69,9 @@ Agent make_agent(const std::string& body)
 
 // One operation per return type and dispatch shape; the rest share their macro.
 const std::string OPERATIONS[] = {"get_agent_info", "disconnect_printer", "start_discovery", "get_user_selected_machine",
-                                  "get_filament_sync_mode", "install_device_cert", "start_local_print", "request_bind_ticket"};
+                                  "supports_upload_directories",
+                                  "get_filament_sync_mode", "install_device_cert", "start_local_print", "request_bind_ticket",
+                                  "get_printer_web_url"};
 
 // What NetworkAgent answers when no printer agent is set.
 void check_answers_like_no_agent(IPrinterAgent& agent)
@@ -81,10 +83,12 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK_FALSE(agent.start_discovery(true, false));
     CHECK(agent.get_user_selected_machine().empty());
     CHECK(agent.get_filament_sync_mode() == FilamentSyncMode::none);
+    CHECK_FALSE(agent.supports_upload_directories());
     CHECK_NOTHROW(agent.install_device_cert("dev", true));
     CHECK(agent.start_local_print(PrintParams{}, nullptr, nullptr) == -1);
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
+    CHECK(agent.get_printer_web_url("dev").empty());
 }
 
 std::string define_all(const std::string& signature_tail, const std::string& statement)
@@ -137,6 +141,7 @@ TEST_CASE("A printer agent uses IPrinterAgent defaults for omitted commands", "[
                             "    def send_message_to_printer(self, dev_id, json_str, qos, flag): return 8\n");
     REQUIRE(agent.agent);
 
+    CHECK_FALSE(agent->supports_upload_directories());
     CHECK(agent->command_xyz_abs("dev", 1, false) == 7);
     CHECK(agent->command_set_nozzle("dev", 200, 2, true) == 8);
     CHECK(agent->command_ams_refresh_rfid("dev", -1, 0, 3, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
@@ -167,6 +172,8 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
                             "    def start_discovery(self, start, sending): return start and not sending\n"
                             "    def get_user_selected_machine(self): return 'machine'\n"
                             "    def get_filament_sync_mode(self): return orca.printer_agent.FilamentSyncMode.Pull\n"
+                            "    def supports_upload_directories(self): return True\n"
+                            "    def get_printer_web_url(self, dev_id): return 'http://' + dev_id\n"
                             "    def request_bind_ticket(self): return (3, 'ticket')\n"
                             "    def bind_detect(self, dev_ip, sec_link, detect):\n"
                             "        detect.dev_id = dev_ip\n"
@@ -181,6 +188,8 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     CHECK(agent->start_discovery(true, false));
     CHECK(agent->get_user_selected_machine() == "machine");
     CHECK(agent->get_filament_sync_mode() == FilamentSyncMode::pull);
+    CHECK(agent->supports_upload_directories());
+    CHECK(agent->get_printer_web_url("printer") == "http://printer");
     CHECK(agent->request_bind_ticket(&ticket) == 3);
     CHECK(ticket == "ticket");
     CHECK(agent->bind_detect("192.168.0.2", "secure", detect) == 0);

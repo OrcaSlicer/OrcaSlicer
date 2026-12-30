@@ -78,6 +78,10 @@ public:
     // process exit to end, rather than keeping a closing app alive.
     void shutdown();
 
+    // True once Windows is ending the process, when every other thread is killed and the locks they held are
+    // never released.
+    static bool process_exiting();
+
     // Runs the threading atexit hooks, which end idle worker threads, then waits for Python's
     // non-daemon threads to end, up to timeout in all, and returns how many are still running.
     // A hook thread still running, this call's or one an earlier call gave up on, counts as one.
@@ -88,6 +92,12 @@ public:
     // Add a path owned by one plugin load. The path is reference-counted across plugins and is
     // removed when the final plugin using it is unloaded.
     bool add_plugin_sys_path(const std::string& path, std::string& error);
+
+    // Whether a loaded plugin's records hold the module `name`, so it belongs to that plugin. GIL held.
+    bool plugin_uses_module(const std::string& name) const;
+    // Whether a plugin's module import is under way. A plugin records the modules it imported only after its import
+    // returns, so until then nothing says that a module it took is its. Any thread.
+    bool plugin_import_in_progress() const { return m_plugin_imports.load() > 0; }
 
     // Load a Python module from file path
     PyObject* load_module_from_file(const std::string& file_path,
@@ -107,7 +117,7 @@ public:
                        const std::vector<std::string>& plugin_paths,
                        const std::vector<std::string>& plugin_modules);
 
-    // Destructor finalizes Python if shutdown() was not called explicitly.
+    // Finalizes Python if shutdown() was not called, unless Windows is already ending the process.
     ~PythonInterpreter();
 
 private:
@@ -135,6 +145,7 @@ private:
     std::unordered_map<std::string, bool>        m_plugin_path_owned;
     std::unordered_map<std::string, std::size_t> m_plugin_module_users;
     std::unordered_map<std::string, bool>        m_plugin_module_owned;
+    std::atomic<int>                             m_plugin_imports{0};
 };
 
 class PythonRuntimeLease

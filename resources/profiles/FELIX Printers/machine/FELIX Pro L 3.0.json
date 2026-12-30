@@ -1,7 +1,7 @@
 {
   "type": "machine_model",
   "name": "FELIX Pro L 3.0",
-  "model_id": "felix_pro_series",
+  "model_id": "felix-printers-felix-pro-l-3.0",
   "nozzle_diameter": "0.25;0.35;0.5;0.7",
   "machine_tech": "FFF",
   "family": "FELIX Printers",

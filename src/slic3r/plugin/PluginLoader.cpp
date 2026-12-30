@@ -10,6 +10,7 @@
 #include "PythonInterpreter.hpp"
 #include "PythonPluginBridge.hpp"
 #include "pluginTypes/resourceTexture/ResourceTexturePluginCapability.hpp"
+#include "pluginTypes/resourcePrinterAsset/ResourcePrinterAssetPluginCapability.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
@@ -490,6 +491,32 @@ bool load(const PluginDescriptor&                          descriptor,
                         }
                     }
 
+                    // ResourcePrinterAsset capabilities resolve their asset folder the same way: validated once
+                    // here, and a fault only costs the pack its files.
+                    if (auto* printer_bed = dynamic_cast<ResourcePrinterAssetPluginCapability*>(instance.get())) {
+                        try {
+                            const std::string bed_dir = printer_bed->get_asset_dir();
+                            std::string       bed_error;
+                            if (!bed_dir.empty())
+                                collect_printer_asset_files(bed_dir, descriptor.plugin_root, bed_error);
+                            if (bed_dir.empty() || !bed_error.empty()) {
+                                if (!bed_error.empty())
+                                    BOOST_LOG_TRIVIAL(warning)
+                                        << "Plugin capability '" << found.name << "' of plugin '" << descriptor.plugin_key
+                                        << "': asset directory rejected (" << bed_error
+                                        << "); the capability will provide no printer assets";
+                                printer_bed->set_asset_dir({});
+                            } else {
+                                printer_bed->set_asset_dir(bed_dir);
+                            }
+                        } catch (const std::exception& ex) {
+                            BOOST_LOG_TRIVIAL(warning)
+                                << "Plugin capability '" << found.name << "' of plugin '" << descriptor.plugin_key
+                                << "': get_asset_dir() failed (" << ex.what() << "); the capability will provide no printer assets";
+                            printer_bed->set_asset_dir({});
+                        }
+                    }
+
                     capabilities.push_back(std::move(instance));
                 }
             } catch (const std::exception& ex) {
@@ -556,6 +583,9 @@ bool install_packages(const std::vector<std::string>& pkgs, std::string& error)
 {
     if (pkgs.empty())
         return true;
+    // A plugin's load and a script's run can install at once; both write the one shared package folder.
+    static std::mutex           install_mutex;
+    std::lock_guard<std::mutex> install_lock(install_mutex);
 
     const std::string python_executable = PythonInterpreter::bundled_python_executable();
     if (python_executable.empty()) {
@@ -593,8 +623,9 @@ bool inspect_local_plugin_package(const boost::filesystem::path& filepath,
     plugin_descriptor     = PluginDescriptor{};
     existing_installation = false;
 
+    // The inspection is the first step of an install, so its errors read as install_plugin's do.
     auto fail = [&error](const std::string& message) {
-        error = "Plugin package inspection failed: " + message;
+        error = GUI::format(_u8L("Plugin installation failed: %1%"), message);
         return false;
     };
 
@@ -606,7 +637,7 @@ bool inspect_local_plugin_package(const boost::filesystem::path& filepath,
     // keeps the plain paths; only these probes use the extended-length form.
     const fs::path io_source_path = extended_path(source_path);
     if (!fs::exists(io_source_path, ec) || !fs::is_regular_file(io_source_path, ec))
-        return fail("Plugin package is not a file: " + filepath.string());
+        return fail(GUI::format(_u8L("Plugin package is not a file: %1%"), filepath.string()));
 
     std::string metadata_error;
     if (!read_local_plugin_package_metadata(source_path, plugin_descriptor, metadata_error))
@@ -708,7 +739,9 @@ bool install_plugin(const boost::filesystem::path& filepath,
         // read_wheel_plugin_metadata() already requires a Name and may legitimately leave the type
         // Unknown.
         if (ext == ".py" && plugin_descriptor.name.empty())
-            return fail("Side-loaded .py plugin is missing required PEP 723 metadata: 'name' is required");
+            // TRN %1% is the name of a TOML table, %2% an example of the comment block that holds it.
+            return fail(GUI::format(_u8L("The plugin has no name. Its PEP 723 block needs a %1% table with a name, as in:\n%2%"),
+                                    "[tool.orcaslicer.plugin]", "# /// script\n# [tool.orcaslicer.plugin]\n# name = \"My Plugin\"\n# ///"));
     }
 
     const fs::path final_dir = is_cloud_install ? plugin_root / cloud_uuid : local_plugin_install_dir(source_path);

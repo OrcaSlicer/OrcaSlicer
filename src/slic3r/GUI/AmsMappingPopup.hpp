@@ -235,9 +235,10 @@ private:
 class MappingContainer : public wxPanel
 {
 private:
-    int       m_slots_num = 4;/*1 or 4*/
+    int       m_slots_num = 4;/*1, 4, or the slot count of a larger unit*/
     wxString  m_ams_type;
     wxBitmap  ams_mapping_item_container;
+    bool      m_drawn_frame = false;/*the title is wider than the frame image, so doRender draws a frame that fits*/
 
 public:
     MappingContainer(wxWindow* parent, const wxString& ams_type, int slots_num = 4);
@@ -299,6 +300,7 @@ public:
     std::vector<MappingItem*> m_mapping_item_list;
 
     bool        m_has_unmatch_filament {false};
+    bool        m_ext_spools_listed {false}; // the printer reports an external spool per hotend; those in use are listed in their own container
     int         m_current_filament_id;
     ShowType    m_show_type{ShowType::RIGHT};
     std::string m_tag_material;
@@ -349,8 +351,9 @@ public:
     void         update_rack_select(MachineObject* obj, bool use_dynamic_switch, std::optional<PrintFromType> print_type);
     void         update_items_check_state(const std::vector<FilamentInfo>& ams_mapping_result);
     void         update_ams_data_multi_machines();
-    void         add_ams_mapping(std::vector<TrayData> tray_data, bool remain_detect_flag, wxWindow *container, wxBoxSizer *sizer);
-    void         add_ext_ams_mapping(TrayData tray_data, MappingItem *item);
+    void         add_ams_mapping(std::vector<TrayData> tray_data, bool remain_detect_flag, wxWindow *container, wxBoxSizer *sizer,
+                                 const MachineObject* obj);
+    void         add_ext_ams_mapping(TrayData tray_data, MappingItem *item, const MachineObject* obj);
     void         set_current_filament_id(int id) { m_current_filament_id = id; };
     int          get_current_filament_id(){return m_current_filament_id;};
     bool         is_match_material(std::string material) const;

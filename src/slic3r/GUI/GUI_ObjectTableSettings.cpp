@@ -268,7 +268,7 @@ bool ObjectTableSettings::update_settings_list(bool is_object, bool is_multiple_
             Option option = optgroup->get_option(opt.name);
             option.opt.width = Field::def_width_wider(); // ORCA match parameter box width
             if (is_extruders_cat)
-                option.opt.max = wxGetApp().extruders_edited_cnt();
+                option.opt.max = wxGetApp().filaments_cnt();
             optgroup->append_single_option_line(option);
 
             if (!opt.label.empty()) {
@@ -346,7 +346,8 @@ bool ObjectTableSettings::add_missed_options(ModelConfig* config_to, const Dynam
     {
         if (config_to->has("sparse_infill_density") && !config_to->has("sparse_infill_pattern"))
         {
-            if (config_from.option<ConfigOptionPercent>("sparse_infill_density")->value == 100) {
+            if (config_from.option<ConfigOptionPercent>("sparse_infill_density")->value == 100 ||
+                config_from.opt_string("sparse_infill_rotate_template") != "") {
                 config_to->set_key_value("sparse_infill_pattern", config_from.option("sparse_infill_pattern")->clone());
                 is_added = true;
             }
