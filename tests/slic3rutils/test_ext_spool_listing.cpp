@@ -19,6 +19,7 @@
 #include <wx/timer.h>
 
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
@@ -217,8 +218,14 @@ TEST_CASE("A filament mapped to a rack hotend's external spool passes the Send d
     CHECK(system.GetRackPositionByBindSlot({248, 0}) == 7);
     REQUIRE(system.GetNozzleByAddrId(7).has_value());
     const NozzleFlowType flow = system.GetNozzleByAddrId(7)->GetNozzleFlowType();
+    CHECK(flow == NozzleFlowType::T_FLOW);
+    CHECK(DevNozzle::ToNozzleVolumeType(flow) == NozzleVolumeType::nvtTPU285);
+    CHECK(DevNozzle::ToNozzleFlowType(NozzleVolumeType::nvtTPU285) == flow);
+    CHECK(DevNozzle::GetNozzleFlowTypeString(flow) == "TPU285");
+    CHECK(DevNozzle::ToNozzleFlowString(flow) == "TPU285");
     CHECK(system.IsMatchingHotendAt(7, flow, 0.4f));
     CHECK_FALSE(system.IsMatchingHotendAt(7, flow, 0.6f));
+    CHECK(system.GetNozzleGroups().size() == 2);
 }
 
 // Send warns when one hotend prints from both an external spool and an AMS slot. On a direct-connected rack each slot

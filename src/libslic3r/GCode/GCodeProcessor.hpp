@@ -18,6 +18,9 @@
 #include "libslic3r/GCode/ExclusionVolumePathCheck.hpp"
 #include "libslic3r/GCode/MachineFrameTransform.hpp"
 #include "libslic3r/GCode/OverhangMetadata.hpp"
+#include "libslic3r/GCode/SpareBlocks.hpp"
+#include <boost/container/deque.hpp>
+#include <boost/container/options.hpp>
 
 #include <cstddef>
 #include <cassert>
@@ -287,6 +290,12 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }
         };
 
+        // Orca: kept in blocks, as a large print has tens of millions of moves. A vector would copy all of them each time
+        // it grows, and hold both copies while it does. std::deque has no block size to set, and MSVC's holds one move per block.
+        static constexpr size_t MOVES_PER_BLOCK = 4096;
+        using Moves = boost::container::deque<MoveVertex, SpareBlocksAllocator<MoveVertex>,
+                                              boost::container::deque_options_t<boost::container::block_size<MOVES_PER_BLOCK>>>;
+
         struct SliceWarning {
             int         level;                  // 0: normal tips, 1: warning; 2: error
             std::string msg;                    // enum string
@@ -348,7 +357,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         std::string filename;
         unsigned int id;
-        std::vector<MoveVertex> moves;
+        Moves moves;
         // Equal cells of an overhang profile, up to and not including cell `end_cell`. A profile is kept as its runs so
         // that it costs its changes, not its declared length; neighbouring runs differ.
         struct OverhangRun
@@ -956,15 +965,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             struct ActualSpeedMove
             {
                 unsigned int move_id{ 0 };
+                // Set for a move to insert, along with the values below it. Without it, the entry only gives the
+                // actual feedrate of the move move_id.
                 std::optional<Vec3f> position;
                 float actual_feedrate{ 0.0f };
-                std::optional<float> delta_extruder;
-                std::optional<float> feedrate;
-                std::optional<float> width;
-                std::optional<float> height;
-                std::optional<float> mm3_per_mm;
-                std::optional<float> fan_speed;
-                std::optional<float> temperature;
+                float delta_extruder{ 0.0f };
+                float feedrate{ 0.0f };
+                float width{ 0.0f };
+                float height{ 0.0f };
+                float mm3_per_mm{ 0.0f };
+                float fan_speed{ 0.0f };
+                float temperature{ 0.0f };
             };
 
             bool enabled;
@@ -998,7 +1009,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             State prev;
             CustomGCodeTime gcode_time;
             std::vector<TimeBlock> blocks;
-            std::vector<G1LinesCacheItem> g1_times_cache;
+            // Kept in blocks, like GCodeProcessorResult::Moves.
+            using G1TimesCache = boost::container::deque<G1LinesCacheItem, void, boost::container::deque_options_t<boost::container::block_size<4096>>>;
+            G1TimesCache g1_times_cache;
             float first_layer_time;
             std::vector<ActualSpeedMove> actual_speed_moves;
             //BBS: prepare stage time before print model, including start gcode time and mostly same with start gcode time
@@ -1154,7 +1167,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             void build_extruder_free_blocks(const std::vector<ExtruderPreHeating::FilamentUsageBlock>& filament_usage_blocks, const std::vector<ExtruderPreHeating::ExtruderUsageBlcok>& extruder_usage_blocks);
 
             PreCoolingInjector(
-                const std::vector<GCodeProcessorResult::MoveVertex>& moves_,
+                const GCodeProcessorResult::Moves& moves_,
                 const std::vector<std::string>& filament_types_,
                 const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result_,
                 const std::vector<int>& filament_nozzle_temps_,
@@ -1202,7 +1215,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         private:
             std::vector<ExtruderFreeBlock> m_extruder_free_blocks;
-            const std::vector<GCodeProcessorResult::MoveVertex>& moves;
+            const GCodeProcessorResult::Moves& moves;
             const std::vector<std::string>& filament_types;
             const MultiNozzleUtils::LayeredNozzleGroupResult& nozzle_group_result;
             const std::vector<int>& filament_nozzle_temps;
@@ -1389,6 +1402,17 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         };
         // For a support, the object instance only.
         using MassLocator = std::function<MassLocation(const Vec3d &point, bool support)>;
+        // An extrusion whose mass counts, in the frame of the stored moves.
+        struct ExtrusionMass
+        {
+            Vec3d         start{ Vec3d::Zero() };
+            Vec3d         end{ Vec3d::Zero() };
+            double        mass{ 0. };
+            float         volume{ 0.f };
+            float         height{ 0.f };
+            ExtrusionRole role{ erNone };
+            unsigned int  layer{ 0 };
+        };
 
     private:
         CommandProcessor m_command_processor;
@@ -1427,6 +1451,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         SkipType m_skippable_type{SkipType::stNone};
         int m_object_label_id{-1};
         MassLocator m_mass_locator;
+        // Where the masses of the extrusions go instead of being added up, if set.
+        std::vector<ExtrusionMass>* m_pending_masses{ nullptr };
+        bool m_skip_masses{ false };
         float m_print_z{0.0f};
         void store_layer_z(float z);
         std::vector<float> m_remaining_volume;
@@ -1594,6 +1621,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // calculate_time()'s map from each block's move id to its index after the actual speed moves are inserted,
         // a member to reuse its capacity.
         std::vector<std::pair<unsigned int, unsigned int>> m_actual_speed_id_map;
+        // The moves that calculate_time() adds past the end of the list, kept between calls to reuse its memory.
+        std::vector<GCodeProcessorResult::MoveVertex> m_moves_past_end;
         UsedFilaments m_used_filaments;
 
         Print* m_print{ nullptr };
@@ -1637,6 +1666,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.support_masses.assign(objects.size(), {});
             m_result.object_masses = std::move(objects);
         }
+        // For a processor that only estimates times. Kept by reset().
+        void skip_masses() { m_skip_masses = true; }
         // Hand the nozzle grouping context to the estimator BEFORE the streaming replay, so the
         // per-slot machine-limit resolution can follow the active nozzle. Null is fine (slot 0).
         void initialize_from_context(const std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase>& nozzle_group_result) {
@@ -1668,6 +1699,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             m_result.moves.emplace_back(GCodeProcessorResult::MoveVertex());
         }
         void process_buffer(const std::string& buffer);
+        // Replaces masses by those of the extrusions, for add_masses() to add up in the same order. It may run on another thread
+        // than this one, as only it, reset() and finalize() use the summed masses.
+        // The moves take their memory from spare_blocks first.
+        void process_buffer(const GCodeReader::ParsedBuffer& buffer, std::vector<ExtrusionMass>& masses, SpareBlocks* spare_blocks = nullptr);
+        void add_masses(const std::vector<ExtrusionMass>& masses);
         void finalize(bool post_process);
 
         double get_time(PrintEstimatedStatistics::ETimeMode mode) const;
@@ -1904,7 +1940,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         //BBS: different path_type is only used for arc move
         void store_move_vertex(EMoveType type, EMovePathType path_type = EMovePathType::Noop_move, bool internal_only = false);
-        void add_object_mass(int filament_id, float volume);
+        void store_mass(int filament_id, float volume);
+        void add_mass(const ExtrusionMass& extrusion);
         void finalize_object_masses();
 
         void set_extrusion_role(ExtrusionRole role);
