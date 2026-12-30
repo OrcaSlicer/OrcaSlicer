@@ -3887,6 +3887,12 @@ void organic_draw_branches(
         size_t   num_branches{ 0 };
     };
 
+    struct BranchSlices {
+        LayerIndex             layer_begin{ 0 };
+        std::vector<Polygons>  slices;
+        std::vector<Polygons>  bottom_contacts;
+    };
+
     struct Tree {
         std::vector<Branch>  branches;
 
@@ -3986,14 +3992,16 @@ void organic_draw_branches(
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, trees.size(), 1),
         [&trees, &volumes, &config, &slicing_params, &move_bounds, &mesh_slicing_params, &interface_placer, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
-            indexed_triangle_set    partial_mesh;
-            std::vector<float>      slice_z;
-            std::vector<Polygons>   bottom_contacts;
             for (size_t tree_id = range.begin(); tree_id < range.end(); ++ tree_id) {
                 Tree &tree = trees[tree_id];
-                for (const Branch &branch : tree.branches) {
+                std::vector<BranchSlices> branch_slices(tree.branches.size());
+                // Slice the branches of a tree in parallel, since a few large trees often hold most of them.
+                tbb::parallel_for(size_t(0), tree.branches.size(), [&](size_t branch_id) {
+                    const Branch            &branch = tree.branches[branch_id];
+                    indexed_triangle_set     partial_mesh;
+                    std::vector<float>       slice_z;
+                    std::vector<Polygons>    bottom_contacts;
                     // Triangulate the tube.
-                    partial_mesh.clear();
                     std::pair<float, float> zspan = extrude_branch(branch.path, config, slicing_params, move_bounds, branch.has_root, partial_mesh);
                     LayerIndex layer_begin = branch.has_root ?
                         branch.path.front()->state.layer_idx : 
@@ -4001,7 +4009,6 @@ void organic_draw_branches(
                     LayerIndex layer_end   = (branch.has_tip ?
                         branch.path.back()->state.layer_idx :
                         std::max(branch.path.back()->state.layer_idx, layer_idx_floor(slicing_params, config, zspan.second))) + 1;
-                    slice_z.clear();
                     for (LayerIndex layer_idx = layer_begin; layer_idx < layer_end; ++ layer_idx) {
                         const double print_z  = layer_z(slicing_params, config, layer_idx);
                         const double bottom_z = layer_idx > 0 ? layer_z(slicing_params, config, layer_idx - 1) : 0.;
@@ -4012,9 +4019,8 @@ void organic_draw_branches(
 
                     // ORCA: guard against empty slices from meshing.
                     if (slices.empty())
-                        continue;
+                        return;
 
-                    bottom_contacts.clear();
                     // ORCA: trim tiny fragments to reduce degenerate polygon booleans.
                     const double tiny_area = tiny_area_threshold();
                     //FIXME parallelize?
@@ -4038,7 +4044,7 @@ void organic_draw_branches(
 
                     // ORCA: trim leading empty slices to keep layer indices aligned.
                     if (num_empty >= slices.size())
-                        continue;
+                        return;
 
                     if (num_empty > 0) {
                         slices.erase(slices.begin(), slices.begin() + num_empty);
@@ -4199,14 +4205,22 @@ void organic_draw_branches(
                     }
                     // ORCA: bottom contacts provide the footprint; interface layers are built later.
 
-                    recover_pending_branch_roofs(interface_placer, branch.path, layer_begin, slices);
+                    branch_slices[branch_id] = { layer_begin, std::move(slices), std::move(bottom_contacts) };
+                }, tbb::simple_partitioner());
+
+                for (size_t branch_id = 0; branch_id < tree.branches.size(); ++ branch_id) {
+                    auto &[layer_begin, slices, bottom_contacts] = branch_slices[branch_id];
+                    if (slices.empty())
+                        continue;
+
+                    recover_pending_branch_roofs(interface_placer, tree.branches[branch_id].path, layer_begin, slices);
 
                     while (! slices.empty() && slices.back().empty()) {
                         slices.pop_back();
                     }
 
-                    // ORCA: recompute layer_end after trimming trailing empty slices.
-                    layer_end = layer_begin + LayerIndex(slices.size());
+                    // ORCA: compute layer_end after trimming trailing empty slices.
+                    const LayerIndex layer_end = layer_begin + LayerIndex(slices.size());
 
                     if (layer_begin < layer_end) {
                         LayerIndex new_begin = tree.first_layer_id == -1 ? layer_begin : std::min(tree.first_layer_id, layer_begin);
@@ -4255,7 +4269,8 @@ void organic_draw_branches(
         [&trees, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
         for (size_t tree_id = range.begin(); tree_id < range.end(); ++ tree_id) {
             Tree &tree = trees[tree_id];
-            for (Slice &slice : tree.slices)
+            tbb::parallel_for(size_t(0), tree.slices.size(), [&tree](size_t slice_id) {
+                Slice &slice = tree.slices[slice_id];
                 if (slice.num_branches > 1) {
                     // ORCA: avoid union_ on empty containers.
                     if (!slice.polygons.empty())
@@ -4265,6 +4280,7 @@ void organic_draw_branches(
 
                     slice.num_branches = 1;
                 }
+            });
 
             throw_on_cancel();
         }
