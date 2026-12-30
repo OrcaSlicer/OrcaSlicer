@@ -694,15 +694,8 @@ bool Print::is_step_done(PrintObjectStep step) const
 std::vector<unsigned int> Print::object_extruders() const
 {
     std::vector<unsigned int> extruders;
-    extruders.reserve(m_print_regions.size() * m_objects.size() * 3);
-
-    //Orca: Collect extruders from all regions.
     for (const PrintObject *object : m_objects)
-		for (const PrintRegion &region : object->all_regions())
-        	region.collect_object_printing_extruders(*this, extruders);
-
-    for (const PrintObject* object : m_objects)
-        append_model_object_extruders(*object->model_object(), extruders);
+        append(extruders, object->object_extruders());
     sort_remove_duplicates(extruders);
     return extruders;
 }
@@ -785,73 +778,90 @@ void Print::append_model_object_printing_extruders(const ModelObject &mo, const 
 
     // Convex hull boxes in the sliced object's frame, with Z measured from the bed like layer range heights.
     std::vector<BoundingBoxf3> boxes;
-    double                     object_height = 0.;
     for (const ModelVolume *mv : mo.volumes) {
         // Qhull can fail and leave the hull empty.
         const TriangleMesh &hull = mv->get_convex_hull_shared_ptr() && ! mv->get_convex_hull().empty() ? mv->get_convex_hull() : mv->mesh();
         boxes.emplace_back(hull.transformed_bounding_box(instance_trafo * mv->get_matrix()));
-        if (mv->is_model_part())
-            object_height = std::max(object_height, boxes.back().max.z());
     }
-    if (object_height <= 0.)
-        return;
 
-    // Splits the object's height into spans, each with one layer range's config or none where no range covers it.
+    // Splits the height above the bed into spans, each with one layer range's config or none where no range covers it.
     std::vector<std::pair<t_layer_height_range, const DynamicPrintConfig*>> spans;
     double z = 0.;
     for (const auto &[range, config] : mo.layer_config_ranges) {
-        if (range.first >= object_height)
-            break;
-        if (range.first > z)
+        if (range.second > z && range.first > z + EPSILON) {
             spans.push_back({ { z, range.first }, nullptr });
-        if (range.second > z)
-            spans.push_back({ { std::max(z, range.first), std::min(range.second, object_height) }, &config.get() });
-        z = std::max(z, range.second);
+            z = range.first;
+        }
+        if (range.second > z + EPSILON) {
+            spans.push_back({ { z, range.second }, &config.get() });
+            z = range.second;
+        }
     }
-    if (z < object_height)
-        spans.push_back({ { z, object_height }, nullptr });
+    spans.push_back({ { z, std::numeric_limits<double>::max() }, nullptr });
+    // A volume that only touches a span counts on a belt printer alone, as in PrintObject::object_extruders().
+    const double span_margin = print_config.belt_printer.value ? EPSILON : 0.;
+    const double min_overlap = print_config.belt_printer.value ? 0.5 * EPSILON : EPSILON;
 
     struct Region { PrintRegionConfig config; BoundingBoxf3 box; };
-    std::vector<Region> regions;
-    int                 lowest_outer_wall_filament = 0;
+    std::vector<Region>            regions;
+    std::vector<PrintRegionConfig> region_configs;
+    size_t                         first_part = mo.volumes.size();
+    bool                           spiral_top_surface = false;
     for (const auto &[span, range_config] : spans) {
         regions.clear();
         for (size_t i = 0; i < mo.volumes.size(); ++ i) {
             const ModelVolume &mv  = *mo.volumes[i];
             BoundingBoxf3      box = boxes[i];
-            box.min.z() = std::max(box.min.z(), span.first);
-            box.max.z() = std::min(box.max.z(), span.second);
-            if (box.min.z() >= box.max.z())
+            box.min.z() = std::max(box.min.z(), span.first - span_margin);
+            box.max.z() = std::min(box.max.z(), span.second + span_margin);
+            if (box.max.z() - box.min.z() <= min_overlap)
                 continue;
-            if (mv.is_model_part())
+            if (mv.is_model_part()) {
                 regions.push_back({ region_config_from_model_volume(default_region_config, range_config, mv, num_extruders, variant_index), box });
-            else if (mv.is_region_modifier())
-                // Adds a region for each earlier region the modifier overlaps and changes.
-                for (size_t parent = 0, num_parents = regions.size(); parent < num_parents; ++ parent)
-                    if (regions[parent].box.intersects(box))
+                // The first part's lowest region is the first one of the print object, whose bottom layer count decides where a
+                // spiral vase prints its top surface.
+                if (i < first_part) {
+                    first_part         = i;
+                    spiral_top_surface = print_config.spiral_mode.value && regions.back().config.bottom_shell_layers.value > 1;
+                }
+            } else if (mv.is_region_modifier())
+                for (size_t parent = 0, num_parents = regions.size(); parent < num_parents; ++ parent) {
+                    const BoundingBoxf3 overlap(regions[parent].box.min.cwiseMax(box.min), regions[parent].box.max.cwiseMin(box.max));
+                    if (overlap.size().minCoeff() > min_overlap)
                         if (PrintRegionConfig config = region_config_from_model_volume(regions[parent].config, nullptr, mv, num_extruders, variant_index);
                             config != regions[parent].config)
-                            regions.push_back({ std::move(config), BoundingBoxf3(regions[parent].box.min.cwiseMax(box.min), regions[parent].box.max.cwiseMin(box.max)) });
+                            regions.push_back({ std::move(config), overlap });
+                }
         }
-        for (const Region &region : regions) {
-            PrintRegion::collect_object_printing_extruders(num_extruders, region.config, flat_brim && include_support_and_brim, extruders);
-            if (const int outer_wall_filament = region.config.outer_wall_filament_id.value;
-                outer_wall_filament > 0 && (lowest_outer_wall_filament == 0 || outer_wall_filament < lowest_outer_wall_filament))
-                lowest_outer_wall_filament = outer_wall_filament;
-        }
+        for (Region &region : regions)
+            region_configs.push_back(std::move(region.config));
     }
+    if (region_configs.empty())
+        return;
+
+    std::vector<unsigned int> outer_wall_extruders;
+    const size_t              num_other_extruders = extruders.size();
+    for (const PrintRegionConfig &config : region_configs) {
+        PrintRegion::collect_object_printing_extruders(num_extruders, config, flat_brim && include_support_and_brim, spiral_top_surface, extruders);
+        outer_wall_extruders.push_back((unsigned int)std::max(config.outer_wall_filament_id.value, 1) - 1);
+    }
+    // Support on the Default filament of an object that prints none of its features starts with an outer wall filament.
+    if (extruders.size() == num_other_extruders)
+        append(extruders, outer_wall_extruders);
 
     for (size_t i = 0; i < mo.volumes.size(); ++ i)
         if (mo.volumes[i]->is_model_part() && boxes[i].max.z() > 0.)
-            for (size_t extruder : mo.volumes[i]->get_extruders_from_multi_material_painting())
+            for (size_t extruder : mo.volumes[i]->get_extruders_from_multi_material_painting()) {
                 extruders.push_back((unsigned int)extruder);
+                outer_wall_extruders.push_back((unsigned int)extruder);
+            }
     if (! include_support_and_brim)
         return;
     if ((flat_brim || belt_brim) && object_config.brim_filament_id.value > 0)
         extruders.push_back((unsigned int)object_config.brim_filament_id.value - 1);
     else if (belt_brim)
         // Picks the belt brim filament as PrintObject::belt_brim_filament() does.
-        extruders.push_back((unsigned int)std::max(lowest_outer_wall_filament, 1) - 1);
+        extruders.push_back(*std::min_element(outer_wall_extruders.begin(), outer_wall_extruders.end()));
     if (PrintObject::has_support_material(object_config))
         append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
 }
@@ -862,8 +872,9 @@ std::vector<unsigned int> Print::extruders(bool conside_custom_gcode) const
     std::vector<unsigned int> extruders = this->object_extruders();
     append(extruders, this->support_material_extruders());
     for (const PrintObject *object : m_objects)
-        if (object->config().brim_filament_id.value > 0 &&
-            ((object->has_brim() && !m_config.belt_printer.value) || object->has_belt_brim()))
+        if (object->has_belt_brim())
+            extruders.push_back(object->belt_brim_filament() - 1);
+        else if (object->config().brim_filament_id.value > 0 && object->has_brim() && !m_config.belt_printer.value)
             extruders.push_back(object->config().brim_filament_id.value - 1);
 
     if (conside_custom_gcode)
@@ -2029,26 +2040,7 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
         StringObjectException ret;
 
         for (const auto &objectID_t : print.print_object_ids()) {
-            std::set<int> obj_used_extruder_ids;
-            auto                     print_object = print.get_object(objectID_t);// current object
-            if (print_object){
-                auto object_extruders_t = print_object->object_extruders(); // object used extruder
-                for (unsigned int extruder : object_extruders_t) {
-                    obj_used_extruder_ids.insert(static_cast<int>(extruder));
-                }
-            }
-
-            if (print_object->has_support_material()) { // extruder used by supports
-                auto num_extruders                 = (unsigned int) print_config.filament_diameter.size();
-                assert(print_object->config().support_filament >= 0);
-                if (print_object->config().support_filament >= 1 && (unsigned int)print_object->config().support_filament < num_extruders + 1)
-                    obj_used_extruder_ids.insert((unsigned int) print_object->config().support_filament - 1);//0-based extruder id
-                assert(print_object->config().support_interface_filament >= 0);
-                if (print_object->config().support_interface_filament >= 1 && (unsigned int)print_object->config().support_interface_filament < num_extruders + 1)
-                    obj_used_extruder_ids.insert((unsigned int) print_object->config().support_interface_filament - 1);
-            }
-            if (print_object->has_brim() && print_object->config().brim_filament_id.value > 0)
-                obj_used_extruder_ids.insert(print_object->config().brim_filament_id.value - 1);
+            const std::vector<unsigned int> obj_used_extruder_ids = print.get_object(objectID_t)->printing_extruders();
             std::vector<std::string> filament_types;
             std::vector<int> nozzle_temperatures;
             std::vector<int> nozzle_temperature_range_lows;

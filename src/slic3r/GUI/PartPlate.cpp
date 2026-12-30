@@ -3008,12 +3008,13 @@ struct PrintWideConfigs
 };
 
 // The print-wide settings, with ids past the last slot reset as PresetBundle::full_config() does
-// when reset_print_wide_ids is set. Only the belt settings are read into the print config.
+// when reset_print_wide_ids is set.
 static PrintWideConfigs print_wide_configs(const DynamicPrintConfig& glb_config, const DynamicPrintConfig& printer_config, int filament_count, bool reset_print_wide_ids)
 {
     PrintWideConfigs configs;
     auto& [print_config, object_config, region_config] = configs;
     print_config.apply_only(printer_config, {"belt_printer", "belt_slice_rotation", "belt_slice_rotation_angle"}, true);
+    print_config.apply_only(glb_config, {"spiral_mode"}, true);
     object_config.apply(glb_config, true);
     region_config.apply(glb_config, true);
     if (reset_print_wide_ids) {
@@ -3198,14 +3199,17 @@ std::vector<int> PartPlate::get_extruders_without_support(bool conside_custom_gc
     if (check_objects_empty_and_gcode3mf(plate_extruders)) {
         return plate_extruders;
     }
-	return get_extruders_without_support(conside_custom_gcode, wxGetApp().preset_bundle->prints.get_edited_preset().config, wxGetApp().preset_bundle->project_config);
+	const PresetBundle& bundle = *wxGetApp().preset_bundle;
+	return get_extruders_without_support(conside_custom_gcode, bundle.prints.get_edited_preset().config, bundle.project_config,
+	                                     bundle.printers.get_edited_preset().config);
 }
 
-std::vector<int> PartPlate::get_extruders_without_support(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config) const
+std::vector<int> PartPlate::get_extruders_without_support(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config,
+                                                          const DynamicPrintConfig& printer_config) const
 {
 	std::vector<int> plate_extruders;
 	const int  filament_count = filament_slot_count(project_config);
-	const auto configs        = print_wide_configs(glb_config, glb_config, filament_count, true);
+	const auto configs        = print_wide_configs(glb_config, printer_config, filament_count, true);
 	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++)
 		append_object_filaments(*m_model->objects[obj_idx], instances_totally_on_plate(obj_idx), configs, filament_count, false, plate_extruders);
 
@@ -3310,86 +3314,23 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     return result;
 }
 
-std::map<int, size_t> PartPlate::get_object_filament_extruders(
-    const ModelObject &object, const DynamicConfig &g_config, const size_t extruder_count) const
+std::vector<int> PartPlate::get_object_filaments(const ModelObject &object, const DynamicPrintConfig &glb_config,
+                                                 const DynamicPrintConfig &project_config, const DynamicPrintConfig &printer_config)
 {
-    std::set<int> filament_ids;
-    const DynamicPrintConfig &process_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
-    const auto effective_option = [&object, &process_config](const char *key) -> const ConfigOption * {
-        if (const ConfigOption *option = object.config.option(key); option != nullptr)
-            return option;
-        return process_config.option(key);
-    };
-    const auto effective_int = [&effective_option](const char *key) {
-        const ConfigOption *option = effective_option(key);
-        return option != nullptr ? option->getInt() : 0;
-    };
-    const auto effective_float = [&effective_option](const char *key) {
-        const ConfigOption *option = effective_option(key);
-        return option != nullptr ? option->getFloat() : 0.0;
-    };
-    const auto effective_bool = [&effective_option](const char *key) {
-        const ConfigOption *option = effective_option(key);
-        return option != nullptr && option->getBool();
-    };
+    const int  filament_count = filament_slot_count(project_config);
+    const auto configs        = print_wide_configs(glb_config, printer_config, filament_count, true);
+    std::vector<int> filaments;
+    append_object_filaments(object, {object.instances.begin(), object.instances.end()}, configs, filament_count, true, filaments);
+    sort_remove_duplicates(filaments);
+    return expand_mixed_filament_ids(filaments, project_config);
+}
 
-    const bool has_brim = effective_int("brim_type") != int(BrimType::btNoBrim) && effective_float("brim_width") > 0.0;
-    const int wall_loops = effective_int("wall_loops");
-    const double sparse_infill_density = effective_float("sparse_infill_density");
-    const int top_shell_layers = effective_int("top_shell_layers");
-    const int bottom_shell_layers = effective_int("bottom_shell_layers");
-    const std::array<std::pair<const char *, bool>, 6> feature_filament_keys = {
-        std::pair{ "outer_wall_filament_id", wall_loops > 0 || has_brim },
-        std::pair{ "inner_wall_filament_id", wall_loops > 1 },
-        std::pair{ "sparse_infill_filament_id", sparse_infill_density > 0.0 },
-        std::pair{ "internal_solid_filament_id", sparse_infill_density > 0.0 || top_shell_layers > 0 || bottom_shell_layers > 0 },
-        std::pair{ "top_surface_filament_id", top_shell_layers > 0 },
-        std::pair{ "bottom_surface_filament_id", bottom_shell_layers > 0 }
-    };
-    auto collect_config_filaments = [&filament_ids, &feature_filament_keys](const DynamicConfig &config) {
-        for (const auto &[key, active] : feature_filament_keys) {
-            if (active) {
-                if (const ConfigOption *option = config.option(key); option != nullptr && option->getInt() > 0)
-                    filament_ids.emplace(option->getInt());
-            }
-        }
-        if (const ConfigOption *option = config.option("extruder"); option != nullptr && option->getInt() > 0)
-            filament_ids.emplace(option->getInt());
-    };
-
-    for (const ModelVolume *volume : object.volumes) {
-        const std::vector<int> volume_filaments = volume->get_extruders();
-        filament_ids.insert(volume_filaments.begin(), volume_filaments.end());
-        collect_config_filaments(volume->config.get());
-    }
-    collect_config_filaments(object.config.get());
-    for (const auto &layer_range : object.layer_config_ranges)
-        collect_config_filaments(layer_range.second.get());
-
-    // Process-level feature assignments also apply when the object has no
-    // override. This mirrors the relevant parts of PrintObject::printing_extruders()
-    // closely enough for an unsliced placement preview.
-    for (const auto &[key, active] : feature_filament_keys) {
-        if (active && !object.config.has(key) && process_config.has(key) && process_config.opt_int(key) > 0)
-            filament_ids.emplace(process_config.opt_int(key));
-    }
-
-    if (has_brim && effective_int("brim_filament_id") > 0)
-        filament_ids.emplace(effective_int("brim_filament_id"));
-
-    const bool has_support = effective_bool("enable_support") || effective_int("raft_layers") > 0;
-    if (has_support) {
-        const int support_filament = effective_int("support_filament");
-        const int interface_filament = effective_int("support_interface_filament");
-        if (support_filament > 0)
-            filament_ids.emplace(support_filament);
-        if (interface_filament > 0)
-            filament_ids.emplace(interface_filament);
-    }
-
-    // A mixed filament prints with its component filaments.
-    std::vector<int> physical_filament_ids =
-        expand_mixed_filament_ids(std::vector<int>(filament_ids.begin(), filament_ids.end()), g_config);
+std::map<int, size_t> PartPlate::get_object_filament_extruders(
+    const ModelObject &object, const DynamicPrintConfig &g_config, const size_t extruder_count) const
+{
+    const PresetBundle &bundle = *wxGetApp().preset_bundle;
+    std::vector<int> physical_filament_ids = get_object_filaments(object, bundle.prints.get_edited_preset().config, g_config,
+                                                                  bundle.printers.get_edited_preset().config);
     // Match Orca's normal fallback for an unassigned object.
     if (physical_filament_ids.empty())
         physical_filament_ids.emplace_back(1);

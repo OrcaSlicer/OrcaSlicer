@@ -79,6 +79,18 @@ static coordf_t compute_slice_z(PrintObject* print_object, size_t i_layer, coord
     return slice_z;
 }
 
+// Moves a slice plane on the boundary of a height range just below it, since a part sliced exactly at its top would otherwise print in
+// the range above, which it only touches.
+static coordf_t slice_z_off_range_boundaries(const PrintObject &print_object, coordf_t slice_z)
+{
+    constexpr double margin = 2. * EPSILON;
+    if (! print_object.print()->config().belt_printer.value)
+        for (const PrintObjectRegions::LayerRangeRegions &layer_range : print_object.shared_regions()->layer_ranges)
+            if (std::abs(slice_z - layer_range.layer_height_range.first) <= margin)
+                return layer_range.layer_height_range.first - margin;
+    return slice_z;
+}
+
 LayerPtrs new_layers(
     PrintObject                 *print_object,
     // Object layers (pairs of bottom/top Z coordinate), without the raft.
@@ -92,7 +104,7 @@ LayerPtrs new_layers(
     for (size_t i_layer = 0; i_layer < object_layers.size(); i_layer += 2) {
         coordf_t lo = object_layers[i_layer];
         coordf_t hi = object_layers[i_layer + 1];
-        coordf_t slice_z = compute_slice_z(print_object, i_layer, lo, hi);
+        coordf_t slice_z = slice_z_off_range_boundaries(*print_object, compute_slice_z(print_object, i_layer, lo, hi));
 
         Layer *layer = new Layer(id ++, print_object, hi - lo, hi + zmin, slice_z);
         out.emplace_back(layer);
@@ -412,7 +424,10 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
     // Second perform region clipping and assignment in parallel.
     if (! zs_complex.empty()) {
         std::vector<std::vector<VolumeSlices*>> layer_ranges_regions_to_slices(print_object_regions.layer_ranges.size(), std::vector<VolumeSlices*>());
+        std::vector<std::vector<bool>>          printable_volume_regions;
+        printable_volume_regions.reserve(print_object_regions.layer_ranges.size());
         for (const PrintObjectRegions::LayerRangeRegions &layer_range : print_object_regions.layer_ranges) {
+            printable_volume_regions.push_back(layer_range.printable_volume_regions(print_config.belt_printer.value));
             std::vector<VolumeSlices*> &layer_range_regions_to_slices = layer_ranges_regions_to_slices[&layer_range - print_object_regions.layer_ranges.data()];
             layer_range_regions_to_slices.reserve(layer_range.volume_regions.size());
             for (const PrintObjectRegions::VolumeRegion &region : layer_range.volume_regions)
@@ -420,7 +435,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
         }
         tbb::parallel_for(
             tbb::blocked_range<size_t>(0, zs_complex.size()),
-            [&slices_by_region, &print_object_regions, &zs_complex, &layer_ranges_regions_to_slices, clip_multipart_objects, &throw_on_cancel_callback]
+            [&slices_by_region, &print_object_regions, &zs_complex, &layer_ranges_regions_to_slices, &printable_volume_regions, clip_multipart_objects, &throw_on_cancel_callback]
                 (const tbb::blocked_range<size_t> &range) {
                 float z              = zs_complex[range.begin()].second;
                 auto  it_layer_range = layer_range_first(print_object_regions.layer_ranges, z);
@@ -472,6 +487,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                     auto [z_idx, z] = zs_complex[zs_complex_idx];
                     it_layer_range = layer_range_next(print_object_regions.layer_ranges, it_layer_range, z);
                     const PrintObjectRegions::LayerRangeRegions &layer_range = *it_layer_range;
+                    const std::vector<bool> &printable = printable_volume_regions[it_layer_range - print_object_regions.layer_ranges.begin()];
                     {
                         std::vector<VolumeSlices*> &layer_range_regions_to_slices = layer_ranges_regions_to_slices[it_layer_range - print_object_regions.layer_ranges.begin()];
                         // Per volume_regions slices at thiz Z height.
@@ -491,7 +507,7 @@ static std::vector<std::vector<ExPolygons>> slices_to_regions(
                                 RegionSlice &parent_slice = temp_slices[region.parent];
                                 RegionSlice &this_slice   = temp_slices[idx_region];
                                 ExPolygons   source       = std::move(this_slice.expolygons);
-                                if (parent_slice.expolygons.empty()) {
+                                if (parent_slice.expolygons.empty() || ! printable[idx_region]) {
                                     this_slice  .expolygons.clear();
                                 } else {
                                     this_slice  .expolygons = intersection_ex(parent_slice.expolygons, source);

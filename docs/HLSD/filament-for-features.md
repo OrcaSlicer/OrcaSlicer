@@ -113,7 +113,9 @@ Several places need the set of filaments a print or plate will use before, or
 without, building the tool ordering. Each one derives it from the config with
 the same rules: a feature filament counts only while its feature prints, such
 as walls or a brim for the wall filaments, support for the support filaments,
-and a brim for the brim filament.
+and a brim for the brim filament. An object's own filament counts when a
+feature prints with it. An object that prints none of its features counts its
+outer wall filament, since its support can still print with it.
 
 - `Print::extruders()`: the G-code writer's filament list for by-object export,
   and validation.
@@ -128,7 +130,8 @@ and a brim for the brim filament.
   `append_model_object_printing_extruders()`.
 - `PartPlate::get_extruders_without_support()`: the same list without support,
   raft and brim, for the preview's layer slider.
-- `PartPlate::get_object_filament_extruders()`: the bed exclusion preview.
+- `PartPlate::get_object_filament_extruders()`: the bed exclusion preview and
+  auto-arrange, from `append_model_object_printing_extruders()`.
 - `project_used_filament_slots()` in `PublishSettingsDialog.cpp`: the filament
   slots a published project uses.
 

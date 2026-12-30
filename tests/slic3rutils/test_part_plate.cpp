@@ -255,12 +255,14 @@ TEST_CASE("A filament a modifier sets is a filament the plate uses only when the
     const auto [offset, expected] = GENERATE(table<Vec3d, std::vector<int>>({
         {Vec3d(2., 2., 2.), {1, 2}},
         {Vec3d(20., 20., 2.), {1}},
+        {Vec3d(2., 2., 10.), {1}},
     }));
     ObjectOnPlate on_plate;
     ModelVolume*  modifier = on_plate.object->add_volume(make_cube(5., 5., 5.), ModelVolumeType::PARAMETER_MODIFIER, false);
     modifier->set_offset(offset);
     modifier->config.set(key, 2);
     DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("belt_printer", GENERATE(false, true));
 
     CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
     CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
@@ -289,18 +291,25 @@ TEST_CASE("The plate's filaments without support list a feature filament a part 
     config.set("brim_width", 5.);
     config.set("brim_filament_id", 3);
 
-    CHECK(on_plate.plate.get_extruders_without_support(false, config, config) == std::vector<int>{1, 2});
+    CHECK(on_plate.plate.get_extruders_without_support(false, config, config, config) == std::vector<int>{1, 2});
     CHECK(on_plate.plate.get_extruders(false, config, config) == std::vector<int>{1, 2, 3});
 }
 
-TEST_CASE("The object's filament is not a filament the plate uses when a layer range covering the object sets another", "[PartPlate]")
+TEST_CASE("When a layer range covering the object sets another filament, the plate uses the object's filament only on a belt printer", "[PartPlate]")
 {
+    // A tilted belt slices the object to a greater height than the range covers.
+    const auto [belt_printer, expected] = GENERATE(table<bool, std::vector<int>>({
+        {false, {2}},
+        {true, {1, 2}},
+    }));
     ObjectOnPlate on_plate;
     on_plate.object->layer_config_ranges[{0., 10.}].set("extruder", 2);
     DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("belt_printer", belt_printer);
 
-    CHECK(on_plate.plate.get_extruders(false, config, config) == std::vector<int>{2});
-    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == std::vector<int>{2});
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_without_support(false, config, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
 }
 
 TEST_CASE("A layer range over the part of a sinking object below the bed is not a filament the plate uses", "[PartPlate]")
@@ -339,7 +348,7 @@ TEST_CASE("The plate's filaments without support leave out an outer wall filamen
     config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
     config.set("brim_width", 5.);
 
-    CHECK(on_plate.plate.get_extruders_without_support(false, config, config) == std::vector<int>{1});
+    CHECK(on_plate.plate.get_extruders_without_support(false, config, config, config) == std::vector<int>{1});
 }
 
 TEST_CASE("A brim filament is a filament the plate uses only when the brim prints", "[PartPlate]")
@@ -421,6 +430,128 @@ TEST_CASE("A layer range is a filament the plate uses when an instance on the pl
 
     CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
     CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
+TEST_CASE("The outer wall filament of a part with no wall loops is a filament the plate uses only when the alternate extra wall prints", "[PartPlate]")
+{
+    const auto [alternate_extra_wall, expected] = GENERATE(table<bool, std::vector<int>>({
+        {true, {1, 2}},
+        {false, {1}},
+    }));
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("wall_loops", 0);
+    on_plate.part->config.set("outer_wall_filament_id", 2);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set_key_value("sparse_infill_density", new ConfigOptionPercent(15.));
+    config.set("alternate_extra_wall", alternate_extra_wall);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
+TEST_CASE("The filament of an object that prints only support is a filament the plate uses", "[PartPlate]")
+{
+    // Filament 5 is past the last slot, so it prints as filament 1.
+    const auto [object_filament, expected] = GENERATE(table<int, std::vector<int>>({{2, {2}}, {5, {1}}}));
+    ObjectOnPlate on_plate;
+    on_plate.object->config.set("extruder", object_filament);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("wall_loops", 0);
+    config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0.));
+    config.set("top_shell_layers", 0);
+    config.set("bottom_shell_layers", 0);
+    config.set("enable_support", true);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
+TEST_CASE("The filament of a painted object that prints only support is a filament the plate uses", "[PartPlate]")
+{
+    ObjectOnPlate    on_plate;
+    TriangleSelector selector(on_plate.part->mesh());
+    selector.set_facet(0, EnforcerBlockerType::Extruder2);
+    REQUIRE(on_plate.part->mmu_segmentation_facets.set(selector));
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("wall_loops", 0);
+    config.set_key_value("sparse_infill_density", new ConfigOptionPercent(0.));
+    config.set("top_shell_layers", 0);
+    config.set("bottom_shell_layers", 0);
+    config.set("enable_support", true);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == std::vector<int>{1, 2});
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == std::vector<int>{1, 2});
+}
+
+TEST_CASE("A belt brim on a painted part without walls uses the painted filament when it is the lowest", "[PartPlate]")
+{
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("wall_loops", 0);
+    on_plate.part->config.set("outer_wall_filament_id", 3);
+    TriangleSelector selector(on_plate.part->mesh());
+    selector.set_facet(0, EnforcerBlockerType::Extruder2);
+    REQUIRE(on_plate.part->mmu_segmentation_facets.set(selector));
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("belt_printer", true);
+    config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+    config.set("brim_width", 5.);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == std::vector<int>{1, 2});
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == std::vector<int>{1, 2});
+}
+
+TEST_CASE("The top surface filament of a part with no top shells is a filament the plate uses when all solid ironing or a spiral vase prints with it", "[PartPlate]")
+{
+    const auto [ironing_type, spiral_mode, expected] = GENERATE(table<IroningType, bool, std::vector<int>>({
+        {IroningType::NoIroning, false, {1}},
+        {IroningType::TopSurfaces, false, {1}},
+        {IroningType::AllSolid, false, {1, 2}},
+        {IroningType::NoIroning, true, {1, 2}},
+    }));
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("top_surface_filament_id", 2);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("top_shell_layers", 0);
+    config.set("bottom_shell_layers", 3);
+    config.set_key_value("ironing_type", new ConfigOptionEnum<IroningType>(ironing_type));
+    config.set("spiral_mode", spiral_mode);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
+TEST_CASE("The bottom layers at the bed decide whether a spiral vase uses the top surface filament", "[PartPlate]")
+{
+    const auto [bottom_layers_at_the_bed, bottom_layers_above, expected] = GENERATE(table<int, int, std::vector<int>>({
+        {3, 0, {1, 2}},
+        {1, 3, {1}},
+    }));
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("top_surface_filament_id", 2);
+    on_plate.object->layer_config_ranges[{0., 0.3}].set("bottom_shell_layers", bottom_layers_at_the_bed);
+    on_plate.object->layer_config_ranges[{0., 0.3}].set("top_surface_filament_id", 1);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("top_shell_layers", 0);
+    config.set("bottom_shell_layers", bottom_layers_above);
+    config.set("spiral_mode", true);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
+TEST_CASE("The filaments an object is checked against bed exclusion with are the ones it prints with", "[PartPlate]")
+{
+    ObjectOnPlate on_plate;
+    on_plate.object->config.set("extruder", 2);
+    for (const char* key : {"outer_wall_filament_id", "inner_wall_filament_id", "sparse_infill_filament_id",
+                            "internal_solid_filament_id", "top_surface_filament_id", "bottom_surface_filament_id"})
+        on_plate.object->config.set(key, 1);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+
+    CHECK(PartPlate::get_object_filaments(*on_plate.object, config, config, config) == std::vector<int>{1});
+
+    on_plate.object->config.set("top_surface_filament_id", 3);
+    CHECK(PartPlate::get_object_filaments(*on_plate.object, config, config, config) == std::vector<int>{1, 3});
 }
 
 TEST_CASE("The support filament is a filament the plate uses when support is enforced for the first layers", "[PartPlate]")

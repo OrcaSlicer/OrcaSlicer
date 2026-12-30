@@ -169,9 +169,9 @@ public:
     coordf_t                    bridging_height_avg(const PrintConfig &print_config) const;
 
     // Collect 0-based extruder indices used to print this region's object.
-	void                        collect_object_printing_extruders(const Print &print, std::vector<unsigned int> &object_extruders) const;
+	void                        collect_object_printing_extruders(const PrintObject &object, std::vector<unsigned int> &object_extruders) const;
 	static void                 collect_object_printing_extruders(const PrintConfig &print_config, const PrintRegionConfig &region_config, const bool has_brim, std::vector<unsigned int> &object_extruders);
-	static void                 collect_object_printing_extruders(size_t num_extruders, const PrintRegionConfig &region_config, const bool has_brim, std::vector<unsigned int> &object_extruders);
+	static void                 collect_object_printing_extruders(size_t num_extruders, const PrintRegionConfig &region_config, const bool has_brim, const bool spiral_top_surface, std::vector<unsigned int> &object_extruders);
 
 // Methods modifying the PrintRegion's state:
 public:
@@ -336,6 +336,10 @@ public:
             auto it = lower_bound_by_predicate(this->volumes.begin(), this->volumes.end(), [id](const VolumeExtents &l) { return l.volume_id < id; });
             return it != this->volumes.end() && it->volume_id == id;
         }
+
+        // For each of volume_regions, whether it can print: a volume has to overlap the height range and a modifier its part too.
+        // A belt printer slices the object in another frame than its height ranges, so there a volume that only touches a range can print in it.
+        std::vector<bool> printable_volume_regions(bool belt_printer) const;
     };
 
     std::vector<std::unique_ptr<PrintRegion>>   all_regions;
@@ -1140,8 +1144,8 @@ public:
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     // Appends the 0-based filaments mo prints with, resolving its regions from the given print-wide defaults as apply() does.
-    // instance_trafo places mo as one of its instances, without the XY offset, and print_config gives the belt settings
-    // that decide whether the brim prints.
+    // instance_trafo places mo as one of its instances, without the XY offset, and print_config gives the belt and spiral vase
+    // settings that decide which features print.
     static void append_model_object_printing_extruders(const ModelObject &mo, const Transform3d &instance_trafo, const PrintConfig &print_config,
                                                        const PrintObjectConfig &default_object_config, const PrintRegionConfig &default_region_config,
                                                        size_t num_extruders, bool include_support_and_brim, std::vector<unsigned int> &extruders);

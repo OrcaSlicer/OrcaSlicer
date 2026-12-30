@@ -519,7 +519,8 @@ public:
                                    const DynamicPrintConfig* printer_config = nullptr) const;
     std::vector<int> get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config, bool expand_mixed_slots = true) const;
     std::vector<int> get_extruders_without_support(bool conside_custom_gcode = false) const;
-    std::vector<int> get_extruders_without_support(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config) const;
+    std::vector<int> get_extruders_without_support(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config,
+                                                   const DynamicPrintConfig& printer_config) const;
     // get used filaments from gcode result, 1 based idx
     std::vector<int> get_used_filaments();
     const std::vector<FilamentInfo>& get_slice_filaments_info() const { return slice_filaments_info; }
@@ -530,10 +531,12 @@ public:
     // produced a concrete plate-local assignment yet.
     std::vector<int> get_effective_exclusion_filament_maps(const DynamicConfig &g_config, size_t filament_count,
                                                            size_t extruder_count) const;
+    // The 1-based physical filaments any instance of object prints with, on or off the plate.
+    static std::vector<int> get_object_filaments(const ModelObject &object, const DynamicPrintConfig &glb_config,
+                                                 const DynamicPrintConfig &project_config, const DynamicPrintConfig &printer_config);
     // 1-based filament id -> 0-based nozzle/exclusion-region id for the
-    // object's current plate mapping. Includes every filament referenced by
-    // any model volume (including painted facets).
-    std::map<int, size_t> get_object_filament_extruders(const ModelObject &object, const DynamicConfig &g_config,
+    // object's current plate mapping, for the filaments of get_object_filaments().
+    std::map<int, size_t> get_object_filament_extruders(const ModelObject &object, const DynamicPrintConfig &g_config,
                                                         size_t extruder_count) const;
     bool check_filament_printable(const DynamicPrintConfig & config, wxString& error_message);
     bool check_tpu_printable_status(const DynamicPrintConfig & config, const std::vector<int> &tpu_filaments);

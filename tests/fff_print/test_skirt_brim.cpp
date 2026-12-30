@@ -24,6 +24,7 @@
 #include <string>
 #include "libslic3r/Model.hpp"
 #include <vector>
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 #include <string_view>
@@ -1114,6 +1115,77 @@ TEST_CASE("Belt brim on a multi-extruder object uses the wall filament, no doubl
 
     CHECK(belt_tools_for_role(gc, "brim") == std::set<int>{ 1 });   // filament 2 -> tool 1
     CHECK(role_passes(gc, "brim") == baseline);
+}
+
+// The object has no walls, so only the belt brim prints with filament 2.
+static DynamicPrintConfig belt_brim_on_wall_filament_config()
+{
+    return belt_brim_multifilament_config(2, {
+        { "brim_type",                  "outer_only" },
+        { "brim_width",                 0 },
+        { "leading_brim_length",        6 },
+        { "brim_object_gap",            0 },
+        { "brim_filament_id",           0 },
+        { "wall_loops",                 0 },
+        { "outer_wall_filament_id",     2 },
+        { "sparse_infill_filament_id",  1 },
+        { "internal_solid_filament_id", 1 },
+        { "bottom_surface_filament_id", 1 },
+    });
+}
+
+TEST_CASE("A belt brim that prints with the outer wall filament is in the print's filament list", "[SkirtBrim][belt]")
+{
+    const DynamicPrintConfig config = belt_brim_on_wall_filament_config();
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+
+    CHECK(belt_tools_for_role(gcode(print), "brim") == std::set<int>{ 1 });
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0, 1 });
+    CHECK(print.objects().front()->printing_extruders() == std::vector<unsigned int>{ 0, 1 });
+}
+
+TEST_CASE("A belt brim does not print with the filament of a modifier that only touches the object", "[SkirtBrim][belt]")
+{
+    const DynamicPrintConfig config = belt_brim_multifilament_config(2, {
+        { "brim_type",           "outer_only" },
+        { "brim_width",          0 },
+        { "leading_brim_length", 6 },
+        { "brim_object_gap",     0 },
+        { "brim_filament_id",    0 },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    ModelObject &object = *model.objects.front();
+    object.config.set("extruder", 2);
+    ModelVolume *modifier = object.add_volume(make_cube(5., 5., 5.), ModelVolumeType::PARAMETER_MODIFIER, false);
+    modifier->set_offset(Vec3d(5., 5., 20.));
+    modifier->config.set("extruder", 1);
+    print.apply(model, print.full_print_config());
+
+    CHECK(print.extruders() == std::vector<unsigned int>{ 1 });
+    CHECK(belt_tools_for_role(gcode(print), "brim") == std::set<int>{ 1 });
+}
+
+TEST_CASE("The temperature check of a by-object print includes the filament of a belt brim", "[SkirtBrim][belt]")
+{
+    const auto [second_filament_temperature, compatible] = GENERATE(table<std::string, bool>({ { "210", true }, { "250", false } }));
+    DynamicPrintConfig config = belt_brim_on_wall_filament_config();
+    config.set_deserialize_strict({
+        { "print_sequence",                "by object" },
+        { "nozzle_temperature",            "210," + second_filament_temperature },
+        { "nozzle_temperature_range_low",  "190,190" },
+        { "nozzle_temperature_range_high", "230,270" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+
+    const StringObjectException error = print.validate();
+    CHECK(error.string.empty() == compatible);
+    CHECK((error.type == STRING_EXCEPT_FILAMENTS_DIFFERENT_TEMP) == ! compatible);
 }
 
 // B - two objects offset ALONG the belt (Y, since the tilt is about X), each with its own
