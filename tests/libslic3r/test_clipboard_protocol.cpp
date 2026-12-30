@@ -7,6 +7,7 @@
 #include "slic3r/GUI/Clipboard/Core/ClipboardTransfer.hpp"
 #include "slic3r/GUI/Clipboard/Core/SelectionClipboard.hpp"
 #include "slic3r/GUI/Clipboard/Core/SelectionClipboardFilaments.hpp"
+#include "slic3r/GUI/Clipboard/Platform/SelectionClipboardTransportInternal.hpp"
 
 #include <optional>
 #include <stdexcept>
@@ -135,8 +136,8 @@ TEST_CASE("Table clipboard cells retain their column and two delimiters", "[Clip
 
 TEST_CASE("Native clipboard format names are preserved independently of the build platform", "[ClipboardProtocol]")
 {
-    constexpr auto mime = clipboard_format_names(ClipboardFormatFamily::Mime);
-    constexpr auto mac = clipboard_format_names(ClipboardFormatFamily::Pasteboard);
+    constexpr auto mime = GUI::clipboard_format_names(GUI::ClipboardFormatFamily::Mime);
+    constexpr auto mac = GUI::clipboard_format_names(GUI::ClipboardFormatFamily::Pasteboard);
     CHECK(mime.metadata == "application/x-orcaslicer-selection-metadata"sv);
     CHECK(mime.payload == "application/x-orcaslicer-selection-payload"sv);
     CHECK(mac.metadata == "com.orcaslicer.selection-metadata"sv);

@@ -8,22 +8,6 @@
 
 namespace Slic3r {
 
-enum class ClipboardFormatFamily { Mime, Pasteboard };
-
-struct ClipboardFormatNames
-{
-    const char* metadata;
-    const char* payload;
-};
-
-// Each backend chooses the family used by its native clipboard.
-constexpr ClipboardFormatNames clipboard_format_names(ClipboardFormatFamily family)
-{
-    return family == ClipboardFormatFamily::Pasteboard
-        ? ClipboardFormatNames{"com.orcaslicer.selection-metadata", "com.orcaslicer.selection-payload"}
-        : ClipboardFormatNames{"application/x-orcaslicer-selection-metadata", "application/x-orcaslicer-selection-payload"};
-}
-
 inline constexpr std::size_t clipboard_metadata_limit = 64U * 1024U;
 inline constexpr std::size_t clipboard_payload_limit = 256U * 1024U * 1024U;
 
