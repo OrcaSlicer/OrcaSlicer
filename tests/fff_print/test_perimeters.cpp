@@ -2662,6 +2662,44 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
     }
 }
 
+TEST_CASE("Sharp inner corners leave no tiny loops where Arachne walls cross (#4897)", "[Perimeters]")
+{
+    // Two plates of 2 mm. Four lines of 0.5 mm fill them, and the crossing would take more.
+    const bool one_wall_top = GENERATE(false, true);
+    CAPTURE(one_wall_top);
+    const auto tiny_walls = [one_wall_top](bool sharp_corners) {
+        DynamicPrintConfig config = base_config("arachne");
+        config.set_deserialize_strict({
+            { "wall_sharp_inner_corners", sharp_corners },
+            { "only_one_wall_top",        one_wall_top },
+            { "nozzle_diameter",          "0.4" },
+            { "line_width",               0.5 },
+            { "outer_wall_line_width",    0.5 },
+            { "inner_wall_line_width",    0.5 },
+        });
+        TriangleMesh along = make_cube(30., 2., 2.);
+        // A ramp at one end, so that every layer has some top surface.
+        for (stl_vertex &v : along.its.vertices)
+            if (one_wall_top && v.x() > 29.f && v.z() > 1.f)
+                v.x() = 20.f;
+        along.translate(0.f, 14.f, 0.f);
+        TriangleMesh across = make_cube(2., 30., 2.);
+        across.translate(14.f, 0.f, 0.f);
+        Print print;
+        Model model;
+        object_of_parts(print, model, config, { std::move(along), std::move(across) });
+
+        size_t tiny = 0;
+        for (const Layer *layer : print.objects().front()->layers())
+            for (const LayerRegion *region : layer->regions())
+                for (const ExtrusionEntity *wall : region->perimeters.flatten().entities)
+                    tiny += wall->length() < scaled<double>(3.);
+        return tiny;
+    };
+    CHECK(tiny_walls(false) > 0);
+    CHECK(tiny_walls(true) == 0);
+}
+
 // The small support perimeter speed changes only the speed of supports, so a modifier that sets it and nothing else
 // leaves the walls of the part shared.
 TEST_CASE("A modifier that changes only the small support perimeter speed leaves the walls shared", "[Perimeters]")

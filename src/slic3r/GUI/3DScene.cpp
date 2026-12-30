@@ -123,6 +123,14 @@ Slic3r::ColorRGBA adjust_color_for_rendering(const Slic3r::ColorRGBA &colors)
     return {colors.r(), colors.g(), colors.b(), alpha};
 }
 
+// The opacity that a filament of opacity `alpha` has in a thumbnail, for a dialog that recolors one.
+// thumbnail.fs draws with the same rule, keep the two in step.
+float thumbnail_opacity(float alpha)
+{
+    const float min_opacity = 0.2f;
+    return min_opacity + (1.0f - min_opacity) * alpha;
+}
+
 namespace Slic3r {
 
 

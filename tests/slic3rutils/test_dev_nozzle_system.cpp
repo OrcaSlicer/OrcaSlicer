@@ -18,6 +18,7 @@
 
 #include <wx/timer.h>
 
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
@@ -103,6 +104,29 @@ TEST_CASE("A hotend missing from a holder that is not connected is not reported 
     REQUIRE(not_connected != nullptr);
     CHECK(connected->IsToolLostInHolder());
     CHECK_FALSE(not_connected->IsToolLostInHolder());
+}
+
+TEST_CASE("An HT01 hotend stays separate from a Standard hotend of the same diameter", "[DevNozzleSystem][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    const json device = json::parse(R"({
+        "holder": { "info2": 16355, "stat": 0 },
+        "nozzle": { "info": [
+            {"addr_id": 6, "id": 22, "diameter": 0.4, "type": "HS01", "stat": 161},
+            {"addr_id": 7, "id": 23, "diameter": 0.4, "type": "HT01", "stat": 1}
+        ] }
+    })");
+    DevNozzleSystemParser::ParseV2_0(device, obj.GetNozzleSystem());
+
+    const DevNozzleSystem& system = *obj.GetNozzleSystem();
+    const DevNozzle* nozzle = rack_nozzle_at(system, 7);
+    REQUIRE(nozzle != nullptr);
+    const auto flow = nozzle->GetNozzleFlowType();
+    CHECK(DevNozzle::ToNozzleVolumeType(flow) == NozzleVolumeType::nvtTPU285);
+    CHECK(DevNozzle::ToNozzleFlowType(NozzleVolumeType::nvtTPU285) == flow);
+    CHECK(DevNozzle::GetNozzleFlowTypeString(flow) == "TPU285");
+    CHECK(DevNozzle::ToNozzleFlowString(flow) == "TPU285");
+    CHECK(system.GetNozzleGroups().size() == 2);
 }
 
 TEST_CASE("The reported tool type names a hotend, a cutter or a pen", "[DevNozzleSystem][H3C]")
