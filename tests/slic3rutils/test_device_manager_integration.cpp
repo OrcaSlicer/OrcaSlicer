@@ -5394,9 +5394,11 @@ TEST_CASE("A refused command the user asked for tells the printer's reason; anot
     reply("print", "set_extrusion_length", "20014", R"("result":0)");
     CHECK(object.last_command_refusal.empty());
 
-    // A start the printer refused says the print did not start.
+    // A start the printer refused says the print did not start, and tells once.
+    object.command_notice_presentations = 0;
     reply("print", "gcode_file", "20055", R"("result":-19,"reason":"printer already printing")");
     CHECK(object.last_command_refusal == opcp_refusal_notice("print.gcode_file", "printer already printing"));
+    CHECK(object.command_notice_presentations == 1);
     CHECK(opcp_refusal_notice("print.gcode_file", "") != opcp_refusal_notice("print.xyz_ctrl", ""));
     // So does a project's.
     reply("print", "project_file", "20056", R"("result":-19,"reason":"the archive holds no G-code for plate 2")");

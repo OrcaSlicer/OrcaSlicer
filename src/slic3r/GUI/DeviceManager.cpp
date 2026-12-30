@@ -5728,16 +5728,6 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
         parse_opcp_console_reply(jj);
         return;
     }
-    // A start the printer refuses starts nothing; the refusal is the only thing that tells the user
-    // (OPCP 07, Reply).
-    if (command == "project_file" || command == "gcode_file") {
-        if (OPCP::reply_failure(jj) < 0) {
-            const wxString notice = opcp_refusal_notice("print." + command, opcp_string(jj, "reason"));
-            if (!notice.empty())
-                notify_command_refused(notice, wxString(), feedback);
-        }
-        return;
-    }
     // The id the calibration pages key a slot by: a spool holder's or direct-connected rack's own
     // id, an AMS HT's or N3S unit's own id, else the slot's pair.
     const auto calibration_tray_id = [this](int ams_id, int slot_id) {
