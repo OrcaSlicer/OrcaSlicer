@@ -89,7 +89,9 @@
 #define DIMMED_TEXT_COLOUR wxColour("#6B6B6B")
 #define DIVIDER_COLOUR wxColour("#EEEEEE")
 #define DEFAULT_PROMPT_TEXT_COLOUR wxColour("#ACACAC")
+#define GRID_COLUMN_GAP 20
 #define GRID_CHECKBOX_WRAP_WIDTH 400 // this decides max width of grid. multiplies with 3 columns
+#define GRID_MAX_WIDTH (3 * GRID_CHECKBOX_WRAP_WIDTH + 2 * GRID_COLUMN_GAP + 20) // 3 x columns, 2 x gaps and room for a vertical scrollbar
 
 using json = nlohmann::json;
 
@@ -387,8 +389,7 @@ static void set_text_style(wxWindow *w, const wxFont &font = Label::Body_14, con
 
 static wxGridSizer* create_grid_sizer(wxWindow *parent, int cols = 3)
 {
-    const int gap = parent->FromDIP(3);
-    auto *grid = new wxFlexGridSizer(cols, gap, gap);
+    auto *grid = new wxFlexGridSizer(cols, parent->FromDIP(3), parent->FromDIP(GRID_COLUMN_GAP));
     grid->SetFlexibleDirection(wxVERTICAL);             // each row is as tall as its tallest item
     grid->SetNonFlexibleGrowMode(wxFLEX_GROWMODE_ALL);  // columns share the width equally
     for (int c = 0; c < cols; ++c)
@@ -1614,7 +1615,7 @@ void CreateFilamentPresetDialog::update_dialog_size()
     int other_parts_height     = GetSize().GetHeight() - m_scrolled_preset_panel->GetSize().GetHeight() + FromDIP(12);
     int max_safe_scroll_height = max_available_height - other_parts_height;
 
-    fit_scrolled_list(m_scrolled_preset_panel, wxSize(FromDIP(3 * GRID_CHECKBOX_WRAP_WIDTH + 30), max_safe_scroll_height));
+    fit_scrolled_list(m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), max_safe_scroll_height));
 
     Layout();
     Fit();
@@ -2405,7 +2406,7 @@ void CreatePrinterPresetDialog::update_preset_list_size()
     m_scrolled_preset_window->Freeze();
     m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1));
     m_preset_template_panel->SetSizerAndFit(m_filament_sizer);
-    fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(3 * GRID_CHECKBOX_WRAP_WIDTH + 30, 600)));
+    fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
     m_page2->SetSizerAndFit(m_page2_sizer);
     Layout();
     Fit();
