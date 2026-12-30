@@ -138,6 +138,8 @@ public:
 	void select_machine(std::string machine_sn);
     // Resets the selected printer's calibration results and syncs the sidebar, without the Device tab.
     static void on_machine_selected(MachineObject* obj);
+    // Runs for each message from a printer, also while the Device tab is hidden and its timer is stopped.
+    static void on_machine_report(const MachineObject* obj);
     void on_timer(wxTimerEvent& event);
     void on_select_printer(wxCommandEvent& event);
     void on_printer_clicked(wxMouseEvent &event);

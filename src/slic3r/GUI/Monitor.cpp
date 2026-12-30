@@ -362,6 +362,13 @@ void MonitorPanel::select_machine(std::string machine_sn)
 }
 
 
+void MonitorPanel::on_machine_report(const MachineObject* obj)
+{
+    MonitorPanel* monitor = if_built();
+    if (monitor && monitor->m_status_info_panel)
+        monitor->m_status_info_panel->close_resolved_error_dialog(obj);
+}
+
 void MonitorPanel::on_timer(wxTimerEvent& event)
 {
     // MediaPlayCtrl may yield the event loop while it joins its camera worker
