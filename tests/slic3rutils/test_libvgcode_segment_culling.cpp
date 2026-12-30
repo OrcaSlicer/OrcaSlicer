@@ -112,6 +112,22 @@ TEST_CASE("The box of a chunk encloses the extrusions of its segments", "[Libvgc
     }
 }
 
+TEST_CASE("The box of a short vertical extrusion encloses its caps", "[Libvgcode]")
+{
+    // less than a thousandth of a millimeter up, and wide enough for the caps to reach further than half its height
+    std::vector<PathVertex> vertices;
+    add_path(vertices, 0, EGCodeExtrusionRole::ExternalPerimeter, 0.0f, 0.0f, 1);
+    vertices[1].position[2] += 0.0009f;
+    for (PathVertex& v : vertices)
+        v.width = 0.6f;
+
+    const std::vector<SegmentChunk> chunks = chunks_of(vertices, vertices.size());
+    REQUIRE(chunks.size() == 1);
+    // the caps extend the segment by half its width, from the middle of its height
+    CHECK(chunks[0].box[0][2] <= vertices[0].position[2] - 0.5f * LAYER_HEIGHT - 0.3f);
+    CHECK(chunks[0].box[1][2] >= vertices[1].position[2] - 0.5f * LAYER_HEIGHT + 0.3f);
+}
+
 TEST_CASE("A long infill is not in one chunk with the walls around it", "[Libvgcode]")
 {
     const std::vector<PathVertex> vertices = walls_and_infill(5);

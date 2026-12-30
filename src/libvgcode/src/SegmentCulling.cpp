@@ -10,7 +10,6 @@
 #include <array>
 #include <cassert>
 #include <cfloat>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -47,7 +46,7 @@ static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, flo
     AABox box;
     const float across = width + 0.5f * height + bias;
     // the caps and the turned sides of a sloped segment reach further up
-    const bool level = std::abs(pos_b[2] - pos_a[2]) < 1e-3f;
+    const bool level = pos_b[2] == pos_a[2];
     const float upwards = (level ? 0.25f * width + 0.5f * height : width + height) + bias;
     const Vec3 margin = { across, across, upwards };
     for (size_t i = 0; i < 3; ++i) {
