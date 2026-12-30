@@ -4741,14 +4741,15 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
         if (!(item->type&(itObject | itVolume | itInstance)))
             continue;
         if (item->type&itObject) {
-            // refresh after del_object
-            need_update = true;
             bool refresh_immediately = false;
             bool was_cut = object(item->obj_idx)->is_cut();
             // For variable layer height, the size of layer data is larger than 4
             bool vari_layer_height = (object(item->obj_idx)->layer_height_profile.get().size() > 4);
+            // Refused or cancelled: stop here, but still show below what is deleted already.
             if (!del_object(item->obj_idx, refresh_immediately))
-                return;
+                break;
+            // refresh after del_object
+            need_update = true;
             m_objects_model->Delete(m_objects_model->GetItemById(item->obj_idx));
             if (was_cut)
                 update_lock_icons_for_model();
@@ -4759,7 +4760,7 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
         }
         else {
             if (!del_subobject_from_object(item->obj_idx, item->sub_obj_idx, item->type))
-                return; //continue;
+                break;
             if (item->type&itVolume) {
                 m_objects_model->Delete(m_objects_model->GetItemByVolumeId(item->obj_idx, item->sub_obj_idx));
                 // BBS
@@ -4795,6 +4796,7 @@ void ObjectList::delete_from_model_and_list(const std::vector<ItemForDelete>& it
 
     m_prevent_list_events = true;
     part_selection_changed();
+    m_prevent_list_events = false;
 }
 
 void ObjectList::update_lock_icons_for_model()
