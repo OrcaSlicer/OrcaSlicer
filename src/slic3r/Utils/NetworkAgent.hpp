@@ -6,6 +6,7 @@
 
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
+#include "CameraStream.hpp"
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "IPrinterFileOperations.hpp"
@@ -250,6 +251,9 @@ public:
     std::vector<CameraInfo> get_cameras() const;
     int get_selected_camera_index() const;
     bool select_camera(int index);
+    CameraAcquisition camera_acquisition() const;
+    CameraDescriptor describe_camera(CameraStreamMode reported, const CameraDeviceSnapshot& snapshot) const;
+    CameraPlan plan_camera_stream(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options) const;
     std::string to_orca_filament_id(const std::string& printer_filament_id) const;
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);

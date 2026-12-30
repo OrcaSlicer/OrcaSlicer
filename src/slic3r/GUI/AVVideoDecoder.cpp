@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <assert.h>
-#include "slic3r/GUI/Printer/BambuTunnel.h"
 #include <cstdio>
 #include <cstring>
 #include <cstddef>
@@ -31,10 +30,9 @@ AVVideoDecoder::~AVVideoDecoder()
         avcodec_free_context(&codec_ctx_);
 }
 
-int AVVideoDecoder::open(Bambu_StreamInfo const &info)
+int AVVideoDecoder::open(AVCodecID codec_id)
 {
-    auto codec_id = info.sub_type == AVC1 ? AV_CODEC_ID_H264 : AV_CODEC_ID_MJPEG;
-    auto codec    = avcodec_find_decoder(codec_id);
+    auto codec = avcodec_find_decoder(codec_id);
     if (codec == nullptr) {
         fprintf(stderr, "AVVideoDecoder: unsupported codec!\n");
         return -1; // Codec not found
@@ -72,7 +70,7 @@ int AVVideoDecoder::open(AVCodecParameters const &parameters)
     return frame_ == nullptr ? -1 : 0;
 }
 
-int AVVideoDecoder::decode(const Bambu_Sample &sample)
+int AVVideoDecoder::decode(const uint8_t *buffer, int size)
 {
     int ret = -1;
     AVPacket *pkt = av_packet_alloc();
@@ -80,13 +78,13 @@ int AVVideoDecoder::decode(const Bambu_Sample &sample)
         return ret;
     }
 
-    ret = av_new_packet(pkt, sample.size);
+    ret = av_new_packet(pkt, size);
     if (ret != 0) {
         av_packet_free(&pkt);
         return ret;
     }
 
-    memcpy(pkt->data, sample.buffer, size_t(sample.size));
+    memcpy(pkt->data, buffer, size_t(size));
 
     ret = avcodec_send_packet(codec_ctx_, pkt);
     if (ret == 0) {

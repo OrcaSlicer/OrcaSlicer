@@ -51,6 +51,7 @@
 #include <wx/datetime.h>
 #include <wx/arrstr.h>
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/Printer/BambuCameraUrl.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include <wx/image.h>
 #include <cstdio>
@@ -1770,9 +1771,6 @@ bool SendToPrinterDialog::Show(bool show)
 
     return DPIDialog::Show(show);
 }
-
-extern wxString hide_passwd(wxString url, std::vector<wxString> const &passwords);
-extern void     refresh_agora_url(char const *device, char const *dev_ver, char const *channel, void *context, void (*callback)(void *context, char const *url));
 
 void SendToPrinterDialog::GetConnection()
 {

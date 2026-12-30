@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <exception>
 #include <functional>
+#include "CameraStream.hpp"
 #include "IPrinterFileOperations.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "libslic3r/MachineTopology.hpp"
@@ -1373,6 +1374,32 @@ bool NetworkAgent::select_camera(int index)
     if (m_printer_agent)
         return m_printer_agent->select_camera(index);
     return false;
+}
+
+CameraAcquisition NetworkAgent::camera_acquisition() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->camera_acquisition();
+    return CameraAcquisition::Reported;
+}
+
+CameraDescriptor NetworkAgent::describe_camera(CameraStreamMode reported, const CameraDeviceSnapshot& snapshot) const
+{
+    if (m_printer_agent)
+        return m_printer_agent->describe_camera(reported, snapshot);
+    CameraDescriptor descriptor;
+    descriptor.mode = reported;
+    return descriptor;
+}
+
+CameraPlan NetworkAgent::plan_camera_stream(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options) const
+{
+    if (m_printer_agent)
+        return m_printer_agent->plan_camera_stream(snapshot, options);
+    CameraPlan plan;
+    plan.action = CameraFailure{CameraProblem::NotConnected};
+    plan.skip_local_next = options.skip_local;
+    return plan;
 }
 
 int NetworkAgent::request_bind_ticket(std::string* ticket)

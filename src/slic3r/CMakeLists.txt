@@ -611,12 +611,25 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
     GUI/Printer/AgentFileBackend.cpp
+    GUI/Printer/BambuCameraBackend.hpp
+    GUI/Printer/BambuCameraUrl.cpp
+    GUI/Printer/BambuCameraUrl.hpp
     GUI/Printer/BambuFileBackend.cpp
+    GUI/Printer/BambuTunnelBackend.cpp
+    GUI/Printer/BambuVirtualCamera.cpp
+    GUI/Printer/CameraPlaybackBackend.cpp
+    GUI/Printer/CameraPlaybackPolicy.cpp
+    GUI/Printer/CameraPlaybackPolicy.hpp
+    GUI/Printer/CameraSource.cpp
+    GUI/Printer/CameraSource.hpp
+    GUI/Printer/FfmpegBackend.cpp
+    GUI/Printer/ICameraPlaybackBackend.hpp
     GUI/Printer/IPrinterFileBackend.hpp
     GUI/Printer/PrinterFileSystem.cpp
     GUI/Printer/PrinterFileSystem.h
     GUI/Printer/StaticBambuLib.cpp
     GUI/Printer/StaticBambuLib.hpp
+    GUI/Printer/VirtualCameraTools.hpp
     GUI/PrinterWebView.cpp
     GUI/PrinterWebViewHandler.cpp
     GUI/PrinterWebViewHandler.hpp
@@ -1008,10 +1021,13 @@ set(SLIC3R_GUI_SOURCES
     Utils/MoonrakerOpcp.hpp
     Utils/BBLCloudServiceAgent.cpp
     Utils/BBLCloudServiceAgent.hpp
+    Utils/BBLCameraBackend.hpp
     Utils/BBLPrinterAgent.cpp
     Utils/BBLPrinterAgent.hpp
+    Utils/BBLPrinterCamera.cpp
     Utils/BBLNetworkPlugin.cpp
     Utils/BBLNetworkPlugin.hpp
+    Utils/CameraStream.hpp
     Utils/OrcaMqttConnection.cpp
     Utils/OrcaMqttConnection.hpp
     Utils/Obico.cpp

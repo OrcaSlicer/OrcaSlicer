@@ -9,7 +9,7 @@
 #define MediaPlayCtrl_h
 
 #include "WebRtcMediaController.hpp"
-#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/CameraStream.hpp"
 
 #include <wx/gdicmn.h>
 #include <wx/mediactrl.h>
@@ -43,7 +43,7 @@ class MachineObject;
 
 namespace GUI {
 
-// Whether a printer agent's camera plays the URL the agent gives (HTTP, HTTPS, snapshot or RTSP), not a Bambu Lab tunnel
+// Whether a printer agent's camera plays the URL the agent gives (HTTP, HTTPS, snapshot or RTSP)
 bool plays_agent_camera_url(CameraStreamMode mode);
 
 class MediaPlayCtrl : public wxPanel
@@ -91,14 +91,10 @@ private:
 
     void on_show_hide(wxShowEvent & evt);
 
-    // The picture shown before the camera plays: Bambu's for a Bambu printer preset, Orca's otherwise.
+    // The picture shown before the camera plays, following the selected printer preset's vendor.
     void update_idle_image();
 
     void media_proc();
-
-    static bool start_stream_service(bool *need_install = nullptr);
-
-    static bool get_stream_url(std::string *url = nullptr);
 
     CameraStreamMode current_mode() const;
     void set_active_media_controller(CameraStreamMode mode);
@@ -126,23 +122,17 @@ private:
     bool m_web_user_stopped = false;
     wxMediaState m_last_state = MEDIASTATE_IDLE;
     std::string m_machine;
-    int m_lan_proto = 0;
-    std::string m_lan_ip;
-    std::string m_lan_user;
-    std::string m_lan_passwd;
-    std::string m_dev_ver;
-    std::string m_tutk_state;
+    CameraDeviceSnapshot m_camera_snapshot;
+    std::string m_camera_backend_id;
     bool m_camera_exists = false;
-    bool m_lan_mode = false;
-    int m_remote_proto = 0;
-    bool m_device_busy = false;
-    bool m_disable_lan = false;
+    bool m_skip_local_next = false;
     wxString m_url;
 
     struct MediaTask {
         wxString command;
         IMediaController *controller = nullptr;
         std::function<void()> run; // for the "<run>" command
+        std::string backend_id;
     };
     std::deque<MediaTask> m_tasks;
     boost::mutex m_mutex;

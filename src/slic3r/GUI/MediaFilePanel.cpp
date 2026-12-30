@@ -17,6 +17,7 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/StaticBox.hpp"
 #include "Widgets/TextInput.hpp"
+#include "Printer/BambuCameraUrl.hpp"
 #include "Printer/PrinterFileSystem.h"
 #include "format.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -767,9 +768,6 @@ void MediaFilePanel::modeChanged(wxCommandEvent& e1)
     b->SetValue(true);
     m_last_mode = mode;
 }
-
-extern wxString hide_passwd(wxString url, std::vector<wxString> const &passwords);
-extern void refresh_agora_url(char const *device, char const *dev_ver, char const *channel, void *context, void (*callback)(void *context, char const *url));
 
 void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
 {

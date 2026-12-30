@@ -3,6 +3,7 @@
 
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "CameraStream.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "IPrinterFileOperations.hpp"
 #include <string>
@@ -146,15 +147,6 @@ enum class FilamentSyncMode {
     pull          ///< On-demand fetch via REST API (blocking call)
 };
 
-enum class CameraStreamMode {
-    none = 0,
-    http,  // LAN or Cloud
-    https, // LAN or Cloud over TLS
-    rtsp,  // LAN only
-    webrtc, // Cloud only
-    http_snapshot // HTTP endpoint returning one image per request
-};
-
 // Private vendor camera/file transport selection for the device layer. It is telemetry kept
 // outside canonical status and must never be serialized into status, replies or logs. The string
 // values use the vendor's legacy transport tokens ("none", "disabled", "local", "rtsps", "rtsp";
@@ -175,30 +167,6 @@ struct PrinterPrivateTransportState {
 // it (`relay_code` is the Cloud's code, `command` the "<namespace>.<command>" it names).
 using OnRelayErrorFn = std::function<void(std::string relay_code, std::string command)>;
 
-
-// How a camera is mounted: its picture is turned clockwise by rotation degrees (0, 90, 180 or 270), then mirrored, as
-// Moonraker's webcam settings and the web frontends have it
-struct CameraOrientation {
-    int  rotation        = 0;
-    bool flip_horizontal = false;
-    bool flip_vertical   = false;
-
-    bool is_identity() const { return rotation == 0 && !flip_horizontal && !flip_vertical; }
-    bool operator==(const CameraOrientation& other) const
-    {
-        return rotation == other.rotation && flip_horizontal == other.flip_horizontal && flip_vertical == other.flip_vertical;
-    }
-    bool operator!=(const CameraOrientation& other) const { return !(*this == other); }
-};
-
-// One of a printer's cameras, as an agent with several lists them
-struct CameraInfo {
-    std::string       name; // shown in the camera picker; empty for the picker to number it
-    std::string       uid;  // stable across connections, to remember the user's choice, and never shown
-    CameraStreamMode  mode = CameraStreamMode::none;
-    std::string       url;
-    CameraOrientation orientation;
-};
 
 /**
  * IPrinterAgent - Interface for printer operations.
@@ -734,6 +702,40 @@ public:
     virtual int get_selected_camera_index() const { return 0; }
     // Selects the camera at index of get_cameras(); returns whether the selection changed
     virtual bool select_camera(int /*index*/) { return false; }
+
+    // Whether this agent reports a ready stream URL or plans the camera stream from the
+    // device snapshot it was given. Only requested agents implement plan_camera_stream().
+    virtual CameraAcquisition camera_acquisition() const { return CameraAcquisition::Reported; }
+
+    // Describes the camera chosen for one reported mode. The default keeps the reported
+    // URL, WebRTC and no-camera behavior of the single-camera getters.
+    virtual CameraDescriptor describe_camera(CameraStreamMode reported, const CameraDeviceSnapshot& snapshot) const
+    {
+        CameraDescriptor descriptor;
+        descriptor.mode = reported;
+        if (reported == CameraStreamMode::none)
+            return descriptor;
+        if (reported == CameraStreamMode::webrtc) {
+            descriptor.exists = snapshot.attached;
+            descriptor.enabled = snapshot.attached;
+            return descriptor;
+        }
+        descriptor.url = get_camera_url();
+        descriptor.orientation = get_camera_orientation();
+        descriptor.exists = !descriptor.url.empty();
+        descriptor.enabled = snapshot.attached && descriptor.exists;
+        return descriptor;
+    }
+
+    // Plans how to open the camera from a device snapshot. Only requested agents use this;
+    // reported agents keep their get_camera_stream_mode()/get_camera_url() contract.
+    virtual CameraPlan plan_camera_stream(const CameraDeviceSnapshot&, const CameraOpenOptions& options) const
+    {
+        CameraPlan plan;
+        plan.action = CameraFailure{CameraProblem::NotConnected};
+        plan.skip_local_next = options.skip_local;
+        return plan;
+    }
 
     /**
      * Get the web interface URL of the printer with the given device id, for opening its own page.

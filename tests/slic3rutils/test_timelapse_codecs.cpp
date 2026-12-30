@@ -5,7 +5,6 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TexturePainting.hpp"
 #include "slic3r/GUI/AVVideoDecoder.hpp"
-#include "slic3r/GUI/Printer/BambuTunnel.h"
 
 #include <atomic>
 #include <cstddef>
@@ -77,16 +76,9 @@ TEST_CASE("JPEG texture decoding coexists with thumbnails and video frames", "[T
 
     // Exercise Orca's real FFmpeg decoder and its platform display conversion.
     AVVideoDecoder decoder;
-    Bambu_StreamInfo info{};
-    info.type = VIDE;
-    info.sub_type = MJPG;
-    info.format_type = video_jpeg;
-    REQUIRE(decoder.open(info) == 0);
-    Bambu_Sample sample{};
-    sample.size = static_cast<int>(jpeg->size);
-    sample.buffer = bytes;
+    REQUIRE(decoder.open(AV_CODEC_ID_MJPEG) == 0);
     for (int i = 0; i < iterations; ++i) {
-        REQUIRE(decoder.decode(sample) == 0);
+        REQUIRE(decoder.decode(bytes, static_cast<int>(jpeg->size)) == 0);
         wxImage image;
         REQUIRE(decoder.toWxImage(image, wxSize(width, height)));
         REQUIRE(image.IsOk());
