@@ -131,8 +131,6 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     const double width            = opt_float("prime_tower_width");
     const double prime_volume     = opt_float("prime_volume");
     // Type1 spaces its purge lines by prime_tower_infill_gap, Type2 by wipe_tower_extra_spacing.
-    // Type2's extra flow cancels out of the depth: the line length is divided by it and the row
-    // pitch multiplied by it (WipeTower2::get_wipe_depth).
     const double extra_spacing    = opt_float(type1 ? "prime_tower_infill_gap" : "wipe_tower_extra_spacing") / 100.;
     const double rib_width        = opt_float("wipe_tower_rib_width");
     const double extra_rib_length = opt_float("wipe_tower_extra_rib_length");
@@ -166,11 +164,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     double purge_volume = prime_volume;
     for (const unsigned int id : filament_ids)
         purge_volume = std::max(purge_volume, float_at("filament_minimal_purge_on_wipe_tower", id, 0.));
-    double volume = purge_volume * double(purge_count);
+    std::vector<float> wipe_volumes;
     // Single-extruder multi-material purges the flush matrix instead of the prime volume.
-    const bool semm_flush = opt_bool("purge_in_prime_tower") && opt_bool("single_extruder_multi_material");
-    if (semm_flush)
-        volume = WipeTower2::estimate_semm_flush_volume(config, filaments_cnt);
+    if (!type1 && purge_count > 0 && opt_bool("purge_in_prime_tower") && opt_bool("single_extruder_multi_material"))
+        wipe_volumes = WipeTower2::estimate_semm_flush_volumes(config, filament_ids);
+    wipe_volumes.resize(purge_count, wipe_volumes.empty() ? float(purge_volume) : *std::max_element(wipe_volumes.begin(), wipe_volumes.end()));
+    const float extra_flow  = float(opt_float("wipe_tower_extra_flow") / 100.);
+    auto        type2_depth = [&](double tower_width) {
+        return WipeTower2::estimate_tower_depth(wipe_volumes, float(tower_width), float(layer_height), float(nozzle_diameter), extra_flow, float(extra_spacing));
+    };
 
     // The Type1 planner wipes each filament's own prime volume after changing to it, in a block
     // per adhesiveness category. On a two-nozzle printer the leaving filament is also rammed at
@@ -214,11 +216,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         if (!purges.empty())
             side = WipeTower::estimate_rib_tower_bbox_side(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), float(rib_width), float(extra_rib_length), float(max_object_height), configured_line_width);
         else {
-            // Type2 squares the tower from its purge volume; Type1 with no purge list (a lone
-            // filament kept for timelapse or wrapping) sizes for the idle depth.
-            const bool   has_purge = !type1 && volume > EPSILON;
-            const double square    = has_purge ? std::sqrt(volume / layer_height * extra_spacing) : idle_depth;
-            side = WipeTower::rib_footprint_side(float(square), float(square), float(rib_width), float(extra_rib_length), float(max_object_height));
+            // Type2 squares the tower from its purges, then lays them again at the new width. With
+            // nothing to purge (a lone filament kept for timelapse or wrapping) size for the idle depth.
+            double square = idle_depth;
+            double depth  = idle_depth;
+            if (!type1 && purge_count > 0) {
+                square = std::ceil(std::sqrt(type2_depth(width) * width) / perimeter_width) * perimeter_width;
+                depth  = type2_depth(square);
+            }
+            side = WipeTower::rib_footprint_side(float(square), float(depth), float(rib_width), float(extra_rib_length), float(max_object_height));
         }
         footprint.width = footprint.depth = side;
     } else {
@@ -228,11 +234,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
             // leading perimeter width.
             depth = purges.empty() ? idle_depth : std::max(min_depth + perimeter_width, double(WipeTower::estimate_tower_blocks_depth(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), configured_line_width)));
         } else {
-            depth = volume / (layer_height * width);
-            // The flush volumes already hold the spacing between wipes.
-            if (!semm_flush)
-                depth *= extra_spacing;
-            depth = std::max(min_depth, depth);
+            depth = std::max(min_depth, double(type2_depth(width)));
         }
         footprint.width = width;
         footprint.depth = depth;

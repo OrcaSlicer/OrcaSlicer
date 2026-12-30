@@ -706,7 +706,7 @@ TEST_CASE("Overhang metadata resets across wipe tower toolchanges", "[WipeTower]
 // so the two-filament shape gives the outer wall the second one.
 static DynamicPrintConfig tower_estimate_config(const char *wall_type, unsigned int filaments = 2)
 {
-    // 100 mm3 per purge on a 50 mm wide tower: one purge is 100/(layer_height * 50) of depth.
+    // 100 mm3 per purge on a 50 mm wide tower.
     return multifilament_config(filaments, {
         { "outer_wall_filament_id",         filaments == 2 ? "2" : "1" },
         { "enable_prime_tower",             "1"       },
@@ -775,11 +775,11 @@ TEST_CASE("The tower is sized for the thinnest layer any object on the plate is 
     Model model;
     init_print({ cube(20), cube(20) }, print, model, config, &overrides);
 
-    // One purge at 0.1 mm: 100 / (0.1 * 50) = 20 mm, above the 20 mm-tall tower's stability
-    // floor. At the preset's 0.2 mm it would be half that, so the two are easy to tell apart.
+    // One purge at 0.1 mm: 44 rows of 0.5 mm and one line width, above the 20 mm-tall tower's stability
+    // floor. At the preset's 0.2 mm it would be about half that, so the two are easy to tell apart.
     const float floor_20mm = WipeTower::get_limit_depth_by_height(20.f);
     REQUIRE(floor_20mm < 10.f);
-    CHECK_THAT(print.wipe_tower_data(2).depth, Catch::Matchers::WithinAbs(20., 1e-4));
+    CHECK_THAT(print.wipe_tower_data(2).depth, Catch::Matchers::WithinAbs(22.5, 1e-4));
 }
 
 TEST_CASE("A tower a thinner layer grows past the bed is moved when sliced instead of refused", "[WipeTower]")
@@ -1645,6 +1645,52 @@ static std::pair<float, float> two_nozzle_type2_tower_depths(double filament_cha
     const float estimated = print.wipe_tower_data(2).depth;
     print.process();
     return { estimated, print.wipe_tower_data().depth };
+}
+
+// The depth a Type 2 tower of a single-extruder print that purges in the tower is estimated at, and the
+// depth it is printed with. Three filaments print on every layer, with flush volumes that depend on the order.
+static std::pair<float, float> semm_type2_tower_depths(const char *wall_type, const char *width, const char *extra_flow,
+                                                       const char *extra_spacing, const char *flush_multiplier)
+{
+    DynamicPrintConfig config = tower_estimate_config(wall_type, 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                "type2" },
+        { "purge_in_prime_tower",           "1" },
+        { "single_extruder_multi_material", "1" },
+        { "enable_filament_ramming",        "0" },
+        { "printable_area",                 "0x0,1000x0,1000x1000,0x1000" },
+        { "wipe_tower_x",                   "300" },
+        { "wipe_tower_y",                   "100" },
+        { "flush_volumes_matrix",           "0,150,120,500,0,250,450,200,0" },
+        { "flush_multiplier",               flush_multiplier },
+        { "prime_tower_width",              width },
+        { "wipe_tower_extra_flow",          extra_flow },
+        { "wipe_tower_extra_spacing",       extra_spacing } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } }, { { "extruder", "3" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10), cube(10) }, print, model, config, &overrides);
+    const float estimated = print.wipe_tower_data(3).depth;
+    print.process();
+    return { estimated, print.wipe_tower_data().depth };
+}
+
+TEST_CASE("A Type 2 tower that purges the flush volumes is estimated at the size it is printed", "[WipeTower][Regression]")
+{
+    // A narrow tower loses a large part of its width to the walls, and the extra spacing applies to the
+    // flush volumes too. An estimate below the printed depth accepts a place the slice then refuses (#18395).
+    const auto [wall_type, width, extra_flow, extra_spacing, multiplier] = GENERATE(table<const char *, const char *, const char *, const char *, const char *>({
+        { "cone",      "10", "200%", "100%", "0.3" },
+        { "cone",      "10", "200%", "100%", "1" },
+        { "rectangle", "45", "100%", "100%", "1" },
+        { "rectangle", "45", "100%", "150%", "1" },
+        { "rib",       "45", "100%", "100%", "1" } }));
+    CAPTURE(wall_type, width, extra_flow, extra_spacing, multiplier);
+    auto [estimated, printed] = semm_type2_tower_depths(wall_type, width, extra_flow, extra_spacing, multiplier);
+    CAPTURE(estimated, printed);
+    CHECK(estimated + 1e-4 >= printed);
+    // The last purge of a layer is shortened by what the tower walls print, which the estimate leaves out.
+    CHECK(estimated <= 1.15 * printed);
 }
 
 TEST_CASE("A two-nozzle Type2 tower is sized without the filament change length", "[WipeTower]")

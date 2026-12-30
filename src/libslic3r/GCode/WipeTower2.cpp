@@ -2255,19 +2255,42 @@ std::vector<std::vector<float>> WipeTower2::extract_wipe_volumes(const ConfigBas
     return wipe_volumes;
 }
 
-float WipeTower2::estimate_semm_flush_volume(const ConfigBase& config, size_t filaments_cnt)
+std::vector<float> WipeTower2::estimate_semm_flush_volumes(const ConfigBase& config, const std::vector<unsigned int>& filament_ids)
 {
     const std::vector<std::vector<float>> wipe_volumes = extract_wipe_volumes(config);
-    if (wipe_volumes.empty()) // an empty flush matrix would make the average below 0/0
-        return 0.f;
-    float maximum = 0.f;
-    for (const std::vector<float> &v : wipe_volumes)
-        maximum += *std::max_element(v.begin(), v.end());
-    maximum = maximum * filaments_cnt / wipe_volumes.size();
+    if (wipe_volumes.empty() || filament_ids.empty())
+        return {};
+    // An empty plate is sized for filaments the matrix may not hold yet.
+    auto volume = [&wipe_volumes](unsigned int from, unsigned int to) {
+        const size_t last = wipe_volumes.size() - 1;
+        return wipe_volumes[std::min<size_t>(from, last)][std::min<size_t>(to, last)];
+    };
 
-    // Orca: it's overshooting a bit, so let's reduce it a bit
-    maximum *= 0.6;
-    return maximum;
+    // The tool ordering starts a layer on the filament the previous one ended with and keeps the flush
+    // low. Which filament that is changes from layer to layer, so take the start that flushes the most.
+    std::vector<float> worst;
+    float              worst_total = -1.f;
+    for (size_t start = 0; start < filament_ids.size(); ++start) {
+        std::vector<unsigned int> remaining = filament_ids;
+        std::swap(remaining[start], remaining.back());
+        unsigned int current = remaining.back();
+        remaining.pop_back();
+        std::vector<float> flushes;
+        while (!remaining.empty()) {
+            const auto next = std::min_element(remaining.begin(), remaining.end(), [&volume, current](unsigned int a, unsigned int b) {
+                return volume(current, a) < volume(current, b);
+            });
+            flushes.push_back(volume(current, *next));
+            current = *next;
+            remaining.erase(next);
+        }
+        const float total = std::accumulate(flushes.begin(), flushes.end(), 0.f);
+        if (total > worst_total) {
+            worst_total = total;
+            worst       = std::move(flushes);
+        }
+    }
+    return worst;
 }
 
 static float get_wipe_depth(float volume, float layer_height, float perimeter_width, float extra_flow, float extra_spacing, float width)
@@ -2276,6 +2299,18 @@ static float get_wipe_depth(float volume, float layer_height, float perimeter_wi
     length_to_extrude = std::max(length_to_extrude,0.f);
 
 	return (int(length_to_extrude / width) + 1) * perimeter_width * extra_spacing;
+}
+
+float WipeTower2::estimate_tower_depth(const std::vector<float>& wipe_volumes, float width, float layer_height, float nozzle_diameter, float extra_flow, float extra_spacing)
+{
+    const float perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio;
+    const float line_length     = width - 3 * perimeter_width; // as in set_toolchange()
+    if (wipe_volumes.empty() || line_length < EPSILON || layer_height < EPSILON || extra_flow < EPSILON)
+        return 0.f;
+    float depth = perimeter_width; // as in plan_tower()
+    for (const float volume : wipe_volumes)
+        depth += get_wipe_depth(volume, layer_height, perimeter_width, extra_flow, extra_spacing * extra_flow, line_length);
+    return depth;
 }
 
 // Appends a toolchange into m_plan and calculates neccessary depth of the corresponding box
