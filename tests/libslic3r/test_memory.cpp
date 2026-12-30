@@ -7,6 +7,8 @@
 
 #include "libslic3r/Memory.hpp"
 
+#include <tbb/scalable_allocator.h>
+
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -14,7 +16,6 @@
 #include <vector>
 
 #ifdef WIN32
-    #include <oneapi/tbb/scalable_allocator.h>
     #include <windows.h>
     #include <psapi.h>
 #else
@@ -54,19 +55,9 @@ size_t current_process_rss_bytes()
 #endif
 }
 
-} // namespace
-
-TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations", "[Memory]")
+// Fragments the heap behind allocate/release, frees most of it and checks that a trim gives the memory back.
+void check_trim_reclaims_memory(void* (*allocate)(size_t), void (*release)(void*))
 {
-#ifdef WIN32
-    // On Windows trim_process_memory releases TBB buffers only. The CRT heap can
-    // retain its allocations independently, even after a successful TBB trim.
-    const auto allocate = scalable_malloc;
-    const auto release  = scalable_free;
-#else
-    const auto allocate = std::malloc;
-    const auto release  = std::free;
-#endif
     const size_t initial_rss = current_process_rss_bytes();
 
     std::vector<void*> temp_ptrs;
@@ -102,7 +93,7 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
     const size_t pre_trim_rss = current_process_rss_bytes();
 
     // Perform memory trim
-    trim_process_memory();
+    CHECK(trim_process_memory());
 
     const size_t post_trim_rss = current_process_rss_bytes();
 
@@ -128,3 +119,18 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
         CHECK(post_trim_rss < peak_rss);
     }
 }
+
+} // namespace
+
+TEST_CASE("Memory trimming reclaims fragmented tbbmalloc memory", "[Memory]")
+{
+    check_trim_reclaims_memory(scalable_malloc, scalable_free);
+}
+
+// Elsewhere, as on Windows, the trim does not reach the malloc heap.
+#if (defined(__linux__) && defined(__GLIBC__)) || defined(__APPLE__)
+TEST_CASE("Memory trimming reclaims fragmented malloc memory", "[Memory]")
+{
+    check_trim_reclaims_memory(std::malloc, std::free);
+}
+#endif
