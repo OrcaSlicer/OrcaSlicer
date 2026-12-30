@@ -4091,6 +4091,28 @@ void PresetBundle::load_installed_filaments(AppConfig &config)
 
     for (auto &preset : filaments)
         preset.set_visible_from_appconfig(config);
+
+    // Orca: a library filament is hidden on the printers that have their own preset of it (Preset::m_excluded_from),
+    // so install those presets with it.
+    std::set<std::string> installed_printers;
+    for (const Preset &printer : printers)
+        if (printer.is_visible && printer.is_system)
+            installed_printers.insert(printer.name);
+    std::set<std::string> installed_aliases;
+    for (const Preset &filament : filaments)
+        if (filament.is_visible && !filament.m_excluded_from.empty())
+            installed_aliases.insert(filament.alias);
+    for (Preset &filament : filaments) {
+        if (filament.is_visible || !filament.is_system || installed_aliases.count(filament.alias) == 0)
+            continue;
+        const auto *compatible_printers = filament.config.option<ConfigOptionStrings>("compatible_printers");
+        if (compatible_printers != nullptr &&
+            std::any_of(compatible_printers->values.begin(), compatible_printers->values.end(),
+                        [&installed_printers](const std::string &name) { return installed_printers.count(name) != 0; })) {
+            filament.is_visible = true;
+            config.set(AppConfig::SECTION_FILAMENTS, filament.name, "true");
+        }
+    }
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": exit.");
 }
 

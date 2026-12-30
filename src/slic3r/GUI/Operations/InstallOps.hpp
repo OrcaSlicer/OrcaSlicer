@@ -126,10 +126,9 @@ struct InstalledPrinters
     std::vector<std::string>  removed;  // printer presets the selectors no longer offer
     std::string               selected; // the printer preset selected afterwards
     std::vector<ModelNozzles> missing;  // named nozzles the selectors do not offer after an install, or still offer
-    // System filaments the reload installed or uninstalled: a printer's default filaments where no installed filament
-    // fits it (PresetBundle::load_installed_filaments()), and, where a vendor's profile lists default filaments of its
-    // own (an INI bundle; the shipped JSON profiles list none), a @System filament swapped for the vendor's, as the
-    // dialogs' Confirm swaps it (PresetBundle::apply_vendor_config()).
+    // System filaments the reload installed or uninstalled: those PresetBundle::load_installed_filaments() adds, and,
+    // where a vendor's profile lists default filaments of its own (an INI bundle; the shipped JSON profiles list none),
+    // a @System filament swapped for the vendor's, as the dialogs' Confirm swaps it (PresetBundle::apply_vendor_config()).
     std::vector<std::string> filaments_installed, filaments_uninstalled;
 };
 // Adds the models' nozzles to the installed printers and applies the set (apply_install_set()) with the installed
@@ -182,14 +181,13 @@ struct InstalledFilaments
 {
     std::vector<std::string> changed;   // named presets installed (or uninstalled) by the call
     std::vector<std::string> unchanged; // named presets that were installed (or not installed) already
-    // System filaments installed again as an installed printer's default filaments, which the app keeps installed while
-    // no other installed filament fits the printer (PresetBundle::load_installed_filaments()); named ones among them.
-    std::vector<std::string> defaults_installed;
+    // System filaments PresetBundle::load_installed_filaments() added to the section, named ones among them.
+    std::vector<std::string> also_installed;
 };
 // Adds the named presets to the app configuration's filaments section, which installs them for good, then applies the
 // section as the app's start does (PresetBundle::load_installed_filaments()): the filaments it installs are shown in
-// the filament selectors, and an installed printer that no installed filament fits gets its default filaments again;
-// a printer shown for this session only, which the app configuration does not install, gets none.
+// the filament selectors. No filaments are added for a printer shown for this session only, which the app configuration
+// does not install.
 // The app configuration is saved and the selectors refreshed. The presets are not reloaded, so their unsaved changes are
 // kept. A configuration with no filaments section, which installs every filament, is left as it is. UI thread.
 // Refuses: what filaments_named() refuses.

@@ -282,8 +282,7 @@ Outcome<InstalledFilaments> change_filaments(const InstallFilamentsArgs& args, b
     if (edited.empty())
         return out;
 
-    // What is installed then is the app's rule, as the next start applies it: an installed printer that no installed
-    // filament fits gets its default filaments again, into the section, and every filament is shown as the section says.
+    // What is installed then is the app's rule (PresetBundle::load_installed_filaments()), as the next start applies it.
     // The rule takes the printers shown for installed, as they are at a start, where load_selections() has just shown
     // the installed ones (PresetBundle::load_installed_printers()). A running app also shows printers it does not
     // install, for this session only: one selected while not installed, a bound one in the sidebar's list. Those are
@@ -315,7 +314,7 @@ Outcome<InstalledFilaments> change_filaments(const InstallFilamentsArgs& args, b
             out.changed.push_back(preset->name);
     for (const Preset& preset : bundle.filaments)
         if (preset.is_system && !installs(section, preset) && installs(result, preset))
-            out.defaults_installed.push_back(preset.name);
+            out.also_installed.push_back(preset.name);
     config.save();
     if (app.mainframe != nullptr)
         app.mainframe->update_side_preset_ui();

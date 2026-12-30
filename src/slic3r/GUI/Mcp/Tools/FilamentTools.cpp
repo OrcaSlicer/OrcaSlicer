@@ -264,8 +264,8 @@ CommandFn change_filaments(bool install)
             json out{{install ? "installed" : "uninstalled", done.value().changed}};
             if (!done.value().unchanged.empty())
                 out[install ? "installed_already" : "not_installed"] = done.value().unchanged;
-            if (!done.value().defaults_installed.empty())
-                out["filaments_installed"] = done.value().defaults_installed;
+            if (!done.value().also_installed.empty())
+                out["filaments_installed"] = done.value().also_installed;
             return out;
         });
         settle(ctx);
@@ -499,9 +499,10 @@ void register_filament_tools(CommandCatalog& catalog)
                                              "shows (\"Bambu PLA Basic\"), which stands for its preset of every installed "
                                              "printer it fits."}};
     const std::string kept = "The app keeps an installed printer's default filaments installed while no other installed filament "
-                             "fits it: where the call leaves one so, they are installed again and listed under "
-                             "`filaments_installed`, as the next start would. The other filaments, and the presets' unsaved "
-                             "changes, are kept, and the selectors are refreshed. Not in the undo history.";
+                             "fits it, and installs its own preset of an installed @System filament along with that one, as the next "
+                             "start would: those the call adds this way are listed under `filaments_installed`. The other "
+                             "filaments, and the presets' unsaved changes, are kept, and the selectors are refreshed. Not in the "
+                             "undo history.";
     NativeCommand install_filaments = reaching(
         {"install_filaments"},
         mutate_tool("filament_install", L("Install system filaments"),
