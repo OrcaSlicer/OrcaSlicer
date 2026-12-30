@@ -4968,9 +4968,9 @@ wxPanel *PresetTree::get_preset_tree(std::pair<std::string, std::vector<std::sha
     int child_count = printer_and_presets.second.size();
     for (int i = 0; i < child_count; i++) {
         if (i == child_count - 1) {
-            sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, true), 0, wxEXPAND, 0);
+            sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, true) , 0, wxEXPAND | wxBOTTOM, parent->FromDIP(5));
         } else {
-            sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, false), 0, wxEXPAND, 0);
+            sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, false), 0, wxEXPAND | wxBOTTOM, parent->FromDIP(5));
         }
     }
     panel->SetSizerAndFit(sizer);
