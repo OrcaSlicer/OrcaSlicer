@@ -2427,7 +2427,8 @@ static bool belt_object_layer_prints_something(const PrintObject &object, const 
 std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObject& object, bool skip_empty_first_layer)
 {
     std::vector<GCode::LayerToPrint> layers_to_print;
-    layers_to_print.reserve(object.layers().size() + object.support_layers().size());
+    layers_to_print.reserve(object.layers().size() + object.support_layers().size() +
+                            object.belt_brim_prologue().size());
 
     /*
     // Calculate a minimum support layer height as a minimum over all extruders, but not smaller than 10um.
@@ -2458,7 +2459,8 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
     size_t idx_support_layer = 0;
     size_t idx_brim_band = 0;
     const auto &brim_bands = object.belt_brim_prologue();   // ordered by ascending print_z
-    const LayerToPrint* last_extrusion_layer = nullptr;
+    // A copy: a pointer into layers_to_print would dangle once the vector grows.
+    std::optional<LayerToPrint> last_extrusion_layer;
     while (idx_object_layer < object.layers().size() || idx_support_layer < object.support_layers().size()
         || idx_brim_band < brim_bands.size()) {
         LayerToPrint layer_to_print;
@@ -2551,14 +2553,14 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
                 // and keep flagging genuine *internal* gaps (which on a belt may still be an
                 // over-angle overhang that would print into air).
                 const bool belt_leading_gap = object.print()->config().belt_printer.value
-                                           && last_extrusion_layer == nullptr;
+                                           && ! last_extrusion_layer;
                 if (!belt_leading_gap)
                     warning_ranges.emplace_back(std::make_pair((last_extrusion_layer ? last_extrusion_layer->print_z() : 0.), layers_to_print.back().print_z()));
             }
         }
         // Remember last layer with extrusions.
         if (has_extrusions)
-            last_extrusion_layer = &layers_to_print.back();
+            last_extrusion_layer = layer_to_print;
     }
 
     // ORCA-Belt: objects print at their position along the belt, so the first
