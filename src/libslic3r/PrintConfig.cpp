@@ -10147,7 +10147,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->min = 0;
     def->max_literal = 1000;
-    def->set_default_value(new ConfigOptionFloatOrPercent(2000., true));
+    def->set_default_value(new ConfigOptionFloatOrPercent(1000., true));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

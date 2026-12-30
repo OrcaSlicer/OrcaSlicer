@@ -162,7 +162,7 @@ left.
 Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take
 longer to get to than to print. An inner wall shorter than `argentum_min_inner_wall_length` that runs along a longer one
 becomes part of it: the longer wall turns aside, runs around the short one and goes on where it left. The default is
-2000% of the nozzle diameter, 8 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. At 0 every wall
+1000% of the nozzle diameter, 4 mm with a 0.4 mm nozzle, as a wider line fills more in the same length. At 0 every wall
 prints on its own.
 
 - **The joint.** Both walls leave out a stretch as long as the two links between them are wide, which is the mean width
