@@ -487,14 +487,19 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
     }
     bool any_tab = !docs.empty();
     if (grid_on && grid_step) {
-        const std::string label  = _u8L("Grid snap");
+        const std::string label  = _u8L("Grid");
         const float       step_w = 56.f * em;
         begin_item(ImGui::GetFrameHeight() + ImGui::CalcTextSize(label.c_str()).x + step_w + 3.f * style.ItemSpacing.x, true);
         bool on = grid_on();
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);   // as the Select panel's boxes: the theme's box blends into the bar
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.55f, 0.56f, 0.60f, 1.f));
+        ImGui::PushStyleColor(ImGuiCol_CheckMark, ImGui::GetStyleColorVec4(ImGuiCol_Text));
         if (ImGui::Checkbox(label.c_str(), &on) && set_grid_on) set_grid_on(on);
+        ImGui::PopStyleColor(2);
+        ImGui::PopStyleVar();
         wxGetApp().imgui()->record_named_item(label);
         if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", _u8L("Place points on a grid. Hold Shift to bypass it for one click.").c_str());
+            ImGui::SetTooltip("%s", _u8L("Show the grid in the sketch. The magnet button snaps points to it.").c_str());
         ImGui::SameLine();
         ImGui::SetNextItemWidth(step_w);
         double step = grid_step();

@@ -1547,13 +1547,12 @@ DesignPanel::DesignPanel(wxWindow* parent)
         // the next line would be construction geometry. A stateful toggle has to show its state.
         sadd_bar(m_construction);
         {
-            // Grid snap: a mode like Construction, so it stays on the bar. Shift bypasses it (the
-            // same modifier that already suppresses inference snapping); Preferences' camera
-            // styles read Shift only on a drag, never on the click that places a point.
+            // Grid: shows the sketch grid (the magnet snaps to it). A mode like Construction, so it
+            // stays on the bar.
             AppConfig* cfg = wxGetApp().app_config;
-            m_grid_snap = new wxCheckBox(m_toolbar, wxID_ANY, _L("Grid snap"));
+            m_grid_snap = new wxCheckBox(m_toolbar, wxID_ANY, _L("Grid"));
             m_grid_snap->SetForegroundColour(dp_ctl_text());
-            m_grid_snap->SetToolTip(_L("Place points on a grid. Hold Shift to bypass it for one click."));
+            m_grid_snap->SetToolTip(_L("Show the grid in the sketch. The magnet button snaps points to it."));
             m_grid_snap->SetValue(cfg->get_bool("design_grid_snap"));
             m_grid_magnet = cfg->get("design_grid_magnet").empty() ? cfg->get_bool("design_grid_snap") : cfg->get_bool("design_grid_magnet");
             m_grid_step = make_spin(m_toolbar, 1.0, 0.01, 1000.0);
