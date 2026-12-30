@@ -17,6 +17,9 @@
 #include "slic3r/GUI/Preferences.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
+#ifdef __APPLE__
+#include "slic3r/Utils/MacDarkMode.hpp"
+#endif
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Format/DRC.hpp"
@@ -188,6 +191,10 @@ std::vector<Preference> build_table()
     Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
     dark_mode.fallback    = "0"; // stored as 1 or 0
     dark_mode.own_row     = true;
+#elif defined(__APPLE__)
+    // Keep the user's choice separate from dark_color_mode, which tracks the effective palette.
+    t.choice("macos_theme", L("Color theme"),
+             {{"system", L("Follow system")}, {"dark", L("Dark")}, {"light", L("Light")}});
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
 #ifdef __linux__
@@ -1006,6 +1013,12 @@ void apply_preference(const std::string& key)
         for (wxWindow* window : wxTopLevelWindows)
             if (auto* dialog = dynamic_cast<PreferencesDialog*>(window))
                 dialog->show_download_path();
+#ifdef __APPLE__
+    } else if (key == "macos_theme") {
+        apply_mac_theme(config.get(key));
+        update_dark_config();
+        config.save();
+#endif
     } else if (key == "dark_color_mode") {
         app.Update_dark_mode_flag();
 #ifdef _MSW_DARK_MODE

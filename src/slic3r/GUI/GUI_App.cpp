@@ -3387,6 +3387,11 @@ bool GUI_App::on_init_inner()
 
     BOOST_LOG_TRIVIAL(info) << get_system_info();
 
+#ifdef __APPLE__
+    apply_mac_theme(app_config->get("macos_theme"));
+    update_dark_config();
+#endif
+
 // initialize label colors and fonts
     init_label_colours();
     init_fonts();

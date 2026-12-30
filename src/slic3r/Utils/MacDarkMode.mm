@@ -28,11 +28,22 @@ namespace GUI {
 NSTextField* mainframe_text_field = nil;
 bool is_in_full_screen_mode = false;
 
+void apply_mac_theme(const std::string& theme)
+{
+    // A nil override keeps following macOS, including scheduled appearance changes.
+    NSAppearance *appearance = nil;
+    if (theme == "dark")
+        appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    else if (theme == "light")
+        appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    NSApp.appearance = appearance;
+}
+
 bool mac_dark_mode()
 {
-    NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
-    return style && [style isEqualToString:@"Dark"];
-
+    NSString *match = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
+        @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+    return [match isEqualToString:NSAppearanceNameDarkAqua];
 }
 
 double mac_max_scaling_factor()
