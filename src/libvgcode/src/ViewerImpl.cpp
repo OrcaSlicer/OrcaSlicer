@@ -788,6 +788,7 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
     first_instance         = glGetUniformLocation(shader_id, "first_instance");
     // ORCA: section view
     clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
+    layer_up               = glGetUniformLocation(shader_id, "layer_up");
 }
 
 void ViewerImpl::ShadedSegmentsUniforms::init(unsigned int shader_id)
@@ -1085,7 +1086,7 @@ static bool is_joint(const std::vector<PathVertex>& vertices, size_t i)
     return before && after;
 }
 
-static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius, BitSet<>& valid_lines_bitset,
+static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius, const Vec3& layer_up, BitSet<>& valid_lines_bitset,
     std::vector<Vec4>* positions = nullptr, std::vector<Vec4>* heights_widths_angles = nullptr, bool update_bitset = false) {
   static constexpr const Vec3 ZERO = { 0.0f, 0.0f, 0.0f };
     if (positions == nullptr && heights_widths_angles == nullptr)
@@ -1101,7 +1102,6 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
         heights_widths_angles->reserve(vertices.size());
     for (size_t i = 0; i < vertices.size(); ++i) {
         const PathVertex& v = vertices[i];
-        const EMoveType move_type = v.type;
         const bool prev_line_valid = i > 0 && valid_lines_bitset[i - 1];
         const Vec3 prev_line = prev_line_valid ? v.position - vertices[i - 1].position : ZERO;
         const bool this_line_valid = is_line(vertices, i);
@@ -1119,12 +1119,9 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
         if (positions != nullptr) {
             // ORCA: the last component, there to comply with GL_RGBA32F format, carries the layer the shaders grey and dim by,
             // plus 0.5 at the joint of two segments, which the shaders read as an int, see joint_a in Segments_Vertex_Shader
-            Vec4 position = { v.position[0], v.position[1], v.position[2],
-                              static_cast<float>(v.layer_id) + (is_joint(vertices, i) ? 0.5f : 0.0f) };
-            if (move_type == EMoveType::Extrude)
-                // push down extrusion vertices by half height to render them at the right z
-                position[2] -= 0.5f * v.height;
-            positions->emplace_back(position);
+            const Vec3 position = drawn_position(v, layer_up);
+            positions->push_back({ position[0], position[1], position[2],
+                                   static_cast<float>(v.layer_id) + (is_joint(vertices, i) ? 0.5f : 0.0f) });
         }
 
         if (heights_widths_angles != nullptr) {
@@ -1153,7 +1150,7 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
             // the last component is a dummy float to comply with GL_RGBA32F format
             // ORCA: Pass bias to shader
             heights_widths_angles->push_back({ height, width,
-                std::atan2(prev_line[0] * this_line[1] - prev_line[1] * this_line[0], dot(prev_line, this_line)), bias });
+                std::atan2(dot(cross(prev_line, this_line), layer_up), dot(prev_line, this_line)), bias });
         }
     }
 }
@@ -1174,6 +1171,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     m_vertices_colors.resize(m_vertices.size());
 
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
+    m_layer_up = gcode_data.layer_up;
 
     m_extrusions_box = get_bounding_box({ EMoveType::Extrude });
     for (size_t i = 0; i < m_vertices.size(); ++i) {
@@ -1279,7 +1277,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     std::vector<Vec4> heights_widths_angles;
     positions.reserve(m_vertices.size());
     heights_widths_angles.reserve(m_vertices.size());
-    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
+    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_layer_up, m_valid_lines_bitset, &positions, &heights_widths_angles, true);
 
     if (!positions.empty()) {
 #ifdef ENABLE_OPENGL_ES
@@ -1482,7 +1480,7 @@ void ViewerImpl::update_enabled_range()
 
     // made only once needed, as it takes longer than listing the segments
     if (!m_segment_culling.has_chunks() && SegmentCulling::is_worth_it(std::max(m_visible_opaque_segments[1], m_visible_translucent_segments[1])))
-        m_segment_culling.set_chunks(make_segment_chunks(m_enabled_segments, m_enabled_opaque_segments_count, m_vertices, m_travels_radius, m_wipes_radius));
+        m_segment_culling.set_chunks(make_segment_chunks(m_enabled_segments, m_enabled_opaque_segments_count, m_vertices, m_travels_radius, m_wipes_radius, m_layer_up));
 
     // The reduced set is made along with the ranges, so switching to it costs no rebuild. Whatever the
     // mode leaves out, the layers at the bottom and top of the visible range are kept whole: they
@@ -2477,7 +2475,7 @@ void ViewerImpl::update_heights_widths()
 #ifdef ENABLE_OPENGL_ES
     std::vector<Vec4> heights_widths_angles;
     heights_widths_angles.reserve(m_vertices.size());
-    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_valid_lines_bitset, nullptr, &heights_widths_angles);
+    extract_pos_and_or_hwa(m_vertices, m_travels_radius, m_wipes_radius, m_layer_up, m_valid_lines_bitset, nullptr, &heights_widths_angles);
     m_texture_data.set_heights_widths_angles(heights_widths_angles);
 #else
     if (m_heights_widths_angles_buf_id == 0)
@@ -2553,6 +2551,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     const bool reverse_order = (view_matrix[10] > 0.0f) != translucent;
     glsafe(glUniform1i(uni.reverse_order, reverse_order ? 1 : 0));
     glsafe(glUniform4fv(uni.clipping_plane, 1, m_clipping_plane.data()));
+    glsafe(glUniform3fv(uni.layer_up, 1, m_layer_up.data()));
 #ifndef ENABLE_OPENGL_ES
     if (depth_only)
         glsafe(glUniform1i(m_uni_segments_depth_opaque_depth_id, TRANSLUCENT_TEXTURE_UNIT));
