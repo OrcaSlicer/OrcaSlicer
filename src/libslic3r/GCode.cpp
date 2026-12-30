@@ -12,6 +12,7 @@
 #include "GCode/SpiralVase.hpp"
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
+#include "GCode/SpareBlocks.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/AdaptivePAProcessor.hpp"
 #include "CustomGCode.hpp"
@@ -64,6 +65,7 @@
 #include <Eigen/Geometry>
 #include <Shiny/ShinyMacros.h>
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstddef>
 #include <boost/algorithm/string/predicate.hpp>
@@ -120,6 +122,7 @@
 
 #include "SVG.hpp"
 
+#include <tbb/concurrent_queue.h>
 #include <tbb/parallel_for.h>
 #include <vector>
 #include "calib.hpp"
@@ -5472,6 +5475,71 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                });
 }
 
+// Reads the layers to cool in order, slows them down in parallel, and applies the slowdown and the fan speeds in order.
+static auto cooled_layers(CoolingBuffer &cooling_buffer)
+{
+    using Layer = std::shared_ptr<CoolingLayer>;
+    return tbb::make_filter<LayerResult, Layer>(slic3r_tbb_filtermode::serial_in_order,
+               [&cooling_buffer](LayerResult in) -> Layer {
+                   if (in.nop_layer_result)
+                       return {};
+                   return cooling_buffer.read_layer(std::move(in.gcode), in.layer_id, in.cooling_buffer_flush);
+               }) &
+           tbb::make_filter<Layer, Layer>(slic3r_tbb_filtermode::parallel,
+               [&cooling_buffer](Layer layer) -> Layer {
+                   if (layer)
+                       cooling_buffer.slow_down_layer(*layer);
+                   return layer;
+               }) &
+           tbb::make_filter<Layer, std::string>(slic3r_tbb_filtermode::serial_in_order,
+               [&cooling_buffer](Layer layer) -> std::string {
+                   return layer ? cooling_buffer.write_layer(*layer) : std::string();
+               });
+}
+
+// Parses the G-code of the layers in parallel, then estimates their time in order, and last writes them and adds up the
+// masses of their extrusions in order. `reveal` is set if a slicing extension hid its G-code from the filters before.
+template<typename OutputStream>
+static auto layers_output(OutputStream &output_stream, bool reveal)
+{
+    using Parsed = GCodeReader::ParsedBuffer;
+    using Masses = std::vector<GCodeProcessor::ExtrusionMass>;
+    struct Estimated
+    {
+        Parsed gcode;
+        Masses masses;
+    };
+    // The masses and the preview moves of a layer take megabytes. This spares the estimate, the slowest stage, from waiting for
+    // new memory: it reuses the memory of the masses already added up, and the parallel stage prepares the memory of the moves.
+    struct SpareMemory
+    {
+        tbb::concurrent_queue<Masses> masses;
+        SpareBlocks                   moves{GCodeProcessorResult::MOVES_PER_BLOCK * sizeof(GCodeProcessorResult::MoveVertex)};
+        std::atomic<size_t>           lines_ahead{0};
+    };
+    auto spare = std::make_shared<SpareMemory>();
+    return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
+               [spare, reveal](std::string gcode) {
+                   Parsed parsed(reveal ? reveal_extension_gcode(std::move(gcode)) : std::move(gcode));
+                   // A line adds up to three moves: its own, and one at each change of its actual speed.
+                   spare->moves.prepare((spare->lines_ahead += parsed.lines_count()) * 3 / GCodeProcessorResult::MOVES_PER_BLOCK);
+                   return parsed;
+               }) &
+           tbb::make_filter<Parsed, Estimated>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream, spare](Parsed gcode) {
+                   Masses masses;
+                   spare->masses.try_pop(masses);
+                   output_stream.estimate(gcode, masses, spare->moves);
+                   spare->lines_ahead -= gcode.lines_count();
+                   return Estimated{std::move(gcode), std::move(masses)};
+               }) &
+           tbb::make_filter<Estimated, void>(slic3r_tbb_filtermode::serial_in_order,
+               [&output_stream, spare](Estimated layer) {
+                   output_stream.write_estimated(layer.gcode, layer.masses);
+                   spare->masses.push(std::move(layer.masses));
+               });
+}
+
 // Whether the overhang fan can switch on for any filament.
 static bool overhang_fan_enabled(const PrintConfig &config, bool cooling_markers)
 {
@@ -5531,22 +5599,14 @@ void GCode::process_layers(
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
             return pressure_equalizer->process_layer(std::move(in));
         });
-    const auto cooling = tbb::make_filter<LayerResult, std::string>(slic3r_tbb_filtermode::serial_in_order,
-        [&cooling_buffer = *this->m_cooling_buffer.get()](LayerResult in) -> std::string {
-        	if (in.nop_layer_result)
-                return in.gcode;
-            return cooling_buffer.process_layer(std::move(in.gcode), in.layer_id, in.cooling_buffer_flush);
-        });
+    const auto cooling = cooled_layers(*m_cooling_buffer);
     const auto pa_processor_filter = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&pa_processor = *this->m_pa_processor](std::string in) -> std::string {
                 return pa_processor.process_layer(std::move(in));
             }
         );
     
-    const SlicingExtension *extension = find_slicing_extension(print.config().slicing_extension.value);
-    const auto output = tbb::make_filter<std::string, void>(slic3r_tbb_filtermode::serial_in_order,
-        [&output_stream, extension](std::string s) { output_stream.write(extension == nullptr ? s : reveal_extension_gcode(std::move(s))); }
-    );
+    const auto output = layers_output(output_stream, find_slicing_extension(print.config().slicing_extension.value) != nullptr);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -5628,22 +5688,14 @@ void GCode::process_layers(
         [pressure_equalizer = this->m_pressure_equalizer.get()](LayerResult in) -> LayerResult {
              return pressure_equalizer->process_layer(std::move(in));
         });
-    const auto cooling = tbb::make_filter<LayerResult, std::string>(slic3r_tbb_filtermode::serial_in_order,
-        [&cooling_buffer = *this->m_cooling_buffer.get()](LayerResult in)->std::string {
-            if (in.nop_layer_result)
-                return in.gcode;
-            return cooling_buffer.process_layer(std::move(in.gcode), in.layer_id, in.cooling_buffer_flush);
-        });
+    const auto cooling = cooled_layers(*m_cooling_buffer);
     const auto pa_processor_filter = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&pa_processor = *this->m_pa_processor](std::string in) -> std::string {
             return pa_processor.process_layer(std::move(in));
         }
     );
     
-    const SlicingExtension *extension = find_slicing_extension(print.config().slicing_extension.value);
-    const auto output = tbb::make_filter<std::string, void>(slic3r_tbb_filtermode::serial_in_order,
-        [&output_stream, extension](std::string s) { output_stream.write(extension == nullptr ? s : reveal_extension_gcode(std::move(s))); }
-    );
+    const auto output = layers_output(output_stream, find_slicing_extension(print.config().slicing_extension.value) != nullptr);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -9723,15 +9775,24 @@ void GCode::GCodeOutputStream::close()
 void GCode::GCodeOutputStream::write(const char *what)
 {
     if (what != nullptr) {
-        const char* gcode = what;
-        // writes string to file
-        const size_t len = ::strlen(gcode);
-        errno = 0;
-        if (::fwrite(gcode, 1, len, this->f) != len && m_write_errno == 0)
-            m_write_errno = errno;
+        this->write_to_file(what);
         //FIXME don't allocate a string, maybe process a batch of lines?
-        m_processor.process_buffer(std::string(gcode));
+        m_processor.process_buffer(std::string(what));
     }
+}
+
+void GCode::GCodeOutputStream::write_estimated(const GCodeReader::ParsedBuffer &what, const std::vector<GCodeProcessor::ExtrusionMass> &masses)
+{
+    this->write_to_file(what.text().c_str());
+    m_processor.add_masses(masses);
+}
+
+void GCode::GCodeOutputStream::write_to_file(const char *what)
+{
+    const size_t len = ::strlen(what);
+    errno = 0;
+    if (::fwrite(what, 1, len, this->f) != len && m_write_errno == 0)
+        m_write_errno = errno;
 }
 
 void GCode::GCodeOutputStream::writeln(const std::string &what)
