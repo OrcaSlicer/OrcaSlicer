@@ -1649,7 +1649,7 @@ bool ModelObject::has_painted_modifiers() const
     return std::any_of(this->volumes.cbegin(), this->volumes.cend(), [](const ModelVolume *mv) { return mv->is_painted_modifier(); });
 }
 
-void ModelObject::restore_painted_modifiers(const ModelObject &src, const Transform3d &trafo,
+void ModelObject::restore_painted_modifiers(const ModelObject &src, const Transform3d &trafo, bool keep_paint,
                                             const std::function<bool(const ModelVolume &part, const ModelVolume &src_part)> &made_from)
 {
     for (auto it = this->volumes.begin(); it != this->volumes.end();)
@@ -1665,22 +1665,21 @@ void ModelObject::restore_painted_modifiers(const ModelObject &src, const Transf
 
     for (const ModelVolume *src_volume : src.volumes) {
         const ModelVolume *src_part = src_volume->is_painted_modifier() ? src.painted_modifier_host(*src_volume) : nullptr;
-        std::optional<TriangleSelector::SavedPainting> painting = src_part != nullptr ? src_volume->save_painting() : std::nullopt;
-        if (! painting)
+        if (src_part == nullptr)
             continue;
-        painting->transform(trafo * src_volume->get_matrix());
+        std::optional<TriangleSelector::SavedPainting> painting = keep_paint ? src_volume->save_painting() : std::nullopt;
+        if (painting)
+            painting->transform(trafo * src_volume->get_matrix());
         for (ModelVolume *part : parts) {
             if (! made_from(*part, *src_part))
-                continue;
-            auto paint = TriangleSelector::remap_painting(painting->mesh.its, painting->painted_modifier, part->mesh().its,
-                                                          Geometry::translation_transform(part->mesh().get_init_shift()), {}, painting->inside_out);
-            if (paint.triangles_to_split.empty())
                 continue;
             ModelVolume *v = this->add_painted_modifier(*part);
             v->name = src_volume->name;
             v->config.assign_config(src_volume->config);
             v->painted_modifier_depth = src_volume->painted_modifier_depth;
-            v->painted_modifier_facets.set_data(std::move(paint));
+            if (painting)
+                v->painted_modifier_facets.set_data(TriangleSelector::remap_painting(painting->mesh.its, painting->painted_modifier, part->mesh().its,
+                    Geometry::translation_transform(part->mesh().get_init_shift()), {}, painting->inside_out));
         }
     }
 }
