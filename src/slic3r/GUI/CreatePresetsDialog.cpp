@@ -420,7 +420,7 @@ static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& p
 
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, get_preset_display_name(preset_name));
     //checkbox->GetLabelCtrl()->SetWindowStyleFlag(wxST_ELLIPSIZE_MIDDLE);
-    checkbox->GetCheckCtrl()->SetName(preset_name);  // so automation finds the row by the text beside the box
+    checkbox->SetName(preset_name);  // so automation finds the row by the text beside the box
     checkbox->SetToolTip(preset_name);
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, preset));
@@ -442,7 +442,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, wxString &preset_name, std:
 
     LabeledCheckBox *checkbox = new LabeledCheckBox(parent, get_preset_display_name(preset_name));
     //checkbox->GetLabelCtrl()->SetWindowStyleFlag(wxST_ELLIPSIZE_MIDDLE);
-    checkbox->GetCheckCtrl()->SetName(preset_name); // so automation finds the row by the text beside the box
+    checkbox->SetName(preset_name); // so automation finds the row by the text beside the box
     checkbox->SetToolTip(preset_name);
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, into_u8(preset_name)));

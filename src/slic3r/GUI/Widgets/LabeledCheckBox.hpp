@@ -32,9 +32,6 @@ public:
     Label*          GetLabelCtrl() { return m_text; }
     const Label*    GetLabelCtrl() const { return m_text; }
 
-    CheckBox*       GetCheckCtrl() { return m_check; }
-    const CheckBox* GetCheckCtrl() const { return m_check; }
-
     void Rescale();
 
     void SetLabel(const wxString& label) override;
