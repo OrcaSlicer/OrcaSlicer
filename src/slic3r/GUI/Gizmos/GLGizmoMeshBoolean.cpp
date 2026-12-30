@@ -628,6 +628,7 @@ void GLGizmoMeshBoolean::apply_part_result(const JobState &job)
 
     // Puts the result where `like` is, in its frame, with its name, type and settings, and carries over the paintings.
     std::vector<const ModelVolume*> new_volumes;
+    std::vector<ObjectID>           to_delete_ids;
     const auto replace = [&](TriangleMesh mesh, const JobState::Input &like, const std::vector<const JobState::Input *> &painted) {
         const int    idx     = volume_index(*mo, like.id);
         ModelVolume* old_vol = mo->volumes[idx];
@@ -651,10 +652,11 @@ void GLGizmoMeshBoolean::apply_part_result(const JobState &job)
         // The result takes the old volume's slot.
         std::swap(mo->volumes[idx], mo->volumes.back());
         mo->delete_volume(mo->volumes.size() - 1);
-        // Without paint kept, the painted modifiers of the replaced part go with it, as those of a deleted part do.
-        for (size_t i = mo->volumes.size(); i-- > 0;)
-            if (mo->volumes[i]->is_painted_modifier() && mo->volumes[i]->painted_modifier_host == like.id)
-                mo->delete_volume(i);
+        // Without paint kept, the painted modifiers of the replaced part go with it, as those of a deleted part do:
+        // deleted below with their rows in the object list, which is not built anew for an object left with one volume.
+        for (const ModelVolume *volume : mo->volumes)
+            if (volume->is_painted_modifier() && volume->painted_modifier_host == like.id)
+                to_delete_ids.push_back(volume->id());
         new_volumes.push_back(new_vol);
     };
 
@@ -678,7 +680,9 @@ void GLGizmoMeshBoolean::apply_part_result(const JobState &job)
 
     std::vector<ItemForDelete> items;
     for (const JobState::Input *input : to_delete)
-        items.emplace_back(ItemType::itVolume, obj_idx, volume_index(*mo, input->id));
+        to_delete_ids.push_back(input->id);
+    for (const ObjectID &id : to_delete_ids)
+        items.emplace_back(ItemType::itVolume, obj_idx, volume_index(*mo, id));
     std::sort(items.begin(), items.end(), [](const ItemForDelete &l, const ItemForDelete &r) { return l.sub_obj_idx < r.sub_obj_idx; });
     if (!items.empty())
         wxGetApp().obj_list()->delete_from_model_and_list(items);
