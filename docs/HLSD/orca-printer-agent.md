@@ -331,7 +331,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `camera.ipcam_cap_pic_set` | Gated | Status `ipcam.cap_pic`: the print options' *Print Status Snapshot* switch, turned on after a confirmation that the pictures go to the cloud |
 | `camera.ipcam_timelapse` | Gated | The camera settings' *Timelapse* switch, shown for an OPCP Printer whose manifest or status offers `support_timelapse` and that reports a camera; a print also says whether it records a timelapse with its own `timelapse` option ([A LAN print](#a-lan-print)) |
 | `camera.ipcam_get_media_info`, `camera.ipcam_delete_oldest_timelapse` | Gated | `support_timelapse`, from the manifest or status: before a print that records a timelapse, from the print dialog while its *Timelapse* option is on, or from the *Storage* tab while status `ipcam.timelapse` is `"enable"`, and the deletion on the user's yes ([A LAN print](#a-lan-print)) |
-| `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`, and the manifest's flag for each other detector: `support_xcam_pileup_detector`, `support_xcam_clump_detector`, `support_xcam_airprint_detector`, `support_xcam_plate_offset_switch`, `support_xcam_fod_check`, `support_xcam_model_movement_check` |
+| `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`, and the manifest's flag for each other detector: `support_xcam_pileup_detector`, `support_xcam_clump_detector`, `support_xcam_airprint_detector`, `support_xcam_plate_offset_switch`, `support_xcam_fod_check`, `support_xcam_model_movement_check`; `spaghetti_detector` follows the Bambu translation's `support_xcam_spaghetti_detector` |
 | `upgrade.start`, `system.get_access_code` | No | — |
 | `pushing.hibernate`, `pushing.awake`, `system.set_update_policy`, `system.get_settings`, `info.get_macros` | No | Cloud-only commands |
 | `print.skip_objects` | Gated | The manifest's `support_skip_objects`, while a sliced project prints: the job panel's *Skip* ([Skipping objects](#skipping-objects)) |
@@ -562,7 +562,9 @@ keeps the list the Printer gave before, so a Printer that once reported its modu
   lists `chamber_light`, and reads that light's `mode`; a status without the list, or with a list that
   leaves `chamber_light` out, has no chamber light to switch, and the light reads off. A toggle sets
   `chamber_light`, and `chamber_light2` with it only when the list names it, since a Printer without that
-  light refuses it ([`system.ledctrl`](../OPCP/opcp/05-commands.md#systemledctrl)).
+  light refuses it ([`system.ledctrl`](../OPCP/opcp/05-commands.md#systemledctrl)). `toolhead_light` and
+  `work_light` go with them in the same way. The Bambu translation passes on only the chamber lights, so the
+  switch leaves a Bambu printer's work light alone.
 - The tool selector is offered only while the manifest reports `support_tool_select`, and not while a job
   is loaded, paused included, since a job that resumes on another tool is spoiled
   ([`print.select_extruder`](../OPCP/opcp/05-commands.md#printselect_extruder)).
@@ -712,7 +714,8 @@ device has. The fan flags are the manifest's alone.
 | `support_user_preset` | Manifest, status | User filament presets in the slot-edit, history and drying dialogs |
 | `support_refresh_nozzle` | Manifest, status | Nozzle refresh of the *Printer Parts* dialog |
 | `support_nozzle_rack_control` | Manifest | The nozzle-rack panel, its move, read and confirm controls, and `print.nozzle_rack_move`, `print.nozzle_rack_read` and `print.nozzle_rack_confirm` |
-| `support_xcam_refined_detectors` | Manifest (Bambu translation) | Keeps the Bambu refined-detector rule that hides the AI monitoring row when one of `support_xcam_pileup_detector`, `support_xcam_clump_detector` or `support_xcam_airprint_detector` is true; OPCP Printers keep the AI monitoring row under `support_ai_monitoring` |
+| `support_xcam_refined_detectors` | Manifest (Bambu translation) | Keeps the Bambu refined-detector rule that hides the AI monitoring row when one of `support_xcam_spaghetti_detector`, `support_xcam_pileup_detector`, `support_xcam_clump_detector` or `support_xcam_airprint_detector` is true; OPCP Printers keep the AI monitoring row under `support_ai_monitoring` |
+| `support_xcam_spaghetti_detector` | Manifest (Bambu translation) | The *Spaghetti Detection* row of *Print Options*, sent as `spaghetti_detector` and read back from the `spaghetti_detector` and `spaghetti_detector_sensitivity` the translation puts in status `xcam` |
 | `support_nozzle_auto_mapping` | Manifest (Bambu translation) | Printer-side auto nozzle mapping of the send dialog; when absent, no `get_auto_nozzle_mapping` request is sent |
 | `support_pa_calibration`, `support_flow_ratio_calibration` | Manifest | The Flow Dynamics and the Flow ratio wizard's *Auto-Calibration* ([Calibration](#calibration)). `support_pa_calibration` is a level, which also offers the print dialog's *Flow Dynamics Calibration* option ([A LAN print](#a-lan-print)) |
 | `support_door_check` | Manifest | The *Print Options* door option and `system.set_door_stat` |

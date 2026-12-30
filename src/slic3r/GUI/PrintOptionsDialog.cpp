@@ -445,9 +445,9 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     }
 
    //refine printer function options
-    // OPCP gives spaghetti_detector no signal: it is never offered, and its state is read as
-    // printing_monitor's (OPCP 08, Camera AI modules).
-    m_spaghetti_detection_sizer->Show(false);
+    // OPCP gives spaghetti_detector no signal (OPCP 08, Camera AI modules); the flag is the Bambu
+    // translation's.
+    m_spaghetti_detection_sizer->Show(obj_->is_support_spaghetti_detection);
 
 
     if (obj_->is_support_purgechutepileup_detection) {
