@@ -34,8 +34,10 @@
 #include <random>
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <queue>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 #include <utility>
@@ -2011,6 +2013,7 @@ std::optional<std::pair<size_t, size_t>> SeamPlacer::find_next_seam_in_layer(
 
 std::vector<std::pair<size_t, size_t>> SeamPlacer::find_seam_string(const PrintObject *po,
                                                                     std::pair<size_t, size_t> start_seam, const SeamPlacerImpl::SeamComparator &comparator,
+                                                                    NextSeams &next_seams,
                                                                     const SeamContour::Resolver *contours) const {
   const std::vector<PrintObjectSeamData::LayerSeams> &layers = m_seam_per_object.find(po)->second.layers;
   int layer_idx = start_seam.first;
@@ -2040,9 +2043,11 @@ std::vector<std::pair<size_t, size_t>> SeamPlacer::find_seam_string(const PrintO
     Vec3f projected_position = prev_position;
     projected_position.z() = float(po->get_layer(next_layer)->slice_z);
 
-    std::optional<std::pair<size_t, size_t>> maybe_next_seam = find_next_seam_in_layer(layers, projected_position,
-                                                                                       next_layer,
-                                                                                       max_distance, comparator, contours, prev_point_index);
+    const auto [next_seam, is_new] = next_seams.try_emplace({prev_point_index.first, prev_point_index.second, step, max_distance});
+    if (is_new)
+      next_seam->second = find_next_seam_in_layer(layers, projected_position, next_layer, max_distance, comparator, contours,
+                                                  prev_point_index);
+    const std::optional<std::pair<size_t, size_t>> &maybe_next_seam = next_seam->second;
 
     if (maybe_next_seam.has_value()) {
       // For old macOS (pre 10.14), std::optional does not have .value() method, so the code is using operator*() instead.
@@ -2139,6 +2144,7 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
   // Keeping the vectors outside, so with a bit of luck they will not get reallocated after couple of for loop iterations.
   std::vector<std::pair<size_t, size_t>> seam_string;
   std::vector<std::pair<size_t, size_t>> alternative_seam_string;
+  NextSeams next_seams;
   std::vector<Vec2f> observations;
   std::vector<float> observation_points;
   std::vector<float> weights;
@@ -2154,7 +2160,7 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
       // This perimeter is already aligned, skip seam
       continue;
     } else {
-      seam_string = this->find_seam_string(po, { layer_idx, seam_index }, comparator, contour_resolver.get());
+      seam_string = this->find_seam_string(po, { layer_idx, seam_index }, comparator, next_seams, contour_resolver.get());
       size_t step_size = 1 + seam_string.size() / 20;
       for (size_t alternative_start = 0; alternative_start < seam_string.size(); alternative_start += step_size) {
         throw_if_canceled();
@@ -2163,7 +2169,7 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
             layers[start_layer_idx].points[seam_string[alternative_start].second].perimeter.seam_index;
         alternative_seam_string = this->find_seam_string(po,
                                                          std::pair<size_t, size_t>(start_layer_idx, seam_idx), comparator,
-                                                         contour_resolver.get());
+                                                         next_seams, contour_resolver.get());
         if (alternative_seam_string.size() > seam_string.size()) {
           seam_string = std::move(alternative_seam_string);
         }
@@ -2267,6 +2273,8 @@ void SeamPlacer::align_seam_points(const PrintObject *po, const SeamPlacerImpl::
         perimeter.final_seam_position = final_position;
         perimeter.finalized = true;
       }
+      // The stored steps may lead to the perimeters just finalized.
+      next_seams.clear();
 
 #ifdef DEBUG_FILES
       auto randf = []() {
