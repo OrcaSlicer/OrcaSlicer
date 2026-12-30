@@ -89,7 +89,7 @@
 #define DIMMED_TEXT_COLOUR wxColour("#6B6B6B")
 #define DIVIDER_COLOUR wxColour("#EEEEEE")
 #define DEFAULT_PROMPT_TEXT_COLOUR wxColour("#ACACAC")
-#define GRID_CHECKBOX_WRAP_WIDTH 400 // this decides max width of grid. multiplies with 3 columns 
+#define GRID_CHECKBOX_WRAP_WIDTH 400 // this decides max width of grid. multiplies with 3 columns
 
 using json = nlohmann::json;
 
@@ -550,7 +550,7 @@ static wxBoxSizer *create_select_filament_preset_checkbox(wxWindow *            
 {
     wxBoxSizer*      v_sizer  = new wxBoxSizer(wxVERTICAL);
     const wxString printer_name = wxString::FromUTF8(compatible_printer);
-    LabeledCheckBox* checkbox = new LabeledCheckBox(parent, wxString::FromUTF8(compatible_printer));
+    LabeledCheckBox* checkbox = new LabeledCheckBox(parent, printer_name);
     checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
     checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
 
@@ -1685,7 +1685,7 @@ CreatePrinterPresetDialog::CreatePrinterPresetDialog(wxWindow *parent)
     SetSizeHints(wxDefaultSize, wxDefaultSize);
 
     wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(680), -1));
+    m_main_sizer->SetMinSize(wxSize(FromDIP(690), -1));
     add_top_line(this, m_main_sizer);
 
     m_main_sizer->Add(create_step_switch_item(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
@@ -3473,6 +3473,7 @@ CreatePresetSuccessfulDialog::CreatePresetSuccessfulDialog(wxWindow *parent, con
     case PRINTER:
         success_text = new wxStaticText(this, wxID_ANY, _L("Printer Created"));
         next_step_text = new wxStaticText(this, wxID_ANY, _L("Please go to printer settings to edit your presets"));
+        set_text_style(next_step_text);
         break;
     case FILAMENT:
         success_text = new wxStaticText(this, wxID_ANY, _L("Filament Created"));
@@ -3481,11 +3482,13 @@ CreatePresetSuccessfulDialog::CreatePresetSuccessfulDialog(wxWindow *parent, con
                                                                 "which may result in unsuccessful Filament settings on the Device page.\n"
                                                                 "Click \"Sync user presets\" to enable the synchronization function.") : "";
         next_step_text = new wxStaticText(this, wxID_ANY, prompt_text + sync_text);
+
+        set_text_style(next_step_text);
         next_step_text->Wrap(FromDIP(450));
         break;
     }
+
     set_text_style(success_text, Label::Head_18);
-    set_text_style(next_step_text);
     success_text_sizer->Add(success_text, 0, wxEXPAND, 0);
     success_text_sizer->Add(next_step_text, 0, wxEXPAND | wxTOP, FromDIP(5));
     horizontal_sizer->Add(success_text_sizer, 0, wxEXPAND);
@@ -4414,7 +4417,7 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
     add_top_line(this, m_main_sizer);
 
-    StaticLine* basic_information = create_section_title(this, _L("Basic Information")); 
+    StaticLine* basic_information = create_section_title(this, _L("Basic Information"));
 
     m_filament_id = filament_info->filament_id;
     //std::string filament_name = filament_info->filament_name;
@@ -4782,6 +4785,8 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
     this->SetBackgroundColour(*wxWHITE);
 
     wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
+    m_main_sizer->SetMinSize(wxSize(FromDIP(360), -1));
+
     add_top_line(this, m_main_sizer);
 
     auto title = create_section_title(this, _L("Add preset for new printer"));
@@ -4844,7 +4849,7 @@ wxBoxSizer *CreatePresetForPrinterDialog::create_selected_printer_preset_sizer()
     wxStaticText *printer_text = new wxStaticText(this, wxID_ANY, _L("Printer"), wxDefaultPosition, wxDefaultSize);
     set_text_style(printer_text);
     select_preseter_preset_sizer->Add(printer_text, 0, wxEXPAND | wxALL, 0);
-    m_selected_printer = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_selected_printer = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, NAME_OPTION_COMBOBOX_SIZE.y), 0, nullptr, wxCB_READONLY);
     m_selected_printer->GetDropDown().SetUseContentWidth(true);
     select_preseter_preset_sizer->Add(m_selected_printer, 0, wxEXPAND | wxTOP, FromDIP(5));
 
@@ -4870,7 +4875,7 @@ wxBoxSizer *CreatePresetForPrinterDialog::create_selected_filament_preset_sizer(
     wxStaticText *printer_text                 = new wxStaticText(this, wxID_ANY, _L("Copy preset from filament"), wxDefaultPosition, wxDefaultSize);
     set_text_style(printer_text);
     select_filament_preset_sizer->Add(printer_text, 0, wxEXPAND | wxALL, 0);
-    m_selected_filament = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, NAME_OPTION_COMBOBOX_SIZE, 0, nullptr, wxCB_READONLY);
+    m_selected_filament = new ComboBox(this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(-1, NAME_OPTION_COMBOBOX_SIZE.y), 0, nullptr, wxCB_READONLY);
     m_selected_filament->GetDropDown().SetUseContentWidth(true);
     select_filament_preset_sizer->Add(m_selected_filament, 0, wxEXPAND | wxTOP, FromDIP(5));
 
@@ -5016,7 +5021,7 @@ wxPanel *PresetTree::get_child_item(wxPanel *parent, std::shared_ptr<Preset> pre
     }
     sizer->Add(0, 0, 1, wxEXPAND, 0);
 
-    Button *edit_preset_btn = new Button(panel, _L("Edit")); 
+    Button *edit_preset_btn = new Button(panel, _L("Edit"));
     edit_preset_btn->SetStyle(ButtonStyle::Regular, ButtonType::Window);
     //edit_preset_btn->Hide();
     sizer->Add(edit_preset_btn, 0, wxALL | wxALIGN_CENTER_VERTICAL, 0);
