@@ -417,8 +417,10 @@ std::unique_ptr<PrinterWebViewHandler> create_printer_webview_handler(PrinterWeb
         case PrintHostType::htElegooLink:
             return std::make_unique<ElegooPrinterWebViewHandler>(owner);
         case PrintHostType::htMoonraker:
-            if (const wxString page = bundled_device_page(*cfg); !page.empty() && owner.url() == page)
-                return std::make_unique<FibreSeekPrinterWebViewHandler>(owner, *cfg);
+            if (const wxString page = bundled_device_page(*cfg); !page.empty() && owner.url() == page) {
+                DynamicPrintConfig config = with_connected_host(*cfg);
+                return std::make_unique<FibreSeekPrinterWebViewHandler>(owner, config);
+            }
             return nullptr;
         default:
             return nullptr;

@@ -37,9 +37,11 @@ namespace GUI {
 
 class PrinterWebViewHandler;
 
-// The URL of the device page bundled for the printer of `config`, which the Device tab shows in place of the printer's
-// own web page. Empty for a printer without one, or without a print host the page could talk to.
-wxString bundled_device_page(DynamicPrintConfig& config);
+// The settings with the address of the connected printer if they have no print host of their own, as those of a system preset.
+DynamicPrintConfig with_connected_host(DynamicPrintConfig config);
+// The URL of the device page bundled for the printer of `preset`, which the Device tab shows in place of the printer's
+// own web page. Empty for a printer without one, or without an address the page could talk to.
+wxString bundled_device_page(const DynamicPrintConfig& preset);
 // Shows the printer's own web page in a window of its own, reusing the window that is open.
 void open_printer_web_window(const wxString& url, const wxString& apikey);
 
