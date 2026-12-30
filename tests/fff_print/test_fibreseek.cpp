@@ -23,6 +23,7 @@
 #include <boost/nowide/fstream.hpp>
 #include <nlohmann/json.hpp>
 
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -123,10 +124,45 @@ TEST_CASE("A cube with fiber perimeters passes the G-code check", "[FibreSeek]")
     for (const FiberViolation &violation : check_fiber_gcode(gcode))
         FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
     // 20 layers without the 3 at the bottom and at the top, and the priming line.
-    CHECK(count(gcode, "M1001 L") == size_t(14 * loops + 1));
-    CHECK(count(gcode, "M2800") == size_t(14 * loops + 1));
+    // The loops of a layer are one strand.
+    CHECK(count(gcode, "M1001 L") == 14 + 1);
+    CHECK(count(gcode, "M2800") == 14 + 1);
     CHECK(count(gcode, "\nT0 ;") == 15);
     CHECK(count(gcode, "EXTENSION|") == 0);
+}
+
+TEST_CASE("Fiber infill passes the G-code check", "[FibreSeek]")
+{
+    const std::string pattern = GENERATE(as<std::string>(), "lines", "grid", "spiral", "spiral_grid", "custom");
+    const bool        smooth  = GENERATE(false, true);
+    INFO(pattern << (smooth ? ", smooth curves" : ""));
+    DynamicPrintConfig config = fiber_config(2);
+    config.set_deserialize_strict({{"fiber_infill_pattern", pattern}, {"fiber_infill_sequence", "spiral, lines 0, lines 45, spiral reversed, grid 90"}, {"fiber_smooth_curves", smooth ? "1" : "0"}});
+    Print print;
+    init_and_process_print({make_cube(100, 60, 3)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    for (size_t i = 0; i < object.layer_count(); ++i) {
+        INFO("layer " << i);
+        const LayerRegion &region = *object.get_layer(int(i))->regions().front();
+        const bool         inside = i >= 3 && i + 3 < object.layer_count();
+        CHECK((region.fiber_strands.size() + region.fiber_lines.size() > 1) == inside);
+    }
+
+    const std::string gcode = Slic3r::Test::gcode(print);
+    for (const FiberViolation &violation : check_fiber_gcode(gcode))
+        FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
+    CHECK(count(gcode, "M1001 L") == count(gcode, "M2800"));
+    CHECK((count(gcode, "\n; Smooth fiber curves\n") > 0) == smooth);
+}
+
+TEST_CASE("An infill sequence that cannot be read is refused", "[FibreSeek]")
+{
+    DynamicPrintConfig config = fiber_config(1);
+    config.set_deserialize_strict({{"fiber_infill_pattern", "custom"}, {"fiber_infill_sequence", "spiral, sideways"}});
+    Print print;
+    Model model;
+    init_print({make_cube(40, 40, 4)}, print, model, config);
+    CHECK(!print.validate().string.empty());
 }
 
 TEST_CASE("Fiber keeps clear of the top and bottom shells and takes the place of infill", "[FibreSeek]")
@@ -138,7 +174,7 @@ TEST_CASE("Fiber keeps clear of the top and bottom shells and takes the place of
     for (size_t i = 0; i < object.layer_count(); ++i) {
         const LayerRegion &region = *object.get_layer(int(i))->regions().front();
         INFO("layer " << i);
-        CHECK(region.fiber_strands.size() == (i >= 3 && i < 17 ? 2 : 0));
+        CHECK(region.fiber_strands.size() == (i >= 3 && i < 17 ? 1 : 0));
     }
 }
 
@@ -269,6 +305,40 @@ TEST_CASE("Files of the vendor's slicer show their fiber and its length", "[Fibr
         ++checked;
     }
     CHECK(checked > 0);
+}
+
+TEST_CASE("The end of the file describes the print, and the file opens with all of its layers", "[FibreSeek]")
+{
+    const std::string gcode = slice({make_cube(40, 40, 4)}, fiber_config(2));
+    CHECK(gcode.find("\n; PRINTING_MODE: Plastic and Composite\n") != std::string::npos);
+
+    const std::string tag = "\n; PRINTINFO: ";
+    REQUIRE(count(gcode, tag) == 1);
+    const size_t         begin = gcode.find(tag) + tag.size();
+    const nlohmann::json info  = nlohmann::json::parse(gcode.substr(begin, gcode.find('\n', begin) - begin));
+    const nlohmann::json model = info["model_info"];
+    CHECK(model["total_layers"] == 20);
+    CHECK(model["total_height"] == 4.);
+    for (const char *axis : {"X", "Y"})
+        CHECK(std::abs(model["boundingbox_max"][axis].get<double>() - model["boundingbox_min"][axis].get<double>() - 40.) < 0.1);
+    CHECK(info["time"] > 60);
+    CHECK(info["extruders"]["0"]["f"]["length"] > 1.);
+    CHECK(info["extruders"]["0"]["p"]["length"] > 0.);
+    CHECK(info["extruders"]["1"]["p"]["length"] > 0.);
+
+    const boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("fibreseek-%%%%%%.gcode");
+    {
+        boost::nowide::ofstream file(path.string());
+        file << gcode;
+    }
+    GCodeProcessor processor;
+    processor.process_file(path.string());
+    boost::filesystem::remove(path);
+    std::set<unsigned int> layers;
+    for (const GCodeProcessorResult::MoveVertex &move : processor.get_result().moves)
+        if (move.type == EMoveType::Extrude)
+            layers.insert(move.layer_id);
+    CHECK(layers.size() == 20);
 }
 
 TEST_CASE("G-code whose fiber fails the check is not exported", "[FibreSeek]")

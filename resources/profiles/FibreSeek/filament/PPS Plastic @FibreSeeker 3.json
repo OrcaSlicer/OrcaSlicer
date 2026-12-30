@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "PPS Plastic @FibreSeeker 3",
+	"inherits": "fdm_filament_pps",
+	"from": "system",
+	"setting_id": "yvg5pvjTqUF7L0xi",
+	"filament_id": "OFxRblXW",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.35"
+	],
+	"filament_max_volumetric_speed": [
+		"4"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40"
+	],
+	"filament_type": [
+		"PPS"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_z_hop": [
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"300"
+	],
+	"nozzle_temperature_initial_layer": [
+		"300"
+	],
+	"nozzle_temperature_range_high": [
+		"320"
+	],
+	"nozzle_temperature_range_low": [
+		"280"
+	]
+}

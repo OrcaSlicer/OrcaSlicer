@@ -1,0 +1,85 @@
+{
+	"type": "filament",
+	"name": "ABS-GF Plastic @FibreSeeker 3",
+	"inherits": "Generic ABS @System",
+	"from": "system",
+	"setting_id": "wFebJBbVsBSJ1F8d",
+	"filament_id": "OFhcBAdV",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.08"
+	],
+	"filament_max_volumetric_speed": [
+		"10",
+		"10",
+		"10",
+		"10",
+		"10",
+		"10"
+	],
+	"filament_retraction_length": [
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40",
+		"40",
+		"40",
+		"40",
+		"40",
+		"40"
+	],
+	"filament_type": [
+		"ABS-GF"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_z_hop": [
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"270",
+		"270",
+		"270",
+		"270",
+		"270",
+		"270"
+	],
+	"nozzle_temperature_initial_layer": [
+		"270",
+		"270",
+		"270",
+		"270",
+		"270",
+		"270"
+	],
+	"nozzle_temperature_range_high": [
+		"290",
+		"290",
+		"290",
+		"290",
+		"290",
+		"290"
+	],
+	"nozzle_temperature_range_low": [
+		"250",
+		"250",
+		"250",
+		"250",
+		"250",
+		"250"
+	]
+}

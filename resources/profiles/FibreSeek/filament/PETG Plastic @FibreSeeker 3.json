@@ -21,6 +21,9 @@
 	"nozzle_temperature_range_low": [
 		"220"
 	],
+	"filament_density": [
+		"1.27"
+	],
 	"filament_diameter": [
 		"1.75"
 	],

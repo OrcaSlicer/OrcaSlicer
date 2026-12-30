@@ -17,6 +17,7 @@ class ConfigBase;
 class Layer;
 class Print;
 class PrintConfig;
+struct PrintEstimatedStatistics;
 
 // An object layer in the G-code of a print, and where its copies are printed.
 struct SlicingExtensionLayer
@@ -43,6 +44,8 @@ struct SlicingExtensionGCodeState
     ExtrusionRole              role   = erNone;
     double                     width  = 0.;
     double                     height = 0.;
+    // Time and material of the print. Only set for finish_gcode().
+    const PrintEstimatedStatistics *statistics = nullptr;
 };
 
 // Slicing steps that only some printers need, such as those of a second print process in the same machine. The printer

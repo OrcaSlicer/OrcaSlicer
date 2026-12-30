@@ -1204,9 +1204,15 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         polygons_rotate(filled_area, aligning_angle);
         BoundingBox bb = get_extents(filled_area);
 
+        // The opening below removes anything narrower than this, and without an inner area there is nothing to reconstruct.
+        if (std::min(bb.size().x(), bb.size().y()) < 4 * scaled_spacing - SCALED_EPSILON)
+            return;
+
         Polygons inner_area = intersection(filled_area, opening(filled_area, 2 * scaled_spacing, 3 * scaled_spacing));
 
         inner_area = shrink(inner_area, scaled_spacing * 0.5 - scaled<double>(fill.params.overlap));
+        if (inner_area.empty())
+            return;
 
         AABBTreeLines::LinesDistancer<Line> area_walls{to_lines(inner_area)};
 
@@ -1341,8 +1347,20 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
     ExPolygons normal_fill_areas_ex = union_safety_offset_ex(normal_fill_areas);
     ExPolygons narrow_fill_areas    = diff_ex(fill.expolygons, normal_fill_areas_ex);
 
+    std::vector<BoundingBox> normal_fill_bboxes;
+    normal_fill_bboxes.reserve(normal_fill_areas_ex.size());
+    for (const ExPolygon &expolygon : normal_fill_areas_ex)
+        normal_fill_bboxes.emplace_back(get_extents(expolygon));
+
     // Merge very small areas that is smaller than a single line width to the normal infill if they touches
     for (auto iter = narrow_fill_areas.begin(); iter != narrow_fill_areas.end();) {
+        // An area with no normal infill within reach of the expansion below has nothing to merge into.
+        // The expansion grows a sharp corner by at most DefaultMiterLimit times its distance, which is less than the spacing.
+        const BoundingBox reach = get_extents(*iter).inflated(scaled_spacing);
+        if (std::none_of(normal_fill_bboxes.begin(), normal_fill_bboxes.end(), [&reach](const BoundingBox &bbox) { return bbox.overlap(reach); })) {
+            iter++;
+            continue;
+        }
         auto shrinked_expoly = offset_ex(*iter, -scaled_spacing * 0.5);
         if (shrinked_expoly.empty()) {
             // Too small! Check if it touches any normal infills
@@ -1351,6 +1369,7 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
             auto     touch_check              = intersection_ex(normal_fill_area_clipped, expanede_exploy);
             if (!touch_check.empty()) {
                 normal_fill_areas_ex.emplace_back(*iter);
+                normal_fill_bboxes.emplace_back(get_extents(*iter));
                 iter = narrow_fill_areas.erase(iter);
                 continue;
             }

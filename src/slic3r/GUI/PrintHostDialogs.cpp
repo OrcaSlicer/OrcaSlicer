@@ -1521,6 +1521,8 @@ void PrintHostQueueDialog::on_cancel(Event &evt)
 
 void PrintHostQueueDialog::on_info(Event& evt)
 {
+    if (evt.tag == L"job_sent")
+        wxGetApp().notification_manager()->push_notification(into_u8(evt.status));
     /*
     wxCHECK_RET(evt.job_id < (size_t)job_list->GetItemCount(), "Out of bounds access to job list");
     

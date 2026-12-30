@@ -41,6 +41,7 @@ struct Probe
     bool             drop_infill    = false;
     bool             rewrite        = false;
     bool             fail_at_finish = false;
+    double           time_at_finish = 0.;
 };
 
 class ProbeExtension final : public SlicingExtension
@@ -82,9 +83,11 @@ public:
         return gcode;
     }
 
-    std::optional<std::string> finish_gcode(const Print &, const SlicingExtensionGCodeState &, const std::string &gcode,
+    std::optional<std::string> finish_gcode(const Print &, const SlicingExtensionGCodeState &state, const std::string &gcode,
                                             std::vector<size_t> &new_lines) const override
     {
+        if (state.statistics != nullptr)
+            m_probe.time_at_finish = state.statistics->modes[size_t(PrintEstimatedStatistics::ETimeMode::Normal)].time;
         if (m_probe.fail_at_finish)
             throw SlicingError("the probe found a problem");
         if (!m_probe.rewrite)
@@ -255,6 +258,7 @@ TEST_CASE("The preview follows a file rewritten by a slicing extension", "[Slici
     }
     CHECK(extrusions > 100);
     CHECK(wrong == 0);
+    CHECK(registered.probe.time_at_finish > 0.);
 }
 
 TEST_CASE("No file is written if a slicing extension finds a problem", "[SlicingExtension]")

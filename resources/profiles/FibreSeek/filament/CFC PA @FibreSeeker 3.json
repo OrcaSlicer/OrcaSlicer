@@ -1,0 +1,93 @@
+{
+	"type": "filament",
+	"name": "CFC PA @FibreSeeker 3",
+	"inherits": "Generic PA @System",
+	"from": "system",
+	"setting_id": "mbX6xrtYN6RvIOo9",
+	"filament_id": "OFsYb24v",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.14"
+	],
+	"filament_flow_ratio": [
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"8",
+		"8",
+		"8",
+		"8",
+		"8",
+		"8"
+	],
+	"filament_retraction_length": [
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40",
+		"40",
+		"40",
+		"40",
+		"40",
+		"40"
+	],
+	"filament_type": [
+		"PA"
+	],
+	"filament_vendor": [
+		"FibreSeek"
+	],
+	"filament_z_hop": [
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"250",
+		"250",
+		"250",
+		"250",
+		"250",
+		"250"
+	],
+	"nozzle_temperature_initial_layer": [
+		"250",
+		"250",
+		"250",
+		"250",
+		"250",
+		"250"
+	],
+	"nozzle_temperature_range_high": [
+		"270",
+		"270",
+		"270",
+		"270",
+		"270",
+		"270"
+	],
+	"nozzle_temperature_range_low": [
+		"230",
+		"230",
+		"230",
+		"230",
+		"230",
+		"230"
+	]
+}

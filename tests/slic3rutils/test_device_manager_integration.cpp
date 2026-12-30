@@ -222,6 +222,7 @@ TEST_CASE("A non-Bambu device without a model is not given Bambu's C11 model", "
     const std::string agent_id = GENERATE(std::string(MOONRAKER_PRINTER_AGENT_ID),
                                           std::string(QIDI_PRINTER_AGENT_ID),
                                           std::string(SNAPMAKER_PRINTER_AGENT_ID),
+                                          std::string(FIBRESEEK_PRINTER_AGENT_ID),
                                           std::string(CREALITYPRINT_PRINTER_AGENT_ID),
                                           std::string("integration-agent"));
     CAPTURE(agent_id);
@@ -264,6 +265,7 @@ TEST_CASE("A known model survives a non-Bambu rebind that does not name one", "[
     const std::string agent_id = GENERATE(std::string(MOONRAKER_PRINTER_AGENT_ID),
                                           std::string(QIDI_PRINTER_AGENT_ID),
                                           std::string(SNAPMAKER_PRINTER_AGENT_ID),
+                                          std::string(FIBRESEEK_PRINTER_AGENT_ID),
                                           std::string(CREALITYPRINT_PRINTER_AGENT_ID),
                                           std::string("integration-agent"));
     CAPTURE(agent_id);
