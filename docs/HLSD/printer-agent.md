@@ -956,10 +956,10 @@ the URL for still images. `webrtc` uses `WebRtcMediaController`, which opens the
 connection from the cloud provider and hands decoded frames to the frame renderer, `wxMediaCtrl3`. `http`, `https` and
 `rtsp` give the frame renderer the agent's local camera URL. The renderer is the frame and geometry sink:
 it keeps the play thread, stream identity, events, painting and orientation, and selects an
-`ICameraPlaybackBackend` through the neutral registry in `CameraPlaybackBackend` keyed by the
-descriptor's opaque backend id or by the URL scheme. Standard `http`, `https`, `rtsp` and `rtsps`
-URLs use `FfmpegBackend`; vendor-owned modules register their own specific matchers and fallback
-for their URLs. FFmpeg reads an HTTP stream without read-ahead
+`ICameraPlaybackBackend` through the neutral registry in `CameraPlaybackBackend`. Resolution uses
+an explicit non-empty backend id from the descriptor first, then the first registered URL matcher
+that accepts the URL, otherwise `FfmpegBackend`, which handles `http`, `https`, `rtsp` and `rtsps`
+URLs. FFmpeg reads an HTTP stream without read-ahead
 buffering, probes enough of it to see one whole frame, and gives up after 5 s without data on connect or
 read, so a stalled stream fails and is retried; RTSP runs over TCP. A stream whose first frame is
 narrower than 320 px counts as a failure.

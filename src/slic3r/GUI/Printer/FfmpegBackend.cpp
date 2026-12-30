@@ -109,9 +109,16 @@ public:
             return error;
         };
 
-        const std::string uri = url.BuildURI().ToUTF8().data();
+        // The registry falls back to this backend for URLs no matcher claims, so
+        // reject anything that is not a network stream: file://, fd: and pipe: URLs
+        // must not be opened as local input.
         const wxString scheme = url.GetScheme();
         const bool http_stream = scheme.CmpNoCase("http") == 0 || scheme.CmpNoCase("https") == 0;
+        const bool rtsp_stream = scheme.CmpNoCase("rtsp") == 0 || scheme.CmpNoCase("rtsps") == 0;
+        if (!url.HasScheme() || (!http_stream && !rtsp_stream))
+            return finish(2);
+
+        const std::string uri = url.BuildURI().ToUTF8().data();
         AVDictionary *options = nullptr;
         if (http_stream) {
             // Live multipart MJPEG. fflags=nobuffer / AVFMT_FLAG_NOBUFFER / max_delay=0

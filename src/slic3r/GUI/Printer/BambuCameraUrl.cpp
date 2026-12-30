@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <wx/string.h>
+#include <wx/uri.h>
 
 namespace Slic3r { namespace GUI {
 
@@ -21,9 +22,12 @@ struct BambuCameraPlaybackBackendRegistration
 {
     BambuCameraPlaybackBackendRegistration()
     {
-        ::register_camera_playback_fallback_backend(
+        ::register_camera_playback_backend(
             bambu_camera_playback_backend_id(),
-            [] { return make_bambu_tunnel_playback_backend(); });
+            [] { return make_bambu_tunnel_playback_backend(); },
+            [](const wxURI& url) {
+                return url.HasScheme() && url.GetScheme().CmpNoCase("bambu") == 0;
+            });
     }
 };
 

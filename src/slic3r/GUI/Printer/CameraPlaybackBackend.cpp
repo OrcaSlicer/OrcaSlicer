@@ -6,7 +6,6 @@
 #include <utility>
 #include <vector>
 
-#include <wx/string.h>
 #include <wx/uri.h>
 
 std::unique_ptr<ICameraPlaybackBackend> make_ffmpeg_playback_backend();
@@ -18,7 +17,6 @@ struct RegisteredCameraPlaybackBackend
     std::string                    id;
     CameraPlaybackBackendFactory   factory;
     CameraPlaybackBackendMatcher   matcher;
-    bool                           fallback = false;
 };
 
 std::mutex& registry_mutex()
@@ -44,57 +42,41 @@ void register_camera_playback_backend(const std::string& backend_id, CameraPlayb
     auto&                        backends = registered_camera_playback_backends();
     for (auto& backend : backends) {
         if (backend.id == backend_id) {
-            backend.factory  = std::move(factory);
-            backend.matcher  = std::move(matcher);
-            backend.fallback = false;
+            backend.factory = std::move(factory);
+            backend.matcher = std::move(matcher);
             return;
         }
     }
-    backends.push_back(RegisteredCameraPlaybackBackend{backend_id, std::move(factory), std::move(matcher), false});
-}
-
-void register_camera_playback_fallback_backend(const std::string& backend_id, CameraPlaybackBackendFactory factory)
-{
-    if (backend_id.empty() || !factory)
-        return;
-    std::lock_guard<std::mutex> lock(registry_mutex());
-    auto&                        backends = registered_camera_playback_backends();
-    for (auto& backend : backends) {
-        if (backend.id == backend_id) {
-            backend.factory  = std::move(factory);
-            backend.matcher  = {};
-            backend.fallback = true;
-            return;
-        }
-    }
-    backends.push_back(RegisteredCameraPlaybackBackend{backend_id, std::move(factory), {}, true});
+    backends.push_back(RegisteredCameraPlaybackBackend{backend_id, std::move(factory), std::move(matcher)});
 }
 
 std::unique_ptr<ICameraPlaybackBackend> make_camera_playback_backend(const wxURI& url, const std::string& backend_id)
 {
-    if (!backend_id.empty()) {
+    CameraPlaybackBackendFactory factory;
+
+    {
         std::lock_guard<std::mutex> lock(registry_mutex());
-        for (auto& backend : registered_camera_playback_backends()) {
-            if (backend.id == backend_id && backend.factory)
-                return backend.factory();
+        auto&                        backends = registered_camera_playback_backends();
+
+        if (!backend_id.empty()) {
+            for (const auto& backend : backends) {
+                if (backend.id == backend_id && backend.factory) {
+                    factory = backend.factory;
+                    break;
+                }
+            }
+        }
+        if (!factory) {
+            for (const auto& backend : backends) {
+                if (backend.factory && backend.matcher && backend.matcher(url)) {
+                    factory = backend.factory;
+                    break;
+                }
+            }
         }
     }
 
-    if (url.HasScheme()) {
-        const wxString scheme = url.GetScheme();
-        if (scheme.CmpNoCase("http") == 0 || scheme.CmpNoCase("https") == 0 ||
-            scheme.CmpNoCase("rtsp") == 0 || scheme.CmpNoCase("rtsps") == 0)
-            return make_ffmpeg_playback_backend();
-    }
-
-    std::lock_guard<std::mutex> lock(registry_mutex());
-    for (auto& backend : registered_camera_playback_backends()) {
-        if (!backend.fallback && backend.factory && backend.matcher && backend.matcher(url))
-            return backend.factory();
-    }
-    for (auto& backend : registered_camera_playback_backends()) {
-        if (backend.fallback && backend.factory)
-            return backend.factory();
-    }
-    return nullptr;
+    if (factory)
+        return factory();
+    return make_ffmpeg_playback_backend();
 }

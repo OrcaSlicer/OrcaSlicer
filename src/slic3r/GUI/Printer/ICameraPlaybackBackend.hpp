@@ -47,10 +47,12 @@ public:
 using CameraPlaybackBackendFactory = std::function<std::unique_ptr<ICameraPlaybackBackend>()>;
 using CameraPlaybackBackendMatcher = std::function<bool(const wxURI&)>;
 
+// Matchers run while the registry mutex is held, so they must not call the
+// registration or resolution functions.
 void register_camera_playback_backend(const std::string& backend_id, CameraPlaybackBackendFactory factory,
                                       CameraPlaybackBackendMatcher matcher = {});
 
-// Fallback backend for URLs no specific matcher claims.
-void register_camera_playback_fallback_backend(const std::string& backend_id, CameraPlaybackBackendFactory factory);
-
+// Resolution order: an explicit non-empty backend id is used first, then the
+// first registered URL matcher that accepts the URL, otherwise the default
+// FFmpeg backend.
 std::unique_ptr<ICameraPlaybackBackend> make_camera_playback_backend(const wxURI& url, const std::string& backend_id = {});
