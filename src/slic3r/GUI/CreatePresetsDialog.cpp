@@ -575,8 +575,9 @@ static wxBoxSizer *create_select_filament_preset_checkbox(wxWindow *            
     }
     combobox->Set(choices);
 
-    v_sizer->Add(checkbox, 0, wxBOTTOM, parent->FromDIP(3));
-    v_sizer->Add(combobox, 0, wxLEFT  , parent->FromDIP(20));
+    v_sizer->Add(checkbox, 0);
+    v_sizer->Add(combobox, 0, wxLEFT, parent->FromDIP(20));
+    v_sizer->AddSpacer(parent->FromDIP(5));
     return v_sizer;
 }
 
@@ -1113,8 +1114,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         }
         sort_printer_by_nozzle(printer_name_to_filament_preset);
         for (std::pair<std::string, Preset *> printer_to_preset : printer_name_to_filament_preset)
-            m_filament_presets_sizer->Add(create_checkbox(m_filament_preset_panel, printer_to_preset.first, printer_to_preset.second, m_filament_preset), 0,
-                                          wxEXPAND | wxTOP | wxLEFT, FromDIP(3));
+            m_filament_presets_sizer->Add(create_checkbox(m_filament_preset_panel, printer_to_preset.first, printer_to_preset.second, m_filament_preset), 0, wxEXPAND);
         m_scrolled_preset_panel->SetSizerAndFit(m_scrolled_sizer);
         m_scrolled_preset_panel->Thaw();
 
@@ -1552,7 +1552,7 @@ void CreateFilamentPresetDialog::get_filament_presets_by_machine()
     for (std::pair<std::string, std::vector<Preset *>> machine_filament_presets : printer_name_to_filament_presets) {
         std::string            compatible_printer = machine_filament_presets.first;
         std::vector<Preset *> &presets      = machine_filament_presets.second;
-        m_filament_presets_sizer->Add(create_select_filament_preset_checkbox(m_filament_preset_panel, compatible_printer, presets, m_machint_filament_preset), 0, wxEXPAND | wxALL, FromDIP(3));
+        m_filament_presets_sizer->Add(create_select_filament_preset_checkbox(m_filament_preset_panel, compatible_printer, presets, m_machint_filament_preset), 0, wxEXPAND);
     }
     m_filament_preset_panel->Thaw();
 }
@@ -3197,8 +3197,7 @@ void CreatePrinterPresetDialog::update_presets_list(bool just_template)
             if (filament_preset.is_default) continue;
             Preset *temp_filament = new Preset(filament_preset);
             wxString filament_name = wxString::FromUTF8(temp_filament->name);
-            m_filament_preset_template_sizer->Add(create_checkbox(m_filament_preset_panel, temp_filament, filament_name, m_filament_preset), 0,
-                                                  wxEXPAND, FromDIP(3));
+            m_filament_preset_template_sizer->Add(create_checkbox(m_filament_preset_panel, temp_filament, filament_name, m_filament_preset), 0, wxEXPAND);
         }
     }
 
@@ -3208,8 +3207,7 @@ void CreatePrinterPresetDialog::update_presets_list(bool just_template)
 
             Preset *temp_process = new Preset(process_preset);
             wxString process_name = wxString::FromUTF8(temp_process->name);
-            m_process_preset_template_sizer->Add(create_checkbox(m_process_preset_panel, temp_process, process_name, m_process_preset), 0, wxEXPAND,
-                                                 FromDIP(3));
+            m_process_preset_template_sizer->Add(create_checkbox(m_process_preset_panel, temp_process, process_name, m_process_preset), 0, wxEXPAND);
         }
     }
     m_preset_template_panel->Thaw();
@@ -3868,21 +3866,21 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
             if (export_type == m_exprot_type.preset_bundle || export_type == m_exprot_type.printer_preset) {
                 for (const auto &[name, preset] : m_printer_presets) {
                     wxString printer_name = from_u8(name);
-                    m_preset_sizer->Add(create_checkbox(m_presets_window, preset, printer_name, m_preset), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(3));
+                    m_preset_sizer->Add(create_checkbox(m_presets_window, preset, printer_name, m_preset), 0, wxEXPAND);
                 }
                 m_serial_text->SetLabel(_L("User presets"));
             } else if (export_type == m_exprot_type.filament_bundle) {
                 for (std::pair<std::string, std::vector<std::pair<std::string, Preset*>>> filament_name_to_preset : m_filament_name_to_presets) {
                     if (filament_name_to_preset.second.empty()) continue;
                     wxString filament_name = wxString::FromUTF8(filament_name_to_preset.first);
-                    m_preset_sizer->Add(create_checkbox(m_presets_window, filament_name, m_printer_name), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(3));
+                    m_preset_sizer->Add(create_checkbox(m_presets_window, filament_name, m_printer_name), 0, wxEXPAND);
                 }
                 m_serial_text->SetLabel(_L("Only display the filament names with changes to filament presets."));
             } else if (export_type == m_exprot_type.filament_preset) {
                 for (std::pair<std::string, std::vector<std::pair<std::string, Preset *>>> filament_name_to_preset : m_filament_name_to_presets) {
                     if (filament_name_to_preset.second.empty()) continue;
                     wxString filament_name = wxString::FromUTF8(filament_name_to_preset.first);
-                    m_preset_sizer->Add(create_checkbox(m_presets_window, filament_name, m_printer_name), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(3));
+                    m_preset_sizer->Add(create_checkbox(m_presets_window, filament_name, m_printer_name), 0, wxEXPAND);
                 }
                 m_serial_text->SetLabel(_L("Only the filament names with user filament presets will be displayed,\nand all user filament presets in each filament name you select will be exported as a ZIP archive."));
             } else if (export_type == m_exprot_type.process_preset) {
@@ -3894,7 +3892,7 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
                     for (Preset *preset : presets.second) {
                         if (!preset->is_system) {
                             wxString printer_name = wxString::FromUTF8(presets.first);
-                            m_preset_sizer->Add(create_checkbox(m_presets_window, printer_name, m_printer_name), 0, wxEXPAND | wxTOP | wxLEFT | wxRIGHT, FromDIP(3));
+                            m_preset_sizer->Add(create_checkbox(m_presets_window, printer_name, m_printer_name), 0, wxEXPAND);
                             break;
                         }
                     }
