@@ -17,6 +17,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Surface.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <cmath>
@@ -98,6 +99,32 @@ TEST_CASE("Per-tool heights require a resolved mapping on a printer that accepts
     config.set_deserialize_strict("filament_map_mode", "Manual");
     print.apply(model, config);
     CHECK(print.validate().string == "");
+}
+
+TEST_CASE("Horizontal shells count the surface tool's layers on the fine grid", "[ExtruderLayerHeight][Regression]")
+{
+    auto config = layer_config();
+    config.set_deserialize_strict({{"ensure_vertical_shell_thickness", "none"},
+                                   {"top_surface_filament_id", "2"}, {"bottom_surface_filament_id", "2"}});
+    Print print;
+    Model model;
+    init_print({make_cube(20., 20., 2.1)}, print, model, config);
+    print.set_status_silent();
+    print.process();
+
+    // Two 0.2 mm shell layers on a 0.1 mm grid span four steps on top.
+    // At the bottom the shared 0.1 mm first layer counts as one of the two.
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 21);
+    for (size_t i = 0; i < layers.size(); ++i) {
+        bool sparse = false;
+        for (const LayerRegion *region : layers[i]->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                if (surface.surface_type == stInternal)
+                    sparse = true;
+        CAPTURE(i);
+        CHECK(sparse == (i >= 3 && i < layers.size() - 4));
+    }
 }
 
 TEST_CASE("Equal and mixed nozzle diameters print their own layer heights", "[ExtruderLayerHeight]")

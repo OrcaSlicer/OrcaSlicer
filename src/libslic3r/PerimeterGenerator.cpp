@@ -395,6 +395,16 @@ static ClipperZUtils::ZPaths clip_extrusion(const ClipperZUtils::ZPath& subject,
     return clipped_paths;
 }
 
+// Whether clipping an open path returned it whole, possibly reversed.
+static bool is_whole_path(const ClipperZUtils::ZPaths &clipped, const ClipperZUtils::ZPath &path)
+{
+    if (clipped.size() != 1 || clipped.front().size() != path.size())
+        return false;
+    const ClipperZUtils::ZPath &piece    = clipped.front();
+    const auto                  same_xy = [](const ClipperZUtils::ZPoint &a, const ClipperZUtils::ZPoint &b) { return a.x() == b.x() && a.y() == b.y(); };
+    return std::equal(path.begin(), path.end(), piece.begin(), same_xy) || std::equal(path.begin(), path.end(), piece.rbegin(), same_xy);
+}
+
 static double clipper_z_path_length(const ClipperZUtils::ZPath &path)
 {
     double len = 0.;
@@ -469,7 +479,8 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
             }
 
             // get non-overhang paths by intersecting this loop with the grown lower slices
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection), role,
+            const ClipperZUtils::ZPaths supported_paths = clip_extrusion(extrusion_path, lower_slices_paths, ctIntersection);
+            extrusion_paths_append(paths, supported_paths, role,
                                    is_external ? perimeter_generator.ext_perimeter_flow : perimeter_generator.perimeter_flow);
 
             // Always reverse extrusion if use fuzzy skin: https://github.com/OrcaSlicer/OrcaSlicer/pull/2413#issuecomment-1769735357
@@ -510,8 +521,10 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
             // get overhang paths by checking what parts of this loop fall
             // outside the grown lower slices (thus where the distance between
             // the loop centerline and original lower slices is >= half nozzle diameter
-            extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
-                perimeter_generator.overhang_flow);
+            // Nothing is left outside when the whole loop is supported, which is the case for most of them.
+            if (!is_whole_path(supported_paths, extrusion_path))
+                extrusion_paths_append(paths, clip_extrusion(extrusion_path, lower_slices_paths, ctDifference), erOverhangPerimeter,
+                    perimeter_generator.overhang_flow);
 
             // Reapply the nearest point search for starting point.
             // We allow polyline reversal because Clipper may have randomly reversed polylines during clipping.
