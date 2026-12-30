@@ -131,6 +131,40 @@ TEST_CASE("A cube with fiber perimeters passes the G-code check", "[FibreSeek]")
     CHECK(count(gcode, "EXTENSION|") == 0);
 }
 
+TEST_CASE("Fiber infill passes the G-code check", "[FibreSeek]")
+{
+    const std::string pattern = GENERATE(as<std::string>(), "lines", "grid", "spiral", "spiral_grid", "custom");
+    const bool        smooth  = GENERATE(false, true);
+    INFO(pattern << (smooth ? ", smooth curves" : ""));
+    DynamicPrintConfig config = fiber_config(2);
+    config.set_deserialize_strict({{"fiber_infill_pattern", pattern}, {"fiber_infill_sequence", "spiral, lines 0, lines 45, spiral reversed, grid 90"}, {"fiber_smooth_curves", smooth ? "1" : "0"}});
+    Print print;
+    init_and_process_print({make_cube(100, 60, 3)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    for (size_t i = 0; i < object.layer_count(); ++i) {
+        INFO("layer " << i);
+        const LayerRegion &region = *object.get_layer(int(i))->regions().front();
+        const bool         inside = i >= 3 && i + 3 < object.layer_count();
+        CHECK((region.fiber_strands.size() + region.fiber_lines.size() > 1) == inside);
+    }
+
+    const std::string gcode = Slic3r::Test::gcode(print);
+    for (const FiberViolation &violation : check_fiber_gcode(gcode))
+        FAIL_CHECK("R" << violation.rule << " line " << violation.line << ": " << violation.text);
+    CHECK(count(gcode, "M1001 L") == count(gcode, "M2800"));
+    CHECK((count(gcode, "\n; Smooth fiber curves\n") > 0) == smooth);
+}
+
+TEST_CASE("An infill sequence that cannot be read is refused", "[FibreSeek]")
+{
+    DynamicPrintConfig config = fiber_config(1);
+    config.set_deserialize_strict({{"fiber_infill_pattern", "custom"}, {"fiber_infill_sequence", "spiral, sideways"}});
+    Print print;
+    Model model;
+    init_print({make_cube(40, 40, 4)}, print, model, config);
+    CHECK(!print.validate().string.empty());
+}
+
 TEST_CASE("Fiber keeps clear of the top and bottom shells and takes the place of infill", "[FibreSeek]")
 {
     Print print;

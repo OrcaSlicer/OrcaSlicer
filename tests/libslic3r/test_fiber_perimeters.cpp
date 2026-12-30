@@ -164,6 +164,30 @@ TEST_CASE("Curves are laid in short chords", "[FiberPerimeters]")
     CHECK(chords > 50);
 }
 
+TEST_CASE("Fiber can be laid on smooth curves", "[FiberPerimeters]")
+{
+    const ExPolygon area = GENERATE(ExPolygon(rectangle(50., 50.)), rounded_box(50., 5.), ExPolygon(circle(20.)), with_hole(ExPolygon(rectangle(90., 60.)), circle(14.)));
+    FiberPerimeterSettings settings = loops(3);
+    settings.join_loops             = true;
+    settings.seam                   = 2;
+    const double swinging           = total_length(plan_fiber_perimeters({area}, nullptr, settings).strands);
+    settings.strand.smooth_curves   = true;
+    const FiberPerimeters fiber     = plan_fiber_perimeters({area}, nullptr, settings);
+    CHECK(total_length(fiber.strands) > 0.99 * swinging);
+    for (const Polyline &strand : fiber.strands) {
+        CHECK(fiber_can_be_laid(strand, true, settings.strand));
+        size_t joints = 0;
+        for (size_t i = 1; i + 1 < strand.size(); ++i) {
+            const Vec2d a = (strand.points[i] - strand.points[i - 1]).cast<double>(), b = (strand.points[i + 1] - strand.points[i]).cast<double>();
+            const double turn = std::abs(std::atan2(cross2(a, b), a.dot(b)));
+            // Smooth or a sharp corner, nothing in between.
+            CHECK((turn < FiberStrandSettings::MAX_SMOOTH_TURN || turn > PI / 3.));
+            joints += turn > 0.02 && turn < 0.1;
+        }
+        CHECK(joints > 60);
+    }
+}
+
 TEST_CASE("Loops side by side become one strand", "[FiberPerimeters]")
 {
     const ExPolygon area = GENERATE(ExPolygon(rectangle(40., 40.)), rounded_box(60., 10.), ExPolygon(circle(25.)));

@@ -1,4 +1,5 @@
 #include "FiberStrandEmitter.hpp"
+#include "FiberGCodeCheck.hpp"
 
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -21,6 +22,9 @@ namespace {
 constexpr double PATH_EPSILON = 1e-4;
 // A cut or a speed change this close to a point of the path happens at that point, which avoids tiny moves.
 constexpr double SNAP_DISTANCE = 0.05;
+// On a smooth curve the nozzle turns steadily along each segment. At the end of a longer one it does so on this length.
+constexpr double SMOOTH_SEGMENT = 3.;
+constexpr double SMOOTH_BLEND   = 0.5;
 // Longest chord of a curve. A joint between longer segments is a corner, not part of a wide curve.
 constexpr double MAX_CURVE_CHORD = 4.;
 // Turns sharper than this drag the fiber sideways and stay below MAX_SWING_SPEED.
@@ -179,11 +183,19 @@ private:
         for (const SlowZone &zone : zones)
             if (zone.end < last_border)
                 borders.push_back(zone.end);
+        if (m_settings.smooth_curves)
+            for (size_t i = 0; i < m_segments.size(); ++i)
+                if (const Segment &s = m_segments[i]; s.end - s.begin > SMOOTH_SEGMENT) {
+                    if (i > 0 && is_smooth(i - 1))
+                        borders.push_back(s.begin + SMOOTH_BLEND);
+                    if (i + 1 < m_segments.size() && is_smooth(i))
+                        borders.push_back(s.end - SMOOTH_BLEND);
+                }
         add_stops(stops, borders);
 
         // Full-speed stretches before the cut, fed with less fiber at their beginning.
         std::vector<std::pair<double, double>> tensioned;
-        if (m_settings.tension_length > 0.) {
+        if (m_settings.tension_length > 0. && !m_settings.smooth_curves) {
             double begin = 0.;
             borders.clear();
             for (size_t i = 0; i + 1 < stops.size() && stops[i] < m_cut - PATH_EPSILON; ++i) {
@@ -249,10 +261,37 @@ private:
                                                                                                   m_settings.contact_radius;
     }
 
+    // Whether the nozzle goes through the joint after segment i without a swing.
+    bool is_smooth(size_t i) const
+    {
+        return m_settings.smooth_curves && angle_between(m_segments[i].direction, m_segments[i + 1].direction) <= FiberStrandSettings::MAX_SMOOTH_TURN;
+    }
+
+    // Direction in which the fiber lies at a position of a segment. Along smooth curves it changes steadily.
+    Vec2d direction_at(size_t segment, double position) const
+    {
+        const Segment &s = m_segments[segment];
+        if (!m_settings.smooth_curves)
+            return s.direction;
+        const auto joint = [this, &s](size_t i, bool smooth) {
+            return smooth ? Vec2d((m_segments[i].direction + m_segments[i + 1].direction).normalized()) : s.direction;
+        };
+        const Vec2d  first  = segment > 0 ? joint(segment - 1, is_smooth(segment - 1)) : s.direction;
+        const Vec2d  last   = segment + 1 < m_segments.size() ? joint(segment, is_smooth(segment)) : s.direction;
+        const double length = s.end - s.begin, at = std::clamp(position - s.begin, 0., length);
+        if (length <= SMOOTH_SEGMENT)
+            return (first + (last - first) * (at / length)).normalized();
+        if (at < SMOOTH_BLEND)
+            return (first + (s.direction - first) * (at / SMOOTH_BLEND)).normalized();
+        if (length - at < SMOOTH_BLEND)
+            return (last + (s.direction - last) * ((length - at) / SMOOTH_BLEND)).normalized();
+        return s.direction;
+    }
+
     Vec2d nozzle_at(size_t segment, double position, bool cut) const
     {
         const Segment &s = m_segments[segment];
-        return m_points[segment] + s.direction * (position - s.begin + lead(position, cut));
+        return m_points[segment] + s.direction * (position - s.begin) + direction_at(segment, position) * lead(position, cut);
     }
 
     void line(const std::string &text) { m_gcode += text + "\n"; }
@@ -297,6 +336,8 @@ private:
         line("G0" + word('Z', m_strand.print_z + m_settings.lift_height, 3) + word('F', LIFT_FEEDRATE, 0));
         line("G0" + xy_words(approach) + word('F', TRAVEL_FEEDRATE, 0));
         line("M1001" + word('L', std::floor(m_length + PATH_EPSILON), 0));
+        if (m_settings.smooth_curves)
+            line(SMOOTH_FIBER_TAG);
         line("G1" + word('F', RESTART_FEEDRATE, 0) + word('U', m_settings.restart_length, 3) + " ; Extrude restart");
         line("G0" + xy_words(start) + word('Z', m_strand.print_z, 3) + word('F', TRAVEL_FEEDRATE, 0));
         line("G1" + word('F', PRIME_FEEDRATE, 0) + word('V', m_settings.matrix_prime, 3) + " ; Extrude restart");

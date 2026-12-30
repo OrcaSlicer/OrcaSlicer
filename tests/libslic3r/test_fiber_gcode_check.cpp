@@ -28,15 +28,15 @@ Rules broken(const std::string &gcode)
 }
 
 // The file scripts/tests/test_fibre_check.py uses. The cases below are the ones in that test.
-std::string reference()
+std::string reference(bool smooth = false)
 {
-    boost::nowide::ifstream file(std::string(TEST_DATA_DIR) + "/fibreseek_strands.gcode");
+    boost::nowide::ifstream file(std::string(TEST_DATA_DIR) + (smooth ? "/fibreseek_smooth_strands.gcode" : "/fibreseek_strands.gcode"));
     return {std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
 }
 
-std::string changed(const std::string &from, const std::string &to)
+std::string changed(const std::string &from, const std::string &to, bool smooth = false)
 {
-    std::string  gcode = reference();
+    std::string  gcode = reference(smooth);
     const size_t pos   = gcode.find(from);
     REQUIRE(pos != std::string::npos);
     return gcode.replace(pos, from.size(), to);
@@ -77,6 +77,19 @@ TEST_CASE("Each fault in fiber G-code breaks its rule", "[FiberGCodeCheck]")
     CHECK(broken(changed("T0\n", "T1\n")) == Rules{12});
     CHECK(broken(changed("T0\n", "T0\nSET_EXTRUDER_MODE MODE=1\n")) == Rules{12});
     CHECK(broken(changed("G0 X60 Y1.2 F180\n", "G0 X60 Y1.2 F180\nG1 X60 Y1.2 V0.02375 U0.5 P0.0475\n")) == Rules{13});
+}
+
+TEST_CASE("Each fault on smooth curves breaks its rule", "[FiberGCodeCheck]")
+{
+    REQUIRE(!reference(true).empty());
+    CHECK(broken(reference(true)) == Rules{});
+    CHECK(broken(changed("V0.03031 U0.63806", "V0.03325 U0.7", true)) == Rules{6});
+    CHECK(broken(changed("G1 X56.537 Y12.348 V0.03031 U0.63806 P0.0475", "G0 X56.537 Y12.348", true)) == Rules{6, 10});
+    CHECK(broken(changed("M1001 L111\n", "M1001 L111\n; Smooth fiber curves\n")) == Rules{6});
+    CHECK(broken(changed("G0 X60 Y1.2 F180\n", "", true)).count(6) == 1);
+    CHECK(broken(changed("G0 X60 Y1.2 F180", "G0 X60 Y1.2 F1800", true)) == Rules{7});
+    CHECK(broken(changed("G1 X8.8 Y30 V1.16375 F900\n", "", true)) == Rules{4});
+    CHECK(broken(changed("M1001 L111", "M1001 L105", true)) == Rules{10});
 }
 
 TEST_CASE("A fault in fiber G-code is reported with its line", "[FiberGCodeCheck]")

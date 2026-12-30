@@ -14,6 +14,7 @@ import fibre_check
 
 # Written by the slicer's strand emitter. tests/libslic3r/test_fiber_strand_emitter.cpp keeps it up to date.
 REFERENCE = Path(__file__).resolve().parents[2] / "tests" / "data" / "fibreseek_strands.gcode"
+SMOOTH_REFERENCE = REFERENCE.with_name("fibreseek_smooth_strands.gcode")
 # A folder with G-code from the vendor's slicer, which is not part of the repository.
 VENDOR_DIR = os.environ.get("ORCA_FIBRESEEK_VENDOR_GCODE")
 
@@ -51,6 +52,77 @@ def strand(points):
               "G1 %s V%.5f" % (ahead(start, direction, last_length + LEAD), TAIL * MATRIX),
               "M1002"]
     return "\n".join(lines) + "\n"
+
+
+def smooth_strand(radius, step=3):
+    """A strand along a line, a half circle and a line back, around which the nozzle goes without swinging."""
+    reach = math.hypot(radius, LEAD)
+    ahead = math.atan2(LEAD, radius)
+    lines = ["; LAYER:0 [0.200]", "T0", "G0 Z1.2", "M1001 L%d" % (60 + math.pi * radius + 100 + 1e-6), "; Smooth fiber curves",
+             "G1 U55 F1500", "G0 X-60 Y0 Z0.2 F3000", "G1 X%.3f Y0 U1.2 V0.06 P0.05 F180" % (LEAD - 60)]
+
+    def feed(x, y, length):
+        lines.append("G1 X%.3f Y%.3f U%.5f V%.5f P%.5f" % (x, y, length, length * MATRIX, MATRIX))
+
+    feed(-0.5 + LEAD, 0, 59.5)
+    count = 180 // step
+    arc = math.radians(step) * radius
+    # The nozzle takes up the curve within half a millimetre.
+    feed(LEAD, 0, 0.5)
+    for i in range(1, count + 1):
+        angle = math.radians(i * step) + ahead * min(1, i * arc / 0.5)
+        reach_now = reach if i * arc >= 0.5 else math.hypot(radius, LEAD)
+        feed(reach_now * math.sin(angle), radius - reach_now * math.cos(angle), arc)
+    feed(-0.5 - LEAD, 2 * radius, 0.5)
+    feed(-(100 - TAIL) - LEAD, 2 * radius, 100 - TAIL - 0.5)
+    lines += ["M2800", "G0 X%.3f Y%.3f" % (-(100 - TAIL) - LEAD_AFTER_CUT, 2 * radius),
+              "G1 X%.3f Y%.3f V%.5f" % (-100 - LEAD, 2 * radius, TAIL * MATRIX), "M1002"]
+    return "\n".join(lines) + "\n"
+
+
+class SmoothTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.reference = SMOOTH_REFERENCE.read_text(encoding="utf-8")
+
+    def change(self, old, new):
+        self.assertIn(old, self.reference)
+        return self.reference.replace(old, new, 1)
+
+    def test_emitted_strands_pass_every_rule(self):
+        rules = fibre_check.RULE_SETS["orca"]
+        report = fibre_check.check_lines(self.reference.splitlines(), rules)
+        self.assertEqual(report.violations, [])
+        self.assertEqual(report.strands, 2)
+        for rule in fibre_check.RULES:
+            self.assertGreater(report.checked[rule], 0, rule)
+
+    def test_wrong_feed_on_a_curve(self):
+        self.assertEqual(broken(self.change("V0.03031 U0.63806", "V0.03325 U0.7")), ["R6"])
+
+    def test_fiber_dragged_along_a_curve(self):
+        # The strand is then also longer than announced.
+        self.assertEqual(broken(self.change("G1 X56.537 Y12.348 V0.03031 U0.63806 P0.0475", "G0 X56.537 Y12.348")), ["R6", "R10"])
+
+    def test_swings_along_a_curve(self):
+        swinging = REFERENCE.read_text(encoding="utf-8").replace("M1001 L111\n", "M1001 L111\n; Smooth fiber curves\n")
+        self.assertEqual(broken(swinging), ["R6"])
+
+    def test_corner_without_a_swing(self):
+        self.assertIn("R6", broken(self.change("G0 X60 Y1.2 F180\n", "")))
+
+    def test_fast_swing(self):
+        self.assertEqual(broken(self.change("G0 X60 Y1.2 F180", "G0 X60 Y1.2 F1800")), ["R7"])
+
+    def test_tail_not_laid(self):
+        self.assertEqual(broken(self.change("G1 X8.8 Y30 V1.16375 F900\n", "")), ["R4"])
+
+    def test_wrong_announced_length(self):
+        self.assertEqual(broken(self.change("M1001 L111", "M1001 L105")), ["R10"])
+
+    def test_curve_too_tight(self):
+        self.assertNotIn("R9", broken(smooth_strand(5)))
+        self.assertIn("R9", broken(smooth_strand(2)))
 
 
 class ReferenceTests(unittest.TestCase):
