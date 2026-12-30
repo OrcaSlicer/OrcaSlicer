@@ -9,6 +9,10 @@
   "printer_model": "FibreSeeker 3",
   "printer_variant": "0.7+0.4",
   "default_print_profile": "fdm_process_fibreseek_fortified",
+  "default_filament_profile": [
+    "CFC PETG @FibreSeeker 3",
+    "PETG Plastic @FibreSeeker 3"
+  ],
   "nozzle_diameter": [
     "0.7",
     "0.4"
