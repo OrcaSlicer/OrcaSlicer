@@ -83,6 +83,81 @@ TEST_CASE("P3C system presets seed seven normal Standard slots of their variant"
     check_same_slots(bundle.nozzle_inventory.slots(0), ExtruderSlots(7, {diameter, nvtStandard, NozzleSlotStatus::Normal}));
 }
 
+TEST_CASE("Reloading a rack keeps ordered defaults until a manual or synced inventory replaces them", "[NozzleInventory]")
+{
+    AppConfig history;
+    PresetBundle bundle;
+    bundle.nozzle_inventory.set_history(&history);
+    select_rack(bundle);
+    auto &config = bundle.printers.get_edited_preset().config;
+    config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values =
+        {nvtStandard, nvtStandard, nvtTPU285, nvtStandard, nvtStandard, nvtStandard, nvtStandard};
+    bundle.load_remembered_nozzle_volume_types(history);
+    REQUIRE(bundle.nozzle_inventory.slots(0).size() == 7);
+    CHECK(bundle.nozzle_inventory.slots(0)[2].volume_type == nvtTPU285);
+    CHECK(bundle.nozzle_inventory.volume_type(0) == nvtHybrid);
+
+    const auto key = bundle.printers.get_preset_base(bundle.printers.get_selected_preset())->name;
+    bundle.nozzle_inventory.user_set_slots(0, mixed_slots());
+    const std::string saved = history.get_nozzle_volume_types_from_config(key);
+    REQUIRE_FALSE(saved.empty());
+    bundle.remember_nozzle_volume_types(history);
+    CHECK(history.get_nozzle_volume_types_from_config(key) == saved);
+    bundle.load_remembered_nozzle_volume_types(history);
+    check_same_slots(bundle.nozzle_inventory.slots(0), mixed_slots());
+    REQUIRE(config.has("extruder_nozzle_stats"));
+    CHECK(config.option<ConfigOptionStrings>("extruder_nozzle_stats")->values ==
+          bundle.project_config.option<ConfigOptionStrings>("extruder_nozzle_stats")->values);
+
+    bundle.nozzle_inventory.sync_machine("P3C", {ExtruderSlots(7)});
+    bundle.load_remembered_nozzle_volume_types(history);
+    CHECK(bundle.nozzle_inventory.count(0) == 0);
+}
+
+TEST_CASE("A rack with legacy default counts uses the installed hotends for flushing", "[NozzleInventory]")
+{
+    AppConfig history;
+    PresetBundle bundle;
+    select_rack(bundle);
+    auto &config = bundle.printers.get_edited_preset().config;
+    config.option<ConfigOptionStrings>("default_extruder_nozzle_stats", true)->values = {"Standard#6|TPU285#1"};
+    bundle.load_remembered_nozzle_volume_types(history);
+    CHECK(bundle.nozzle_inventory.count(0, nvtStandard) == 6);
+    CHECK(bundle.nozzle_inventory.count(0, nvtTPU285) == 1);
+    CHECK(bundle.flushing_volume_types() == std::vector<int>{nvtStandard});
+
+    config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values =
+        {nvtStandard, nvtStandard, nvtTPU285, nvtStandard, nvtStandard, nvtStandard, nvtStandard};
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    bundle.nozzle_inventory.user_set_slots(0, {{"0.4", nvtHighFlow, NozzleSlotStatus::Normal},
+                                               {"0.4", nvtTPU285, NozzleSlotStatus::Normal}});
+    bundle.update_multi_nozzle_rack();
+    CHECK(bundle.flushing_volume_types() == std::vector<int>{nvtHighFlow});
+    CHECK(config.opt_serialize("extruder_nozzle_stats") == bundle.project_config.opt_serialize("extruder_nozzle_stats"));
+}
+
+TEST_CASE("Legacy rack counts retain the preset dock order and leave the user's rack intact on reset", "[NozzleInventory]")
+{
+    const bool has_counts = GENERATE(false, true);
+    AppConfig history;
+    PresetBundle bundle;
+    select_rack(bundle);
+    auto &config = bundle.printers.get_edited_preset().config;
+    config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values =
+        {nvtStandard, nvtStandard, nvtTPU285, nvtStandard, nvtStandard, nvtStandard, nvtStandard};
+    bundle.nozzle_inventory.user_set_slots(0, mixed_slots());
+    DynamicPrintConfig project;
+    project.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtHybrid};
+    if (has_counts)
+        project.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#6|TPU285#1"};
+    bundle.nozzle_inventory.open_project(bundle.printers, project);
+    REQUIRE(bundle.nozzle_inventory.count(0, nvtTPU285) == 1);
+    CHECK(bundle.nozzle_inventory.slots(0).at(2).volume_type == nvtTPU285);
+    bundle.reset_project_embedded_presets(history);
+    check_same_slots(bundle.nozzle_inventory.slots(0), mixed_slots());
+    CHECK(config.opt_serialize("extruder_nozzle_stats") == bundle.project_config.opt_serialize("extruder_nozzle_stats"));
+}
+
 TEST_CASE("Newest project machine or user inventory takes precedence over history and defaults", "[NozzleInventory]")
 {
     AppConfig history;

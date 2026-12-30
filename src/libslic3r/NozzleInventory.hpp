@@ -48,7 +48,7 @@ public:
         };
         std::string m_model, m_history_key, m_diameter;
         int m_slot_count = 0;
-        NozzleVolumeType m_default_type = nvtStandard;
+        ExtruderSlots m_default_slots;
         uint64_t m_stamp = 0;
         Layer m_project, m_machine, m_user;
         ExtruderSlots m_slots;

@@ -77,6 +77,26 @@ std::optional<ExtruderSlots> decode_slots(const std::string &value, const std::s
     return slots;
 }
 
+// Counts alone carry no positions. Preserve an ordered preset with the same mix, otherwise
+// pack the legacy counts in their canonical order, bounded by the rack capacity.
+ExtruderSlots slots_from_counts(const std::map<NozzleVolumeType, int> &counts, const ExtruderSlots &defaults,
+                                const std::string &diameter)
+{
+    std::map<NozzleVolumeType, int> preset_counts;
+    for (const auto &slot : defaults)
+        if (!slot.empty())
+            ++preset_counts[slot.volume_type];
+    if (counts == preset_counts)
+        return defaults;
+
+    ExtruderSlots slots(defaults.size());
+    size_t next = 0;
+    for (const auto &[type, count] : counts)
+        for (int i = 0; i < count && next < slots.size(); ++i)
+            slots[next++] = {diameter, type, NozzleSlotStatus::Normal};
+    return slots;
+}
+
 const char *const per_slot_keys[] = {
     "extruder_nozzle_count", "extruder_nozzle_diameter", "extruder_nozzle_volume_type",
     "extruder_nozzle_slot", "extruder_nozzle_status"
@@ -117,9 +137,19 @@ void NozzleInventory::select_printer(const PresetCollection &printers)
     m_state.m_diameter = diameter_text(config.opt_string("printer_variant"));
     if (m_state.m_diameter.empty()) m_state.m_diameter = diameter_text(float_to_string_decimal_point(config.opt_float("nozzle_diameter", 0)));
     m_state.m_slot_count = config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count")->values[0];
+    // A mixed rack's flow types are ordered by dock. Aggregate counts cannot locate a dedicated TPU hotend.
+    m_state.m_default_slots.clear();
+    for (NozzleVolumeType type : get_default_nozzle_volume_slots(config, 0)) {
+        if (!get_valid_nozzle_volume_type().count(type)) type = nvtStandard;
+        m_state.m_default_slots.push_back({m_state.m_diameter, type, NozzleSlotStatus::Normal});
+    }
     const auto *types = config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type");
-    m_state.m_default_type = types && !types->values.empty() ? NozzleVolumeType(types->values[0]) : nvtStandard;
-    if (!get_valid_nozzle_volume_type().count(m_state.m_default_type)) m_state.m_default_type = nvtStandard;
+    const auto *legacy = config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    if ((!types || types->size() <= 1) && legacy && legacy->size() == 1) {
+        const auto stats = get_extruder_nozzle_stats(legacy->values);
+        if (stats.front().size() > 1)
+            m_state.m_default_slots = slots_from_counts(stats.front(), m_state.m_default_slots, m_state.m_diameter);
+    }
     resolve();
 }
 
@@ -152,7 +182,7 @@ void NozzleInventory::resolve()
             saved = decode_slots(m_history->get("nozzle_slots", m_state.m_model), m_state.m_diameter, true, m_state.m_slot_count);
             if (!saved) saved = decode_slots(m_history->get("nozzle_volume_types", m_state.m_history_key), m_state.m_diameter, false, m_state.m_slot_count);
         }
-        m_state.m_slots = saved ? std::move(*saved) : ExtruderSlots(m_state.m_slot_count, {m_state.m_diameter, m_state.m_default_type, NozzleSlotStatus::Normal});
+        m_state.m_slots = saved ? std::move(*saved) : m_state.m_default_slots;
     }
     m_state.m_slots.resize(m_state.m_slot_count);
     for (auto &slot : m_state.m_slots)
@@ -199,19 +229,15 @@ void NozzleInventory::open_project(const PresetCollection &printers, const Dynam
     // Older Orca projects describe counts without physical slot identities.
     const auto *legacy = file.option<ConfigOptionStrings>("extruder_nozzle_stats");
     if (legacy && legacy->values.size() == 1 && !legacy->values[0].empty()) {
-        slots.assign(m_state.m_slot_count, {});
-        size_t next = 0;
         const auto stats = get_extruder_nozzle_stats(legacy->values);
-        for (const auto &[type, count] : stats.front())
-            for (int i = 0; i < count && next < slots.size(); ++i)
-                slots[next++] = {m_state.m_diameter, type, NozzleSlotStatus::Normal};
-        write(m_state.m_project, m_state.m_model, std::move(slots));
+        write(m_state.m_project, m_state.m_model, slots_from_counts(stats.front(), m_state.m_default_slots, m_state.m_diameter));
     } else if (const auto *volume = file.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
                volume && volume->values.size() == 1 &&
                (volume->values[0] == nvtHybrid || get_valid_nozzle_volume_type().count(NozzleVolumeType(volume->values[0])))) {
         // Hybrid describes a mix, not a physical nozzle; without counts BS uses preset defaults.
-        const auto type = volume->values[0] == nvtHybrid ? m_state.m_default_type : NozzleVolumeType(volume->values[0]);
-        write(m_state.m_project, m_state.m_model, ExtruderSlots(m_state.m_slot_count, {m_state.m_diameter, type, NozzleSlotStatus::Normal}));
+        const auto type = NozzleVolumeType(volume->values[0]);
+        write(m_state.m_project, m_state.m_model, type == nvtHybrid ? m_state.m_default_slots :
+              ExtruderSlots(m_state.m_slot_count, {m_state.m_diameter, type, NozzleSlotStatus::Normal}));
     } else resolve();
 }
 

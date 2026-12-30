@@ -1689,33 +1689,19 @@ void PresetBundle::reset_project_embedded_presets(AppConfig &config)
     bool filament_reselect = this->filaments.reset_project_embedded_presets();
     bool print_reselect = this->prints.reset_project_embedded_presets();
 
+    nozzle_inventory.close_project();
     if (printer_reselect) {
         if (!prefer_printer.empty())
            this->printers.select_preset_by_name(prefer_printer, true);
         else
            this->printers.select_preset(this->printers.first_visible_idx());
+    }
+    // New Project can keep the same printer while dropping a project-specific rack.
+    if (printer_reselect || nozzle_inventory.active())
         load_remembered_nozzle_volume_types(config);
 
-        //this->update_multi_material_filament_presets();
+    if (printer_reselect || filament_reselect || print_reselect)
         this->update_compatible(PresetSelectCompatibleType::Never);
-    }
-    else if (filament_reselect || print_reselect) {
-        //Preset& current_printer = this->printers.get_selected_preset();
-        /*if (filament_reselect) {
-            const std::vector<std::string> &prefered_filament_profiles = current_printer.config.option<ConfigOptionStrings>("default_filament_profile")->values;
-            const std::string prefered_filament_profile = prefered_filament_profiles.empty() ? std::string() : prefered_filament_profiles.front();
-            if (!prefered_filament_profile.empty())
-               this->filaments.select_preset_by_name(prefered_filament_profile, true);
-            else
-               this->filaments.select_preset(this->filaments.first_visible_idx());
-        }
-
-        if (print_reselect) {
-        }*/
-        this->update_compatible(PresetSelectCompatibleType::Never);
-    }
-
-    //this->update_multi_material_filament_presets();
 
     //update filament_presets
     for (size_t i = 0; i < filament_presets.size(); ++ i)
@@ -6026,6 +6012,7 @@ std::vector<int> PresetBundle::flushing_volume_types() const
 
     DynamicPrintConfig config = printers.get_edited_preset().config;
     config.apply_only(project_config, {"nozzle_volume_type"});
+    nozzle_inventory.export_to(config);
     std::vector<std::vector<NozzleVolumeType>> slots;
     config.get_extruder_nozzle_volume_count(extruder_count, slots);
     for (size_t idx = 0; idx < types.size(); ++idx)
@@ -9523,6 +9510,7 @@ void PresetBundle::update_multi_nozzle_rack()
 {
     if (nozzle_inventory.active()) {
         nozzle_inventory.refresh_mirror();
+        printers.get_edited_preset().config.apply_only(project_config, {"extruder_nozzle_stats"});
         return;
     }
     auto clear_rack = [this]() {
