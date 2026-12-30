@@ -1,5 +1,6 @@
 #include "PurgeTower.hpp"
 
+#include "../AdaptiveLayerMerge.hpp"
 #include "../Config.hpp"
 #include "../Geometry.hpp"
 #include "../MultiNozzleUtils.hpp"
@@ -249,6 +250,8 @@ void Type1PurgeTower::build(Print &print, WipeTowerData &data, FakeWipeTower &fa
     }
 
     wipe_tower.set_used_filament_ids(std::vector<int>(used_filament_ids.begin(), used_filament_ids.end()));
+    if (!rack && has_extruder_layer_heights(config))
+        wipe_tower.set_tool_layer_heights(LayerHeightTools(print), print.default_object_config().layer_height.value, data.tool_ordering.all_extruders());
 
     std::vector<int> categories;
     for (size_t i = 0; i < config.filament_adhesiveness_category.values.size(); ++i) {

@@ -34,6 +34,12 @@ Support and support-interface tools may use different heights. In multi-height m
 
 Inner and outer walls of one part must have matching layer heights. Solid infill, top surfaces, and bottom surfaces of one part must likewise agree. Different parts and painted regions can use different heights. Height-range modifiers resolve the filament actually used by each region through the same tool mapping. Auto tools use the range's scalar layer height. Tools with explicit process heights keep them unless **Use range layer height for all extruders** is enabled. A positive extruder height entered in the range takes precedence over both choices for that physical tool. Zero or an unset entry inherits. The common first layer retains its initial height. Variable layer-height painting and spiral vase mode remain incompatible with fixed extruder schedules.
 
+## Type 1 prime towers
+
+On a dual-nozzle printer such as the H2D, Type 1 reserves separate strips in one tower when the two used nozzles have different diameters and one process height is a whole multiple of the other. The common first layer and the order and Z positions of tool changes stay fixed. For example, a 0.24 mm PVA purge occupies three 0.08 mm PLA steps or two 0.12 mm steps. A ram or purge that arrives before that strip is clear can use another strip.
+
+The fine tool fills gaps below the reserved strips when it is available. The tower keeps interface starts inside the supported area and uses the reserved height for extrusion flow. Sparse layer skipping or combining, smooth timelapse and wrapping detection retain the ordinary Type 1 schedule.
+
 ## Type 2 prime towers
 
 On independent-tool printers with different configured heights on used tools, Type 2 towers reserve adjacent purge regions inside a single tower footprint. Each region uses its mapped physical extruder's process height and retains the common first layer. The outgoing tool's ramming and incoming tool's purge consume their respective regions. Repeated visits within a coarse layer reserve separate purge rows at the same deposition Z; they do not deposit overlapping full layers.
