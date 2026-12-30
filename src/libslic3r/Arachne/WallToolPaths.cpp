@@ -299,12 +299,14 @@ void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
     const auto    move_dist         = std::max<int64_t>(2L, half_epsilon - 2);
     const int64_t half_epsilon_sqrd = half_epsilon * half_epsilon;
 
+    std::vector<PolygonsPointIndex> nearby_lines;
     const size_t n = thiss.size();
     for (size_t poly_idx = 0; poly_idx < n; poly_idx++) {
         const size_t pathlen = thiss[poly_idx].size();
         for (size_t point_idx = 0; point_idx < pathlen; ++point_idx) {
             Point &pt = thiss[poly_idx][point_idx];
-            for (const auto &line : query_grid->getNearby(pt, epsilon)) {
+            query_grid->getNearby(pt, epsilon, nearby_lines);
+            for (const auto &line : nearby_lines) {
                 const size_t line_next_idx = (line.point_idx + 1) % thiss[line.poly_idx].size();
                 if (poly_idx == line.poly_idx && (point_idx == line.point_idx || point_idx == line_next_idx))
                     continue;
@@ -895,11 +897,12 @@ WallToolPaths::ExtrusionLineSet WallToolPaths::getRegionOrder(const std::vector<
 
     for (const ExtrusionLine *line : input)
         for (const ExtrusionJunction &junction : *line) grid.insert(LineLoc{junction, line});
+    std::vector<LineLoc> nearby_verts;
     for (const std::pair<const SquareGrid::GridPoint, LineLoc> &pair : grid) {
         const LineLoc       &lineloc_here = pair.second;
         const ExtrusionLine *here         = lineloc_here.line;
         Point                loc_here     = pair.second.j.p;
-        std::vector<LineLoc> nearby_verts = grid.getNearby(loc_here, searching_radius);
+        grid.getNearby(loc_here, searching_radius, nearby_verts);
         for (const LineLoc &lineloc_nearby : nearby_verts) {
             const ExtrusionLine *nearby = lineloc_nearby.line;
             if (nearby == here)
