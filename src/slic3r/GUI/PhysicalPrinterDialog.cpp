@@ -65,6 +65,8 @@
 #include "OAuthDialog.hpp"
 #include "SimplyPrint.hpp"
 #include "3DPrinterOS.hpp"
+#include "PrusaConnectLocal.hpp"
+#include "PrusaConnectLocalDialogs.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -271,6 +273,13 @@ void PhysicalPrinterDialog::build_printhost_settings(ConfigOptionsGroup* m_optgr
                                                wxICON_INFORMATION | wxYES | wxNO);
                         if (dlg.ShowModal() == wxID_YES) {
                             result = h->login(msg);
+                        }
+                    } else if (const auto h = dynamic_cast<PrusaConnectLocal*>(host.get()); h) {
+                        // Signing in again doesn't help when the server is only out of reach.
+                        if (!h->get_host().empty() && !h->is_logged_in()) {
+                            result = sign_in_to_prusa_connect_local(this, *h, msg);
+                            if (!result && msg.empty())
+                                return; // canceled
                         }
                     } else {
                         PrinterCloudAuthDialog dlg(this->GetParent(), host.get());
@@ -703,7 +712,9 @@ void PhysicalPrinterDialog::update(bool printer_change)
                 }
                 m_optgroup->hide_field("print_host_webui");
                 m_optgroup->hide_field("printhost_apikey");
-            } 
+            } else if (opt->value == htPrusaConnectLocal) {
+                m_optgroup->hide_field("printhost_apikey");
+            }
         }
         
         if (opt->value == htFlashforge) {
