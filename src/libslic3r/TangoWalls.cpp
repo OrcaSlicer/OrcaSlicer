@@ -1180,11 +1180,17 @@ void separate_steps(std::vector<ExtrusionJunction> &junctions)
             junctions[i].p += ((junctions[i + 1].p - junctions[i].p).cast<double>().normalized() * (0.5 * SCALED_EPSILON)).cast<coord_t>();
 }
 
+// Drops points that hardly matter. Where the width changes, the simplification of the exported paths would keep them.
+void simplify(ExtrusionLine &wall, coord_t nominal)
+{
+    wall.simplify(int64_t(nominal) * int64_t(nominal), int64_t(Slic3r::sqr(scaled<double>(0.01))), Arachne::meshfix_maximum_extrusion_area_deviation());
+}
+
 // Simplifies a wall without moving the corners where its width changes, and gives those their final shape.
-void finish_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
+void finish_wall(ExtrusionLine &wall, coord_t nominal)
 {
     if (! changes(wall.junctions.back(), wall.junctions.front())) {
-        wall.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
+        simplify(wall, nominal);
         return;
     }
     std::vector<std::vector<ExtrusionJunction>> pieces;
@@ -1194,7 +1200,7 @@ void finish_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
             ++end;
         ExtrusionLine piece(wall.inset_idx, false);
         piece.junctions.assign(begin, end);
-        piece.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
+        simplify(piece, nominal);
         pieces.emplace_back(std::move(piece.junctions));
         begin = end;
     }
@@ -1619,6 +1625,7 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
             ExtrusionLine &wall = out.emplace_back(0, true);
             for (size_t j = 0; j < line.points.size(); ++j)
                 wall.junctions.emplace_back(line.points[j], coord_t(line.width[j == 0 ? 0 : 2 * j - 1]), 0);
+            simplify(wall, params.outer.nominal);
         }
     }
 }
@@ -1919,10 +1926,8 @@ TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &par
                     append(inside, variable_offset_inner_ex(centerline, inwards.arriving, DefaultMiterLimit, &inwards.leaving));
                     append_walls(centerline, depth, widths.rounded(), walls);
                 }
-                const int64_t deviation = int64_t(Slic3r::sqr(scaled<double>(0.0025)));
-                const int64_t segment   = int64_t(width.nominal) * int64_t(width.nominal);
                 for (ExtrusionLine &wall : walls)
-                    finish_wall(wall, segment, deviation);
+                    finish_wall(wall, width.nominal);
                 append(lines, std::move(walls));
             }
         }
@@ -2093,20 +2098,27 @@ public:
         for (auto &[corner, bends] : m_bends) {
             std::sort(bends.begin(), bends.end(), [](const Bend &a, const Bend &b) { return a.depth < b.depth; });
             if (! shape_together(m_outline.get_line(corner).b, bends, inner_area, freed) && m_corners.type != TangoCornerType::Auto)
-                shape_apart(bends);
+                shape_apart(corner, bends);
         }
         for (Path &path : m_paths)
             fit(path);
-        Polygons tips, bent;
-        for (Path &path : m_paths)
-            if (std::any_of(path.vertices.begin(), path.vertices.end(), [](const Vertex &vertex) { return vertex.radius > 0.; }))
-                replace(path, tips, bent);
-        if (bent.empty())
-            return;
-        cut_gaps(gaps, bent);
+        Polygons           bent;
         VariableWidthLines loops;
-        if (! tips.empty())
-            close_holes(tips, freed, inner_area, gaps, loops, params);
+        const ExPolygons   old_freed = std::move(freed), old_gaps = std::move(gaps);
+        for (int shrinks = 4;; --shrinks) {
+            freed = old_freed;
+            gaps  = old_gaps;
+            loops.clear();
+            bent.clear();
+            std::vector<Tip> tips;
+            for (Path &path : m_paths)
+                replace(path, tips, bent);
+            if (bent.empty())
+                return;
+            cut_gaps(gaps, bent);
+            if (tips.empty() || ! shrink_curves(tips, close_holes(tips, freed, inner_area, gaps, loops, params), 0.5f * float(params.inner.min), shrinks > 0))
+                break;
+        }
         if (! freed.empty()) {
             take_gaps(freed, gaps);
             append(freed, std::move(inner_area));
@@ -2121,6 +2133,8 @@ public:
 private:
     // Rounded corners would not get faster with more points than this allows.
     static constexpr double min_resolution = 0.005;
+    // Nor with pieces shorter than this.
+    static double min_segment() { return scaled<double>(0.15); }
     // Corners that a curve would move less than this stay as they are.
     static double min_change() { return scaled<double>(0.01); }
 
@@ -2136,16 +2150,25 @@ private:
         // Whether infill or gap fill has to close what the curve leaves.
         bool               apart    = false;
         bool               skipped  = false;
+        // Of the outline.
+        size_t             corner   = 0;
     };
     struct Path
     {
-        ExtrusionLine      *line;
-        std::vector<Vertex> vertices;
+        ExtrusionLine                 *line;
+        std::vector<ExtrusionJunction> sharp;
+        std::vector<Vertex>            vertices;
 
         size_t size() const { return vertices.size(); }
         bool   has_corner(size_t i) const { return line->is_closed || (i > 0 && i + 1 < size()); }
         size_t next(size_t i, bool forward) const { return (i + (forward ? 1 : size() - 1)) % size(); }
         Vec2d  vector(size_t from, size_t to) const { return (vertices[to].p - vertices[from].p).cast<double>(); }
+    };
+    // What a wall fills around a corner of the outline with a sharp turn, but not with a curve.
+    struct Tip
+    {
+        size_t  corner;
+        Polygon area;
     };
     // Where a wall turns around a corner of the outline.
     struct Bend
@@ -2166,7 +2189,7 @@ private:
 
     static Path make_path(ExtrusionLine &line)
     {
-        Path         path{ &line, {} };
+        Path         path{ &line, line.junctions, {} };
         const double same = scaled<double>(0.001);
         for (size_t i = 0; i < line.size(); ++i) {
             const ExtrusionJunction &junction = line.junctions[i];
@@ -2276,7 +2299,8 @@ private:
         if (type != TangoCornerType::Round)
             return type == TangoCornerType::Chamfer ? 2 : 1;
         const double sagitta = 1.1 * scaled<double>(std::max(min_resolution, m_corners.resolution));
-        return sagitta >= radius ? 2 : std::max(2, int(turn / std::acos(1. - sagitta / radius)));
+        const int    shortest = int(turn * radius / min_segment());
+        return sagitta >= radius ? 2 : std::max(2, std::min(shortest, int(turn / std::acos(1. - sagitta / radius))));
     }
 
     // They start beside the edge that arrives.
@@ -2337,7 +2361,7 @@ private:
     }
 
     // Shapes each wall around a corner by its own distance to it.
-    void shape_apart(std::vector<Bend> &bends)
+    void shape_apart(size_t corner, std::vector<Bend> &bends)
     {
         const auto   is_outer     = [](const Bend &bend) { return bend.path->line->inset_idx == 0; };
         const double inner_radius = ! m_corners.outer_walls && is_outer(bends.front()) ? bends.front().depth : 0.;
@@ -2349,6 +2373,7 @@ private:
             vertex.radius  = radius;
             vertex.type    = m_corners.type;
             vertex.apart   = true;
+            vertex.corner  = corner;
         }
     }
 
@@ -2388,8 +2413,13 @@ private:
         return out;
     }
 
-    void replace(Path &path, Polygons &tips, Polygons &bent) const
+    void replace(Path &path, std::vector<Tip> &tips, Polygons &bent) const
     {
+        path.line->junctions = path.sharp;
+        if (std::none_of(path.vertices.begin(), path.vertices.end(), [](const Vertex &vertex) { return vertex.radius > 0.; }))
+            return;
+        for (Vertex &vertex : path.vertices)
+            vertex.skipped = false;
         std::vector<std::vector<Vec2d>> curves(path.size());
         for (size_t i = 0; i < path.size(); ++i)
             if (const Vertex &here = path.vertices[i]; here.radius > 0.) {
@@ -2400,7 +2430,7 @@ private:
                     for (size_t j = path.next(i, forward), end = straight(path, i, forward).second; j != end && path.vector(i, j).norm() < length; j = path.next(j, forward))
                         path.vertices[j].skipped = true;
                 if (here.apart)
-                    tips.push_back(tip(here, in, on, length));
+                    tips.push_back({ here.corner, tip(here, in, on, length) });
                 Polyline around(Points{ (corner - in * length).cast<coord_t>() });
                 for (const Vec2d &point : curves[i])
                     around.points.push_back(point.cast<coord_t>());
@@ -2409,7 +2439,7 @@ private:
                 append(bent, offset(around, 0.5f * float(std::min(here.before, here.after)) - scaled<float>(0.01), jtMiter, 3., etOpenButt));
             }
 
-        const std::vector<ExtrusionJunction> &old = path.line->junctions;
+        const std::vector<ExtrusionJunction> &old = path.sharp;
         std::vector<ExtrusionJunction>        junctions;
         const auto                            add = [&](const Vec2d &point, double width) { junctions.emplace_back(point.cast<coord_t>(), coord_t(width), coord_t(path.line->inset_idx)); };
         const auto                            add_part = [&](size_t i, bool arriving, bool leaving) {
@@ -2446,12 +2476,33 @@ private:
         path.line->junctions = std::move(junctions);
     }
 
+    // Makes the curves smaller around the holes that would get a line of gap fill. Returns whether there are any.
+    bool shrink_curves(const std::vector<Tip> &tips, const ExPolygons &holes, float half_line, bool allowed)
+    {
+        std::set<size_t> corners;
+        if (allowed)
+            for (const ExPolygon &hole : opening_ex(holes, half_line))
+                for (const Tip &tip : tips)
+                    if (! intersection_ex(ExPolygons{ hole }, Polygons{ tip.area }).empty())
+                        corners.insert(tip.corner);
+        for (size_t corner : corners)
+            for (const Bend &bend : m_bends[corner]) {
+                double &radius = bend.path->vertices[bend.vertex].radius;
+                radius *= radius * (1. / std::cos(bend.half_turn()) - 1.) < 2. * min_change() ? 0. : 0.75;
+            }
+        return ! corners.empty();
+    }
+
     // Closes what curves between thin parts leave open: with infill if it is large or beside other infill, and with a loop or gap fill otherwise.
-    void close_holes(const Polygons &tips, ExPolygons &for_infill, const ExPolygons &inner_area, ExPolygons &gaps, VariableWidthLines &loops, const TangoWallsParams &params) const
+    // Returns what is left to gap fill.
+    ExPolygons close_holes(const std::vector<Tip> &tips, ExPolygons &for_infill, const ExPolygons &inner_area, ExPolygons &gaps, VariableWidthLines &loops, const TangoWallsParams &params) const
     {
         std::vector<BoundingBox> boxes;
-        for (const Polygon &tip : tips)
-            boxes.push_back(tip.bounding_box());
+        Polygons                 areas;
+        for (const Tip &tip : tips) {
+            boxes.push_back(tip.area.bounding_box());
+            areas.push_back(tip.area);
+        }
         Polygons covered = to_polygons(gaps);
         for (const Path &path : m_paths)
             for (size_t i = 1; i < path.line->size(); ++i) {
@@ -2466,7 +2517,7 @@ private:
                         around.push_back(end->p + (Eigen::Rotation2Dd(j * PI / 8.) * Vec2d(0.5 * double(end->w), 0.)).cast<coord_t>());
                 covered.push_back(Geometry::convex_hull(std::move(around)));
             }
-        ExPolygons holes = opening_ex(diff_ex(tips, covered), scaled<float>(0.02));
+        ExPolygons holes = opening_ex(diff_ex(areas, covered), scaled<float>(0.02));
         if (params.max_gap > 0 && params.wall_count > 1) {
             // Together with the gaps beside them.
             ExPolygons open_areas = holes, filled;
@@ -2483,13 +2534,17 @@ private:
             }
         }
         const float max_gap = float(std::max(params.max_gap, params.narrow_infill));
+        ExPolygons  for_lines;
         for (const ExPolygon &hole : holes) {
             ExPolygons grown = offset_ex(hole, scaled<float>(0.01));
             if (! offset_ex(hole, -0.5f * max_gap).empty() || ! intersection_ex(grown, inner_area).empty())
                 append(for_infill, std::move(grown));
-            else
-                append(gaps, std::move(grown));
+            else {
+                append(gaps, grown);
+                append(for_lines, std::move(grown));
+            }
         }
+        return for_lines;
     }
 
     // A curve may take the place of a gap.

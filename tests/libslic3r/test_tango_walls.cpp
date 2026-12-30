@@ -1706,10 +1706,11 @@ TEST_CASE("Tango shapes the walls around an inner corner", "[TangoWalls]")
             CHECK(bends.size() == 1);
             continue;
         }
-        if (type == TangoCornerType::Chamfer)
+        // The arc of the outer wall is too small for more than two points.
+        if (type == TangoCornerType::Chamfer || depth == 0)
             CHECK(bends.size() == 2);
         else
-            CHECK(bends.size() > 3);
+            CHECK(bends.size() > 2);
         // As far from the corner of the outline, or that of the outer wall, as the wall is from its sides.
         const Point  center = outer_walls ? corner : Point::new_scale(9.8, 9.8);
         const double radius = 0.4 * double(depth) + (outer_walls ? 0.2 : 0.);
@@ -1720,7 +1721,7 @@ TEST_CASE("Tango shapes the walls around an inner corner", "[TangoWalls]")
         for (const Point &bend : bends)
             most = std::max(most, unscaled((bend - center).cast<double>().norm()));
         CHECK_THAT(least, WithinAbs(radius, 0.002));
-        CHECK_THAT(most, WithinAbs(type == TangoCornerType::Chamfer ? radius / std::cos(PI / 8.) : radius, 0.004));
+        CHECK_THAT(most, WithinAbs(type == TangoCornerType::Chamfer ? radius / std::cos(PI / 8.) : radius, 0.02));
     }
     for_each_wall(walls, [](const Arachne::ExtrusionLine &line) { CHECK(line.junctions.front().p == line.junctions.back().p); });
     // Infill gets what the walls leave.
@@ -1752,16 +1753,14 @@ TEST_CASE("Tango corners between thin parts stay sharp unless told otherwise", "
     CAPTURE(int(type));
     shape_corners(walls, part, type, true);
     // The outer wall has a curve at each corner: 4 in the crossing and 2 beside the arm, where two points take the place of one.
+    // An arc as small as that gets no more of them either, or its pieces would be tiny.
     size_t before = 0, after = 0;
     for (const Arachne::ExtrusionLine &line : sharp.walls.front())
         before += line.size();
     for (const Arachne::ExtrusionLine &line : walls.walls.front())
         after += line.size();
     const size_t corners = shape == 2 ? 2 : 4;
-    if (type == TangoCornerType::Chamfer)
-        CHECK(after == before + corners);
-    else
-        CHECK(after >= before + 2 * corners);
+    CHECK(after == before + corners);
     // What the curves leave goes to infill or gap fill.
     const double open_before = area_mm2(part) - covered_area(sharp) - area_mm2(sharp.inner_area) - area_mm2(sharp.gaps);
     const double open_after  = area_mm2(part) - covered_area(walls) - area_mm2(walls.inner_area) - area_mm2(walls.gaps);
@@ -1815,8 +1814,42 @@ TEST_CASE("Tango rounds the corners with infill behind them if it may choose", "
     for (size_t depth = 0; depth < 3; ++depth) {
         CAPTURE(depth);
         CHECK(bends_near(walls, depth, Point::new_scale(10., 10.), 2.) == bends_near(round, depth, Point::new_scale(10., 10.), 2.));
-        CHECK(bends_near(walls, depth, Point::new_scale(10., 10.), 2.).size() > 3);
+        CHECK(bends_near(walls, depth, Point::new_scale(10., 10.), 2.).size() > (depth == 0 ? 1 : 3));
         CHECK(bends_near(walls, depth, Point::new_scale(20., 5.), 2.) == bends_near(sharp, depth, Point::new_scale(20., 5.), 2.));
     }
     CHECK(bends_near(round, 0, Point::new_scale(20., 5.), 2.).size() > bends_near(sharp, 0, Point::new_scale(20., 5.), 2.).size());
+}
+
+TEST_CASE("Tango curves leave no hole for a line of gap fill beside a thin arm", "[TangoWalls]")
+{
+    const ExPolygons part   = union_ex(Polygons{ box(0., 0., 20., 10.), box(19., 4.05, 30., 5.95) });
+    TangoWallsParams params = default_params();
+    params.wall_count       = 3;
+    TangoWalls               walls       = generate_tango_walls(part, params);
+    const std::vector<Point> sharp       = bends_near(walls, 1, Point::new_scale(20., 5.), 2.);
+    const TangoCornerType    type        = GENERATE(TangoCornerType::Round, TangoCornerType::Chamfer);
+    const bool               outer_walls = GENERATE(false, true);
+    CAPTURE(int(type), outer_walls);
+    shape_corners(walls, part, type, outer_walls, params);
+    CHECK(bends_near(walls, 1, Point::new_scale(20., 5.), 2.).size() > sharp.size());
+    CHECK(opening_ex(walls.gaps, 0.5f * float(params.inner.min)).empty());
+}
+
+TEST_CASE("Tango walls have no more points on a curve than it needs", "[TangoWalls]")
+{
+    // A ring with a changing thickness, which the walls follow.
+    Polygon outer, hole;
+    for (int i = 0; i < 720; ++i) {
+        const double angle = i * PI / 360.;
+        outer.points.push_back(Point::new_scale(10. * std::cos(angle), 10. * std::sin(angle)));
+        hole.points.push_back(Point::new_scale(8.8 * std::cos(angle) + 0.2, 8.8 * std::sin(angle)));
+    }
+    hole.make_clockwise();
+    const TangoWalls walls = generate_tango_walls({ ExPolygon(outer, hole) }, tango_params(1));
+    REQUIRE(walls.walls.size() == 1);
+    CHECK(walls.walls.front().size() == 2);
+    for (const Arachne::ExtrusionLine &wall : walls.walls.front()) {
+        CAPTURE(wall.size());
+        CHECK(wall.size() < 160);
+    }
 }

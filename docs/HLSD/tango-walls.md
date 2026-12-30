@@ -179,7 +179,11 @@ widths or on the count of the walls. With `tango_corner_type` at `sharp` it does
 - **Corners between thin parts.** The walls there may have other neighbors on each side, so each gets a curve by its own
   distance to the corner. A curve that does not fit the edges beside it becomes smaller. What the wall filled before and
   no wall fills now is a hole. It goes to the infill if it is wide or beside other infill. Otherwise a compact one gets a
-  small loop, by the rule for holes above, and a longer one gap infill.
+  small loop, by the rule for holes above. Where only a line of gap infill could close it, the curves around it become
+  smaller in steps of a quarter, up to four times, as such a line would cost more than the curve saves. What is left then
+  gets gap infill if it is wide enough for a line.
+- **Pieces of an arc.** An arc has as many as the resolution of the G-code asks for, but none shorter than 0.15 mm. The
+  outer wall turns so tightly that it gets only two points, which are less than 0.02 mm away from the arc.
 - **Gaps under a curve.** A gap at the tip of a sharp corner is cut where a curve takes its place, and becomes infill if
   the curve leaves it there.
 
@@ -188,8 +192,8 @@ widths or on the count of the walls. With `tango_corner_type` at `sharp` it does
 - With infill behind the walls an arc costs nothing. It is faster than a sharp corner at usual speeds and leaves no gaps
   between the walls. At high speed and acceleration with a low jerk another shape can win, but by too little to be worth
   an estimate, which would also make the walls depend on the speed.
-- Between thin parts a curve leaves a hole that needs a small loop, a short line or gap infill, which takes longer than
-  what the curve saves.
+- Between thin parts a curve leaves a hole that needs a small loop or gap infill, which takes longer than what the curve
+  saves.
 
 It works on the walls of an island once they are complete, so walls that were generated apart, as with one wall on top
 surfaces, share their centers too.
@@ -292,3 +296,8 @@ little there, but the wall goes around the step like the outline does, where a s
 a dab of plastic. Corners keep a high miter limit through the opening, since a rounded tip is material lost. A corner
 sharper than that limit is cut short, and only what lies within the area before the opening is kept, as the walls would
 grow past the cut otherwise.
+
+Every wall whose width changes, and every single line, then loses the points that move it by less than 0.01 mm. The
+simplification of the exported paths cannot do that, as it works on one path at a time and each width is a path of its
+own. A curve would otherwise print as many very short moves, and so would the joints of single lines, where the axis
+swells and shrinks again within a line's width.
