@@ -1230,6 +1230,24 @@ TEST_CASE("Infill rotation template D zone changes the multiline count over the 
     }
 }
 
+TEST_CASE("Infill rotation template d keeps the density when a range starts with several lines", "[Fill][RotateTemplate][Regression]")
+{
+    // d+1: ends at 3 lines, and the next range starts from them.
+    const auto [rotate_template, last_density] = GENERATE(table<std::string, double>({
+        {"d2:20%d+1:/10", 20.},
+        {"d2:20%!, d+1:/10", 20.},
+        {"d2:20%*!, d+1:/10!, D+0%/10", 20.},
+        {"d2:20%d+1=/10", 20.},
+        {"d2:20%d+1:+20%/10", 40.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    CHECK_THAT(params.back().density, Catch::Matchers::WithinAbs(last_density, 0.01));
+    if (last_density == 20. && rotate_template.find('=') == std::string::npos)
+        for (const InfillParams &p : params)
+            CHECK_THAT(p.density, Catch::Matchers::WithinAbs(20., 0.01));
+}
+
 TEST_CASE("Printed infill follows the rotation template and ignores the infill direction", "[Fill][RotateTemplate]")
 {
     // One template from each family that gives whole degrees, with the angles the cases above pin for it.

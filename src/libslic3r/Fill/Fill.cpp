@@ -178,10 +178,15 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             return Flow::rounded_rectangle_extrusion_spacing(float(line_width), float(object->config().layer_height.value)) / density_start;
         };
 
+        // The lines that share the density of the d-mark.
+        auto shared_lines = [](double lines) { return lines > 0. ? lines : 1.; };
+
         auto update_values = [&](bool has_repeats) {
             angle_start     += angle_add;
             shift_start     += rotate_point_CW(fixed_infill_angle, shift_add) + rotate_point_CW(fixed_infill_angle + angle_start, shift_dir);
             density_start   += density_add;
+            if (density_form >= 2) // d-mark: the total density stays the same
+                density_start *= shared_lines(multiline_start) / shared_lines(multiline_start + multiline_add);
             multiline_start += multiline_add;
             if (density_form != 1)
                 multiline_last += multiline_add;
@@ -653,9 +658,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             params.density /= multiline_current;
             multiline_param = round(multiline_last);
         } else if (density_form == 2) 
-            params.density /= std::max(multiline_param, 1.);
+            params.density *= shared_lines(multiline_start) / std::max(multiline_param, 1.);
         else if (density_form == 3)
-            params.density /= multiline_current;
+            params.density *= shared_lines(multiline_start) / multiline_current;
 
         // Make sure that the resulting density is within the range of EPSILON to 100%.
         // Values outside this range will be produced within these limits.
