@@ -14,6 +14,7 @@
 #include <vector>
 
 #ifdef WIN32
+    #include <oneapi/tbb/scalable_allocator.h>
     #include <windows.h>
     #include <psapi.h>
 #else
@@ -57,6 +58,15 @@ size_t current_process_rss_bytes()
 
 TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations", "[Memory]")
 {
+#ifdef WIN32
+    // On Windows trim_process_memory releases TBB buffers only. The CRT heap can
+    // retain its allocations independently, even after a successful TBB trim.
+    const auto allocate = scalable_malloc;
+    const auto release  = scalable_free;
+#else
+    const auto allocate = std::malloc;
+    const auto release  = std::free;
+#endif
     const size_t initial_rss = current_process_rss_bytes();
 
     std::vector<void*> temp_ptrs;
@@ -67,13 +77,13 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
 
     temp_ptrs.reserve(num_allocs);
     for (size_t i = 0; i < num_allocs; ++i) {
-        void* p = std::malloc(chunk_size);
+        void* p = allocate(chunk_size);
         if (p) {
             std::memset(p, 0xAA, chunk_size);
             temp_ptrs.push_back(p);
         }
         if (i % 200 == 0) {
-            void* pinned = std::malloc(32);
+            void* pinned = allocate(32);
             if (pinned) {
                 std::memset(pinned, 0x55, 32);
                 pinned_ptrs.push_back(pinned);
@@ -85,7 +95,7 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
 
     // Free the temporary buffers, keeping the small pinned objects to cause heap fragmentation
     for (void* p : temp_ptrs) {
-        std::free(p);
+        release(p);
     }
     temp_ptrs.clear();
 
@@ -98,7 +108,7 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
 
     // Clean up pinned objects
     for (void* p : pinned_ptrs) {
-        std::free(p);
+        release(p);
     }
     pinned_ptrs.clear();
 
