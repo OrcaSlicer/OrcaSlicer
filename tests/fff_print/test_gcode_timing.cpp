@@ -25,6 +25,7 @@
 #include <memory>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/Config.hpp"
@@ -477,34 +478,69 @@ TEST_CASE("Per-slot machine limits follow the active nozzle", "[GCodeTiming][Mul
     }
 }
 
-TEST_CASE("Revisiting a loaded rack hotend costs a tool change", "[GCodeTiming][MultiNozzle]")
+TEST_CASE("Revisiting a loaded rack hotend costs a tool change", "[GCodeTiming][MultiNozzle][H3C][Regression]")
 {
-    const bool rack_hotends = GENERATE(false, true);
-    CAPTURE(rack_hotends);
+    // #18438: 100 swaps between PLA and 2.85 mm TPU. Compare repeated reloads with
+    // the H3C profile's 4 s switch and the reported 6 s median, excluding motion.
+    const auto [rack_hotends, switch_time, expected_delay] = GENERATE(table<bool, double, double>({
+        {false, 4., 4315.}, // Initial load + 100 unload/load cycles.
+        {true,  4.,  458.}, // Initial load + one cold reload + 100 switches.
+        {true,  6.,  658.},
+    }));
+    CAPTURE(rack_hotends, switch_time);
     constexpr double load_time = 15.;
     constexpr double unload_time = 28.;
-    constexpr double switch_time = 4.;
+    constexpr int swaps = 100;
     FullPrintConfig config = make_config(load_time, unload_time, switch_time);
-    config.extruder_max_nozzle_count.values = {2};
+    config.filament_diameter.values = {1.75, 2.85};
+    config.extruder_max_nozzle_count.values = {9};
     config.handle_hotend_as_extruder.value = rack_hotends;
 
-    std::vector<MultiNozzleUtils::NozzleInfo> nozzles(2);
-    for (int i = 0; i < 2; ++i) {
+    std::vector<MultiNozzleUtils::NozzleInfo> nozzles(9);
+    for (int i = 0; i < 9; ++i) {
         nozzles[i].diameter = "0.4";
-        nozzles[i].volume_type = nvtStandard;
+        nozzles[i].volume_type = i == 7 ? nvtTPU285 : nvtStandard;
         nozzles[i].extruder_id = 0;
         nozzles[i].group_id = i;
     }
-    const auto groups = MultiNozzleUtils::LayeredNozzleGroupResult::create({0, 1}, nozzles, {0, 1});
+    const auto groups = MultiNozzleUtils::LayeredNozzleGroupResult::create({3, 7}, nozzles, {0, 1});
     REQUIRE(groups.has_value());
+
+    // H3C emits bare T commands, so the streaming processor must consult the slicer's grouping.
+    std::string gcode = "M83\nG1 X10 Y10 Z0.2 F600\nT0\nG1 X20 E1\n";
+    for (int i = 0; i < swaps; ++i)
+        gcode += i % 2 == 0 ? "T1\nG1 X10 E0.4\n" : "T0\nG1 X20 E1\n";
+    gcode += "G1 Y20\n";
+    const auto context = std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*groups);
     GCodeProcessor processor;
-    processor.initialize_from_context(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*groups));
-    run_processor(processor, config, "T0\nG1 X10 F600\nT1\nG1 X20\nT0\nG1 X30\nT1\nG1 X40\n");
+    processor.initialize_from_context(context);
+    run_processor(processor, config, gcode.c_str());
 
     const auto& stats = processor.get_result().print_statistics;
-    CHECK_THAT(stats.total_filament_load_time, WithinAbs((rack_hotends ? 2 : 4) * load_time, 1e-4));
-    CHECK_THAT(stats.total_filament_unload_time, WithinAbs((rack_hotends ? 1 : 3) * unload_time, 1e-4));
-    CHECK_THAT(stats.total_tool_change_time, WithinAbs(rack_hotends ? 3 * switch_time : 0., 1e-4));
+    CHECK(stats.total_filament_changes == swaps);
+    CHECK_THAT(stats.total_filament_load_time, WithinAbs((rack_hotends ? 2 : swaps + 1) * load_time, 1e-4));
+    CHECK_THAT(stats.total_filament_unload_time, WithinAbs((rack_hotends ? 1 : swaps) * unload_time, 1e-4));
+    CHECK_THAT(stats.total_tool_change_time, WithinAbs(rack_hotends ? swaps * switch_time : 0., 1e-4));
+
+    std::vector<double> delays;
+    for (const auto& move : processor.get_result().moves)
+        if (move.type == EMoveType::Tool_change)
+            delays.push_back(move.time[NORMAL]);
+    REQUIRE(delays.size() == swaps + 1);
+    CHECK_THAT(delays[0], WithinAbs(load_time, 1e-4));
+    CHECK_THAT(delays[1], WithinAbs(rack_hotends ? 43. + switch_time : 43., 1e-4));
+    for (size_t i = 2; i < delays.size(); ++i)
+        REQUIRE_THAT(delays[i], WithinAbs(rack_hotends ? switch_time : 43., 1e-4));
+
+    // Isolate the change overhead in the actual ETA, independently of the statistics above.
+    config.machine_load_filament_time.value = 0.;
+    config.machine_unload_filament_time.value = 0.;
+    config.machine_tool_change_time.value = 0.;
+    GCodeProcessor baseline;
+    baseline.initialize_from_context(context);
+    run_processor(baseline, config, gcode.c_str());
+    const auto mode = PrintEstimatedStatistics::ETimeMode::Normal;
+    CHECK_THAT(processor.get_time(mode) - baseline.get_time(mode), WithinAbs(expected_delay, 1e-2));
 }
 
 // Junction planning decides the speeds the "actual speed" / "actual flow" preview shows. Per-axis
