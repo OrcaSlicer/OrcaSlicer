@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -272,6 +273,51 @@ TEST_CASE("Geometry decoding bounds nested containers and checks the transformat
     const auto bad_face = encode_selection_clipboard(selection);
     REQUIRE(bad_face);
     CHECK_FALSE(decode_selection_clipboard(*bad_face));
+}
+
+TEST_CASE("Texture layer and UV counts are bounded by the volume", "[SelectionClipboard]")
+{
+    ClipboardGeometry selection{ClipboardGeometry::Mode::Parts, {}, {}};
+    auto* object = selection.model.add_object();
+    object->add_instance();
+    auto* volume = object->add_volume(make_cube(2, 3, 4));
+    for (size_t i = 0; i < TEXTURE_DISPLACEMENT_MAX_LAYERS; ++i) {
+        auto& layer = volume->texture_displacement_layers.emplace_back();
+        layer.slot = int(i);
+        layer.name = "Texture layer " + std::to_string(i);
+        layer.lscm_uv_overrides.emplace_back(0, Vec2f(0.25f, 0.5f));
+    }
+    const size_t corners = 3 * volume->mesh().its.indices.size();
+    volume->texture_uv.assign(corners, Vec2f(0.75f, 0.125f));
+
+    const auto bytes = encode_selection_clipboard(selection);
+    REQUIRE(bytes);
+    const auto decoded = decode_selection_clipboard(*bytes);
+    REQUIRE(decoded);
+    const auto& restored = *std::get<ClipboardGeometry>(*decoded).model.objects.front()->volumes.front();
+    REQUIRE(restored.texture_displacement_layers.size() == TEXTURE_DISPLACEMENT_MAX_LAYERS);
+    CHECK(restored.texture_displacement_layers.back().lscm_uv_overrides == volume->texture_displacement_layers.back().lscm_uv_overrides);
+    CHECK(restored.texture_uv == volume->texture_uv);
+    CHECK(encode_selection_clipboard(*decoded) == bytes);
+
+    const auto name = bytes->find(volume->texture_displacement_layers.front().name);
+    REQUIRE(name != std::string::npos);
+    // The first layer's slot and name length follow the layer count.
+    const size_t layer_count = name - sizeof(int) - 2 * sizeof(uint64_t);
+    // UV coordinates are followed by one presence flag per layer and the object's final flag.
+    const size_t uv_count = bytes->size() - (TEXTURE_DISPLACEMENT_MAX_LAYERS + 1) * sizeof(bool)
+                          - corners * 2 * sizeof(float) - sizeof(uint64_t);
+    const auto reject_count = [&](size_t offset, uint64_t count) {
+        auto corrupt = *bytes;
+        std::memcpy(corrupt.data() + offset, &count, sizeof(count));
+        CHECK_FALSE(decode_selection_clipboard(corrupt));
+    };
+    reject_count(layer_count, TEXTURE_DISPLACEMENT_MAX_LAYERS + 1);
+    reject_count(uv_count, corners + 1);
+    reject_count(uv_count, corners - 1);
+
+    // Keep a valid UV count but cut the payload before the last coordinate.
+    CHECK_FALSE(decode_selection_clipboard(std::string_view(*bytes).substr(0, uv_count + sizeof(uint64_t) + (corners - 1) * 2 * sizeof(float))));
 }
 
 TEST_CASE("A part selection cannot link to a source object's local identity", "[SelectionClipboard]")

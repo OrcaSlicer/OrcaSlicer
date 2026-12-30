@@ -25,7 +25,6 @@
 #include <cereal/types/variant.hpp>
 #include <cereal/types/vector.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -138,17 +137,17 @@ void load(Reader& ar, std::string& value)
     ar.bytes.remove_prefix(n);
 }
 
-template<class T, class A> void load(Reader& ar, std::vector<T, A>& values)
+template<class T, class A>
+void load_vector(Reader& ar, std::vector<T, A>& values, size_t limit, size_t min_element_bytes = 1)
 {
-    constexpr size_t limit = std::is_same_v<T, TextureDisplacementLayer> ? TEXTURE_DISPLACEMENT_MAX_LAYERS :
-                             std::is_same_v<T, Vec2f> ? 3 * max_items : max_items;
-    // Mesh triples have no padding. Composite records may contain other
-    // vectors and strings, whose shortest representation is a size tag.
-    constexpr size_t width = std::is_same_v<T, Vec3f> || std::is_same_v<T, Vec3i32> ?
-                             sizeof(T) : std::min(sizeof(T), sizeof(cereal::size_type));
-    values.resize(ar.count(limit, sizeof(T), width));
+    values.resize(ar.count(limit, sizeof(T), min_element_bytes));
     for (auto& value : values)
         ar(value);
+}
+
+template<class T, class A> void load(Reader& ar, std::vector<T, A>& values)
+{
+    load_vector(ar, values, max_items);
 }
 
 void load(Reader& ar, std::vector<bool>& bits)
@@ -274,7 +273,8 @@ struct Meshes
         ar(id);
         if (id == loaded.size()) {
             indexed_triangle_set mesh;
-            ar(mesh.vertices, mesh.indices);
+            load_vector(ar, mesh.vertices, max_items, 3 * sizeof(float));
+            load_vector(ar, mesh.indices, max_items, 3 * sizeof(int));
             for (const auto& face : mesh.indices)
                 require(face.minCoeff() >= 0 && size_t(face.maxCoeff()) < mesh.vertices.size());
             loaded.push_back(std::make_shared<const TriangleMesh>(std::move(mesh)));
@@ -354,7 +354,12 @@ template<class Archive> void volume_fields(Archive& ar, ModelVolume& volume)
     require(!volume.emboss_shape || volume.emboss_shape->scale > 0);
     if (volume.emboss_shape && volume.emboss_shape->svg_file)
         preserve_presence(ar, volume.emboss_shape->svg_file->file_data);
-    ar(volume.texture_displacement_layers, volume.texture_displacement_options, volume.texture_uv);
+    if constexpr (Archive::is_loading::value) {
+        load_vector(ar, volume.texture_displacement_layers, TEXTURE_DISPLACEMENT_MAX_LAYERS);
+        ar(volume.texture_displacement_options);
+        load_vector(ar, volume.texture_uv, 3 * faces, 2 * sizeof(float));
+    } else
+        ar(volume.texture_displacement_layers, volume.texture_displacement_options, volume.texture_uv);
     require(volume.texture_uv.empty() || volume.texture_uv.size() == 3 * faces);
     for (auto& layer : volume.texture_displacement_layers) {
         require(layer.slot >= 0 && size_t(layer.slot) < TEXTURE_DISPLACEMENT_MAX_LAYERS &&
