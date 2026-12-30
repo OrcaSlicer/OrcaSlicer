@@ -7,6 +7,8 @@
 
 #include "libslic3r/Memory.hpp"
 
+#include <tbb/scalable_allocator.h>
+
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
@@ -53,9 +55,8 @@ size_t current_process_rss_bytes()
 #endif
 }
 
-} // namespace
-
-TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations", "[Memory]")
+// Fragments the heap behind allocate/release, frees most of it and checks that a trim gives the memory back.
+void check_trim_reclaims_memory(void* (*allocate)(size_t), void (*release)(void*))
 {
     const size_t initial_rss = current_process_rss_bytes();
 
@@ -67,13 +68,13 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
 
     temp_ptrs.reserve(num_allocs);
     for (size_t i = 0; i < num_allocs; ++i) {
-        void* p = std::malloc(chunk_size);
+        void* p = allocate(chunk_size);
         if (p) {
             std::memset(p, 0xAA, chunk_size);
             temp_ptrs.push_back(p);
         }
         if (i % 200 == 0) {
-            void* pinned = std::malloc(32);
+            void* pinned = allocate(32);
             if (pinned) {
                 std::memset(pinned, 0x55, 32);
                 pinned_ptrs.push_back(pinned);
@@ -85,20 +86,20 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
 
     // Free the temporary buffers, keeping the small pinned objects to cause heap fragmentation
     for (void* p : temp_ptrs) {
-        std::free(p);
+        release(p);
     }
     temp_ptrs.clear();
 
     const size_t pre_trim_rss = current_process_rss_bytes();
 
     // Perform memory trim
-    trim_process_memory();
+    CHECK(trim_process_memory());
 
     const size_t post_trim_rss = current_process_rss_bytes();
 
     // Clean up pinned objects
     for (void* p : pinned_ptrs) {
-        std::free(p);
+        release(p);
     }
     pinned_ptrs.clear();
 
@@ -118,3 +119,18 @@ TEST_CASE("Memory trimming reclaims resident memory after fragmented allocations
         CHECK(post_trim_rss < peak_rss);
     }
 }
+
+} // namespace
+
+TEST_CASE("Memory trimming reclaims fragmented tbbmalloc memory", "[Memory]")
+{
+    check_trim_reclaims_memory(scalable_malloc, scalable_free);
+}
+
+// Elsewhere, as on Windows, the trim does not reach the malloc heap.
+#if (defined(__linux__) && defined(__GLIBC__)) || defined(__APPLE__)
+TEST_CASE("Memory trimming reclaims fragmented malloc memory", "[Memory]")
+{
+    check_trim_reclaims_memory(std::malloc, std::free);
+}
+#endif
