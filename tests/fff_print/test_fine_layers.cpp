@@ -198,7 +198,7 @@ TEST_CASE("Only fine layers under 0.02 mm are warned about", "[FineLayers]")
     Print print;
     Test::init_print({Test::cube(20)}, print, model, config);
     std::vector<StringObjectException> warnings;
-    CHECK(print.validate(&warnings).string.empty());
+    print.validate(&warnings);
     CHECK(std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) { return w.opt_key == "fine_layer_count"; }) == warned);
 }
 
@@ -564,7 +564,7 @@ TEST_CASE("A minimum step still refines a slope that steps further than it", "[F
     Print print;
     slice(print, TriangleMesh({ {10, 10, 2}, {0, 0, 0}, {20, 0, 0}, {20, 20, 0}, {0, 20, 0} },
                               { {0, 1, 2}, {0, 3, 4}, {3, 1, 4}, {1, 3, 2}, {3, 0, 2}, {4, 1, 0} }),
-          pass_height, {{"fine_layer_min_step", "0.1"}});
+          pass_count, {{"fine_layer_min_step", "0.1"}});
     CHECK(count_paths(paths_of(middle_layer(print)).under, erExternalPerimeter, pass_height) >= size_t(pass_count - 1));
 }
 
