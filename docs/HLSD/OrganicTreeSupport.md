@@ -391,12 +391,10 @@ layer merge them.
 
 A branch is sliced from the layer of its lowest node to the layer of its
 highest, and at an end that is a junction on to the last layer its round end
-reaches at its pole, but never past the layers of the support, whose collisions
-are precalculated: computing a missing one would grow the collision cache that
-branches drawn in parallel hold references into. The layers a round end reaches
-only off its pole are not sliced. Slicing them as well, as BambuStudio does,
-carries the top of a branch into the layers of the roof over it, and the roof
-over a thin part of an overhang gets gaps.
+reaches at its pole, but never past the layers of the support, where nothing
+prints. The layers a round end reaches only off its pole are not sliced. Slicing
+them as well, as BambuStudio does, carries the top of a branch into the layers
+of the roof over it, and the roof over a thin part of an overhang gets gaps.
 
 ## Body outline and holes
 

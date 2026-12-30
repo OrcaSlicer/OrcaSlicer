@@ -367,6 +367,11 @@ std::pair<SkeletalTrapezoidationGraph::edge_t*, SkeletalTrapezoidationGraph::edg
     Point      px;
     source_segment.distance_to_squared(p, &px);
     coord_t dist = (p - px).cast<int64_t>().norm();
+    if (node_before->data.mitered && node_after->data.mitered) {
+        const double ratio = (p - node_before->p).cast<double>().norm() / std::max(1., (node_after->p - node_before->p).cast<double>().norm());
+        dist = coord_t((1. - ratio) * node_before->data.distance_to_boundary + ratio * node_after->data.distance_to_boundary);
+        mid_node->data.mitered = true;
+    }
     assert(dist > 0);
     mid_node->data.distance_to_boundary = dist;
     mid_node->data.transition_ratio = 0; // Both transition end should have rest = 0, because at the ends a whole number of beads fits without rest

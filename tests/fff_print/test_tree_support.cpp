@@ -472,6 +472,20 @@ TEST_CASE("Tree support toolpaths do not depend on the MST tie order", "[TreeSup
     });
 }
 
+TEST_CASE("Collision areas of tree support stay in place when higher layers are calculated", "[TreeSupport][Regression]")
+{
+    Slic3r::Print print;
+    slice_with_tree_support(Slic3r::Test::cube(20), print, "organic"); // 100 layers
+    const std::vector<Vec2d> bed = { { 0., 0. }, { 200., 0. }, { 200., 200. }, { 0., 200. } };
+    const BuildVolume        build_volume{ bed, 200., {}, {} };
+    const TreeSupport3D::TreeModelVolumes volumes{ *print.objects().front(), build_volume, scaled<coord_t>(1.), scaled<coord_t>(0.5), 0 };
+
+    const Polygons *low = &volumes.getCollision(0, 10, true);
+    REQUIRE(! low->empty());
+    REQUIRE(! volumes.getCollision(0, 90, true).empty());
+    CHECK(&volumes.getCollision(0, 10, true) == low);
+}
+
 // Branches landing on the lower plate get the bottom gap and then every bottom interface layer asked for. The contact
 // search stops at the gap and interface height below each layer, so it must still reach the plate from the highest
 // interface layer, and the layers above must not get an interface.

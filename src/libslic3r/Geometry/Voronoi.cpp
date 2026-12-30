@@ -9,6 +9,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Arachne/utils/PolygonsSegmentIndex.hpp"
+#include "libslic3r/Geometry/VoronoiInt.hpp"
 #include "libslic3r/Geometry/VoronoiUtils.hpp"
 #include "libslic3r/Geometry/VoronoiUtilsCgal.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
@@ -20,6 +21,15 @@ using VD                          = VoronoiDiagram;
 using PolygonsSegmentIndexConstIt = std::vector<Arachne::PolygonsSegmentIndex>::const_iterator;
 using LinesIt                     = Lines::iterator;
 using ColoredLinesConstIt         = ColoredLines::const_iterator;
+
+// Same as boost::polygon::construct_voronoi() for segments, with a faster big integer.
+template<typename SegmentIterator>
+static void build_voronoi_diagram(SegmentIterator segment_begin, SegmentIterator segment_end, VoronoiDiagram::voronoi_diagram_type &voronoi_diagram)
+{
+    VoronoiBuilder builder;
+    boost::polygon::insert(segment_begin, segment_end, &builder);
+    builder.construct(&voronoi_diagram);
+}
 
 // Explicit template instantiation.
 template void VoronoiDiagram::construct_voronoi(LinesIt, LinesIt, bool);
@@ -35,7 +45,7 @@ VoronoiDiagram::construct_voronoi(const SegmentIterator segment_begin, const Seg
     // Boost adds the new cells to those already built, and a diagram repaired by rotation is a local copy read in place of
     // the one built here.
     this->clear();
-    boost::polygon::construct_voronoi(segment_begin, segment_end, &m_voronoi_diagram);
+    build_voronoi_diagram(segment_begin, segment_end, m_voronoi_diagram);
     if (try_to_repair_if_needed) {
         if (m_issue_type = detect_known_issues(*this, segment_begin, segment_end); m_issue_type != IssueType::NO_ISSUE_DETECTED) {
             if (m_issue_type == IssueType::MISSING_VORONOI_VERTEX) {
@@ -313,7 +323,7 @@ VoronoiDiagram::try_to_repair_degenerated_voronoi_diagram_by_rotation(const Segm
     }
 
     VoronoiDiagram::voronoi_diagram_type voronoi_diagram_rotated;
-    boost::polygon::construct_voronoi(segments_rotated.begin(), segments_rotated.end(), &voronoi_diagram_rotated);
+    build_voronoi_diagram(segments_rotated.begin(), segments_rotated.end(), voronoi_diagram_rotated);
 
     this->copy_to_local(voronoi_diagram_rotated);
     const IssueType issue_type = detect_known_issues(*this, segments_rotated.begin(), segments_rotated.end());

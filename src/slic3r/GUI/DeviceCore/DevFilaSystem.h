@@ -439,6 +439,13 @@ public:
 public:
     static bool IsBBL_Filament(std::string tag_uid);
 
+    // For a printer that reports an external spool per hotend (spools besides main and deputy, e.g. 247 to 255 on a
+    // direct-connected rack): the ids of the spools that feed a hotend now, by the feed the printer reports for each
+    // hotend, highest id first (255 belongs to hotend 1). A spool no hotend is fed from is left out, as Bambu Studio
+    // does. A printer without a direct-connected rack that still reports extra spools gets all of them.
+    // std::nullopt when the printer reports only main and deputy spools.
+    std::optional<std::vector<std::string>> GetMappableExtSpoolIds() const;
+
 private:
     MachineObject* m_owner;
 

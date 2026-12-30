@@ -9257,6 +9257,12 @@ void organic_draw_branches(
         size_t   num_branches{ 0 };
     };
 
+    struct BranchSlices {
+        LayerIndex             layer_begin{ 0 };
+        std::vector<Polygons>  slices;
+        std::vector<Polygons>  bottom_contacts;
+    };
+
     struct Tree {
         std::vector<Branch>  branches;
 
@@ -9354,36 +9360,21 @@ void organic_draw_branches(
     MeshSlicingParams mesh_slicing_params;
     mesh_slicing_params.mode = MeshSlicingParams::SlicingMode::Positive;
 
-    // A raft may have more layers than collisions were precalculated for. Asked for the topmost layer, getCollision()
-    // calculates all that are missing: left to the loops below, that would grow the cache while the branches and slices
-    // drawn in parallel hold references into it.
-    if (! move_bounds.empty())
-        for (const bool min_xy_dist : { true, false })
-            volumes.getCollision(0, LayerIndex(move_bounds.size()) - 1, min_xy_dist);
-
     tbb::parallel_for(tbb::blocked_range<size_t>(0, trees.size(), 1),
         [&trees, &volumes, &config, &slicing_params, &move_bounds, &mesh_slicing_params, &interface_placer, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
             for (size_t tree_id = range.begin(); tree_id < range.end(); ++ tree_id) {
                 Tree &tree = trees[tree_id];
-                // The slices of a branch from layer_begin up, and what of them rests on the model.
-                struct Drawn {
-                    LayerIndex            layer_begin = 0;
-                    std::vector<Polygons> slices;
-                    std::vector<Polygons> bottom_contacts;
-                };
-                // The branches are drawn in parallel, as a single tree may hold nearly all of them, and joined below in
-                // their order.
-                std::vector<Drawn> drawn(tree.branches.size());
-                tbb::parallel_for(size_t(0), drawn.size(), [&](const size_t branch_id) {
-                    const Branch          &branch          = tree.branches[branch_id];
-                    std::vector<Polygons> &slices          = drawn[branch_id].slices;
-                    std::vector<Polygons> &bottom_contacts = drawn[branch_id].bottom_contacts;
-                    indexed_triangle_set   partial_mesh;
-                    std::vector<float>     slice_z;
+                std::vector<BranchSlices> branch_slices(tree.branches.size());
+                // Slice the branches of a tree in parallel, since a few large trees often hold most of them.
+                tbb::parallel_for(size_t(0), tree.branches.size(), [&](size_t branch_id) {
+                    const Branch            &branch = tree.branches[branch_id];
+                    indexed_triangle_set     partial_mesh;
+                    std::vector<float>       slice_z;
+                    std::vector<Polygons>    bottom_contacts;
                     // Triangulate the tube.
                     std::pair<float, float> zspan = extrude_branch(branch.path, config, slicing_params, move_bounds, branch.has_root, partial_mesh);
-                    // The round end of a branch may reach past the layers of the support, whose collisions are not
-                    // calculated, see above. As in BambuStudio.
+                    // The round end of a branch may reach past the layers of the support, where nothing prints. As in
+                    // BambuStudio.
                     LayerIndex layer_begin = std::max(LayerIndex(0), branch.has_root ?
                         branch.path.front()->state.layer_idx :
                         std::min(branch.path.front()->state.layer_idx, layer_idx_ceil(slicing_params, config, zspan.first)));
@@ -9398,7 +9389,7 @@ void organic_draw_branches(
                         slice_z.emplace_back(float(0.5 * (bottom_z + print_z)));
                     }
 
-                    slices = slice_mesh(partial_mesh, slice_z, mesh_slicing_params, throw_on_cancel);
+                    std::vector<Polygons> slices = slice_mesh(partial_mesh, slice_z, mesh_slicing_params, throw_on_cancel);
 
                     // ORCA: guard against empty slices from meshing.
                     if (slices.empty())
@@ -9586,18 +9577,21 @@ void organic_draw_branches(
 
                     }
                     // ORCA: bottom contacts provide the footprint; interface layers are built later.
-                    drawn[branch_id].layer_begin = layer_begin;
+                    branch_slices[branch_id] = { layer_begin, std::move(slices), std::move(bottom_contacts) };
                 }, tbb::simple_partitioner());
 
-                for (size_t branch_id = 0; branch_id < drawn.size(); ++ branch_id) {
-                    auto &[layer_begin, slices, bottom_contacts] = drawn[branch_id];
+                for (size_t branch_id = 0; branch_id < tree.branches.size(); ++ branch_id) {
+                    auto &[layer_begin, slices, bottom_contacts] = branch_slices[branch_id];
+                    if (slices.empty())
+                        continue;
+
                     recover_pending_branch_roofs(interface_placer, tree.branches[branch_id].path, layer_begin, slices);
 
                     while (! slices.empty() && slices.back().empty()) {
                         slices.pop_back();
                     }
 
-                    // ORCA: recompute layer_end after trimming trailing empty slices.
+                    // ORCA: compute layer_end after trimming trailing empty slices.
                     const LayerIndex layer_end = layer_begin + LayerIndex(slices.size());
 
                     if (layer_begin < layer_end) {
@@ -9643,22 +9637,23 @@ void organic_draw_branches(
             }
         }, tbb::simple_partitioner());
 
-    // Slice by slice rather than tree by tree: a single tree may hold nearly all of them.
-    std::vector<Slice*> overlapping;
-    for (Tree &tree : trees)
-        for (Slice &slice : tree.slices)
-            if (slice.num_branches > 1)
-                overlapping.push_back(&slice);
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, overlapping.size(), 1),
-        [&overlapping, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
-        for (size_t i = range.begin(); i < range.end(); ++ i) {
-            Slice &slice = *overlapping[i];
-            // ORCA: avoid union_ on empty containers.
-            if (!slice.polygons.empty())
-                slice.polygons = union_(slice.polygons);
-            if (!slice.bottom_contacts.empty())
-                slice.bottom_contacts = union_(slice.bottom_contacts);
-            slice.num_branches = 1;
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, trees.size(), 1),
+        [&trees, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {
+        for (size_t tree_id = range.begin(); tree_id < range.end(); ++ tree_id) {
+            Tree &tree = trees[tree_id];
+            tbb::parallel_for(size_t(0), tree.slices.size(), [&tree](size_t slice_id) {
+                Slice &slice = tree.slices[slice_id];
+                if (slice.num_branches > 1) {
+                    // ORCA: avoid union_ on empty containers.
+                    if (!slice.polygons.empty())
+                        slice.polygons = union_(slice.polygons);
+                    if (!slice.bottom_contacts.empty())
+                        slice.bottom_contacts = union_(slice.bottom_contacts);
+
+                    slice.num_branches = 1;
+                }
+            });
+
             throw_on_cancel();
         }
     }, tbb::simple_partitioner());
