@@ -3209,7 +3209,10 @@ SupportGeneratorLayersPtr PrintObjectSupportMaterial::raft_and_intermediate_supp
             size_t n_layers_extra = size_t(ceil((dist - EPSILON) / m_slicing_params.max_suport_layer_height));
             assert(n_layers_extra > 0);
             coordf_t      step   = dist / coordf_t(n_layers_extra);
+            // A coarse contact may extend past the next contact's bottom. The next
+            // interval starts at extr2z, so crossing it here prints the same Z span twice.
             if (extr1 != nullptr && extr1->layer_type == SupporLayerType::TopContact &&
+                (!m_slicing_params.use_extruder_layer_heights || extr1->print_z <= extr2z) &&
                 extr1->print_z + m_support_params.support_layer_height_min > extr1->bottom_z + step) {
                 // The bottom extreme is a bottom of a top surface. Ensure that the gap 
                 // between the 1st intermediate layer print_z and extr1->print_z is not too small.

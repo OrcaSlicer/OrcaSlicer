@@ -216,6 +216,7 @@ void Type1PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     }
 
     wipe_tower.set_used_filament_ids(std::vector<int>(used_filament_ids.begin(), used_filament_ids.end()));
+    wipe_tower.set_tool_layer_heights(config, print.default_object_config().layer_height.value, data.tool_ordering.all_extruders());
 
     std::vector<int> categories;
     for (size_t i = 0; i < config.filament_adhesiveness_category.values.size(); ++i) {

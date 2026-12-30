@@ -2501,7 +2501,8 @@ Vec2f WipeTower::get_next_pos(const WipeTower::box_coordinates &cleaning_box, fl
         break;
     default: break;
     }
-    bool is_contact_pre_extrusion = solid_toolchange && m_enable_tower_interface_features;
+    // The slot for a thick purge is supported only inside the tower.
+    bool is_contact_pre_extrusion = solid_toolchange && m_enable_tower_interface_features && m_tool_band_steps.empty();
     bool is_petg_pre_extrusion   = !is_contact_pre_extrusion && is_petg_filament(m_current_tool) && m_has_filament_switcher;
     if (is_contact_pre_extrusion || is_petg_pre_extrusion) {
         Vec2f        stop_pos                                    = res;
@@ -3388,7 +3389,7 @@ void WipeTower::plan_toolchange(float z_par, float layer_height_par, unsigned in
 {
 	assert(m_plan.empty() || m_plan.back().z <= z_par + WT_EPSILON);	// refuses to add a layer below the last one
 
-	if (m_plan.empty() || m_plan.back().z + WT_EPSILON < z_par) // if we moved to a new layer, we'll add it to m_plan first
+    if (m_plan.empty() || WipeTower::starts_new_layer(m_plan.back().z, z_par))
 		m_plan.push_back(WipeTowerInfo(z_par, layer_height_par));
 
     if (m_first_layer_idx == size_t(-1) && (! m_sparse_layers_skipped || old_tool != new_tool))
@@ -3697,6 +3698,7 @@ void WipeTower::get_all_wall_skip_points(int wall_filament) {
     m_wall_skip_points.clear();
     m_wall_skip_points.resize(m_plan.size());
     int current_tool = m_current_tool;
+    int previous_wall = -1;
     for (int i = 0; i < m_plan.size(); i++) {
         if (layer_is_skipped(i) || m_plan[i].depth < m_perimeter_width)
             continue;
@@ -3707,6 +3709,18 @@ void WipeTower::get_all_wall_skip_points(int wall_filament) {
                 [i](const WipeTowerBlock &block) { return block.layers_type[i] != WipeTowerLayerType::Normal; }))
                 wall_idx = current_tool;
             get_wall_skip_points(layer, i, wall_idx);
+            // If the entry shifts by a row, the wall would restart in the gap below.
+            // Extend the cut to the previous edge while the openings overlap.
+            if (!m_tool_band_steps.empty() && previous_wall >= 0) {
+                auto &gaps = m_wall_skip_points[i];
+                const size_t entries = gaps.size();
+                for (const Vec2f &below : m_wall_skip_points[previous_wall]) {
+                    const auto close = [&](const Vec2f &p) { return (p - below).norm() < 2.5f * m_perimeter_width; };
+                    if (std::any_of(gaps.begin(), gaps.begin() + entries, close) && std::find(gaps.begin(), gaps.end(), below) == gaps.end())
+                        gaps.push_back(below);
+                }
+            }
+            previous_wall = i;
         }
         if (! layer.tool_changes.empty())
             current_tool = int(layer.tool_changes.back().new_tool);
@@ -3716,7 +3730,7 @@ void WipeTower::get_all_wall_skip_points(int wall_filament) {
 
 void WipeTower::get_wall_skip_points(const WipeTowerInfo &layer, int layer_id, int wall_filament)
 {
-    const int                      pre_access_layer = 4;
+    const int pre_access_layer = m_tool_band_steps.empty() ? 4 : 0;
     std::unordered_map<int, float> cur_block_depth;
     for (int i = 0; i < int(layer.tool_changes.size()); ++i) {
         const WipeTowerInfo::ToolChange &tool_change         = layer.tool_changes[i];
@@ -4884,7 +4898,10 @@ WipeTower::ToolChangeResult WipeTower::finish_block_solid(const WipeTowerBlock &
                     "; CP EMPTY GRID START\n")
             .comment_with_value(" layer #", m_num_layer_changes + 1);
         bool is_full_block = std::abs(block.cur_depth - block.start_depth) < EPSILON;
-        if (is_full_block && layer_type == WipeTowerLayerType::Contact && m_enable_tower_interface_features ) {
+        const bool contact = is_full_block && layer_type == WipeTowerLayerType::Contact && m_enable_tower_interface_features;
+        if (contact && m_filpar[m_current_tool].filament_tower_interface_print_temp != m_filpar[m_current_tool].nozzle_temperature)
+            writer.format_line_M109(m_filpar[m_current_tool].filament_tower_interface_print_temp, m_current_tool, "Wipe tower interface layer enter");
+        if (contact && m_tool_band_steps.empty()) {
             Vec2f        stop_pos                                    = initial_pos;
             float        filament_tower_interface_pre_extrusion_dist = m_filpar[m_current_tool].filament_tower_interface_pre_extrusion_dist;
             // Orca: unscaled(BoundingBox) here is a template returning BoundingBoxBase<Vec2d>, not BoundingBoxf
@@ -4897,9 +4914,7 @@ WipeTower::ToolChangeResult WipeTower::finish_block_solid(const WipeTowerBlock &
             if (stop_pos.x() < printer_bbx.min[0]) stop_pos.x() = printer_bbx.min[0];
             if (stop_pos.x() > printer_bbx.max[0]) stop_pos.x() = printer_bbx.max[0];
             initial_pos = stop_pos;
-            if (m_filpar[m_current_tool].filament_tower_interface_print_temp != m_filpar[m_current_tool].nozzle_temperature)
-                writer.format_line_M109(m_filpar[m_current_tool].filament_tower_interface_print_temp,this->m_current_tool, "Wipe tower interface layer enter");
-                writer.retract(-m_filpar[m_current_tool].filament_tower_interface_pre_extrusion_length - 2.f, 100.f);
+            writer.retract(-m_filpar[m_current_tool].filament_tower_interface_pre_extrusion_length - 2.f, 100.f);
         }
         writer.set_initial_position(initial_pos, m_wipe_tower_width, m_wipe_tower_depth, m_internal_rotation);
 
@@ -5517,8 +5532,44 @@ bool WipeTower::filament_can_print_height(int filament_id, float height) const
            height <= max_layer_height_for_filament(filament_id) + WT_EPSILON;
 }
 
+void WipeTower::set_tool_layer_heights(const PrintConfig &config, double default_height, const std::vector<unsigned int> &used_filaments)
+{
+    // Each strip is keyed by material and nozzle diameter. With two different
+    // nozzles that identifies a single head, even when it feeds several filaments.
+    if (config.nozzle_diameter.size() != 2 || m_sparse_layers_combined || m_sparse_layers_skipped ||
+        m_enable_timelapse_print || m_enable_wrapping_detection ||
+        used_filaments.size() < 2 || !has_extruder_layer_heights(config, used_filaments))
+        return;
+
+    if (std::any_of(used_filaments.begin(), used_filaments.end(), [this](unsigned int id) { return id >= m_filpar.size(); }))
+        return;
+
+    const auto   first        = used_filaments.front();
+    const double first_height = extruder_layer_height_for_filament(config, first + 1, default_height);
+    const bool   mixed        = std::any_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int id) {
+        return std::abs(m_filpar[id].nozzle_diameter - m_filpar[first].nozzle_diameter) > WT_EPSILON &&
+               std::abs(extruder_layer_height_for_filament(config, id + 1, default_height) - first_height) > WT_EPSILON;
+    });
+    if (!mixed)
+        return;
+
+    const double grid = extruder_layer_height_grid(config, default_height, used_filaments);
+    // A tool must be able to fill individual steps between the larger purges.
+    if (!std::isfinite(grid) || grid <= WT_EPSILON ||
+        std::none_of(used_filaments.begin(), used_filaments.end(), [&](unsigned int id) {
+            return std::abs(extruder_layer_height_for_filament(config, id + 1, default_height) - grid) < WT_EPSILON;
+        }))
+        return;
+    m_tower_grid_layer_height = float(grid);
+    m_tool_band_steps.resize(m_filpar.size());
+    for (unsigned int id : used_filaments)
+        m_tool_band_steps[id] = size_t(std::lround(extruder_layer_height_for_filament(config, id + 1, default_height) / grid));
+}
+
 size_t WipeTower::preferred_band_size_for_filament(int filament_id) const
 {
+    if (size_t(filament_id) < m_tool_band_steps.size() && m_tool_band_steps[filament_id] > 0)
+        return m_tool_band_steps[filament_id];
     const float diameter = (filament_id >= 0 && size_t(filament_id) < m_filpar.size()) ?
                                m_filpar[filament_id].nozzle_diameter : 0.f;
     const float reference = m_tower_grid_reference_nozzle > 0.f ?
@@ -6194,7 +6245,8 @@ void WipeTower::plan_tower_ladder()
     // Skipping sparse layers collapses the tower's z ladder after the fact (see
     // compute_compacted_wipe_tower_z); that ladder and this one cannot both be applied. Smooth timelapse
     // and wrapping detection both need the tower present on every single layer, so they rule dropping out.
-    if (!merged_fill_active())
+    // Explicit heights reserve space per strip. Keep every visit at its original Z.
+    if (!merged_fill_active() || !m_tool_band_steps.empty())
         return;
 
     std::vector<int> loaded_filament(layer_count, -1);
@@ -6389,7 +6441,7 @@ int WipeTower::first_printed_layer_idx() const
 
 bool WipeTower::merged_fill_active() const
 {
-    return !m_plan.empty() && has_multiple_nozzle_diameters() && !m_sparse_layers_skipped &&
+    return !m_plan.empty() && (has_multiple_nozzle_diameters() || !m_tool_band_steps.empty()) && !m_sparse_layers_skipped &&
            !m_enable_timelapse_print && !m_enable_wrapping_detection;
 }
 
@@ -6521,9 +6573,8 @@ void WipeTower::plan_merged_slabs()
         int                       lanes       = 0;
     };
 
-    // A second lane is only for a purge whose step is already reserved on every lane in use.
-    // Opening one so a coarse nozzle can sit closer to its preferred band prints the same filament
-    // in a second block.
+    // For explicit heights an outgoing ram may follow a purge by just one fine
+    // step. A second lane lets both keep their full height and tool-change Z.
     auto plan_group = [&](int group_key, const std::vector<GroupEvent> &events, bool lanes_for_thinness) {
         const int   filament         = events.front().filaments.front();
         const float min_height       = min_layer_height_for_filament(filament);
@@ -6553,7 +6604,9 @@ void WipeTower::plan_merged_slabs()
         // bed) up to step `to`. It can only stop where the band has a filler, and each of its slabs has to be a
         // height that filler covers.
         auto fill_thin_layers = [&](int from, int to) {
-            if (to <= from)
+            // The fine tool can build the support under a new lane before its
+            // first purge. A short foundation must not count as a thin purge.
+            if (to <= from || (lanes_for_thinness && from < 0))
                 return 0;
             bool any_own = false;
             for (int t = std::max(0, from + 1); t <= to && t < step_count; ++t)
@@ -6667,10 +6720,7 @@ void WipeTower::plan_merged_slabs()
                 lane        = in_use.lane;
             }
             if (lane < 0) {
-                // A fresh lane starts at the bed, so it imposes no surface of its own and the best height is
-                // free to win. Open one only when every lane already in use has this step reserved.
-                // A free cell on the block this material already has is that block: a thinner slab, or a
-                // gap the own nozzle cannot tile perfectly, is not a reason to print the same filament twice.
+                // A fresh lane starts at the bed, so it imposes no surface of its own.
                 if (!fresh.valid())
                     BOOST_LOG_TRIVIAL(warning) << "WipeTower: no slab of group " << group_key << " on layer "
                                                << printed[step] << " can be topped up with its own material";
@@ -6773,14 +6823,9 @@ void WipeTower::plan_merged_slabs()
     for (const auto &entry : group_events) {
         const int                      group_key = entry.first;
         const std::vector<GroupEvent> &events    = entry.second;
-        // One block per material and diameter. A second lane is opened inside plan_group only when
-        // every lane already in use has the purge step reserved. A coarse nozzle used to get another
-        // block so its slabs could sit closer to the preferred band; that block prints the same
-        // filament the first one can already print.
-        const GroupPlan  few_lanes = plan_group(group_key, events, false);
-        const GroupPlan &chosen    = few_lanes;
-        BOOST_LOG_TRIVIAL(debug) << "[wt_lanes] group=" << group_key << " lanes=" << few_lanes.lanes
-                                 << " thin=" << few_lanes.thin_layers << " depth=" << few_lanes.depth;
+        const GroupPlan chosen = plan_group(group_key, events, !m_tool_band_steps.empty());
+        BOOST_LOG_TRIVIAL(debug) << "[wt_lanes] group=" << group_key << " lanes=" << chosen.lanes
+                                 << " thin=" << chosen.thin_layers << " depth=" << chosen.depth;
 
         for (size_t idx = 0; idx < events.size(); ++idx) {
             const GroupEvent   &event       = events[idx];
@@ -6960,6 +7005,17 @@ void WipeTower::plan_merged_block_fill()
     const int               n = int(printed.size());
     const std::vector<char> reservable(n, 1); // a band left empty is fine, the wall planner keeps the layer alive
     const int               wall_filament = get_wall_filament_for_all_layer();
+    std::vector<std::vector<int>> tool_visitors;
+    if (!m_tool_band_steps.empty()) {
+        // Prefer the fine tool for unoccupied stretches. Changing filler whenever
+        // the coarse tool visits would split its fill into short slabs.
+        collect_tower_visitors(printed, tool_visitors);
+        for (auto &visitors : tool_visitors) {
+            const auto fine = std::find_if(visitors.begin(), visitors.end(), [this](int id) { return m_tool_band_steps[id] == 1; });
+            if (fine != visitors.end())
+                visitors = {*fine};
+        }
+    }
 
     // Only a layer that lays its bands down through the block bookkeeping reads the merged height back; one
     // that carries neither a tool change nor a solid interface fills its bands straight from the layer
@@ -7215,7 +7271,9 @@ void WipeTower::plan_merged_block_fill()
                 if (meets_band && category != block_category)
                     block.layers_type[last_layer] = WipeTowerLayerType::Contact;
             };
-            if (prefer_max_fill) {
+            if (!tool_visitors.empty()) {
+                plan_fill_span(run_begin, run_end, tool_visitors, 0.f, true);
+            } else if (prefer_max_fill) {
                 int prev_category = -1;
                 if (run_begin > 0) {
                     for (int step = run_begin - 1; step >= 0 && fixed[step]; --step) {
@@ -7338,12 +7396,8 @@ void WipeTower::plan_merged_block_fill()
         }
     }
 
-    // Each block is one adhesiveness category, but the slot under it is often printed by a
-    // filament from another block. Those two meet on a plane, and both slabs are the interface.
-    // PLA in a TPU block is only a fill, so it was already marked. TPU's own layers are the
-    // purge: skipping those left the TPU side of the same joint sparse. A run of one category
-    // stays sparse except at the joint. Layers 1-5 PLA, 6-7 TPU, 8-10 PLA, then TPU again
-    // mark 5, 6, 7, 8 and 10.
+    // At a material boundary the upper slab needs interface treatment. With
+    // reserved strips the supporting slab only needs a dense top.
     for (WipeTowerBlock &block : m_wipe_tower_blocks) {
         struct PrintedSlab {
             int   layer_id;
@@ -7386,8 +7440,11 @@ void WipeTower::plan_merged_block_fill()
                 continue;
             if (get_filament_category(support->filament) == get_filament_category(upper.filament))
                 continue;
-            block.layers_type[support->layer_id] = WipeTowerLayerType::Contact;
-            block.layers_type[upper.layer_id]    = WipeTowerLayerType::Contact;
+            if (m_tool_band_steps.empty())
+                block.layers_type[support->layer_id] = WipeTowerLayerType::Contact;
+            else if (block.layers_type[support->layer_id] == WipeTowerLayerType::Normal)
+                block.layers_type[support->layer_id] = WipeTowerLayerType::Solid;
+            block.layers_type[upper.layer_id] = WipeTowerLayerType::Contact;
         }
     }
 }
@@ -8842,9 +8899,9 @@ bool WipeTower::get_floating_area(float &start_pos_y, float &end_pos_y) const {
 }
 
 bool WipeTower::need_thick_bridge_flow(float pos_y, float slab_height) const {
-    // 0.2 mm bridge flow over a floating band is the same large-nozzle compensation as the
-    // solid-fill bump.
-    if (slab_height >= 0.2f)
+    // Keep flow and preview height consistent with the reserved strip. The
+    // ordinary 0.2 mm bridge boost would overfill a fine PLA layer.
+    if (slab_height >= 0.2f || !m_tool_band_steps.empty())
         return false;
 
     float y_min = 0., y_max = 0.;
