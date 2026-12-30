@@ -6,6 +6,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include <future>
+#include "libslic3r/Memory.hpp"
 #include "GUI_App.hpp"
 #ifdef __APPLE__
 #include "MacUpdater.hpp"
@@ -1281,6 +1282,11 @@ void GUI_App::shutdown()
     }
 
     if (m_is_recreating_gui) return;
+    if (m_idle_memory_trim_timer) {
+        m_idle_memory_trim_timer->Stop();
+        delete m_idle_memory_trim_timer;
+        m_idle_memory_trim_timer = nullptr;
+    }
     stop_http_server();
     set_closing(true);
     Slic3r::PluginManager::instance().set_shutting_down();
@@ -4023,6 +4029,16 @@ bool GUI_App::on_init_inner()
             app_config->save();
 
     });
+
+    m_idle_memory_trim_timer = new wxTimer();
+    m_idle_memory_trim_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        if (m_post_initialized && this->input_idle_ms() >= 10000) {
+            if (!plater_ || !plater_->is_slicing_any()) {
+                Slic3r::trim_process_memory();
+            }
+        }
+    });
+    m_idle_memory_trim_timer->Start(30000);
 
     m_initialized = true;
 
