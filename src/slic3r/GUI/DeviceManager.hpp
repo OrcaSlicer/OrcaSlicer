@@ -164,9 +164,6 @@ private:
     std::string dev_name;
     std::string dev_ip;
     std::string access_code;
-    // Sequence ids of outstanding system.get_access_code requests; only a reply matching one may
-    // supply a credential, so unsolicited replies on the report topic are ignored.
-    std::set<int> m_access_code_requests;
     std::string ca_file;
     bool m_access_revoked = false;
 
@@ -1004,7 +1001,6 @@ public:
     [[nodiscard]] bool error_dialog_command_allowed(uint32_t error_code) const;
     int command_set_printer_nozzle(std::string nozzle_type, float diameter);
     int command_set_printer_nozzle2(int id, std::string nozzle_type, float diameter);
-    int command_get_access_code();
     int command_start_camera();
     int command_ack_proceed(nlohmann::json& proceed);
     // Whether the user may stop the chamber-air purification an OPCP printer runs after a print: it

@@ -91,8 +91,6 @@ json pushing(int sequence_id, const std::string& command) { return Slic3r::OPCP:
 } // namespace pushing
 
 namespace system {
-json get_access_code(int sequence_id) { return command("system", "get_access_code", sequence_id); }
-
 json close_print_error_dialog(int sequence_id, uint32_t print_error)
 {
     json j                = command("system", "uiop", sequence_id);

@@ -245,6 +245,9 @@ public:
     // Legacy agents keep their existing behavior unless they override these.
     virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
     virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
+    // A credential the agent fetched through its own protocol for a printer, empty when it has none.
+    virtual std::string access_code(const std::string& /*dev_id*/) const { return {}; }
+    virtual void clear_access_code(const std::string& /*dev_id*/) {}
     // Seeds the trusted model identity from discovery/connection setup so the agent can load the
     // matching printer profile (camera/file transport, model-specific gates).
     virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}

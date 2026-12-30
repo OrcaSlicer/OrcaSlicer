@@ -1011,6 +1011,19 @@ bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const 
     return m_printer_agent->supports_feature(dev_id, feature);
 }
 
+std::string NetworkAgent::access_code(const std::string& expected_agent_id, const std::string& dev_id) const
+{
+    if (!owns_agent(expected_agent_id) || !m_printer_agent)
+        return {};
+    return m_printer_agent->access_code(dev_id);
+}
+
+void NetworkAgent::clear_access_code(const std::string& expected_agent_id, const std::string& dev_id)
+{
+    if (owns_agent(expected_agent_id) && m_printer_agent)
+        m_printer_agent->clear_access_code(dev_id);
+}
+
 bool NetworkAgent::set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
                                        const std::string& reported_model)
 {

@@ -195,6 +195,8 @@ public:
         return command != "print.emergency_stop" && command != "print.motors_off";
     }
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
+    std::string access_code(const std::string& dev_id) const override;
+    void clear_access_code(const std::string& dev_id) override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
     FilamentSyncMode get_filament_sync_mode() const override;
 

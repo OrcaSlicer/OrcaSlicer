@@ -2066,7 +2066,6 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
     using LIGHT = DevLamp::LIGHT_EFFECT;
     const std::vector<PublishedCommand> commands = {
         {"get_version", [](MachineObject& m) { return m.command_get_version(false); }, R"(1 {"info":{"command":"get_version","sequence_id":"#"}})"},
-        {"get_access_code", [](MachineObject& m) { return m.command_get_access_code(); }, R"(0 {"system":{"command":"get_access_code","sequence_id":"#"}})"},
         {"pushall", [](MachineObject& m) { return m.command_request_push_all(true); }, R"(0 {"pushing":{"command":"pushall","push_target":1,"sequence_id":"#","version":1}})"},
         {"clean_print_error", [](MachineObject& m) { return m.command_clean_print_error("subtask-7", 50348038); }, R"(0 {"print":{"command":"clean_print_error","print_error":50348038,"sequence_id":"#","subtask_id":"subtask-7"}})", [](MachineObject& m) { report_fault(m, 50348038); }},
         {"uiop", [](MachineObject& m) { return m.command_clean_print_error_uiop(50348038); }, R"(0 {"system":{"action":"close","command":"uiop","err":"03004006","name":"print_error","sequence_id":"#","source":1,"type":"dialog"}})", [](MachineObject& m) { report_fault(m, 50348038); }},

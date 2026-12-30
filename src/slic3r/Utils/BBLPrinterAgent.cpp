@@ -6212,7 +6212,7 @@ void normalize_reply_envelope(json& doc)
                     code_it != it->end() && code_it->is_string() && !code_it->get_ref<const std::string&>().empty())
                     get_access_code_reply = code_it->get<std::string>();
                 // BBL replies may carry a numeric sequence id; canonical replies use a decimal string
-                // so the device layer can correlate it with its pending request.
+                // so the agent can correlate it with its pending request.
                 if (const auto seq_it = it->find("sequence_id");
                     seq_it != it->end() && !seq_it->is_string()) {
                     if (seq_it->is_number_unsigned()) {
@@ -6226,7 +6226,7 @@ void normalize_reply_envelope(json& doc)
                     }
                 }
             }
-            it->erase("access_code"); // stripped everywhere except the correlated access-code reply path
+            it->erase("access_code"); // stripped everywhere except the agent's correlated access-code reply path
         }
     }
     sanitize_command_reply_fields(doc);
@@ -6459,6 +6459,8 @@ struct BBLPrinterAgent::CallbackOwnership
     OnLocalConnectedFn                   local_connect_fn;
     OnMsgArrivedFn                       ssdp_fn;
     OnPrinterConnectedFn                 connected_fn;
+    std::map<std::string, std::string>   access_code_requests;
+    std::map<std::string, std::string>   access_codes;
 };
 
 namespace {
@@ -6504,6 +6506,78 @@ struct BblRequestPushall
         }
     }
 };
+
+struct BblRequestAccessCode
+{
+    static void send(const std::shared_ptr<BBLPrinterAgent::CallbackOwnership>& ownership, const std::string& dev_id)
+    {
+        if (!ownership || dev_id.empty())
+            return;
+        auto& plugin = BBLNetworkPlugin::instance();
+        auto  agent  = plugin.get_agent();
+        auto  func   = plugin.get_send_message();
+        if (!func || !agent)
+            return;
+
+        const std::string sequence_id = std::to_string(MachineObject::m_sequence_id++);
+        json              j;
+        j["system"]["command"]     = "get_access_code";
+        j["system"]["sequence_id"] = sequence_id;
+        const std::string payload  = j.dump();
+        PRINTER_COMM_LOG(const std::string sent_dev_id = dev_id, sent_json = payload);
+        {
+            std::lock_guard<std::mutex> lock(ownership->mutex);
+            ownership->access_code_requests[dev_id] = sequence_id;
+        }
+
+        int rc = -1;
+        switch (plugin.network_abi()) {
+        case NetworkAbi::Legacy:
+            rc = as_abi<func_send_message_legacy>(func)(agent, dev_id, payload, 0);
+            break;
+        case NetworkAbi::V0203:
+        case NetworkAbi::Current:
+            rc = func(agent, dev_id, payload, 0, 0);
+            break;
+        default: break;
+        }
+        if (rc != 0) {
+            std::lock_guard<std::mutex> lock(ownership->mutex);
+            const auto pending = ownership->access_code_requests.find(dev_id);
+            if (pending != ownership->access_code_requests.end() && pending->second == sequence_id)
+                ownership->access_code_requests.erase(pending);
+        }
+    }
+};
+
+bool consume_access_code_reply(const std::shared_ptr<BBLPrinterAgent::CallbackOwnership>& ownership,
+                               const std::string& dev_id, const std::string& envelope)
+{
+    if (!ownership)
+        return false;
+    json doc = json::parse(envelope, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object())
+        return false;
+    const auto system_it = doc.find("system");
+    if (system_it == doc.end() || !system_it->is_object() ||
+        raw_string_field(*system_it, "command").value_or("") != "get_access_code")
+        return false;
+
+    const std::string sequence_id = raw_string_field(*system_it, "sequence_id").value_or("");
+    {
+        std::lock_guard<std::mutex> lock(ownership->mutex);
+        const auto pending = ownership->access_code_requests.find(dev_id);
+        if (pending == ownership->access_code_requests.end() || pending->second != sequence_id)
+            return true;
+        ownership->access_code_requests.erase(pending);
+        if (reply_result_is_success(*system_it)) {
+            const auto code_it = system_it->find("access_code");
+            if (code_it != system_it->end() && code_it->is_string() && !code_it->get_ref<const std::string&>().empty())
+                ownership->access_codes[dev_id] = code_it->get<std::string>();
+        }
+    }
+    return true;
+}
 
 } // namespace
 
@@ -7165,11 +7239,11 @@ int install_local_message_wrapper(const std::shared_ptr<BBLPrinterAgent::Callbac
     if (!fn)
         return func(agent, OnMessageFn{});
 
-    OnMessageFn wrapped = [fn = std::move(fn), adapter, active, owner_dev = std::move(owner_dev), generation,
-                           gate = std::move(gate)](std::string dev_id, std::string msg) {
+    OnMessageFn wrapped = [fn = std::move(fn), adapter, ownership, active, owner_dev = std::move(owner_dev),
+                           generation, gate = std::move(gate)](std::string dev_id, std::string msg) {
         std::string payload_dev = std::move(dev_id);
         std::string payload_msg = std::move(msg);
-        auto deliver = [fn, adapter, active, owner_dev, generation, dev = std::move(payload_dev),
+        auto deliver = [fn, adapter, ownership, active, owner_dev, generation, dev = std::move(payload_dev),
                         payload = std::move(payload_msg)]() mutable {
             BambuToOpcpAdapter::IngestResult res;
             const std::uint64_t expected = active && dev == owner_dev ? generation : 0;
@@ -7186,8 +7260,11 @@ int install_local_message_wrapper(const std::shared_ptr<BBLPrinterAgent::Callbac
                 BblRequestPushall::send(dev, "lan");
             if (!res.accepted && res.envelopes.empty())
                 return;
-            for (std::string& envelope : res.envelopes)
+            for (std::string& envelope : res.envelopes) {
+                if (consume_access_code_reply(ownership, dev, envelope))
+                    continue;
                 fn(dev, std::move(envelope));
+            }
         };
         if (active && gate)
             gate->run(std::move(deliver));
@@ -7218,7 +7295,7 @@ int install_cloud_message_wrapper(const std::shared_ptr<BBLPrinterAgent::Callbac
         return func(agent, OnMessageFn{});
 
     auto fallback_gate = std::make_shared<BBLPrinterAgent::CallbackOwnership::DeliveryGate>();
-    OnMessageFn wrapped = [fn = std::move(fn), adapter, snapshot = std::move(snapshot),
+    OnMessageFn wrapped = [fn = std::move(fn), adapter, ownership, snapshot = std::move(snapshot),
                            fallback_gate](std::string dev_id, std::string msg) {
         const auto session    = snapshot.find(dev_id);
         const bool has_session = session != snapshot.end();
@@ -7227,7 +7304,7 @@ int install_cloud_message_wrapper(const std::shared_ptr<BBLPrinterAgent::Callbac
             has_session && session->second.gate ? session->second.gate : fallback_gate;
         std::string payload_dev = std::move(dev_id);
         std::string payload_msg = std::move(msg);
-        auto deliver = [fn, adapter, has_session, generation, dev = std::move(payload_dev),
+        auto deliver = [fn, adapter, ownership, has_session, generation, dev = std::move(payload_dev),
                         payload = std::move(payload_msg)]() mutable {
             BambuToOpcpAdapter::IngestResult res;
             try {
@@ -7243,8 +7320,11 @@ int install_cloud_message_wrapper(const std::shared_ptr<BBLPrinterAgent::Callbac
                 BblRequestPushall::send(dev, "cloud");
             if (!res.accepted && res.envelopes.empty())
                 return;
-            for (std::string& envelope : res.envelopes)
+            for (std::string& envelope : res.envelopes) {
+                if (consume_access_code_reply(ownership, dev, envelope))
+                    continue;
                 fn(dev, std::move(envelope));
+            }
         };
         if (gate)
             gate->run(std::move(deliver));
@@ -7344,12 +7424,12 @@ int install_connected_wrapper(const std::shared_ptr<BBLPrinterAgent::CallbackOwn
         return func(agent, OnPrinterConnectedFn{});
 
     OnPrinterConnectedFn wrapped = [ownership, adapter, fn = std::move(fn)](std::string dev_id) {
+        std::string normalized = dev_id;
+        static constexpr const char* tunnel_prefix = "tunnel/";
+        if (normalized.rfind(tunnel_prefix, 0) == 0)
+            normalized.erase(0, std::char_traits<char>::length(tunnel_prefix));
         bool rejected = false;
         if (adapter) {
-            std::string normalized = dev_id;
-            static constexpr const char* tunnel_prefix = "tunnel/";
-            if (normalized.rfind(tunnel_prefix, 0) == 0)
-                normalized.erase(0, std::char_traits<char>::length(tunnel_prefix));
             if (!normalized.empty()) {
                 try {
                     const std::uint64_t generation = adapter->begin_cloud_connection(normalized);
@@ -7370,8 +7450,10 @@ int install_connected_wrapper(const std::shared_ptr<BBLPrinterAgent::CallbackOwn
                 }
             }
         }
-        if (!rejected)
+        if (!rejected) {
+            BblRequestAccessCode::send(ownership, normalized);
             fn(std::move(dev_id));
+        }
     };
     return func(agent, std::move(wrapped));
 }
@@ -7799,6 +7881,23 @@ bool BBLPrinterAgent::get_private_transport_state(const std::string& dev_id, Pri
     }
     out.firmware_support_print_tpu_left = profile_tpu_left && raw_tpu_left;
     return true;
+}
+
+std::string BBLPrinterAgent::access_code(const std::string& dev_id) const
+{
+    if (!m_callback_ownership || dev_id.empty())
+        return {};
+    std::lock_guard<std::mutex> lock(m_callback_ownership->mutex);
+    const auto it = m_callback_ownership->access_codes.find(dev_id);
+    return it == m_callback_ownership->access_codes.end() ? std::string() : it->second;
+}
+
+void BBLPrinterAgent::clear_access_code(const std::string& dev_id)
+{
+    if (!m_callback_ownership)
+        return;
+    std::lock_guard<std::mutex> lock(m_callback_ownership->mutex);
+    m_callback_ownership->access_codes.erase(dev_id);
 }
 
 bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::string& feature) const
@@ -8346,6 +8445,8 @@ int BBLPrinterAgent::disconnect_printer()
             m_callback_ownership->lan_gate.reset();
             m_callback_ownership->cloud.clear();
             m_callback_ownership->selected_cloud.clear();
+            m_callback_ownership->access_code_requests.clear();
+            m_callback_ownership->access_codes.clear();
         }
         install_cloud_message_callback();
         install_local_message_callback();
@@ -8515,6 +8616,8 @@ int BBLPrinterAgent::unbind(std::string dev_id)
         {
             std::lock_guard<std::mutex> lock(m_callback_ownership->mutex);
             m_callback_ownership->cloud.erase(dev_id);
+            m_callback_ownership->access_code_requests.erase(dev_id);
+            m_callback_ownership->access_codes.erase(dev_id);
             if (m_callback_ownership->selected_cloud == dev_id)
                 m_callback_ownership->selected_cloud.clear();
             if (m_callback_ownership->lan_dev == dev_id) {
@@ -8596,10 +8699,14 @@ int BBLPrinterAgent::set_user_selected_machine(std::string dev_id)
         {
             std::lock_guard<std::mutex> lock(m_callback_ownership->mutex);
             if (m_callback_ownership->selected_cloud != dev_id) {
-                if (!m_callback_ownership->selected_cloud.empty())
+                if (!m_callback_ownership->selected_cloud.empty()) {
                     m_callback_ownership->cloud.erase(m_callback_ownership->selected_cloud);
-                if (!dev_id.empty())
+                    m_callback_ownership->access_codes.erase(m_callback_ownership->selected_cloud);
+                }
+                if (!dev_id.empty()) {
                     m_callback_ownership->cloud.erase(dev_id);
+                    m_callback_ownership->access_codes.erase(dev_id);
+                }
                 m_callback_ownership->selected_cloud = dev_id;
                 changed = true;
             }
@@ -8664,6 +8771,8 @@ int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
             std::lock_guard<std::mutex> lock(m_callback_ownership->mutex);
             for (const std::string& dev_id : dev_list) {
                 changed = m_callback_ownership->cloud.erase(dev_id) > 0 || changed;
+                m_callback_ownership->access_code_requests.erase(dev_id);
+                m_callback_ownership->access_codes.erase(dev_id);
                 if (m_callback_ownership->selected_cloud == dev_id)
                     m_callback_ownership->selected_cloud.clear();
             }

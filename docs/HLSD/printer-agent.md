@@ -428,7 +428,7 @@ download behavior and error actions.
 
 When an agent reports a connection, the device layer sends requests of its own through the same funnel:
 a full status push and the firmware versions when the local-connect callback reports a LAN connection
-up, and the access code as well when the printer-connected callback reports a cloud subscription. The
+up. The Bambu agent requests the printer's access code itself when its cloud connection comes up. The
 Orca agent reports only the LAN event, so a printer it reaches through the Cloud receives none of these.
 
 The typed `command_*` methods are the application-facing convenience layer. The six generic defaults

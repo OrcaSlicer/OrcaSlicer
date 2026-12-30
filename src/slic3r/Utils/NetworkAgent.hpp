@@ -196,6 +196,8 @@ public:
     bool owns_agent(const std::string& expected_agent_id) const;
     bool supports_command(const std::string& expected_agent_id, const std::string& dev_id, const std::string& command) const;
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
+    std::string access_code(const std::string& expected_agent_id, const std::string& dev_id) const;
+    void clear_access_code(const std::string& expected_agent_id, const std::string& dev_id);
     // Seeds the owning printer agent's trusted model identity from a known/discovered model.
     bool set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
                              const std::string& reported_model);

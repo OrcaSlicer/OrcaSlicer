@@ -49,7 +49,6 @@ json pushing(int sequence_id, const std::string& command);
 } // namespace pushing
 
 namespace system {
-json get_access_code(int sequence_id);
 // Closes the print-error dialog for `print_error` on the printer's screen.
 json close_print_error_dialog(int sequence_id, uint32_t print_error);
 json ledctrl(int sequence_id, const std::string& led_node, const std::string& led_mode, int on_time, int off_time, int loops, int interval);
