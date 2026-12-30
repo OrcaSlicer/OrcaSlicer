@@ -2778,10 +2778,10 @@ static ArgentumWallsParams make_argentum_params(const PerimeterGenerator &genera
     // The outline is already smaller by the rounded sides of the lines.
     params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
     // Arachne leaves room for infill from one more line on.
-    const bool for_infill = generator.object_config->argentum_inner_space == ArgentumInnerSpace::Infill;
+    const bool for_infill = generator.object_config->argentum_fill_narrow_spaces == ArgentumNarrowSpaces::Infill;
     params.narrow_infill = for_infill ? params.inner.nominal : 2 * generator.solid_infill_flow.scaled_spacing();
     params.infill_overlap = scaled<coord_t>(generator.config->infill_wall_overlap.get_abs_value(generator.perimeter_flow.spacing()));
-    params.prefer_wider  = generator.object_config->argentum_prefer_wider_walls;
+    params.wall_count_preference = generator.object_config->argentum_wall_count_preference;
     params.close_pockets = ! for_infill;
     if (generator.config->sparse_infill_density > 0)
         params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
@@ -2883,7 +2883,7 @@ void PerimeterGenerator::process_arachne()
     const bool           inner_gap_fill = this->config->wall_loops > 1;
     const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
-    const coord_t        max_gap_fill = argentum && this->object_config->argentum_inner_space == ArgentumInnerSpace::Walls ?
+    const coord_t        max_gap_fill = argentum && this->object_config->argentum_fill_narrow_spaces == ArgentumNarrowSpaces::Walls ?
                                         max_argentum_gap_fill_spacing(this->object_config->argentum_max_gap_fill_width, gap_fill_flow) : 0;
     const size_t         outer_wall_extruder = get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1);
     const bool           has_gap_fill = argentum && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;

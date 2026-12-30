@@ -540,10 +540,21 @@ enum class PerimeterGeneratorType
 };
 
 // What becomes of the space between the innermost Argentum walls where all of them fit.
-enum class ArgentumInnerSpace
+enum class ArgentumNarrowSpaces
 {
     Walls,
     Infill
+};
+
+// How many inner Argentum walls fill a part that is too thin for all of them.
+enum class ArgentumWallCount
+{
+    // As few as the maximum line width allows.
+    Fewest,
+    // The count that keeps them closest to their line width.
+    Balanced,
+    // As many as the minimum line width allows.
+    Most
 };
 
 // What fills the areas inside the Argentum walls that are too small for sparse infill.
@@ -960,8 +971,9 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintHostType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
-CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumInnerSpace)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumNarrowSpaces)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumSmallAreas)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArgentumWallCount)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArcFittingMode)
@@ -1562,11 +1574,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Orca
     ((ConfigOptionPercent,            argentum_min_line_width))
     ((ConfigOptionPercent,            argentum_max_line_width))
-    ((ConfigOptionEnum<ArgentumInnerSpace>, argentum_inner_space))
+    ((ConfigOptionEnum<ArgentumNarrowSpaces>, argentum_fill_narrow_spaces))
     ((ConfigOptionPercent,            argentum_max_gap_fill_width))
     ((ConfigOptionPercent,            argentum_max_surface_gap_fill_width))
     ((ConfigOptionEnum<ArgentumSmallAreas>, argentum_small_areas))
-    ((ConfigOptionBool,               argentum_prefer_wider_walls))
+    ((ConfigOptionEnum<ArgentumWallCount>, argentum_wall_count_preference))
     ((ConfigOptionFloatOrPercent,     argentum_min_inner_wall_length))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))

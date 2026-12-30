@@ -6,6 +6,7 @@
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "ExPolygon.hpp"
 #include "Polyline.hpp"
+#include "PrintConfig.hpp"
 #include "libslic3r.h"
 
 namespace Slic3r {
@@ -37,8 +38,8 @@ struct ArgentumWallsParams
     bool    close_pockets = true;
     // How far infill reaches into the walls, which counts for that area.
     coord_t infill_overlap = 0;
-    // Fills a thin part with as few walls as possible, or else with the count whose width is closest to nominal.
-    bool    prefer_wider = true;
+    // How many walls fill a thin part.
+    ArgentumWallCount wall_count_preference = ArgentumWallCount::Fewest;
 };
 
 struct ArgentumWalls

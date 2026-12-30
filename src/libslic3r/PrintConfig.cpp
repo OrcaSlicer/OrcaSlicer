@@ -834,17 +834,24 @@ static t_config_enum_values s_keys_map_PerimeterGeneratorType{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PerimeterGeneratorType)
 
-static t_config_enum_values s_keys_map_ArgentumInnerSpace{
-    { "fill_with_walls",  int(ArgentumInnerSpace::Walls) },
-    { "leave_for_infill", int(ArgentumInnerSpace::Infill) }
+static t_config_enum_values s_keys_map_ArgentumNarrowSpaces{
+    { "with_walls",  int(ArgentumNarrowSpaces::Walls) },
+    { "with_infill", int(ArgentumNarrowSpaces::Infill) }
 };
-CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumInnerSpace)
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumNarrowSpaces)
 
 static t_config_enum_values s_keys_map_ArgentumSmallAreas{
     { "solid_infill", int(ArgentumSmallAreas::Infill) },
     { "inner_walls",  int(ArgentumSmallAreas::Walls) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumSmallAreas)
+
+static t_config_enum_values s_keys_map_ArgentumWallCount{
+    { "fewest",   int(ArgentumWallCount::Fewest) },
+    { "balanced", int(ArgentumWallCount::Balanced) },
+    { "most",     int(ArgentumWallCount::Most) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(ArgentumWallCount)
 
 static t_config_enum_values s_keys_map_ToolChangeOrderingType {
     { "default", int(ToolChangeOrderingType::Default) },
@@ -10053,20 +10060,20 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
-    def = this->add("argentum_inner_space", coEnum);
-    def->label = L("Space between inner walls");
+    def = this->add("argentum_fill_narrow_spaces", coEnum);
+    def->label = L("Fill narrow spaces");
     def->category = L("Quality");
-    def->tooltip = L("What to do with the narrow space that is left between the innermost walls where all of them fit.\n\n"
-                     "Fill with walls: Wider walls and gap infill close it. This prints solid thin parts with fewer short lines.\n\n"
-                     "Leave for infill: The walls keep their line width if the space is wide enough for one more line, and infill gets it, as with Arachne. "
+    def->tooltip = L("What fills the narrow space that is left between the innermost walls where all of them fit.\n\n"
+                     "Walls: Wider walls and gap infill close it. This prints solid thin parts with fewer short lines.\n\n"
+                     "Infill: The walls keep their line width if the space is wide enough for one more line, and infill gets it, as with Arachne. "
                      "This takes less material, but infill may not print anything in the narrowest places at a low density.");
-    def->enum_keys_map = &ConfigOptionEnum<ArgentumInnerSpace>::get_enum_values();
-    def->enum_values.push_back("fill_with_walls");
-    def->enum_values.push_back("leave_for_infill");
-    def->enum_labels.push_back(L("Fill with walls"));
-    def->enum_labels.push_back(L("Leave for infill"));
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumNarrowSpaces>::get_enum_values();
+    def->enum_values.push_back("with_walls");
+    def->enum_values.push_back("with_infill");
+    def->enum_labels.push_back(L("Walls"));
+    def->enum_labels.push_back(L("Infill"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<ArgentumInnerSpace>(ArgentumInnerSpace::Walls));
+    def->set_default_value(new ConfigOptionEnum<ArgentumNarrowSpaces>(ArgentumNarrowSpaces::Walls));
 
     def = this->add("argentum_max_gap_fill_width", coPercent);
     def->label = L("Maximum gap fill width");
@@ -10109,14 +10116,24 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<ArgentumSmallAreas>(ArgentumSmallAreas::Infill));
 
-    def = this->add("argentum_prefer_wider_walls", coBool);
-    def->label = L("Prefer wider walls");
+    def = this->add("argentum_wall_count_preference", coEnum);
+    def->label = L("Wall count preference");
     def->category = L("Quality");
-    def->tooltip = L("Where a part is too thin for all the inner walls, fill it with as few of them as the maximum line width allows. This prints fewer lines.\n\n"
-                     "If disabled, the number of inner walls that keeps them closest to their line width is used, which may add walls. "
-                     "It only makes a difference with three or more walls.");
+    def->tooltip = L("How many inner walls fill a part that is too thin for all the wall loops. It only makes a difference with three or more wall loops.\n\n"
+                     "Fewest: As few as the maximum line width allows. This prints fewer and wider lines.\n\n"
+                     "Balanced: The number that keeps them closest to their line width.\n\n"
+                     "Most: As many as the minimum line width allows. This prints more and narrower lines.");
+    def->enum_keys_map = &ConfigOptionEnum<ArgentumWallCount>::get_enum_values();
+    def->enum_values.push_back("fewest");
+    def->enum_values.push_back("balanced");
+    def->enum_values.push_back("most");
+    // TRN How many walls to print: see "Wall count preference".
+    def->enum_labels.push_back(L("Fewest"));
+    def->enum_labels.push_back(L("Balanced"));
+    // TRN How many walls to print: see "Wall count preference".
+    def->enum_labels.push_back(L("Most"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionBool(true));
+    def->set_default_value(new ConfigOptionEnum<ArgentumWallCount>(ArgentumWallCount::Fewest));
 
     def = this->add("argentum_min_inner_wall_length", coFloatOrPercent);
     def->label = L("Minimum inner wall length");

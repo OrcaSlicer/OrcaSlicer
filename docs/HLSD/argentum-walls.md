@@ -11,11 +11,11 @@ extrusions. It has eight settings, against the ten of Arachne:
 |---|---|
 | `argentum_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
 | `argentum_max_line_width` | The widest line, as a percentage of the nozzle diameter |
-| `argentum_inner_space` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
+| `argentum_fill_narrow_spaces` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
 | `argentum_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 | `argentum_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
 | `argentum_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
-| `argentum_prefer_wider_walls` | Whether fewer and wider inner walls fill a thin part, or as many as keep them closest to their line width |
+| `argentum_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `argentum_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 
 `ArgentumWalls.cpp` holds the geometry: `generate_argentum_walls()` takes an outline and returns the walls, the area
@@ -33,9 +33,10 @@ All widths are spacings: the share of the area that a line fills, which is narro
 Walls come in closed loops, so a thin part always holds the same number of walls on both sides. With a nominal spacing
 *s*, and *m* at the maximum width, a part of thickness *T* that has no room for all the walls at *s* gets *n* = ceil(*T*
 / 2*m*) walls on each side, and each is *T* / 2*n* wide. That is the fewest walls that fill it: a wider wall is better
-than one more loop. Without `argentum_prefer_wider_walls`, one more wall is added as soon as that brings the width
-closer to *s*, if the walls then stay clear of the minimum. This concerns inner walls only, so it takes three walls to
-make a difference. The outer walls of a part with no room for others fill it in both cases.
+than one more loop. `argentum_wall_count_preference` can change that. With `balanced`, one more wall is added as soon as
+that brings the width closer to *s*, and with `most` as soon as it fits. The walls stay 15% clear of the minimum in both
+cases, as smoothing would otherwise leave some too narrow to print. This concerns inner walls only, so it takes three
+walls to make a difference. The outer walls of a part with no room for others fill it in all cases.
 
 - **Inner walls give way first.** The outer wall stays nominal wherever two inner walls of the minimum width still fit
   between its two sides and two outer walls of the maximum width cannot fill the part. In slightly thinner parts it
@@ -60,7 +61,7 @@ make a difference. The outer walls of a part with no room for others fill it in 
   a corner has sides that wider walls do not close, so it is a small area instead (below). Changing that
   setting therefore generates the walls again.
 - **Space left for infill.** Closing the space cuts a part up: where the rim of a spoked wheel closes, each spoke becomes
-  an area of its own that is too small for sparse infill. With `argentum_inner_space = leave_for_infill` the walls are
+  an area of its own that is too small for sparse infill. With `argentum_fill_narrow_spaces = with_infill` the walls are
   nominal as soon as there is room for one more line between them, which is where Arachne stops widening its walls too.
   Below that no infill line fits, and they widen as usual. Pockets and the strips below `argentum_max_gap_fill_width`
   are left to infill as well. The parts that are too thin for all the walls do not change.

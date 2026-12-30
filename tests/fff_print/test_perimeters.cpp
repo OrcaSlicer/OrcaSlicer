@@ -63,11 +63,11 @@ void set_argentum_limits(DynamicPrintConfig &config)
     config.set_deserialize_strict({
         { "argentum_min_line_width",        "75%" },
         { "argentum_max_line_width",        "160%" },
-        { "argentum_inner_space",           "fill_with_walls" },
+        { "argentum_fill_narrow_spaces",           "with_walls" },
         { "argentum_max_gap_fill_width",    "160%" },
         { "argentum_max_surface_gap_fill_width", "0%" },
         { "argentum_small_areas",           "solid_infill" },
-        { "argentum_prefer_wider_walls",    true },
+        { "argentum_wall_count_preference", "fewest" },
         { "argentum_min_inner_wall_length", "2000%" },
     });
 }
@@ -2989,7 +2989,7 @@ TEST_CASE("Argentum walls take the place of small solid infill areas", "[Perimet
 }
 
 // The outer walls leave 2.1mm of the 2.9mm plate, for two inner walls a side of 0.525mm or three of 0.35mm.
-TEST_CASE("Argentum prints wider walls or more of them", "[Perimeters]")
+TEST_CASE("Argentum prints the preferred count of walls", "[Perimeters]")
 {
     DynamicPrintConfig config = base_config("argentum");
     config.set_deserialize_strict({
@@ -3010,7 +3010,7 @@ TEST_CASE("Argentum prints wider walls or more of them", "[Perimeters]")
     };
     CHECK(wall_count() == 3);
 
-    config.set_deserialize_strict("argentum_prefer_wider_walls", "0");
+    config.set_deserialize_strict("argentum_wall_count_preference", GENERATE("balanced", "most"));
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();
@@ -3018,7 +3018,7 @@ TEST_CASE("Argentum prints wider walls or more of them", "[Perimeters]")
 }
 
 // Two walls a side leave a strip of 0.3, 0.55 and 0.7mm. One more line would be 0.41mm wide.
-TEST_CASE("Argentum leaves the space between the inner walls for infill if set to", "[Perimeters]")
+TEST_CASE("Argentum fills the narrow space between the inner walls with walls or infill", "[Perimeters]")
 {
     auto [thickness, for_infill] = GENERATE(table<double, bool>({ { 1.9, false }, { 2.15, true }, { 2.3, true } }));
     CAPTURE(thickness);
@@ -3031,7 +3031,7 @@ TEST_CASE("Argentum leaves the space between the inner walls for infill if set t
         { "gap_infill_speed",           "50" },
         { "filter_out_gap_fill",        0 },
         { "minimum_sparse_infill_area", 15 },
-        { "argentum_inner_space",       "fill_with_walls" },
+        { "argentum_fill_narrow_spaces",       "with_walls" },
     });
     Print print;
     Model model;
@@ -3040,7 +3040,7 @@ TEST_CASE("Argentum leaves the space between the inner walls for infill if set t
     CHECK(infill_area(*print.objects().front()->layers()[10]) < 0.1);
     CHECK(solid_share(*print.objects().front()->layers()[10]) > 0.93);
 
-    config.set_deserialize_strict("argentum_inner_space", "leave_for_infill");
+    config.set_deserialize_strict("argentum_fill_narrow_spaces", "with_infill");
     print.apply(model, config);
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
     print.process();

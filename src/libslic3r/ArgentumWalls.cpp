@@ -26,6 +26,7 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Polyline.hpp"
+#include "PrintConfig.hpp"
 #include "libslic3r.h"
 
 namespace Slic3r {
@@ -84,8 +85,7 @@ struct Sharing
     double max_pocket_area = 0.;
     // A shorter side with room for infill between thin parts is the view along another part, as at a bend or a junction.
     double view_length   = 0.;
-    // Whether to fill a thin part with as few walls as possible, or with the count whose width is closest to nominal.
-    bool   prefer_wider = true;
+    ArgentumWallCount wall_count_preference = ArgentumWallCount::Fewest;
 
     // With a level for the line of gap fill between both.
     int  open_level() const { return loops + (line > 0. ? 2 : 1); }
@@ -97,7 +97,11 @@ struct Sharing
         if (level > loops)
             return level == open_level() ? open_from : line_from;
         const double filled = 2. * (level - 1) * width.max;
-        return prefer_wider ? filled : std::min(filled, std::max(4. * width.nominal * level * (level - 1) / (2. * level - 1.), least(level)));
+        if (wall_count_preference == ArgentumWallCount::Fewest)
+            return filled;
+        // From here on they are closer to nominal than with one wall less.
+        const double closest = 4. * width.nominal * level * (level - 1) / (2. * level - 1.);
+        return std::min(filled, wall_count_preference == ArgentumWallCount::Most ? least(level) : std::max(closest, least(level)));
     }
 
     // From this thickness on that many walls fit. Away from the minimum, where smoothing would leave a wall too narrow to stay.
@@ -1829,7 +1833,7 @@ ArgentumWalls generate_walls(const ExPolygons &outline, const ArgentumWallsParam
         const int    left  = int(std::min(params.wall_count + params.later_walls - depth, max_sharing_walls));
         Sharing      sharing{ outer ? params.outer : params.inner, left, 0., 0. };
         const ArgentumWallsParams::Width &width = sharing.width;
-        sharing.prefer_wider = params.prefer_wider;
+        sharing.wall_count_preference = params.wall_count_preference;
         if (outer && left > 1) {
             // The inner walls take up the difference wherever they fit.
             sharing.loops        = 1;

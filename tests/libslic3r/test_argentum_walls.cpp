@@ -23,6 +23,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
@@ -302,14 +303,18 @@ TEST_CASE("Argentum widens the walls before it adds a loop", "[ArgentumWalls]")
     CHECK_THAT(extruded_area(walls) / (30. * thickness), WithinAbs(1., 0.02));
 }
 
-TEST_CASE("Argentum takes the wall count closest to the nominal width if it does not prefer wider walls", "[ArgentumWalls]")
+TEST_CASE("Argentum fills a thin part with the preferred count of walls", "[ArgentumWalls]")
 {
-    // The outer walls leave 0.9, 1.15 and 2.1. Two walls more would be 0.225 wide in the first part, which is below the minimum.
-    auto [thickness, prefer_wider, loops, width] = GENERATE(table<double, bool, size_t, double>({
-        { 1.7, true, 2, 0.45 }, { 1.7, false, 2, 0.45 }, { 1.95, true, 2, 0.575 }, { 1.95, false, 3, 0.2875 }, { 2.9, true, 3, 0.525 }, { 2.9, false, 4, 0.35 } }));
-    CAPTURE(thickness, prefer_wider);
+    // The outer walls leave 0.9, 1.15, 1.8 and 2.1. Two walls more would be 0.225 wide in the first part, which is below the minimum.
+    using Count = ArgentumWallCount;
+    auto [thickness, preference, loops, width] = GENERATE(table<double, Count, size_t, double>({
+        { 1.7, Count::Fewest, 2, 0.45 },   { 1.7, Count::Balanced, 2, 0.45 },    { 1.7, Count::Most, 2, 0.45 },
+        { 1.95, Count::Fewest, 2, 0.575 }, { 1.95, Count::Balanced, 3, 0.2875 }, { 1.95, Count::Most, 3, 0.2875 },
+        { 2.6, Count::Fewest, 3, 0.45 },   { 2.6, Count::Balanced, 3, 0.45 },    { 2.6, Count::Most, 4, 0.3 },
+        { 2.9, Count::Fewest, 3, 0.525 },  { 2.9, Count::Balanced, 4, 0.35 },    { 2.9, Count::Most, 4, 0.35 } }));
+    CAPTURE(thickness, int(preference));
     ArgentumWallsParams params = argentum_params(4);
-    params.prefer_wider = prefer_wider;
+    params.wall_count_preference = preference;
     const ArgentumWalls walls = generate_argentum_walls(rectangle(30., thickness), params);
 
     REQUIRE(walls.walls.size() == loops);
