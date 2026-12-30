@@ -210,7 +210,7 @@
 			"type": "TPU",
 			"action": "prohibition",
 			"calib_mode": "auto_pa",
-			"model_id": ["O1D", "O1E"],
+			"model_id": ["O1D", "O1E", "N9", "N10", "N11"],
 			"description": "Auto dynamic flow calibration is not supported for TPU filament."
 		},
 		{

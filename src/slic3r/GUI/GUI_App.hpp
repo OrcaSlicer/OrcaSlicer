@@ -381,6 +381,7 @@ private:
     std::string m_update_notified_identity;
     // Polls the cache while a prefetch runs, so the notification follows without a restart.
     wxTimer*    m_update_ready_timer { nullptr };
+    wxTimer*    m_idle_memory_trim_timer { nullptr };
     // True while show_update_dialog() is modal. A check that completes meanwhile must not
     // replace or clear the candidate the user is looking at.
     bool        m_update_dialog_open { false };
@@ -602,7 +603,9 @@ public:
     void            import_zip(wxWindow* parent, wxString& input_file) const;
     void            load_gcode(wxWindow* parent, wxString& input_file) const;
 
-    wxString        transition_tridid(int trid_id) const;
+    // Label of an AMS tray id. obj is the printer the tray belongs to, null if there is none: on a
+    // direct-connected rack the rack's own feeds are labelled by the hotend they feed.
+    wxString        transition_tridid(int trid_id, const MachineObject* obj) const;
     void            ShowUserGuide();
     void            ShowDownNetPluginDlg();
     void            ShowUserLogin(bool show = true, const std::string& provider = ORCA_CLOUD_PROVIDER);

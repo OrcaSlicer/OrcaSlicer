@@ -107,6 +107,38 @@ public:
         friend class GCodeReader;
     };
 
+    // G-code with its lines parsed, which can be done on another thread than the one that goes through them.
+    class ParsedBuffer {
+    public:
+        explicit ParsedBuffer(std::string buffer);
+
+        const std::string& text() const { return m_text; }
+        size_t             lines_count() const { return m_lines.size(); }
+
+        template<typename Callback>
+        void for_each_line(Callback callback) const
+        {
+            GCodeLine gline;
+            for (const Line &line : m_lines) {
+                gline.m_raw.assign(m_text, line.begin, line.length);
+                gline.m_mask = line.mask;
+                memcpy(gline.m_axis, line.axis, sizeof(gline.m_axis));
+                callback(std::as_const(gline));
+            }
+        }
+
+    private:
+        struct Line
+        {
+            size_t   begin;
+            uint32_t length;
+            uint32_t mask;
+            double   axis[NUM_AXES];
+        };
+        std::string       m_text;
+        std::vector<Line> m_lines;
+    };
+
     typedef std::function<void(GCodeReader&, const GCodeLine&)> callback_t;
     typedef std::function<void(GCodeReader&, const char*, const char*)> raw_line_callback_t;
     

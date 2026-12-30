@@ -21,7 +21,6 @@ LabeledStaticBox::LabeledStaticBox()
 {
     m_radius       = 3;
     m_border_width = 1;
-    m_font         = Label::Head_14;
     text_color = StateColor(
         std::make_pair(0x363636, (int) StateColor::Normal),
         std::make_pair(0x6B6B6B, (int) StateColor::Disabled)
@@ -59,23 +58,28 @@ bool LabeledStaticBox::Create(
     if (style & wxBORDER_NONE)
         m_border_width = 0;
     wxStaticBox::Create(parent, wxID_ANY, label, pos, size, style);
+    wxStaticBox::SetFont(Label::Head_14);
 #ifdef __WXOSX__
     Slic3r::GUI::staticbox_remove_margin(this);
 #endif
 
     m_label = label;
-    m_scale = FromDIP(100) / 100.f;
     m_pos   = this->GetPosition();
 
-    int tW,tH,descent,externalLeading;
-    // empty label sets m_label_height as 0 that causes extra spacing at top
-    GetTextExtent(m_label.IsEmpty() ? "Orca" : m_label, &tW, &tH, &descent, &externalLeading, &m_font);
-    m_label_height = tH - externalLeading;
-    m_label_width  = tW;
-
-    Bind(wxEVT_PAINT,([this](wxPaintEvent e) {
+    Bind(wxEVT_PAINT, ([this](wxPaintEvent) {
         wxPaintDC dc(this);
+#ifdef __WXMSW__
+        // Exclude controls parented to the box or its parent from painting.
+        wxRegion clip_region(MSWGetRegionWithoutChildren());
+        const wxPoint screen_pos = GetScreenPosition();
+        clip_region.Offset(-screen_pos.x, -screen_pos.y);
+        dc.SetDeviceClippingRegion(clip_region);
+        wxGCDC gcdc(dc);
+        gcdc.SetDeviceClippingRegion(clip_region);
+        PickDC(gcdc);
+#else
         PickDC(dc);
+#endif
     }));
 
     state_handler.attach({&text_color, &background_color, &border_color});
@@ -110,20 +114,6 @@ void LabeledStaticBox::SetBorderColor(StateColor const &color)
     Refresh();
 }
 
-bool LabeledStaticBox::SetFont(const wxFont &set_font)
-{
-    m_font = set_font;
-
-    int tW,tH,descent,externalLeading;
-    // empty label sets m_label_height as 0 that causes extra spacing at top
-    GetTextExtent(m_label.IsEmpty() ? "Orca" : m_label, &tW, &tH, &descent, &externalLeading, &m_font);
-    m_label_height = tH - externalLeading;
-    m_label_width  = tW;
-
-    Refresh();
-    return true;
-}
-
 bool LabeledStaticBox::Enable(bool enable)
 {
     bool result = this->wxStaticBox::Enable(enable);
@@ -139,38 +129,8 @@ bool LabeledStaticBox::Enable(bool enable)
 
 void LabeledStaticBox::PickDC(wxDC& dc)
 {
-#ifdef __WXMSW__
-    wxSize size = GetSize();
-    if (size.x <= 0 || size.y <= 0)
-        return;
-
-    // This handler replaces wxStaticBox::OnPaint, including its clipping of
-    // controls parented to the box or to its parent (as in calibration dialogs).
-    // The native helper returns screen coordinates; the paint DC uses local ones.
-    wxRegion clip_region(MSWGetRegionWithoutChildren());
-    const wxPoint screen_pos = GetScreenPosition();
-    clip_region.Offset(-screen_pos.x, -screen_pos.y);
-    dc.SetDeviceClippingRegion(clip_region);
-
-    wxMemoryDC memdc(&dc);
-    if (!memdc.IsOk()) {
-        DrawBorderAndLabel(dc);
-        return;
-    }
-    wxBitmap bmp(size.x, size.y);
-    memdc.SelectObject(bmp);
-    memdc.SetBackground(wxBrush(GetBackgroundColour()));
-    memdc.Clear();
-    {
-        wxGCDC dc2(memdc);
-        DrawBorderAndLabel(dc2);
-    }
-
-    memdc.SelectObject(wxNullBitmap);
-    dc.DrawBitmap(bmp, 0, 0);
-#else
+    dc.SetFont(GetFont());
     DrawBorderAndLabel(dc);
-#endif
 }
 
 void LabeledStaticBox::DrawBorderAndLabel(wxDC& dc)
@@ -179,31 +139,37 @@ void LabeledStaticBox::DrawBorderAndLabel(wxDC& dc)
     dc.SetBackground(wxBrush(background_color.colorForStates(0)));
     dc.Clear();
 
-    wxSize wSz = GetSize();
+    const wxSize label_size = dc.GetTextExtent(m_label.IsEmpty() ? "Orca" : m_label);
+    const int label_width = label_size.GetWidth();
+    const int label_height = label_size.GetHeight();
 
+    wxSize wSz = GetSize();
     dc.SetBrush(*wxTRANSPARENT_BRUSH);
     dc.SetPen(wxPen(border_color.colorForStates(state_handler.states()), m_border_width, wxPENSTYLE_SOLID));
     dc.DrawRoundedRectangle( // Border
         std::max(0, m_pos.x),
-        std::max(0, m_pos.y) + m_label_height * .5,
+        std::max(0, m_pos.y) + label_height * .5,
         wSz.GetWidth(),
-        wSz.GetHeight() - m_label_height * .5,
-        m_radius * m_scale
+        wSz.GetHeight() - label_height * .5,
+        FromDIP(m_radius)
     );
 
     if (!m_label.IsEmpty()) {
-        dc.SetFont(m_font);
         dc.SetPen(*wxTRANSPARENT_PEN);
         dc.SetBrush(wxBrush(background_color.colorForStates(0)));
-        dc.DrawRectangle(wxRect(7 * m_scale,0 , m_label_width + 7 * m_scale, m_label_height)); // text background
+        dc.DrawRectangle(wxRect(FromDIP(7), 0, label_width + FromDIP(7), label_height)); // text background
         // NEEDFIX if text lenght > client size 
         dc.SetTextForeground(text_color.colorForStates(state_handler.states()));
-        dc.DrawText(m_label, wxPoint(10 * m_scale, 0));
+        dc.DrawText(m_label, FromDIP(wxPoint(10, 0)));
     }
 }
 
 void LabeledStaticBox::GetBordersForSizer(int* borderTop, int* borderOther) const {
     wxStaticBox::GetBordersForSizer(borderTop, borderOther);
+    int text_width, text_height, descent, external_leading;
+    const wxFont font = GetFont();
+    GetTextExtent(m_label.IsEmpty() ? "Orca" : m_label, &text_width, &text_height, &descent, &external_leading, &font);
+    *borderTop = std::max(*borderTop, text_height - external_leading);
 #ifdef __WXOSX__
     *borderOther = 5; // Make sure macOS uses the same border padding as other platforms
 #endif

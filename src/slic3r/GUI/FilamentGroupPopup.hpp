@@ -6,7 +6,7 @@
 #include <wx/bmpbuttn.h>
 #include <wx/event.h>
 #include <wx/sizer.h>
-#include <wx/timer.h>
+#include <wx/string.h>
 #include "libslic3r/PrintConfig.hpp"
 #include "Widgets/PopupWindow.hpp"
 #include "Widgets/Label.hpp"
@@ -22,26 +22,24 @@ class Plater;
 bool play_dual_extruder_slice_video();
 bool play_dual_extruder_print_tpu_video();
 bool open_filament_group_wiki();
+// Orca: whether the current printer uses filament grouping, so the popup can be opened.
+bool filament_group_popup_available();
+// Convenience mode needs a synced printer; fall back to Filament-Saving before slicing without one.
+void fall_back_from_convenience_mode(Plater *plater, PartPlate *plate, bool slice_all);
 
 class FilamentGroupPopup : public PopupWindow
 {
 public:
     FilamentGroupPopup(wxWindow *parent);
-    ~FilamentGroupPopup() override;
     void tryPopup(Plater* plater,PartPlate* plate, bool slice_all);
-    void tryClose();
-    void Dismiss() override;
+    // Orca: opens the popup under anchor. It closes on a click outside.
+    void PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all);
 
     FilamentMapMode GetSelectedMode() const { return m_mode; }
 private:
     void OnPaint(wxPaintEvent&event);
-    void StartTimer();
-    void ResetTimer();
 
     void OnRadioBtn(int idx);
-    void OnLeaveWindow(wxMouseEvent &);
-    void OnEnterWindow(wxMouseEvent &);
-    void OnTimer(wxTimerEvent &event);
 
     void CreateBmps();
 
@@ -54,7 +52,8 @@ private:
     void OnSmartFilamentToggle(wxCommandEvent &event);
 private:
     FilamentMapMode GetFilamentMapMode() const;
-    void SetFilamentMapMode(const FilamentMapMode mode);
+    // Returns why the filaments of a plate do not fit a custom map, and then leaves every plate in its mode.
+    wxString SetFilamentMapMode(const FilamentMapMode mode);
 
 private:
     enum ButtonType { btForFlush, btForMatch, btManual, btCount };
@@ -62,12 +61,10 @@ private:
     const std::vector<FilamentMapMode> mode_list = {fmmAutoForFlush, fmmAutoForMatch, fmmManual};
 
     bool m_connected{ false };
-    bool m_active{ false };
 
     bool m_sync_plate{ false };
     bool m_slice_all{ false };
     FilamentMapMode m_mode;
-    wxTimer        *m_timer;
 
     std::vector<wxBitmapButton*> radio_btns;
     std::vector<Label *>   button_labels;

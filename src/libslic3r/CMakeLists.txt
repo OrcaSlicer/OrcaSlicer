@@ -35,6 +35,8 @@ set(lisbslic3r_sources
     Algorithm/LineSplit.hpp
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
     AnyPtr.hpp
     AppConfig.cpp
     AppConfig.hpp
@@ -88,6 +90,8 @@ set(lisbslic3r_sources
     BridgeDetector.hpp
     BeltBrim.cpp
     BeltBrim.hpp
+    BambuFilamentIds.cpp
+    BambuFilamentIds.hpp
     BeltGCode.cpp
     BeltGCode.hpp
     BeltPurge.cpp
@@ -168,6 +172,8 @@ set(lisbslic3r_sources
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillWave.cpp
+    Fill/FillWave.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -281,6 +287,7 @@ set(lisbslic3r_sources
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
     GCode/GCodeStatistics.hpp
+    GCode/OverhangMetadata.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode.hpp
     GCode/PchipInterpolatorHelper.cpp
@@ -304,6 +311,7 @@ set(lisbslic3r_sources
     GCode/SmallAreaInfillFlowCompensator.hpp
     GCode/SmallAreaInfillFlowCompensationModel.cpp
     GCode/SmallAreaInfillFlowCompensationModel.hpp
+    GCode/SpareBlocks.hpp
     GCode/SpiralVase.cpp
     GCode/SpiralVase.hpp
     GCode/WipePathHelpers.cpp
@@ -316,6 +324,8 @@ set(lisbslic3r_sources
     GCode/ToolOrdering.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
+    GCode/PurgeTower.cpp
+    GCode/PurgeTower.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
     GCode/WipeTower.cpp
@@ -338,6 +348,7 @@ set(lisbslic3r_sources
     Geometry/MedialAxis.hpp
     Geometry/Voronoi.cpp
     Geometry/Voronoi.hpp
+    Geometry/VoronoiInt.hpp
     Geometry/VoronoiOffset.cpp
     Geometry/VoronoiOffset.hpp
     Geometry/VoronoiUtilsCgal.cpp
@@ -355,6 +366,8 @@ set(lisbslic3r_sources
     InstanceLock.hpp
     Int128.hpp
     KDTreeIndirect.hpp
+    LaneLayout.cpp
+    LaneLayout.hpp
     Layer.cpp
     Layer.hpp
     LayerRegion.cpp
@@ -371,6 +384,8 @@ set(lisbslic3r_sources
     Measure.cpp
     Measure.hpp
     MeasureUtils.hpp
+    Memory.cpp
+    Memory.hpp
     MeshSplitImpl.hpp
     MinAreaBoundingBox.cpp
     MinAreaBoundingBox.hpp

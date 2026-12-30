@@ -67,3 +67,7 @@ bridges is that of a round thread, and takes material in proportion to its width
 Below full density the loops are plain offsets. On a surface with holes those of the two
 edges crowd together where they meet, so it gets the same prepared outline and fitted
 spacing as square loops.
+
+Each loop starts at the point closest to the layer below (`BridgeLoopStart`). Nearest to the end of
+the loop before it could be on an open side of the bridge, such as that of the strips beside a
+counterbored hole, where the line would start in the air.

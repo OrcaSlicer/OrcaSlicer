@@ -105,6 +105,13 @@ public:
     EViewType get_view_type() const { return m_settings.view_type; }
     void set_view_type(EViewType type);
 
+    bool is_overhang_percentage() const { return m_settings.overhang_percentage; }
+    void set_overhang_percentage(bool value);
+    bool is_overhang_logarithmic() const { return m_settings.overhang_logarithmic; }
+    void set_overhang_logarithmic(bool value);
+    bool hides_overhang_supports() const { return m_settings.hide_overhang_supports; }
+    void set_hide_overhang_supports(bool value);
+
     ETimeMode get_time_mode() const { return m_settings.time_mode; }
     void set_time_mode(ETimeMode mode);
 
@@ -177,6 +184,7 @@ public:
     void toggle_option_visibility(EOptionType type);
 
     bool is_extrusion_role_visible(EGCodeExtrusionRole role) const;
+    bool is_extrusion_role_drawn(EGCodeExtrusionRole role) const { return m_settings.role_drawn(role); }
     void toggle_extrusion_role_visibility(EGCodeExtrusionRole role);
 
     const Interval& get_view_full_range() const { return m_view_range.get_full(); }
@@ -365,6 +373,9 @@ private:
     std::optional<Settings> m_settings_used_for_ranges;
     ColorRange m_height_range;
     ColorRange m_width_range;
+    // Orca: Fixed ranges keep percentage and angular overhang colors comparable across models.
+    ColorRange m_overhang_percentage_range;
+    ColorRange m_overhang_degree_range;
     ColorRange m_speed_range;
     ColorRange m_actual_speed_range;
     ColorRange m_fan_speed_range;
@@ -377,7 +388,8 @@ private:
     ColorRange m_jerk_range;
     ColorRange m_volumetric_rate_range;
     ColorRange m_actual_volumetric_rate_range;
-    std::array<ColorRange, COLOR_RANGE_TYPES_COUNT> m_layer_time_range{
+    // Orca: Layer Time still has exactly two modes; the zero-safe logarithm is exclusive to Overhang.
+    std::array<ColorRange, 2> m_layer_time_range{
         ColorRange(EColorRangeType::Linear), ColorRange(EColorRangeType::Logarithmic)
     };
     PaletteWithAlpha m_tool_colors;
@@ -386,6 +398,8 @@ private:
     // OpenGL shaders ids
     //
     unsigned int m_segments_shader_id{ 0 };
+    // ORCA: the segments shaders built with SECTION_VIEW, drawing the opaque segments while a section is on
+    unsigned int m_segments_section_shader_id{ 0 };
     // ORCA: realistic view. Depth-only ribbons for the shadow caster pass, and the empty vertex array they draw with.
     unsigned int m_segments_caster_shader_id{ 0 };
     unsigned int m_segments_caster_vao_id{ 0 };
@@ -414,16 +428,6 @@ private:
 
         void init(unsigned int shader_id);
     };
-    SegmentsUniforms m_uni_segments;
-    SegmentsUniforms m_uni_segments_caster;
-    int m_uni_segments_shadow_map_id{ -1 };
-    int m_uni_segments_shadow_light_vp_id{ -1 };
-    int m_uni_segments_shadow_intensity_id{ -1 };
-    int m_uni_segments_shadow_map_texel_id{ -1 };
-    int m_uni_segments_exposure_id{ -1 };
-    int m_uni_segments_saturation_id{ -1 };
-    int m_uni_segments_light_top_dir_id{ -1 };
-    int m_uni_segments_gloss_id{ -1 };
     // ORCA: the layers greyed or dimmed around the one the sliders show, in the segments and options shaders.
     struct LayerColorsUniforms
     {
@@ -434,7 +438,30 @@ private:
 
         void init(unsigned int shader_id);
     };
-    LayerColorsUniforms m_uni_segments_layer_colors;
+    // ORCA: the uniforms only the shaded programs have.
+    struct ShadedSegmentsUniforms : SegmentsUniforms
+    {
+        int shadow_map{ -1 };
+        int shadow_light_vp{ -1 };
+        int shadow_intensity{ -1 };
+        int shadow_map_texel{ -1 };
+        int exposure{ -1 };
+        int saturation{ -1 };
+        int light_top_dir{ -1 };
+        int gloss{ -1 };
+        LayerColorsUniforms layer_colors;
+#ifndef ENABLE_OPENGL_ES
+        int oit_pass{ -1 };
+        int opaque_depth{ -1 };
+        int front_depth{ -1 };
+        int oit_depth_range{ -1 };
+#endif // ENABLE_OPENGL_ES
+
+        void init(unsigned int shader_id);
+    };
+    ShadedSegmentsUniforms m_uni_segments;
+    ShadedSegmentsUniforms m_uni_segments_section;
+    SegmentsUniforms m_uni_segments_caster;
     //
     // Caches for OpenGL uniforms id for options shader
     //
@@ -672,10 +699,6 @@ private:
     int m_uni_translucent_composite_reveal_tex_id{ -1 };
     int m_uni_translucent_composite_front_tex_id{ -1 };
     int m_uni_translucent_composite_origin_id{ -1 };
-    int m_uni_segments_oit_pass_id{ -1 };
-    int m_uni_segments_opaque_depth_id{ -1 };
-    int m_uni_segments_front_depth_id{ -1 };
-    int m_uni_segments_oit_depth_range_id{ -1 };
     // the segments shaders built with DEPTH_ONLY, drawing the depth of the nearest translucent surface
     unsigned int m_segments_depth_shader_id{ 0 };
     SegmentsUniforms m_uni_segments_depth;

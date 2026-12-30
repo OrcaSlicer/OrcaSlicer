@@ -136,6 +136,8 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             // check model id
             if (!model_ids.empty() && std::find(model_ids.begin(), model_ids.end(), check_info.model_id) == model_ids.end()) { continue; }
 
+            if (check_info.calib_mode_rules_only && calib_mode.empty()) { continue; }
+
             // A rule keyed on nozzle_flows/nozzle_diameters only matches when check_info carries real
             // per-nozzle context (threaded by the print-send consumer). Consumers that leave
             // nozzle_flow/nozzle_diameter unset (AMS edit, calibration, and the no-nozzle-context
@@ -216,7 +218,10 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             // check loc
             if (!slot.empty())
             {
-                bool is_virtual_slot = devPrinterUtil::IsVirtualSlot(check_info.ams_id);
+                DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
+                const MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+                // an external spool: main/deputy, or any other the printer reports (one per rack hotend)
+                bool is_virtual_slot = obj ? obj->is_vt_slot_id(std::to_string(check_info.ams_id)) : devPrinterUtil::IsVirtualSlot(check_info.ams_id);
                 bool check_virtual_slot = (slot == "ext");
                 bool check_ams_slot = (slot == "ams");
                 if (is_virtual_slot && !check_virtual_slot)
@@ -428,6 +433,39 @@ DevFilaBlacklist::CheckResult DevFilaBlacklist::check_filaments_in_blacklist(con
     }
 
     return result;
+}
+
+static wxString auto_flow_cali_prohibition(const std::string& model_id, const DevFilaBlacklist::AutoFlowCaliFilament& fila)
+{
+    DevFilaBlacklist::CheckFilamentInfo info;
+    info.model_id              = model_id;
+    info.fila_type             = fila.type;
+    info.fila_name             = fila.name.empty() ? fila.type : fila.name; // a name keeps the AMS lookup out of it
+    info.fila_vendor           = fila.vendor;
+    info.calib_mode            = "auto_pa";
+    info.calib_mode_rules_only = true;
+    info.ams_id                = -1; // not about a slot: the rules checked here name none
+    info.slot_id               = -1;
+
+    // check_filaments directly: check_filaments_in_blacklist returns nothing without a slot, and its preset check
+    // is about the slot's filament
+    DevFilaBlacklist::CheckResult result;
+    check_filaments(info, result);
+    for (const auto& item : result.get_items_by_action("prohibition")) {
+        if (!item.info_msg.empty()) { return item.info_msg; }
+    }
+    return wxString();
+}
+
+wxString DevFilaBlacklist::GetAutoFlowCaliProhibition(const std::string& model_id, const std::vector<AutoFlowCaliFilament>& filaments)
+{
+    wxString reason;
+    for (const auto& fila : filaments) {
+        const wxString fila_reason = auto_flow_cali_prohibition(model_id, fila);
+        if (fila_reason.empty()) { return wxString(); } // this filament can be calibrated, so the print can
+        if (reason.empty()) { reason = fila_reason; }
+    }
+    return reason;
 }
 
 }

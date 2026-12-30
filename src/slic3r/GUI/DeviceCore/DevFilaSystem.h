@@ -85,6 +85,7 @@ public:
     bool            is_slot_placeholder = false;  // Orca: True for empty tray slots from pull-mode agents
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
+    bool            is_remain_measured = false; // Orca: the agent vouches for `remain` whatever the spool's tag
 
 public:
     // operators
@@ -102,6 +103,9 @@ public:
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // Whether `remain` is a real reading. A Bambu printer only estimates it for a spool whose RFID
+    // tag gives the spool's weight; any other spool needs an agent that declares its level measured.
+    bool is_remain_known() const;
 
     wxColour    get_color()  const { return decode_color(color); };
 
@@ -228,13 +232,16 @@ public:
     // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
 
-    // the rack's own AMS: a rack AMS whose "info" reports extruder 0xE with no filament switch installed
+    // the rack's own AMS, whose slot n feeds hotend n: a rack AMS on the main extruder, or on 0xE with no
+    // filament switch installed
     bool  IsRackConnected() const { return m_rack_connected; }
 
     // slots
     int   GetSlotCount() const;
     // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
     int   GetTrayId(int slot_id) const;
+    // The sidebar keeps four entries per ordinary AMS, but rack units can have more than four slots.
+    int   GetSidebarTrayId(int slot_id) const { return IsRackAms() ? GetTrayId(slot_id) : std::stoi(m_ams_id) * 4 + slot_id; }
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -270,6 +277,9 @@ public:
         return false;
     }
     int   GetLeftDryTime() const { return m_left_dry_time; }
+
+    // Studio devAmsTypeUtil::CanAutoRetract - an external spool or a rack AMS cannot pull its filament back out
+    bool  CanAutoRetract() const { return m_ams_type != EXT_SPOOL && !IsRackAms(); }
 
     // remote drying control
     bool IsSupportRemoteDry(const MachineObject* obj) const;
@@ -395,6 +405,7 @@ public:
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
     // reverse of GetTrayIndexMap (as Bambu Studio): rack AMS slots give 28+slot / 37+slot; -1 when not found
     int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
+    int GetCalibrationTrayId(int ams_id, int slot_id);
 
     // extruder
     int  GetExtruderIdByAmsId(const std::string& ams_id) const;
@@ -427,6 +438,13 @@ public:
 
 public:
     static bool IsBBL_Filament(std::string tag_uid);
+
+    // For a printer that reports an external spool per hotend (spools besides main and deputy, e.g. 247 to 255 on a
+    // direct-connected rack): the ids of the spools that feed a hotend now, by the feed the printer reports for each
+    // hotend, highest id first (255 belongs to hotend 1). A spool no hotend is fed from is left out, as Bambu Studio
+    // does. A printer without a direct-connected rack that still reports extra spools gets all of them.
+    // std::nullopt when the printer reports only main and deputy spools.
+    std::optional<std::vector<std::string>> GetMappableExtSpoolIds() const;
 
 private:
     MachineObject* m_owner;
