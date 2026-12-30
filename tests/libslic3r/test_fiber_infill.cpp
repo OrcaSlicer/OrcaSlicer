@@ -1,10 +1,24 @@
-#include <catch2/catch_all.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/FiberInfill.hpp"
+#include "libslic3r/FiberPerimeters.hpp"
 #include "libslic3r/GCode/FiberGCodeCheck.hpp"
+#include "libslic3r/GCode/FiberStrandEmitter.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polyline.hpp"
+#include "libslic3r/libslic3r.h"
 
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdlib>
 #include <random>
+#include <string>
+#include <vector>
 
 using namespace Slic3r;
 

@@ -437,7 +437,8 @@ private:
         double         before = 0., tail = 0., fed = 0.;
         bool           reached = false;
         for (size_t i = 0; i < followed.steps.size(); ++i) {
-            const auto &[move, laid] = followed.steps[i];
+            const auto* const move = followed.steps[i].move;
+            const double      laid = followed.steps[i].laid;
             if (!move->feeds()) {
                 // The only moves without feed are the swing at a sharp corner and the longer reach after the cut.
                 const auto feeding = [&](size_t j, int step) {

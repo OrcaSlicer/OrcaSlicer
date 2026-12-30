@@ -1,7 +1,10 @@
 #pragma once
 
+#include "ExPolygon.hpp"
 #include "FiberPerimeters.hpp"
+#include "Polyline.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>

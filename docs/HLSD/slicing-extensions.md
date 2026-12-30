@@ -55,7 +55,8 @@ and the preview tags it started with, which `SlicingExtensionGCodeState` provide
 
 ## The finished file
 
-`finish_gcode` runs after `GCodeProcessor` has made the preview and the estimates. It may replace the text, for example to
+`finish_gcode` runs after `GCodeProcessor` has made the preview and the estimates. `state.statistics` has the time and the
+material of the print. It may replace the text, for example to
 translate it into the dialect of the printer. It reports where each line went, and `GCode::finish_with_slicing_extension()`
 uses that to keep the line numbers of the preview in step with the file. If the hook throws, or the file cannot be read or
 written, the temporary file is removed and the export fails.

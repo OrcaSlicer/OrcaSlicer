@@ -1,5 +1,8 @@
 #include "FibreSeekPrinterAgent.hpp"
+
 #include "Http.hpp"
+#include "IPrinterAgent.hpp"
+#include "MoonrakerPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -8,12 +11,17 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
 
-#include <boost/algorithm/string.hpp>
+#include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/join.hpp>
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/log/trivial.hpp>
 
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 
