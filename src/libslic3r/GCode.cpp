@@ -2966,7 +2966,9 @@ void GCode::finish_with_slicing_extension(const SlicingExtension &extension, con
                 throw Slic3r::RuntimeError("Failed to read the temporary G-code file " + path);
         }
         std::vector<size_t>              new_lines;
-        const std::optional<std::string> output = extension.finish_gcode(print, this->slicing_extension_state(), input, new_lines);
+        SlicingExtensionGCodeState       state = this->slicing_extension_state();
+        state.statistics                       = &m_processor.result().print_statistics;
+        const std::optional<std::string> output = extension.finish_gcode(print, state, input, new_lines);
         if (!output)
             return;
         {
