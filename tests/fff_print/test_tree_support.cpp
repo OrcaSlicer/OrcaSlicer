@@ -13,13 +13,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
 #include "test_helpers.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Support/TreeModelVolumes.hpp"
 
 using namespace Slic3r::Test;
 using namespace Slic3r;
@@ -231,6 +234,20 @@ TEST_CASE("Tree support toolpaths do not depend on the MST tie order", "[TreeSup
         { "tree_support_branch_angle",    40 },
         { "support_line_width",           0.4 },
     });
+}
+
+TEST_CASE("Collision areas of tree support stay in place when higher layers are calculated", "[TreeSupport][Regression]")
+{
+    Slic3r::Print print;
+    slice_with_tree_support(Slic3r::Test::cube(20), print, "organic"); // 100 layers
+    const std::vector<Vec2d> bed = { { 0., 0. }, { 200., 0. }, { 200., 200. }, { 0., 200. } };
+    const BuildVolume        build_volume{ bed, 200., {}, {} };
+    const TreeSupport3D::TreeModelVolumes volumes{ *print.objects().front(), build_volume, scaled<coord_t>(1.), scaled<coord_t>(0.5), 0 };
+
+    const Polygons *low = &volumes.getCollision(0, 10, true);
+    REQUIRE(! low->empty());
+    REQUIRE(! volumes.getCollision(0, 90, true).empty());
+    CHECK(&volumes.getCollision(0, 10, true) == low);
 }
 
 // Hybrid tree support grows its first layer by raft_first_layer_expansion after the support was clipped to
