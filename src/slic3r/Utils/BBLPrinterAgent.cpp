@@ -2096,19 +2096,14 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
                                                                                            : std::nullopt,
                                            profile_bool("support_first_layer_inspect")}))
             flags["support_first_layer_inspect"] = *value;
-        if (const auto value = first_bool({raw_bool("support_ai_monitoring"),
-                                           hex_bit(fun, 42),
-                                           xcam && (xcam->contains("printing_monitor") || xcam->contains("spaghetti_detector"))
-                                               ? std::optional<bool>(true)
-                                               : std::nullopt,
-                                           profile_bool("support_ai_monitoring")}))
-            flags["support_ai_monitoring"] = *value;
         if (const auto value = first_bool({raw_bool("support_build_plate_marker_detect"),
                                            xcam && xcam->contains("buildplate_marker_detector") ? std::optional<bool>(true)
                                                                                                  : std::nullopt,
                                            profile_bool("support_build_plate_marker_detect")}))
             flags["support_build_plate_marker_detect"] = *value;
     }
+    // The model file says which printers have AI monitoring: some without it report printing_monitor too.
+    set_bool("support_ai_monitoring", raw_or_profile_bool("support_ai_monitoring"));
     set_bool("support_lidar_calibration", raw_or_profile_bool("support_lidar_calibration"));
     set_bool("support_high_tempbed_calibration", raw_or_profile_bool("support_high_tempbed_calibration"));
     set_bool("support_clump_position_calibration", raw_or_profile_bool("support_clump_position_calibration"));
@@ -2139,12 +2134,8 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     set_fun("support_xcam_pileup_detector", 43);
     set_fun("support_xcam_clump_detector", 44);
     set_fun("support_xcam_airprint_detector", 45);
-    const auto flag_true = [&flags](const char* key) {
-        const auto it = flags.find(key);
-        return it != flags.end() && it->is_boolean() && it->get<bool>();
-    };
-    if (flag_true("support_xcam_spaghetti_detector") || flag_true("support_xcam_pileup_detector") ||
-        flag_true("support_xcam_clump_detector") || flag_true("support_xcam_airprint_detector"))
+    // Firmware that reports xcam.cfg has the refined detectors in place of the AI monitoring switch.
+    if (const auto xcam = raw.find("xcam"); xcam != raw.end() && xcam->is_object() && xcam->contains("cfg"))
         flags["support_xcam_refined_detectors"] = true;
     if (const auto value = first_bool({raw_bool("support_xcam_plate_offset_switch"), fun2_bit(2), profile_bool("support_xcam_plate_offset_switch")}))
         flags["support_xcam_plate_offset_switch"] = *value;
