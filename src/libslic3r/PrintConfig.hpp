@@ -580,6 +580,14 @@ enum class TangoSmallAreas
     Walls
 };
 
+// What happens to the inner Tango walls that are too short to print on their own.
+enum class TangoShortWalls
+{
+    // A longer wall beside them runs around them on its way.
+    Combine,
+    Remove
+};
+
 inline bool has_variable_width_walls(PerimeterGeneratorType type) { return type != PerimeterGeneratorType::Classic; }
 
 enum class ToolChangeOrderingType
@@ -989,6 +997,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoNarrowSpaces)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoSmallAreas)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoShortWalls)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoWallCount)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerWalls)
@@ -1598,6 +1607,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<TangoSmallAreas>, tango_small_areas))
     ((ConfigOptionEnum<TangoWallCount>, tango_wall_count_preference))
     ((ConfigOptionFloatOrPercent,     tango_min_inner_wall_length))
+    ((ConfigOptionEnum<TangoShortWalls>, tango_short_inner_walls))
     ((ConfigOptionEnum<TangoCornerType>, tango_corner_type))
     ((ConfigOptionEnum<TangoCornerWalls>, tango_corner_walls))
     ((ConfigOptionFloat,              wall_maximum_resolution))

@@ -19,6 +19,7 @@ extrusions. Its settings:
 | `tango_small_areas` | Whether solid infill or more inner walls fill an area too small for sparse infill |
 | `tango_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `tango_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
+| `tango_short_inner_walls` | Whether the shorter ones are combined with a longer one or removed |
 
 `TangoWalls.cpp` holds the geometry: `generate_tango_walls()` takes an outline and returns the walls, the area
 inside them and the gaps that are left. `shape_inner_corners()` can round their corners, and `join_short_walls()` makes
@@ -218,6 +219,16 @@ prints on its own.
   path that way.
 - **The outer wall** takes no part. A joined wall counts as deep as its outermost piece, which decides when it prints.
 - **What stays short.** A loop in a pin or a spike has only the outer wall beside it.
+
+With `tango_short_inner_walls = remove` the short walls are taken out instead, open lines as well as loops, also where no
+longer wall is beside them. `PerimeterGenerator` does this before the joining, as it depends on the other layers.
+
+- **The space.** Where infill is behind the removed walls it takes their place, so it still reaches the walls that are
+  left. Elsewhere the space stays empty. Filling it would bring back the short lines that the setting is there to avoid.
+- **Around holes** the walls stay. The one next to the hole is the shortest there, and without it the outer wall of the
+  hole would have nothing beside it.
+- **On top and bottom surfaces** they stay too, as the empty space would show.
+- The walls that stay are joined as usual.
 
 ## Measuring the thickness
 

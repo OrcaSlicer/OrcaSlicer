@@ -842,6 +842,54 @@ static Polygons walls_footprint(const Arachne::VariableWidthLines &walls)
     return union_(footprint);
 }
 
+// ORCA: tango_short_inner_walls - takes out the inner walls shorter than a length, except around holes and on top and bottom
+// surfaces. Infill behind them takes their place.
+static void remove_short_inner_walls(std::vector<Arachne::VariableWidthLines> &perimeters, ExPolygons &infill_contour, double min_length,
+                                     coord_t spacing, const ExPolygons &lower_slices, const ExPolygons &upper_slices)
+{
+    std::vector<Arachne::ExtrusionLine *> candidates;
+    BoundingBox                           bbox;
+    for (Arachne::VariableWidthLines &walls : perimeters)
+        for (Arachne::ExtrusionLine &wall : walls)
+            if (wall.inset_idx > 0 && ! wall.empty() && wall.getLength() < min_length && (! wall.is_closed || wall.is_contour())) {
+                candidates.emplace_back(&wall);
+                for (const Arachne::ExtrusionJunction &junction : wall.junctions)
+                    bbox.merge(junction.p);
+            }
+    if (candidates.empty())
+        return;
+
+    bbox.offset(2 * spacing);
+    const Polygons lower = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices, bbox);
+    const Polygons upper = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slices, bbox);
+    Polygons       freed;
+    for (Arachne::ExtrusionLine *wall : candidates) {
+        // With round joints, so that the area for infill gets smooth edges.
+        Polygons footprint;
+        for (size_t i = 1; i < wall->size(); ++i)
+            append(footprint, offset(Polyline(wall->junctions[i - 1].p, wall->junctions[i].p), 0.5f * float(wall->junctions[i].w), jtRound, scaled<double>(0.01), etOpenRound));
+        const auto exposed   = [&footprint, spacing](const Polygons &slices) { return ! opening_ex(diff_ex(footprint, slices), 0.1f * float(spacing)).empty(); };
+        if (exposed(lower) || exposed(upper))
+            continue;
+        append(freed, std::move(footprint));
+        wall->clear();
+    }
+    if (freed.empty())
+        return;
+    for (Arachne::VariableWidthLines &walls : perimeters)
+        walls.erase(std::remove_if(walls.begin(), walls.end(), [](const Arachne::ExtrusionLine &wall) { return wall.empty(); }), walls.end());
+
+    // A space narrower than a line gets no infill.
+    const ExPolygons infill = opening_ex(infill_contour, 0.5f * float(spacing));
+    if (infill.empty())
+        return;
+    append(freed, to_polygons(infill_contour));
+    ExPolygons areas = closing_ex(freed, 0.1f * float(spacing));
+    areas.erase(std::remove_if(areas.begin(), areas.end(), [&infill](const ExPolygon &area) { return intersection_ex(ExPolygons{ area }, infill).empty(); }), areas.end());
+    append(infill_contour, std::move(areas));
+    infill_contour = union_ex(infill_contour);
+}
+
 // ORCA: the classic generator's one wall threshold.
 double PerimeterGenerator::one_wall_min_width() const
 {
@@ -3199,8 +3247,11 @@ void PerimeterGenerator::process_arachne()
 
             // ORCA: Tango prints no inner wall shorter than this on its own beside a longer one.
             const double min_length = tango ? scaled<double>(this->object_config->tango_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
-            if (min_length > 0. && ! perimeters.empty())
+            if (min_length > 0. && ! perimeters.empty()) {
+                if (this->object_config->tango_short_inner_walls == TangoShortWalls::Remove && lower_slices != nullptr && upper_slices != nullptr)
+                    remove_short_inner_walls(perimeters, infill_contour, min_length, perimeter_spacing, *lower_slices, *upper_slices);
                 join_short_walls(perimeters, min_length);
+            }
 
             loop_number = int(perimeters.size()) - 1;
 

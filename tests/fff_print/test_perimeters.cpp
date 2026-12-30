@@ -69,6 +69,7 @@ void set_tango_limits(DynamicPrintConfig &config)
         { "tango_small_areas",           "solid_infill" },
         { "tango_wall_count_preference", "fewest" },
         { "tango_min_inner_wall_length", "2000%" },
+        { "tango_short_inner_walls",     "combine" },
         { "tango_corner_type",           "sharp" },
         { "tango_corner_walls",          "inner_walls" },
     });
@@ -3213,6 +3214,80 @@ TEST_CASE("Tango prints short inner walls together with the longer one beside th
     const auto [joined, volume_joined] = walls();
     CHECK(joined == 1);
     CHECK_THAT(volume_joined, Catch::Matchers::WithinRel(volume, 0.001));
+}
+
+TEST_CASE("Tango removes short inner walls", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 3 },
+        { "minimum_sparse_infill_area", 0 },
+    });
+    struct Inside { size_t walls = 0; double volume = 0., infill = 0.; };
+    // The inner walls and the area for infill of a layer, with short walls combined and removed.
+    const auto inside = [&config](const TriangleMesh &mesh, const char *min_length, const char *mode, int layer) {
+        config.set_deserialize_strict({ { "tango_min_inner_wall_length", min_length }, { "tango_short_inner_walls", mode } });
+        Print print;
+        Model model;
+        init_print({ mesh }, print, model, config);
+        print.process();
+        const auto &layers = print.objects().front()->layers();
+        Inside      out;
+        for (const LayerRegion *region : layers[layer < 0 ? layers.size() + layer : layer]->regions()) {
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+                if (entity->role() == erPerimeter) {
+                    ++out.walls;
+                    out.volume += entity->total_volume();
+                }
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                out.infill += unscaled(unscaled(surface.expolygon.area()));
+        }
+        return out;
+    };
+
+    SECTION("in the teeth of a comb, but not on its top and bottom surfaces") {
+        TriangleMesh comb = make_cube(34., 1.8, 2.);
+        for (int i = 0; i < 4; ++i) {
+            TriangleMesh tooth = make_cube(4.5, 6., 2.);
+            tooth.translate(1.5f + 8.5f * i, 0.f, 0.f);
+            comb.merge(tooth);
+        }
+        const int    layer    = GENERATE(0, 5, -1);
+        CAPTURE(layer);
+        const Inside combined = inside(comb, "20", "combine", layer), removed = inside(comb, "20", "remove", layer);
+        CHECK(combined.walls == 1);
+        CHECK(removed.walls == 1);
+        if (layer == 5)
+            CHECK(removed.volume < 0.8 * combined.volume);
+        else
+            CHECK_THAT(removed.volume, Catch::Matchers::WithinRel(combined.volume, 0.001));
+    }
+    SECTION("and infill takes the place of those around it") {
+        // The inner walls are 19mm and 15.5mm long.
+        const TriangleMesh block    = make_cube(6., 6., 2.);
+        const Inside       combined = inside(block, "17", "combine", 5), removed = inside(block, "17", "remove", 5);
+        CHECK(removed.walls == 1);
+        CHECK_THAT(removed.infill - combined.infill, Catch::Matchers::WithinAbs(15.5 * 0.41, 0.8));
+    }
+    SECTION("and infill takes all of their space in a round part") {
+        const TriangleMesh pin = make_cylinder(2.5, 2., PI / 32.);
+        config.set_deserialize_strict({ { "wall_loops", 1 } });
+        const Inside one_wall = inside(pin, "20", "remove", 5);
+        config.set_deserialize_strict({ { "wall_loops", 2 } });
+        const Inside removed = inside(pin, "20", "remove", 5);
+        CHECK(removed.walls == 0);
+        CHECK_THAT(removed.infill, Catch::Matchers::WithinRel(one_wall.infill, 0.03));
+    }
+    SECTION("but not around a hole") {
+        // The inner walls around the hole are under 50mm long, and those along the outside over 70mm.
+        const TriangleMesh ring     = mesh(TestMesh::cube_with_hole);
+        const Inside       combined = inside(ring, "60", "combine", 5), removed = inside(ring, "60", "remove", 5);
+        CHECK(removed.walls == combined.walls);
+        CHECK(removed.volume == combined.volume);
+    }
 }
 
 // The hole of a square ring has four inner corners.

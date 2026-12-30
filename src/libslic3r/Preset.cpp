@@ -1452,6 +1452,7 @@ static std::vector<std::string> s_Preset_print_options{
     "tango_small_areas",
     "tango_wall_count_preference",
     "tango_min_inner_wall_length",
+    "tango_short_inner_walls",
     "wall_transition_length",
     "wall_transition_filter_deviation",
     "wall_transition_angle",

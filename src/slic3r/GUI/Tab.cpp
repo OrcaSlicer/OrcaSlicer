@@ -3548,6 +3548,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("tango_small_areas", "quality_settings_wall_generator#tango-small-area-filling");
         optgroup->append_single_option_line("tango_wall_count_preference", "quality_settings_wall_generator#tango-wall-count-preference");
         optgroup->append_single_option_line("tango_min_inner_wall_length", "quality_settings_wall_generator#tango-minimum-inner-wall-length");
+        optgroup->append_single_option_line("tango_short_inner_walls", "quality_settings_wall_generator#tango-short-inner-walls");
         optgroup->append_single_option_line("wall_transition_angle", "quality_settings_wall_generator#wall-transitioning-threshold-angle");
         optgroup->append_single_option_line("wall_transition_filter_deviation", "quality_settings_wall_generator#wall-transitioning-filter-margin");
         optgroup->append_single_option_line("wall_transition_length", "quality_settings_wall_generator#wall-transitioning-length");

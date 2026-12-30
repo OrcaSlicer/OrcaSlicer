@@ -846,6 +846,12 @@ static t_config_enum_values s_keys_map_TangoSmallAreas{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoSmallAreas)
 
+static t_config_enum_values s_keys_map_TangoShortWalls{
+    { "combine", int(TangoShortWalls::Combine) },
+    { "remove",  int(TangoShortWalls::Remove) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoShortWalls)
+
 static t_config_enum_values s_keys_map_TangoWallCount{
     { "fewest",   int(TangoWallCount::Fewest) },
     { "balanced", int(TangoWallCount::Balanced) },
@@ -10190,8 +10196,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("tango_min_inner_wall_length", coFloatOrPercent);
     def->label = L("Minimum inner wall length");
     def->category = L("Quality");
-    def->tooltip = L("An inner wall shorter than this isn't printed on its own if there is a longer one beside it. Instead, the longer wall turns aside "
-                     "and runs around the short one on its way, which saves starts and stops. "
+    def->tooltip = L("Inner walls shorter than this are combined with a longer one or removed, as set in \"Short inner walls\". "
                      "If expressed as a %, it will be computed over the nozzle diameter.\n\n"
                      "Set it to 0 to print every inner wall on its own.");
     def->sidetext = L("mm or %");
@@ -10200,6 +10205,24 @@ void PrintConfigDef::init_fff_params()
     def->min = 0;
     def->max_literal = 1000;
     def->set_default_value(new ConfigOptionFloatOrPercent(1000., true));
+
+    def = this->add("tango_short_inner_walls", coEnum);
+    def->label = L("Short inner walls");
+    def->category = L("Quality");
+    def->tooltip = L("What happens to the inner walls that are shorter than the minimum inner wall length.\n\n"
+                     "Combine: The longer wall beside a short one turns aside and runs around it on its way, which saves starts and stops. "
+                     "A short wall without a longer one beside it prints on its own.\n\n"
+                     "Remove: They aren't printed. Infill takes the place of those around it, and the others leave an empty space inside the part, which makes it weaker. "
+                     "Walls around holes and on top and bottom surfaces are combined instead.");
+    def->enum_keys_map = &ConfigOptionEnum<TangoShortWalls>::get_enum_values();
+    def->enum_values.push_back("combine");
+    def->enum_values.push_back("remove");
+    // TRN What happens to short walls: see "Short inner walls".
+    def->enum_labels.push_back(L("Combine"));
+    // TRN What happens to short walls: see "Short inner walls".
+    def->enum_labels.push_back(L("Remove"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<TangoShortWalls>(TangoShortWalls::Combine));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

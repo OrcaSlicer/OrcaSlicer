@@ -1347,12 +1347,14 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         toggle_line(el, have_arachne, -1, _L("Select the Arachne wall generator to use this setting."));
     for (auto el : {"tango_min_line_width", "tango_max_line_width", "tango_corner_type", "tango_corner_walls", "tango_fill_narrow_spaces",
         "tango_max_gap_fill_width", "tango_max_surface_gap_fill_width", "tango_small_areas", "tango_wall_count_preference",
-        "tango_min_inner_wall_length"})
+        "tango_min_inner_wall_length", "tango_short_inner_walls"})
         toggle_line(el, have_tango, -1, _L("Select the Tango wall generator to use this setting."));
     toggle_field("tango_max_gap_fill_width", config->opt_enum<TangoNarrowSpaces>("tango_fill_narrow_spaces") == TangoNarrowSpaces::Walls, -1,
                  _L("Set \"Fill narrow spaces\" to Walls to use this setting."));
     toggle_field("tango_corner_walls", config->opt_enum<TangoCornerType>("tango_corner_type") != TangoCornerType::Sharp, -1,
                  _L("Set \"Corner type\" to Round, Chamfer or Auto to use this setting."));
+    toggle_field("tango_short_inner_walls", config->option<ConfigOptionFloatOrPercent>("tango_min_inner_wall_length")->value > 0., -1,
+                 _L("Set \"Minimum inner wall length\" above 0 to use this setting."));
     toggle_field("detect_thin_wall", !has_variable_width_walls(wall_generator), -1,
                  have_tango ? _L("The Tango wall generator always detects thin walls.") :
                               _L("Thin wall detection is unavailable with the Arachne wall generator."));
