@@ -1,12 +1,15 @@
 #include <catch2/catch_all.hpp>
 #include <algorithm>
 #include "libslic3r/TriangleMesh.hpp"
+#include <cstddef>
 #include <cstdint>
 #include <ios>
 #include <string>
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/STL.hpp"
 #include "test_utils.hpp"
@@ -85,4 +88,21 @@ TEST_CASE("A binary STL whose facet bytes never exceed 127 is read as binary", "
     Model model;
     REQUIRE(load_stl(file.string().c_str(), &model));
     REQUIRE(is_approx(model.objects.front()->volumes.front()->mesh().size(), Vec3d(10, 10, 10)));
+}
+
+TEST_CASE("Facets of an STL are joined where their edges match or nearly match", "[stl]")
+{
+    const float offset = GENERATE(0.f, 1e-4f);
+    indexed_triangle_set sphere = its_make_sphere(10., PI / 20.);
+    const size_t num_vertices = sphere.vertices.size();
+    const stl_vertex corner = sphere.vertices[sphere.indices[0][0]] + stl_vertex(offset, offset, offset);
+    sphere.indices[0][0]    = int(num_vertices);
+    sphere.vertices.push_back(corner);
+
+    ScopedTemporaryFile file(".stl");
+    REQUIRE(its_write_stl_binary(file.string().c_str(), "", sphere));
+    TriangleMesh mesh;
+    REQUIRE(mesh.ReadSTLFile(file.string().c_str()));
+    CHECK(mesh.its.vertices.size() == num_vertices);
+    CHECK(mesh.stats().open_edges == 0);
 }
