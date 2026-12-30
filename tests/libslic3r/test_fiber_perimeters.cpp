@@ -16,6 +16,7 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <random>
@@ -153,12 +154,12 @@ TEST_CASE("Curves are laid in short chords", "[FiberPerimeters]")
         for (size_t i = 1; i + 2 < strand.size(); ++i) {
             const double before = turn(i), after = turn(i + 1);
             // Right angles around the outside of a hole stay sharp.
-            if (before * after <= 0. || std::max(std::abs(before), std::abs(after)) > M_PI / 6.)
+            if (before * after <= 0. || std::max(std::abs(before), std::abs(after)) > PI / 6.)
                 continue;
             ++chords;
             // The vendor's slicer turns 9 or 10 degrees at each joint of a curve.
-            CHECK(std::abs(before) < 10.5 * M_PI / 180.);
-            CHECK(std::abs(after) < 10.5 * M_PI / 180.);
+            CHECK(std::abs(before) < 10.5 * PI / 180.);
+            CHECK(std::abs(after) < 10.5 * PI / 180.);
         }
     }
     CHECK(chords > 50);

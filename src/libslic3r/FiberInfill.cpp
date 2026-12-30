@@ -1,13 +1,24 @@
 #include "FiberInfill.hpp"
 
+#include "BoundingBox.hpp"
 #include "ClipperUtils.hpp"
+#include "ExPolygon.hpp"
+#include "FiberPerimeters.hpp"
 #include "Geometry.hpp"
+#include "Point.hpp"
+#include "Polygon.hpp"
+#include "Polyline.hpp"
 #include "PrintConfig.hpp"
+#include "libslic3r.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <optional>
 #include <sstream>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace Slic3r {
 
