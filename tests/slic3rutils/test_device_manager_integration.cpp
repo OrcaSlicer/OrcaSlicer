@@ -7033,6 +7033,81 @@ TEST_CASE("A Bambu printer that asks for a firmware repair takes the confirmatio
     CHECK(json::parse(payload).at("upgrade").at("command") == "consistency_confirm");
 }
 
+TEST_CASE("A Bambu printer's lamp switch leaves its work light alone", "[DeviceManager][BBLPrinterAgent]")
+{
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    ingest_bambu_status(rig, bbl, R"("lights_report":[{"node":"chamber_light","mode":"on"},{"node":"chamber_light2","mode":"on"},
+                                                      {"node":"work_light","mode":"flashing"}])");
+    CHECK(rig.object->GetLamp()->IsChamberLightOn());
+
+    rig.agent->sent.clear();
+    rig.object->GetLamp()->CtrlSetChamberLight(DevLamp::LIGHT_EFFECT_OFF);
+    std::vector<std::string> nodes;
+    for (const auto& [qos, message] : rig.agent->sent)
+        nodes.push_back(json::parse(message)["system"]["led_node"]);
+    CHECK(nodes == std::vector<std::string>{"chamber_light", "chamber_light2"});
+
+    // A printer that lists only its work light has no lamp to switch.
+    ingest_bambu_status(rig, bbl, R"("lights_report":[{"node":"work_light","mode":"flashing"}])");
+    CHECK_FALSE(rig.object->GetLamp()->IsChamberLightListed());
+}
+
+TEST_CASE("A Bambu printer with refined detectors offers its spaghetti detector as reported", "[DeviceManager][BBLPrinterAgent]")
+{
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    MachineObject&         object = *rig.object;
+    // fun bits 42 to 45 are the spaghetti, pile-up, clumping and air-print detectors. xcam.cfg holds the
+    // spaghetti detector's state in bit 7 and its sensitivity in bits 8 and 9; the named fields beside it are
+    // the older AI monitoring's and may differ.
+    const auto report = [&](const char* fun, unsigned xcam_cfg) {
+        ingest_bambu_status(rig, bbl, R"("cfg":"0","fun":")" + std::string(fun) + R"(","aux":"0","stat":"0","xcam":{"printing_monitor":true,
+                                          "spaghetti_detector":true,"halt_print_sensitivity":"medium","cfg":)" +
+                                          std::to_string(xcam_cfg) + "}");
+    };
+
+    report("3C0000000000", (1u << 7) | (2u << 8));
+    CHECK(object.is_support_spaghetti_detection);
+    CHECK(object.xcam_disable_ai_detection_display);
+    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_spaghetti_detection_sensitivity == "high");
+
+    report("3C0000000000", 0);
+    CHECK_FALSE(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_spaghetti_detection_sensitivity == "low");
+
+    // A change holds against the status for a moment, and then the printer's own state shows again.
+    REQUIRE(object.command_xcam_control_spaghetti_detection(true, "high") == 0);
+    report("3C0000000000", 0);
+    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_spaghetti_detection_sensitivity == "high");
+    object.xcam_ai_monitoring_hold_start = 0;
+    report("3C0000000000", 1u << 7);
+    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_spaghetti_detection_sensitivity == "low");
+
+    // The spaghetti detector alone also takes the place of the AI monitoring row.
+    report("40000000000", 1u << 7);
+    CHECK(object.is_support_spaghetti_detection);
+    CHECK(object.xcam_disable_ai_detection_display);
+
+    report("380000000000", 1u << 7);
+    CHECK_FALSE(object.is_support_spaghetti_detection);
+}
+
+TEST_CASE("An OPCP printer's AI monitoring flag does not offer the spaghetti detector", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    rig.manifest(R"({"flags":{"support_ai_monitoring":true,"support_xcam_pileup_detector":true}})");
+    rig.report(0, R"("xcam":{"printing_monitor":true})");
+    CHECK(rig.object->GetConfig()->SupportAIMonitor());
+    CHECK_FALSE(rig.object->xcam_disable_ai_detection_display);
+    CHECK_FALSE(rig.object->is_support_spaghetti_detection);
+}
+
 TEST_CASE("Bambu's outgoing print_option translates idle heating protection to its legacy command", "[BBLPrinterAgent]")
 {
     const ScopedDeviceDirs dirs;
