@@ -14,6 +14,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/ToolOrderUtils.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Layer.hpp"
@@ -175,6 +176,48 @@ void two_objects(Print &print, Model &model, const DynamicPrintConfig &config, d
 }
 
 } // namespace
+
+TEST_CASE("An H3C PLA and TPU export loads each rack hotend once", "[H3C][TPU285][GCodeTiming]")
+{
+    set_resources_dir(std::filesystem::path(PROFILES_DIR).parent_path().string());
+    PresetBundle library, bundle;
+    library.load_vendor_configs_from_json(PROFILES_DIR, "OrcaFilamentLibrary", PresetBundle::LoadSystem,
+                                         ForwardCompatibilitySubstitutionRule::Disable, nullptr, false);
+    bundle.load_vendor_configs_from_json(PROFILES_DIR, "BBL", PresetBundle::LoadSystem,
+                                        ForwardCompatibilitySubstitutionRule::Disable, &library, false);
+    REQUIRE(bundle.error_count() == 0);
+    for (Preset &printer : bundle.printers) printer.is_visible = true;
+    REQUIRE(bundle.printers.select_preset_by_name("Bambu Lab H3C 0.4 nozzle", false));
+    bundle.nozzle_inventory.select_printer(bundle.printers);
+    const auto *process = bundle.prints.find_preset("0.20mm Standard @BBL H3C", false);
+    const auto *pla = bundle.filaments.find_preset("Bambu PLA Matte @BBL H3C", false);
+    const auto *tpu = bundle.filaments.find_preset("Bambu TPU 75A(2.85mm) @BBL H3C", false);
+    REQUIRE(process);
+    REQUIRE(pla);
+    REQUIRE(tpu);
+    std::vector<Preset> filaments{*pla, *tpu};
+    Preset process_copy = *process;
+    DynamicPrintConfig config = PresetBundle::construct_full_config(bundle.printers.get_edited_preset(), process_copy,
+        bundle.project_config, filaments, true, std::vector<int>{1, 1}, std::vector<int>{nvtStandard, nvtTPU285});
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = {"#FF0000", "#00FF00"};
+    config.option<ConfigOptionStrings>("filament_ids", true)->values = {pla->filament_id, tpu->filament_id};
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = {0., 100., 100., 0.};
+    Print print;
+    Model model;
+    two_parts(print, model, config, 20.);
+    const auto error = print.validate();
+    CAPTURE(error.string);
+    REQUIRE(error.string.empty());
+    GCodeProcessorResult result;
+    const std::string gcode = Test::gcode(print, &result);
+    REQUIRE_FALSE(gcode.empty());
+    const auto &stats = result.print_statistics;
+    CAPTURE(stats.total_filament_changes, stats.total_filament_load_time, stats.total_filament_unload_time, stats.total_tool_change_time);
+    REQUIRE(stats.total_filament_changes >= 100);
+    CHECK_THAT(stats.total_filament_load_time, Catch::Matchers::WithinAbs(30., 1e-3));
+    CHECK_THAT(stats.total_filament_unload_time, Catch::Matchers::WithinAbs(28., 1e-3));
+    CHECK_THAT(stats.total_tool_change_time, Catch::Matchers::WithinAbs(4. * stats.total_filament_changes, 1e-3));
+}
 
 TEST_CASE("P3C multi diameter parts extrude with their mapped nozzles and planned hotends", "[MultiDiameter]")
 {
@@ -1531,12 +1574,16 @@ TEST_CASE("Rack printers extrude bridges and overhang walls as Bambu Studio", "[
 // 300 280 254 229 205 183 162 142 124 107 91 76 63 51 40 31 22 15 mm/s; before, 300 50 33 mm/s within 1.1 mm.
 // The bridge keeps the bridge speed on all its lines, as in Bambu Studio (before: 16 mm/s on the two lines along
 // the walls).
-TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu Studio does", "[MultiDiameter][Rack][Speed]")
+TEST_CASE("Rack walls use the Studio speed ramp only when extrusion rate smoothing is off", "[MultiDiameter][Rack][Speed]")
 {
     const bool rack = GENERATE(true, false);
-    CAPTURE(rack);
+    const bool equalize = GENERATE(true, false);
+    CAPTURE(rack, equalize);
     DynamicPrintConfig config = p3c_config({"0.4"}, false);
-    config.set_deserialize_strict({{"handle_hotend_as_extruder", rack ? "1" : "0"}});
+    config.set_deserialize_strict({{"handle_hotend_as_extruder", rack ? "1" : "0"},
+                                   {"max_volumetric_extrusion_rate_slope", equalize ? "400" : "0"},
+                                   {"max_volumetric_extrusion_rate_slope_segment_length", "0.5"},
+                                   {"extrusion_rate_smoothing_external_perimeter_only", "1"}});
     Print print;
     Model model;
     print.set_machine(Machine::from_bambu_flag(true));
@@ -1587,8 +1634,9 @@ TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu S
     int    ramped      = 0;
     for (size_t idx = 0; idx + 1 < runs.size(); ++ idx) {
         const Run &wall = runs[idx], &overhang = runs[idx + 1];
+        // External-only smoothing may leave an entire straight inner wall as one move.
         if ((wall.feature != "Inner wall" && wall.feature != "Outer wall") || overhang.feature != "Overhang wall" ||
-            wall.moves.size() < 2 || overhang.moves.empty())
+            wall.moves.empty() || overhang.moves.empty())
             continue;
         double wall_length = 0.;
         for (const auto &move : wall.moves)
@@ -1606,7 +1654,7 @@ TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu S
             distance += move->second;
             const double limit = 4. * std::pow(std::sqrt(slow / 4.) + std::ceil(distance / 0.4 - 1e-3) * 0.4, 2.);
             CAPTURE(wall.feature, slow, fast, distance, move->first, limit);
-            if (rack) {
+            if (rack && !equalize) {
                 CHECK(move->second < 0.4 + 1e-3);
                 CHECK(move->first <= limit * 1.01 + 0.02);
                 CHECK(move->first >= std::min(fast, limit * 0.9));
@@ -1617,8 +1665,11 @@ TEST_CASE("Rack printers ramp the wall speed next to an overhang wall as Bambu S
             ++ ramped;
     }
     CAPTURE(transitions, ramped);
-    REQUIRE(transitions >= 2);
-    if (rack) {
+    if (equalize)
+        REQUIRE(transitions > 0);
+    else
+        REQUIRE(transitions >= 2);
+    if (rack && !equalize) {
         CHECK(ramped == transitions);
         // A bridge is laid at one speed.
         REQUIRE_FALSE(bridge_speeds.empty());

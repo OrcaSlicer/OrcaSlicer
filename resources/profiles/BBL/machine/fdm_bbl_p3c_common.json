@@ -22,7 +22,7 @@
 	"extruder_clearance_max_radius": "92",
 	"extruder_clearance_dist_to_rod": "56",
 	"enable_long_retraction_when_cut": "2",
-	"enable_pre_heating": "1",
+	"enable_pre_heating": "0",
 	"fan_direction": "left",
 	"extruder_max_nozzle_count": [
 		"7"

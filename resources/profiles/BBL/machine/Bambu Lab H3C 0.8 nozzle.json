@@ -104,6 +104,14 @@
 		"30"
 	],
 	"default_nozzle_volume_type": [
+		"Standard",
+		"Standard",
+		"Standard",
+		"Standard",
+		"Standard",
+		"Standard",
+		"Standard",
+		"TPU285",
 		"Standard"
 	],
 	"default_extruder_nozzle_stats": [

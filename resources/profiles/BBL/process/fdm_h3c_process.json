@@ -15,7 +15,7 @@
 	"detect_thin_wall": "0",
 	"draft_shield": "disabled",
 	"elefant_foot_compensation": "0.15",
-	"enable_arc_fitting": "0",
+	"enable_arc_fitting": "disabled",
 	"enable_prime_tower": "1",
 	"enable_support": "0",
 	"enable_wrapping_detection": "0",
@@ -129,6 +129,14 @@
 		"10",
 		"10"
 	],
+	"bridge_acceleration": [
+		"0",
+		"0"
+	],
+	"retract_after_outer_wall": "0",
+	"max_volumetric_extrusion_rate_slope": "400",
+	"max_volumetric_extrusion_rate_slope_segment_length": "0.5",
+	"extrusion_rate_smoothing_external_perimeter_only": "1",
 	"overhang_totally_speed": [
 		"10",
 		"10"

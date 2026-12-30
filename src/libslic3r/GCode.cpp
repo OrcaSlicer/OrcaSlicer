@@ -9743,7 +9743,8 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     if (!enable_seam_slope) {
         // Rack printers smooth the speed of a wall next to an overhang wall as Bambu Studio 2.9.2, see
         // rack_smooth_speed_transition(). The speed of the overhang wall is the one _extrude() gives it.
-        const bool rack_smooth_speed = m_config.handle_hotend_as_extruder.value && ! m_config.spiral_mode && speed == -1 &&
+        // The pressure equalizer handles these transitions when enabled, respecting its external-only setting.
+        const bool rack_smooth_speed = !m_pressure_equalizer && m_config.handle_hotend_as_extruder.value && ! m_config.spiral_mode && speed == -1 &&
                                        NOZZLE_CONFIG(enable_overhang_speed);
         auto rack_overhang_wall_speed = [this](const ExtrusionPath &overhang) {
             double wall_speed = 0.;
