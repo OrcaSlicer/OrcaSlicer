@@ -270,9 +270,9 @@ follows their effect in the status reports
 
 The device layer reads every report and builds every command the same way, whatever the agent. It still asks
 which agent a printer has where the connection or the print start differs. When the printer-connected callback
-reports a printer reached through the Cloud, it leaves the connect requests to the Orca agent
-(`MachineObject::is_opcp()`), which sends its own there. Only the Orca agent's print start carries a
-`filament_mapping` (`MachineObject::printer_uses_filament_mapping()`).
+reports a printer reached through the Cloud, it leaves the connect requests to an agent that sends its own
+there (`MachineObject::printer_supports_feature("agent_sends_cloud_connect")`). Only the Orca agent's print
+start carries a `filament_mapping` (`MachineObject::printer_uses_filament_mapping()`).
 
 ### What the agent sends and when
 
@@ -679,10 +679,11 @@ through their `PrinterAgentBase.files_*` hooks.
 
 The device layer reads the flags of [Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)
 from two places, and each writes the device's flags when it is parsed: the manifest's `capabilities.flags`
-when a usable manifest arrives, and the `support_*` fields of the merged status document on every report. A
-manifest is sent whole, so each usable one replaces every flag the device layer takes from a manifest
-([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)), and a flag it leaves out or
-sends as `null`, which OPCP calls unknown, reads `false`. The status fields
+when a usable manifest arrives, and the `support_*` fields of the merged status document on every report. An
+Orca agent's manifest is sent whole (`whole_capability_manifest`), so each usable one replaces every flag the
+device layer takes from a manifest; a flag it leaves out or sends as `null`, which OPCP calls unknown, reads
+`false` ([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)). A translated manifest
+from another agent changes only the flags it carries, keeping the rest. The status fields
 of the merged document are read again right after it, so a flag present in both the manifest and `push_status`
 ends up with the `push_status` value, as a gate that takes either expects
 ([Summary](../OPCP/opcp/05-commands.md#summary)). In status an absent or `null` flag keeps the value the

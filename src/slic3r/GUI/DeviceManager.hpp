@@ -439,9 +439,6 @@ public:
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent. Every agent reports in OPCP, so
-    // this tells connections apart, never what a report means.
-    [[nodiscard]] bool is_opcp() const;
     // The agent this printer belongs to: its own, or for a machine saved before agent ids existed, the
     // agent that connects it now. Empty when neither is known.
     [[nodiscard]] std::string effective_printer_agent_id() const;

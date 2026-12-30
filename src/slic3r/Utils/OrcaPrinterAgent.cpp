@@ -155,6 +155,9 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
         return capabilities.history_delete;
     if (command == "print.nozzle_rack_move" || command == "print.nozzle_rack_read" || command == "print.nozzle_rack_confirm")
         return capabilities.nozzle_rack_control;
+    // OPCP defines no system.get_access_code: the access code is the user-supplied MQTT password.
+    if (command == "system.get_access_code")
+        return false;
     return true;
 }
 
@@ -1302,7 +1305,8 @@ bool OrcaPrinterAgent::supports_command(const std::string& dev_id, const std::st
 
 bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::string& feature) const
 {
-    if (feature == "printer_files")
+    if (feature == "printer_files" || feature == "agent_sends_cloud_connect" ||
+        feature == "whole_capability_manifest")
         return true;
     return read_capabilities(dev_id, [&feature](const OrcaDeviceCapabilities& capabilities) {
         if (feature == "fms")

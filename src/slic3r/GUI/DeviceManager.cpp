@@ -6672,11 +6672,6 @@ std::string MachineObject::effective_printer_agent_id() const
     return !printer_agent_id.empty() ? printer_agent_id : m_manager ? m_manager->get_current_printer_agent_id() : std::string();
 }
 
-bool MachineObject::is_opcp() const
-{
-    return effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID;
-}
-
 bool MachineObject::print_error_is_fault() const
 {
     constexpr uint32_t opcp_cancel_code = 0x0300400C;
@@ -6789,7 +6784,7 @@ void MachineObject::apply_capability_manifest(const json& info)
     // An OPCP manifest is sent whole, so each one replaces every flag read here: one it leaves out or
     // sends as null is unknown, which opens no gate and reads as off (OPCP 04, Capability flags).
     // Another agent's report changes only the flags it carries.
-    const bool        replace          = is_opcp();
+    const bool        replace          = printer_supports_feature("whole_capability_manifest");
     m_opcp_manifest_received           = true;
     static const json none             = json::object();
     const auto        capabilities_it  = info.find("capabilities");

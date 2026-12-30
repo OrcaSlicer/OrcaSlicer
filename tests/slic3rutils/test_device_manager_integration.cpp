@@ -153,7 +153,11 @@ public:
 
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override
     {
-        return feature == "printer_identity" ? identity_read : OrcaPrinterAgent::supports_feature(dev_id, feature);
+        if (feature == "printer_identity")
+            return identity_read;
+        if (feature == "agent_sends_cloud_connect" || feature == "whole_capability_manifest")
+            return m_info.id == ORCA_PRINTER_AGENT_ID;
+        return OrcaPrinterAgent::supports_feature(dev_id, feature);
     }
     bool identity_read{false};
 
@@ -3072,7 +3076,7 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
     ingest_bambu_status(rig, bbl, h2c_report());
     ingest_bambu_status(rig, bbl, h2c_report());
 
-    CHECK_FALSE(object.is_opcp());
+    CHECK(object.effective_printer_agent_id() == BBL_PRINTER_AGENT_ID);
 
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
@@ -3140,7 +3144,7 @@ TEST_CASE("The Moonraker agent's tool block translates Klipper's gapped extruder
     MachineObject& object = *rig.object;
     REQUIRE(object.parse_json("lan", MoonrakerOpcp::status(state).dump()) == 0);
 
-    CHECK_FALSE(object.is_opcp());
+    CHECK(object.effective_printer_agent_id() == MOONRAKER_PRINTER_AGENT_ID);
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
     CHECK(tools.GetExtderById(0)->GetExtId() == 0);
