@@ -35,6 +35,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_adapters.hpp>
+#include <Eigen/Geometry>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
@@ -47,12 +48,14 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/IntersectionPoints.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SVG.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 
@@ -1002,14 +1005,15 @@ TEST_CASE("Infill rotation template M, C, O and o joints shape the turn over the
 
 // The infill parameters that a template gives the 20 layers of slice_for_rotate_templates(),
 // for 15% sparse infill of one 0.45mm line.
-static std::vector<InfillParams> rotate_template_params(const std::string &rotate_template)
+// The model is turned by model_angle degrees with its infill aligned to it.
+static std::vector<InfillParams> rotate_template_params(const std::string &rotate_template, double model_angle = 0.)
 {
     Print print;
     slice_for_rotate_templates(print, rotate_template_first_layer_height);
     const PrintObject &object = *print.objects().front();
     std::vector<InfillParams> params;
     for (const Layer *layer : object.layers())
-        params.push_back(calculate_infill_position_rad(&object, layer->id(), 0., rotate_template, 15., 1, 0.45));
+        params.push_back(calculate_infill_position_rad(&object, layer->id(), Geometry::deg2rad(model_angle), rotate_template, 15., 1, 0.45));
     return params;
 }
 
@@ -1025,8 +1029,6 @@ TEST_CASE("Infill rotation template XY zone places the infill center", "[Fill][R
         {"0X1\"", 25.4, 0.},
         // 2 line widths.
         {"0X2&", 0.9, 0.},
-        // 2 infill steps of 0.45mm at 15%.
-        {"0X2@", 6., 0.},
         // 10% of the 4mm object.
         {"0X10%", 0.4, 0.},
         // A unit does not end the command, and a value may start with its decimal point.
@@ -1055,6 +1057,99 @@ TEST_CASE("Infill rotation template relative XY shift moves the infill center ov
         CHECK_THAT(params[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(x_per_layer * double(i + 1), 0.001));
         CHECK_THAT(params[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(y_per_layer * double(i + 1), 0.001));
     }
+}
+
+TEST_CASE("Infill rotation template x and y shifts follow the infill direction", "[Fill][RotateTemplate]")
+{
+    // The direction of the shift in degrees, and its length on every layer.
+    const auto [rotate_template, direction, per_layer] = GENERATE(table<std::string, double, double>({
+        {"30x+1", 30., 1.},
+        {"30y+1", 120., 1.},
+        {"30x-1", 210., 1.},
+        {"30x+2/10", 30., 0.2},
+        {"_30x+1", -30., 1.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        const double length = per_layer * double(i + 1);
+        const double angle  = Geometry::deg2rad(direction);
+        CHECK_THAT(params[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(length * std::cos(angle), 0.001));
+        CHECK_THAT(params[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(length * std::sin(angle), 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template shifts turn with the model when aligned to it", "[Fill][RotateTemplate]")
+{
+    const std::string rotate_template = GENERATE("0X10Y_5", "0x10y_5", "30x10", "30X2y3", "0X+1", "0y+2/10", "30X5x+1Y-2");
+    CAPTURE(rotate_template);
+    const double                    turn    = 30.;
+    const std::vector<InfillParams> plain   = rotate_template_params(rotate_template);
+    const std::vector<InfillParams> aligned = rotate_template_params(rotate_template, turn);
+    for (size_t i = 0; i < plain.size(); ++i) {
+        CAPTURE(i);
+        const Vec2d expected = Eigen::Rotation2Dd(Geometry::deg2rad(turn)) * plain[i].shift;
+        CHECK(plain[i].shift.norm() > 0.);
+        CHECK_THAT(aligned[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(expected.x() * SCALING_FACTOR, 0.001));
+        CHECK_THAT(aligned[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(expected.y() * SCALING_FACTOR, 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template spacing unit is the distance between infill lines", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, density] = GENERATE(table<std::string, double>({
+        {"0X2@", 0.15},
+        // D3: triples the lines of each group at the same distance between groups, d3: keeps the total density instead.
+        {"D3:X2@", 0.15},
+        {"d3:X2@", 0.05},
+    }));
+    CAPTURE(rotate_template);
+    // Lines of 0.45mm x 0.2mm.
+    const double distance = Flow::rounded_rectangle_extrusion_spacing(0.45f, 0.2f) / density;
+    for (const InfillParams &params : rotate_template_params(rotate_template))
+        CHECK_THAT(params.shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(2. * distance, 0.001));
+}
+
+TEST_CASE("Infill rotation template spacing unit sets the height of a range", "[Fill][RotateTemplate]")
+{
+    // A range as high as the distance between lines of 0.45mm x 0.2mm at 15%.
+    const std::vector<InfillParams> in_spacings = rotate_template_params("+90/1@");
+    const std::vector<InfillParams> in_mm       = rotate_template_params(
+        "+90/" + std::to_string(Flow::rounded_rectangle_extrusion_spacing(0.45f, 0.2f) / 0.15) + "mm");
+    for (size_t i = 0; i < in_mm.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(in_spacings[i].angle, Catch::Matchers::WithinAbs(in_mm[i].angle, 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template reads decimals under a decimal comma locale", "[Fill][RotateTemplate][Regression]")
+{
+    const std::string rotate_template = GENERATE("+22.5/50%", "0X1.5Y_.5", "D2.5:12.5%", "+1.5:2.5/1.5:2.5mm", "_7.5D+.5%/2.5mm");
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> expected = rotate_template_params(rotate_template);
+
+    CommaNumericLocale comma;
+    CNumericLocalesSetter restore;
+    if (!comma.apply())
+        SKIP("No locale with a decimal comma is installed");
+    REQUIRE_FALSE(is_decimal_separator_point());
+
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].angle, Catch::Matchers::WithinAbs(expected[i].angle, 0.0001));
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i].density, 0.0001));
+        CHECK(params[i].multiline == expected[i].multiline);
+        CHECK_THAT((params[i].shift - expected[i].shift).norm() * SCALING_FACTOR, Catch::Matchers::WithinAbs(0., 0.0001));
+    }
+}
+
+TEST_CASE("Infill rotation template skips a decimal point without digits", "[Fill][RotateTemplate][Regression]")
+{
+    const std::string rotate_template = GENERATE("+9.", ".+9", "+9..", "+2.5%.");
+    check_rotate_template(rotate_template, turn_9_per_layer);
 }
 
 TEST_CASE("Infill rotation template D zone sets the sparse infill density", "[Fill][RotateTemplate]")
@@ -2896,6 +2991,54 @@ TEST_CASE("Printed sparse infill moves by the XY shift of the rotation template"
     // The shift moves the lines, and moving them back puts them on the unshifted infill.
     CHECK(unscale<double>(off_plain) > 0.3);
     CHECK(unscale<double>(off_moved) <= 0.025);
+}
+
+TEST_CASE("Rotation template spacing unit moves the infill by whole lines", "[Fill][RotateTemplate]")
+{
+    const std::string multiline = GENERATE("1", "2");
+    CAPTURE(multiline);
+    // The Y of the sparse infill lines along X on layer 2.
+    auto line_positions = [&](const std::string &rotate_template) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"sparse_infill_pattern", "alignedrectilinear"},
+                                       {"sparse_infill_density", "15%"},
+                                       {"sparse_infill_line_width", "0.45"},
+                                       {"fill_multiline", multiline},
+                                       {"sparse_infill_rotate_template", rotate_template},
+                                       {"top_shell_layers", 0},
+                                       {"bottom_shell_layers", 0},
+                                       {"top_shell_thickness", 0},
+                                       {"bottom_shell_thickness", 0},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        Print print;
+        Model model;
+        Slic3r::Test::init_print({make_cube(40, 40, 1)}, print, model, config, nullptr, false);
+        print.process();
+        std::vector<double> positions;
+        for (const Polyline &path : layer_paths(*print.objects().front()->get_layer(2), erInternalInfill))
+            for (const Line &line : path.lines())
+                if (std::abs(line.a.y() - line.b.y()) < SCALED_EPSILON && line.length() > scale_(5.))
+                    positions.push_back(unscale<double>(line.a.y()));
+        return positions;
+    };
+    const std::vector<double> plain   = line_positions("0");
+    const std::vector<double> shifted = line_positions("0Y1@");
+    REQUIRE_FALSE(plain.empty());
+    REQUIRE_FALSE(shifted.empty());
+    size_t compared = 0;
+    for (double y : shifted) {
+        // The lines next to the walls may be clipped in only one of the two.
+        if (std::abs(y) > 15.)
+            continue;
+        double distance = std::numeric_limits<double>::max();
+        for (double plain_y : plain)
+            distance = std::min(distance, std::abs(y - plain_y));
+        CAPTURE(y);
+        CHECK_THAT(distance, Catch::Matchers::WithinAbs(0., 0.01));
+        ++compared;
+    }
+    CHECK(compared > 3);
 }
 
 TEST_CASE("Rotation template line width units follow a percent or automatic line width", "[Fill][RotateTemplate]")
