@@ -48,6 +48,7 @@ NozzleFlowType DevNozzle::ToNozzleFlowType(const NozzleVolumeType& type)
         case NozzleVolumeType::nvtStandard:    return NozzleFlowType::S_FLOW;
         case NozzleVolumeType::nvtHighFlow:    return NozzleFlowType::H_FLOW;
         case NozzleVolumeType::nvtTPUHighFlow: return NozzleFlowType::U_FLOW;
+        case NozzleVolumeType::nvtTPU285:      return NozzleFlowType::T_FLOW;
         case NozzleVolumeType::nvtE3DHighFlow: return NozzleFlowType::E_FLOW;
         default: return NozzleFlowType::NONE_FLOWTYPE;
     }
@@ -59,6 +60,7 @@ NozzleVolumeType DevNozzle::ToNozzleVolumeType(const NozzleFlowType& type)
         case NozzleFlowType::S_FLOW: return NozzleVolumeType::nvtStandard;
         case NozzleFlowType::H_FLOW: return NozzleVolumeType::nvtHighFlow;
         case NozzleFlowType::U_FLOW: return NozzleVolumeType::nvtTPUHighFlow;
+        case NozzleFlowType::T_FLOW: return NozzleVolumeType::nvtTPU285;
         case NozzleFlowType::E_FLOW: return NozzleVolumeType::nvtE3DHighFlow;
         default: {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << "nozzle flow type None convert to nozzle volume type Standard";
@@ -73,6 +75,7 @@ wxString DevNozzle::GetNozzleFlowTypeStr(NozzleFlowType type)
     case NozzleFlowType::H_FLOW: return _L("High Flow");
     case NozzleFlowType::S_FLOW: return _L("Standard");
     case NozzleFlowType::U_FLOW: return _L("TPU High Flow");
+    case NozzleFlowType::T_FLOW: return _L("TPU285");
     case NozzleFlowType::E_FLOW: return _L("E3D High Flow");
     default: break;
     }
@@ -88,6 +91,7 @@ std::string DevNozzle::GetNozzleFlowTypeString(NozzleFlowType type)
         case NozzleFlowType::H_FLOW: return "High Flow";
         case NozzleFlowType::S_FLOW: return "Standard";
         case NozzleFlowType::U_FLOW: return "TPU High Flow";
+        case NozzleFlowType::T_FLOW: return "TPU285";
         case NozzleFlowType::E_FLOW: return "E3D High Flow";
         default: return "Unknown";
     }
@@ -101,6 +105,7 @@ std::string DevNozzle::ToNozzleFlowString(const NozzleFlowType& type)
         case NozzleFlowType::S_FLOW: return "Standard";
         case NozzleFlowType::H_FLOW: return "High Flow";
         case NozzleFlowType::U_FLOW: return "TPU High Flow";
+        case NozzleFlowType::T_FLOW: return "TPU285";
         case NozzleFlowType::E_FLOW: return "E3D High Flow";
         default: return std::string();
     }
@@ -173,6 +178,11 @@ DevFirmwareVersionInfo DevNozzle::GetFirmwareInfo() const
     }
 
     return DevFirmwareVersionInfo();
+}
+
+std::string DevNozzle::GetSerialNumber() const
+{
+    return m_sn.empty() ? GetFirmwareInfo().sn : m_sn;
 }
 
 // ---- DevNozzle: location ----------------------------------------------------------------------------
@@ -452,6 +462,7 @@ static std::unordered_map<std::string, NozzleFlowType> _str2_nozzle_flow_type = 
     {"X", NozzleFlowType::S_FLOW},
     {"E", NozzleFlowType::H_FLOW}, // E3D high-flow
     {"U", NozzleFlowType::U_FLOW}, // TPU 1.75 high-flow -> nvtTPUHighFlow
+    {"T", NozzleFlowType::T_FLOW}, // TPU 2.85 -> nvtTPU285
     {"B", NozzleFlowType::E_FLOW}, // E3D High Flow -> nvtE3DHighFlow
 };
 
@@ -670,6 +681,9 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_current_temp = DevUtil::get_flag_bits(temp, 0, 16);
                 nozzle_obj.m_target_temp  = DevUtil::get_flag_bits(temp, 16, 16);
             }
+            if (njon.contains("sn") && njon["sn"].is_string()) {
+                nozzle_obj.m_sn = njon["sn"].get<std::string>();
+            }
             if (njon.contains("c_t") && njon["c_t"].is_number_integer()) {
                 nozzle_obj.m_nozzle_switch_count = njon["c_t"].get<int>();
             }
@@ -710,6 +724,15 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
         if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
     }
     return std::nullopt;
+}
+
+DevNozzle DevNozzleSystem::GetNozzleByIdCode(int id_code) const
+{
+    if (id_code >= RACK_NOZZLE_POS_BASE && m_nozzle_rack->IsDirectConnectedRack()) {
+        // a hotend the toolhead picked up keeps its address but leaves the rack map
+        return GetNozzleByAddrId(id_code - RACK_NOZZLE_POS_BASE).value_or(DevNozzle());
+    }
+    return GetNozzleByPosId(id_code);
 }
 
 std::optional<int> DevNozzleSystem::GetMountedNozzleAddrId(int ext_id) const

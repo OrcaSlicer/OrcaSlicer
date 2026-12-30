@@ -51,9 +51,6 @@ public:
     // K2 firmware uploads to /upload/<file>; Moonraker's free space is not queried, so it
     // is unknown rather than absent.
     bool queries_free_space() const override { return false; }
-    // The K2 validates the access code on the real /upload transfer; the Moonraker-style
-    // probe would only leave a stray "verify_job" file on the printer.
-    bool requires_upload_check() const override { return false; }
     // Readiness is driven by the AMS payload this agent only produces on request.
     bool needs_status_pull_before_ready() const override { return true; }
     // command_ams_refresh_rfid() is not implemented here.

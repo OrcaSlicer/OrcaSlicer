@@ -151,7 +151,8 @@ X1C, X1C_STD, BAMBU_PLA = "Bambu Lab X1 Carbon 0.4 nozzle", "0.20mm Standard @BB
 # type a new data folder's project has on it.
 PRINTERS = {KLIPPER: ({"vendor": "Custom", "model": "Generic Klipper Printer", "nozzles": ["0.4"]}, KLIPPER_STD, GENERIC_PLA,
                       "High Temp Plate"),
-            X1C: ({"vendor": "BBL", "model": "Bambu Lab X1 Carbon", "nozzles": ["0.4"]}, X1C_STD, BAMBU_PLA, "Cool Plate")}
+            X1C: ({"vendor": "BBL", "model": "Bambu Lab X1 Carbon", "nozzles": ["0.4"]}, X1C_STD, BAMBU_PLA,
+                  "Textured PEI Plate")}
 
 # The rest of the baseline in TESTS.md. Slot 1's colour is a new data folder's, and the next ones are those a new app
 # gives the slots added after it (Plater::get_next_color_for_filament()), so that a purge, and the prime tower it

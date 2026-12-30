@@ -25,6 +25,7 @@
 #include "test_utils.hpp"
 
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include <ios>
 #include <regex>
 #include <set>
+#include <iterator>
 #include <map>
 #include <math.h>
 #include <optional>
@@ -301,6 +303,93 @@ TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GC
     // The line test prints its own pattern instead of the objects, so none of them start or stop.
     CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
     CHECK(executable_block.find("M486") == std::string::npos);
+}
+
+namespace {
+
+// Z of the nozzle at each layer change when the firmware skips every move inside a label block, keyed by the Z
+// that layer prints at. With every object excluded, only the moves between the blocks are left.
+std::map<double, double> nozzle_z_outside_labels(const std::string &gcode)
+{
+    std::map<double, double> z_by_layer;
+    std::optional<double>    layer_z;
+    double                   nozzle_z  = 0.;
+    bool                     in_object = false;
+    std::istringstream       lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+        } else if (line.rfind("EXCLUDE_OBJECT_START", 0) == 0 || (line.rfind("M486 S", 0) == 0 && line.rfind("M486 S-1", 0) != 0)) {
+            in_object = true;
+            // The nozzle stays here until this block ends. Objects are defined before the first layer.
+            if (layer_z)
+                z_by_layer.emplace(*layer_z, nozzle_z);
+        } else if (line.rfind("EXCLUDE_OBJECT_END", 0) == 0 || line.rfind("M486 S-1", 0) == 0) {
+            in_object = false;
+        } else if (!in_object && line.rfind("G1 ", 0) == 0) {
+            const size_t z = line.find(" Z");
+            if (z != std::string::npos && z < line.find(';'))
+                nozzle_z = std::stod(line.substr(z + 2));
+        }
+    }
+    return z_by_layer;
+}
+
+} // namespace
+
+TEST_CASE("The nozzle leaves a finished object when the objects still printing are excluded", "[GCode]")
+{
+    const std::string  flavor   = GENERATE(as<std::string>{}, "klipper", "marlin2", "reprapfirmware");
+    const std::string  hop_type = GENERATE(as<std::string>{}, "Normal Lift", "Slope Lift", "Spiral Lift");
+    const std::string  z_hop    = GENERATE(as<std::string>{}, "0", "0.4");
+    DynamicPrintConfig config   = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", flavor},
+        {"exclude_object", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"z_hop", z_hop},
+        {"z_hop_types", hop_type},
+    });
+    CAPTURE(flavor, hop_type, z_hop);
+
+    // A 2 mm part is finished after 10 layers, beside a part that is 4 mm tall.
+    const double                   short_top = 2., tall_top = 4.;
+    const std::map<double, double> z_by_layer = nozzle_z_outside_labels(
+        Test::slice({make_cube(20., 20., short_top), make_cube(20., 20., tall_top)}, config));
+
+    size_t layers_above_short = 0;
+    for (const auto &[layer_z, nozzle_z] : z_by_layer) {
+        if (layer_z < short_top + EPSILON)
+            continue;
+        ++layers_above_short;
+        CAPTURE(layer_z);
+        CHECK(nozzle_z > layer_z - EPSILON);
+    }
+    CHECK(layers_above_short == 10);
+}
+
+TEST_CASE("The layer change moves Z with the first travel while no object is finished", "[GCode]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"exclude_object", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"z_hop", "0.4"},
+        {"z_hop_types", "Spiral Lift"},
+    });
+
+    // Two 2 mm parts are finished on the same layer, so every layer prints both.
+    const std::map<double, double> z_by_layer = nozzle_z_outside_labels(
+        Test::slice({make_cube(20., 20., 2.), make_cube(20., 20., 2.)}, config));
+
+    REQUIRE(z_by_layer.size() == 10);
+    for (auto it = std::next(z_by_layer.begin()); it != z_by_layer.end(); ++it) {
+        CAPTURE(it->first);
+        CHECK(it->second < it->first - EPSILON);
+    }
 }
 
 // The outline written to EXCLUDE_OBJECT_DEFINE is simplified with exclude_object_tolerance. A larger value must
@@ -1576,6 +1665,165 @@ TEST_CASE("An object's small support perimeter settings set the speed of its sup
     REQUIRE(! feed_rates.empty());
     for (const double feed_rate : feed_rates)
         CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
+}
+
+// The config for the overhang_totally_speed tests, with the bridge speed at 25 and the 75-87% overhang speed at 12.
+static DynamicPrintConfig overhang_totally_speed_config(const std::string &totally_speed, bool overhang_speed)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "detect_overhang_wall", "1" },
+        { "enable_overhang_speed", overhang_speed ? "1" : "0" },
+        { "slowdown_for_curled_perimeters", "0" },
+        { "overhang_4_4_speed", "12" },
+        { "overhang_totally_speed", totally_speed },
+        { "bridge_speed", "25" },
+        { "outer_wall_speed", "60" },
+        { "inner_wall_speed", "60" },
+        { "filament_max_volumetric_speed", "100" },
+        { "slow_down_for_layer_cooling", "0" },
+        { "wipe", "0" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+    });
+    return config;
+}
+
+// A 10 x 10 mm plate on a 2 x 2 mm pillar: the walls of the plate's first layer are square loops in mid air,
+// overhang walls that are not straight lines.
+static TriangleMesh plate_on_small_pillar()
+{
+    TriangleMesh mesh  = make_cube(2., 2., 1.);
+    TriangleMesh plate = make_cube(10., 10., 0.6);
+    plate.translate(-4.f, -4.f, 1.f);
+    mesh.merge(plate);
+    return mesh;
+}
+
+// The speeds of the overhang walls in the G-code, rounded to mm/s.
+static std::set<int> overhang_wall_speeds(const std::string &output, const DynamicPrintConfig &config)
+{
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    ExtrusionRole role = erNone;
+    std::set<int> speeds;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (role == erOverhangPerimeter && line.extruding(self) && line.dist_XY(self) > EPSILON)
+            speeds.insert(int(std::lround(self.f() / 60.)));
+    });
+    return speeds;
+}
+
+static std::set<int> overhang_wall_speeds(const TriangleMesh &mesh, const DynamicPrintConfig &config)
+{
+    return overhang_wall_speeds(Test::slice({ mesh }, config), config);
+}
+
+// A 20 x 20 mm plate on an L-shaped base, with one 10 x 10 mm corner in mid air at x and y from 10 to 20.
+static TriangleMesh plate_with_corner_in_air()
+{
+    TriangleMesh mesh  = make_cube(20., 10., 1.);
+    TriangleMesh side  = make_cube(10., 10., 1.);
+    TriangleMesh plate = make_cube(20., 20., 0.6);
+    side.translate(0.f, 10.f, 0.f);
+    plate.translate(0.f, 0.f, 1.f);
+    mesh.merge(side);
+    mesh.merge(plate);
+    return mesh;
+}
+
+TEST_CASE("A fully overhanging wall that is not straight prints at overhang_totally_speed", "[GCode]")
+{
+    const std::string totally_speed  = GENERATE("0", "7", "10%");
+    const bool        overhang_speed = GENERATE(false, true);
+    CAPTURE(totally_speed, overhang_speed);
+    const std::set<int> speeds = overhang_wall_speeds(plate_on_small_pillar(), overhang_totally_speed_config(totally_speed, overhang_speed));
+
+    // 0, or overhang speeds off, keeps the bridge speed. 10% is of the 60 mm/s wall speed.
+    const int expected = ! overhang_speed || totally_speed == "0" ? 25 : totally_speed == "7" ? 7 : 6;
+    CHECK(speeds == std::set<int>{ expected });
+}
+
+TEST_CASE("A fully overhanging corner prints at overhang_totally_speed wherever its loop starts", "[GCode]")
+{
+    // A 20 x 20 mm plate on an L-shaped base, with one 10 x 10 mm corner in mid air. The seam or the start of an
+    // Arachne loop can cut the corner's L-shaped overhang into two straight halves.
+    const std::string generator = GENERATE("classic", "arachne");
+    const std::string seam      = GENERATE("aligned", "back");
+    const int         angle     = GENERATE(0, 45, 90, 180, 270);
+    CAPTURE(generator, seam, angle);
+    DynamicPrintConfig config = overhang_totally_speed_config("7", true);
+    config.set_deserialize_strict({ { "wall_generator", generator }, { "seam_position", seam } });
+    TriangleMesh mesh = plate_with_corner_in_air();
+    mesh.rotate_z(float(angle * M_PI / 180.));
+    CHECK(overhang_wall_speeds(mesh, config) == std::set<int>{ 7 });
+}
+
+TEST_CASE("A fully overhanging corner prints at overhang_totally_speed with a seam painted on it", "[GCode]")
+{
+    // The seam placer keeps an automatic seam off overhangs, but a painted one cuts the corner's overhang in two.
+    const std::string generator = GENERATE("classic", "arachne");
+    CAPTURE(generator);
+    DynamicPrintConfig config = overhang_totally_speed_config("7", true);
+    config.set_deserialize_strict({ { "wall_generator", generator } });
+    const TriangleMesh mesh = plate_with_corner_in_air();
+    Print print;
+    Model model;
+    Test::init_print({ mesh }, print, model, config);
+    // Paint the plate's two sides that meet at the corner.
+    ModelVolume &volume = *model.objects.front()->volumes.front();
+    TriangleSelector selector(volume.mesh());
+    for (size_t idx = 0; idx < mesh.its.indices.size(); ++idx) {
+        bool x_side = true, y_side = true, plate = true;
+        for (int corner = 0; corner < 3; ++corner) {
+            const Vec3f &vertex = mesh.its.vertices[mesh.its.indices[idx][corner]];
+            x_side = x_side && std::abs(vertex.x() - 20.f) < 1e-4f;
+            y_side = y_side && std::abs(vertex.y() - 20.f) < 1e-4f;
+            plate  = plate && vertex.z() > 1.f - 1e-4f;
+        }
+        if (plate && (x_side || y_side))
+            selector.set_facet(int(idx), EnforcerBlockerType::ENFORCER);
+    }
+    volume.seam_facets.set(selector);
+    DynamicPrintConfig full_config = DynamicPrintConfig::full_print_config();
+    full_config.apply(config);
+    full_config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+    print.apply(model, full_config);
+    CHECK(overhang_wall_speeds(Test::gcode(print), config) == std::set<int>{ 7 });
+}
+
+TEST_CASE("overhang_totally_speed uses the reference wall speed of the other overhang speeds", "[GCode]")
+{
+    SECTION("With Slow down for curled perimeters, it is limited to the 75-87% speed") {
+        const std::string totally_speed = GENERATE("7", "20");
+        CAPTURE(totally_speed);
+        DynamicPrintConfig config = overhang_totally_speed_config(totally_speed, true);
+        config.set_deserialize_strict({ { "slowdown_for_curled_perimeters", "1" } });
+        CHECK(overhang_wall_speeds(plate_on_small_pillar(), config) == std::set<int>{ totally_speed == "7" ? 7 : 12 });
+    }
+    SECTION("It is never faster than the wall speed") {
+        CHECK(overhang_wall_speeds(plate_on_small_pillar(), overhang_totally_speed_config("100", true)) == std::set<int>{ 60 });
+    }
+    SECTION("A percentage is of the wall speed after the volumetric limit") {
+        // The filament limits the 60 mm/s walls to far less, so 50% is half the speed at 100%.
+        auto speed_at = [](const std::string &totally_speed) {
+            DynamicPrintConfig config = overhang_totally_speed_config(totally_speed, true);
+            config.set_deserialize_strict({ { "filament_max_volumetric_speed", "2" } });
+            const std::set<int> speeds = overhang_wall_speeds(plate_on_small_pillar(), config);
+            REQUIRE(speeds.size() == 1);
+            return *speeds.begin();
+        };
+        const int full = speed_at("100%");
+        CAPTURE(full);
+        REQUIRE(full < 30);
+        CHECK(std::abs(speed_at("50%") - full / 2.) <= 1.);
+    }
 }
 
 TEST_CASE("A hotend rack printer flushes only a hotend that held another filament", "[GCode][Rack]")

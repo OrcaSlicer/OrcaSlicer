@@ -76,6 +76,7 @@
 #include "fast_float/fast_float.h"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include "DeviceCore/DevFilamentBoxHeater.h"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/DevExtensionTool.h"
 #include "DeviceCore/DevExtruderSystem.h"
@@ -125,15 +126,6 @@ float string_to_float(const std::string& str_value) {
     float value = 0.0;
     fast_float::from_chars(str_value.c_str(), str_value.c_str() + str_value.size(), value);
     return value;
-}
-
-int get_tray_id_by_ams_id_and_slot_id(int ams_id, int slot_id)
-{
-    if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
-        return ams_id;
-    } else {
-        return ams_id * 4 + slot_id;
-    }
 }
 
 namespace {
@@ -297,8 +289,48 @@ wxString Slic3r::get_stage_string(int stage)
         return _L("Measuring Surface");
     case 58:
         return _L("Thermal Preconditioning for first layer optimization");
+    case 59:
+        return _L("Homing Blade Holder");
+    case 60:
+        return _L("Calibrating Camera Offset");
+    case 61:
+        return _L("Calibrating Blade Holder Position");
+    case 62:
+        return _L("Hotend Pick and Place Test");
+    case 63:
+        return _L("Waiting for the Chamber temperature to equalize");
+    case 64:
+        return _L("Preparing Hotend");
     case 65:
         return _L("Calibrating the detection position of nozzle clumping"); // N7
+    case 66:
+        return _L("Purifying the chamber air");
+    case 67:
+        return _L("Measuring Rotary Attachment");
+    case 68:
+        return _L("The toolhead moves above the purge chute");
+    case 69:
+        return _L("Cooling down the nozzle");
+    case 70:
+        return _L("The toolhead moves to the center of the heatbed");
+    case 71:
+        return _L("Active Arc Fitting");
+    case 72:
+        return _L("Hotend Type Detection");
+    case 73:
+        return _L("Build plate alignment detection");
+    case 74:
+        return _L("Heatbed surface foreign object detection");
+    case 75:
+        return _L("Heatbed underside foreign object detection");
+    case 76:
+        return _L("Pre-extrusion before printing");
+    case 77:
+        return _L("Preparing AMS");
+    case 82:
+        // Not named by Bambu. The H3C reports it before Flow Dynamics calibration lines: a timed
+        // countdown with the nozzle and bed held at a fixed temperature and the toolhead still.
+        return _L("Waiting for temperatures to settle");
     default:
         BOOST_LOG_TRIVIAL(info) << "stage = " << stage;
     }
@@ -405,6 +437,10 @@ static wxString _generate_nozzle_id(NozzleVolumeType nozzle_type, const std::str
         nozzle_id += "H";
         break;
     }
+    case NozzleVolumeType::nvtTPU285: {
+        nozzle_id += "T";
+        break;
+    }
     case NozzleVolumeType::nvtE3DHighFlow: {
         nozzle_id += "B";
         break;
@@ -430,6 +466,8 @@ NozzleVolumeType convert_to_nozzle_type(const std::string &str)
         res = NozzleVolumeType::nvtStandard;
     else if (str[1] == 'H')
         res = NozzleVolumeType::nvtHighFlow;
+    else if (str[1] == 'T')
+        res = NozzleVolumeType::nvtTPU285;
     else if (str[1] == 'B')
         res = NozzleVolumeType::nvtE3DHighFlow;
     return res;
@@ -1736,6 +1774,17 @@ int MachineObject::command_set_chamber(int temp)
     j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
     j["print"]["command"] = "set_ctt";
     j["print"]["ctt_val"] = temp;
+
+    return this->publish_json(j, 1);
+}
+
+int MachineObject::command_set_filament_box(int id, int temp)
+{
+    json j;
+    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    j["print"]["command"]     = "set_filament_box_temp";
+    j["print"]["id"]          = id;
+    j["print"]["temp"]        = temp;
 
     return this->publish_json(j, 1);
 }
@@ -3762,6 +3811,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
                         }
                         m_agent_toolheads = std::move(toolheads);
+                        m_filament_box_heaters = DevFilamentBoxHeater::Parse(jj);
 
                         if (jj.contains("chamber_temper")) {
                             if (jj["chamber_temper"].is_number()) {
@@ -4740,7 +4790,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 }
 
                                 if (this->is_support_new_auto_cali_method)
-                                    pa_calib_result.tray_id = get_tray_id_by_ams_id_and_slot_id(pa_calib_result.ams_id, pa_calib_result.slot_id);
+                                    pa_calib_result.tray_id = m_fila_system->GetCalibrationTrayId(pa_calib_result.ams_id, pa_calib_result.slot_id);
                                 else
                                     pa_calib_result.tray_id = (*it)["tray_id"].get<int>();
 

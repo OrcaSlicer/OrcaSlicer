@@ -1,6 +1,7 @@
 #include "WipeTowerEstimate.hpp"
 
 #include "libslic3r/Polygon.hpp"
+#include "PurgeTower.hpp"
 #include "WipeTower.hpp"
 #include "WipeTower2.hpp"
 #include "../ClipperUtils.hpp"
@@ -76,7 +77,7 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
     // holds it as ConfigOptionEnumGeneric, which a cast to ConfigOptionEnum<T> cannot see.
     const ConfigOption *wall_type  = option_of(config, "wipe_tower_wall_type");
     const ConfigOption *cone_angle = option_of(config, "wipe_tower_cone_angle");
-    const bool          cone       = tower_type == WipeTowerType::Type2 && wall_type != nullptr &&
+    const bool          cone       = purge_tower(tower_type).supports_cone_wall() && wall_type != nullptr &&
                          wall_type->getInt() == int(WipeTowerWallType::wtwCone) && cone_angle != nullptr;
     return WipeTower2::cone_base_polygon(width, depth, height, cone ? cone_angle->getFloat() : 0.);
 }
