@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <cfloat>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -59,8 +58,8 @@ static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, flo
 std::vector<SegmentChunk> make_segment_chunks(const std::vector<uint32_t>& segments, size_t split_at,
     const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius)
 {
-    // each chunk costs a test per frame, so there are never more than a few thousand
-    const size_t min_count = std::max<size_t>(256, segments.size() / 4096);
+    // a test costs about as much as drawing a few thousand segments, so smaller chunks cost more than they save
+    const size_t min_count = std::max<size_t>(2048, segments.size() / 2048);
     const size_t max_count = 2 * min_count;
 
     std::vector<SegmentChunk> chunks;
@@ -238,13 +237,13 @@ void SegmentCulling::set_chunks(std::vector<SegmentChunk>&& chunks)
     glsafe(glBindBuffer(GL_ARRAY_BUFFER, curr_array_buffer));
 }
 
-bool SegmentCulling::is_worth_it(size_t segments_count) const
+bool SegmentCulling::is_worth_it(size_t segments_count)
 {
 #ifdef __APPLE__
     // its OpenGL, on top of Metal, reads the tests back on the CPU before drawing what depends on them
     return false;
 #else
-    return !m_chunks.empty() && segments_count >= 100000;
+    return segments_count >= 1000000;
 #endif // __APPLE__
 }
 
@@ -279,6 +278,7 @@ void SegmentCulling::render(const DrawParams& params)
     const size_t range_last = params.range[0] + params.range[1];
     if (range_first == range_last)
         return;
+    assert(!m_chunks.empty());
 
     View& view = m_views[static_cast<size_t>(params.view)];
     read_back(view);

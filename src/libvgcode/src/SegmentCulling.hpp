@@ -73,9 +73,11 @@ public:
     void shutdown();
     void reset();
     void set_chunks(std::vector<SegmentChunk>&& chunks);
+    bool has_chunks() const { return !m_chunks.empty(); }
 
-    // Below this many segments, testing costs more than it saves.
-    bool is_worth_it(size_t segments_count) const;
+    // Whether to test that many segments: with fewer, it may cost more than it saves.
+    static bool is_worth_it(size_t segments_count);
+    // Needs the chunks.
     void render(const DrawParams& params);
 
     size_t size_in_bytes_cpu() const;

@@ -1446,7 +1446,8 @@ void ViewerImpl::update_enabled_entities()
     glsafe(glBufferData(GL_TEXTURE_BUFFER, m_enabled_options_tex_size, enabled_options.empty() ? nullptr : enabled_options.data(), GL_STATIC_DRAW));
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
 
-    m_segment_culling.set_chunks(make_segment_chunks(enabled_segments, m_enabled_opaque_segments_count, m_vertices, m_travels_radius, m_wipes_radius));
+    // of the previous list
+    m_segment_culling.reset();
 
     // their growth may have reserved up to twice their size
     enabled_segments.shrink_to_fit();
@@ -1478,6 +1479,10 @@ void ViewerImpl::update_enabled_range()
     m_visible_translucent_segments = in_range(m_enabled_segments, m_enabled_opaque_segments_count, m_enabled_segments.size());
     m_visible_options = in_range(m_enabled_options, 0, m_enabled_options.size());
     m_enabled_translucent_segments_count = m_visible_translucent_segments[1];
+
+    // made only once needed, as it takes longer than listing the segments
+    if (!m_segment_culling.has_chunks() && SegmentCulling::is_worth_it(std::max(m_visible_opaque_segments[1], m_visible_translucent_segments[1])))
+        m_segment_culling.set_chunks(make_segment_chunks(m_enabled_segments, m_enabled_opaque_segments_count, m_vertices, m_travels_radius, m_wipes_radius));
 
     // The reduced set is made along with the ranges, so switching to it costs no rebuild. Whatever the
     // mode leaves out, the layers at the bottom and top of the visible range are kept whole: they
@@ -2665,7 +2670,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 
     // ORCA: blending needs the segments behind others too; of the rest, the hidden ones are left out
     auto draw_range = [&](const IndexRange& range, SegmentCulling::EView view) {
-        if (translucent || use_reduced_set() || !m_segment_culling.is_worth_it(range[1])) {
+        if (translucent || use_reduced_set() || !SegmentCulling::is_worth_it(range[1])) {
             draw(range[0], range[1]);
             return;
         }

@@ -145,7 +145,8 @@ TEST_CASE("Runs of a few segments share a chunk", "[Libvgcode]")
         add_path(vertices, layer, EGCodeExtrusionRole::ExternalPerimeter, 0.0f, 10.0f, 4);
         add_path(vertices, layer, EGCodeExtrusionRole::InternalInfill, 1.0f, 10.0f, 4);
     }
-    CHECK(chunks_of(vertices, vertices.size()).size() < 100);
+    // a chunk of fewer than about two thousand segments costs more to test than to draw
+    CHECK(chunks_of(vertices, vertices.size()).size() <= vertices.size() / 2000);
 }
 
 TEST_CASE("A box is placed by the view and the clipping plane", "[Libvgcode]")

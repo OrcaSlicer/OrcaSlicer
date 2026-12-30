@@ -19,6 +19,9 @@ legend shows, the opacity of the colors or the thickness of the travels changes.
 `update_enabled_range()` finds the first and last entry within the visible range by binary search, and the shaders
 get where to start as `first_instance`.
 
+Listing the whole print makes a change in the legend slower than listing only the visible range would, most so
+with a few layers shown. That is the price of the sliders, which move far more often.
+
 The reduced set drawn while dragging, see [gcode-preview-dragging.md](gcode-preview-dragging.md), depends on the
 layers at the ends of the range, so it is still made for each step when that preference is on.
 
@@ -31,8 +34,11 @@ small, or visible toolpaths would go missing, so a change to the geometry in the
 
 A chunk is as good as its box is tight. Consecutive segments are close together, but the walls go around the whole
 layer: with an infill in the same chunk, that infill would always count as visible. Chunks therefore end where the
-layer or the role changes, except for runs too short to be worth one. Their size grows with the print, which keeps
-them to a few thousand at most.
+layer or the role changes, except for runs too short to be worth one. A test costs the GPU about as much as drawing
+a few thousand segments, so shorter runs than 2048 are joined until they reach that, except where a long run follows.
+Above four million segments that number grows with the print, which keeps the chunks to a few thousand at most.
+
+The chunks are made the first time that enough segments are visible to test them, and kept until the list changes.
 
 ## Drawing
 
@@ -49,9 +55,9 @@ picture, so a jump of the slider, a turn of the camera or a result that comes la
 
 Two things keep the cost of the tests down:
 
-- A test costs the GPU about as much as drawing a few thousand segments, so the hidden chunks are tested in groups of
-  up to 32. When any box of a group shows, the group is drawn, and its chunks are told apart in the next frames. Visible
-  chunks are tested every fourth frame, only to find out when they get hidden.
+- The hidden chunks are tested in groups of up to 32. When any box of a group shows, the group is drawn, and its
+  chunks are told apart in the next frames. Visible chunks are tested every fourth frame, only to find out when they
+  get hidden.
 - After a jump of the slider, the layers it uncovers are not among those drawn first, and everything below them would
   pass the test. The tests therefore go from the nearest chunks to the farthest, in steps of twice the size, drawing
   after each step: the first few layers hide the ones below them.
@@ -63,6 +69,8 @@ plane is open there and cannot be tested, so its chunk is drawn.
 
 - Translucent segments, which do not hide each other, in their own passes.
 - The reduced set.
-- Fewer than 100,000 segments, where the tests cost more than they save.
+- Fewer than a million visible segments. Whether testing them pays off depends on the print: it does for one dense
+  object, but not for several sparse ones, whose layers have few segments each. Either way it is a matter of a few
+  milliseconds.
 - macOS, whose OpenGL runs on top of Metal and brings the result of a query back to the CPU before it can draw what
   depends on it.
