@@ -171,6 +171,26 @@ TEST_CASE("Gradual infill pattern support", "[GradualInfill]") {
     CHECK(gradual_infill_spacing_factor(ipGyroid, "", AdaptiveInfillMode::Lobes) == 0.);
     // The mode is left set on patterns which have no adaptive density.
     CHECK(gradual_infill_spacing_factor(ipGrid, "", AdaptiveInfillMode::Lobes) > 0.);
+    // A density set by the template replaces the densified one.
+    for (InfillPattern pattern : { ipRectilinear, ipGrid, ipTriangles, ipCubic, ipGyroid })
+        for (const char *rotate_template : { "D5%", "0,90,d5%" }) {
+            CAPTURE(int(pattern), rotate_template);
+            CHECK(gradual_infill_spacing_factor(pattern, rotate_template, off) == 0.);
+        }
+}
+
+TEST_CASE("Gradual infill leaves a rotation template with its own density alone", "[GradualInfill]") {
+    Slic3r::Print print; Slic3r::Model model;
+    init_print({cube(20)}, print, model, {
+        { "sparse_infill_density",         10 },
+        { "sparse_infill_pattern",         "grid" },
+        { "sparse_infill_rotate_template", "D5%" },
+        { "top_shell_layers",              3 },
+        { "max_infill_bridge_length",      2 },
+    });
+    print.process();
+    for (const auto &layer : collect_overrides(print))
+        CHECK(layer.empty());
 }
 
 // The widest circle no extrusion of the layer reaches into, within its sparse infill area, must stay under the limit.
