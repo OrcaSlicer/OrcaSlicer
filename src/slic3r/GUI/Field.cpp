@@ -2893,6 +2893,7 @@ void ColourPicker::draw_bmp_btn()
         image.InitAlpha();
         memset(image.GetAlpha(), 0, image.GetWidth() * image.GetHeight());
         wxBitmap   bmp(std::move(image));
+        set_bitmap_text_scale(bmp, btn->GetDPIScaleFactor());
         wxMemoryDC dc(bmp);
         if (!dc.IsOk()) return bmp;
         wxGCDC dc2(dc);

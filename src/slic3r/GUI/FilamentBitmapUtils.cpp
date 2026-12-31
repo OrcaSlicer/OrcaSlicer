@@ -37,6 +37,7 @@
 #include "I18N.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/StateColor.hpp"
+#include "wxExtensions.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -644,6 +645,7 @@ void draw_mixed_gradient_plot(wxDC& raw_dc, const wxSize& canvas,
         return;
 
     wxBitmap buf(canvas);
+    set_bitmap_text_scale(buf, raw_dc.GetContentScaleFactor());
     wxMemoryDC memdc(buf);
     memdc.SetBackground(wxBrush(theme.background));
     memdc.Clear();

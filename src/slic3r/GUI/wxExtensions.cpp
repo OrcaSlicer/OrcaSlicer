@@ -532,6 +532,13 @@ wxBitmap create_scaled_bitmap2(const std::string& bmp_name_in, Slic3r::GUI::Bitm
 }
 
 
+void set_bitmap_text_scale([[maybe_unused]] wxBitmap& bmp, [[maybe_unused]] double scale)
+{
+#ifdef __WXMSW__
+    bmp.SetScaleFactor(scale);
+#endif
+}
+
 wxBitmap* get_default_extruder_color_icon(bool thin_icon/* = false*/)
 {
     static Slic3r::GUI::BitmapCache bmp_cache;
@@ -557,12 +564,14 @@ wxBitmap* get_default_extruder_color_icon(bool thin_icon/* = false*/)
             // there is no neede to scale created solid bitmap
         wxColor clr(255, 255, 255, 0);
         bitmap = bmp_cache.insert(bitmap_key, wxBitmap(icon_width, icon_height));
+        set_bitmap_text_scale(*bitmap, win->GetDPIScaleFactor());
         dc.SelectObject(*bitmap);
         dc.SetBackground(wxBrush(clr));
         dc.Clear();
         dc.SetBrush(wxBrush(clr));
         dc.SetPen(*wxGREY_PEN);
-        auto size = dc.GetTextExtent(wxString(label));
+        label = Slic3r::GUI::WxFontUtils::fit_text_width(label, icon_width, dc);
+        auto size = dc.GetTextExtent(label);
         dc.SetTextForeground(clr.GetLuminance() < 0.51 ? *wxWHITE : *wxBLACK);
         dc.DrawText(label, (icon_width - size.x) / 2, (icon_height - size.y) / 2);
         dc.SelectObject(wxNullBitmap);

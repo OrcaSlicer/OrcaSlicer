@@ -24,6 +24,7 @@
 #include <wx/scrolwin.h>
 #include <vector>
 #include "slic3r/GUI/MsgDialog.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
 #include "DeviceCore/DevExtruderSystem.h"
 #include <string>
 #include <algorithm>
@@ -273,6 +274,7 @@ void DevicePickItem::render(wxDC& dc)
     wxSize     size = GetSize();
     wxMemoryDC memdc;
     wxBitmap   bmp(size.x, size.y);
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     memdc.SelectObject(bmp);
     memdc.Blit({ 0, 0 }, size, &dc, { 0, 0 });
 

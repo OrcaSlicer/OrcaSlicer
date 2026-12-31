@@ -886,6 +886,8 @@ wxDisplay(win).GetClientArea();                              // Right (or check 
   wxBitmap bmp; bmp.CreateWithDIPSize(wxSize(24, 24), GetDPIScaleFactor());   // Right
   wxMemoryDC mdc(bmp); mdc.SetFont(Label::Body_12);        //        text at 144 PPI
   ```
+  For a back buffer of physical size, call `set_bitmap_text_scale(bmp, GetDPIScaleFactor())` (`wxExtensions.hpp`)
+  before selecting it; it does nothing off MSW.
   Cite: [source] `src/msw/dcmemory.cpp` `wxMemoryDCImpl::DoSelect`, `wxMemoryDCImpl::SetFont`;
   `src/slic3r/GUI/wxExtensions.cpp` `get_extruder_color_icon` (`SetScaleFactor` before
   `SelectObject`).

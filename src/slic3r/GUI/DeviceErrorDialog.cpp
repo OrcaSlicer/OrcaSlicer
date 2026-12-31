@@ -197,6 +197,7 @@ wxBitmap DeviceErrorDialog::make_placeholder_image(const wxString& text)
     const int h = FromDIP(180);
 
     wxBitmap bmp(wxSize(w, h));
+    set_bitmap_text_scale(bmp, GetDPIScaleFactor());
     wxMemoryDC dc(bmp);
     dc.SetBackground(wxBrush(wxColour(238, 238, 238)));
     dc.Clear();
