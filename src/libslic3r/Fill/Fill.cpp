@@ -139,6 +139,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
         
         int    repeats         = 0;                     // metacommand repeats counter
         bool   cyclic_repeats  = false;
+        bool   has_end_value   = false;                 // the instruction sets an absolute end value, as in "90A220"
         int    divider_steps   = 0;                     // the number of steps of the divisor
         
         double angle_start     = 0.;                    // the initial position of the angle for the current range
@@ -178,10 +179,15 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             return Flow::rounded_rectangle_extrusion_spacing(float(line_width), float(object->config().layer_height.value)) / density_start;
         };
 
+        // The lines that share the density of the d-mark.
+        auto shared_lines = [](double lines) { return lines > 0. ? lines : 1.; };
+
         auto update_values = [&](bool has_repeats) {
             angle_start     += angle_add;
             shift_start     += rotate_point_CW(fixed_infill_angle, shift_add) + rotate_point_CW(fixed_infill_angle + angle_start, shift_dir);
             density_start   += density_add;
+            if (density_form >= 2) // d-mark: the total density stays the same
+                density_start *= shared_lines(multiline_start) / shared_lines(multiline_start + multiline_add);
             multiline_start += multiline_add;
             if (density_form != 1)
                 multiline_last += multiline_add;
@@ -195,6 +201,16 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             }
         };
 
+        // The first absolute value of an instruction is the start of its range, a later one is the end.
+        auto set_absolute = [&](bool &is_set, double value, double &start, double &add) {
+            if (is_set) {
+                add           = value - start;
+                has_end_value = true;
+            } else
+                start = value;
+            is_set = true;
+        };
+
         auto update_multiline = [&](int multiline_round, double multiline_value) {
             return (!multiline_round) ? round(multiline_value) : ((multiline_round > 0) ? ceil(multiline_value) : floor(multiline_value));
         };
@@ -203,7 +219,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             fill_z = object->get_layer(i)->print_z;
             if (limit_fill_z <= object->get_layer(i)->bottom_z() + EPSILON) {
                 if (repeats-- > 0) { // if repeats >0 then restore parameters for new iteration
-                    if (cyclic_repeats)
+                    if (cyclic_repeats && !has_end_value)
                         update_values(true);
                     if (divider_steps) {
                         start_fill_z = limit_fill_z;
@@ -227,6 +243,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                         if (stop[t] < 2) {    // validate only non-dumb commands
                             is_negative   = false;
+                            has_end_value = false;
 
      
                             Vec2d shift_abs(0., 0.);        // absolute XY-position accumulator
@@ -234,6 +251,10 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                             Vec2d shift_rel(0., 0.);        // relative shift accumulator
                             Vec2d shift_rel2(0., 0.);       // relative shift accumulator for infill vector
                             bool has_abs_shift = false;     // has set of absolute XY-position
+
+                            // Which absolute values the instruction has already set
+                            bool has_abs_X = false, has_abs_Y = false, has_abs_x = false, has_abs_y = false;
+                            bool has_abs_angle = false, has_abs_density = false, has_abs_multiline = false;
 
                             for (;;) {
                                 bool   is_abs_shift      = false;
@@ -305,9 +326,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                                     if (zone_mark == 'X') { // get X shift
                                         if (is_abs_shift) {
-                                            shift_abs[0] += shift_value;
+                                            set_absolute(has_abs_X, shift_value, shift_abs[0], shift_rel[0]);
                                             if (y_sign)
-                                                shift_abs[1] += shift_value * y_sign;
+                                                set_absolute(has_abs_Y, shift_value * y_sign, shift_abs[1], shift_rel[1]);
                                         } else {
                                             shift_rel[0] += shift_value;
                                             if (y_sign)
@@ -315,9 +336,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
                                     } else if (zone_mark == 'x') { // get relative X shift
                                         if (is_abs_shift) {
-                                            shift_abs2[0] += shift_value;
+                                            set_absolute(has_abs_x, shift_value, shift_abs2[0], shift_rel2[0]);
                                             if (y_sign)
-                                                shift_abs2[1] += shift_value * y_sign;
+                                                set_absolute(has_abs_y, shift_value * y_sign, shift_abs2[1], shift_rel2[1]);
                                         } else {
                                             shift_rel2[0] += shift_value;
                                             if (y_sign)
@@ -325,12 +346,12 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
                                     } else if (zone_mark == 'Y') { // get Y shift
                                         if (is_abs_shift)
-                                            shift_abs[1] += shift_value;
+                                            set_absolute(has_abs_Y, shift_value, shift_abs[1], shift_rel[1]);
                                         else
                                             shift_rel[1] += shift_value;
                                     } else if (zone_mark == 'y') { // get relative Y shift
                                         if (is_abs_shift)
-                                            shift_abs2[1] += shift_value;
+                                            set_absolute(has_abs_y, shift_value, shift_abs2[1], shift_rel2[1]);
                                         else
                                             shift_rel2[1] += shift_value;
                                     }
@@ -387,7 +408,14 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
 
                                         if (!multiline_empty) { // only multiline is set
+                                            if (is_abs_multiline && has_abs_multiline) { // the end value, as a step from the start
+                                                is_abs_multiline = false;
+                                                has_end_value    = true;
+                                                multiline_value -= multiline_start;
+                                                multiline_add    = 0.;
+                                            }
                                             if (is_abs_multiline) { // if absolute
+                                                has_abs_multiline = true;
                                                 if (zone_mark == 'D') {
                                                     if (multiline_round)
                                                         multiline_value = update_multiline(multiline_round, multiline_value);
@@ -418,9 +446,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                             multiline_start = update_multiline(multiline_round, multiline_start);
                                         if (is_abs_density) {
                                             if (zone_mark == 'D') {
-                                                density_start = density_value;
+                                                set_absolute(has_abs_density, density_value, density_start, density_add);
                                             } else // zone_mark == 'd'
-                                                density_start = density_value / multiline_start;
+                                                set_absolute(has_abs_density, density_value / multiline_start, density_start, density_add);
                                         } else { // if relative density
                                             if (zone_mark == 'D') {
                                                 density_add += density_value;
@@ -463,7 +491,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                     }
                                     angle_value = Geometry::deg2rad(angle_value);
                                     if (is_abs_angle)
-                                        angle_start = angle_value;
+                                        set_absolute(has_abs_angle, angle_value, angle_start, angle_add);
                                     else
                                         angle_add += angle_value;
                                 } else
@@ -653,9 +681,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             params.density /= multiline_current;
             multiline_param = round(multiline_last);
         } else if (density_form == 2) 
-            params.density /= std::max(multiline_param, 1.);
+            params.density *= shared_lines(multiline_start) / std::max(multiline_param, 1.);
         else if (density_form == 3)
-            params.density /= multiline_current;
+            params.density *= shared_lines(multiline_start) / multiline_current;
 
         // Make sure that the resulting density is within the range of EPSILON to 100%.
         // Values outside this range will be produced within these limits.

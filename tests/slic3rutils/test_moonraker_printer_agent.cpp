@@ -351,6 +351,8 @@ public:
     {
         m_tls_context.use_certificate_chain(net::buffer(std::string_view(TEST_CERTIFICATE)));
         m_tls_context.use_private_key(net::buffer(std::string_view(TEST_PRIVATE_KEY)), ssl::context::pem);
+        beast::error_code ec;
+        m_acceptor.set_option(net::socket_base::receive_buffer_size(RECEIVE_BUFFER_SIZE), ec);
         m_accept_thread = std::thread([this] { accept_loop(); });
     }
 
@@ -678,6 +680,7 @@ private:
             m_acceptor.accept(socket, ec);
             if (ec || m_stopping)
                 return;
+            socket.set_option(net::socket_base::receive_buffer_size(RECEIVE_BUFFER_SIZE), ec);
             m_connections.emplace_back(
                 [this, ioc = std::move(ioc), socket = std::move(socket)]() mutable { serve(*ioc, std::move(socket)); });
         }
@@ -1078,6 +1081,8 @@ private:
         std::string                           name;
         std::chrono::steady_clock::time_point time;
     };
+
+    static constexpr int RECEIVE_BUFFER_SIZE = 4096;
 
     const nlohmann::json KLIPPER_AWAY = {{"code", 503}, {"message", "Klippy Host not connected"}};
 
@@ -3371,7 +3376,7 @@ TEST_CASE("A command the printer has read counts as taken when the connection br
 TEST_CASE("A command that was not sent as a whole did not reach the printer", "[MoonrakerPrinterAgent][Command]")
 {
     CommandFixture f;
-    // The fake printer reads no body over 1 MiB: it hangs up once it has seen the size. This one fits into no socket buffer.
+    // The fake printer reads no body over 1 MiB: it hangs up once it has seen the size. This one does not fit into the fake printer's receive buffer.
     const nlohmann::json reply = f.ask("print", {{"command", "gcode_line"}, {"param", std::string(std::size_t(16) << 20, ' ')}});
     CHECK(reply == refusal_of(1, "print", "gcode_line", -1, "cannot reach the printer"));
     CHECK(f.printer.scripts().empty());
