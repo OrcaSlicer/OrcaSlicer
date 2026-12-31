@@ -37,7 +37,7 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/StaticLine.hpp"
-#include <slic3r/GUI/Widgets/LabeledCheckBox.hpp>
+#include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
 #include "libslic3r/Utils.hpp"
 #include <cmath>
 #include "libslic3r/Point.hpp"
@@ -423,7 +423,7 @@ static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& p
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
 
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, preset_name);
-    checkbox->SetName(preset_name);  // so automation finds the row by the text beside the box
+    checkbox->SetName(preset_name);  // so automation finds the row by its name
     checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, preset));
@@ -435,7 +435,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, std::string &compatible_pri
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
     const wxString printer_name = wxString::FromUTF8(compatible_printer);
     LabeledCheckBox *checkbox = new LabeledCheckBox(parent, printer_name);
-    checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
+    checkbox->SetName(printer_name);  // so automation finds the row by its name
     checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
     sizer->Add(checkbox, 0, 0, 0);
     ptinter_compatible_filament_preset[checkbox] = std::make_pair(compatible_printer, preset);
@@ -447,7 +447,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, wxString &preset_name, std:
     wxBoxSizer *sizer    = new wxBoxSizer(wxHORIZONTAL);
 
     LabeledCheckBox *checkbox = new LabeledCheckBox(parent, preset_name);
-    checkbox->SetName(preset_name); // so automation finds the row by the text beside the box
+    checkbox->SetName(preset_name); // so automation finds the row by its name
     checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, into_u8(preset_name)));
@@ -541,7 +541,7 @@ static wxBoxSizer *create_select_filament_preset_checkbox(wxWindow *            
     wxBoxSizer*      v_sizer  = new wxBoxSizer(wxVERTICAL);
     const wxString printer_name = wxString::FromUTF8(compatible_printer);
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, printer_name);
-    checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
+    checkbox->SetName(printer_name);  // so automation finds the row by its name
     checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
 
     ComboBox *    combobox        = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, parent->FromDIP(wxSize(250, 24)), 0, nullptr, wxCB_READONLY);
@@ -3909,7 +3909,7 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
                 }
                 m_serial_text->SetLabel(_L("Only printer names with changed process presets will be displayed,\nand all user process presets in each printer name you select will be exported as a ZIP archive."));
             }
-            
+
             update_dialog_size(this, m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
             this->Thaw();
         } else {
