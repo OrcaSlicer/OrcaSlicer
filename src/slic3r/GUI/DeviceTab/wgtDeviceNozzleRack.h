@@ -347,7 +347,7 @@ private:
         bool     ext     = false; // the bound slot is a virtual tray (Studio "Ext")
         bool     tray    = false; // filament present in the bound slot
         bool     feed    = false; // filament at the hotend inlet
-        bool     readonly = false; // the slot's filament settings can be viewed but not changed
+        bool     readonly = false; // the slot's filament can be viewed but not changed
         int      dryer   = -1;    // key of the dryer zone holding the bound slot, -1 none
         wxColour colour;
         wxString name;
@@ -356,7 +356,7 @@ private:
         std::string ams_id;  // bound slot, as the AMS load/unload flow names it
         std::string slot_id;
 
-        // an external spool can be set even when it is empty, as in AMSLib
+        // an external spool can be set even when it is empty
         bool has_settings() const { return bound && (ext || tray); }
     };
     struct DryerInfo
@@ -384,8 +384,8 @@ private:
     std::function<void(const std::string&)> m_on_dryer;
     std::vector<std::pair<wxRect, std::string>> m_dryer_rects;     // box (with its chip) -> AMS id
     std::function<void(const std::string&, const std::string&)> m_on_edit;
-    bool                   m_edit_sent = false;    // the last press opened the filament settings
-    std::vector<wxRect>    m_edit_rects;           // edit icon of each card, empty when it has none
+    bool                   m_edit_sent = false;    // the last press asked for the filament settings
+    std::vector<wxRect>    m_edit_rects;           // click area of each card's edit icon, empty when it has none
     ScalableBitmap         m_edit_icon;
     ScalableBitmap         m_readonly_icon;
 };

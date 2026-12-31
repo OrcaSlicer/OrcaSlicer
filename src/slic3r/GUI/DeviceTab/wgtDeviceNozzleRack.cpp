@@ -737,6 +737,7 @@ int wgtDeviceRackFilament::HitTestCard(const wxPoint& pt) const
 
 void wgtDeviceRackFilament::OnLeftDown(wxMouseEvent& evt)
 {
+    // a double-click asks for the filament settings only once
     const bool edit_sent = std::exchange(m_edit_sent, false) && evt.LeftDClick();
     const int idx = HitTestCard(evt.GetPosition());
     if (idx < 0 && m_on_dryer) { // the dryer box or its chip, outside the cards
@@ -944,7 +945,7 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
             dc.DrawCircle(scx, scy, FromDIP(8));
         }
 
-        // name strip: the filament type on the left, the edit icon on the right
+        // name strip
         const int strip_h = FromDIP(26);
         const int strip_y = rc.GetBottom() - strip_h;
         const int name_x  = rc.x + FromDIP(6);
