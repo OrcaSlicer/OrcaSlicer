@@ -4967,11 +4967,7 @@ wxPanel *PresetTree::get_preset_tree(std::pair<std::string, std::vector<std::sha
     sizer->Add(get_root_item(panel, printer_name), 0, wxEXPAND, 0);
     int child_count = printer_and_presets.second.size();
     for (int i = 0; i < child_count; i++) {
-        if (i == child_count - 1) {
-            sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, true) , 0, wxEXPAND | wxBOTTOM, parent->FromDIP(5));
-        } else {
-            sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, false), 0, wxEXPAND | wxBOTTOM, parent->FromDIP(5));
-        }
+        sizer->Add(get_child_item(panel, printer_and_presets.second[i], printer_name, i, i == child_count - 1) , 0, wxEXPAND);
     }
     panel->SetSizerAndFit(sizer);
     return panel;
@@ -4985,7 +4981,7 @@ wxPanel *PresetTree::get_root_item(wxPanel *parent, const std::string &printer_n
     panel->SetBackgroundColour(backgroundColor);
     wxStaticText *preset_name = new wxStaticText(panel, wxID_ANY, from_u8(printer_name));
     set_text_style(preset_name, Label::Head_13);
-    sizer->Add(preset_name, 0, wxEXPAND | wxBOTTOM, parent->FromDIP(5));
+    sizer->Add(preset_name, 0, wxEXPAND | wxTOP | wxBOTTOM, parent->FromDIP(5));
     panel->SetSizer(sizer);
 
     return panel;
@@ -5023,13 +5019,13 @@ wxPanel *PresetTree::get_child_item(wxPanel *parent, std::shared_ptr<Preset> pre
     Button *edit_preset_btn = new Button(panel, _L("Edit"));
     edit_preset_btn->SetStyle(ButtonStyle::Regular, ButtonType::Window);
     //edit_preset_btn->Hide();
-    sizer->Add(edit_preset_btn, 0, wxALL | wxALIGN_CENTER_VERTICAL, 0);
+    sizer->Add(edit_preset_btn, 0, wxALIGN_CENTER_VERTICAL | wxALL, parent->FromDIP(2));
 
     Button *del_preset_btn = new Button(panel, _L("Delete"));
     del_preset_btn->SetStyle(base_id_error ? ButtonStyle::Confirm : ButtonStyle::Alert, ButtonType::Window);
 
     //del_preset_btn->Hide();
-    sizer->Add(del_preset_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, parent->FromDIP(5));
+    sizer->Add(del_preset_btn , 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM | wxLEFT, parent->FromDIP(2));
 
     edit_preset_btn->Bind(wxEVT_BUTTON, [this, printer_name, preset_index](wxCommandEvent &e) {
         wxGetApp().CallAfter([this, printer_name, preset_index]() { edit_preset(printer_name, preset_index); });
