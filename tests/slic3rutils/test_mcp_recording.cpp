@@ -10,6 +10,7 @@
 #include "slic3r/GUI/Mcp/McpPaths.hpp"
 #include "slic3r/GUI/Mcp/McpRecorder.hpp"
 #include "slic3r/GUI/Mcp/MkvWriter.hpp"
+#include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/GUI/Mcp/RecordingSettings.hpp"
 #include "slic3r/GUI/Mcp/RecordingSink.hpp"
 #include "slic3r/GUI/Mcp/ScreenCapture.hpp"
@@ -1194,9 +1195,9 @@ TEST_CASE("captions name what a call acts on and never show secrets", "[Mcp][Rec
     CHECK(caption_detail("action_run", {{"id", "orca_command:obj_arrange:orca"}}) == "object_arrange");
     CHECK(caption_detail("action_run", {{"id", "orca_command:undo:orca"}, {"args", {{"history", "design"}}}}) == "undo history: design");
     CHECK(caption_detail("webview_run_javascript", {{"code", "login('s3cret')"}}).empty());
-    CHECK(is_sensitive_key("printhost_apikey"));
-    CHECK(is_sensitive_key("cloud_Token"));
-    CHECK_FALSE(is_sensitive_key("layer_height"));
+    CHECK(is_secret_key("printhost_apikey"));
+    CHECK(is_secret_key("cloud_Token"));
+    CHECK_FALSE(is_secret_key("layer_height"));
 }
 
 // ---- encoding ------------------------------------------------------------------------------------------------------
