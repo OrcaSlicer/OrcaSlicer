@@ -8,6 +8,7 @@
 
 #include "slic3r/GUI/Jobs/JobErrorText.hpp"
 #include "slic3r/Utils/AgentResult.hpp"
+#include "slic3r/Utils/BBLResultCodes.hpp"
 #include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 
@@ -18,8 +19,10 @@ using Slic3r::GUI::reported_error_text;
 
 static std::string print_text(int code, bool through_orca_cloud = false)
 {
-    return job_error_text(agent_result_from_code(code), JobTextKind::Print, through_orca_cloud);
+    return job_error_text(agent_result_from_bambu(code), JobTextKind::Print, through_orca_cloud);
 }
+
+static AgentReport report(int code) { return {agent_result_from_bambu(code).error, code, ""}; }
 
 static bool says(const std::string& text, const char* words) { return text.find(words) != std::string::npos; }
 
@@ -56,10 +59,62 @@ TEST_CASE("Every code of a print job has a meaning", "[AgentResult]")
     }));
     for (const int code : codes) {
         CAPTURE(code);
-        const AgentResult result = agent_result_from_code(code);
+        const AgentResult result = agent_result_from_bambu(code);
         CHECK(result.error == error);
         CHECK(result.native_code == code);
     }
+}
+
+// The numbers are equal too: users quote them, and Python agents return them.
+TEST_CASE("The plug-in's codes are translated to Orca's", "[AgentResult]")
+{
+    const auto [bambu, orca] = GENERATE(table<int, int>({
+        {BAMBU_NETWORK_SUCCESS, ORCA_NETWORK_SUCCESS},
+        {BAMBU_NETWORK_ERR_INVALID_HANDLE, ORCA_NETWORK_ERR_INVALID_HANDLE},
+        {BAMBU_NETWORK_ERR_CONNECT_FAILED, ORCA_NETWORK_ERR_CONNECT_FAILED},
+        {BAMBU_NETWORK_ERR_SEND_MSG_FAILED, ORCA_NETWORK_ERR_SEND_MSG_FAILED},
+        {BAMBU_NETWORK_ERR_BIND_FAILED, ORCA_NETWORK_ERR_BIND_FAILED},
+        {BAMBU_NETWORK_ERR_PUT_SETTING_FAILED, ORCA_NETWORK_ERR_PUT_SETTING_FAILED},
+        {BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED, ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED},
+        {BAMBU_NETWORK_ERR_DEL_SETTING_FAILED, ORCA_NETWORK_ERR_DEL_SETTING_FAILED},
+        {BAMBU_NETWORK_ERR_FILE_NOT_EXIST, ORCA_NETWORK_ERR_FILE_NOT_EXIST},
+        {BAMBU_NETWORK_ERR_FILE_OVER_SIZE, ORCA_NETWORK_ERR_FILE_OVER_SIZE},
+        {BAMBU_NETWORK_ERR_CHECK_MD5_FAILED, ORCA_NETWORK_ERR_CHECK_MD5_FAILED},
+        {BAMBU_NETWORK_ERR_TIMEOUT, ORCA_NETWORK_ERR_TIMEOUT},
+        {BAMBU_NETWORK_ERR_CANCELED, ORCA_NETWORK_ERR_CANCELED},
+        {BAMBU_NETWORK_ERR_INVALID_RESULT, ORCA_NETWORK_ERR_INVALID_RESULT},
+        {BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED, ORCA_NETWORK_ERR_FTP_UPLOAD_FAILED},
+        {BAMBU_NETWORK_ERR_GET_RATING_ID_FAILED, ORCA_NETWORK_ERR_GET_RATING_ID_FAILED},
+        {BAMBU_NETWORK_ERR_OPEN_FILE_FAILED, ORCA_NETWORK_ERR_OPEN_FILE_FAILED},
+        {BAMBU_NETWORK_ERR_PARSE_CONFIG_FAILED, ORCA_NETWORK_ERR_PARSE_CONFIG_FAILED},
+        {BAMBU_NETWORK_ERR_NO_CORRESPONDING_BUCKET, ORCA_NETWORK_ERR_NO_CORRESPONDING_BUCKET},
+        {BAMBU_NETWORK_ERR_BIND_CREATE_SOCKET_FAILED, ORCA_NETWORK_ERR_BIND_CREATE_SOCKET_FAILED},
+        {BAMBU_NETWORK_ERR_BIND_SOCKET_CONNECT_FAILED, ORCA_NETWORK_ERR_BIND_SOCKET_CONNECT_FAILED},
+        {BAMBU_NETWORK_ERR_BIND_PUBLISH_LOGIN_REQUEST, ORCA_NETWORK_ERR_BIND_PUBLISH_LOGIN_REQUEST},
+        {BAMBU_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT, ORCA_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT},
+        {BAMBU_NETWORK_ERR_BIND_GET_CLOUD_TICKET_TIMEOUT, ORCA_NETWORK_ERR_BIND_GET_CLOUD_TICKET_TIMEOUT},
+        {BAMBU_NETWORK_ERR_BIND_POST_TICKET_TO_CLOUD_FAILED, ORCA_NETWORK_ERR_BIND_POST_TICKET_TO_CLOUD_FAILED},
+        {BAMBU_NETWORK_ERR_BIND_PARSE_LOGIN_REPORT_FAILED, ORCA_NETWORK_ERR_BIND_PARSE_LOGIN_REPORT_FAILED},
+        {BAMBU_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED, ORCA_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED},
+        {BAMBU_NETWORK_ERR_BIND_RECEIVE_LOGIN_REPORT_TIMEOUT, ORCA_NETWORK_ERR_BIND_RECEIVE_LOGIN_REPORT_TIMEOUT},
+        {BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED, ORCA_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED},
+        {BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
+        {BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED, ORCA_NETWORK_ERR_PRINT_UPLOAD_FAILED},
+        {BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED, ORCA_NETWORK_ERR_PRINT_START_FAILED},
+        {BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED, ORCA_NETWORK_ERR_SEND_UPLOAD_FAILED},
+    }));
+    CAPTURE(bambu);
+    CHECK(orca_code_from_bambu(bambu) == orca);
+    CHECK(orca == bambu);
+}
+
+TEST_CASE("A code only the plug-in has means something only as the plug-in's", "[AgentResult]")
+{
+    CHECK(orca_code_from_bambu(BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST);
+    CHECK(agent_result_from_bambu(BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST).error == AgentError::FileNotFound);
+    CHECK(agent_result_from_code(BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST).error == AgentError::Unknown);
+    CHECK(orca_code_from_bambu(42) == 42); // a percentage
+    CHECK(agent_result_from_bambu(1).ok());
 }
 
 TEST_CASE("A code without a meaning is an unknown error that keeps its number", "[AgentResult]")
@@ -138,12 +193,12 @@ TEST_CASE("The text of a failed job names its cause", "[AgentResult]")
     for (const int code : {-20, -2030, -2110, -2130, -3030, -3100}) {
         CAPTURE(code);
         CHECK(says(print_text(code), "upload failed"));
-        CHECK(says(reported_error_text({code, ""}), "upload failed"));
+        CHECK(says(reported_error_text(report(code)), "upload failed"));
     }
 
     // Only an upload that is known to go over FTP mentions it.
-    CHECK(says(print_text(BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED), "ftp"));
-    const std::string http_upload = job_error_text({AgentError::UploadFailed, BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED}, JobTextKind::Print, false);
+    CHECK(says(print_text(ORCA_NETWORK_ERR_PRINT_UPLOAD_FAILED), "ftp"));
+    const std::string http_upload = job_error_text({AgentError::UploadFailed, ORCA_NETWORK_ERR_PRINT_UPLOAD_FAILED}, JobTextKind::Print, false);
     CHECK_FALSE(says(http_upload, "ftp"));
     CHECK(says(http_upload, "upload failed"));
 
@@ -152,7 +207,7 @@ TEST_CASE("The text of a failed job names its cause", "[AgentResult]")
         CAPTURE(code);
         CHECK(says(print_text(code), "Failed to send the print job"));
     }
-    CHECK(says(print_text(BAMBU_NETWORK_ERR_FILE_OVER_SIZE, true), "200 MiB"));
+    CHECK(says(print_text(ORCA_NETWORK_ERR_FILE_OVER_SIZE, true), "200 MiB"));
 }
 
 TEST_CASE("A print and a stored print say what a send leaves general", "[AgentResult]")
@@ -162,7 +217,7 @@ TEST_CASE("A print and a stored print say what a send leaves general", "[AgentRe
         {ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, "does not support"},
     }));
     CAPTURE(code);
-    const AgentResult result = agent_result_from_code(code);
+    const AgentResult result = agent_result_from_bambu(code);
     CHECK(says(job_error_text(result, JobTextKind::Print, false), words));
     CHECK(says(job_error_text(result, JobTextKind::PrintStored, false), words));
     CHECK(says(job_error_text(result, JobTextKind::Send, false), "Failed to send the print job"));
@@ -170,16 +225,16 @@ TEST_CASE("A print and a stored print say what a send leaves general", "[AgentRe
 
 TEST_CASE("The panel words a reported error by its cause", "[AgentResult]")
 {
-    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE, ""}), "too large"));
-    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST, ""}), "Print file not found"));
-    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED, ""}), "via FTP"));
-    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_FILE_OVER_SIZE, ""}), "Bambu Lab server"));
-    CHECK(says(reported_error_text({-7033, ""}), "Bambu Lab server"));
+    CHECK(says(reported_error_text(report(BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE)), "too large"));
+    CHECK(says(reported_error_text(report(BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST)), "Print file not found"));
+    CHECK(says(reported_error_text(report(ORCA_NETWORK_ERR_PRINT_UPLOAD_FAILED)), "via FTP"));
+    CHECK(says(reported_error_text(report(ORCA_NETWORK_ERR_FILE_OVER_SIZE)), "Bambu Lab server"));
+    CHECK(says(reported_error_text(report(-7033)), "Bambu Lab server"));
 }
 
 TEST_CASE("The text of a failed start depends on what the job did before it", "[AgentResult]")
 {
-    const AgentResult start = agent_result_from_code(BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    const AgentResult start = agent_result_from_code(ORCA_NETWORK_ERR_PRINT_START_FAILED);
     CHECK(says(job_error_text(start, JobTextKind::Print, false), "The file was uploaded"));
     CHECK(job_error_text(start, JobTextKind::PrintStored, false) == "The print could not be started.");
     CHECK(says(job_error_text(start, JobTextKind::Send, false), "Failed to send the print job"));

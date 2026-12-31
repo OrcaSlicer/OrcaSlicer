@@ -104,7 +104,7 @@ void BindJob::process(Ctl &ctl)
 
             if (code != 0) {
                 msg = _u8L("Login failed");
-                if (code == BAMBU_NETWORK_ERR_TIMEOUT) {
+                if (code == ORCA_NETWORK_ERR_TIMEOUT) {
                     msg += _u8L("Please check the printer network connection.");
                 }
             }
@@ -115,7 +115,7 @@ void BindJob::process(Ctl &ctl)
     if (result < 0) {
         BOOST_LOG_TRIVIAL(info) << "login: result = " << result;
 
-        if (result_code == BAMBU_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED || result_code == BAMBU_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT) {
+        if (result_code == ORCA_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED || result_code == ORCA_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT) {
             int         error_code;
 
             try

@@ -1125,7 +1125,7 @@ void MediaFilePanel::printStoredFile(size_t index)
         m_print_plates_pending = false;
         if (m_machine != machine)
             return;
-        if (result != BAMBU_NETWORK_SUCCESS) {
+        if (result != ORCA_NETWORK_SUCCESS) {
             MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
             return;
         }
@@ -1149,7 +1149,7 @@ void MediaFilePanel::printStoredFile(size_t index)
                 answer(result, std::move(meta));
             });
         }).native_code;
-    if (sent != BAMBU_NETWORK_SUCCESS && m_print_plates_pending) {
+    if (sent != ORCA_NETWORK_SUCCESS && m_print_plates_pending) {
         m_print_plates_pending = false;
         MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
     }

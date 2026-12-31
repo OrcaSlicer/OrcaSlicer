@@ -1,5 +1,6 @@
 #include "BBLCloudServiceAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
+#include "BBLResultCodes.hpp"
 #include "PrinterCommLogger.hpp"
 
 #include <boost/log/trivial.hpp>
@@ -837,7 +838,7 @@ int BBLCloudServiceAgent::put_model_mall_rating(int design_id, int score, std::s
     auto agent = plugin.get_agent();
     auto func = plugin.get_put_model_mall_rating();
     if (func && agent) {
-        return func(agent, design_id, score, content, images, http_code, http_error);
+        return orca_code_from_bambu(func(agent, design_id, score, content, images, http_code, http_error));
     }
     return -1;
 }
@@ -859,7 +860,7 @@ int BBLCloudServiceAgent::put_rating_picture_oss(std::string& config, std::strin
     auto agent = plugin.get_agent();
     auto func = plugin.get_put_rating_picture_oss();
     if (func && agent) {
-        return func(agent, config, pic_oss_path, model_id, profile_id, http_code, http_error);
+        return orca_code_from_bambu(func(agent, config, pic_oss_path, model_id, profile_id, http_code, http_error));
     }
     return -1;
 }

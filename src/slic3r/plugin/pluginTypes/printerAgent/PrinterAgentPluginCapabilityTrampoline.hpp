@@ -4,6 +4,7 @@
 #include "slic3r/Utils/PrintRequest.hpp"
 #include "PrinterAgentPluginCapability.hpp"
 #include "PythonAgentResult.hpp"
+#include "slic3r/Utils/BBLResultCodes.hpp"
 #include "PythonPrintParams.hpp"
 #include "PrinterAgentFileRuntime.hpp"
 #include "../../PyPluginTrampoline.hpp"
@@ -119,11 +120,11 @@ public:
     {
         // Cancel cooperative file transfers, but never join the worker from disconnect.
         ::Slic3r::PrinterAgentFileRuntime::instance().cancel(static_cast<::Slic3r::PluginCapabilityInterface*>(this),
-                                                             BAMBU_NETWORK_ERR_CANCELED);
+                                                             ORCA_NETWORK_ERR_CANCELED);
         // While the app closes, the UI thread waits here; a plugin that never returns would keep it
         // open, so the call gets a deadline and is left running past it.
         if (!PluginManager::instance().is_shutting_down())
-            return agent_result_from_code(python_disconnect_printer());
+            return agent_result_from_bambu(python_disconnect_printer());
         return agent_result_from_code(disconnect_printer_at_shutdown());
     }
 

@@ -8,6 +8,7 @@
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
 #include "BBLPrintRequest.hpp"
+#include "BBLResultCodes.hpp"
 #include "LanThenCloud.hpp"
 #include "PrintRequest.hpp"
 #include "BBLNetworkVersions.hpp"
@@ -8455,13 +8456,13 @@ AgentResult BBLPrinterAgent::send_message(std::string dev_id, std::string json_s
         switch (plugin.network_abi()) {
         case NetworkAbi::Legacy: {
             auto legacy_func = as_abi<func_send_message_legacy>(func);
-            return agent_result_from_code(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
-                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
+                                        comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
         }
         case NetworkAbi::V0203:
         case NetworkAbi::Current:
-            return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
-                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
+                                        comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
         default:
             return agent_result_from_code(-1);
         }
@@ -8503,14 +8504,14 @@ AgentResult BBLPrinterAgent::connect_printer(const PrinterConnectionParams& para
 #endif
     if (func && agent) {
         trust_ca_file(params.dev_id, params.ca_file);
-        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt),
-                                   comm_call("connect_printer",
-                                             {{"dev_id", params.dev_id},
-                                              {"host", params.host},
-                                              {"username", params.username},
-                                              {"password", params.password},
-                                              {"use_ssl", use_ssl_for_mqtt}},
-                                             rc)));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt),
+                                    comm_call("connect_printer",
+                                              {{"dev_id", params.dev_id},
+                                               {"host", params.host},
+                                               {"username", params.username},
+                                               {"password", params.password},
+                                               {"use_ssl", use_ssl_for_mqtt}},
+                                              rc)));
     }
     return agent_result_from_code(-1);
 }
@@ -8586,7 +8587,7 @@ AgentResult BBLPrinterAgent::disconnect_printer()
     auto agent = plugin.get_agent();
     auto func = plugin.get_disconnect_printer();
     if (func && agent) {
-        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent), comm_call("disconnect_printer", json::object(), rc)));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent), comm_call("disconnect_printer", json::object(), rc)));
     }
     return agent_result_from_code(-1);
 }
@@ -8603,13 +8604,13 @@ AgentResult BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::st
         switch (plugin.network_abi()) {
         case NetworkAbi::Legacy: {
             auto legacy_func = as_abi<func_send_message_to_printer_legacy>(func);
-            return agent_result_from_code(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
-                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
+                                        comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
         }
         case NetworkAbi::V0203:
         case NetworkAbi::Current:
-            return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
-                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
+                                        comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
         default:
             return agent_result_from_code(-1);
         }
@@ -8698,7 +8699,7 @@ AgentResult BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_lin
                                                          rc));
         if (result == 0 && m_opcp_adapter && !detect.dev_id.empty())
             m_opcp_adapter->set_device_identity(detect.dev_id, detect.model_id);
-        return agent_result_from_code(result);
+        return agent_result_from_bambu(result);
     }
     return agent_result_from_code(-1);
 }
@@ -8718,6 +8719,10 @@ int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string de
                                                               {"timezone", timezone},
                                                               {"improved", improved}});
                      update_fn = comm_wrap("bind", dev_id, update_fn));
+    if (update_fn)
+        update_fn = [update_fn = std::move(update_fn)](int stage, int code, std::string message) {
+            update_fn(stage, orca_code_from_bambu(code), std::move(message));
+        };
     if (func && agent) {
         // dev_model was added in 02.08.01. Passing it to a plug-in that takes the 7-argument
         // form shifts every following argument, so the older generations get the older call.
@@ -8725,12 +8730,12 @@ int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string de
         case NetworkAbi::Legacy:
         case NetworkAbi::V0203: {
             auto older_func = as_abi<func_bind_pre0208>(func);
-            return PRINTER_COMM_RESULT(older_func(agent, dev_ip, dev_id, sec_link, timezone, improved, update_fn),
-                                       comm_call("bind.result", {{"dev_id", dev_id}}, rc));
+            return orca_code_from_bambu(PRINTER_COMM_RESULT(older_func(agent, dev_ip, dev_id, sec_link, timezone, improved, update_fn),
+                                                            comm_call("bind.result", {{"dev_id", dev_id}}, rc)));
         }
         case NetworkAbi::Current:
-            return PRINTER_COMM_RESULT(func(agent, dev_ip, dev_id, dev_model, sec_link, timezone, improved, update_fn),
-                                       comm_call("bind.result", {{"dev_id", dev_id}}, rc));
+            return orca_code_from_bambu(PRINTER_COMM_RESULT(func(agent, dev_ip, dev_id, dev_model, sec_link, timezone, improved, update_fn),
+                                                            comm_call("bind.result", {{"dev_id", dev_id}}, rc)));
         default:
             return -1;
         }
@@ -8863,7 +8868,7 @@ AgentResult BBLPrinterAgent::start_subscribe(std::string module)
     auto agent = plugin.get_agent();
     auto func = plugin.get_start_subscribe();
     if (func && agent) {
-        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, module), comm_call("start_subscribe", {{"module", module}}, rc)));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, module), comm_call("start_subscribe", {{"module", module}}, rc)));
     }
     return agent_result_from_code(-1);
 }
@@ -8874,7 +8879,7 @@ AgentResult BBLPrinterAgent::stop_subscribe(std::string module)
     auto agent = plugin.get_agent();
     auto func = plugin.get_stop_subscribe();
     if (func && agent) {
-        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, module), comm_call("stop_subscribe", {{"module", module}}, rc)));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, module), comm_call("stop_subscribe", {{"module", module}}, rc)));
     }
     return agent_result_from_code(-1);
 }
@@ -8885,7 +8890,7 @@ AgentResult BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
     auto agent = plugin.get_agent();
     auto func = plugin.get_add_subscribe();
     if (func && agent) {
-        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("add_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("add_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
     }
     return agent_result_from_code(-1);
 }
@@ -8914,7 +8919,7 @@ AgentResult BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
     auto agent = plugin.get_agent();
     auto func = plugin.get_del_subscribe();
     if (func && agent) {
-        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("del_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("del_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
     }
     return agent_result_from_code(-1);
 }

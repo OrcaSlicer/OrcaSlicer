@@ -7,51 +7,49 @@
 
 namespace Slic3r {
 
-// Types and result codes every network agent shares. The Bambu plug-in takes or returns them too,
-// so it fixes their layouts and numbers (see bambu_networking.hpp).
+// Types and result codes every network agent shares. The Bambu plug-in takes or returns the types too, so
+// it fixes their layouts. The codes have the numbers of the plug-in's own (see bambu_networking.hpp), which
+// users quote and Python agents return.
 
-#define BAMBU_NETWORK_SUCCESS                           0
-#define BAMBU_NETWORK_ERR_INVALID_HANDLE                -1
-#define BAMBU_NETWORK_ERR_CONNECT_FAILED                -2
-#define BAMBU_NETWORK_ERR_DISCONNECT_FAILED             -3
-#define BAMBU_NETWORK_ERR_SEND_MSG_FAILED               -4
-#define BAMBU_NETWORK_ERR_BIND_FAILED                   -5
-#define BAMBU_NETWORK_ERR_UNBIND_FAILED                 -6
-#define BAMBU_NETWORK_ERR_REQUEST_SETTING_FAILED        -7
-#define BAMBU_NETWORK_ERR_PUT_SETTING_FAILED            -8
-#define BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED       -9
-#define BAMBU_NETWORK_ERR_DEL_SETTING_FAILED            -10
-#define BAMBU_NETWORK_ERR_GET_USER_PRINTINFO_FAILED     -11
-#define BAMBU_NETWORK_ERR_QUERY_BIND_INFO_FAILED        -12
-#define BAMBU_NETWORK_ERR_MODIFY_PRINTER_NAME_FAILED    -13
-#define BAMBU_NETWORK_ERR_FILE_NOT_EXIST                -14
-#define BAMBU_NETWORK_ERR_FILE_OVER_SIZE                -15
-#define BAMBU_NETWORK_ERR_CHECK_MD5_FAILED              -16
-#define BAMBU_NETWORK_ERR_TIMEOUT                       -17
-#define BAMBU_NETWORK_ERR_CANCELED                      -18
-#define BAMBU_NETWORK_ERR_INVALID_RESULT                -19
-#define BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED             -20
-#define BAMBU_NETWORK_ERR_GET_RATING_ID_FAILED          -21
-#define BAMBU_NETWORK_ERR_OPEN_FILE_FAILED              -22
-#define BAMBU_NETWORK_ERR_PARSE_CONFIG_FAILED           -23
-#define BAMBU_NETWORK_ERR_NO_CORRESPONDING_BUCKET       -24
-#define BAMBU_NETWORK_ERR_GET_INSTANCE_ID_FAILED        -25
-#define BAMBU_NETWORK_SIGNED_ERROR                      -26
+#define ORCA_NETWORK_SUCCESS                           0
+#define ORCA_NETWORK_ERR_INVALID_HANDLE                -1
+#define ORCA_NETWORK_ERR_CONNECT_FAILED                -2
+#define ORCA_NETWORK_ERR_SEND_MSG_FAILED               -4
+#define ORCA_NETWORK_ERR_BIND_FAILED                   -5
+#define ORCA_NETWORK_ERR_PUT_SETTING_FAILED            -8
+#define ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED       -9
+#define ORCA_NETWORK_ERR_DEL_SETTING_FAILED            -10
+#define ORCA_NETWORK_ERR_FILE_NOT_EXIST                -14
+#define ORCA_NETWORK_ERR_FILE_OVER_SIZE                -15
+#define ORCA_NETWORK_ERR_CHECK_MD5_FAILED              -16
+#define ORCA_NETWORK_ERR_TIMEOUT                       -17
+#define ORCA_NETWORK_ERR_CANCELED                      -18
+#define ORCA_NETWORK_ERR_INVALID_RESULT                -19
+#define ORCA_NETWORK_ERR_FTP_UPLOAD_FAILED             -20
+#define ORCA_NETWORK_ERR_GET_RATING_ID_FAILED          -21
+#define ORCA_NETWORK_ERR_OPEN_FILE_FAILED              -22
+#define ORCA_NETWORK_ERR_PARSE_CONFIG_FAILED           -23
+#define ORCA_NETWORK_ERR_NO_CORRESPONDING_BUCKET       -24
 
 //bind error
-#define BAMBU_NETWORK_ERR_BIND_CREATE_SOCKET_FAILED          -1010 //failed to create socket
-#define BAMBU_NETWORK_ERR_BIND_SOCKET_CONNECT_FAILED         -1020 //failed to socket connect
-#define BAMBU_NETWORK_ERR_BIND_PUBLISH_LOGIN_REQUEST         -1030 //failed to publish login request
-#define BAMBU_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT    -1040 //timeout to get ticket from printer
-#define BAMBU_NETWORK_ERR_BIND_GET_CLOUD_TICKET_TIMEOUT      -1050 //timeout to get ticket from cloud server
-#define BAMBU_NETWORK_ERR_BIND_POST_TICKET_TO_CLOUD_FAILED   -1060 //failed to post ticket to cloud server
-#define BAMBU_NETWORK_ERR_BIND_PARSE_LOGIN_REPORT_FAILED     -1070 //failed to parse login report reason no error code
-#define BAMBU_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED     -1080 //failed to parse login report reason has error code
-#define BAMBU_NETWORK_ERR_BIND_RECEIVE_LOGIN_REPORT_TIMEOUT  -1090 //timeout to receive login report
+#define ORCA_NETWORK_ERR_BIND_CREATE_SOCKET_FAILED          -1010 //failed to create socket
+#define ORCA_NETWORK_ERR_BIND_SOCKET_CONNECT_FAILED         -1020 //failed to socket connect
+#define ORCA_NETWORK_ERR_BIND_PUBLISH_LOGIN_REQUEST         -1030 //failed to publish login request
+#define ORCA_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT    -1040 //timeout to get ticket from printer
+#define ORCA_NETWORK_ERR_BIND_GET_CLOUD_TICKET_TIMEOUT      -1050 //timeout to get ticket from cloud server
+#define ORCA_NETWORK_ERR_BIND_POST_TICKET_TO_CLOUD_FAILED   -1060 //failed to post ticket to cloud server
+#define ORCA_NETWORK_ERR_BIND_PARSE_LOGIN_REPORT_FAILED     -1070 //failed to parse login report reason no error code
+#define ORCA_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED     -1080 //failed to parse login report reason has error code
+#define ORCA_NETWORK_ERR_BIND_RECEIVE_LOGIN_REPORT_TIMEOUT  -1090 //timeout to receive login report
 
 //connection to printer failed
-#define BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED              -6010 //Connection to printer failed
-#define BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED               -6020 //Connection to server failed
+#define ORCA_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED              -6010 //Connection to printer failed
+#define ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED               -6020 //Connection to server failed
+
+//a print job or an upload failed
+#define ORCA_NETWORK_ERR_PRINT_UPLOAD_FAILED                        -4020 //the file of a print could not be uploaded
+#define ORCA_NETWORK_ERR_PRINT_START_FAILED                         -4030 //the start command could not be sent
+#define ORCA_NETWORK_ERR_SEND_UPLOAD_FAILED                         -5010 //a file sent without printing could not be uploaded
 
 //iot preset type strings
 #define IOT_PRINTER_TYPE_STRING     "printer"

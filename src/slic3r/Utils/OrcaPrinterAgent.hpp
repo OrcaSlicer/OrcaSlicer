@@ -237,7 +237,7 @@ protected:
     static bool parse_files_list_answer(const nlohmann::json& answer, std::vector<PrinterFileEntry>& files, bool* truncated = nullptr);
     // What a request for a picture or a project's file returns: `not_sent` when it never went out, otherwise by
     // the answer's HTTP `status`. A refusal that asking again would not change, as of a file the printer does
-    // not have, is BAMBU_NETWORK_ERR_FILE_NOT_EXIST, unlike a printer that could not be reached or is busy.
+    // not have, is ORCA_NETWORK_ERR_FILE_NOT_EXIST, unlike a printer that could not be reached or is busy.
     static int small_file_result(int not_sent, unsigned status);
     // Reads `path_and_query` from the file API at `origin`, `range_bytes` at a time: what
     // read_printer_file runs over a LAN session.
@@ -364,10 +364,10 @@ private:
     // Downloads `path_and_query`, one of OPCP's download requests, from dev_id on a detached worker that
     // holds no `this`: over HTTP from its live LAN session, or on the WebRTC connection to it while it is
     // selected through the Cloud. `done` runs once with the answer on the UI thread (the worker when no
-    // queue is set). Returns BAMBU_NETWORK_SUCCESS when it was handed on; otherwise `done` never runs.
+    // queue is set). Returns ORCA_NETWORK_SUCCESS when it was handed on; otherwise `done` never runs.
     int dispatch_file_request(const std::string& dev_id, const std::string& path_and_query,
                               std::function<void(const OrcaFileApiAnswer&)> done);
-    // Fills `target` and `queue` for a file request to dev_id; BAMBU_NETWORK_SUCCESS when the
+    // Fills `target` and `queue` for a file request to dev_id; ORCA_NETWORK_SUCCESS when the
     // printer can be reached for one.
     int resolve_file_target(const std::string& dev_id, OrcaFileApiTarget& target, QueueOnMainFn& queue);
 
@@ -378,9 +378,9 @@ private:
     // Runs the files.* command `command` with `fields` for dev_id, on the session that reaches it.
     // `done` runs once, on the UI thread (the waiting worker when no queue is set), with the
     // operation's result (success, ORCA_NETWORK_ERR_REQUEST_FAILED when the printer refused it,
-    // BAMBU_NETWORK_ERR_INVALID_RESULT for a malformed reply, or a connection failure when no
+    // ORCA_NETWORK_ERR_INVALID_RESULT for a malformed reply, or a connection failure when no
     // reply came) and its answer when it succeeded; `what` names the operation in the log.
-    // Returns BAMBU_NETWORK_SUCCESS when it was sent; otherwise `done` never runs.
+    // Returns ORCA_NETWORK_SUCCESS when it was sent; otherwise `done` never runs.
     int dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
                               std::function<void(int, std::optional<nlohmann::json>)> done);
     // The same on the given session, waiting for the reply on this thread: the result and the answer.

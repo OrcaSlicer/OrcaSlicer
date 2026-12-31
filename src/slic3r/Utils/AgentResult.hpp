@@ -9,7 +9,8 @@
 
 namespace Slic3r {
 
-// Orca's own result codes, beside the BAMBU_NETWORK_* ones: -1..-26 and -10xx through -60xx are taken.
+// Result codes only Orca has, beside those in NetworkTypes.hpp and the plug-in's print codes: -1..-26 and
+// -10xx through -60xx are taken.
 #define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
 #define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
 // An upload the printer refused (OPCP 07, Uploading a file), each a cause the user can act on.
@@ -63,7 +64,8 @@ enum class AgentError {
 // An error the agent described while it worked, with the printer's or the plug-in's own words.
 struct AgentReport
 {
-    int         code = 0;
+    AgentError  error = AgentError::Unknown;
+    int         code  = 0;
     std::string message;
 };
 
@@ -87,8 +89,8 @@ struct AgentResult
     bool ok() const { return error == AgentError::NoError; }
 };
 
-// The result `code` stands for, a BAMBU_NETWORK_* or ORCA_NETWORK_* number. Zero and above are a success;
-// a negative number without a meaning is Unknown and keeps its value.
+// The result `code` stands for, an ORCA_NETWORK_* number. Zero and above are a success; a negative number
+// without a meaning is Unknown and keeps its value. BBLResultCodes.hpp has the plug-in's codes.
 AgentResult agent_result_from_code(int code);
 
 // How far a job got. The values are the plug-in's SendingPrintJobStage.
@@ -116,9 +118,5 @@ using JobProgressFn = std::function<void(const JobProgress&)>;
 
 // `progress_fn` with every update marked as going over `route`; empty when it is.
 JobProgressFn progress_on_route(JobProgressFn progress_fn, JobRoute route);
-
-// Runs a job of an agent that reports the way the Bambu plug-in does, where one callback carries both the
-// progress and the errors: `run` gets that callback, empty when `progress_fn` is, and returns the code.
-AgentResult run_reporting_job(const JobProgressFn& progress_fn, const std::function<int(OnUpdateStatusFn)>& run);
 
 } // namespace Slic3r

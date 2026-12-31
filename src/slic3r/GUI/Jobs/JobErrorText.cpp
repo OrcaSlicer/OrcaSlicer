@@ -57,8 +57,8 @@ static std::string refusal_text(AgentError error)
 // The codes any request can return. They keep the generic texts: a job's own codes say more.
 static bool is_general_code(int code)
 {
-    return code == BAMBU_NETWORK_ERR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_FILE_OVER_SIZE ||
-           code == BAMBU_NETWORK_ERR_CHECK_MD5_FAILED || code == BAMBU_NETWORK_ERR_TIMEOUT;
+    return code == ORCA_NETWORK_ERR_FILE_NOT_EXIST || code == ORCA_NETWORK_ERR_FILE_OVER_SIZE ||
+           code == ORCA_NETWORK_ERR_CHECK_MD5_FAILED || code == ORCA_NETWORK_ERR_TIMEOUT;
 }
 
 std::string job_error_text(const AgentResult& result, JobTextKind kind, bool through_orca_cloud)
@@ -102,14 +102,13 @@ std::string job_error_text(const AgentResult& result, JobTextKind kind, bool thr
 std::string reported_error_text(const AgentReport& report)
 {
     if (!is_general_code(report.code)) {
-        const AgentError error = agent_result_from_code(report.code).error;
-        switch (error) {
+        switch (report.error) {
         case AgentError::FileTooLarge: return _u8L("The size of the print file is too large. Please adjust the file size and try again.");
         case AgentError::FileNotFound: return _u8L("Print file not found; please slice it again and send it for printing.");
         case AgentError::FtpUploadFailed: return _u8L("Failed to upload print file via FTP. Please check the network status and try again.");
         default: break;
         }
-        if (const std::string refusal = refusal_text(error); !refusal.empty())
+        if (const std::string refusal = refusal_text(report.error); !refusal.empty())
             return refusal;
     }
     return _u8L("Check the current status of the Bambu Lab server by clicking on the link above.");

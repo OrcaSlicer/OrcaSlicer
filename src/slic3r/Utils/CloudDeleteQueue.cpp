@@ -189,7 +189,7 @@ void send_cloud_deletes(CloudDeleteQueue&                                       
     queue.send_due(
         [] { return CloudDeleteQueue::Clock::now(); }, [&agent] { return agent.get_user_id(); },
         [&agent](const CloudDeleteQueue::Entry& entry) {
-            const bool gone = agent.delete_setting_as(entry.owner, entry.setting_id) == BAMBU_NETWORK_SUCCESS;
+            const bool gone = agent.delete_setting_as(entry.owner, entry.setting_id) == ORCA_NETWORK_SUCCESS;
             if (!gone)
                 BOOST_LOG_TRIVIAL(info) << "delete setting = " << entry.setting_id << " failed, will retry";
             return gone;

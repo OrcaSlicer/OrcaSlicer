@@ -434,7 +434,7 @@ void PartSkipDialog::DownloadOpcpPartsFile()
     }
     NetworkAgent *agent = wxGetApp().getAgent();
     if (!agent || !m_obj) {
-        OnPartsFilesRead(BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        OnPartsFilesRead(ORCA_NETWORK_ERR_INVALID_HANDLE);
         return;
     }
     auto read  = std::make_shared<int>(0);
@@ -456,9 +456,9 @@ void PartSkipDialog::DownloadOpcpPartsFile()
         agent->read_project_file(dev_id, m_target_paths[0], [this, current, write](int result, std::string bytes) {
             if (current.expired())
                 return;
-            if (result == BAMBU_NETWORK_SUCCESS)
+            if (result == ORCA_NETWORK_SUCCESS)
                 write(m_local_paths[0], bytes);
-            OnPartsFilesRead(BAMBU_NETWORK_SUCCESS);
+            OnPartsFilesRead(ORCA_NETWORK_SUCCESS);
         });
     };
     // A request the agent cannot send may answer its failure callback synchronously and also return
@@ -474,21 +474,21 @@ void PartSkipDialog::DownloadOpcpPartsFile()
                                               [this, current, write, read_pick, report_failure](int result, std::string bytes) {
         if (current.expired())
             return;
-        if (result == BAMBU_NETWORK_SUCCESS && !write(m_local_paths[2], bytes))
-            result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-        if (result == BAMBU_NETWORK_SUCCESS)
+        if (result == ORCA_NETWORK_SUCCESS && !write(m_local_paths[2], bytes))
+            result = ORCA_NETWORK_ERR_INVALID_RESULT;
+        if (result == ORCA_NETWORK_SUCCESS)
             read_pick();
         else
             report_failure(result);
     }).native_code;
-    if (sent != BAMBU_NETWORK_SUCCESS)
+    if (sent != ORCA_NETWORK_SUCCESS)
         report_failure(sent);
 }
 
 void PartSkipDialog::OnPartsFilesRead(int result)
 {
     m_loading_icon->Stop();
-    if (result == BAMBU_NETWORK_SUCCESS) {
+    if (result == ORCA_NETWORK_SUCCESS) {
         InitDialogUI();
         SetSimplebookPage(2);
         return;

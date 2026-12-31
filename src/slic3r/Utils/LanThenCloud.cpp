@@ -21,7 +21,7 @@ AgentResult run_lan_then_cloud(const PrintRequest&   request,
     if (lan.ok() || lan.error == AgentError::Cancelled)
         return lan;
     if (cancel_fn && cancel_fn())
-        return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
 
     BOOST_LOG_TRIVIAL(warning) << "print job: the LAN print failed, result=" << lan.native_code << "; trying the cloud";
     PrintRequest cloud_request   = request;

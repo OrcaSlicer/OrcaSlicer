@@ -336,7 +336,7 @@ int reject_malformed_result(py::handle result)
         else if (PyErr_Occurred())
             PyErr_Clear();
     }
-    return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    return ORCA_NETWORK_ERR_INVALID_RESULT;
 }
 
 void clear_audit_denial_before_python_call()
@@ -360,18 +360,18 @@ int map_python_exception(py::error_already_set& err)
     if (audit_denial)
         PluginAuditManager::instance().clear_current_plugin();
 
-    int result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    int result = ORCA_NETWORK_ERR_INVALID_HANDLE;
     if (!audit_denial) {
         if (err.matches(PyExc_FileNotFoundError))
-            result = BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+            result = ORCA_NETWORK_ERR_FILE_NOT_EXIST;
         else if (err.matches(PyExc_TimeoutError))
-            result = BAMBU_NETWORK_ERR_TIMEOUT;
+            result = ORCA_NETWORK_ERR_TIMEOUT;
         else if (err.matches(PyExc_ConnectionError))
-            result = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+            result = ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
         else if (err.matches(PyExc_NotImplementedError))
             result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
         else if (err.matches(PyExc_InterruptedError))
-            result = BAMBU_NETWORK_ERR_CANCELED;
+            result = ORCA_NETWORK_ERR_CANCELED;
         else {
             PyObject* type = err.type().ptr();
             PyObject* name = type ? PyObject_GetAttrString(type, "__name__") : nullptr;
@@ -379,7 +379,7 @@ int map_python_exception(py::error_already_set& err)
                 if (PyUnicode_Check(name)) {
                     const char* text = PyUnicode_AsUTF8(name);
                     if (text && std::string_view(text) == "CancelledError")
-                        result = BAMBU_NETWORK_ERR_CANCELED;
+                        result = ORCA_NETWORK_ERR_CANCELED;
                 }
                 Py_DECREF(name);
             }
@@ -397,7 +397,7 @@ template <typename Invoke>
 int run_audited_file_hook(const PrinterAgentPluginCapability& capability, const char* hook_name, Invoke&& invoke)
 {
     clear_audit_denial_before_python_call();
-    int result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    int result = ORCA_NETWORK_ERR_INVALID_HANDLE;
     {
         std::optional<ScopedPluginAuditContext> audit_scope;
         if (!capability.audit_plugin_key().empty())
@@ -412,15 +412,15 @@ int run_audited_file_hook(const PrinterAgentPluginCapability& capability, const 
         } catch (py::cast_error& ex) {
             BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
                                        << " returned a malformed value: " << ex.what();
-            result = BAMBU_NETWORK_ERR_INVALID_RESULT;
+            result = ORCA_NETWORK_ERR_INVALID_RESULT;
         } catch (const std::exception& ex) {
             BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
                                      << " failed: " << ex.what();
-            result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+            result = ORCA_NETWORK_ERR_INVALID_HANDLE;
         } catch (...) {
             BOOST_LOG_TRIVIAL(error) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
                                      << " failed with an unknown error";
-            result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+            result = ORCA_NETWORK_ERR_INVALID_HANDLE;
         }
     }
 
@@ -430,7 +430,7 @@ int run_audited_file_hook(const PrinterAgentPluginCapability& capability, const 
     if (settle_audit_denial_after_python_call()) {
         BOOST_LOG_TRIVIAL(warning) << "Printer agent plugin '" << capability.audit_plugin_key() << "': " << hook_name
                                    << " had an audited permission denial";
-        result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        result = ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
     return result;
 }
@@ -455,7 +455,7 @@ public:
             return;
         }
 
-        int result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        int result = ORCA_NETWORK_ERR_INVALID_HANDLE;
         {
             PythonGILState gil;
             if (!gil) {
@@ -490,7 +490,7 @@ protected:
     {
         if (cancelled.load(std::memory_order_acquire))
             return cancel_result;
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return ORCA_NETWORK_ERR_CANCELED;
     }
 
     void deliver_final(int result)
@@ -861,7 +861,7 @@ public:
 
         if (m_size == 0) {
             if (m_chunk && !m_chunk(0, std::string{})) {
-                finish(BAMBU_NETWORK_ERR_CANCELED);
+                finish(ORCA_NETWORK_ERR_CANCELED);
                 return;
             }
             if (cancelled_or_unavailable()) {
@@ -877,7 +877,7 @@ public:
                 return;
             }
             if (!bytes.empty()) {
-                finish(BAMBU_NETWORK_ERR_INVALID_RESULT);
+                finish(ORCA_NETWORK_ERR_INVALID_RESULT);
                 return;
             }
             if (cancelled_or_unavailable()) {
@@ -898,7 +898,7 @@ public:
                 return;
             }
             if (m_chunk && !m_chunk(offset, std::string{})) {
-                finish(BAMBU_NETWORK_ERR_CANCELED);
+                finish(ORCA_NETWORK_ERR_CANCELED);
                 return;
             }
             if (cancelled_or_unavailable()) {
@@ -919,13 +919,13 @@ public:
                 return;
             }
             if (bytes.empty() || bytes.size() > requested || bytes.size() > remaining) {
-                finish(BAMBU_NETWORK_ERR_INVALID_RESULT);
+                finish(ORCA_NETWORK_ERR_INVALID_RESULT);
                 return;
             }
 
             const std::uint64_t got = static_cast<std::uint64_t>(bytes.size());
             if (m_chunk && !m_chunk(offset, std::move(bytes))) {
-                finish(BAMBU_NETWORK_ERR_CANCELED);
+                finish(ORCA_NETWORK_ERR_CANCELED);
                 return;
             }
             offset += got;
@@ -951,7 +951,7 @@ private:
     {
         if (cancelled.load(std::memory_order_acquire))
             return cancel_result;
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return ORCA_NETWORK_ERR_CANCELED;
     }
 
     void finish(int result)
@@ -1048,13 +1048,13 @@ int check_file_dispatch(PrinterAgentPluginCapability& self, PrinterFileHook hook
     if ((self.file_hook_mask() & printer_file_hook_bit(hook)) == 0)
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     if (!self.is_enabled() || self.is_unloading())
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     capability = self.file_runtime_self();
     if (!capability || !capability->is_enabled() || capability->is_unloading())
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     if (needs_main_dispatcher && wxTheApp != nullptr &&
         !PrinterAgentFileRuntime::instance().has_valid_dispatcher(&self))
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     return 0;
 }
 
@@ -1062,10 +1062,10 @@ int submit_status(const PrinterAgentFileRuntime::SubmitResult result)
 {
     switch (result) {
     case PrinterAgentFileRuntime::SubmitResult::Accepted: return 0;
-    case PrinterAgentFileRuntime::SubmitResult::QueueFull: return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
-    case PrinterAgentFileRuntime::SubmitResult::Unavailable: return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    case PrinterAgentFileRuntime::SubmitResult::QueueFull: return ORCA_NETWORK_ERR_SEND_MSG_FAILED;
+    case PrinterAgentFileRuntime::SubmitResult::Unavailable: return ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
-    return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    return ORCA_NETWORK_ERR_INVALID_HANDLE;
 }
 
 PrinterFileChange failed_change(int result)
@@ -1078,7 +1078,7 @@ PrinterFileChange failed_change(int result)
 int validate_change_path(const std::string& path, const std::string* to = nullptr)
 {
     if (!is_safe_printer_file_path(path) || (to && !is_safe_printer_file_path(*to)))
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     return 0;
 }
 

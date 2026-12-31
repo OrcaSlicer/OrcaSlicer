@@ -163,8 +163,8 @@ class MyAgent(orca.printer_agent.PrinterAgentBase):
   error and gets the failure value.
 - Methods returning an int return 0 on success and a negative error code on failure. -7010 means
   the agent cannot translate a command, -7020 that the printer lacks it; the host shows a dialog
-  for both. The codes the host has words for are in `src/slic3r/Utils/BBLResultCodes.cpp`; when a
-  print or send returns any other negative number, the user sees that the job failed and the error
+  for both. The codes the host has words for are in `src/slic3r/Utils/AgentResult.cpp` and
+  `src/slic3r/Utils/BBLResultCodes.cpp`; when a print or send returns any other negative number, the user sees that the job failed and the error
   panel shows the number, or the one the agent reported through `update_fn`.
 - The agent reports back through callables the host hands over with `set_on_*_fn(fn)` methods
   (connection status, printer messages, discovered devices, UI-thread queueing). Store the

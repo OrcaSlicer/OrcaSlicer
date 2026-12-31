@@ -412,7 +412,7 @@ public:
     /**
      * Validate current user certificates for the printer.
      */
-    virtual int check_cert() { return BAMBU_NETWORK_SUCCESS; }
+    virtual int check_cert() { return ORCA_NETWORK_SUCCESS; }
 
     /**
      * Install or refresh device certificate for LAN TLS.
@@ -447,7 +447,7 @@ public:
     virtual int ping_bind(std::string ping_code)
     {
         (void) ping_code;
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     /**
@@ -469,7 +469,7 @@ public:
         (void) timezone;
         (void) improved;
         (void) update_fn;
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     /**
@@ -478,7 +478,7 @@ public:
     virtual int unbind(std::string dev_id)
     {
         (void) dev_id;
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     /**
@@ -488,7 +488,7 @@ public:
     {
         if (ticket)
             *ticket = {};
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     /**
@@ -620,7 +620,7 @@ public:
     virtual int set_on_relay_error_fn(OnRelayErrorFn fn)
     {
         (void) fn;
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     /**

@@ -1461,7 +1461,7 @@ TEST_CASE("Binding another address does not reuse the connected printer's identi
     agent.device_info.version    = "01.02.03";
 
     detectResult detect;
-    REQUIRE(agent.bind_detect("192.168.1.23", "secure", detect).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.bind_detect("192.168.1.23", "secure", detect).native_code == ORCA_NETWORK_SUCCESS);
 
     CHECK(detect.dev_id == "192.168.1.23");
     CHECK(detect.dev_name == "192.168.1.23");
@@ -1484,7 +1484,7 @@ TEST_CASE("A binding address is normalized like a preset's print host", "[Moonra
 
     DiscoveryAgent agent("");
     detectResult detect;
-    REQUIRE(agent.bind_detect(entered, "secure", detect).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.bind_detect(entered, "secure", detect).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(detect.dev_id == expected);
 }
 
@@ -1498,7 +1498,7 @@ TEST_CASE("Binding the connected address does not reuse cached metadata", "[Moon
     agent.device_info.version  = "01.02.03";
 
     detectResult detect;
-    REQUIRE(agent.bind_detect("http://192.168.1.23:7125/printer", "secure", detect).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.bind_detect("http://192.168.1.23:7125/printer", "secure", detect).native_code == ORCA_NETWORK_SUCCESS);
 
     CHECK(detect.dev_id == "192.168.1.23:7125");
     CHECK(detect.dev_name == "192.168.1.23:7125");
@@ -1532,7 +1532,7 @@ TEST_CASE("A Moonraker printer's web address includes its configured port", "[Mo
     agent.device_info.dev_ip = "[fe80::1]";
     CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:7125");
 
-    REQUIRE(agent.disconnect_printer().native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.disconnect_printer().native_code == ORCA_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("192.168.1.23:7125").empty());
 }
 
@@ -3271,7 +3271,7 @@ struct CommandFixture : DeviceFixture<>
     // Sends a request that the agent takes, and returns the reply.
     nlohmann::json ask(const char* category, nlohmann::json body)
     {
-        REQUIRE(send(category, std::move(body)) == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(send(category, std::move(body)) == ORCA_NETWORK_SUCCESS);
         return wait_for_reply(sequence_id);
     }
 
@@ -3355,8 +3355,8 @@ TEST_CASE("A script that is still running is no refusal", "[MoonrakerPrinterAgen
     f.agent->command_timings = {1s, 1s};
     f.printer.stall(RUN_SCRIPT);
     f.printer.stall(PAUSE_PRINT);
-    REQUIRE(f.send("print", SET_FAN) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("print", SET_FAN) == ORCA_NETWORK_SUCCESS);
+    REQUIRE(f.send("print", {{"command", "pause"}}) == ORCA_NETWORK_SUCCESS);
     CHECK(f.wait_for_reply(1) == reply_to(1, "print", "set_fan", 0));
     CHECK(f.wait_for_reply(2) == reply_to(2, "print", "pause", 0));
 }
@@ -3394,11 +3394,11 @@ TEST_CASE("A queued print action outlives the connection it was accepted on", "[
     f.printer.answer_on_release(PAUSE_PRINT, 200, {{"result", "ok"}});
     f.printer.answer(CANCEL_PRINT, 200, {{"result", "ok"}});
 
-    REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("print", {{"command", "pause"}}) == ORCA_NETWORK_SUCCESS);
     REQUIRE(f.printer.wait_for_stalled_request());
     std::atomic<bool> other_work_ran{false};
     f.agent->enqueue_command([&other_work_ran] { other_work_ran = true; });
-    REQUIRE(f.send("print", {{"command", "stop"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("print", {{"command", "stop"}}) == ORCA_NETWORK_SUCCESS);
 
     // As the app does when the user picks a printer, be it the same one.
     const bool same_printer = GENERATE(true, false);
@@ -3430,7 +3430,7 @@ TEST_CASE("A refusal is a reply, an unknown command a return code", "[MoonrakerP
     CHECK(f.ask("print", EXTRUDE) == refusal_of(1, "print", "set_extrusion_length", -19, "cannot extrude while printing"));
 
     CHECK(f.send("print", {{"command", "ams_change_filament"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(f.send("print", {{"command", "set_fan"}, {"fan_index", 1}}) == BAMBU_NETWORK_ERR_INVALID_RESULT); // No speed
+    CHECK(f.send("print", {{"command", "set_fan"}, {"fan_index", 1}}) == ORCA_NETWORK_ERR_INVALID_RESULT); // No speed
     CHECK(f.agent->supports_command("printer", "print.set_fan"));
     CHECK_FALSE(f.agent->supports_command("printer", "print.ams_change_filament"));
 
@@ -3446,7 +3446,7 @@ TEST_CASE("Emergency stop overtakes queued commands", "[MoonrakerPrinterAgent][C
 {
     CommandFixture f;
     f.printer.stall(PAUSE_PRINT);
-    REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("print", {{"command", "pause"}}) == ORCA_NETWORK_SUCCESS);
     REQUIRE(f.printer.wait_for_stalled_request());
 
     CHECK(f.ask("print", {{"command", "emergency_stop"}}) == reply_to(2, "print", "emergency_stop", 0));
@@ -3470,7 +3470,7 @@ TEST_CASE("A dismissed error does not come back", "[MoonrakerPrinterAgent][Comma
     CHECK(f.ask(category, {{"command", command}, {"name", "print_error"}, {"action", "close"}}) == reply_to(1, category, command, 0));
     seen = f.wait_for(status_with("/print_error", 0), seen);
     // Nor with a later report of the same failure.
-    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == ORCA_NETWORK_SUCCESS);
     seen = f.wait_for(is_status, seen);
     CHECK(status_with("/print_error", 0)(nlohmann::json::parse(f.inbox[seen - 1].second)));
     CHECK(status_with("/gcode_state", "FAILED")(nlohmann::json::parse(f.inbox[seen - 1].second)));
@@ -3492,7 +3492,7 @@ TEST_CASE("Pushall, version and capabilities are answered", "[MoonrakerPrinterAg
     const std::size_t before = f.inbox.size();
 
     // A stream that reports by itself, and the manifest had not changed.
-    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == ORCA_NETWORK_SUCCESS);
     const std::size_t manifest = f.wait_for(is_manifest, before);
     const std::size_t status   = f.wait_for(is_status, manifest);
     CHECK(manifest_with_tools({"T0"})(nlohmann::json::parse(f.inbox[manifest - 1].second)));
@@ -3546,7 +3546,7 @@ TEST_CASE("Pushall gets no report of a printer that is not there", "[MoonrakerPr
         f.queue.run_pending();
         f.inbox.clear();
         CHECK(f.agent->send_message_to_printer("printer", R"({"pushing": {"command": "pushall", "sequence_id": "1"}})", 0, 0).native_code ==
-              BAMBU_NETWORK_SUCCESS);
+              ORCA_NETWORK_SUCCESS);
         f.queue.run_pending();
         return !f.inbox.empty();
     };
@@ -3575,7 +3575,7 @@ TEST_CASE("The light is on once the printer took it", "[MoonrakerPrinterAgent][C
     f.printer.answer_next(RUN_SCRIPT, 400, klipper_error(400, "Unknown pin"));
     CHECK(f.ask("system", LIGHT_ON) == refusal_of(1, "system", "ledctrl", -4, "Unknown pin"));
     std::size_t seen = f.inbox.size();
-    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == ORCA_NETWORK_SUCCESS);
     seen = f.wait_for(is_status, seen);
     CHECK(status_with("/lights_report/0/mode", "off")(nlohmann::json::parse(f.inbox[seen - 1].second)));
 
@@ -3606,7 +3606,7 @@ TEST_CASE("A command for the printer before changes nothing of the next", "[Moon
     f.add_device("next");
     describe_commanded_printer(next);
     f.printer.answer_on_release(RUN_SCRIPT, 200, {{"result", "ok"}});
-    REQUIRE(f.send("system", LIGHT_ON) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("system", LIGHT_ON) == ORCA_NETWORK_SUCCESS);
     REQUIRE(f.printer.wait_for_stalled_request());
 
     f.connect_to(next, "next");
@@ -3615,7 +3615,7 @@ TEST_CASE("A command for the printer before changes nothing of the next", "[Moon
     CHECK(f.wait_for_reply(1) == reply_to(1, "system", "ledctrl", 0));
 
     // The next printer's light is still off, so it is switched on there.
-    REQUIRE(f.send("system", LIGHT_ON, "next") == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("system", LIGHT_ON, "next") == ORCA_NETWORK_SUCCESS);
     CHECK(f.wait_for_reply(2) == reply_to(2, "system", "ledctrl", 0));
     CHECK(next.scripts() == std::vector<std::string>{"SET_PIN PIN=caselight VALUE=1"});
     for (std::size_t i = connected; i < f.inbox.size(); ++i) {
@@ -3639,7 +3639,7 @@ TEST_CASE("A command is answered although its agent is gone", "[MoonrakerPrinter
     nlohmann::json request       = LIGHT_ON;
     request["sequence_id"]       = "1";
     const nlohmann::json message = {{"system", request}};
-    REQUIRE(agent->send_message_to_printer("printer", message.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->send_message_to_printer("printer", message.dump(), 0, 0).native_code == ORCA_NETWORK_SUCCESS);
     REQUIRE(printer.wait_for_stalled_request());
     agent.reset();
     printer.release();
@@ -3663,9 +3663,9 @@ TEST_CASE("A print action the agent has no time left for is answered as not sent
     };
 
     printer.stall(PAUSE_PRINT);
-    REQUIRE(send(1, "pause") == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(send(1, "pause") == ORCA_NETWORK_SUCCESS);
     REQUIRE(printer.wait_for_stalled_request());
-    REQUIRE(send(2, "stop") == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(send(2, "stop") == ORCA_NETWORK_SUCCESS);
     std::atomic<bool> other_work_ran{false};
     agent->enqueue_command([&other_work_ran] { other_work_ran = true; });
     agent.reset();
@@ -3710,7 +3710,7 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
     SECTION("Print plate")
     {
         request.job_name = "Cube";
-        REQUIRE(agent.print(request, nullptr, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.print(request, nullptr, nullptr, nullptr).native_code == ORCA_NETWORK_SUCCESS);
         CHECK(agent.printed == remote_path);
         CHECK(printer.print_start() == nlohmann::json{{"filename", remote_path}});
         CHECK(printer.script().empty());
@@ -3718,7 +3718,7 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
     SECTION("Send to printer")
     {
         request.job_name = "Cube.gcode.3mf";
-        REQUIRE(agent.send(request, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.send(request, nullptr, nullptr).native_code == ORCA_NETWORK_SUCCESS);
         CHECK(agent.printed.empty());
         CHECK(printer.print_start().is_null());
         CHECK(printer.script().empty());
@@ -3843,7 +3843,7 @@ TEST_CASE("The job name reaches the print start as a file name the printer can s
     request.plate = 1;
     request.job_name = job_name;
 
-    REQUIRE(agent.print(request, nullptr, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.print(request, nullptr, nullptr, nullptr).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(printer.upload().find("filename=\"" + file_name + "\"") != std::string::npos);
     CHECK(printer.print_start() == nlohmann::json{{"filename", file_name}});
     CHECK(printer.script().empty());
@@ -3863,7 +3863,7 @@ TEST_CASE("A rejected Moonraker print start is reported as a failure", "[Moonrak
     request.plate = 1;
     request.job_name = "Cube";
 
-    CHECK(agent.print(request, nullptr, nullptr, nullptr).native_code == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    CHECK(agent.print(request, nullptr, nullptr, nullptr).native_code == ORCA_NETWORK_ERR_PRINT_START_FAILED);
     CHECK(printer.print_start() == nlohmann::json{{"filename", "Cube.gcode"}});
     CHECK(printer.script().empty());
 }
@@ -3888,12 +3888,12 @@ TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job wh
 
     SECTION("Print plate")
     {
-        REQUIRE(agent.print(request, nullptr, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.print(request, nullptr, nullptr, nullptr).native_code == ORCA_NETWORK_SUCCESS);
         CHECK(agent.printed == file_name);
     }
     SECTION("Send to printer")
     {
-        REQUIRE(agent.send(request, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.send(request, nullptr, nullptr).native_code == ORCA_NETWORK_SUCCESS);
     }
 
     const std::string upload = printer.upload();
@@ -4208,13 +4208,13 @@ TEST_CASE("The Device tab's speed level reaches the printer as M220", "[Moonrake
     CHECK(f.printer.scripts() == std::vector<std::string>{"M220 S124"});
     // Missing or wrongly typed fields are invalid requests, refused by return code without a reply.
     CHECK(f.send("print", {{"command", "print_speed"}})
-          == BAMBU_NETWORK_ERR_INVALID_RESULT);
+          == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(f.replies(f.sequence_id).empty());
     CHECK(f.send("print", {{"command", "print_speed"}, {"param", 3}})
-          == BAMBU_NETWORK_ERR_INVALID_RESULT);
+          == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(f.replies(f.sequence_id).empty());
     CHECK(f.send("print", {{"command", "print_speed"}, {"param", nullptr}})
-          == BAMBU_NETWORK_ERR_INVALID_RESULT);
+          == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(f.replies(f.sequence_id).empty());
 }
 
@@ -4228,9 +4228,9 @@ TEST_CASE("The Device tab switches the chamber LED with every channel, or the ch
     };
 
     CommandAgent agent(printer, "led chamber");
-    CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_LED LED=chamber RED=1 GREEN=1 BLUE=1 WHITE=1"));
-    CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_LED LED=chamber RED=0 GREEN=0 BLUE=0 WHITE=0"));
 
     // Modes other than on and off, and values of the wrong type
@@ -4238,8 +4238,8 @@ TEST_CASE("The Device tab switches the chamber LED with every channel, or the ch
     CHECK(light(agent, {{"led_node", "chamber_light"}, {"led_mode", 1}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(light(agent, {{"led_node", "chamber_light"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     // Another LED, or a node of the wrong type, is not the chamber light
-    CHECK(light(agent, {{"led_node", "work_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
-    CHECK(light(agent, {{"led_node", 7}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(light(agent, {{"led_node", "work_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_SUCCESS);
+    CHECK(light(agent, {{"led_node", 7}, {"led_mode", "on"}}) == ORCA_NETWORK_SUCCESS);
     // An agent without a chamber light
     CommandAgent no_light(printer, "");
     CHECK(light(no_light, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
@@ -4247,9 +4247,9 @@ TEST_CASE("The Device tab switches the chamber LED with every channel, or the ch
     CHECK(printer.script() == "SET_LED LED=chamber RED=0 GREEN=0 BLUE=0 WHITE=0");
 
     CommandAgent pin(printer, "output_pin caselight");
-    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "on"}}) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=1"));
-    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(light(pin, {{"led_node", "chamber_light"}, {"led_mode", "off"}}) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_PIN PIN=caselight VALUE=0"));
 }
 
@@ -4463,7 +4463,7 @@ TEST_CASE("The Snapmaker agent switches the U1's cavity LED as the chamber light
     FakePrinter  printer(Behavior::AnswersPings);
     CommandAgent agent(printer, SnapmakerPrinterAgent::CHAMBER_LIGHT);
     const nlohmann::json request = {{"system", {{"command", "ledctrl"}, {"led_node", "chamber_light"}, {"led_mode", "on"}}}};
-    CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_LED LED=cavity_led RED=1 GREEN=1 BLUE=1 WHITE=1"));
 
     const nlohmann::json status = {{"led cavity_led", {{"color_data", {{0, 0, 0, 1}}}}}};
@@ -4506,14 +4506,14 @@ TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65
     const std::string& script = heater.script;
 
     QidiHeaterAgent agent(printer);
-    CHECK(set(agent, 65) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set(agent, 65) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script(script + "65"));
-    CHECK(set(agent, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set(agent, 0) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script(script + "0"));
 
     for (const nlohmann::json& invalid : {nlohmann::json(66), nlohmann::json(-1), nlohmann::json("50"), nlohmann::json()}) {
         CAPTURE(invalid.dump());
-        CHECK(set(agent, invalid) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(set(agent, invalid) == ORCA_NETWORK_ERR_INVALID_RESULT);
     }
     // An agent without these heaters
     CommandAgent      no_heater(printer, "");
@@ -4521,9 +4521,9 @@ TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65
     no_heater.set_on_local_message_fn([&](std::string, std::string payload) { no_heater_reply = nlohmann::json::parse(payload); });
     if (heater.command == "set_ctt") {
         // The generic chamber command still handles it, and refuses there being no heater
-        CHECK(set(no_heater, 50) == BAMBU_NETWORK_SUCCESS);
+        CHECK(set(no_heater, 50) == ORCA_NETWORK_SUCCESS);
         REQUIRE(no_heater_reply.has_value());
-        CHECK(no_heater_reply->at("print").at("result") == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(no_heater_reply->at("print").at("result") == ORCA_NETWORK_ERR_INVALID_RESULT);
     } else {
         CHECK(set(no_heater, 50) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
         CHECK_FALSE(no_heater_reply.has_value());
@@ -4537,11 +4537,11 @@ TEST_CASE("The Device tab sets only a filament box heater the agent has", "[Qidi
     FakePrinter     printer(Behavior::AnswersPings);
     QidiHeaterAgent agent(printer);
     nlohmann::json  request = {{"print", {{"command", "set_filament_box_temp"}, {"temp", 50}}}};
-    CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
     for (const nlohmann::json& id : {nlohmann::json(1), nlohmann::json(-1), nlohmann::json("0")}) {
         CAPTURE(id.dump());
         request["print"]["id"] = id;
-        CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
     }
     CHECK(printer.script().empty());
 }
@@ -4562,11 +4562,11 @@ TEST_CASE("A chamber target below the printer's own minimum is refused", "[QidiP
     const auto set = [&](int temp) {
         return agent.send_message("printer", nlohmann::json{{"print", {{"command", "set_ctt"}, {"ctt_val", temp}}}}.dump(), 0, 0).native_code;
     };
-    CHECK(set(44) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(set(1) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(set(45) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set(44) == ORCA_NETWORK_ERR_INVALID_RESULT);
+    CHECK(set(1) == ORCA_NETWORK_ERR_INVALID_RESULT);
+    CHECK(set(45) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("M141 S45"));
-    CHECK(set(0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set(0) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("M141 S0"));
     agent.stop_status_stream();
 }
@@ -5142,16 +5142,16 @@ TEST_CASE("The toolhead selector reaches the printer as T<n>", "[MoonrakerPrinte
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     };
 
-    CHECK(select(0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(select(0) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("T0"));
     wait_for_switch();
-    CHECK(select(4) == BAMBU_NETWORK_SUCCESS);
+    CHECK(select(4) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("T4"));
     wait_for_switch();
 
     for (const nlohmann::json& invalid : {nlohmann::json(-1), nlohmann::json(15), nlohmann::json("1"), nlohmann::json(1.5), nlohmann::json()}) {
         CAPTURE(invalid.dump());
-        CHECK(select(invalid) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(select(invalid) == ORCA_NETWORK_ERR_INVALID_RESULT);
     }
     CHECK(printer.script() == "T4");
 }
@@ -5165,11 +5165,11 @@ TEST_CASE("A toolhead's target temperature reaches its own heater", "[MoonrakerP
             "printer", nlohmann::json{{"print", {{"command", "set_nozzle_temp"}, {"extruder_index", index}, {"target_temp", temp}}}}.dump(), 0, 0).native_code;
     };
 
-    CHECK(set_temp(0, 210) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set_temp(0, 210) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=210"));
-    CHECK(set_temp(1, 175) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set_temp(1, 175) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=175"));
-    CHECK(set_temp(4, 250) == BAMBU_NETWORK_SUCCESS);
+    CHECK(set_temp(4, 250) == ORCA_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder4 TARGET=250"));
 }
 
@@ -5242,7 +5242,7 @@ TEST_CASE("A toolhead switch the printer answers after the agent left it changes
         CommandAgent     agent(printer, "");
         std::atomic<int> reports{0};
         agent.set_on_local_message_fn([&](std::string, std::string) { ++reports; });
-        CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
+        CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == ORCA_NETWORK_SUCCESS);
         REQUIRE(printer.wait_for_http_requests(1));
         CHECK(agent.tool_select_tracker.next_state() == ES_SWITCHING);
         const int reported = reports.load();
@@ -5257,7 +5257,7 @@ TEST_CASE("A toolhead switch the printer answers after the agent left it changes
     {
         {
             CommandAgent agent(printer, "");
-            CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
+            CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == ORCA_NETWORK_SUCCESS);
             REQUIRE(printer.wait_for_http_requests(1));
         }
         // Without the guard the callback would use the destroyed agent; an address sanitizer build reports it

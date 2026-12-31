@@ -39,7 +39,7 @@ struct Legs
                 lan_done           = true;
                 AgentResult result = agent_result_from_code(lan_code);
                 if (!result.ok())
-                    result.reported = AgentReport{lan_code, "LAN"};
+                    result.reported = AgentReport{result.error, lan_code, "LAN"};
                 return result;
             },
             [&](const PrintRequest& leg, const JobProgressFn& progress) {
@@ -92,8 +92,8 @@ TEST_CASE("A print cancelled during the LAN attempt is not sent to the cloud", "
 {
     Legs legs;
     // The agent says so, or returns another error.
-    legs.lan_code  = GENERATE(BAMBU_NETWORK_ERR_CANCELED, -2130);
-    legs.cancelled = legs.lan_code != BAMBU_NETWORK_ERR_CANCELED;
+    legs.lan_code  = GENERATE(ORCA_NETWORK_ERR_CANCELED, -2130);
+    legs.cancelled = legs.lan_code != ORCA_NETWORK_ERR_CANCELED;
     CAPTURE(legs.lan_code);
     CHECK(legs.run().error == AgentError::Cancelled);
     CHECK(legs.cloud_comments.empty());

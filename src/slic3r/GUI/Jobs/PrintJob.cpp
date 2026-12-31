@@ -588,7 +588,7 @@ void PrintJob::process(Ctl &ctl)
                     boost::this_thread::sleep_for(boost::chrono::milliseconds(1000));
                 }
                 //this->update_status(curr_percent, _L("Print task sending times out."));
-                //m_plater->update_print_error_info(BAMBU_NETWORK_ERR_TIMEOUT, wait_sending_finish.ToStdString(), desc_wait_sending_finish.ToStdString());
+                //m_plater->update_print_error_info(ORCA_NETWORK_ERR_TIMEOUT, wait_sending_finish.ToStdString(), desc_wait_sending_finish.ToStdString());
                 BOOST_LOG_TRIVIAL(info) << "print_job: timeout, cancel the job" << obj->job_id_;
                 /* handle tiemout */
                 //obj->command_task_cancel(curr_job_id);
@@ -620,7 +620,7 @@ void PrintJob::process(Ctl &ctl)
 
             if (request.access.password.empty() || request.access.ip.empty()) {
                 error_text = wxString::Format(_L("Access code:%s IP address:%s"), request.access.password, request.access.ip);
-                result = agent_result_from_code(BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED);
+                result = agent_result_from_code(ORCA_NETWORK_ERR_FTP_UPLOAD_FAILED);
             }
             else {
                 BOOST_LOG_TRIVIAL(info) << "print_job: use ftp send print only";

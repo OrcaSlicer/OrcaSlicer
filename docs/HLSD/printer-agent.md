@@ -557,11 +557,19 @@ The capability's trampoline picks the method and converts the request.
   and still have one; it is then only logged.
 - `cloud` is OrcaCloud's refusal: its code word, numeric code and HTTP status.
 
-`agent_result_from_code()` turns a number into a result with the table in `BBLResultCodes.cpp`, which knows
-the Bambu library's codes and the ones Orca added in the −70xx range. Zero and above is a success. A negative
-number the table does not list is `Unknown` and keeps its value, so a Python agent can return a code of its
-own. An agent that knows more than its number says builds the result itself: the agents that upload over
-HTTP return `UploadFailed` with the library's FTP code, and the message does not mention FTP.
+`agent_result_from_code()` turns one of Orca's codes (`ORCA_NETWORK_*`) into a result. Zero and above is a
+success. A negative number it does not know is `Unknown` and keeps its value, so a Python agent can return a
+code of its own.
+
+The Bambu library's codes (`BAMBU_NETWORK_*`) stay on the Bambu side, behind `BBLResultCodes.hpp`. The one
+exception is `run_lan_then_cloud()`, which tells Bambu's cloud that the LAN upload failed.
+`orca_code_from_bambu()` translates those that Orca has a code for, and `agent_result_from_bambu()` also knows
+the library's own print errors, such as each step of a cloud print. Codes that mean the same have the same
+number on both sides, because users quote them and Python agents return them; the Python boundary therefore
+reads a result the way the Bambu agent does.
+
+An agent that knows more than its number says builds the result itself: the agents that upload over
+HTTP return `UploadFailed` with the number of a failed FTP upload, and the message does not mention FTP.
 
 `JobErrorText.hpp` words a job's error for the user, for prints and sends alike: `job_error_text()` for a
 result, `reported_error_text()` for an error the agent described itself, and `cloud_print_error_text()` for OrcaCloud's refusals.
@@ -1049,7 +1057,8 @@ and the agent refuses the commands it cannot carry.
 - [`PrintRequest`](../../src/slic3r/Utils/PrintRequest.hpp) and
   [`run_lan_then_cloud`](../../src/slic3r/Utils/LanThenCloud.hpp) — what a print job asks for, and its fallback
 - [`AgentResult`](../../src/slic3r/Utils/AgentResult.hpp) and
-  [its table of codes](../../src/slic3r/Utils/BBLResultCodes.cpp) — results, progress and errors
+  [its table of codes](../../src/slic3r/Utils/AgentResult.cpp) — results, progress and errors
+- [`BBLResultCodes`](../../src/slic3r/Utils/BBLResultCodes.hpp) — the Bambu library's codes in Orca's terms
 - [`job_error_text`](../../src/slic3r/GUI/Jobs/JobErrorText.hpp) — a job's error in words
 - [`BBLPrintRequest`](../../src/slic3r/Utils/BBLPrintRequest.hpp) — a request as the Bambu library's parameters
 - [`ICloudServiceAgent`](../../src/slic3r/Utils/ICloudServiceAgent.hpp) — cloud service and per-device

@@ -161,12 +161,12 @@ TEST_CASE("Moonraker reports untranslated commands as not supported", "[Moonrake
     CHECK(agent.send_message("dev", R"({"xcam":{"command":"xcam_control_set"}})", 0, 0).native_code ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 
-    CHECK(agent.send_message("dev", R"({"pushing":{"command":"pushall"}})", 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
-    CHECK(agent.send_message("dev", R"({"pushing":{"command":"start"}})", 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.send_message("dev", R"({"pushing":{"command":"pushall"}})", 0, 0).native_code == ORCA_NETWORK_SUCCESS);
+    CHECK(agent.send_message("dev", R"({"pushing":{"command":"start"}})", 0, 0).native_code == ORCA_NETWORK_SUCCESS);
 
     // why: malformed input is a different failure than an untranslated command, and the
     // default must not swallow it into a misleading not-supported verdict.
-    CHECK(agent.send_message("dev", "{not json", 0, 0).native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(agent.send_message("dev", "{not json", 0, 0).native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
 }
 
 // why: IPrinterAgent::fetch_filament_info is the single virtual hook derived agents override.
@@ -386,14 +386,14 @@ TEST_CASE("Only Y turns on a printer that is not CoreXY and Z goes out as given"
     CAPTURE(axis, is_core_xy);
     const std::string move = "G1 " + axis + (sign > 0 ? "10.0" : "-10.0") + " F900";
 
-    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, true, 1, true).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, true, 1, true).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(agent.print.at("dir") == sign);
 
-    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 2, true).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 2, true).native_code == ORCA_NETWORK_SUCCESS);
     CHECK_THAT(agent.print.at("param").get<std::string>(), Catch::Matchers::ContainsSubstring(move));
 
     // What an agent sends that does not have a form of its own.
-    REQUIRE(agent.IPrinterAgent::command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 3, true).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.IPrinterAgent::command_axis_control("dev", axis, 1.0, 10.0, 900, is_core_xy, false, 3, true).native_code == ORCA_NETWORK_SUCCESS);
     CHECK_THAT(agent.print.at("param").get<std::string>(), Catch::Matchers::ContainsSubstring(move));
 }
 
@@ -415,12 +415,12 @@ TEST_CASE("Bambu-only legacy commands are built by the Bambu agent", "[PrinterAg
     RecordingAgent agent;
 
     nlohmann::json request;
-    REQUIRE(agent.command_ams_switch_firmware("dev", 1, 7, true, &request).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.command_ams_switch_firmware("dev", 1, 7, true, &request).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(request == nlohmann::json{{"upgrade", {{"command", "mc_for_ams_firmware_upgrade"}, {"sequence_id", "7"},
                                                 {"src_id", 1}, {"id", 1}}}});
     CHECK(agent.sent == request);
 
-    REQUIRE(agent.command_ack_proceed("dev", nlohmann::json{{"command", "pause"}, {"err_index", 3}}, true).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.command_ack_proceed("dev", nlohmann::json{{"command", "pause"}, {"err_index", 3}}, true).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(agent.sent.at("print").at("command") == "pause");
     CHECK(agent.sent.at("print").at("err_code") == 0);
     CHECK(agent.sent.at("print").at("err_ignored") == nlohmann::json::array({3}));
@@ -430,7 +430,7 @@ TEST_CASE("Bambu-only legacy commands are built by the Bambu agent", "[PrinterAg
     CHECK(agent.command_ack_proceed("dev", nlohmann::json(), true).native_code == -1);
 
     REQUIRE(agent.command_dont_remind_next_time("dev", nlohmann::json{{"command", "pause"}, {"err_index", 3}}, true).native_code ==
-            BAMBU_NETWORK_SUCCESS);
+            ORCA_NETWORK_SUCCESS);
     CHECK(agent.sent.at("print").at("command") == "pause");
     CHECK(agent.sent.at("print").at("err_ignored") == nlohmann::json::array({3}));
     CHECK(agent.sent.at("print").at("rm_idx") == nlohmann::json::array({{{"idx", 3}, {"mode", 1}}}));
@@ -439,7 +439,7 @@ TEST_CASE("Bambu-only legacy commands are built by the Bambu agent", "[PrinterAg
     nlohmann::json mapping;
     mapping["group_info"] = nlohmann::json::array({{{"id", 0}, {"ext", 1}, {"dia", 0.5}, {"vol", "Standard"}}});
     mapping["version"]    = 1;
-    REQUIRE(agent.command_get_auto_nozzle_mapping("dev", mapping, 9, true).native_code == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.command_get_auto_nozzle_mapping("dev", mapping, 9, true).native_code == ORCA_NETWORK_SUCCESS);
     CHECK(agent.sent.at("print").at("command") == "get_auto_nozzle_mapping");
     CHECK(agent.sent.at("print").at("sequence_id") == "9");
     CHECK(agent.sent.at("print").at("version") == 1);

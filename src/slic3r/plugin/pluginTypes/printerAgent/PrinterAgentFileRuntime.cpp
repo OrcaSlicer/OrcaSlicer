@@ -114,7 +114,7 @@ void release_job_ownership(const std::shared_ptr<PrinterAgentFileJob>& job)
 struct RetiredJob
 {
     std::shared_ptr<PrinterAgentFileJob> job;
-    int                                  result = BAMBU_NETWORK_ERR_CANCELED;
+    int                                  result = ORCA_NETWORK_ERR_CANCELED;
 };
 
 void release_retired_ownership(std::vector<RetiredJob>& retired)
@@ -162,7 +162,7 @@ void settle_pending_completions(const std::vector<std::shared_ptr<PrinterAgentFi
                                 const QueueOnMainFn& preferred_queue)
 {
     for (const std::shared_ptr<PrinterAgentFileCompletion>& completion : completions) {
-        if (!completion || !completion->claim(BAMBU_NETWORK_ERR_CANCELED))
+        if (!completion || !completion->claim(ORCA_NETWORK_ERR_CANCELED))
             continue;
         const std::shared_ptr<PrinterAgentFileCompletion> claimed = completion;
         std::function<void()> task = [claimed]() { claimed->deliver_claimed(); };
@@ -205,7 +205,7 @@ bool PrinterAgentFileCompletion::claim(int value)
 void PrinterAgentFileCompletion::deliver_claimed()
 {
     std::function<void(int)> fn;
-    int                      value = BAMBU_NETWORK_ERR_CANCELED;
+    int                      value = ORCA_NETWORK_ERR_CANCELED;
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (delivered || !claimed)
@@ -279,7 +279,7 @@ struct PrinterAgentFileRuntime::Impl
             // Claiming while the runtime lock is held makes invalidation win deterministically
             // over a concurrently executing normal wrapper; the one-shot delivery flag prevents
             // both paths from running the host callback.
-            if (entry.completion->claim(BAMBU_NETWORK_ERR_CANCELED))
+            if (entry.completion->claim(ORCA_NETWORK_ERR_CANCELED))
                 completions.push_back(entry.completion);
         }
         return completions;
@@ -340,7 +340,7 @@ struct PrinterAgentFileRuntime::Impl
         // failure callback/done. If it had already claimed its terminal (for example the host
         // done callback itself threw), run_cancelled() is a no-op through the terminal claim.
         try {
-            job->run_cancelled(BAMBU_NETWORK_ERR_INVALID_HANDLE);
+            job->run_cancelled(ORCA_NETWORK_ERR_INVALID_HANDLE);
         } catch (const std::exception& ex) {
             BOOST_LOG_TRIVIAL(error) << "Printer agent filesystem failure completion failed: " << ex.what();
         } catch (...) {
@@ -538,14 +538,14 @@ void PrinterAgentFileRuntime::post_main_completion(const PrinterAgentFileJob& jo
                 std::lock_guard<std::mutex> lock(state->mutex);
                 still_valid = state->valid && state->generation == generation;
             }
-            completion->settle(still_valid ? result : BAMBU_NETWORK_ERR_CANCELED);
+            completion->settle(still_valid ? result : ORCA_NETWORK_ERR_CANCELED);
         };
         schedule_completion_task(task, normal_queue);
         return;
     }
 
     if (dispatcher_invalidated) {
-        std::function<void()> task = [completion]() { completion->settle(BAMBU_NETWORK_ERR_CANCELED); };
+        std::function<void()> task = [completion]() { completion->settle(ORCA_NETWORK_ERR_CANCELED); };
         schedule_completion_task(task, current_queue);
         return;
     }
@@ -579,7 +579,7 @@ void PrinterAgentFileRuntime::set_main_dispatcher(const PluginCapabilityInterfac
                     ++state->generation;
                 }
             }
-            removed = m_impl->cancel_locked(capability, BAMBU_NETWORK_ERR_CANCELED);
+            removed = m_impl->cancel_locked(capability, ORCA_NETWORK_ERR_CANCELED);
             pending = m_impl->collect_pending_locked(capability);
             m_impl->cv.notify_all();
         } else {
@@ -598,7 +598,7 @@ void PrinterAgentFileRuntime::set_main_dispatcher(const PluginCapabilityInterfac
                     pending_queue = slot->queue;
             }
             if (was_valid) {
-                removed = m_impl->cancel_locked(capability, BAMBU_NETWORK_ERR_CANCELED);
+                removed = m_impl->cancel_locked(capability, ORCA_NETWORK_ERR_CANCELED);
                 pending = m_impl->collect_pending_locked(capability);
                 m_impl->cv.notify_all();
             }
@@ -657,7 +657,7 @@ void PrinterAgentFileRuntime::shutdown()
     {
         std::lock_guard<std::mutex> lock(m_impl->mutex);
         m_impl->stopping = true;
-        removed          = m_impl->cancel_all_locked(BAMBU_NETWORK_ERR_CANCELED);
+        removed          = m_impl->cancel_all_locked(ORCA_NETWORK_ERR_CANCELED);
         m_impl->cv.notify_all();
         if (m_impl->worker.joinable() && m_impl->worker.get_id() != std::this_thread::get_id())
             worker_to_join = std::move(m_impl->worker);

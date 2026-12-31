@@ -912,7 +912,7 @@ void PluginManager::cancel_and_wait_for_capabilities(
         if (capability) {
             ScriptAsyncRuntime::instance().cancel_plugin(capability->audit_plugin_key());
             PrinterAgentFileRuntime::instance().cancel(static_cast<PluginCapabilityInterface*>(capability.get()),
-                                                       BAMBU_NETWORK_ERR_CANCELED);
+                                                       ORCA_NETWORK_ERR_CANCELED);
         }
     }
 
@@ -1392,7 +1392,7 @@ void PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
                                            << capability->name() << "'";
             }
         }
-        PrinterAgentFileRuntime::instance().cancel(capability, BAMBU_NETWORK_ERR_CANCELED);
+        PrinterAgentFileRuntime::instance().cancel(capability, ORCA_NETWORK_ERR_CANCELED);
     }
 
     write_loaded_plugin_install_state(id.plugin_key);

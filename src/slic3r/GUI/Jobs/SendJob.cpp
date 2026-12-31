@@ -343,7 +343,7 @@ void SendJob::process(Ctl &ctl)
             BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode to printer";
             ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
             result = agent->send(request, update_fn, cancel_fn);
-            if (result.native_code == BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED) {
+            if (result.native_code == ORCA_NETWORK_ERR_FTP_UPLOAD_FAILED) {
                 request.bambu.comments = "upload_failed";
             } else {
                 request.bambu.comments = (boost::format("failed(%1%)") % result.native_code).str();

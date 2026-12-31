@@ -1370,7 +1370,7 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
     CHECK_FALSE(empty.truncated);
 
     const ListResult failure = call_list(*agent.agent, dispatcher, "fail");
-    CHECK(failure.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(failure.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(failure.files.empty());
     CHECK_FALSE(failure.truncated);
 
@@ -1391,7 +1391,7 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
     for (const char* path : invalid_paths) {
         CAPTURE(path);
         const ListResult invalid = call_list(*agent.agent, dispatcher, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
         CHECK(invalid.files.empty());
         CHECK_FALSE(invalid.truncated);
     }
@@ -1425,7 +1425,7 @@ TEST_CASE("A printer agent thumbnail hook preserves binary bytes and rejects mal
     CHECK(none_result.image.empty());
 
     const ImageResult missing = call_thumbnail(*agent.agent, dispatcher, PrinterFileRoot::GCodes, "missing");
-    CHECK(missing.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(missing.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(missing.image.empty());
 
     const ImageResult video = call_thumbnail(*agent.agent, dispatcher, PrinterFileRoot::Timelapse, "video.mp4");
@@ -1435,7 +1435,7 @@ TEST_CASE("A printer agent thumbnail hook preserves binary bytes and rejects mal
     for (const char* path : {"bad_str", "bad_bytearray", "bad_status", "short_tuple"}) {
         CAPTURE(path);
         const ImageResult invalid = call_thumbnail(*agent.agent, dispatcher, PrinterFileRoot::GCodes, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
         CHECK(invalid.image.empty());
     }
 }
@@ -1460,17 +1460,17 @@ TEST_CASE("A printer agent metadata hook returns fields and rejects invalid meta
     CHECK(cube.meta.plates == std::vector<int>{1, 2});
 
     const MetadataResult none = call_metadata(*agent.agent, dispatcher, "none");
-    CHECK(none.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(none.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const MetadataResult error_none = call_metadata(*agent.agent, dispatcher, "error_none");
-    CHECK(error_none.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(error_none.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(error_none.meta.estimated_time == 0);
 
     for (const char* path : {"bad_object", "negative_time", "negative_filament", "nan_filament", "bad_plates",
                              "zero_plate", "short_tuple"}) {
         CAPTURE(path);
         const MetadataResult invalid = call_metadata(*agent.agent, dispatcher, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     }
 }
 
@@ -1508,7 +1508,7 @@ TEST_CASE("A printer agent read ranges deliver chunks and errors on the worker t
 
     ReadState eof;
     read_and_wait(*agent.agent, "eof", 5, eof);
-    CHECK(eof.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(eof.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(eof.bytes == "ab");
     CHECK(eof.probe_offsets == std::vector<std::uint64_t>{0, 2});
     CHECK(eof.chunk_offsets == std::vector<std::uint64_t>{0});
@@ -1517,7 +1517,7 @@ TEST_CASE("A printer agent read ranges deliver chunks and errors on the worker t
 
     ReadState oversized;
     read_and_wait(*agent.agent, "big", 2, oversized);
-    CHECK(oversized.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(oversized.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(oversized.bytes.empty());
     CHECK(oversized.done_calls == 1);
     CHECK(oversized.done_thread != submitting_thread);
@@ -1535,15 +1535,15 @@ TEST_CASE("A printer agent read ranges deliver chunks and errors on the worker t
     CHECK(binary.chunk_thread == binary.done_thread);
 
     const std::pair<const char*, int> failing[] = {
-        {"missing", BAMBU_NETWORK_ERR_FILE_NOT_EXIST},
-        {"timeout", BAMBU_NETWORK_ERR_TIMEOUT},
+        {"missing", ORCA_NETWORK_ERR_FILE_NOT_EXIST},
+        {"timeout", ORCA_NETWORK_ERR_TIMEOUT},
         {"notimpl", ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED},
-        {"connection", BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
-        {"other", BAMBU_NETWORK_ERR_INVALID_HANDLE},
-        {"bad_status", BAMBU_NETWORK_ERR_INVALID_RESULT},
-        {"bad_payload", BAMBU_NETWORK_ERR_INVALID_RESULT},
-        {"bad_coroutine", BAMBU_NETWORK_ERR_INVALID_RESULT},
-        {"short_tuple", BAMBU_NETWORK_ERR_INVALID_RESULT},
+        {"connection", ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
+        {"other", ORCA_NETWORK_ERR_INVALID_HANDLE},
+        {"bad_status", ORCA_NETWORK_ERR_INVALID_RESULT},
+        {"bad_payload", ORCA_NETWORK_ERR_INVALID_RESULT},
+        {"bad_coroutine", ORCA_NETWORK_ERR_INVALID_RESULT},
+        {"short_tuple", ORCA_NETWORK_ERR_INVALID_RESULT},
     };
     for (const auto& [path, expected] : failing) {
         CAPTURE(path);
@@ -1569,16 +1569,16 @@ TEST_CASE("A printer agent deletes files, reads project files, and maps Python e
     set_main_dispatcher(*agent.agent, dispatcher);
 
     CHECK(call_delete(*agent.agent, dispatcher, "ok.gcode") == 0);
-    CHECK(call_delete(*agent.agent, dispatcher, "refuse") == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
-    CHECK(call_delete(*agent.agent, dispatcher, "bool") == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(call_delete(*agent.agent, dispatcher, "positive") == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(call_delete(*agent.agent, dispatcher, "refuse") == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(call_delete(*agent.agent, dispatcher, "bool") == ORCA_NETWORK_ERR_INVALID_RESULT);
+    CHECK(call_delete(*agent.agent, dispatcher, "positive") == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const std::pair<const char*, int> exceptions[] = {
-        {"missing", BAMBU_NETWORK_ERR_FILE_NOT_EXIST},
-        {"timeout", BAMBU_NETWORK_ERR_TIMEOUT},
+        {"missing", ORCA_NETWORK_ERR_FILE_NOT_EXIST},
+        {"timeout", ORCA_NETWORK_ERR_TIMEOUT},
         {"notimpl", ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED},
-        {"connection", BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
-        {"other", BAMBU_NETWORK_ERR_INVALID_HANDLE},
+        {"connection", ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
+        {"other", ORCA_NETWORK_ERR_INVALID_HANDLE},
     };
     for (const auto& [path, expected] : exceptions) {
         CAPTURE(path);
@@ -1594,13 +1594,13 @@ TEST_CASE("A printer agent deletes files, reads project files, and maps Python e
     CHECK(project.bytes == expected_binary);
 
     const ProjectResult missing = call_read_project(*agent.agent, dispatcher, "missing");
-    CHECK(missing.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(missing.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(missing.bytes.empty());
 
     for (const char* path : {"bad", "short_tuple"}) {
         CAPTURE(path);
         const ProjectResult invalid = call_read_project(*agent.agent, dispatcher, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
         CHECK(invalid.bytes.empty());
     }
 }
@@ -1650,7 +1650,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
 
     const PrinterFileChange refused_move = move("refused");
     CHECK(refused_move.answered);
-    CHECK(refused_move.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(refused_move.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(refused_move.reason == "no entry");
 
     const PrinterFileChange unanswered = move("unanswered");
@@ -1659,22 +1659,22 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
 
     const PrinterFileChange bad_move = move("bad");
     CHECK_FALSE(bad_move.answered);
-    CHECK(bad_move.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(bad_move.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const PrinterFileChange inconsistent = move("inconsistent");
     CHECK_FALSE(inconsistent.answered);
-    CHECK(inconsistent.result == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(inconsistent.result == ORCA_NETWORK_ERR_INVALID_HANDLE);
 
     const PrinterFileChange made = mkdir("folder");
     CHECK(made.answered);
     CHECK(made.result == 0);
     const PrinterFileChange refused_mkdir = mkdir("refused");
     CHECK(refused_mkdir.answered);
-    CHECK(refused_mkdir.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(refused_mkdir.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(refused_mkdir.reason == "exists");
     const PrinterFileChange bad_mkdir = mkdir("bad");
     CHECK_FALSE(bad_mkdir.answered);
-    CHECK(bad_mkdir.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(bad_mkdir.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const PrinterFileChange removed = rmdir("folder");
     CHECK(removed.answered);
@@ -1684,7 +1684,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
     CHECK(refused_rmdir.result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     const PrinterFileChange bad_rmdir = rmdir("bad");
     CHECK_FALSE(bad_rmdir.answered);
-    CHECK(bad_rmdir.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(bad_rmdir.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 }
 
 TEST_CASE("A printer agent rejects unsafe storage mutation paths before reaching Python", "[PluginPrinterAgent][Python]")
@@ -1720,10 +1720,10 @@ TEST_CASE("A printer agent rejects unsafe storage mutation paths before reaching
             change = std::move(value);
             ++calls;
         });
-        CHECK(sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        CHECK(sent == ORCA_NETWORK_ERR_INVALID_HANDLE);
         CHECK(calls == 1);
         CHECK_FALSE(change.answered);
-        CHECK(change.result == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        CHECK(change.result == ORCA_NETWORK_ERR_INVALID_HANDLE);
     };
 
     const char* const bad_paths[] = {"../escape.gcode", "/absolute.gcode", "C:drive.gcode", "NUL",
@@ -1808,7 +1808,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
         CHECK(sink->call_count() == 0);
         REQUIRE(second.run_one());
         CHECK(sink->call_count() == 1);
-        CHECK(sink->get() == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(sink->get() == ORCA_NETWORK_ERR_CANCELED);
         CHECK(first.size() == 0);
         CHECK(second.size() == 0);
     }
@@ -1817,7 +1817,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
         clear_main_dispatcher(*agent.agent);
         // Headless fallback delivers the claimed cancellation inline.
         CHECK(sink->call_count() == 1);
-        CHECK(sink->get() == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(sink->get() == ORCA_NETWORK_ERR_CANCELED);
         REQUIRE(first.run_one());
         CHECK(sink->call_count() == 1);
         CHECK_FALSE(PrinterAgentFileRuntime::instance().has_valid_dispatcher(iface));
@@ -1827,7 +1827,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
         PrinterAgentFileRuntime::instance().reset();
         // Headless fallback delivers the claimed cancellation inline.
         CHECK(sink->call_count() == 1);
-        CHECK(sink->get() == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(sink->get() == ORCA_NETWORK_ERR_CANCELED);
         REQUIRE(first.run_one());
         CHECK(sink->call_count() == 1);
         CHECK_FALSE(PrinterAgentFileRuntime::instance().has_valid_dispatcher(iface));
@@ -1882,8 +1882,8 @@ TEST_CASE("A disabled printer agent rejects file dispatch synchronously", "[Plug
             list_result = result;
             ++list_calls;
         }).native_code;
-    CHECK(list_sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
-    CHECK(list_result == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(list_sent == ORCA_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(list_result == ORCA_NETWORK_ERR_INVALID_HANDLE);
     CHECK(list_calls == 1);
 
     int chunk_calls = 0;
@@ -1895,7 +1895,7 @@ TEST_CASE("A disabled printer agent rejects file dispatch synchronously", "[Plug
             return true;
         },
         [&](int) { ++done_calls; }).native_code;
-    CHECK(read_sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(read_sent == ORCA_NETWORK_ERR_INVALID_HANDLE);
     CHECK(chunk_calls == 0);
     CHECK(done_calls == 0);
 }
@@ -1942,11 +1942,11 @@ TEST_CASE("A queued file operation rejected by the bounded queue answers synchro
             list_result = result;
             ++list_calls;
         }).native_code;
-    CHECK(list_sent == BAMBU_NETWORK_ERR_SEND_MSG_FAILED);
-    CHECK(list_result == BAMBU_NETWORK_ERR_SEND_MSG_FAILED);
+    CHECK(list_sent == ORCA_NETWORK_ERR_SEND_MSG_FAILED);
+    CHECK(list_result == ORCA_NETWORK_ERR_SEND_MSG_FAILED);
     CHECK(list_calls == 1);
 
-    PrinterAgentFileRuntime::instance().cancel(iface, BAMBU_NETWORK_ERR_CANCELED);
+    PrinterAgentFileRuntime::instance().cancel(iface, ORCA_NETWORK_ERR_CANCELED);
     blocked->release();
     bool drained = false;
     {
@@ -2000,7 +2000,7 @@ TEST_CASE("A queued read cancelled before it starts reports done on the worker t
     REQUIRE(sent == 0);
     CHECK(state->done_calls == 0);
 
-    PrinterAgentFileRuntime::instance().cancel(iface, BAMBU_NETWORK_ERR_CANCELED);
+    PrinterAgentFileRuntime::instance().cancel(iface, ORCA_NETWORK_ERR_CANCELED);
     blocked->release();
     bool ready = false;
     {
@@ -2008,7 +2008,7 @@ TEST_CASE("A queued read cancelled before it starts reports done on the worker t
         ready = state->wait();
     }
     REQUIRE(ready);
-    CHECK(state->result == BAMBU_NETWORK_ERR_CANCELED);
+    CHECK(state->result == ORCA_NETWORK_ERR_CANCELED);
     CHECK(state->done_calls == 1);
     CHECK(state->chunk_calls == 0);
     CHECK(state->done_thread == blocked->worker());

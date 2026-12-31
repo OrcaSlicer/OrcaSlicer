@@ -64,31 +64,31 @@ namespace GUI {
 
 wxString get_fail_reason(int code)
 {
-    if (code == BAMBU_NETWORK_ERR_BIND_CREATE_SOCKET_FAILED)
+    if (code == ORCA_NETWORK_ERR_BIND_CREATE_SOCKET_FAILED)
         return _L("Failed to create socket");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_SOCKET_CONNECT_FAILED)
+    else if (code == ORCA_NETWORK_ERR_BIND_SOCKET_CONNECT_FAILED)
         return _L("Failed to connect socket");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_PUBLISH_LOGIN_REQUEST)
+    else if (code == ORCA_NETWORK_ERR_BIND_PUBLISH_LOGIN_REQUEST)
         return _L("Failed to publish login request");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT)
+    else if (code == ORCA_NETWORK_ERR_BIND_GET_PRINTER_TICKET_TIMEOUT)
         return _L("Timeout getting ticket from device");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_GET_CLOUD_TICKET_TIMEOUT)
+    else if (code == ORCA_NETWORK_ERR_BIND_GET_CLOUD_TICKET_TIMEOUT)
         return _L("Timeout getting ticket from server");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_POST_TICKET_TO_CLOUD_FAILED)
+    else if (code == ORCA_NETWORK_ERR_BIND_POST_TICKET_TO_CLOUD_FAILED)
         return _L("Failed to post ticket to server");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_PARSE_LOGIN_REPORT_FAILED)
+    else if (code == ORCA_NETWORK_ERR_BIND_PARSE_LOGIN_REPORT_FAILED)
         return _L("Failed to parse login report reason");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED)
+    else if (code == ORCA_NETWORK_ERR_BIND_ECODE_LOGIN_REPORT_FAILED)
         return _L("Failed to parse login report reason");
 
-    else if (code == BAMBU_NETWORK_ERR_BIND_RECEIVE_LOGIN_REPORT_TIMEOUT)
+    else if (code == ORCA_NETWORK_ERR_BIND_RECEIVE_LOGIN_REPORT_TIMEOUT)
         return _L("Receive login report timeout");
 
     else
