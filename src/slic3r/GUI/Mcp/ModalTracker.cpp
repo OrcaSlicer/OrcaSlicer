@@ -511,7 +511,7 @@ std::string listed_value(wxWindow* w, const std::string& value)
 bool is_secret_key(const std::string& key)
 {
     const std::string k = lower(key);
-    for (const char* word : {"password", "apikey", "api_key", "token", "secret"})
+    for (const char* word : {"password", "apikey", "api_key", "access_code", "token", "secret"})
         if (k.find(word) != std::string::npos)
             return true;
     return false;

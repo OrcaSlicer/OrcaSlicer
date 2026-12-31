@@ -1,6 +1,7 @@
 #include "VideoOverlay.hpp"
 
 #include "McpReplaySummary.hpp"
+#include "ModalTracker.hpp"
 
 #include "slic3r/GUI/NativeCommands.hpp"
 
@@ -491,16 +492,6 @@ std::optional<CaptionBoard::Line> CaptionBoard::current(Clock::time_point now)
     return l;
 }
 
-bool is_sensitive_key(const std::string& key)
-{
-    std::string lower(key);
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    for (const char* word : {"password", "apikey", "api_key", "access_code", "token", "secret"})
-        if (lower.find(word) != std::string::npos)
-            return true;
-    return false;
-}
-
 namespace {
 
 std::string scalar_text(const json& v)
@@ -570,7 +561,7 @@ void sensitive_values(const json& args, std::vector<std::string>& out)
 {
     if (args.is_object()) {
         for (const auto& [key, value] : args.items()) {
-            if (is_sensitive_key(key))
+            if (is_secret_key(key))
                 scalars(value, out);
             else
                 sensitive_values(value, out);
@@ -592,7 +583,7 @@ std::vector<std::string> hidden_values(const std::string& tool, const json& args
     if (tool == "widget_set_value") {
         const json&       target = args.contains("target") ? args["target"] : json();
         const std::string option = target.is_object() ? str(target, "option") : std::string();
-        if ((option.empty() || is_sensitive_key(option)) && args.contains("value"))
+        if ((option.empty() || is_secret_key(option)) && args.contains("value"))
             scalars(args["value"], out);
     }
     if (tool == "keyboard_press" && args.contains("text"))
@@ -619,7 +610,7 @@ json mask_hidden(json value, std::vector<std::string> hidden)
     const std::function<void(json&)> walk = [&](json& v) {
         if (v.is_object()) {
             for (auto& [key, member] : v.items()) {
-                if (is_sensitive_key(key) && !member.is_null())
+                if (is_secret_key(key) && !member.is_null())
                     member = kMask;
                 else
                     walk(member);
@@ -676,7 +667,7 @@ std::string caption_detail(const std::string& tool, const json& args)
         // password box.
         const json&       target = args.value("target", json());
         const std::string option = target.is_object() ? str(target, "option") : std::string();
-        if (!option.empty() && !is_sensitive_key(option) && args.contains("value"))
+        if (!option.empty() && !is_secret_key(option) && args.contains("value"))
             out += " = " + scalar_text(args["value"]);
         return out;
     }
@@ -701,7 +692,7 @@ std::string caption_detail(const std::string& tool, const json& args)
     if (args.contains("values") && args["values"].is_object()) {
         std::vector<std::string> pairs;
         for (const auto& [key, value] : args["values"].items())
-            pairs.push_back(key + " = " + (is_sensitive_key(key) ? kMask : scalar_text(value)));
+            pairs.push_back(key + " = " + (is_secret_key(key) ? kMask : scalar_text(value)));
         return join(pairs);
     }
     const json what = describe_call(NativeCommands::instance(), tool, args);
