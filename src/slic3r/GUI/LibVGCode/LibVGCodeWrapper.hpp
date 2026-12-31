@@ -84,6 +84,8 @@ class LayersClosedByInfill
 {
 public:
     void add(uint32_t layer_id, int object_id, EGCodeExtrusionRole role, EMoveType type);
+    // Adds what was added to another one.
+    void merge(const LayersClosedByInfill& other);
     // One entry per layer, bit 0 closed from above and bit 1 closed from below, 0 for a layer
     // nothing was added for. Empty when no move belonged to an object (objects not labelled in
     // the G-code): the viewer then judges the layers by their roles as a whole, which tells more

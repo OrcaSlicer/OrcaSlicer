@@ -65,6 +65,7 @@
 #include <iterator>
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libvgcode/include/GCodeInputData.hpp"
+#include "libvgcode/include/ParallelBlocks.hpp"
 #include "libvgcode/include/ColorRange.hpp"
 #include <cfloat>
 #include <initializer_list>
@@ -102,6 +103,7 @@
 #include <wx/utils.h>
 
 #include <array>
+#include <atomic>
 #include <algorithm>
 #include <limits>
 #include <sstream>
@@ -1964,8 +1966,14 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
 //#endif // ENABLE_DATA_EXPORT
 
     // send data to the viewer
-    m_gcode_ids_sorted = std::is_sorted(data.vertices.begin(), data.vertices.end(),
-        [](const libvgcode::PathVertex& a, const libvgcode::PathVertex& b) { return a.gcode_id < b.gcode_id; });
+    std::atomic<bool> gcode_ids_sorted = true;
+    libvgcode::for_each_block(data.vertices.size(), [&data, &gcode_ids_sorted](size_t, size_t first, size_t last) {
+        // each block is compared with the vertex before it too
+        if (!std::is_sorted(data.vertices.begin() + (first > 0 ? first - 1 : 0), data.vertices.begin() + last,
+                [](const libvgcode::PathVertex& a, const libvgcode::PathVertex& b) { return a.gcode_id < b.gcode_id; }))
+            gcode_ids_sorted = false;
+    });
+    m_gcode_ids_sorted = gcode_ids_sorted;
     m_viewer.reset_default_extrusion_roles_colors();
     m_viewer.load(std::move(data));
 

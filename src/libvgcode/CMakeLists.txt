@@ -18,6 +18,7 @@ set(LIBVGCODE_SOURCES
 	include/ColorPrint.hpp
     include/ColorRange.hpp
     include/GCodeInputData.hpp
+    include/ParallelBlocks.hpp
     include/PathVertex.hpp
     include/Types.hpp
     include/Viewer.hpp
@@ -62,6 +63,7 @@ set(LIBVGCODE_SOURCES
 )
 
 add_library(libvgcode STATIC ${LIBVGCODE_SOURCES})
+target_link_libraries(libvgcode PUBLIC TBB::tbb)
 
 if (EMSCRIPTEN OR SLIC3R_OPENGL_ES)
     add_compile_definitions(ENABLE_OPENGL_ES)

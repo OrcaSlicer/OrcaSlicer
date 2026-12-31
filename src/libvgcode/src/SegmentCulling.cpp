@@ -1,10 +1,13 @@
 ///|/ libvgcode is released under the terms of the AGPLv3 or higher
 ///|/
 #include "SegmentCulling.hpp"
+#include "../include/ParallelBlocks.hpp"
 #include "../include/PathVertex.hpp"
 #include "../include/Types.hpp"
 #include "OpenGLUtils.hpp"
 #include "Utils.hpp"
+
+#include <tbb/parallel_for.h>
 
 #include <algorithm>
 #include <array>
@@ -59,30 +62,26 @@ std::vector<SegmentChunk> make_segment_chunks(const std::vector<uint32_t>& segme
         SegmentChunk chunk;
         chunk.first = first;
         chunk.count = last - first;
-        chunk.box = segment_box(vertices, segments[first], travels_radius, wipes_radius, layer_up);
-        for (size_t i = first + 1; i < last; ++i) {
-            const AABox box = segment_box(vertices, segments[i], travels_radius, wipes_radius, layer_up);
-            for (size_t j = 0; j < 3; ++j) {
-                chunk.box[0][j] = std::min(chunk.box[0][j], box[0][j]);
-                chunk.box[1][j] = std::max(chunk.box[1][j], box[1][j]);
-            }
-        }
         chunks.push_back(chunk);
     };
+
+    // The runs of one layer, type and role end where the next one differs, and at split_at.
+    std::vector<std::vector<size_t>> run_ends(parallel_blocks_count(segments.size()));
+    for_each_block(segments.size(), [&](size_t block, size_t block_first, size_t block_last) {
+        for (size_t i = std::max<size_t>(block_first, 1); i < block_last; ++i) {
+            const PathVertex& v = vertices[segments[i - 1]];
+            const PathVertex& other = vertices[segments[i]];
+            if (i == split_at || other.layer_id != v.layer_id || other.type != v.type || other.role != v.role)
+                run_ends[block].push_back(i);
+        }
+    });
+    if (!run_ends.empty())
+        run_ends.back().push_back(segments.size());
 
     // of the current chunk
     size_t first = 0;
     size_t run_first = 0;
-    while (run_first < segments.size()) {
-        const PathVertex& v = vertices[segments[run_first]];
-        size_t run_last = run_first + 1;
-        while (run_last < segments.size() && run_last != split_at) {
-            const PathVertex& other = vertices[segments[run_last]];
-            if (other.layer_id != v.layer_id || other.type != v.type || other.role != v.role)
-                break;
-            ++run_last;
-        }
-
+    auto add_run = [&](size_t run_last) {
         const bool is_long = run_last - run_first >= min_count;
         if (first < run_first && (is_long || run_first == split_at || run_first - first >= min_count)) {
             add(first, run_first);
@@ -96,9 +95,25 @@ std::vector<SegmentChunk> make_segment_chunks(const std::vector<uint32_t>& segme
             first = run_last;
         }
         run_first = run_last;
+    };
+    for (const std::vector<size_t>& ends : run_ends) {
+        for (const size_t run_last : ends)
+            add_run(run_last);
     }
     if (first < segments.size())
         add(first, segments.size());
+
+    tbb::parallel_for(size_t(0), chunks.size(), [&](size_t id) {
+        SegmentChunk& chunk = chunks[id];
+        chunk.box = segment_box(vertices, segments[chunk.first], travels_radius, wipes_radius, layer_up);
+        for (size_t i = chunk.first + 1; i < chunk.first + chunk.count; ++i) {
+            const AABox box = segment_box(vertices, segments[i], travels_radius, wipes_radius, layer_up);
+            for (size_t j = 0; j < 3; ++j) {
+                chunk.box[0][j] = std::min(chunk.box[0][j], box[0][j]);
+                chunk.box[1][j] = std::max(chunk.box[1][j], box[1][j]);
+            }
+        }
+    });
     return chunks;
 }
 

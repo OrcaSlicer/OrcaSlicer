@@ -39,6 +39,7 @@
 #include <boost/nowide/cstdio.hpp>
 #include <boost/filesystem/path.hpp>
 #include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
 #include <tbb/parallel_reduce.h>
 
 #include <cstddef>
@@ -2757,17 +2758,24 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
 
 std::vector<double> GCodeProcessorResult::layer_print_zs() const
 {
+    // The layers that begin in each block of moves, as there may be millions of moves.
+    constexpr size_t                       block_size = 64 * 1024;
+    std::vector<std::vector<unsigned int>> block_layers((moves.size() + block_size - 1) / block_size);
+    tbb::parallel_for(size_t(0), block_layers.size(), [this, &block_layers](size_t block) {
+        // The preview does not load the first move.
+        const size_t end = std::min(moves.size(), (block + 1) * block_size);
+        for (size_t i = std::max<size_t>(block * block_size, 1); i < end; ++i)
+            if (i == 1 || moves[i].layer_id != moves[i - 1].layer_id)
+                block_layers[block].emplace_back(moves[i].layer_id);
+    });
+
     std::vector<double> zs;
-    unsigned int        layer = std::numeric_limits<unsigned int>::max();
-    // The preview does not load the first move.
-    for (size_t i = 1; i < moves.size(); ++i) {
-        if (moves[i].layer_id == layer)
-            continue;
-        layer = moves[i].layer_id;
-        if (layer >= layer_zs.size() || std::isnan(layer_zs[layer]))
-            return {};
-        zs.emplace_back(layer_zs[layer]);
-    }
+    for (const std::vector<unsigned int> &layers : block_layers)
+        for (const unsigned int layer : layers) {
+            if (layer >= layer_zs.size() || std::isnan(layer_zs[layer]))
+                return {};
+            zs.emplace_back(layer_zs[layer]);
+        }
     return zs;
 }
 

@@ -1,6 +1,7 @@
 // The chunks the G-code preview splits the toolpaths into, to leave out the ones hidden behind others.
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "libvgcode/include/ParallelBlocks.hpp"
 #include "libvgcode/include/PathVertex.hpp"
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/src/SegmentCulling.hpp"
@@ -80,8 +82,9 @@ AABox box_at(float x, float y, float z) { return { libvgcode::Vec3{ x - 1.0f, y 
 
 TEST_CASE("The chunks hold every enabled segment once and in order", "[Libvgcode]")
 {
-    const std::vector<PathVertex> vertices = walls_and_infill(20);
-    const size_t split_at = 10000;
+    // more segments than a task goes through at a time
+    const std::vector<PathVertex> vertices = walls_and_infill(50);
+    const size_t split_at = GENERATE(size_t(10000), libvgcode::PARALLEL_BLOCK_SIZE, size_t(100000));
     size_t next = 0;
     size_t starts_at_split = 0;
     for (const SegmentChunk& chunk : chunks_of(vertices, split_at)) {
@@ -170,7 +173,7 @@ TEST_CASE("The box of an extrusion in a tilted layer encloses it", "[Libvgcode]"
 
 TEST_CASE("A long infill is not in one chunk with the walls around it", "[Libvgcode]")
 {
-    const std::vector<PathVertex> vertices = walls_and_infill(5);
+    const std::vector<PathVertex> vertices = walls_and_infill(50);
     for (const SegmentChunk& chunk : chunks_of(vertices, vertices.size())) {
         const auto first = vertices.begin() + chunk.first;
         const auto walls = std::count_if(first, first + chunk.count, [](const PathVertex& v) { return v.role == EGCodeExtrusionRole::ExternalPerimeter; });

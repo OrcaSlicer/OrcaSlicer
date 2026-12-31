@@ -99,6 +99,10 @@ private:
     //
     void update(float value);
     //
+    // ORCA: Use the values another range was updated with to update this one.
+    //
+    void merge(const ColorRange& other);
+    //
     // Reset the range
     // Call this method before reuse an instance of ColorRange.
     //

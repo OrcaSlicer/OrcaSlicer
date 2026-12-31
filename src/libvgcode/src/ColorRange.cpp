@@ -155,6 +155,17 @@ void ColorRange::update(float value)
     m_range[1] = std::max(m_range[1], value);
 }
 
+void ColorRange::merge(const ColorRange& other)
+{
+    if (other.m_count == 0)
+        return;
+    update(other.m_range[0]);
+    update(other.m_range[1]);
+    // only one, two and more values are told apart, see get_values()
+    if (other.m_count > 2)
+        m_count = std::max(m_count, other.m_count);
+}
+
 void ColorRange::reset()
 {
     m_range = { FLT_MAX, -FLT_MAX };
