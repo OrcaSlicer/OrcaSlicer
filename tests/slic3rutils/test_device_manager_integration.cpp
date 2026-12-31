@@ -63,6 +63,7 @@
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
 #include <slic3r/GUI/Printer/StoredPrintWorkflow.hpp>
 #include <slic3r/GUI/Printer/PrintHistoryView.hpp>
+#include <slic3r/GUI/Plater.hpp>
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/Widgets/AMSItem.hpp>
 #include <slic3r/Utils/CalibUtils.hpp>
@@ -3115,6 +3116,50 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
     CHECK(units.at("128")->GetBindedExtruderSet() == std::set<int>{1});
 }
 
+TEST_CASE("A two-extruder Bambu printer's synced filaments keep the extruder that feeds them", "[DeviceManager][AMS]")
+{
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    // The AMS feeds tool 0, on the right, and the AMS HT tool 1, on the left. Each side has a spool holder.
+    const json holders = json::array({bambu_tray("254", "PLA", "11AA11FF", "GFL99"), bambu_tray("255", "PLA", "AA1111FF", "GFL99")});
+    ingest_bambu_status(rig, bbl, h2c_report() + R"(,"vir_slot":)" + holders.dump());
+
+    PresetBundle                bundle;
+    VendorProfile::PrinterModel model;
+    model.name                   = "Two Nozzle Test Printer";
+    bundle.vendors["BBL"].models = {model};
+    DynamicPrintConfig& printer  = bundle.printers.get_edited_preset().config;
+    printer.set_key_value("printer_model", new ConfigOptionString(model.name));
+    printer.set_key_value("nozzle_diameter", new ConfigOptionFloats{0.4, 0.4});
+    // Logical extruder 0 is the left one, the printer's tool 1, as Bambu's two-nozzle profiles set it.
+    printer.set_key_value("physical_extruder_map", new ConfigOptionInts{1, 0});
+    REQUIRE(bundle.is_bbl_vendor());
+
+    bundle.filament_ams_list = GUI::Sidebar::build_filament_ams_list(*rig.object, &bundle);
+
+    const auto units = [](const auto& slots) {
+        std::vector<std::string> ids;
+        for (const DynamicPrintConfig& slot : slots)
+            ids.push_back(slot.opt_string("ams_id", 0u));
+        return ids;
+    };
+
+    SECTION("the left extruder's filaments come first, each side's spool holder after its units") {
+        std::vector<DynamicPrintConfig> in_order;
+        for (const auto& entry : bundle.filament_ams_list)
+            in_order.push_back(entry.second);
+        CHECK(units(in_order) == std::vector<std::string>{"128", "254", "0", "0", "0", "0", "255"});
+    }
+
+    SECTION("each filament is grouped with the extruder it feeds") {
+        const auto by_extruder = bundle.get_extruder_filament_info();
+        REQUIRE(by_extruder.size() == 2);
+        CHECK(units(by_extruder[0]) == std::vector<std::string>{"128", "254"});
+        CHECK(units(by_extruder[1]) == std::vector<std::string>{"0", "0", "0", "0", "255"});
+    }
+}
+
 TEST_CASE("A Bambu A2L's report is read in Bambu's format as before", "[DeviceManager][OPCP]")
 {
     const ScopedDeviceDirs dirs;
@@ -4716,8 +4761,10 @@ TEST_CASE("An OPCP pressure-advance table too large for one reply is read once p
 
     // The whole table does not fit a reply: one request for each distinct diameter follows.
     rig.agent->sent.clear();
+    object.last_command_refusal.clear();
     pa_table_reply(object, whole, "", R"("result":-1,"reason":"the table is too large for one reply")");
     CHECK_FALSE(object.has_get_pa_calib_tab);
+    CHECK(object.last_command_refusal.empty());
     REQUIRE(rig.agent->sent.size() == 2);
     std::vector<std::string> sequence_ids;
     std::vector<std::string> diameters;
@@ -4760,6 +4807,144 @@ TEST_CASE("An OPCP pressure-advance table too large for one reply is read once p
     bare.agent->sent.clear();
     pa_table_reply(*bare.object, bare_whole, "", R"("result":-1,"reason":"too large")");
     CHECK(bare.agent->sent.size() == 1);
+}
+
+TEST_CASE("An empty pressure-advance table answered as a failure is read as empty", "[DeviceManager][OPCP]")
+{
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, device_fields(opcp_tools(2), opcp_nozzles({{0, 0.4}, {1, 0.4}, {5, 0.6}})));
+        object.cali_version = 3;
+        rig.agent->sent.clear();
+        REQUIRE(object.command_get_opcp_pa_table() == 0);
+        const std::string whole = json::parse(rig.agent->sent.at(0).second).at("print").at("sequence_id");
+        rig.agent->sent.clear();
+        object.last_command_refusal.clear();
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + whole +
+                                               R"(","result":-1,"reason":"Cann't find","filaments":[]}})") == 0);
+        CHECK(object.last_command_refusal.empty());
+        CHECK(object.has_get_pa_calib_tab);
+        CHECK(object.last_cali_version == 3);
+        CHECK(object.pa_calib_tab.empty());
+        CHECK(rig.agent->sent.empty());
+    }
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, device_fields(opcp_tools(2), opcp_nozzles({{0, 0.4}, {1, 0.4}, {5, 0.6}})));
+        object.cali_version = 3;
+        rig.agent->sent.clear();
+        REQUIRE(object.command_get_opcp_pa_table() == 0);
+        const std::string whole = json::parse(rig.agent->sent.at(0).second).at("print").at("sequence_id");
+        rig.agent->sent.clear();
+        pa_table_reply(object, whole, "", R"("result":-1,"reason":"the table is too large for one reply")");
+        REQUIRE(rig.agent->sent.size() == 2);
+        object.last_command_refusal.clear();
+        for (const auto& [qos, message] : rig.agent->sent) {
+            const json print = json::parse(message).at("print");
+            pa_table_reply(object, print.at("sequence_id"), print.at("nozzle_diameter"),
+                           R"("result":-1,"reason":"Cann't find","filaments":[])");
+        }
+        CHECK(object.last_command_refusal.empty());
+        CHECK(object.has_get_pa_calib_tab);
+        CHECK(object.last_cali_version == 3);
+        CHECK(object.pa_calib_tab.empty());
+    }
+}
+
+TEST_CASE("A superseded pressure-advance read stays silent while an awaited one notifies", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string first = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string second = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
+
+    rig.agent->sent.clear();
+    object.last_command_refusal.clear();
+    pa_table_reply(object, first, "", R"("result":-1,"reason":"error string")");
+    CHECK(object.last_command_refusal.empty());
+    CHECK_FALSE(object.has_get_pa_calib_tab);
+    CHECK(rig.agent->sent.empty());
+
+    pa_table_reply(object, second, "", R"("result":-1,"reason":"the table is too large for one reply")");
+    CHECK(object.last_command_refusal.empty());
+    REQUIRE(rig.agent->sent.size() == 1);
+    const std::string diameter_read = json::parse(rig.agent->sent[0].second).at("print").at("sequence_id");
+
+    // A newer whole read supersedes that by-diameter read too.
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string third = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
+    rig.agent->sent.clear();
+    object.last_command_refusal.clear();
+    pa_table_reply(object, diameter_read, "0.4", R"("result":-1,"reason":"error string")");
+    CHECK(object.last_command_refusal.empty());
+    CHECK(rig.agent->sent.empty());
+
+    pa_table_reply(object, third, "", R"("result":-1,"reason":"the table is too large for one reply")");
+    CHECK(object.last_command_refusal.empty());
+    REQUIRE(rig.agent->sent.size() == 1);
+    const std::string awaited = json::parse(rig.agent->sent[0].second).at("print").at("sequence_id");
+    pa_table_reply(object, awaited, "0.4", R"("result":-1,"reason":"error string")");
+    CHECK_FALSE(object.last_command_refusal.empty());
+}
+
+TEST_CASE("A nozzle fitted after a pressure-advance table read is read", "[DeviceManager][OPCP]")
+{
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    MachineObject&         object = *rig.object;
+    const std::string      dev_id = object.get_dev_id();
+    const auto report = [](double diameter) {
+        json print = json::parse("{" + a2l_report() + "}");
+        print["device"]["nozzle"]["info"][0]["diameter"] = diameter;
+        const std::string dumped = print.dump();
+        return dumped.substr(1, dumped.size() - 2);
+    };
+    ingest_bambu_status(rig, bbl, report(0.4));
+
+    const auto answer = [&](const std::string& request) {
+        std::string payload = request;
+        REQUIRE(bbl.prepare_outgoing_payload(dev_id, payload) == 0);
+        const json print = json::parse(payload).at("print");
+        REQUIRE(print.at("command") == "extrusion_cali_get");
+        json reply = {{"command", "extrusion_cali_get"}, {"sequence_id", print.at("sequence_id")}};
+        if (print.contains("nozzle_diameter")) {
+            const std::string diameter = print.at("nozzle_diameter");
+            reply["result"]          = 0;
+            reply["nozzle_diameter"] = diameter;
+            reply["filaments"]       = json::array({{{"filament_id", "OFDSrzZ8"}, {"name", "PLA " + diameter},
+                                                     {"cali_idx", 3}, {"nozzle_diameter", diameter},
+                                                     {"k_value", "0.040"}, {"n_coef", "0.000"}}});
+        } else {
+            reply["result"] = -1;
+            reply["reason"] = "error string";
+        }
+        REQUIRE(object.parse_json("lan", json{{"print", reply}}.dump()) == 0);
+    };
+
+    rig.agent->sent.clear();
+    object.last_command_refusal.clear();
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    REQUIRE(rig.agent->sent.size() == 1);
+    answer(rig.agent->sent[0].second);
+    for (std::size_t i = 1; i < rig.agent->sent.size(); ++i)
+        answer(rig.agent->sent[i].second);
+    CHECK(object.last_command_refusal.empty());
+    REQUIRE(object.pa_calib_tab.size() == 1);
+    CHECK(object.has_get_pa_calib_tab);
+
+    ingest_bambu_status(rig, bbl, report(0.6));
+    rig.agent->sent.clear();
+    REQUIRE(object.command_get_new_opcp_pa_diameters() == 0);
+    REQUIRE(rig.agent->sent.size() == 1);
+    const json request = json::parse(rig.agent->sent[0].second).at("print");
+    CHECK(request.at("nozzle_diameter") == "0.6");
+    answer(rig.agent->sent[0].second);
+    REQUIRE(object.pa_calib_tab.size() == 2);
 }
 
 TEST_CASE("An OPCP printer's calibration results name their slots by ams_id and slot_id", "[DeviceManager][OPCP]")

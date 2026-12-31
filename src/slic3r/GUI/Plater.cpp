@@ -7285,35 +7285,41 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  *
  * Return Value:
  * - Map key encoding:
- *   - Virtual trays: their id plus 0x10000 when assigned to the main/right extruder.
- *   - AMS trays: opcp_slot_key(ams_id, slot_id)
- * - Map value: DynamicPrintConfig with filament properties and, when available,
- *   device_tray_extruder_id identifying the device tool.
+ *   - AMS trays: opcp_slot_key(). Virtual trays: their id, or opcp_slot_key() with a Bambu preset.
+ *   - 0x10000 is added for the main extruder's virtual tray, and with a Bambu preset for its AMS trays
+ *     too, so that the left extruder's slots come first. Read a slot's tool from its config, not its key.
+ * - Map value: DynamicPrintConfig with filament properties and device_tray_extruder_id, the device
+ *   tool the slot feeds.
  *
  * @param obj The MachineObject representing the connected printer (nullable)
  * @return Map of tray indices to filament configurations
  */
 std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject* obj)
 {
-    std::map<int, DynamicPrintConfig> filament_ams_list;
-    if (!obj) return filament_ams_list;
+    if (!obj) return {};
 
     // For pull-mode agents (e.g., HTTP REST API), refresh DevFilaSystem first
     auto* agent = wxGetApp().getDeviceManager()->get_agent();
     if (agent && agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
         if (!agent->fetch_filament_info(obj->get_dev_id())) {
-            return filament_ams_list;
+            return {};
         }
     }
 
-    const bool is_bbl_vendor = wxTheApp != nullptr && wxGetApp().preset_bundle != nullptr && wxGetApp().preset_bundle->is_bbl_vendor();
+    return build_filament_ams_list(*obj, wxGetApp().preset_bundle);
+}
+
+std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject& obj, PresetBundle* preset_bundle)
+{
+    std::map<int, DynamicPrintConfig> filament_ams_list;
+    const bool is_bbl_vendor = preset_bundle != nullptr && preset_bundle->is_bbl_vendor();
 
     // Diagnostic: keys produced from virtual (external) trays, so the final summary can label each
     // output entry's origin as virtual vs AMS.
     std::set<int> virtual_slot_keys;
 
-    auto build_tray_config = [is_bbl_vendor](DevAmsTray const &tray, std::string const &name, std::string ams_id, std::string slot_id,
-                                             int extruder_id) {
+    auto build_tray_config = [is_bbl_vendor, preset_bundle](DevAmsTray const &tray, std::string const &name, std::string ams_id,
+                                                            std::string slot_id, int extruder_id) {
         BOOST_LOG_TRIVIAL(info) << boost::format("build_filament_ams_list: name %1% setting_id %2% type %3% color %4%")
                     % name % tray.setting_id % tray.m_fila_type % tray.color;
         DynamicPrintConfig tray_config;
@@ -7327,16 +7333,13 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
         tray.write_sync_flags(tray_config, is_bbl_vendor);
-        // Transient (never persisted) per-extruder association of a generic slot, so the sync and
-        // the slicing per-extruder grouping keep the real extruder instead of the legacy left/right
-        // buckets. Bambu entries omit it and keep the legacy key-only convention. It is stripped
-        // before a config reaches slicing; an unknown tool (-1) is omitted so the entry keeps the
-        // legacy key-only association instead of being dropped.
-        if (!is_bbl_vendor && extruder_id >= 0)
+        // Transient (never persisted): the device tool the slot feeds, for the slicing per-extruder
+        // grouping and the filament picker. It is stripped before a config reaches slicing.
+        if (extruder_id >= 0)
             tray_config.set_key_value("device_tray_extruder_id", new ConfigOptionInt(extruder_id));
         std::optional<FilamentBaseInfo> info;
-        if (wxGetApp().preset_bundle) {
-            info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
+        if (preset_bundle) {
+            info = preset_bundle->get_filament_by_filament_id(tray.setting_id);
         }
         tray_config.set_key_value("filament_is_support", new ConfigOptionBools{ info.has_value() ? info->is_support : false});
         for (int i = 0; i < tray.cols.size(); ++i) {
@@ -7345,21 +7348,21 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         return tray_config;
     };
 
-    if (obj->ams_support_virtual_tray) {
-        const auto fila = obj->GetFilaSystem();
+    if (obj.ams_support_virtual_tray) {
+        const auto fila = obj.GetFilaSystem();
         const auto mappable_ext = fila->GetMappableExtSpoolIds();
-        const auto rack = obj->GetNozzleSystem()->GetNozzleRack();
+        const auto rack = obj.GetNozzleSystem()->GetNozzleRack();
         const bool direct_rack = rack && rack->IsDirectConnectedRack();
-        const bool multi = obj->is_multi_extruders();
+        const bool multi = obj.is_multi_extruders();
         const bool direct_spools = multi && !fila->HasAms() &&
                                    (!rack || !rack->IsSupported());
 
         // Walk backwards so a confirmed empty holder can preserve the
         // position of a later loaded tool without adding trailing empties.
         bool later_loaded = false;
-        for (size_t end = obj->vt_slot.size(); end > 0;) {
+        for (size_t end = obj.vt_slot.size(); end > 0;) {
             const size_t index = --end;
-            const auto& vt_tray = obj->vt_slot[index];
+            const auto& vt_tray = obj.vt_slot[index];
 
             if (vt_tray.is_slot_placeholder ||
                 index > static_cast<size_t>(VIRTUAL_TRAY_MAIN_ID - 241))
@@ -7374,7 +7377,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
                           vt_tray.id) == mappable_ext->end())
                 continue;
             if (!(direct_rack && mappable_ext) &&
-                !obj->is_opcp_spool_holder(vt_id))
+                !obj.is_opcp_spool_holder(vt_id))
                 continue;
 
             if (vt_tray.is_empty) {
@@ -7390,10 +7393,12 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             }
 
             const std::string name = direct_rack
-                ? into_u8(wxGetApp().transition_tridid(vt_id, obj))
+                ? into_u8(wxGetApp().transition_tridid(vt_id, &obj))
                 : "Ext";
-            const int tool = obj->get_extruder_id_by_ams_id(vt_tray.id);
-            const int key = (index == 0 || !multi ? 0x10000 : 0) + vt_id;
+            const int tool = obj.get_extruder_id_by_ams_id(vt_tray.id);
+            const bool main_side = index == 0 || !multi;
+            // Bambu's holders sort after the units of their side.
+            const int key = (main_side ? 0x10000 : 0) + (is_bbl_vendor ? opcp_slot_key(vt_id, 0) : vt_id);
             const auto inserted = filament_ams_list.emplace(
                 key, build_tray_config(vt_tray, name, vt_tray.id, "0", tool));
             virtual_slot_keys.insert(key);
@@ -7415,18 +7420,18 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     // each lane goes with a tool it reaches that the printer reports (OPCP 06, Units; OPCP 04, More than
     // 15 tools). A lane whose tool is not known yet, or that reaches no reported tool, is left out
     // rather than filed under the first tool.
-    auto list = obj->GetFilaSystem()->GetAmsList();
+    auto list = obj.GetFilaSystem()->GetAmsList();
     for (auto ams : list) {
         int ams_id   = std::stoi(ams.first);
         for (auto tray : ams.second->GetTrays()) {
             const int slot_id = std::stoi(tray.first);
-            const auto tool = obj->opcp_sync_tool(ams_id, slot_id);
+            const auto tool = obj.opcp_sync_tool(ams_id, slot_id);
             if (!tool)
                 continue;
-            const int key = opcp_slot_key(ams_id, slot_id);
+            const int key = (is_bbl_vendor && *tool == MAIN_EXTRUDER_ID ? 0x10000 : 0) + opcp_slot_key(ams_id, slot_id);
             const std::string name = ams.second->IsRackConnected()
-                ? into_u8(wxGetApp().transition_tridid(key, obj))
-                : obj->GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString();
+                ? into_u8(wxGetApp().transition_tridid(opcp_slot_key(ams_id, slot_id), &obj))
+                : obj.GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString();
             filament_ams_list.emplace(key, build_tray_config(*tray.second, name,
                                                              std::to_string(ams_id), std::to_string(slot_id), *tool));
         }

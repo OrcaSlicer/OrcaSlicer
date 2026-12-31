@@ -10385,7 +10385,7 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
 
-TEST_CASE("A generic AMS slot follows the physical extruder map into logical buckets", "[Preset][Bundle][AMS]")
+TEST_CASE("An AMS slot follows the physical extruder map into logical buckets", "[Preset][Bundle][AMS]")
 {
     PresetBundle bundle;
     bundle.printers.get_edited_preset().config.opt<ConfigOptionFloats>("nozzle_diameter", true)->values = { 0.4, 0.4 };
@@ -10429,20 +10429,24 @@ TEST_CASE("A generic AMS slot follows the physical extruder map into logical buc
         CHECK_FALSE(info[1][0].has("device_tray_extruder_id"));
     }
 
-    SECTION("entries without a device association keep the legacy key buckets") {
-        DynamicPrintConfig left;
-        left.set_key_value("filament_colour", new ConfigOptionStrings{ "#AAAAAA" });
-        DynamicPrintConfig right;
-        right.set_key_value("filament_colour", new ConfigOptionStrings{ "#BBBBBB" });
-        bundle.filament_ams_list.emplace(1, left);
-        bundle.filament_ams_list.emplace(0x10001, right);
+    SECTION("a slot's extruder comes from its tool, not from its place in the list") {
+        bundle.printers.get_edited_preset().config.set_key_value("physical_extruder_map", new ConfigOptionInts{ 1, 0 });
+        bundle.filament_ams_list.emplace(0, tray("#666666", 0));
+        bundle.filament_ams_list.emplace(0x10000, tray("#777777", 1));
+        DynamicPrintConfig unknown = tray("#888888", 0);
+        unknown.erase("device_tray_extruder_id");
+        bundle.filament_ams_list.emplace(0x10001, unknown);
+
+        CHECK(bundle.get_ams_slot_extruders(bundle.filament_ams_list.at(0)) == std::vector<int>{ 1 });
+        CHECK(bundle.get_ams_slot_extruders(bundle.filament_ams_list.at(0x10000)) == std::vector<int>{ 0 });
+        CHECK(bundle.get_ams_slot_extruders(unknown).empty());
 
         const auto info = bundle.get_extruder_filament_info();
         REQUIRE(info.size() == 2);
         REQUIRE(info[0].size() == 1);
         REQUIRE(info[1].size() == 1);
-        CHECK(info[0][0].opt_string("filament_colour", 0u) == "#AAAAAA");
-        CHECK(info[1][0].opt_string("filament_colour", 0u) == "#BBBBBB");
+        CHECK(info[0][0].opt_string("filament_colour", 0u) == "#777777");
+        CHECK(info[1][0].opt_string("filament_colour", 0u) == "#666666");
     }
 }
 // Mixed nozzle sizes: filament_diameter_map is a per-filament project array like filament_colour,
