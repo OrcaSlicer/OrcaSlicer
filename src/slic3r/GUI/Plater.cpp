@@ -6970,7 +6970,8 @@ bool Sidebar::should_show_SEMM_buttons()
 
     // A toolhead fed by several lanes flushes on a lane change like a single extruder
     // multi-material printer does.
-    return cfg.opt_bool("single_extruder_multi_material") || is_bbl_vendor || !configured_lane_feeds(cfg).empty();
+    return cfg.opt_bool("single_extruder_multi_material") || is_bbl_vendor || !configured_lane_feeds(cfg).empty() ||
+           (takes_filament_mapping(cfg) && !reported_changer_of(cfg).empty());
 }
 
 // Orca: the changer the live printer reports, else the one recorded by an earlier sync.

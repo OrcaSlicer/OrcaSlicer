@@ -462,6 +462,10 @@ wxString WipingDialog::BuildTableObjStr()
             obj["table_filament_numbers"].push_back(numbers);
             obj["table_labels"].push_back(into_u8(wxString::Format(_L("Toolhead %d"), toolhead)));
         }
+    } else if (nozzle_num > 1 && takes_filament_mapping(full_config)) {
+        obj["table_labels"] = json::array();
+        for (const int nozzle : m_table_nozzles)
+            obj["table_labels"].push_back(into_u8(wxString::Format(_L("Toolhead %d"), nozzle + 1)));
     }
 
     for (int idx = 0; idx < shown_nozzle_count; ++idx) {
