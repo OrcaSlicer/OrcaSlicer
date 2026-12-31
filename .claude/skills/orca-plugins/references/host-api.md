@@ -43,7 +43,8 @@ result = tx.commit()          # LayoutEditResult; one undo step, one refresh
 ```
 
 - `project_revision()` is a counter that advances with every change to the project. Equal values
-  mean an unchanged project.
+  mean an unchanged project. A selection change advances it too, since the selection is part of
+  the undo history, so begin a transaction after any selection a plugin makes.
 - `plates()` returns plain dicts: `index`, `name`, `current`, `locked`, `origin` (x, y, z),
   `size` (width, depth), `bounding_box`, `shape` (bed outline), `print_sequence` (`"by layer"` or
   `"by object"`), `wipe_tower` ((x, y) or None) and `instances`, each with `object_index`,
@@ -66,10 +67,20 @@ result = tx.commit()          # LayoutEditResult; one undo step, one refresh
   - Staging raises `ValueError` for a bad value, a second transform or printable flag for one
     instance, or an id that is not positive.
 - `commit()` checks everything before it changes anything. It raises `RuntimeError` when the
-  project changed since `expected_revision`, or while it is busy: a project loading, a slice, an
-  arrangement or another job, an open gizmo, or the G-code viewer. It also raises `RuntimeError`
-  when an edit would move an instance on a locked plate or place one into a locked plate, and on a
-  second commit. It raises `ValueError` for an object or instance that no longer exists.
+  project changed since `expected_revision`, or while it is busy: a project loading, a slice in
+  progress, an arrangement or another job, an open gizmo, or the G-code viewer. It also raises
+  `RuntimeError` when an edit would move an instance on a locked plate or place one into a locked
+  plate, and on a second commit. It raises `ValueError` for an object or instance that no longer
+  exists.
+- Only a running slice refuses a commit, so a commit can follow another edit or commit at once.
+  Neither the update that every edit schedules nor a scheduled automatic reslice refuses one: with
+  "Auto slice after changes" on and the Preview shown, a settings change or a plate rename
+  schedules a reslice, which refuses commits only once it starts.
+- A refusal while a slice runs leaves the project unchanged and the transaction open. Call
+  `commit()` again once the slice ends, or begin a new transaction if the project changed
+  meanwhile. `LifecycleEvent.SlicingJobComplete` arrives as each plate's slice ends, and Slice all
+  starts the next plate right after it, so a retry then can be refused again. Retry from a worker
+  thread, not from that event's handler, which still runs inside the slice.
 - When every check passes, `commit()` applies the whole batch as one undo step with one refresh of
   the plates, object list and 3D view. It fires `LifecycleEvent.ObjectTransformed` with msg
   `"layout"`. It never adds plates.

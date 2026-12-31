@@ -10,6 +10,7 @@
 #include <libslic3r/Point.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/PrintConfig.hpp>
+#include <slic3r/GUI/BackgroundSlicingProcess.hpp>
 #include <slic3r/GUI/GLCanvas3D.hpp>
 #include <slic3r/GUI/GUI_App.hpp>
 #include <slic3r/GUI/GUI_ObjectList.hpp>
@@ -369,8 +370,11 @@ void require_idle(GUI::Plater& plater)
         busy("while a project loads");
     if (plater.inside_snapshot_capture())
         busy("inside another undoable edit");
-    if (plater.is_slicing_any())
-        busy("while a plate slices");
+    // Refuse only while a slice runs. is_slicing_any() also counts the update every edit schedules and an automatic
+    // reslice that is scheduled but not started; both read the project when they start, so an edit before then is as
+    // safe as one made with the mouse.
+    if (plater.is_background_process_slicing() || plater.background_process().running())
+        busy("while a plate slices; try again once the slice finishes");
     if (plater.m_arrange_running.load() || !plater.get_ui_job_worker().is_idle())
         busy("while a background job such as an arrangement runs");
     GUI::GLCanvas3D* canvas = plater.get_view3D_canvas3D();
