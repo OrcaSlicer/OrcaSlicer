@@ -7221,7 +7221,8 @@ LayerResult GCode::process_layer(
                 sectioned_temp > 0) {
                 gcode += writer().set_temperature(static_cast<unsigned int>(sectioned_temp), false, tool);
             } else {
-                gcode += writer().set_temperature(this->interpolate_value_across_layers(static_cast<float>(print.calib_params().start), static_cast<float>(print.calib_params().end), 5.0f), false, tool);
+                const float temp_step = print.calib_params().step > EPSILON ? static_cast<float>(print.calib_params().step) : 5.0f;
+                gcode += writer().set_temperature(this->interpolate_value_across_layers(static_cast<float>(print.calib_params().start), static_cast<float>(print.calib_params().end), temp_step), false, tool);
             }
             break;
         }

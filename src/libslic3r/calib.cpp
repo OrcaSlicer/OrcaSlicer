@@ -54,7 +54,7 @@ Calib_Params calib_default_params(CalibMode mode, const DynamicPrintConfig& prin
     Calib_Params p;
     p.mode = mode;
     switch (mode) {
-    case CalibMode::Calib_Temp_Tower: p.start = 230; p.end = 190; break; // in fixed 5 °C blocks
+    case CalibMode::Calib_Temp_Tower: p.start = 230; p.end = 190; p.step = kCalibTempBlock; break;
     case CalibMode::Calib_Vol_speed_Tower: p.start = 5; p.end = 20; p.step = 0.5; break;
     case CalibMode::Calib_PA_Tower:
     case CalibMode::Calib_PA_Line:
@@ -109,8 +109,12 @@ CalibParamsError check_calib_params(const Calib_Params& p, const DynamicPrintCon
     const auto* flavor = printer.option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor");
     const bool  rrf    = flavor != nullptr && flavor->value == GCodeFlavor::gcfRepRapFirmware;
     switch (p.mode) {
-    case CalibMode::Calib_Temp_Tower:
-        return p.start > kCalibTempMax || p.end < kCalibTempMin || p.end > p.start - kCalibTempBlock ? E::Range : E::None;
+    case CalibMode::Calib_Temp_Tower: {
+        const auto* belt = printer.option<ConfigOptionBool>("belt_printer");
+        if (belt != nullptr && belt->value)
+            return p.start > kCalibTempMax || p.end < kCalibTempMin || p.end > p.start - kCalibTempBlock ? E::Range : E::None;
+        return p.start > kCalibTempMax || p.end < kCalibTempMin || p.step <= 0 || p.end > p.start - p.step ? E::Range : E::None;
+    }
     case CalibMode::Calib_Vol_speed_Tower: return p.start <= 0 || p.step <= 0 || p.end < p.start + p.step ? E::Range : E::None;
     case CalibMode::Calib_PA_Tower:
     case CalibMode::Calib_PA_Line:
