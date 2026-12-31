@@ -569,6 +569,7 @@ wgtDeviceRackFilament::wgtDeviceRackFilament(wxWindow* parent)
     SetSize(WX_DIP_SIZE(RACK_FILA_W, RACK_FILA_H));
     Bind(wxEVT_PAINT, &wgtDeviceRackFilament::OnPaint, this);
     Bind(wxEVT_LEFT_DOWN, &wgtDeviceRackFilament::OnLeftDown, this);
+    Bind(wxEVT_LEFT_DCLICK, &wgtDeviceRackFilament::OnLeftDown, this); // the second press of a double-click
 }
 
 void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
@@ -736,6 +737,7 @@ int wgtDeviceRackFilament::HitTestCard(const wxPoint& pt) const
 
 void wgtDeviceRackFilament::OnLeftDown(wxMouseEvent& evt)
 {
+    const bool edit_sent = std::exchange(m_edit_sent, false) && evt.LeftDClick();
     const int idx = HitTestCard(evt.GetPosition());
     if (idx < 0 && m_on_dryer) { // the dryer box or its chip, outside the cards
         for (const auto& r : m_dryer_rects) {
@@ -755,7 +757,10 @@ void wgtDeviceRackFilament::OnLeftDown(wxMouseEvent& evt)
         Refresh();
         if (m_on_selection) m_on_selection();
     }
-    if (edit && m_on_edit) m_on_edit(m_pos[sel].ams_id, m_pos[sel].slot_id);
+    if (edit && !edit_sent && m_on_edit) {
+        m_edit_sent = true;
+        m_on_edit(m_pos[sel].ams_id, m_pos[sel].slot_id);
+    }
     evt.Skip();
 }
 

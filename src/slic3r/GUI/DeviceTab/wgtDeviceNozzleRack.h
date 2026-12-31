@@ -384,6 +384,7 @@ private:
     std::function<void(const std::string&)> m_on_dryer;
     std::vector<std::pair<wxRect, std::string>> m_dryer_rects;     // box (with its chip) -> AMS id
     std::function<void(const std::string&, const std::string&)> m_on_edit;
+    bool                   m_edit_sent = false;    // the last press opened the filament settings
     std::vector<wxRect>    m_edit_rects;           // edit icon of each card, empty when it has none
     ScalableBitmap         m_edit_icon;
     ScalableBitmap         m_readonly_icon;
