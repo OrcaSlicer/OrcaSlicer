@@ -60,7 +60,8 @@ std::vector<nlohmann::json> person_forms(const NativeCommand& command);
 // Whether `args`, null as {}, are a person's form of `command`: exactly the arguments of one of person_forms(). Such
 // a call does what a person's pick of that action does, and may ask; any other call is its silent form.
 bool person_form(const NativeCommand& command, const nlohmann::json& args);
-// `args` without `silent`, which only chooses the silent form.
+// `args` without `silent`, which only chooses the silent form, and without nulls: a schema takes null only for a
+// param left out.
 nlohmann::json silent_args(nlohmann::json args);
 // The schema of a two-form command from its silent form's `schema`: it gains the property `silent`, which
 // takes only true and asks for the silent form with its defaults, described by what that form still requires and by

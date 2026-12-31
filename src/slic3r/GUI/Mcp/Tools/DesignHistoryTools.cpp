@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <string>
 #include <vector>
 #include <cmath>
@@ -22,6 +23,8 @@
 #include <optional>
 
 #include <nlohmann/json.hpp>
+#include <BRepBndLib.hxx>
+#include <Bnd_Box.hxx>
 
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -120,6 +123,20 @@ json feature_card(const CadFeature& f, const Vec3d& origin)
             num("height", f.height, 0.1, 1000);
             num("radius", f.radius, 0.1, 1000);
         }
+        // A sketch drawn from entities: its dimensions, as dim:<index>, the names feature_set_expression binds. A
+        // geometric constraint and a REFERENCE quote hold no value to change. Angles are shown in degrees.
+        if (f.imported_regions.empty() && !f.entities.empty())
+            for (size_t k = 0; k < f.entity_constraints.size(); ++k) {
+                using C = SketchConstraintType;
+                const SketchEntityConstraintDef& c = f.entity_constraints[k];
+                const std::string                key = "dim:" + std::to_string(k);
+                if (c.type == C::Distance || c.type == C::Radius || c.type == C::Diameter)
+                    num(key.c_str(), c.value, 0.001, 100000);
+                else if (c.type == C::DistanceX || c.type == C::DistanceY)
+                    num(key.c_str(), c.value, -100000, 100000);
+                else if (c.type == C::Angle)
+                    num(key.c_str(), c.value * 180.0 / M_PI, -360, 360);
+            }
         break;
     case T::Extrude:
         num("distance", f.distance, -1000, 1000);
@@ -576,23 +593,24 @@ json action_feature_edit(DesignPanel* panel, const json& params)
     }
     if (!refs.empty()) cad_apply_feature_refs(edited, refs, cad_document_before(doc, fi), doc, fi);
     const json described = cad_feature_json(doc, fi);
-    doc.checkpoint();
-    if (!doc.replace_feature(fi, edited)) {
-        // The features are back already; rollback() also takes back the undo step and restores
-        // the redo branch, so the refused call leaves the history as it found it.
-        const std::string why = doc.error.empty() ? "the model could not be rebuilt" : doc.error;
-        doc.rollback();
-        doc.error = why;
-        panel->mcp_after_change(false);
-        throw ToolFailure(why, {{"code", "rebuild_failed"}});
-    }
-    panel->mcp_after_change();
-    return json{{"ok", true},
-                {"feature", fi},
-                {"changed", cad_feature_changes(described, cad_feature_json(doc, fi))},
-                {"bodies", int(doc.bodies.size())},
-                {"generation", doc.topo_generation},
-                {"error", doc.error}};
+    return edit_feature(panel, [&] {
+        doc.checkpoint();
+        if (!doc.replace_feature(fi, edited)) {
+            // The features are back already; rollback() also takes back the undo step and restores
+            // the redo branch, so the refused call leaves the history as it found it.
+            const std::string why = doc.error.empty() ? "the model could not be rebuilt" : doc.error;
+            doc.rollback();
+            doc.error = why;
+            panel->mcp_after_change(false);
+            throw ToolFailure(why, {{"code", "rebuild_failed"}});
+        }
+        return json{{"ok", true},
+                    {"feature", fi},
+                    {"changed", cad_feature_changes(described, cad_feature_json(doc, fi))},
+                    {"bodies", int(doc.bodies.size())},
+                    {"generation", doc.topo_generation},
+                    {"error", doc.error}};
+    });
 }
 
 json action_feature_set_expression(DesignPanel* panel, const json& params)
@@ -612,17 +630,18 @@ json action_feature_set_expression(DesignPanel* panel, const json& params)
     const bool clear = expr.empty();
     if (clear && doc.features[fi].expr.count(field) == 0)
         throw std::runtime_error(field + " has no binding on feature " + std::to_string(fi));
-    doc.checkpoint();
-    if (clear)
-        doc.features[fi].expr.erase(field);
-    else
-        doc.features[fi].expr[field] = expr;
-    const bool ok = doc.recompute();
-    // rollback() rebuilds, which succeeds and clears doc.error; carry the reason across so the
-    // reply says why the edit was rejected.
-    if (!ok) { const std::string why = doc.error; doc.rollback(); doc.error = why; }
-    panel->mcp_after_change(ok);
-    return json{{"ok", ok}, {"feature", fi}, {"field", field}, {"error", doc.error}};
+    return edit_feature(panel, [&] {
+        doc.checkpoint();
+        if (clear)
+            doc.features[fi].expr.erase(field);
+        else
+            doc.features[fi].expr[field] = expr;
+        const bool ok = doc.recompute();
+        // rollback() rebuilds, which succeeds and clears doc.error; carry the reason across so the
+        // reply says why the edit was rejected.
+        if (!ok) { const std::string why = doc.error; doc.rollback(); doc.error = why; }
+        return json{{"ok", ok}, {"feature", fi}, {"field", field}, {"error", doc.error}};
+    });
 }
 
 } // namespace
@@ -663,8 +682,14 @@ json action_feature_delete(DesignPanel* panel, const json& params)
     const CadDocument& doc    = panel->mcp_doc();
     const int          fi     = feature_arg(params, doc);
     const size_t       before = doc.features.size();
-    if (!panel->delete_feature(fi)) tree_edit_refused(doc);
-    return tree_edit_reply(doc, {{"removed", before - doc.features.size()}});
+    const json         discard = params.value("discard_changes", json(false));
+    if (!discard.is_boolean()) throw std::runtime_error("discard_changes must be true or false");
+    cad_check_delete(doc, fi, discard.get<bool>());
+    // The panel refreshes inside delete_feature(), so the wrapper does not.
+    return edit_feature(panel, [&] {
+        if (!panel->delete_feature(fi)) tree_edit_refused(doc);
+        return tree_edit_reply(doc, {{"removed", before - doc.features.size()}});
+    }, /*refresh*/ false);
 }
 
 json action_feature_move(DesignPanel* panel, const json& params)
@@ -797,6 +822,131 @@ json cad_feature_changes(const json& was, const json& now)
     return changed;
 }
 
+namespace {
+
+double round6(double v) { return std::round(v * 1e6) / 1e6; }
+json   vec3_json(const Vec3d& v) { return json::array({round6(v.x()), round6(v.y()), round6(v.z())}); }
+
+} // namespace
+
+json cad_feature_editable(const CadFeature& f) { return feature_card(f, Vec3d::Zero())["editable"]; }
+
+std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc)
+{
+    std::vector<CadBodyStat> out;
+    for (const CadBody& b : doc.bodies) {
+        CadBodyStat s;
+        const CadFeature::BodyId id = doc.body_id(int(out.size()));
+        // The maker's uid, as DesignPanel::body_key() pairs bodies: a deletion moves the feature indices.
+        if (id.src >= 0 && id.src < int(doc.features.size())) s.maker = doc.features[size_t(id.src)].uid;
+        s.ordinal = id.ord;
+        if (!b.shape.IsNull()) {
+            s.volume = GeometryEngine::mass_properties(b.shape).volume;
+            Bnd_Box box;
+            BRepBndLib::AddOptimal(b.shape, box, false, false);   // the shape's own box, not one widened by tolerance
+            if (!box.IsVoid()) {
+                double x0, y0, z0, x1, y1, z1;
+                box.Get(x0, y0, z0, x1, y1, z1);
+                s.bmin = Vec3d(x0, y0, z0);
+                s.bmax = Vec3d(x1, y1, z1);
+            }
+        }
+        out.push_back(s);
+    }
+    return out;
+}
+
+json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before)
+{
+    json out{{"recomputed", doc.replay_stats.replayed}, {"restored", doc.replay_stats.restored}};
+    const std::vector<CadBodyStat> now     = cad_body_stats(doc);
+    json                           changes = json::array();
+    std::vector<bool>              paired(before.size(), false);
+    for (size_t i = 0; i < now.size(); ++i) {
+        const CadBodyStat& b = now[i];
+        const auto         it = std::find_if(before.begin(), before.end(), [&b](const CadBodyStat& a) {
+            return a.maker == b.maker && a.ordinal == b.ordinal;
+        });
+        json c{{"body", int(i)}};
+        if (it == before.end()) {
+            c["added"]  = true;
+            c["volume"] = json::array({0, round6(b.volume)});
+        } else {
+            const CadBodyStat& a = *it;
+            paired[size_t(it - before.begin())] = true;
+            if (std::abs(a.volume - b.volume) > 1e-6) c["volume"] = json::array({round6(a.volume), round6(b.volume)});
+            if ((a.bmin - b.bmin).cwiseAbs().maxCoeff() > 1e-6 || (a.bmax - b.bmax).cwiseAbs().maxCoeff() > 1e-6)
+                c["bbox"] = json{{"min", json::array({vec3_json(a.bmin), vec3_json(b.bmin)})},
+                                 {"max", json::array({vec3_json(a.bmax), vec3_json(b.bmax)})}};
+        }
+        if (c.size() > 1) changes.push_back(std::move(c));
+    }
+    for (size_t i = 0; i < before.size(); ++i)
+        if (!paired[i]) changes.push_back(json{{"body", int(i)}, {"removed", true}, {"volume", json::array({round6(before[i].volume), 0})}});
+    out["body_changes"] = std::move(changes);
+    if (!doc.feature_warnings.empty()) {
+        json warnings = json::array();
+        for (const auto& [feature, why] : doc.feature_warnings)
+            warnings.push_back(json{{"code", "feature_warning"}, {"feature", feature}, {"message", why}});
+        out["warnings"] = std::move(warnings);
+    }
+    return out;
+}
+
+json cad_undo_warnings(const CadDocument& doc, CadUndoRun& run, const std::function<void()>& undo)
+{
+    // A change since the row's last step takes a checkpoint, and anything else that moves the history changes its depth.
+    if (doc.checkpoint_count != run.checkpoints || doc.undo_depth() != run.depth)
+        run = {doc.checkpoint_count, doc.undo_depth(), 0};
+    const bool could = doc.can_undo();
+    undo();
+    run.depth = doc.undo_depth();
+    json out  = json::array();
+    if (!could) return out;
+    if (++run.steps >= 3) {
+        const std::string steps = std::to_string(run.steps);
+        out.push_back(json{{"code", "undo_row"},
+                           {"steps", run.steps},
+                           {"use", steps + " undos in a row. Do not take the design back to build it again: to change a value use "
+                                   "feature_edit (design_set_variable for a field a variable drives), to add something add its "
+                                   "feature to the design as it is. redo " + steps + " times brings back what these took"}});
+    }
+    return out;
+}
+
+void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes)
+{
+    check_feature_index(feature, doc);
+    // What CadDocument::remove_feature() takes: the feature, and for a sketch those that read it as profile, sweep path
+    // or rib sketch.
+    int removed = 1;
+    if (doc.features[size_t(feature)].type == CadFeatureType::Sketch)
+        for (int j = 0; j < int(doc.features.size()); ++j) {
+            const CadFeature& c = doc.features[size_t(j)];
+            if (j != feature && (c.sketch_ref == feature || c.sweep_path_ref == feature || c.rib_sketch_ref == feature)) ++removed;
+        }
+    const int total = int(doc.features.size());
+    if (discard_changes || removed < 3 || removed * 2 <= total) return;
+    throw std::runtime_error("feature_delete would delete " + std::to_string(removed) + " of " + std::to_string(total) +
+                             " features, most of the design; to change a value use feature_edit (feature_describe lists what it "
+                             "can change; design_set_variable for a field a variable drives); to start a different part pass "
+                             "discard_changes: true");
+}
+
+json cad_recreate_warnings(const CadDocument& doc, int feature)
+{
+    check_feature_index(feature, doc);
+    json out = json::array();
+    for (const int j : doc.repeats_of(feature))
+        out.push_back(json{{"code", "recreate"},
+                           {"of_feature", j},
+                           {"use", "feature_edit {feature: " + std::to_string(j) + ", fields: {...}}; this call made a second " +
+                                       feature_type_name(doc.features[size_t(feature)].type) + " where feature " + std::to_string(j) +
+                                       " already is (feature_describe " + std::to_string(j) +
+                                       " lists what it can change); undo it if you meant to change that one"}});
+    return out;
+}
+
 void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& origin)
 {
     if (!fields.is_object() || fields.empty())
@@ -816,7 +966,10 @@ void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& or
     };
 
     CadFeature edited = f;
-    for (const auto& [key, v] : fields.items()) {
+    bool       solve  = false;   // a sketch dimension changed: the entities are solved again
+    for (const auto& [given, v] : fields.items()) {
+        // A dimension may be named with sketch_name_dimension: dim:<name> is dim:<index>.
+        const std::string key = cad_dimension_field(f, given);
         if (std::find(editable.begin(), editable.end(), json(key)) == editable.end()) {
             std::string list;
             for (const json& e : editable) list += (list.empty() ? "" : ", ") + e.get<std::string>();
@@ -837,6 +990,13 @@ void cad_apply_feature_fields(CadFeature& f, const json& fields, const Vec3d& or
         if (!(x >= lo && x <= hi)) throw std::runtime_error(Slic3r::format("%1% must be between %2% and %3%", key, lo, hi));
         if (key == "pattern_count" && x != std::floor(x)) throw std::runtime_error("pattern_count must be a whole number");
         CadDocument::set_numeric_field(edited, key, x);
+        if (key.rfind("dim:", 0) == 0) solve = true;
+    }
+    if (solve) {
+        std::vector<SketchEntity> ents = edited.entities;
+        if (!solve_sketch_entities(ents, edited.entity_constraints))
+            throw std::runtime_error("the dimension values conflict in sketch \"" + edited.name + "\"");
+        edited.entities = std::move(ents);
     }
     f = std::move(edited);
 }

@@ -8,6 +8,7 @@ input they rely on, as the test_gizmos entry of tools/mcp/test-entries/gizmos.md
 Scenario names given on the command line run those scenarios alone. Exits 0 when every check passes.
 """
 
+import ctypes
 import math
 import os
 import re
@@ -76,9 +77,38 @@ def layers(*rows):
     return out
 
 
+WM_MOUSEMOVE, WM_MOUSELEAVE = 0x200, 0x2A3
+
+
+def send_message(pid, message, wparam=0, lparam=0):
+    """Sends a window message to the 3D view of the app `pid` (Windows only) and waits for it to be handled."""
+    user32 = ctypes.WinDLL("user32")
+    user32.GetDesktopWindow.restype = ctypes.c_void_p
+    user32.EnumChildWindows.argtypes = [ctypes.c_void_p] * 3
+    user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+    user32.GetWindowThreadProcessId.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    user32.GetWindowTextW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_int]
+    user32.SendMessageTimeoutW.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p,
+                                           ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    views = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+    def visit(window, _):
+        owner, title = ctypes.c_uint32(), ctypes.create_unicode_buffer(32)
+        user32.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(window) and user32.GetWindowTextW(window, title, 32) and \
+                title.value == "OrcaSceneCanvas":
+            views.append(window)
+        return not views
+    user32.EnumChildWindows(user32.GetDesktopWindow(), visit, None)
+    if not views or not user32.SendMessageTimeoutW(views[0], message, wparam, lparam, 0, 30000, None):
+        raise RuntimeError(f"message {message:#x} could not be sent to the 3D view")
+
+
 class GizmosTest:
-    def __init__(self, client, folder):
+    def __init__(self, client, folder, pid):
         self.c = client
+        self.pid = pid
         self.t = Checks()
         self.folder = folder
 
@@ -883,7 +913,7 @@ class GizmosTest:
         after0 = ([("part", 8000, None), ("part", 1000, None)], [90, 90, 0], [115, 115, 25])
         state(f"{s} 0", *after0)
         self.open(f"{s} 1", "MeshBoolean")
-        self.press({"imgui": "Union", "index": 0})
+        self.press({"imgui_name": "Union"})
         state(f"{s} 1", *after0)
         self.click({"object": 0, "part": 0, "spot": "front"})
         self.click({"object": 0, "part": 1, "spot": "top"})
@@ -908,7 +938,7 @@ class GizmosTest:
         self.camera("iso")
         state(f"{s} 6", *after0)
         self.open(f"{s} 7", "MeshBoolean")
-        self.press({"imgui": "Intersection", "index": 0})
+        self.press({"imgui_name": "Intersection"})
         self.click({"object": 0, "part": 0, "spot": "front"})
         self.click({"object": 0, "part": 1, "spot": "top"})
         self.press({"imgui_name": "btn"})
@@ -932,7 +962,7 @@ class GizmosTest:
             self.camera("iso")
             state(f"{s} {row}", [("part", 8000, None), ("part", 1000, None)], [90, 90, -5], [115, 115, 20])
             self.open(f"{s} {row + 1}", "MeshBoolean")
-            self.press({"imgui": operation, "index": 0})
+            self.press({"imgui_name": operation})
             self.click({"object": 0, "part": 0, "spot": "front"})
             self.click({"object": 0, "part": 1, "spot": "top"})
             self.press({"imgui_name": "btn"})
@@ -964,7 +994,9 @@ class GizmosTest:
             self.t.equal(f"{label}: the objects", got, [(n, ["part"]) for n, _, _, _ in objects])
             if len(objs) == len(objects):
                 for o, (name, volume, lo, hi) in zip(objs, objects):
-                    self.t.near(f"{label}: {name}'s mesh volume", o["parts"][0]["mesh_volume"], volume, 1)
+                    # MCUT's shift, up to 0.0035 mm on each axis, changes the union's volume by up to 1.75 mm³.
+                    self.t.near(f"{label}: {name}'s mesh volume", o["parts"][0]["mesh_volume"], volume,
+                                0.001 if lo is None else 2)
                     if lo is not None:
                         # The result's, to 0.01 mm: MCUT shifts the cutter by a few micrometres before it cuts.
                         box = o["bbox"]
@@ -978,7 +1010,7 @@ class GizmosTest:
         self.t.equal(f"{s} 1: the gizmo open", self.gizmo(), {"name": "MeshBoolean", "canvas": "3d"})
         self.t.equal(f"{s} 1: the selection", self.selected(), {"objects": [0, 1], "instances": [[0, 0], [1, 0]]})
         state(f"{s} 1", after0)
-        self.press({"imgui": "Union", "index": 0})
+        self.press({"imgui_name": "Union"})
         self.click({"object": 0, "spot": "front"})
         # The middle of B's top is A's top corner, in the same plane, so a click there can land on A.
         self.click({"object": 1, "point": [5, 5, 10]})
@@ -1254,6 +1286,18 @@ class GizmosTest:
         objs = cube(f"{s} 13")
         self.t.equal(f"{s} 13: the profile stays", objs[0]["layer_height_profile"] if objs else None, profile)
         self.t.equal(f"{s} 13: the camera did not move", cam(), before)
+        if sys.platform != "win32":
+            print(f"SKIP {s} 14 and 15: they send Windows messages", flush=True)
+            return
+        self.run("view_set", camera="top")
+        self.run("view_set", look_at=[100, 100, 20], zoom=8)
+        for row, start_x, end_x, x, frames in ((14, 93, 113, 120, {}), (15, 113, 93, 100, {"natural_frames": True})):
+            send_message(self.pid, WM_MOUSEMOVE, 0, 300 | 300 << 16)
+            send_message(self.pid, WM_MOUSELEAVE)
+            at, to = ({"object": 0, "point": [px, 100, 20], "frame": "world"} for px in (start_x, end_x))
+            self.c.call("mouse_gesture", action="drag", at=at, to=to, steps=1, check="point", **frames)
+            self.t.near(f"{s} {row}: the drag moves the cube", self.scene()[0]["offset"], [x, 100, 10], 0.5)
+            self.t.equal(f"{s} {row}: still selected", self.selection(), [0])
 
     # ---- The commands that open a gizmo on a named target ----
 
@@ -1750,9 +1794,9 @@ class GizmosTest:
 
 
 def main():
-    client, _ = orca_mcp.session_client()
+    client, session = orca_mcp.session_client()
     with tempfile.TemporaryDirectory(prefix="orca-gizmos-") as folder:
-        return GizmosTest(client, folder).run_all(sys.argv[1:])
+        return GizmosTest(client, folder, session["pid"]).run_all(sys.argv[1:])
 
 
 if __name__ == "__main__":

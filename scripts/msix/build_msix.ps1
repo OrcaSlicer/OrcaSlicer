@@ -41,7 +41,10 @@ if ([string]::IsNullOrEmpty($StagingDir)) {
 if (Test-Path $StagingDir) { Remove-Item $StagingDir -Recurse -Force }
 New-Item -ItemType Directory -Force $StagingDir | Out-Null
 
-Copy-Item -Path (Join-Path $InstallDir '*') -Destination $StagingDir -Recurse
+# The MSIX flavour never self-installs (the Store owns updates), so the updater
+# helper is dead weight in the package. -Exclude filters only the top-level
+# elements resolved by the '*' wildcard, not items found when recursing.
+Copy-Item -Path (Join-Path $InstallDir '*') -Destination $StagingDir -Recurse -Exclude 'updater'
 Copy-Item -Path (Join-Path $PSScriptRoot 'assets') -Destination (Join-Path $StagingDir 'Assets') -Recurse
 
 $manifest = Get-Content (Join-Path $PSScriptRoot 'AppxManifest.xml') -Raw

@@ -302,6 +302,7 @@ static void delete_buffers(unsigned int& id)
 // ORCA: the opaque depth, then the accumulated colors of the translucent segments, see render_translucent().
 // Past the units render_segments() and the shadow map take.
 static constexpr int TRANSLUCENT_TEXTURE_UNIT = 5;
+#endif // ENABLE_OPENGL_ES
 
 // ORCA: the source with a #define after its #version line
 static std::string with_define(const char* source, const char* define)
@@ -310,7 +311,6 @@ static std::string with_define(const char* source, const char* define)
     const size_t body = src.find('\n') + 1;
     return src.substr(0, body) + "#define " + define + "\n" + src.substr(body);
 }
-#endif // ENABLE_OPENGL_ES
 
 static const std::array<Color, size_t(EGCodeExtrusionRole::COUNT)> DEFAULT_EXTRUSION_ROLES_COLORS = { {
     { 230, 179, 179 }, // None
@@ -787,6 +787,26 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
     clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
 }
 
+void ViewerImpl::ShadedSegmentsUniforms::init(unsigned int shader_id)
+{
+    SegmentsUniforms::init(shader_id);
+    shadow_map       = glGetUniformLocation(shader_id, "shadow_map");
+    shadow_light_vp  = glGetUniformLocation(shader_id, "shadow_light_vp");
+    shadow_intensity = glGetUniformLocation(shader_id, "shadow_intensity");
+    shadow_map_texel = glGetUniformLocation(shader_id, "shadow_map_texel");
+    exposure         = glGetUniformLocation(shader_id, "exposure");
+    saturation       = glGetUniformLocation(shader_id, "saturation");
+    light_top_dir    = glGetUniformLocation(shader_id, "light_top_dir");
+    gloss            = glGetUniformLocation(shader_id, "gloss_strength");
+    layer_colors.init(shader_id);
+#ifndef ENABLE_OPENGL_ES
+    oit_pass        = glGetUniformLocation(shader_id, "oit_pass");
+    opaque_depth    = glGetUniformLocation(shader_id, "opaque_depth");
+    front_depth     = glGetUniformLocation(shader_id, "front_depth");
+    oit_depth_range = glGetUniformLocation(shader_id, "oit_depth_range");
+#endif // ENABLE_OPENGL_ES
+}
+
 void ViewerImpl::init(const std::string& opengl_context_version)
 {
     if (m_initialized)
@@ -805,14 +825,17 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     }
 
     // segments shader
+    // ORCA: section view - a separate program, as writing gl_FragDepth turns off the early depth test
 #ifdef ENABLE_OPENGL_ES
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader_ES, Segments_Fragment_Shader_ES);
+    const std::string section_vs = with_define(Segments_Vertex_Shader_ES, "SECTION_VIEW");
+    const std::string section_fs = with_define(Segments_Fragment_Shader_ES, "SECTION_VIEW");
+    m_segments_section_shader_id = init_shader("segments_section", section_vs.c_str(), section_fs.c_str());
 #else
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader, Segments_Fragment_Shader, { "fragment_color", "oit_reveal", "oit_front" });
-    m_uni_segments_oit_pass_id        = glGetUniformLocation(m_segments_shader_id, "oit_pass");
-    m_uni_segments_opaque_depth_id    = glGetUniformLocation(m_segments_shader_id, "opaque_depth");
-    m_uni_segments_front_depth_id     = glGetUniformLocation(m_segments_shader_id, "front_depth");
-    m_uni_segments_oit_depth_range_id = glGetUniformLocation(m_segments_shader_id, "oit_depth_range");
+    const std::string section_vs = with_define(Segments_Vertex_Shader, "SECTION_VIEW");
+    const std::string section_fs = with_define(Segments_Fragment_Shader, "SECTION_VIEW");
+    m_segments_section_shader_id = init_shader("segments_section", section_vs.c_str(), section_fs.c_str(), { "fragment_color", "oit_reveal", "oit_front" });
     m_translucent_composite_shader_id = init_shader("translucent_composite", Translucent_Composite_Vertex_Shader, Translucent_Composite_Fragment_Shader);
     m_uni_translucent_composite_accum_tex_id  = glGetUniformLocation(m_translucent_composite_shader_id, "accum_tex");
     m_uni_translucent_composite_reveal_tex_id = glGetUniformLocation(m_translucent_composite_shader_id, "reveal_tex");
@@ -826,16 +849,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
 #endif // ENABLE_OPENGL_ES
 
     m_uni_segments.init(m_segments_shader_id);
-    // ORCA: realistic view
-    m_uni_segments_shadow_map_id             = glGetUniformLocation(m_segments_shader_id, "shadow_map");
-    m_uni_segments_shadow_light_vp_id        = glGetUniformLocation(m_segments_shader_id, "shadow_light_vp");
-    m_uni_segments_shadow_intensity_id       = glGetUniformLocation(m_segments_shader_id, "shadow_intensity");
-    m_uni_segments_shadow_map_texel_id       = glGetUniformLocation(m_segments_shader_id, "shadow_map_texel");
-    m_uni_segments_exposure_id               = glGetUniformLocation(m_segments_shader_id, "exposure");
-    m_uni_segments_saturation_id             = glGetUniformLocation(m_segments_shader_id, "saturation");
-    m_uni_segments_light_top_dir_id          = glGetUniformLocation(m_segments_shader_id, "light_top_dir");
-    m_uni_segments_gloss_id                  = glGetUniformLocation(m_segments_shader_id, "gloss_strength");
-    m_uni_segments_layer_colors.init(m_segments_shader_id);
+    m_uni_segments_section.init(m_segments_section_shader_id);
     glcheck();
     assert(m_uni_segments.view_matrix != -1 &&
            m_uni_segments.projection_matrix != -1 &&
@@ -948,6 +962,10 @@ void ViewerImpl::shutdown()
     if (m_segments_shader_id != 0) {
         glsafe(glDeleteProgram(m_segments_shader_id));
         m_segments_shader_id = 0;
+    }
+    if (m_segments_section_shader_id != 0) {
+        glsafe(glDeleteProgram(m_segments_section_shader_id));
+        m_segments_section_shader_id = 0;
     }
     if (m_segments_caster_shader_id != 0) {
         glsafe(glDeleteProgram(m_segments_caster_shader_id));
@@ -1374,7 +1392,7 @@ void ViewerImpl::update_enabled_entities()
                 continue;
         }
         else if (v.is_extrusion()) {
-            if (!m_settings.extrusion_roles_visibility[size_t(v.role)])
+            if (!m_settings.role_drawn(v.role))
                 continue;
         }
         else
@@ -1613,7 +1631,46 @@ void ViewerImpl::set_tone(float exposure, float saturation)
 
 void ViewerImpl::set_view_type(EViewType type)
 {
+    const bool visibility_changed = m_settings.hide_overhang_supports &&
+        ((type == EViewType::Overhang) != (m_settings.view_type == EViewType::Overhang));
     m_settings.view_type = type;
+    if (visibility_changed) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+    }
+    m_settings.update_colors = true;
+}
+
+void ViewerImpl::set_hide_overhang_supports(bool value)
+{
+    if (m_settings.hide_overhang_supports == value)
+        return;
+    m_settings.hide_overhang_supports = value;
+    if (m_settings.view_type == EViewType::Overhang) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+        m_settings.update_colors = true;
+    }
+}
+
+// Orca: Changing overhang units only recolors existing vertices; metadata and geometry stay unchanged.
+void ViewerImpl::set_overhang_percentage(bool value)
+{
+    if (m_settings.overhang_percentage == value)
+        return;
+    m_settings.overhang_percentage = value;
+    m_settings.update_colors = true;
+}
+
+// Orca: Preserve bounds and palettes while switching both unit modes; only cached colors need rebuilding.
+void ViewerImpl::set_overhang_logarithmic(bool value)
+{
+    if (m_settings.overhang_logarithmic == value)
+        return;
+    m_settings.overhang_logarithmic = value;
+    const EColorRangeType type = value ? EColorRangeType::LogarithmicWithZero : EColorRangeType::Linear;
+    m_overhang_percentage_range.set_type(type);
+    m_overhang_degree_range.set_type(type);
     m_settings.update_colors = true;
 }
 
@@ -1825,6 +1882,8 @@ std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
     case EViewType::PressureAdvance:          return v.pressure_advance;
     case EViewType::Acceleration:             return v.acceleration;
     case EViewType::Jerk:                     return v.jerk;
+    // Orca: A line without overhang data has no grade, as in a view that grades none: it is greyed.
+    case EViewType::Overhang:                 return v.overhang_view_value(m_settings.overhang_percentage);
     case EViewType::VolumetricFlowRate:       return v.volumetric_rate();
     case EViewType::ActualVolumetricFlowRate: return v.actual_volumetric_rate();
     case EViewType::LayerTimeLinear:
@@ -1884,6 +1943,14 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     case EViewType::Width:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) : m_width_range.get_color_at(v.width);
+    }
+    // Orca: Color the same metadata by percentage or its geometric angle, preserving travel colors.
+    case EViewType::Overhang:
+    {
+        if (v.is_travel())
+            return get_option_color(move_type_to_option(v.type));
+        const std::optional<float> value = v.overhang_view_value(m_settings.overhang_percentage);
+        return value ? get_color_range(EViewType::Overhang).get_color_at(*value) : NO_OVERHANG_COLOR;
     }
     case EViewType::Speed:
     {
@@ -2023,6 +2090,8 @@ const ColorRange& ViewerImpl::get_color_range(EViewType type) const
     {
     case EViewType::Height:                   { return m_height_range; }
     case EViewType::Width:                    { return m_width_range; }
+    // Orca: The legend and toolpaths must use the same fixed range for the selected units.
+    case EViewType::Overhang:                { return m_settings.overhang_percentage ? m_overhang_percentage_range : m_overhang_degree_range; }
     case EViewType::Speed:                    { return m_speed_range; }
     case EViewType::ActualSpeed:              { return m_actual_speed_range; }
     case EViewType::FanSpeed:                 { return m_fan_speed_range; }
@@ -2047,6 +2116,12 @@ void ViewerImpl::set_color_range_palette(EViewType type, const Palette& palette)
     {
     case EViewType::Height:                   { m_height_range.set_palette(palette);          break; }
     case EViewType::Width:                    { m_width_range.set_palette(palette);           break; }
+    case EViewType::Overhang:
+    {
+        m_overhang_percentage_range.set_palette(palette);
+        m_overhang_degree_range.set_palette(palette);
+        break;
+    }
     case EViewType::Speed:                    { m_speed_range.set_palette(palette);           break; }
     case EViewType::ActualSpeed:              { m_actual_speed_range.set_palette(palette);    break; }
     case EViewType::FanSpeed:                 { m_fan_speed_range.set_palette(palette);       break; }
@@ -2094,6 +2169,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_valid_lines_bitset.size_in_bytes_cpu();
     ret += m_height_range.size_in_bytes_cpu();
     ret += m_width_range.size_in_bytes_cpu();
+    ret += m_overhang_percentage_range.size_in_bytes_cpu();
+    ret += m_overhang_degree_range.size_in_bytes_cpu();
     ret += m_speed_range.size_in_bytes_cpu();
     ret += m_actual_speed_range.size_in_bytes_cpu();
     ret += m_fan_speed_range.size_in_bytes_cpu();
@@ -2106,7 +2183,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_jerk_range.size_in_bytes_cpu();
     ret += m_volumetric_rate_range.size_in_bytes_cpu();
     ret += m_actual_volumetric_rate_range.size_in_bytes_cpu();
-    for (size_t i = 0; i < COLOR_RANGE_TYPES_COUNT; ++i) {
+    // Orca: Count only the actual Layer Time ranges, independent of the available color scale types.
+    for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
         ret += m_layer_time_range[i].size_in_bytes_cpu();
     }
     ret += STDVEC_MEMSIZE(m_tool_colors, ColorWithAlpha);
@@ -2144,7 +2222,7 @@ static bool is_visible(const PathVertex& v, const Settings& settings)
     try
     {
         return (option_type == EOptionType::COUNT) ?
-            (v.type == EMoveType::Extrude) ? settings.extrusion_roles_visibility[size_t(v.role)] : false :
+            (v.type == EMoveType::Extrude) ? settings.role_drawn(v.role) : false :
             settings.options_visibility[size_t(option_type)];
     }
     catch (...)
@@ -2263,6 +2341,15 @@ void ViewerImpl::update_color_ranges()
         return;
 
     m_width_range.reset();
+    m_overhang_percentage_range.reset();
+    m_overhang_degree_range.reset();
+    // Orca: Seed absolute endpoints and midpoints so both legends remain stable across models.
+    m_overhang_percentage_range.update(0.0f);
+    m_overhang_percentage_range.update(50.0f);
+    m_overhang_percentage_range.update(100.0f);
+    m_overhang_degree_range.update(0.0f);
+    m_overhang_degree_range.update(45.0f);
+    m_overhang_degree_range.update(90.0f);
     m_height_range.reset();
     m_speed_range.reset();
     m_actual_speed_range.reset();
@@ -2351,15 +2438,19 @@ void ViewerImpl::update_heights_widths()
 
 void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projection_matrix, const Vec3& camera_position, bool translucent)
 {
+    // ORCA: section view - the translucent segments write no depth, so a discard is safe in their passes
+    const bool section = !translucent && (m_clipping_plane[0] != 0.0f || m_clipping_plane[1] != 0.0f || m_clipping_plane[2] != 0.0f);
+    ShadedSegmentsUniforms& shaded_uni = section ? m_uni_segments_section : m_uni_segments;
+    const unsigned int shaded_shader_id = section ? m_segments_section_shader_id : m_segments_shader_id;
     // ORCA: realistic view. The shadow caster pass draws depth only, as does the first order independent pass.
 #ifndef ENABLE_OPENGL_ES
     const bool depth_only = m_translucent_pass == 1;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : m_uni_segments;
+    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : shaded_shader_id;
+    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : shaded_uni;
 #else
     const bool depth_only = false;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : m_uni_segments;
+    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : shaded_shader_id;
+    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : shaded_uni;
 #endif // ENABLE_OPENGL_ES
     if (shader_id == 0)
         return;
@@ -2399,20 +2490,20 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 #endif // ENABLE_OPENGL_ES
     if (!m_rendering_shadow_casters && !depth_only) {
         // ORCA: realistic view
-        glsafe(glUniform1i(m_uni_segments_shadow_map_id, m_shadow_map_texture_unit));
-        glsafe(glUniformMatrix4fv(m_uni_segments_shadow_light_vp_id, 1, GL_FALSE, m_shadow_light_vp.data()));
-        glsafe(glUniform1f(m_uni_segments_shadow_intensity_id, m_shadow_intensity));
-        glsafe(glUniform1f(m_uni_segments_shadow_map_texel_id, m_shadow_map_texel));
-        glsafe(glUniform1f(m_uni_segments_exposure_id, m_exposure));
-        glsafe(glUniform1f(m_uni_segments_saturation_id, m_saturation));
-        glsafe(glUniform3fv(m_uni_segments_light_top_dir_id, 1, m_light_top_dir.data()));
-        glsafe(glUniform1f(m_uni_segments_gloss_id, m_gloss ? 0.6f : 0.0f));
-        set_layer_colors(m_uni_segments_layer_colors);
+        glsafe(glUniform1i(shaded_uni.shadow_map, m_shadow_map_texture_unit));
+        glsafe(glUniformMatrix4fv(shaded_uni.shadow_light_vp, 1, GL_FALSE, m_shadow_light_vp.data()));
+        glsafe(glUniform1f(shaded_uni.shadow_intensity, m_shadow_intensity));
+        glsafe(glUniform1f(shaded_uni.shadow_map_texel, m_shadow_map_texel));
+        glsafe(glUniform1f(shaded_uni.exposure, m_exposure));
+        glsafe(glUniform1f(shaded_uni.saturation, m_saturation));
+        glsafe(glUniform3fv(shaded_uni.light_top_dir, 1, m_light_top_dir.data()));
+        glsafe(glUniform1f(shaded_uni.gloss, m_gloss ? 0.6f : 0.0f));
+        set_layer_colors(shaded_uni.layer_colors);
 #ifndef ENABLE_OPENGL_ES
-        glsafe(glUniform1i(m_uni_segments_oit_pass_id, m_translucent_pass));
-        glsafe(glUniform1i(m_uni_segments_opaque_depth_id, TRANSLUCENT_TEXTURE_UNIT));
-        glsafe(glUniform1i(m_uni_segments_front_depth_id, TRANSLUCENT_TEXTURE_UNIT + 1));
-        glsafe(glUniform2fv(m_uni_segments_oit_depth_range_id, 1, m_oit_depth_range.data()));
+        glsafe(glUniform1i(shaded_uni.oit_pass, m_translucent_pass));
+        glsafe(glUniform1i(shaded_uni.opaque_depth, TRANSLUCENT_TEXTURE_UNIT));
+        glsafe(glUniform1i(shaded_uni.front_depth, TRANSLUCENT_TEXTURE_UNIT + 1));
+        glsafe(glUniform2fv(shaded_uni.oit_depth_range, 1, m_oit_depth_range.data()));
 #endif // ENABLE_OPENGL_ES
     }
 

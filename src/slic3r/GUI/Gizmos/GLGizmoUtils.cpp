@@ -119,7 +119,7 @@ namespace Slic3r::GUI::GLGizmoUtils {
         ImVec2      p       = ImGui::GetCursorScreenPos();
         bool        clicked = ImGui::InvisibleButton(id, btn_sz);
         ImDrawList* dl      = ImGui::GetWindowDrawList();
-        bool        is_dark = ImGuiWrapper::COL_WINDOW_BG.x != ImGui::GetStyleColorVec4(ImGuiCol_WindowBg).x;
+        bool        is_dark = ImGuiWrapper::is_dark_mode();
         ImVec4      col     = is_dark ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA;
         ImVec4      col_hvr = is_dark ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER;
         dl->AddCircleFilled(
@@ -160,24 +160,13 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
     void push_orca_button_style()
     {
-        ImVec4 base_orca = ImGuiWrapper::COL_ORCA;
+        bool   is_dark = ImGuiWrapper::is_dark_mode();
+        ImVec4 col     = is_dark ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA;
+        ImVec4 col_hvr = is_dark ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER;
 
-        float h, s, v;
-        ImGui::ColorConvertRGBtoHSV(base_orca.x, base_orca.y, base_orca.z, h, s, v);
-
-        ImVec4 hover, active;
-
-        // Lighter variant for Hover (Increase Value by ~12%)
-        ImGui::ColorConvertHSVtoRGB(h, s, std::min(v + 0.12f, 1.0f), hover.x, hover.y, hover.z);
-        hover.w = base_orca.w;
-
-        // Darker variant for Active (Decrease Value by ~12%)
-        ImGui::ColorConvertHSVtoRGB(h, s, std::max(v - 0.12f, 0.0f), active.x, active.y, active.z);
-        active.w = base_orca.w;
-
-        ImGui::PushStyleColor(ImGuiCol_Button, base_orca);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, hover);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive, active);
+        ImGui::PushStyleColor(ImGuiCol_Button       , col);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col_hvr);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive , col);
 
         ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WINDOW_BG);
 

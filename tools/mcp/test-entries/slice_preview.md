@@ -39,8 +39,8 @@ for viewing). The folders the app remembers, `app.last_export_path` and the `rec
 `settings_folder`, name that folder. The display switches, projection, sidebar and legend as the baseline has them,
 which the view switches scenario turns back step by step, and the sidebar at the default layout's width; the Preview's
 last view type (`preview_last_view_type`) `feature_type`; and its two auto-answer rules, which the next `start()`
-clears. The layer slider's one-layer mode, which `start()` does not reset, is off: the legend row scenario turns it
-off again in a `finally` once its step 9 has turned it on.
+clears. The layer slider's one-layer mode is off: the legend row scenario turns it off again in a `finally` once its
+step 9 has turned it on, since its later steps need it off.
 
 **Reads:**
 - `plates()` as in `test_objects`, with each plate's `sliced` from `plate_list` added. `objects()` as in `test_objects`,
@@ -348,9 +348,9 @@ at the export's path. Those of plate 5 and -1 say "Plate 5 does not exist (the p
 
 A 30 mm sphere "ball" (`object_add_primitive {shape: "sphere", size: [30]}`), selected, and `view_set {camera:
 "iso", orbit: [0, -25]}`, the iso direction lowered to 20° above the bed (To settle). `app_state.view` is written as
-the switches that are on; at the start, those the baseline sets, the app's defaults: `gridlines`, `axes`, `navigator`
-and `gcode_window`, with `projection` `perspective`, `section.on` false, `sidebar_collapsed` and `legend_collapsed`
-false. C0 is `capture()` at the start. After every step `app_state.view` is compared with the row whole, and the reply
+the switches that are on; at the start, those the baseline sets, the app's defaults: `gridlines`, `axes`, `navigator`,
+`gcode_window` and `idex_toolhead`, with `projection` `perspective`, `section.on` false, `sidebar_collapsed`,
+`legend_collapsed` and `one_layer` false, and `belt_raw_gcode` null (the sphere's printer is no belt printer). C0 is `capture()` at the start. After every step `app_state.view` is compared with the row whole, and the reply
 gives the switch's value as the row does.
 
 | # | Step | View after | Also checked |
