@@ -1608,7 +1608,7 @@ TEST_CASE("flow_ratio arguments select every method and top surface pattern", "[
 TEST_CASE("omitted calibration_generate_test parameters take the dialog defaults", "[Mcp]")
 {
     const Calib_Params temp = calib_args({{"test", "temperature"}});
-    CHECK((temp.start == 230 && temp.end == 190 && temp.nozzle_based_resize));
+    CHECK((temp.start == 230 && temp.end == 190 && temp.step == 5 && temp.nozzle_based_resize));
     const Calib_Params tower = calib_args({{"test", "pressure_advance"}});
     CHECK((tower.start == 0 && tower.end == 0.1 && tower.step == 0.002 && !tower.print_numbers));
     CHECK(calib_args({{"test", "pressure_advance"}, {"method", "line"}}).print_numbers);
@@ -1643,7 +1643,13 @@ TEST_CASE("calibration_generate_test refuses arguments its test does not take", 
     using Catch::Matchers::ContainsSubstring;
     CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"speeds", {100}}}),
                       ContainsSubstring("speeds does not apply to pressure_advance with method tower"));
-    CHECK_THROWS_WITH(calib_args({{"test", "temperature"}, {"step", 5}}), ContainsSubstring("step does not apply to temperature"));
+    CHECK(calib_args({{"test", "temperature"}, {"step", 10}}).step == 10);
+    {
+        DynamicPrintConfig belt = calib_printer();
+        belt.set_key_value("belt_printer", new ConfigOptionBool(true));
+        CHECK_THROWS_WITH(calib_args({{"test", "temperature"}, {"step", 5}}, belt),
+                          ContainsSubstring("step does not apply to temperature on belt printers"));
+    }
     CHECK_THROWS_AS(calib_args({{"test", "cornering"}, {"step", 0.01}}), ToolFailure);
     CHECK_THROWS_AS(calib_args({{"test", "vfa"}, {"damping", 0.1}}), ToolFailure);
     CHECK_THROWS_AS(calib_args({{"test", "pressure_advance"}, {"method", "line"}, {"accelerations", {1000}}}), ToolFailure);
@@ -1681,14 +1687,21 @@ TEST_CASE("the input shaping Y range defaults to the X range, and RepRapFirmware
     CHECK(check_calib_params(p, calib_printer()) == CalibParamsError::Range);
 }
 
-TEST_CASE("calibration_generate_test clamps temperatures to 155-500 C, rounded down to 5 C steps, as the dialog does", "[Mcp]")
+TEST_CASE("calibration_generate_test clamps temperatures to 155-500 C, and rounds down to 5 C steps on belt printers", "[Mcp]")
 {
     using Catch::Matchers::ContainsSubstring;
     std::vector<std::string> warnings;
-    const Calib_Params       p = calib_params_from_args({{"test", "temperature"}, {"start", 252}, {"end", 232}}, calib_printer(), warnings);
-    CHECK((p.start == 250 && p.end == 230));
+    const Calib_Params       p = calib_params_from_args({{"test", "temperature"}, {"start", 252}, {"end", 232}, {"step", 4}}, calib_printer(), warnings);
+    CHECK((p.start == 252 && p.end == 232 && p.step == 4));
+    CHECK(warnings.empty());
+
+    DynamicPrintConfig belt = calib_printer();
+    belt.set_key_value("belt_printer", new ConfigOptionBool(true));
+    const Calib_Params belt_p = calib_params_from_args({{"test", "temperature"}, {"start", 252}, {"end", 232}}, belt, warnings);
+    CHECK((belt_p.start == 250 && belt_p.end == 230));
     REQUIRE(warnings.size() == 2);
     CHECK_THAT(warnings[0], ContainsSubstring("rounded down to 250"));
+
     warnings.clear();
     const Calib_Params clamped = calib_params_from_args({{"test", "temperature"}, {"start", 600}, {"end", 150}}, calib_printer(), warnings);
     CHECK((clamped.start == 500 && clamped.end == 155));
@@ -1696,7 +1709,7 @@ TEST_CASE("calibration_generate_test clamps temperatures to 155-500 C, rounded d
     // The dialog's message box says 170 but clamps to 155.
     CHECK_THAT(warnings[0], ContainsSubstring("155-500 °C; clamped to 500"));
     CHECK_THAT(warnings[1], ContainsSubstring("clamped to 155"));
-    CHECK_THROWS_WITH(calib_args({{"test", "temperature"}, {"start", 230}, {"end", 230}}), ContainsSubstring("start at least end + 5"));
+    CHECK_THROWS_WITH(calib_args({{"test", "temperature"}, {"start", 230}, {"end", 230}}), ContainsSubstring("start >= end + step"));
 }
 
 TEST_CASE("the calibration dialogs' rules refuse what the dialogs refuse", "[Mcp]")
@@ -1711,10 +1724,12 @@ TEST_CASE("the calibration dialogs' rules refuse what the dialogs refuse", "[Mcp
         return check_calib_params(p, printer);
     };
     using E = CalibParamsError;
-    CHECK(check(CalibMode::Calib_Temp_Tower, 500, 155, 0) == E::None);
-    CHECK(check(CalibMode::Calib_Temp_Tower, 505, 230, 0) == E::Range);
-    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 150, 0) == E::Range);
-    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 226, 0) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 500, 155, 5) == E::None);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 226, 2) == E::None);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 500, 155, 0) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 505, 230, 5) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 150, 5) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 226, 5) == E::Range);
     CHECK(check(CalibMode::Calib_Vol_speed_Tower, 0, 20, 0.5) == E::Range);
     CHECK(check(CalibMode::Calib_Vol_speed_Tower, 5, 5.4, 0.5) == E::Range);
     CHECK(check(CalibMode::Calib_Vol_speed_Tower, 5, 5.5, 0.5) == E::None);

@@ -794,7 +794,7 @@ The start also checks that `app_state.project.name` is `Untitled` and `modified(
 |---|---|---|
 | 1 | `calibration_generate_test {test: "temperature"}` | reply `status` `blocked_by_dialog`; `app_state.dialogs` `["Temperature calibration"]` |
 | 2 | `dialog_answer {dialog: {title: "Temperature calibration"}, button: "cancel"}` | the step 1 job ends without an error; `app_state.dialogs` `[]`; `objects()` `[]`, `project.name` `Untitled`, `project.dirty` false and `modified()` empty: Cancel changes nothing |
-| 3 | `calibration_generate_test {test: "temperature", silent: true, discard_changes: true, preset_changes: "discard"}` | reply `test` `temperature`, `names` `[temperature_tower.drc]`; `objects()` names `[temperature_tower.drc]`; `project.name` `Nozzle temperature test`; `app_state.dialogs` `[]`: silent asks nothing |
+| 3 | `calibration_generate_test {test: "temperature", silent: true, discard_changes: true, preset_changes: "discard"}` | reply `test` `temperature`, `names` `[temp_tower_block]`; `objects()` names `[temp_tower_block]`; `project.name` `Nozzle temperature test`; `app_state.dialogs` `[]`: silent asks nothing |
 
 **Scenario: the shown view's camera and selection, and a slice shown in the Preview**
 

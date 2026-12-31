@@ -263,8 +263,8 @@ class CallFormsTest:
         reply = self.run("calibration_generate_test", test="temperature", silent=True, discard_changes=True,
                          preset_changes="discard")
         wait(self.c, "idle")
-        self.t.equal(f"{s} 3: the reply", (reply.get("test"), reply.get("names")), ("temperature", ["temperature_tower.drc"]))
-        self.t.equal(f"{s} 3: the names", self.names(), ["temperature_tower.drc"])
+        self.t.equal(f"{s} 3: the reply", (reply.get("test"), reply.get("names")), ("temperature", ["temp_tower_block"]))
+        self.t.equal(f"{s} 3: the names", self.names(), ["temp_tower_block"])
         self.t.equal(f"{s} 3: the project's name", self.state()["project"].get("name"), "Nozzle temperature test")
         self.t.equal(f"{s} 3: silent asks nothing", self.dialogs(), [])
 
