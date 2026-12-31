@@ -110,8 +110,16 @@ using DevAmsSlotId = std::pair<int, int>;
 
 // An OPCP slot as one integer key, (ams_id << 8) | slot_id, the packing device.extruder's snow
 // uses. Unit slots and spool holders never collide: units are 0-239 with lanes 0-63, and a spool
-// holder 241-255 keys as its ams_id alone wherever a slot list holds it.
+// holder 241-255 keys as its ams_id alone, except in filament_list_key().
 inline int opcp_slot_key(int ams_id, int slot_id) { return (ams_id << 8) | slot_id; }
+
+// A slot's key in PresetBundle::filament_ams_list, except a spool holder's with a preset that is not
+// Bambu's. With a Bambu preset 0x10000 marks the slots of the main (right) extruder: the filament
+// picker and PresetBundle::get_extruder_filament_info() tell left from right by it.
+inline int filament_list_key(int ams_id, int slot_id, int tool, bool bambu_preset)
+{
+    return (bambu_preset && tool == MAIN_EXTRUDER_ID ? 0x10000 : 0) | opcp_slot_key(ams_id, slot_id);
+}
 
 /* Nozzle*/
 enum NozzleFlowType : int

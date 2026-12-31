@@ -205,11 +205,12 @@ mapping (for an exact colour/type match, or as a fallback when no unused lane ma
 but suboptimal assignment rather than a lost slot. The slot picker a user opens from the dialog likewise
 offers only the slots that reach the filament's tool.
 
-The sidebar list is keyed the same way, except that a Bambu preset's first spool holder has 0x10000 added
-to its key, which marks the right side in the left/right grouping that preset uses. With any other preset
-the runtime filament-list configs carry a transient device-extruder association instead, so entries are
-grouped under the correct toolhead after sync; that association is removed before the configs enter the
-slicing pipeline.
+The sidebar list has its own keys. With a Bambu preset every slot is keyed by its pair, and the main
+extruder's slots have 0x10000 added, which marks the right side in the left/right grouping that preset
+uses; a spool holder sorts after the units of its side. With any other preset the keys are those of
+`GetTrayIndexMap()`, with 0x10000 added for the first spool holder, and the runtime filament-list configs
+carry a transient device-extruder association, so entries are grouped under the correct toolhead after
+sync; that association is removed before the configs enter the slicing pipeline.
 
 ### Virtual-slot recognition
 
