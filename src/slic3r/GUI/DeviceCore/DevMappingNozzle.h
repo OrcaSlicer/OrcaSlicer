@@ -51,8 +51,11 @@ public:
     void SetPlater(Slic3r::GUI::Plater* plater) { m_plater = plater; }
     void Clear();
 
-    bool HasResult() const { return !m_result.empty(); }
-    std::string GetResultStr() const { return m_result; }
+    // A matching reply arrived; its canonical numeric result is reported in GetResultCode()
+    // (0 success, negative failure).
+    bool HasResult() const { return m_has_result; }
+    int  GetResultCode() const { return m_result_code; }
+    bool IsFailed() const { return m_has_result && m_result_code != 0; }
 
     // mqtt error info
     std::string GetMqttReason() const { return m_mqtt_reason; }
@@ -88,7 +91,8 @@ private:
 
     std::string m_sequence_id;
 
-    std::string m_result;
+    bool        m_has_result = false;
+    int         m_result_code = 0;
     std::string m_mqtt_reason;
     std::string m_type; // auto or manual
 

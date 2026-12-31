@@ -78,7 +78,6 @@ CalibrationRegistry make_builtin_calibration_registry()
         add(std::move(entry));
     };
     add_device(std::make_shared<HardwareDeviceCalibration>());
-    add_device(std::make_shared<ExtrusionDeviceCalibration>());
 
     return registry;
 }

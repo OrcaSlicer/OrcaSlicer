@@ -289,7 +289,9 @@ tools/mcp/run_sweep.py --list
 ```
 
 `--only` and `--skip` pick tests by name, and `-j N` (or `--jobs N`) runs N jobs at once, half the cores up to six
-by default. `--out` is the folder for the jobs' data folders, each test's run and `results.jsonl`; a passing run's
+by default. A test marked `optional` in `sweep.json` is off by default and runs only when `--only` names it or the
+sweep is given `--optional`: the OPCP printer tests are, since they drive a printer simulator that is not reachable
+everywhere, and they also need its address in `ORCA_OPCP_SIM`. Setting that variable alone does not turn them on. `--out` is the folder for the jobs' data folders, each test's run and `results.jsonl`; a passing run's
 folder is deleted as soon as it passes, unless `--keep`. `--list` prints the order, the serial phase with why each
 test is in it, and exits; it needs no display, and with `--shuffle` it names the seed first.
 

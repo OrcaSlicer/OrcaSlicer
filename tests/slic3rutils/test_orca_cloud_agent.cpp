@@ -8,20 +8,26 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/read.hpp>
 #include <boost/asio/read_until.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/completion_condition.hpp>
 #include <boost/asio/streambuf.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/system/error_code.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <ios>
 #include <istream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -35,8 +41,10 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/ICloudServiceAgent.hpp"
+#include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "slic3r/Utils/OrcaCloudServiceAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "orca_cloud_test_utils.hpp"
 #include "test_utils.hpp"
 #include <nlohmann/json.hpp>
 
@@ -44,17 +52,6 @@ using namespace Slic3r;
 namespace fs = boost::filesystem;
 
 namespace {
-
-// The encrypted token file is the one secret backend a test can observe without a system
-// keychain. Every agent pointed at the same directory shares it, like separate app instances
-// share the keychain entry.
-std::unique_ptr<OrcaCloudServiceAgent> make_file_backed_agent(const fs::path& dir)
-{
-    auto agent = std::make_unique<OrcaCloudServiceAgent>(dir.string());
-    agent->set_use_encrypted_token_file(true);
-    agent->set_config_dir(dir.string());
-    return agent;
-}
 
 fs::path secret_file(const fs::path& dir) { return dir / secret_constants::USER_SECRET_FILENAME; }
 
@@ -107,6 +104,18 @@ public:
         std::string request_line;
         bool        has_authorization{false};
         std::string if_none_match;
+        std::string content_type;
+        std::string storage_meta; // the x-amz-meta-* header a pre-signed PUT must carry
+        size_t      content_length{0};
+        std::string body;
+    };
+
+    // One scripted answer. Requests are answered in the order the script lists them; the last
+    // answer repeats, so a test can set up a sequence and then let a poll run.
+    struct Reply
+    {
+        std::string status;
+        std::string body;
     };
 
     LoopbackServer() : m_acceptor(m_io, tcp::endpoint(boost::asio::ip::make_address("127.0.0.1"), 0))
@@ -135,11 +144,22 @@ public:
     {
         {
             std::lock_guard<std::mutex> lock(m_mutex);
+            m_replies.clear();
+            m_reply_index  = 0;
             m_reply_status = std::move(status);
             m_reply_body   = std::move(body);
             m_reply_etag   = std::move(etag);
         }
         m_mode = Mode::Reply;
+    }
+
+    // Answers the next requests with the listed replies, in order.
+    void set_replies(std::vector<Reply> replies)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_replies     = std::move(replies);
+        m_reply_index = 0;
+        m_mode        = Mode::Reply;
     }
 
     bool wait_for_accepts(size_t count, std::chrono::milliseconds timeout)
@@ -185,55 +205,103 @@ private:
                                       [this, connection](boost::system::error_code ec, size_t) {
             if (ec)
                 return;
-            std::istream in(&connection->buffer);
-            Request      request;
-            std::string  line;
-            std::getline(in, line);
-            request.request_line = line.substr(0, line.find('\r'));
-            while (std::getline(in, line) && line != "\r") {
-                request.has_authorization |= boost::istarts_with(line, "authorization:");
-                if (boost::istarts_with(line, "if-none-match:"))
-                    request.if_none_match = boost::trim_copy(line.substr(14));
-            }
+            Request request;
             {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                m_requests.push_back(request);
+                std::istream in(&connection->buffer);
+                std::string  line;
+                std::getline(in, line);
+                request.request_line = line.substr(0, line.find('\r'));
+                while (std::getline(in, line) && line != "\r") {
+                    request.has_authorization |= boost::istarts_with(line, "authorization:");
+                    if (boost::istarts_with(line, "if-none-match:"))
+                        request.if_none_match = boost::trim_copy(line.substr(14));
+                    if (boost::istarts_with(line, "content-type:"))
+                        request.content_type = boost::trim_copy(line.substr(13));
+                    if (boost::istarts_with(line, "x-amz-meta-job:"))
+                        request.storage_meta = boost::trim_copy(line.substr(15));
+                    if (boost::istarts_with(line, "content-length:"))
+                        request.content_length = static_cast<size_t>(std::stoul(boost::trim_copy(line.substr(15))));
+                }
             }
-
-            const Mode mode = m_mode;
-            if (mode == Mode::Silent)
-                return;
-            auto response = std::make_shared<std::string>();
-            if (mode == Mode::Session) {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                *response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
-                            std::to_string(m_session_body.size()) + "\r\nConnection: close\r\n\r\n" + m_session_body;
-            } else if (mode == Mode::Reply) {
-                std::lock_guard<std::mutex> lock(m_mutex);
-                const std::string etag = m_reply_etag.empty() ? std::string() : "ETag: " + m_reply_etag + "\r\n";
-                *response = "HTTP/1.1 " + m_reply_status + "\r\nContent-Type: application/json\r\n" + etag + "Content-Length: " +
-                            std::to_string(m_reply_body.size()) + "\r\nConnection: close\r\n\r\n" + m_reply_body;
-            } else {
-                *response = mode == Mode::Ok ?
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}" :
-                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-            }
-            auto write = [connection, response] {
-                boost::asio::async_write(connection->socket, boost::asio::buffer(*response),
-                                         [connection, response](boost::system::error_code, size_t) {
-                    boost::system::error_code ignored;
-                    connection->socket.shutdown(tcp::socket::shutdown_both, ignored);
+            // async_read_until stops at the end of the headers; read the rest of the body before
+            // answering, so a caller's POST body is recorded and the connection stays readable.
+            const size_t buffered = connection->buffer.size();
+            if (request.content_length > buffered) {
+                boost::asio::async_read(connection->socket, connection->buffer,
+                                        boost::asio::transfer_exactly(request.content_length - buffered),
+                                        [this, connection, request = std::move(request)](boost::system::error_code ec, size_t) mutable {
+                    if (ec)
+                        return;
+                    finish_request(connection, std::move(request));
                 });
-            };
-            if (mode != Mode::Session) {
-                write();
                 return;
             }
-            auto timer = std::make_shared<boost::asio::steady_timer>(m_io, 200ms);
-            timer->async_wait([timer, write](boost::system::error_code ec) {
-                if (!ec)
-                    write();
+            finish_request(connection, std::move(request));
+        });
+    }
+
+    void finish_request(const std::shared_ptr<Connection>& connection, Request request)
+    {
+        if (request.content_length > 0) {
+            std::istream in(&connection->buffer);
+            request.body.resize(request.content_length);
+            in.read(&request.body[0], static_cast<std::streamsize>(request.content_length));
+            request.body.resize(static_cast<size_t>(in.gcount()));
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_requests.push_back(std::move(request));
+        }
+
+        const Mode mode = m_mode;
+        if (mode == Mode::Silent)
+            return;
+
+        auto        response = std::make_shared<std::string>();
+        std::string scripted_status;
+        std::string scripted_body;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_replies.empty()) {
+                const Reply& reply = m_replies[std::min(m_reply_index, m_replies.size() - 1)];
+                ++m_reply_index;
+                scripted_status = reply.status;
+                scripted_body   = reply.body;
+            }
+        }
+
+        if (!scripted_status.empty()) {
+            *response = "HTTP/1.1 " + scripted_status + "\r\nContent-Type: application/json\r\nContent-Length: " +
+                        std::to_string(scripted_body.size()) + "\r\nConnection: close\r\n\r\n" + scripted_body;
+        } else if (mode == Mode::Session) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            *response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " +
+                        std::to_string(m_session_body.size()) + "\r\nConnection: close\r\n\r\n" + m_session_body;
+        } else if (mode == Mode::Reply) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            const std::string etag = m_reply_etag.empty() ? std::string() : "ETag: " + m_reply_etag + "\r\n";
+            *response = "HTTP/1.1 " + m_reply_status + "\r\nContent-Type: application/json\r\n" + etag + "Content-Length: " +
+                        std::to_string(m_reply_body.size()) + "\r\nConnection: close\r\n\r\n" + m_reply_body;
+        } else {
+            *response = mode == Mode::Ok ?
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}" :
+                "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        }
+        auto write = [connection, response] {
+            boost::asio::async_write(connection->socket, boost::asio::buffer(*response),
+                                     [connection, response](boost::system::error_code, size_t) {
+                boost::system::error_code ignored;
+                connection->socket.shutdown(tcp::socket::shutdown_both, ignored);
             });
+        };
+        if (mode != Mode::Session || !scripted_status.empty()) {
+            write();
+            return;
+        }
+        auto timer = std::make_shared<boost::asio::steady_timer>(m_io, 200ms);
+        timer->async_wait([timer, write](boost::system::error_code ec) {
+            if (!ec)
+                write();
         });
     }
 
@@ -245,15 +313,14 @@ private:
     mutable std::mutex                       m_mutex;
     std::condition_variable                  m_cv;
     std::vector<Request>                     m_requests;
+    std::vector<Reply>                       m_replies;
+    size_t                                   m_reply_index{0};
     std::vector<std::shared_ptr<Connection>> m_connections;
     std::string                              m_session_body;
     std::string                              m_reply_status;
     std::string                              m_reply_body;
     std::string                              m_reply_etag;
 };
-
-// A JWT whose only claim is {"exp":4102444800} (2100-01-01); the agent reads nothing else from it.
-constexpr const char* FAR_FUTURE_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.sig";
 
 // What the agent reported through its callbacks, recorded on whichever thread delivers it so the
 // assertions can run on the test thread.
@@ -531,6 +598,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Stopping the health check cancels the requ
 
 TEST_CASE_METHOD(HealthCheckFixture, "Connecting to the server reports the result synchronously", "[OrcaCloudServiceAgent]")
 {
+    sign_in("test-user");
     server.set_mode(LoopbackServer::Mode::Ok);
     CHECK(agent->connect_server() == BAMBU_NETWORK_SUCCESS);
     CHECK(agent->is_server_connected());
@@ -980,4 +1048,526 @@ TEST_CASE("A failed fetch waits for the next slot instead of retrying on every t
     CHECK_FALSE(schedule.due(SYNC_T0 + 1s));
     CHECK_FALSE(schedule.due(SYNC_T0 + 59s));
     CHECK(schedule.due(SYNC_T0 + 30min));
+}
+
+namespace {
+
+constexpr const char* GCODE_BODY = "; generated by a slicer\nG28\n";
+
+fs::path write_gcode_file(const ScopedTemporaryDir& dir, const std::string& name, const std::string& content)
+{
+    const fs::path path = dir.path() / name;
+    fs::ofstream     out(path, std::ios::binary);
+    out << content;
+    return path;
+}
+
+// The path and query from a recorded request line, e.g. "/api/v1/printers?x=1".
+std::string request_target(const std::string& request_line)
+{
+    const auto method_end = request_line.find(' ');
+    if (method_end == std::string::npos)
+        return {};
+    const auto target_end = request_line.find(' ', method_end + 1);
+    return request_line.substr(method_end + 1, target_end == std::string::npos ? std::string::npos : target_end - method_end - 1);
+}
+
+} // namespace
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud print upload names the file and puts it with the pre-signed URL and headers, and no bearer", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+
+    nlohmann::json upload = {
+        {"job_id", "job-1"},
+        {"upload_url", server.url() + "/upload?sig=x"},
+        {"upload_headers", {{"x-amz-meta-job", "job-1"}}},
+        {"expires_at", 1763014145},
+        {"max_bytes", 209715200}
+    };
+    server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-1");
+    CHECK(error.code == 0);
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 2);
+    CHECK(request_target(requests[0].request_line) == "/api/v1/printers/dev-1/print-jobs/uploads");
+    CHECK(requests[0].has_authorization);
+    CHECK(nlohmann::json::parse(requests[0].body) == nlohmann::json{{"filename", "My cube.gcode"}});
+    CHECK(request_target(requests[1].request_line) == "/upload?sig=x");
+    CHECK_FALSE(requests[1].has_authorization);
+    CHECK(requests[1].storage_meta == "job-1");
+    CHECK(requests[1].content_type == "text/x.gcode");
+    CHECK(requests[1].body == GCODE_BODY);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cloud's code and message", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+
+    // Only 503 PRINT_JOB_UPLOAD_NOT_CONFIGURED selects the single-request route.
+    const auto [status, body, expected_name, expected_code, expected_message, expected_http] = GENERATE(table<std::string, std::string, std::string, uint32_t, std::string, unsigned>({
+        {"403 Forbidden", R"({"error":{"code":"FORBIDDEN","message":"operator access is required"}})", "FORBIDDEN", 0u, "operator access is required", 403},
+        {"503 Service Unavailable", R"({"error":{"code":"CONNECTOR_OFFLINE"}})", "CONNECTOR_OFFLINE", 0u, "", 503},
+        {"503 Service Unavailable", R"({"error":{"code":2264940545}})", "", 2264940545u, "", 503},
+    }));
+    server.set_reply(status, body);
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(error.name == expected_name);
+    CHECK(error.code == expected_code);
+    CHECK(error.message == expected_message);
+    CHECK(error.http_code == expected_http);
+    CHECK(server.requests().size() == 1);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud print request that never reaches the server is a connection failure", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+    agent->set_api_base_url(closed_port_url());
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_CONNECT_FAILED);
+    CHECK(error.code == 0);
+    CHECK(error.http_code == 0);
+    CHECK(server.requests().empty());
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "An unavailable pre-signed upload falls back to one single-request POST", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+
+    const std::string unconfigured = GENERATE(as<std::string>{},
+        R"({"error":{"code":"PRINT_JOB_UPLOAD_NOT_CONFIGURED","message":"no storage"}})",
+        R"({"error":{"code":2264940568}})");
+    server.set_replies({
+        {"503 Service Unavailable", unconfigured},
+        {"200 OK", R"({"job_id":"job-fallback","filename":"My cube.gcode","size":28})"},
+    });
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-fallback");
+    CHECK(error.code == 0);
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 2);
+    CHECK(request_target(requests[0].request_line) == "/api/v1/printers/dev-1/print-jobs/uploads");
+    CHECK(request_target(requests[1].request_line) ==
+          "/api/v1/printers/dev-1/print-jobs?filename=My%20cube.gcode&start=false&stage=false");
+    CHECK(requests[1].has_authorization);
+    CHECK(requests[1].content_type == "text/x.gcode");
+    CHECK(requests[1].body == GCODE_BODY);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud sliced project uploads as a .gcode.3mf", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const std::string project_body = "PK\003\004sliced project";
+    const fs::path    project      = write_gcode_file(dir, "Cube.3mf", project_body);
+
+    nlohmann::json upload = {
+        {"job_id", "job-1"},
+        {"upload_url", server.url() + "/upload?sig=x"},
+        {"expires_at", 1763014145},
+        {"max_bytes", 209715200}
+    };
+    server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-1");
+    {
+        const auto requests = server.requests();
+        REQUIRE(requests.size() == 2);
+        CHECK(request_target(requests[1].request_line) == "/upload?sig=x");
+        CHECK(requests[1].content_type == "model/3mf");
+        CHECK(requests[1].body == project_body);
+    }
+
+    // The single-request fallback sends the same name and type.
+    server.set_replies({
+        {"503 Service Unavailable", R"({"error":{"code":2264940568}})"},
+        {"200 OK", R"({"job_id":"job-project","filename":"Cube.gcode.3mf","size":17})"},
+    });
+    job_id.clear();
+    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-project");
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 4);
+    CHECK(request_target(requests[3].request_line) ==
+          "/api/v1/printers/dev-1/print-jobs?filename=Cube.gcode.3mf&start=false&stage=false");
+    CHECK(requests[3].content_type == "model/3mf");
+    CHECK(requests[3].body == project_body);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A print file over the Cloud's size limit is refused before any request", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+
+    // A sparse file reports the size without allocating the blocks.
+    const fs::path oversized = dir.path() / "Oversized.gcode";
+    { fs::ofstream out(oversized); }
+    fs::resize_file(oversized, 209715201); // one byte over the 200 MiB limit
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", oversized.string(), "Oversized.gcode", &job_id, nullptr, nullptr, &error) ==
+          BAMBU_NETWORK_ERR_FILE_OVER_SIZE);
+    CHECK(job_id.empty());
+    CHECK(error.code == 0);
+    CHECK(error.http_code == 0);
+    CHECK(server.requests().empty());
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the Cloud's code and message", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+
+    server.set_replies({
+        {"503 Service Unavailable", R"({"error":{"code":"PRINT_JOB_UPLOAD_NOT_CONFIGURED"}})"},
+        {"413 Payload Too Large", R"({"error":{"code":"PAYLOAD_TOO_LARGE","message":"the uploaded G-code is over 200 MiB"}})"},
+    });
+
+    std::string       job_id = "unchanged";
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(job_id == "unchanged");
+    CHECK(error.name == "PAYLOAD_TOO_LARGE");
+    CHECK(error.code == 0);
+    CHECK(error.message == "the uploaded G-code is over 200 MiB");
+    CHECK(error.http_code == 413);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job starts nothing and returns the command's sequence_id", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode.3mf","size":28})");
+
+    CloudRequestError error;
+    std::string       sequence_id;
+    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode.3mf", &sequence_id, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(error.code == 0);
+    CHECK(error.name.empty());
+    CHECK(sequence_id == "2004211337");
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 1);
+    CHECK(request_target(requests[0].request_line) == "/api/v1/printers/dev-1/print-jobs/job-1/start");
+    CHECK(requests[0].has_authorization);
+    // The plate, the filament mapping and the job options belong to the start command that follows.
+    CHECK(nlohmann::json::parse(requests[0].body) == nlohmann::json{{"filename", "Cube.gcode.3mf"}, {"start", false}});
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "The Cloud must accept a store and name its command", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+
+    const std::string body = GENERATE(as<std::string>{},
+        R"({"accepted":false,"sequence_id":"1"})",
+        R"({"accepted":"true","sequence_id":"1"})",
+        R"({"accepted":null,"sequence_id":"1"})",
+        R"({"accepted":true})",
+        R"({})",
+        R"(not json)");
+    server.set_reply("200 OK", body);
+
+    CloudRequestError error;
+    std::string       sequence_id = "stale";
+    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(sequence_id.empty());
+    // A malformed success is not an HTTP refusal; the caller gets the generic send text.
+    CHECK(error.code == 0);
+    CHECK(error.http_code == 0);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job reports a 409 as a print-job outcome, not a preset conflict", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const std::string name = GENERATE(as<std::string>{}, "PRINT_JOB_REPLACED", "PROJECT_FILE_UNSUPPORTED", "CONNECTOR_OFFLINE");
+    server.set_reply("409 Conflict", nlohmann::json{{"error", {{"code", name}, {"message", "refused"}}}}.dump());
+
+    CloudRequestError error;
+    std::string       sequence_id;
+    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(error.name == name);
+    CHECK(error.message == "refused");
+    CHECK(error.http_code == 409);
+    // The generic HTTP-error callback would show this as a preset sync conflict.
+    CHECK(log.http_errors.empty());
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud command answered 409 reports its OPCP code without a preset conflict", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("409 Conflict", R"({"error":{"code":2264940555,"message":"the printer has no cloud session"}})");
+
+    CloudRequestError error;
+    CHECK(agent->send_printer_command("dev-1", R"({"print":{"command":"pause"}})", &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(error.code == 2264940555u);
+    CHECK(error.message == "the printer has no cloud session");
+    CHECK(error.http_code == 409);
+    CHECK(log.http_errors.empty());
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud print-job failure reports only a code the Cloud gives", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+
+    const auto [reply, expected_name, expected_code, expected_message] = GENERATE(table<std::string, std::string, uint32_t, std::string>({
+        {R"({"error":{"code":"PRINTER_BUSY","message":"printing"}})", "PRINTER_BUSY", 0u, "printing"},
+        {R"({"error":{"code":2147500046,"message":"too large"}})", "", 2147500046u, "too large"},
+        // A code word is upper case, digits and underscores.
+        {R"({"error":{"code":"printer busy","message":"ignored"}})", "", 0u, ""},
+        {R"({"error":{"code":""}})", "", 0u, ""},
+        // The gateway's other error shapes carry no code.
+        {R"({"error":"forbidden"})", "", 0u, ""},
+        {R"({"code":2264940555})", "", 0u, ""},
+        // A number must fit the unsigned 32-bit wire range ...
+        {R"({"error":{"code":4294967296}})", "", 0u, ""},
+        {R"({"error":{"code":-1}})", "", 0u, ""},
+        // ... and zero means no error, so it carries no catalogue entry.
+        {R"({"error":{"code":0,"message":"ignored"}})", "", 0u, ""},
+        // Malformed bodies are not errors the caller can act on by code.
+        {"<html>Not Found</html>", "", 0u, ""},
+    }));
+
+    server.set_reply("400 Bad Request", reply);
+
+    CloudRequestError error;
+    std::string       sequence_id;
+    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(error.name == expected_name);
+    CHECK(error.code == expected_code);
+    CHECK(error.message == expected_message);
+    CHECK(error.http_code == 400);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from the relay, not the status checkpoint", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    // Taken from an OPCP printer list entry: the checkpoint is a stored status, the relay is presence.
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-relay-online", "name": "Relay online", "model": "C11", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"connection": {"state": "printing"}, "job": {"state": "printing"}}}},
+            {"id": "printer-relay-unknown", "name": "Relay unknown", "model": "C11", "access_role": "operator",
+             "relay": null,
+             "status_snapshot": {"status": {"connection": {"state": "online"}, "job": {"state": "idle"}}}},
+            {"id": "printer-no-role", "name": "No role", "access_role": "",
+             "relay": {"connector_online": true}}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    CHECK(http_code == 200);
+
+    std::map<std::string, nlohmann::json> by_id;
+    const nlohmann::json                  devices = nlohmann::json::parse(body)["devices"];
+    for (const auto& device : devices)
+        by_id[device["dev_id"].get<std::string>()] = device;
+    REQUIRE(by_id.size() == 2);
+
+    REQUIRE(by_id.count("printer-relay-online") == 1);
+    CHECK(by_id.at("printer-relay-online")["dev_online"] == true);
+    // The checkpoint's job state is still what task_status reports.
+    CHECK(by_id.at("printer-relay-online")["task_status"] == "printing");
+
+    REQUIRE(by_id.count("printer-relay-unknown") == 1);
+    CHECK(by_id.at("printer-relay-unknown")["dev_online"] == true);
+
+    CHECK(by_id.count("printer-no-role") == 0);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation comes from its status checkpoint", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-turned", "name": "Turned", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"connection": {"state": "online"}, "camera": {"flip_h": true, "flip_v": false, "rotation": 270}}}},
+            {"id": "printer-defaults", "name": "Defaults", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"camera": {"rotation": 45}}}}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    CHECK(http_code == 200);
+
+    bool flip_horizontal = false;
+    bool flip_vertical   = true;
+    int  rotation        = 0;
+    REQUIRE(agent->printer_camera_orientation("printer-turned", flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 270);
+
+    // A missing field is its default, and a rotation other than a quarter turn is read as 0.
+    REQUIRE(agent->printer_camera_orientation("printer-defaults", flip_horizontal, flip_vertical, rotation));
+    CHECK_FALSE(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 0);
+
+    // An unknown printer has no orientation to report.
+    CHECK_FALSE(agent->printer_camera_orientation("printer-unknown", flip_horizontal, flip_vertical, rotation));
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation clears when its checkpoint or session loses it", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-1", "name": "P", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"camera": {"flip_h": true, "flip_v": true, "rotation": 90}}}}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+    int  rotation        = 0;
+    REQUIRE(agent->printer_camera_orientation("printer-1", flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK(flip_vertical);
+    CHECK(rotation == 90);
+
+    // A later checkpoint with no camera object clears the stored orientation.
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-1", "name": "P", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"connection": {"state": "online"}}}}
+        ]
+    })");
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    CHECK_FALSE(agent->printer_camera_orientation("printer-1", flip_horizontal, flip_vertical, rotation));
+
+    // The printer's own status endpoint also fills the orientation.
+    server.set_reply("200 OK", R"({
+        "id": "printer-2", "access_role": "owner",
+        "connectors": [{"revoked_time": null, "capabilities": {"webrtc_files": true}}],
+        "status_snapshot": {"status": {"camera": {"flip_h": false, "flip_v": true, "rotation": 180}}}
+    })");
+    REQUIRE(agent->printer_serves_files("printer-2") == true);
+    REQUIRE(agent->printer_camera_orientation("printer-2", flip_horizontal, flip_vertical, rotation));
+    CHECK_FALSE(flip_horizontal);
+    CHECK(flip_vertical);
+    CHECK(rotation == 180);
+
+    // Signing out forgets the orientation with the account's printer state.
+    agent->clear_session();
+    CHECK_FALSE(agent->printer_camera_orientation("printer-2", flip_horizontal, flip_vertical, rotation));
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model id and never by its model's name", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "id-and-name", "name": "A", "access_role": "owner",
+             "model": "Workshop printer", "model_id": "custom-generic-klipper-printer"},
+            {"id": "id-only", "name": "B", "access_role": "owner", "model": null, "model_id": "my_klipper_01"},
+            {"id": "name-only", "name": "C", "access_role": "owner", "model": "Generic Klipper Printer", "model_id": null},
+            {"id": "neither", "name": "D", "access_role": "owner", "model": null}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+
+    std::map<std::string, std::string> model_of;
+    const nlohmann::json               devices = nlohmann::json::parse(body)["devices"];
+    for (const auto& device : devices)
+        model_of[device["dev_id"].get<std::string>()] = device.value("dev_model_name", "(none)");
+
+    CHECK(model_of == std::map<std::string, std::string>{
+                          {"id-and-name", "custom-generic-klipper-printer"},
+                          {"id-only", "my_klipper_01"},
+                          {"name-only", "(none)"},
+                          {"neither", "(none)"},
+                      });
+}
+
+TEST_CASE("An Orca Cloud print error marker round-trips the full unsigned code", "[OrcaCloudServiceAgent]")
+{
+    const std::string encoded = OrcaCloudPrintError::encode(0x80004005u, 409);
+    CHECK(encoded == "orca-cloud-opcp:v1:code=80004005;status=409");
+
+    const auto marked = OrcaCloudPrintError::parse(encoded);
+    REQUIRE(marked.has_value());
+    CHECK(marked->code == 0x80004005u);
+    CHECK(marked->http_status == 409);
+}
+
+TEST_CASE("An Orca Cloud print error marker can carry only an HTTP status", "[OrcaCloudServiceAgent]")
+{
+    const std::string encoded = OrcaCloudPrintError::encode(0, 503);
+    CHECK(encoded == "orca-cloud-opcp:v1:code=00000000;status=503");
+
+    const auto marked = OrcaCloudPrintError::parse(encoded);
+    REQUIRE(marked.has_value());
+    CHECK(marked->code == 0);
+    CHECK(marked->http_status == 503);
+}
+
+TEST_CASE("An Orca Cloud print error marker carries the Cloud's code word", "[OrcaCloudServiceAgent]")
+{
+    const std::string encoded = OrcaCloudPrintError::encode(0, 409, "PRINT_JOB_REPLACED");
+    CHECK(encoded == "orca-cloud-opcp:v1:code=00000000;status=409;name=PRINT_JOB_REPLACED");
+
+    const auto marked = OrcaCloudPrintError::parse(encoded);
+    REQUIRE(marked.has_value());
+    CHECK(marked->code == 0);
+    CHECK(marked->http_status == 409);
+    CHECK(marked->name == "PRINT_JOB_REPLACED");
+
+    // Anything but a code word is left out, so the marker keeps its exact form.
+    CHECK(OrcaCloudPrintError::encode(0, 409, "no; such=word") == OrcaCloudPrintError::encode(0, 409));
+}
+
+TEST_CASE("Only an exact Orca Cloud print error marker is parsed", "[OrcaCloudServiceAgent]")
+{
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409;name=").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409;name=lower").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;name=BUSY;status=409").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("Print started").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400;status=409").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400G;status=409").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400a;status=409").has_value()); // encoder emits uppercase
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=40x").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409x").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=1000").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=000").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=00000000;status=0").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409 ").has_value());
+    CHECK_FALSE(OrcaCloudPrintError::parse("vendor: code=80004005;status=409").has_value());
 }

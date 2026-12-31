@@ -1,6 +1,7 @@
 #include "BindDialog.hpp"
 #include "GUI_App.hpp"
 
+#include "IPrinterAgent.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <wx/intl.h>
 #include <wx/gdicmn.h>
@@ -739,18 +740,30 @@ PingCodeBindDialog::~PingCodeBindDialog() {
  wxString BindMachineDialog::get_print_error(wxString str)
  {
      wxString extra;
+     bool     found = false;
      try {
          json j = json::parse(str.utf8_string());
          if (j.contains("err_code")) {
-             int error_code = j["err_code"].get<int>();
-             extra = wxGetApp().get_hms_query()->query_print_error_msg(m_machine_info, error_code);
+             int         error_code = j["err_code"].get<int>();
+             HMSQuery*   query      = wxGetApp().get_hms_query();
+             const std::string code =
+                 wxString::Format("%08X", static_cast<unsigned>(error_code)).ToStdString();
+             if (query) {
+                 const PrinterErrorInfo info =
+                     query->lookup_error(HMSQuery::context_for(m_machine_info), PrinterErrorKind::dialog, code, code);
+                 if (info.message.has_value()) {
+                     found = true;
+                     extra = from_u8(*info.message);
+                 }
+             }
          }
      }
      catch (...) {
          ;
      }
 
-     if (extra.empty())
+     // A found but empty message is deliberate; do not replace it with the raw reply.
+     if (!found)
          extra = str;
 
      return extra;

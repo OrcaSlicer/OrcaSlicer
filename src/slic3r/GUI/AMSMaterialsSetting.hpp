@@ -161,8 +161,15 @@ public:
 
     std::string    ams_filament_id;
     std::string    ams_setting_id;
+    // Nozzle diameter string Popup() resolved the filament list with. on_select_filament() reuses
+    // it so the dropdown and the selection cannot resolve against different nozzle values.
+    std::string    m_filament_lookup_nozzle_diameter;
 
-    bool           m_is_third;
+    bool           m_is_third = false;
+    // Orca: true when the current tray's nozzle-temperature range could not be resolved for its
+    // device tool. The fields are cleared and enabled for explicit input; Confirm rejects empty or
+    // invalid values instead of publishing a guessed or fallback temperature.
+    bool           m_nozzle_temp_unresolved{false};
     // Orca: view-only mode (laser/cut). When set, the dialog is inspectable but every
     // editing control is disabled and no command is sent.
     bool           m_view_only = false;
@@ -188,6 +195,9 @@ protected:
     void on_select_close(wxCommandEvent &event);
     void on_clr_picker(wxMouseEvent &event);
     bool is_virtual_tray();
+    // The diameter of the nozzle the slot's tool holds, by which an OPCP printer keeps its
+    // pressure-advance entries; tool 0's on any other printer, as Bambu firmware takes it.
+    float slot_nozzle_diameter() const;
     void update_widgets();
     void rebuild_filament_dropdown_items(const std::string& selected_filament_id);
     void update_favorite_stars();
@@ -230,6 +240,9 @@ protected:
     wxStaticText*       m_n_param;
     TextInput*          m_input_n_val;
     int                 m_filament_selection;
+    // True while the popup's initial, printer-driven selection is being handled; it
+    // keeps that selection from overwriting the tray's own temps with preset temps.
+    bool                m_comboBox_from_printer = false;
 
     int m_pa_cali_select_id = 0;
 

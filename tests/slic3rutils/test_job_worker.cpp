@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <chrono>
+#include <exception>
 #include <future>
 #include <memory>
 #include <mutex>
@@ -34,15 +35,16 @@ public:
 
     void clear_percent() override { record("clear_percent"); }
 
-    void show_error_info(wxString /*msg*/, int /*code*/, wxString /*description*/, wxString /*extra*/) override
+    void show_error_info(wxString msg, int code, wxString description, wxString extra) override
     {
-        record("show_error_info");
+        record("error " + std::string(msg.utf8_str()) + " " + std::to_string(code) + " " + std::string(description.utf8_str()) + " " +
+               std::string(extra.utf8_str()));
     }
 
     void set_range(int range) override { m_range = range; }
     void set_cancel_callback(CancelFn /*fn*/ = CancelFn()) override {}
-    void set_progress(int /*pr*/) override { record("set_progress"); }
-    void set_status_text(const char * /*txt*/) override { record("set_status_text"); }
+    void set_progress(int percent) override { record("progress " + std::to_string(percent)); }
+    void set_status_text(const char *text) override { record(std::string("status ") + text); }
     int  get_range() const override { return m_range; }
 
     std::vector<Call> calls() const
@@ -61,6 +63,21 @@ private:
     mutable std::mutex m_mutex;
     std::vector<Call>  m_calls;
     int                m_range = 0;
+};
+
+
+// What a send job reports when it is refused at the end of the upload.
+class RefusedJob : public Job
+{
+public:
+    void process(Ctl& ctl) override
+    {
+        ctl.update_status(99, "sending");
+        ctl.clear_percent();
+        ctl.show_error_info("refusé", 7, "reason", "detail");
+        ctl.update_status(0, "closed");
+    }
+    void finalize(bool, std::exception_ptr&) override {}
 };
 
 } // namespace
@@ -94,7 +111,8 @@ TEST_CASE("A job's calls to its progress indicator run on the main thread", "[Jo
         REQUIRE(call.thread == std::this_thread::get_id());
     }
 
-    REQUIRE(names == std::vector<std::string>{"set_progress", "set_status_text", "clear_percent", "show_error_info"});
+    REQUIRE(names == std::vector<std::string>{"progress 50", "status sending", "clear_percent",
+                                              "error send failed 7 description extra"});
 }
 
 TEST_CASE("A worker destroyed with a call still queued delivers it", "[JobWorker]")
@@ -122,4 +140,21 @@ TEST_CASE("A worker destroyed with a call still queued delivers it", "[JobWorker
     REQUIRE(calls.size() == 1);
     REQUIRE(calls.front().name == "clear_percent");
     REQUIRE(calls.front().thread == std::this_thread::get_id());
+}
+
+TEST_CASE("A job's error reaches the progress indicator on the main thread, in order with its status", "[JobWorker]")
+{
+    auto              indicator = std::make_shared<RecordingProgressIndicator>();
+    BoostThreadWorker worker{indicator, "test_worker"};
+
+    REQUIRE(worker.push(std::make_shared<RefusedJob>()));
+    REQUIRE(worker.wait_for_current_job(10000));
+
+    std::vector<std::string> order;
+    for (const RecordingProgressIndicator::Call& call : indicator->calls()) {
+        order.push_back(call.name);
+        CHECK(call.thread == std::this_thread::get_id());
+    }
+    CHECK(order == std::vector<std::string>{"progress 99", "status sending", "clear_percent", "error refusé 7 reason detail",
+                                            "progress 0", "status closed"});
 }

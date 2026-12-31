@@ -77,6 +77,9 @@ private:
     void mouseDown(wxMouseEvent& event);
     void mouseReleased(wxMouseEvent& event);
     void mouseMoving(wxMouseEvent& event);
+    // Sets the segment under mouse_pos as the current one, which the ring draws and a release sends. The thin
+    // band between the home circle and the inner ring keeps the segment found before.
+    void updateCurrentPos(const wxPoint& mouse_pos);
 
     void sendButtonEvent();
 

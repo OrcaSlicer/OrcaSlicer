@@ -11,6 +11,7 @@
 #include <vector>
 #include <string>
 #include <utility>
+#include <wx/app.h>
 #include <wx/colour.h>
 #include <set>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
@@ -21,10 +22,69 @@
 
 // TODO: remove this include
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GuiColor.hpp"
 
 namespace Slic3r
 {
+    // A printer addresses one external virtual tray per live extruder, so ids 255, 254, 253, ... are
+    // extruders 0, 1, 2, ... .
+
+    // Extruder a virtual (external spool) tray id feeds: VIRTUAL_TRAY_MAIN_ID - tray_id.
+    // Returns -1 for an empty, non-numeric or out-of-range id.
+    static int _virtual_tray_extruder_id(const std::string& tray_id)
+    {
+        if (tray_id.empty())
+            return -1;
+        for (char c : tray_id)
+        {
+            if (c < '0' || c > '9')
+                return -1;
+        }
+        try
+        {
+            const int vt_id = std::stoi(tray_id);
+            if (vt_id < 0 || vt_id > VIRTUAL_TRAY_MAIN_ID)
+                return -1;
+            return VIRTUAL_TRAY_MAIN_ID - vt_id;
+        }
+        catch (...)
+        {
+            return -1;
+        }
+    }
+
+    // The reported virtual tray with this id, or nullptr. A synthetic topology filler
+    // (is_slot_placeholder) only makes the slot addressable and does not count as reported.
+    static const DevAmsTray* _reported_virtual_tray_slot(const MachineObject* obj, const std::string& tray_id)
+    {
+        if (obj == nullptr || tray_id.empty())
+            return nullptr;
+        for (const auto& tray : obj->vt_slot)
+        {
+            if (!tray.is_slot_placeholder && tray.id == tray_id)
+                return &tray;
+        }
+        return nullptr;
+    }
+
+    // A generic printer may expose one AMS unit / external slot per extruder. When both legacy
+    // flags of a category are enabled (the sidebar sync call uses both AMS and both external flags)
+    // every extruder participates; when only one side is enabled (a split request) keep to that
+    // side's legacy extruder (right = main = 0, left = deputy = 1), so the N slots do
+    // not leak across sides. A caller that maps one extruder at a time states it explicitly with
+    // only_extruder_id, which takes precedence over these side flags.
+    static bool _generic_extruder_in_selected_side(int extruder_id, bool use_right, bool use_left)
+    {
+        if (use_right && use_left)
+            return true;
+        if (use_right)
+            return extruder_id == MAIN_EXTRUDER_ID;
+        if (use_left)
+            return extruder_id == DEPUTY_EXTRUDER_ID;
+        return false;
+    }
+
     bool DevMappingUtil::has_ext_and_ams_on_one_hotend(MachineObject* obj, const std::vector<FilamentInfo>& mapping)
     {
         // Key: the rack position a slot feeds, where the printer has a direct-connected rack and the slot feeds one;
@@ -50,6 +110,14 @@ namespace Slic3r
     {
         if (result.empty()) return false;
 
+        // An invalid target is fully unmapped, so validating the same result again stays rejected
+        // instead of reading stale target identifiers as an already-unmapped entry.
+        const auto clear_target = [](FilamentInfo& info) {
+            info.tray_id = -1;
+            info.ams_id.clear();
+            info.slot_id.clear();
+        };
+
         for (int i = 0; i < result.size(); i++)
         {
             // invalid mapping result
@@ -59,6 +127,8 @@ namespace Slic3r
                 {
                     return false;
                 }
+                clear_target(result[i]);
+                return false;
             }
             else
             {
@@ -66,10 +136,13 @@ namespace Slic3r
                 auto ams_item = obj->GetFilaSystem()->GetAmsById(result[i].ams_id);
                 if (ams_item == nullptr)
                 {
-                    // an external spool: main/deputy, or any other the printer reports (one per rack hotend)
-                    if (!obj->is_vt_slot_id(result[i].ams_id))
+                    // A reported external holder may have unknown contents.
+                    // A missing, synthetic or confirmed empty holder is invalid.
+                    const DevAmsTray* virtual_tray =
+                        _reported_virtual_tray_slot(obj, result[i].ams_id);
+                    if (virtual_tray == nullptr || virtual_tray->is_empty)
                     {
-                        result[i].tray_id = -1;
+                        clear_target(result[i]);
                         return false;
                     }
                 }
@@ -80,14 +153,14 @@ namespace Slic3r
                         auto tray_item = ams_item->GetTrays().find(result[i].slot_id);
                         if (tray_item == ams_item->GetTrays().end())
                         {
-                            result[i].tray_id = -1;
+                            clear_target(result[i]);
                             return false;
                         }
                         else
                         {
-                            if (!tray_item->second->is_exists)
+                            if (!tray_item->second->has_spool())
                             {
-                                result[i].tray_id = -1;
+                                clear_target(result[i]);
                                 return false;
                             }
                         }
@@ -106,7 +179,7 @@ namespace Slic3r
         bool  is_type_match = true;
     };
 
-    static void _parse_tray_info(int ams_id, int slot_id, DevAms::AmsType type, DevAmsTray tray, FilamentInfo& result)
+    static void _parse_tray_info(int ams_id, int slot_id, DevAmsTray tray, FilamentInfo& result)
     {
         result.color = tray.color;
         result.type = tray.get_filament_type();
@@ -117,38 +190,9 @@ namespace Slic3r
         /*for new ams mapping*/
         result.ams_id = std::to_string(ams_id);
         result.slot_id = std::to_string(slot_id);
-
-        if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID)
-        {
-            result.tray_id = atoi(tray.id.c_str());
-            result.id = atoi(tray.id.c_str());
-        }
-        else
-        {
-            if (type == DevAms::N3S)
-            {
-                result.id = ams_id + slot_id;
-            }
-            else if (type == DevAms::AMS_LITE_MIXED)
-            {
-                result.id = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
-            }
-            else if (type == DevAms::ZMULTI_A)
-            {
-                result.id = 28 + slot_id; // rack AMS, as Bambu Studio
-            }
-            else if (type == DevAms::ZMULTI_B)
-            {
-                result.id = 37 + slot_id;
-            }
-            else
-            {
-                result.id = ams_id * 4 + slot_id;
-            }
-        }
     }
 
-    int DevMappingUtil::ams_filament_mapping(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::vector<FilamentInfo>& result, std::vector<bool> map_opt, std::vector<int> exclude_id, bool nozzle_has_ams_then_ignore_ext)
+    int DevMappingUtil::ams_filament_mapping(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::vector<FilamentInfo>& result, std::vector<bool> map_opt, std::vector<int> exclude_id, bool nozzle_has_ams_then_ignore_ext, std::optional<int> only_extruder_id)
     {
         if (filaments.empty())
             return -1;
@@ -156,47 +200,22 @@ namespace Slic3r
         /////////////////////////
         // Step 1: collect filaments in machine
         std::map<int, FilamentInfo> tray_filaments; // tray_index : tray_color
-        bool  left_nozzle_has_ams = false, right_nozzle_has_ams = false;
 
+        // Extruders whose AMS filament participates in this mapping, so the matching external spool can
+        // be suppressed.
+        std::set<int> generic_extruders_with_ams;
+
+        // A slot is keyed by its pair, and each lane is offered only for the tools it reaches.
         const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
         for (auto ams = ams_list.begin(); ams != ams_list.end(); ams++)
         {
             std::string ams_id = ams->second->GetAmsId();
-            auto        ams_type = ams->second->GetAmsType();
-            // GetAmsType() maps mixed -> AMS_LITE; recover the mixed type so N9 trays index at 24+slot.
-            if (ams_type == DevAms::AMS_LITE && ams->second->IsAmsLiteMixed())
-            {
-                ams_type = DevAms::AMS_LITE_MIXED;
-            }
+            const int   ams_id_int = atoi(ams->first.c_str());
             for (auto tray = ams->second->GetTrays().begin(); tray != ams->second->GetTrays().end(); tray++)
             {
-                int ams_id = atoi(ams->first.c_str());
+                int ams_id = ams_id_int;
                 int tray_id = atoi(tray->first.c_str());
-                int tray_index = 0;
-                if (ams_type == DevAms::AMS || ams_type == DevAms::AMS_LITE || ams_type == DevAms::N3F)
-                {
-                    tray_index = ams_id * 4 + tray_id;
-                }
-                else if (ams_type == DevAms::AMS_LITE_MIXED)
-                {
-                    tray_index = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id;
-                }
-                else if (ams_type == DevAms::N3S)
-                {
-                    tray_index = ams_id + tray_id;
-                }
-                else if (ams_type == DevAms::ZMULTI_A)
-                {
-                    tray_index = 28 + tray_id; // rack AMS, as Bambu Studio
-                }
-                else if (ams_type == DevAms::ZMULTI_B)
-                {
-                    tray_index = 37 + tray_id;
-                }
-                else
-                {
-                    assert(0);
-                }
+                const int tray_index = opcp_slot_key(ams_id, tray_id);
 
                 // skip exclude id
                 for (int i = 0; i < exclude_id.size(); i++)
@@ -208,50 +227,76 @@ namespace Slic3r
                 FilamentInfo info;
                 if (tray->second->is_tray_info_ready())
                 {
-                    _parse_tray_info(ams_id, tray_id, ams_type, *(tray->second), info);
+                    _parse_tray_info(ams_id, tray_id, *(tray->second), info);
+                    info.id = tray_index;
                 }
 
-                //first: left,nozzle=1,map=1   second: right,nozzle=0,map=2
-                bool right_ams_valid = (ams->second->GetBindedExtruderSet().count(MAIN_EXTRUDER_ID) != 0) && map_opt[MappingOption::USE_RIGHT_AMS];
-                bool left_ams_valid = (ams->second->GetBindedExtruderSet().count(DEPUTY_EXTRUDER_ID) != 0) && map_opt[MappingOption::USE_LEFT_AMS];
-                if (right_ams_valid || left_ams_valid)
+                bool ams_valid = false;
+                // A generic unit is bound to its own extruder, so it takes part whenever the
+                // request covers that extruder. A caller that maps one extruder at a time names
+                // it explicitly; otherwise the legacy side flags select the participating sides.
+                const bool ams_enabled = map_opt[MappingOption::USE_RIGHT_AMS] || map_opt[MappingOption::USE_LEFT_AMS];
+                for (int extruder_id : ams->second->GetLaneTools(tray_id))
+                {
+                    const bool extruder_selected = only_extruder_id.has_value()
+                        ? extruder_id == *only_extruder_id
+                        : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_AMS], map_opt[MappingOption::USE_LEFT_AMS]);
+                    if (extruder_selected && ams_enabled)
+                    {
+                        ams_valid = true;
+                        generic_extruders_with_ams.insert(extruder_id);
+                    }
+                }
+
+                if (ams_valid)
                 {
                     tray_filaments.emplace(std::make_pair(tray_index, info));
-                    if (right_ams_valid)
-                    {
-                        right_nozzle_has_ams = true;
-                    }
-                    if (left_ams_valid)
-                    {
-                        left_nozzle_has_ams = true;
-                    }
                 }
             }
         }
 
         if (map_opt[MappingOption::USE_RIGHT_EXT] || map_opt[MappingOption::USE_LEFT_EXT])
         {
+            const auto allowed = obj->GetFilaSystem()->GetMappableExtSpoolIds();
+            const bool sole_rack = obj->GetNozzleSystem()->IsRackOnSoleExtruder();
             for (auto tray : obj->vt_slot)
             {
-                bool right_ext_valid = (tray.id == std::to_string(VIRTUAL_TRAY_MAIN_ID) && map_opt[MappingOption::USE_RIGHT_EXT]);
-                bool left_ext_valid = (tray.id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID) && map_opt[MappingOption::USE_LEFT_EXT]);
-                if (right_ext_valid || left_ext_valid)
+                // A reported id-only holder remains a candidate. Synthetic
+                // placeholders and confirmed empty holders do not.
+                if (tray.is_slot_placeholder || tray.is_empty)
                 {
-                    if (nozzle_has_ams_then_ignore_ext)
-                    {
-                        if (right_ext_valid && right_nozzle_has_ams)
-                        {
-                            continue;
-                        }
-                        if (left_ext_valid && left_nozzle_has_ams)
-                        {
-                            continue;
-                        }
-                    }
-                    FilamentInfo info;
-                    _parse_tray_info(atoi(tray.id.c_str()), 0, DevAms::EXT_SPOOL, tray, info);
-                    tray_filaments.emplace(std::make_pair(info.tray_id, info));
+                    continue;
                 }
+                // Generic: every present virtual tray is the external spool of the extruder it
+                // addresses (VIRTUAL_TRAY_MAIN_ID - tray.id): 255 -> 0, 254 -> 1, ... . An
+                // explicit extruder filter selects only that extruder's spool; otherwise keep
+                // to the selected side when only one legacy flag is enabled. Drop the spool when
+                // its extruder already has AMS filament in this mapping and suppression is on.
+                const int ordinal = _virtual_tray_extruder_id(tray.id);
+                if (ordinal < 0 ||
+                    (allowed && std::find(allowed->begin(), allowed->end(), tray.id) == allowed->end()))
+                {
+                    continue;
+                }
+                const int extruder_id = sole_rack ? MAIN_EXTRUDER_ID : ordinal;
+                const bool extruder_selected = only_extruder_id.has_value()
+                    ? extruder_id == *only_extruder_id
+                    : _generic_extruder_in_selected_side(extruder_id, map_opt[MappingOption::USE_RIGHT_EXT], map_opt[MappingOption::USE_LEFT_EXT]);
+                if (!extruder_selected)
+                {
+                    continue;
+                }
+                if (nozzle_has_ams_then_ignore_ext && !sole_rack &&
+                    generic_extruders_with_ams.count(extruder_id) != 0)
+                {
+                    continue;
+                }
+
+                FilamentInfo info;
+                // An external spool is addressed by its virtual tray id (255 -> extruder 0, 254 -> 1, ...).
+                info.tray_id = info.id = atoi(tray.id.c_str());
+                _parse_tray_info(info.id, 0, tray, info);
+                tray_filaments.emplace(std::make_pair(info.tray_id, info));
             }
         }
 
@@ -418,7 +463,8 @@ namespace Slic3r
         }
 
         // Orca: special cases that no AMS available, we select ext slot automatically because we don't have other choice anyway
-        if (tray_filaments.size() == 1 && devPrinterUtil::IsVirtualSlot(tray_filaments.begin()->first)) {
+        if (tray_filaments.size() == 1 &&
+            obj->is_vt_slot_id(tray_filaments.begin()->second.ams_id)) {
             auto ext_tray = tray_filaments.begin();
             for (auto & r : result) {
                 if (r.tray_id < 0) {

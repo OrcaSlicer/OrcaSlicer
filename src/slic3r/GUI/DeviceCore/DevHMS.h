@@ -5,6 +5,7 @@
 #include <string>
 #include <wx/string.h>
 #include <map>
+#include <cstdint>
 
 namespace Slic3r
 {
@@ -20,12 +21,14 @@ public:
 public:
     void                           ParseHMSItems(const nlohmann::json& hms_json);
     const std::vector<DevHMSItem>& GetHMSItems() const { return m_hms_list; };
+    bool HasMalformedHMS() const { return m_malformed; }
 
 private:
     [[maybe_unused]] MachineObject* m_object = nullptr;
 
     // all hms for this machine
     std::vector<DevHMSItem>  m_hms_list;
+    bool m_malformed = false;
 };
 
 enum HMSMessageLevel
@@ -63,6 +66,10 @@ class DevHMSItem
 {
 public:
     std::string get_long_error_code() const;
+    std::string get_raw_error_code() const;
+    uint32_t get_attr() const { return m_attr; }
+    uint32_t get_code() const { return m_code; }
+    const std::string& get_message() const { return m_message; }
     HMSMessageLevel get_level() const { return m_msg_level; }
 
     void set_read() { m_already_read = true; };
@@ -73,10 +80,13 @@ protected:
     bool parse_hms_info(unsigned attr, unsigned code);
 
 private:
-    ModuleID        m_module_id;
-    unsigned        m_module_num;
-    unsigned        m_part_id;
-    unsigned        m_reserved;
+    uint32_t        m_attr = 0;
+    uint32_t        m_code = 0;
+    std::string     m_message;
+    ModuleID        m_module_id = MODULE_UKNOWN;
+    unsigned        m_module_num = 0;
+    unsigned        m_part_id = 0;
+    unsigned        m_reserved = 0;
     HMSMessageLevel m_msg_level = HMS_UNKNOWN;
     int             m_msg_code = 0;
     bool            m_already_read = false;

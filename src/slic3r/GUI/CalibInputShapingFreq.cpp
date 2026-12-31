@@ -2,6 +2,7 @@
 #include "CalibrationBuiltinsHelpers.hpp"
 #include "CalibrationInterface.hpp"
 #include "Operations/Outcome.hpp"
+#include "CalibUtils.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
@@ -82,7 +83,7 @@ Ops::Outcome<Ops::Done> CalibInputShapingFreq::prepare(Plater& plater, const Cal
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBool(true));
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercent(100));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
     print_config->set_key_value("bottom_shell_layers", new ConfigOptionInt(1));

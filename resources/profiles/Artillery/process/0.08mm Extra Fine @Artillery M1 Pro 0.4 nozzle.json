@@ -228,7 +228,6 @@
 	"support_top_z_distance": "0.2",
 	"thick_bridges": "0",
 	"thick_internal_bridges": "1",
-	"timelapse_type": "0",
 	"top_shell_thickness": "0.8",
 	"top_solid_infill_flow_ratio": "1",
 	"top_surface_acceleration": "20000",

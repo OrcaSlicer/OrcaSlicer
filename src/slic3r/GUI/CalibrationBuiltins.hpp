@@ -33,7 +33,6 @@ inline constexpr const char* kBuiltinCalibrationIdVfa                    = "orca
 inline constexpr const char* kBuiltinCalibrationIdPrinterPressureAdvance = "orca.calibration.printer.pressure_advance";
 inline constexpr const char* kBuiltinCalibrationIdPrinterFlowRate        = "orca.calibration.printer.flow_rate";
 inline constexpr const char* kBuiltinCalibrationIdDeviceHardware         = "orca.calibration.device.hardware";
-inline constexpr const char* kBuiltinCalibrationIdDeviceExtrusion        = "orca.calibration.device.extrusion";
 
 // Shared identity and dialog mechanics for Orca's built-in desktop calibrations. Each built-in
 // supplies its own preparation logic and selects its own dialog.
@@ -174,16 +173,6 @@ public:
 
 // Orca's built-in printer-connected modal calibrations. Each drives its existing device dialog.
 class HardwareDeviceCalibration final : public DeviceCalibration
-{
-public:
-    std::string_view id() const override;
-    std::string_view provider() const override;
-    wxDialog* create_dialog(wxWindow* parent) const override;
-    void update_dialog(wxDialog& dialog, MachineObject* machine) const override;
-    bool show_dialog(wxDialog& dialog, MachineObject* machine, const AmsCalibrationContext* ams) const override;
-};
-
-class ExtrusionDeviceCalibration final : public DeviceCalibration
 {
 public:
     std::string_view id() const override;

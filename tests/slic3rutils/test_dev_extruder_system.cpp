@@ -41,7 +41,7 @@ TEST_CASE("An extruder status without filam_bak is read with no filament backup"
               "star": 8192, "stat": 393984, "temp": 162, "z_bias": 0.0 }
         ]
     })");
-    ExtderSystemParser::ParseV2_0(extruder, obj.GetExtderSystem());
+    REQUIRE(ExtderSystemParser::ParseOpcp(extruder, obj.GetExtderSystem()));
 
     const std::vector<DevExtder>& extruders = obj.GetExtderSystem()->GetExtruders();
     REQUIRE(extruders.size() == 1);
@@ -49,7 +49,9 @@ TEST_CASE("An extruder status without filam_bak is read with no filament backup"
     CHECK(extruders[0].GetCurrentTemp() == 162);
 }
 
-TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtderSystem]")
+// OPCP 1.1 makes filam_bak empty-only: refill candidates come from ams.backup_groups, so a
+// non-empty legacy backup list is rejected and the previous tools stay in place.
+TEST_CASE("An extruder status with a non-empty filam_bak is rejected", "[DevExtderSystem]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
 
@@ -60,11 +62,11 @@ TEST_CASE("An extruder status with filam_bak keeps its backup slots", "[DevExtde
               "star": 8192, "stat": 393984, "temp": 162 }
         ]
     })");
-    ExtderSystemParser::ParseV2_0(extruder, obj.GetExtderSystem());
+    REQUIRE_FALSE(ExtderSystemParser::ParseOpcp(extruder, obj.GetExtderSystem()));
 
     const std::vector<DevExtder>& extruders = obj.GetExtderSystem()->GetExtruders();
     REQUIRE(extruders.size() == 1);
-    CHECK(extruders[0].GetFilamBackup() == std::vector<int>{1, 2});
+    CHECK_FALSE(extruders[0].HasFilamBackup());
 }
 
 TEST_CASE("A printer agent's filament box heaters are read from the status report", "[DevFilamentBoxHeater]")
@@ -74,6 +76,7 @@ TEST_CASE("A printer agent's filament box heaters are read from the status repor
     // An entry of the wrong shape is left out, without its neighbours
     const auto heaters = parse(R"({"filament_box_heaters": [
         {"id": 0, "temp": 27, "target": 50, "max": 65}, {"id": 1, "temp": 27, "target": 50}, 3,
+        {"id": -1, "temp": 32, "target": 0, "max": 60},
         {"id": 2, "temp": 30, "target": 0, "max": 70}]})");
     REQUIRE(heaters.size() == 2);
     CHECK(heaters[0].id == 0);

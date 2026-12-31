@@ -1,22 +1,215 @@
 #include "PrinterAgentPluginCapability.hpp"
 #include "PrinterAgentPluginCapabilityTrampoline.hpp"
+#include "PrinterAgentFileRuntime.hpp"
 
-#include "IPrinterAgent.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/IPrinterFileOperations.hpp"
+#include "slic3r/Utils/PrinterAgentErrors.hpp"
 #include <pybind11/cast.h>
 #include "slic3r/Utils/bambu_networking.hpp"
 
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <memory>
 #include <pybind11/functional.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/pytypes.h>
 #include <pybind11/stl.h>
 
 #include <string>
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include <utility>
+#include <vector>
 
 namespace py = pybind11;
 
 namespace Slic3r {
+
+namespace {
+
+std::string strict_type_name(py::handle object)
+{
+    if (!object)
+        return "None";
+    PyObject* type = reinterpret_cast<PyObject*>(Py_TYPE(object.ptr()));
+    PyObject* name = type ? PyObject_GetAttrString(type, "__name__") : nullptr;
+    if (!name) {
+        if (PyErr_Occurred())
+            PyErr_Clear();
+        return "object";
+    }
+    std::string result = "object";
+    if (PyUnicode_Check(name)) {
+        const char* text = PyUnicode_AsUTF8(name);
+        if (text)
+            result = text;
+    }
+    Py_DECREF(name);
+    if (PyErr_Occurred())
+        PyErr_Clear();
+    return result;
+}
+
+long long strict_longlong(py::handle object, const char* name)
+{
+    if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
+        throw py::type_error(std::string(name) + " must be an int, not " + strict_type_name(object));
+    int       overflow = 0;
+    long long raw      = PyLong_AsLongLongAndOverflow(object.ptr(), &overflow);
+    if (overflow != 0 || PyErr_Occurred()) {
+        if (PyErr_Occurred())
+            PyErr_Clear();
+        throw py::value_error(std::string(name) + " is out of range");
+    }
+    return raw;
+}
+
+int strict_int32(py::handle object, const char* name)
+{
+    const long long raw = strict_longlong(object, name);
+    if (raw < std::numeric_limits<int>::min() || raw > std::numeric_limits<int>::max())
+        throw py::value_error(std::string(name) + " is out of range");
+    return static_cast<int>(raw);
+}
+
+std::uint64_t strict_uint64(py::handle object, const char* name)
+{
+    if (!object || !PyLong_Check(object.ptr()) || PyBool_Check(object.ptr()))
+        throw py::type_error(std::string(name) + " must be an int, not " + strict_type_name(object));
+    const unsigned long long raw = PyLong_AsUnsignedLongLong(object.ptr());
+    if (PyErr_Occurred()) {
+        PyErr_Clear();
+        throw py::value_error(std::string(name) + " is out of range");
+    }
+    return static_cast<std::uint64_t>(raw);
+}
+
+std::int64_t strict_int64(py::handle object, const char* name)
+{
+    return static_cast<std::int64_t>(strict_longlong(object, name));
+}
+
+double strict_double(py::handle object, const char* name)
+{
+    if (!object)
+        throw py::type_error(std::string(name) + " must be a number");
+    if (PyFloat_Check(object.ptr()))
+        return PyFloat_AS_DOUBLE(object.ptr());
+    if (PyLong_Check(object.ptr()) && !PyBool_Check(object.ptr())) {
+        const double raw = PyLong_AsDouble(object.ptr());
+        if (PyErr_Occurred()) {
+            PyErr_Clear();
+            throw py::value_error(std::string(name) + " is out of range");
+        }
+        return raw;
+    }
+    throw py::type_error(std::string(name) + " must be a number, not " + strict_type_name(object));
+}
+
+bool strict_bool(py::handle object, const char* name)
+{
+    if (!object || !PyBool_Check(object.ptr()))
+        throw py::type_error(std::string(name) + " must be a bool, not " + strict_type_name(object));
+    return object.ptr() == Py_True;
+}
+
+std::string strict_string(py::handle object, const char* name)
+{
+    if (!object || !PyUnicode_Check(object.ptr()))
+        throw py::type_error(std::string(name) + " must be str, not " + strict_type_name(object));
+    Py_ssize_t  size = 0;
+    const char* data = PyUnicode_AsUTF8AndSize(object.ptr(), &size);
+    if (!data) {
+        if (PyErr_Occurred())
+            PyErr_Clear();
+        throw py::value_error(std::string(name) + " must be valid UTF-8 text");
+    }
+    return std::string(data, static_cast<std::size_t>(size));
+}
+
+int strict_status(py::handle object, const char* name)
+{
+    const int result = strict_int32(object, name);
+    if (result > 0)
+        throw py::value_error(std::string(name) + " must be 0 or a negative error code");
+    return result;
+}
+
+std::vector<int> strict_int_list(py::handle object, const char* name)
+{
+    const bool is_list  = object && PyList_Check(object.ptr());
+    const bool is_tuple = object && PyTuple_Check(object.ptr());
+    if (!is_list && !is_tuple)
+        throw py::type_error(std::string(name) + " must be a list of ints");
+
+    const Py_ssize_t count = is_list ? PyList_GET_SIZE(object.ptr()) : PyTuple_GET_SIZE(object.ptr());
+    std::vector<int> values;
+    values.reserve(static_cast<std::size_t>(count));
+    for (Py_ssize_t i = 0; i < count; ++i) {
+        PyObject* item = is_list ? PyList_GET_ITEM(object.ptr(), i) : PyTuple_GET_ITEM(object.ptr(), i);
+        if (!PyLong_Check(item) || PyBool_Check(item))
+            throw py::type_error(std::string(name) + " items must be ints");
+        int       overflow = 0;
+        long long value    = PyLong_AsLongLongAndOverflow(item, &overflow);
+        if (overflow != 0 || PyErr_Occurred()) {
+            if (PyErr_Occurred())
+                PyErr_Clear();
+            throw py::value_error(std::string(name) + " contains an out-of-range int");
+        }
+        if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
+            throw py::value_error(std::string(name) + " contains an out-of-range int");
+        values.push_back(static_cast<int>(value));
+    }
+    return values;
+}
+
+PrinterFileEntry make_file_entry(py::handle path_obj, py::handle size_obj, py::handle modified_obj, py::handle is_dir_obj)
+{
+    const std::string path = strict_string(path_obj, "path");
+    if (!is_safe_printer_file_path(path))
+        throw py::value_error("PrinterFileEntry path must be a safe relative path without traversal");
+
+    PrinterFileEntry entry;
+    entry.path     = path;
+    entry.name     = printer_file_basename(entry.path);
+    entry.size     = strict_uint64(size_obj, "size");
+    entry.modified = strict_int64(modified_obj, "modified");
+    entry.is_dir   = strict_bool(is_dir_obj, "is_dir");
+    return entry;
+}
+
+PrinterFileMetadata make_file_metadata(py::handle estimated_time_obj, py::handle filament_total_obj,
+                                       py::handle filament_weight_obj, py::handle plates_obj)
+{
+    PrinterFileMetadata metadata;
+    metadata.estimated_time  = strict_int32(estimated_time_obj, "estimated_time");
+    metadata.filament_total  = strict_double(filament_total_obj, "filament_total");
+    metadata.filament_weight = strict_double(filament_weight_obj, "filament_weight");
+    metadata.plates          = strict_int_list(plates_obj, "plates");
+    return metadata;
+}
+
+PrinterFileChange make_file_change(py::handle answered_obj, py::handle result_obj, py::handle reason_obj)
+{
+    PrinterFileChange change;
+    change.answered = strict_bool(answered_obj, "answered");
+    change.result   = strict_status(result_obj, "result");
+    if (!change.answered && change.result == 0)
+        throw py::value_error("PrinterFileChange result must be negative when answered is False");
+    change.reason   = strict_string(reason_obj, "reason");
+    change.err_code = 0;
+    return change;
+}
+
+PrinterFileChange unsupported_change()
+{
+    PrinterFileChange change;
+    change.result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return change;
+}
+
+} // namespace
 
 void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
 {
@@ -41,6 +234,148 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .value("HTTP_SNAPSHOT", CameraStreamMode::http_snapshot, "An HTTP endpoint that returns one image per request.")
         .value("RTSP", CameraStreamMode::rtsp, "An rtsp:// stream on the LAN.")
         .export_values();
+
+    py::enum_<PrinterErrorKind>(printer_agent_module, "PrinterErrorKind",
+                                "Which device error lookup is being performed.")
+        .value("HMS", PrinterErrorKind::hms, "A health-monitoring item.")
+        .value("Dialog", PrinterErrorKind::dialog, "A print or command error dialog code.")
+        .export_values();
+
+    py::enum_<PrinterFileRoot>(printer_agent_module, "PrinterFileRoot",
+                               "A printer storage root named by the file hooks on PrinterAgentBase.")
+        .value("GCodes", PrinterFileRoot::GCodes, "The gcodes root: G-code files, projects and folders.")
+        .value("Timelapse", PrinterFileRoot::Timelapse, "The timelapse root: recorded videos.")
+        .export_values();
+
+    py::class_<PrinterFileEntry>(printer_agent_module, "PrinterFileEntry",
+                                 "One file or folder entry in a storage listing returned by PrinterAgentBase.files_list().")
+        .def(py::init([](py::object path, py::object size, py::object modified, py::object is_dir) {
+                 return make_file_entry(path, size, modified, is_dir);
+             }),
+             py::arg("path"), py::arg("size"), py::arg("modified") = 0, py::arg("is_dir") = false,
+             "An entry at path relative to its storage root, with its size in bytes, Unix modification time\n"
+             "and whether it is a folder. path must be a safe relative path without traversal.")
+        .def_property_readonly(
+            "name", [](const PrinterFileEntry& entry) { return printer_file_basename(entry.path); },
+            "The basename of path, for display and as the local download filename.")
+        .def_property(
+            "path", [](const PrinterFileEntry& entry) { return entry.path; },
+            [](PrinterFileEntry& entry, py::object path_obj) {
+                std::string path = strict_string(path_obj, "path");
+                if (!is_safe_printer_file_path(path))
+                    throw py::value_error("PrinterFileEntry path must be a safe relative path without traversal");
+                entry.path = std::move(path);
+                entry.name = printer_file_basename(entry.path);
+            },
+            "Path of the entry relative to its storage root.")
+        .def_property(
+            "size", [](const PrinterFileEntry& entry) { return entry.size; },
+            [](PrinterFileEntry& entry, py::object size_obj) { entry.size = strict_uint64(size_obj, "size"); },
+            "Size in bytes.")
+        .def_property(
+            "modified", [](const PrinterFileEntry& entry) { return entry.modified; },
+            [](PrinterFileEntry& entry, py::object modified_obj) {
+                entry.modified = strict_int64(modified_obj, "modified");
+            },
+            "Unix modification time in seconds.")
+        .def_property(
+            "is_dir", [](const PrinterFileEntry& entry) { return entry.is_dir; },
+            [](PrinterFileEntry& entry, py::object is_dir_obj) { entry.is_dir = strict_bool(is_dir_obj, "is_dir"); },
+            "True when the entry is a folder.");
+
+    py::class_<PrinterFileMetadata>(printer_agent_module, "PrinterFileMetadata",
+                                    "File-card metadata returned by PrinterAgentBase.files_metadata().")
+        .def(py::init([](py::object estimated_time, py::object filament_total, py::object filament_weight, py::object plates) {
+                 return make_file_metadata(estimated_time, filament_total, filament_weight, plates);
+             }),
+             py::arg("estimated_time") = 0, py::arg("filament_total") = 0.0,
+             py::arg("filament_weight") = 0.0, py::arg("plates") = py::list(),
+             "Metadata of a G-code or project file: estimated print time in seconds, filament length in\n"
+             "millimetres and weight in grams, and the 1-based plate numbers of a sliced project.")
+        .def_property(
+            "estimated_time", [](const PrinterFileMetadata& metadata) { return metadata.estimated_time; },
+            [](PrinterFileMetadata& metadata, py::object value) {
+                metadata.estimated_time = strict_int32(value, "estimated_time");
+            },
+            "Estimated print time in seconds.")
+        .def_property(
+            "filament_total", [](const PrinterFileMetadata& metadata) { return metadata.filament_total; },
+            [](PrinterFileMetadata& metadata, py::object value) {
+                metadata.filament_total = strict_double(value, "filament_total");
+            },
+            "Filament length in millimetres.")
+        .def_property(
+            "filament_weight", [](const PrinterFileMetadata& metadata) { return metadata.filament_weight; },
+            [](PrinterFileMetadata& metadata, py::object value) {
+                metadata.filament_weight = strict_double(value, "filament_weight");
+            },
+            "Filament weight in grams.")
+        .def_property(
+            "plates", [](const PrinterFileMetadata& metadata) { return metadata.plates; },
+            [](PrinterFileMetadata& metadata, py::object value) { metadata.plates = strict_int_list(value, "plates"); },
+            "1-based plate numbers of a sliced project, ascending.");
+
+    py::class_<PrinterFileChange>(printer_agent_module, "PrinterFileChange",
+                                  "The answer to a storage change such as files_move(), files_mkdir() or files_rmdir().")
+        .def(py::init([](py::object answered, py::object result, py::object reason) {
+                 return make_file_change(answered, result, reason);
+             }),
+             py::arg("answered"), py::arg("result"), py::arg("reason") = std::string(),
+             "answered says whether the printer replied; result is 0 on success or a negative code. reason is\n"
+             "the printer's refusal text when it gave one.")
+        .def_property(
+            "answered", [](const PrinterFileChange& change) { return change.answered; },
+            [](PrinterFileChange& change, py::object value) {
+                const bool answered = strict_bool(value, "answered");
+                if (!answered && change.result == 0)
+                    throw py::value_error("PrinterFileChange result must be negative when answered is False");
+                change.answered = answered;
+            },
+            "Whether the printer replied.")
+        .def_property(
+            "result", [](const PrinterFileChange& change) { return change.result; },
+            [](PrinterFileChange& change, py::object value) {
+                const int result = strict_status(value, "result");
+                if (!change.answered && result == 0)
+                    throw py::value_error("PrinterFileChange result must be negative when answered is False");
+                change.result = result;
+            },
+            "0 on success, or a negative error code.")
+        .def_property(
+            "reason", [](const PrinterFileChange& change) { return change.reason; },
+            [](PrinterFileChange& change, py::object value) { change.reason = strict_string(value, "reason"); },
+            "The printer's reason for a refusal, when given.")
+        .def_property_readonly("err_code", [](const PrinterFileChange& change) { return change.err_code; },
+                               "Always 0 for plugin file changes.");
+
+    py::class_<PrinterErrorQuery>(printer_agent_module, "PrinterErrorQuery",
+                                  "One per-device error lookup passed to PrinterAgentBase.lookup_error().")
+        .def(py::init<>())
+        .def_readwrite("dev_id", &PrinterErrorQuery::dev_id, "The printer's device id.")
+        .def_readwrite("model_id", &PrinterErrorQuery::model_id,
+                       "The printer's model id as reported by the device or preset; empty when unknown.")
+        .def_readwrite("locale", &PrinterErrorQuery::locale, "The requested message locale.")
+        .def_readwrite("kind", &PrinterErrorQuery::kind, "PrinterErrorKind.HMS or PrinterErrorKind.Dialog.")
+        .def_readwrite("code", &PrinterErrorQuery::code,
+                       "The normalised lookup key: the legacy HMS key or the eight-digit dialog code.")
+        .def_readwrite("raw_code", &PrinterErrorQuery::raw_code,
+                       "The exact OPCP key where it differs: the full sixteen-digit HMS attr/code key.")
+        .def_readwrite("allow_network", &PrinterErrorQuery::allow_network,
+                       "False when policy forbids network access. Do not return remote image or wiki URLs then.");
+
+    py::class_<PrinterErrorInfo>(printer_agent_module, "PrinterErrorInfo",
+                                 "What PrinterAgentBase.lookup_error() found. Every field is optional, so a "
+                                 "present but empty message stays different from no entry.")
+        .def(py::init<>())
+        .def_readwrite("message", &PrinterErrorInfo::message,
+                       "The message, or None when this lookup has no message. An empty string is a deliberate "
+                       "suppression and the host does not fall back.")
+        .def_readwrite("image", &PrinterErrorInfo::image, "A local image path or HTTP URL, or None.")
+        .def_readwrite("buttons", &PrinterErrorInfo::buttons,
+                       "Action ids for the error dialog, or None. They use DeviceErrorDialog's ActionButton values.")
+        .def_readwrite("wiki_url", &PrinterErrorInfo::wiki_url, "A help page URL, or None.")
+        .def_readwrite("internal", &PrinterErrorInfo::internal,
+                       "True when the error is internal and must not open a dialog.");
 
     py::class_<AgentInfo>(printer_agent_module, "AgentInfo",
                           "Identity of a printer agent, returned by PrinterAgentBase.get_agent_info().")
@@ -186,8 +521,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         "value. Methods returning an int return 0 on success and a negative error code on failure. A command\n"
         "the agent cannot translate returns -7010, one this printer lacks returns -7020, and the host shows a\n"
         "dialog for both. An exception raised by any method is logged and the host gets -1, or False, \"\" or\n"
-        "the default value for other return types. In the command_* methods, sequence_id is the command id the\n"
-        "host tracks and lan_mode is True for a printer in LAN-only mode.\n"
+        "the default value for other return types. The files_* hooks map FileNotFoundError to -14, TimeoutError to\n"
+        "-17, NotImplementedError to -7010, ConnectionError to -6020 and InterruptedError/CancelledError to -18;\n"
+        "other exceptions and audited permission denials get -1, and malformed returns get -19. In the\n"
+        "command_* methods, sequence_id is the command id the host tracks and lan_mode is True for a printer\n"
+        "in LAN-only mode.\n"
         "\n"
         "The agent reports back through callables the host hands over with these methods, which the plugin\n"
         "also implements by name, storing the callable (None clears it) and returning 0:\n"
@@ -203,6 +541,95 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("get_agent_info", &PrinterAgentPluginCapability::get_agent_info,
              "Required. Return the AgentInfo identifying this agent. The host reads it when it registers the\n"
              "capability and whenever it checks which agent is active, so return the same values every time.")
+        .def("initialize_error_lookup", &PrinterAgentPluginCapability::initialize_error_lookup, py::arg("dev_id"),
+             py::arg("model_id"), py::arg("locale"), py::arg("allow_network"),
+             "Optional. Load or refresh this device's error data before lookup_error() is called. The host\n"
+             "calls it for the device's owning agent. allow_network is False when stealth mode or the\n"
+             "networking-disabled policy forbids downloads; local caches and bundled data still apply.")
+        .def("lookup_error", &PrinterAgentPluginCapability::lookup_error, py::arg("query"),
+             "Optional. Return a PrinterErrorInfo for query, or None when this agent has no entry. The host\n"
+             "then tries the advertised model's vendor folder and the Orca fallback. A returned message that\n"
+             "is an empty string is a deliberate suppression: the host does not fall back and does not show\n"
+             "the empty text as unknown. Use code for the normalised key and raw_code for the exact OPCP\n"
+             "HMS key when they differ.")
+        .def("supports_feature", &PrinterAgentPluginCapability::supports_feature, py::arg("dev_id"), py::arg("feature"),
+             "Optional. Return True when this agent supports the per-printer feature named feature for dev_id.\n"
+             "The feature \"printer_files\" selects the Storage tab's agent file backend (see files_list() and the\n"
+             "other files_* hooks). The host may call this on the GUI thread whenever the Storage tab refreshes,\n"
+             "so it must be fast and answer from memory without network I/O, blocking or locks. The default returns\n"
+             "False; existing agents keep the native Bambu route.")
+        .def("files_list",
+             [](const PrinterAgentPluginCapability&, const std::string&, PrinterFileRoot, const std::string&, std::size_t) {
+                 return py::make_tuple(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, py::list(), false);
+             },
+             py::arg("dev_id"), py::arg("root"), py::arg("path"), py::arg("offset"),
+             "Optional. List one directory page of root at path (empty for the root), starting at offset, newest first.\n"
+             "Return (result, entries, truncated): result is 0 on success or a negative error code; entries is a\n"
+             "list of PrinterFileEntry whose paths belong to path; truncated is True when entries after this page\n"
+             "were left out. The default returns (-7010, [], False).")
+        .def("files_thumbnail",
+             [](const PrinterAgentPluginCapability&, const std::string&, PrinterFileRoot, const std::string&) {
+                 return py::make_tuple(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, py::bytes());
+             },
+             py::arg("dev_id"), py::arg("root"), py::arg("path"),
+             "Optional. Return (result, image) for the picture of the file at path in root: image is bytes, empty when\n"
+             "the file has no picture. result is 0 on success or a negative error code. The default returns\n"
+             "(-7010, b\"\").")
+        .def("files_read",
+             [](const PrinterAgentPluginCapability&, const std::string&, PrinterFileRoot, const std::string&, std::uint64_t,
+                std::uint64_t) {
+                 return py::make_tuple(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, py::bytes());
+             },
+             py::arg("dev_id"), py::arg("root"), py::arg("path"), py::arg("offset"), py::arg("length"),
+             "Optional. Synchronously read the next range of the file at path in root, from offset for at most length\n"
+             "bytes, and return (result, bytes). The host calls this repeatedly with ranges of at most 2 MiB until\n"
+             "the whole file is read; a successful range must not be empty before the end of the file and must not\n"
+             "exceed length. For a listed size of 0 the host requests 1 byte to detect a file that grew after\n"
+             "listing and rejects a nonempty reply as a stale listing; growth beyond a nonzero listed size is the\n"
+             "plugin's responsibility to detect. The default returns (-7010, b\"\").")
+        .def("files_delete",
+             [](const PrinterAgentPluginCapability&, const std::string&, PrinterFileRoot, const std::string&) {
+                 return static_cast<int>(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+             },
+             py::arg("dev_id"), py::arg("root"), py::arg("path"),
+             "Optional. Delete the file at path in root. Return 0 on success or a negative error code. The default\n"
+             "returns -7010.")
+        .def("files_metadata",
+             [](const PrinterAgentPluginCapability&, const std::string&, const std::string&) {
+                 return py::make_tuple(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, py::none());
+             },
+             py::arg("dev_id"), py::arg("path"),
+             "Optional. Return (result, metadata) for the G-code or project file at path, where metadata is a\n"
+             "PrinterFileMetadata or None on failure. The default returns (-7010, None).")
+        .def("files_read_project",
+             [](const PrinterAgentPluginCapability&, const std::string&, const std::string&) {
+                 return py::make_tuple(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, py::bytes());
+             },
+             py::arg("dev_id"), py::arg("rel_path"),
+             "Optional. Return (result, bytes) of the file rel_path inside the project the printer's running job was\n"
+             "started from. result is 0 on success or a negative error code. The default returns (-7010, b\"\").")
+        .def("files_move",
+             [](const PrinterAgentPluginCapability&, const std::string&, const std::string&, const std::string&) {
+                 return unsupported_change();
+             },
+             py::arg("dev_id"), py::arg("path"), py::arg("to"),
+             "Optional. Move or rename path to to inside the gcodes root. Return a PrinterFileChange; answered says\n"
+             "whether the printer replied and result is 0 on success or a negative code. The default returns\n"
+             "PrinterFileChange(False, -7010).")
+        .def("files_mkdir",
+             [](const PrinterAgentPluginCapability&, const std::string&, const std::string&) {
+                 return unsupported_change();
+             },
+             py::arg("dev_id"), py::arg("path"),
+             "Optional. Create the folder path inside the gcodes root. Return a PrinterFileChange. The default\n"
+             "returns PrinterFileChange(False, -7010).")
+        .def("files_rmdir",
+             [](const PrinterAgentPluginCapability&, const std::string&, const std::string&) {
+                 return unsupported_change();
+             },
+             py::arg("dev_id"), py::arg("path"),
+             "Optional. Remove the empty folder path inside the gcodes root. Return a PrinterFileChange. The default\n"
+             "returns PrinterFileChange(False, -7010).")
         .def("connect_printer", &PrinterAgentPluginCapability::connect_printer, py::arg("params"),
              "Required. Called to connect to a LAN printer described by params, a PrinterConnectionParams. Start\n"
              "connecting, in the background if it takes time, and report the outcome through the\n"
@@ -256,7 +683,7 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              py::arg("supports_mqtt_axis_control"), py::arg("sequence_id"), py::arg("lan_mode"),
              "Jog one axis. axis is \"X\", \"Y\", \"Z\" or \"E\"; the move is input_val * unit millimeters,\n"
              "negative to go back; speed is the feed rate in mm/min; is_core_xy says whether the printer is\n"
-             "CoreXY. The default sends a relative G1 move (G0 after M83 for E), inverting Y and Z moves when\n"
+             "CoreXY. The default sends a relative G1 move (G0 after M83 for E), inverting Y moves when\n"
              "is_core_xy is False, and returns -1 for any other axis.")
         .def("start_discovery", &PrinterAgentPluginCapability::start_discovery, py::arg("start"), py::arg("sending"),
              "Required. Called with start=True when OrcaSlicer starts looking for printers and start=False when\n"
@@ -264,6 +691,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "set_on_ssdp_msg_fn() callable with a JSON string holding dev_id, dev_name, dev_ip, dev_type,\n"
              "dev_signal, connect_type and bind_state, plus optional sec_link, ssdp_version and connection_name.\n"
              "Return True on success.")
+        .def("discovers_on_lan", &PrinterAgentPluginCapability::discovers_on_lan,
+             "Optional. Return True when start_discovery() scans the network for printers, so the host\n"
+             "runs it in the background once the plugin is loaded, also while this agent is not the\n"
+             "selected one, unless the user turned it off in Preferences. The default is False: discovery\n"
+             "then runs only while this agent is selected.")
         .def("bind_detect", &PrinterAgentPluginCapability::bind_detect, py::arg("dev_ip"), py::arg("sec_link"),
              py::arg("detect"),
              "Required. Called when the user adds a printer by IP address dev_ip; the host passes\n"
@@ -285,6 +717,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
              "start_print() for the callables and the return value.")
+        .def("tool_display_order", &PrinterAgentPluginCapability::tool_display_order,
+             py::arg("dev_id"), py::arg("tool_count"),
+             "Device tool IDs in display order, or an empty list when unknown.")
         .def("supports_upload_directories", &PrinterAgentPluginCapability::supports_upload_directories,
              "Optional. Return True to accept the user-selected directory in PrintParams.ftp_folder for print and send.\n"
              "The directory is relative to the storage root; empty means the root. Default: False.")
@@ -305,6 +740,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("get_printer_web_url", &PrinterAgentPluginCapability::get_printer_web_url, py::arg("dev_id"),
              "Return the web interface URL of the printer with device id dev_id, such as \"http://192.168.0.2\",\n"
              "or \"\" when no web interface is available. The default returns \"\".")
+        .def("get_printer_admin_url", &PrinterAgentPluginCapability::get_printer_admin_url, py::arg("dev_id"),
+             "Return the administration page URL of the printer with device id dev_id, or \"\" when no\n"
+             "administration page is available. The default returns \"\".")
         .def("check_cert", &PrinterAgentPluginCapability::check_cert,
              "Return 0 when the user's certificate for the printer is valid. The host does not call it.")
         .def("install_device_cert", &PrinterAgentPluginCapability::install_device_cert, py::arg("dev_id"),

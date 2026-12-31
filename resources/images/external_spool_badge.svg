@@ -1,0 +1,12 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g fill="#F1F1F1" stroke="#949494" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<ellipse cx="10" cy="15" rx="5" ry="13"/>
+<!-- Opaque copy under the tinted filament hides the back flange. -->
+<path d="M10 7H26V23H10A3 8 0 0 1 10 7Z" stroke="none"/>
+<path d="M10 7H26V23H10A3 8 0 0 1 10 7Z" style="fill:#009688;fill-opacity:0.15;stroke:#009688"/>
+<path d="M14.5 23A3 8 0 0 1 14.5 7M19 23A3 8 0 0 1 19 7" style="fill:none;stroke:#009688"/>
+<ellipse cx="26" cy="15" rx="5" ry="13"/>
+<path d="M26 13V17"/>
+<path d="M17 23C17 29 12 33 4 33" style="fill:none;stroke:#009688"/>
+</g>
+</svg>

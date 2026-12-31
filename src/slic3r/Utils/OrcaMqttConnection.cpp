@@ -1,5 +1,7 @@
 #include "OrcaMqttConnection.hpp"
 #include "Http.hpp"
+#include "libslic3r_version.h"
+#include "PrinterCommLogger.hpp"
 
 #include <async_mqtt/protocol/connection_status.hpp>
 #include <async_mqtt/protocol/event/event_variant.hpp>
@@ -40,6 +42,7 @@
 #include <boost/beast/core/stream_traits.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
 #include <boost/beast/http/field.hpp>
+#include <nlohmann/json.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/string_body.hpp>
 #include <boost/beast/websocket/ssl.hpp>
@@ -91,6 +94,10 @@ std::atomic<int> g_live_sessions{0};
 
 // The longest stop() waits for queued requests to be sent.
 constexpr std::chrono::seconds kStopFlushTimeout{1};
+
+// The shortest wait between two connection attempts, also after retry_now(): a printer that limits
+// attempts need not allow more than one a second (OPCP 02, Reconnection and backoff).
+constexpr std::chrono::milliseconds kMinRetryGap{1000};
 
 // A packet to write: the MQTT packet and the buffers that point into it. Never moved
 // once built, and kept until the write completes.
@@ -171,6 +178,15 @@ std::string device_of(const std::string& topic)
 
 // The cloud form of the connection is the one that authenticates with a bearer token.
 const char* transport_of(const OrcaMqttConnection::Config& config) { return config.bearer_provider ? "cloud-mqtt" : "lan-mqtt"; }
+
+#ifdef ORCA_PRINTER_COMM_LOG
+// Connection lifecycle as seen from this client, next to the plugin-reported events for Bambu printers.
+void comm_lifecycle(const char* name, const OrcaMqttConnection::Config& config, nlohmann::json fields)
+{
+    fields["transport"] = transport_of(config);
+    PrinterCommLogger::instance().log_event("lifecycle", name, std::move(fields));
+}
+#endif
 } // namespace
 
 
@@ -275,7 +291,7 @@ struct OrcaMqttConnection::Session
         with_ws([this](auto& stream) {
             stream.binary(true);
             stream.set_option(websocket::stream_base::decorator([bearer = token](websocket::request_type& request) {
-                request.set(beast::http::field::user_agent, "OrcaSlicer");
+                request.set(beast::http::field::user_agent, SLIC3R_APP_NAME "/" SoftFever_VERSION);
                 if (!bearer.empty())
                     request.set(beast::http::field::authorization, "Bearer " + bearer);
                 request.set("Sec-WebSocket-Protocol", "mqtt");
@@ -406,7 +422,7 @@ struct OrcaMqttConnection::Session
     void on_connack(int rc)
     {
         owner.m_last_connack_rc.store(rc);
-        // comm log: mqtt_connack
+        PRINTER_COMM_LOG(comm_lifecycle("mqtt_connack", config, {{"url", config.url}, {"rc", rc}}));
         BOOST_LOG_TRIVIAL(info) << "OrcaMqtt mqtt_connack: transport=" << transport_of(config) << " url=" << config.url << " rc=" << rc;
         if (rc != 0) {
             // Bad credentials / not authorized: retrying cannot help.
@@ -561,7 +577,8 @@ struct OrcaMqttConnection::Session
         }
         if (topic.empty())
             return;
-        // comm log: mqtt_suback
+        PRINTER_COMM_LOG(comm_lifecycle("mqtt_suback", config,
+                                        {{"dev_id", device_of(topic)}, {"result", result}, {"granted", granted}, {"queued_requests", released}}));
         BOOST_LOG_TRIVIAL(info) << "OrcaMqtt mqtt_suback: transport=" << transport_of(config) << " dev_id=" << device_of(topic)
                                 << " result=" << static_cast<int>(result) << " granted=" << granted << " queued_requests=" << released;
         publish_requests();
@@ -583,7 +600,10 @@ struct OrcaMqttConnection::Session
                 owner.requests.erase(ready);
             }
             handle_events(mqtt.send(am::v3_1_1::publish_packet{request_topic(request.dev_id), request.payload, am::qos::at_most_once}));
-            // comm log: log_mqtt("send")
+            // Every request this client publishes passes here, including the agents' own (the connect
+            // requests, file requests), and a held one when it is released.
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_mqtt("send", transport_of(config), request.dev_id,
+                                                                    PrinterCommLogger::body_for_log(request.payload, 1024 * 1024), 0, 0));
             BOOST_LOG_TRIVIAL(debug) << "OrcaMqtt send: transport=" << transport_of(config) << " dev_id=" << request.dev_id << " bytes=" << request.payload.size();
         }
     }
@@ -710,6 +730,7 @@ bool OrcaMqttConnection::start(const Config& config, MessageHandler on_message, 
             initial_result    = false;
             initial_completed = false;
             connected         = false;
+            retry_requested   = false;
             m_last_connack_rc.store(-1);
         }
         stopping.store(false);
@@ -787,6 +808,17 @@ bool OrcaMqttConnection::is_running() const
     return !stopping.load();
 }
 
+void OrcaMqttConnection::retry_now()
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (stopping.load() || connected.load())
+            return;
+        retry_requested = true;
+    }
+    state_cv.notify_all();
+}
+
 void OrcaMqttConnection::post_to_session(std::function<void(Session&)> work)
 {
     std::lock_guard<std::mutex> lock(mutex);
@@ -848,7 +880,6 @@ bool OrcaMqttConnection::send_request(const std::string& dev_id, const std::stri
         const auto subscription = subscriptions.find(report_topic(dev_id));
         if (subscription != subscriptions.end() && subscription->second.state == SubscriptionState::Rejected) {
             // The broker refused this device's subscription: nothing will ever release the request.
-            // comm log: log_mqtt("send")
             BOOST_LOG_TRIVIAL(warning) << "OrcaMqtt send refused: transport=" << transport_of(current_config) << " dev_id=" << dev_id
                                        << " reason=subscription rejected";
             return false;
@@ -961,10 +992,10 @@ void OrcaMqttConnection::run_attempts()
         if (established)
             retry_seconds = 1;
         if (clean_close) {
-            // comm log: mqtt_closed
+            PRINTER_COMM_LOG(comm_lifecycle("mqtt_closed", current_config, nlohmann::json::object()));
             BOOST_LOG_TRIVIAL(info) << "OrcaMqtt mqtt_closed: transport=" << transport_of(current_config) << " url=" << current_config.url;
         } else if (!error.empty() && !terminal) {
-            // comm log: mqtt_error
+            PRINTER_COMM_LOG(comm_lifecycle("mqtt_error", current_config, {{"attempt", attempt}, {"error", error}, {"retry_in_s", retry_seconds}}));
             BOOST_LOG_TRIVIAL(warning) << "OrcaMqtt mqtt_error: transport=" << transport_of(current_config) << " attempt=" << attempt
                                        << " error=" << error << " retry_in_s=" << retry_seconds;
         }
@@ -976,9 +1007,14 @@ void OrcaMqttConnection::run_attempts()
         if (terminal)
             break;
         {
+            const auto began   = std::chrono::steady_clock::now();
+            const auto backoff = retry_wait ? retry_wait(retry_seconds) : std::chrono::milliseconds(retry_seconds * 1000);
             std::unique_lock<std::mutex> lock(mutex);
-            state_cv.wait_for(lock, retry_wait ? retry_wait(retry_seconds) : std::chrono::milliseconds(retry_seconds * 1000),
-                              [this] { return stopping.load(); });
+            state_cv.wait_until(lock, began + backoff, [this] { return stopping.load() || retry_requested; });
+            // retry_now() ends the backoff, but not before the shortest gap between attempts.
+            if (retry_requested)
+                state_cv.wait_until(lock, began + std::min(backoff, kMinRetryGap), [this] { return stopping.load(); });
+            retry_requested = false;
         }
         retry_seconds = std::min(retry_seconds * 2, 30);
     }

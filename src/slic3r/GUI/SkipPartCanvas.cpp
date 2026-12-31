@@ -57,7 +57,15 @@ SkipPartCanvas::SkipPartCanvas(wxWindow *parent, const wxGLAttributes& dispAttrs
 
 void SkipPartCanvas::LoadPickImage(const std::string & path)
 {
-    if(!std::filesystem::exists(path)) return;
+    // A job whose project has no pick picture offers no parts to pick on it, rather than an earlier job's.
+    if (!std::filesystem::exists(path)) {
+        pick_image_.release();
+        parts_triangles_.clear();
+        pick_parts_.clear();
+        parts_state_.clear();
+        Refresh();
+        return;
+    }
 
     auto ParseShapeId = [](cv::Mat image, const std::vector<std::vector<cv::Point>> &contours, const std::vector<cv::Vec4i> &hierarchy, int root_idx) -> uint32_t {
         cv::Mat mask = cv::Mat::zeros(image.size(), CV_8UC1);

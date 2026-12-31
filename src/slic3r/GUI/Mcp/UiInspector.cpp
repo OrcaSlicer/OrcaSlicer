@@ -19,6 +19,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/ImageGrid.h"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoPainterBase.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoSVG.hpp"
@@ -43,6 +44,7 @@
 #include "slic3r/GUI/Widgets/RadioBox.hpp"
 #include "slic3r/GUI/Widgets/RadioGroup.hpp"
 #include "slic3r/GUI/Widgets/SpinInput.hpp"
+#include "slic3r/GUI/Widgets/StepCtrl.hpp"
 #include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include "slic3r/GUI/Widgets/TabCtrl.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
@@ -214,6 +216,8 @@ std::string kind_of(wxWindow* w)
     if (dynamic_cast<DesignRowList*>(w) != nullptr)
         return "list";
 #endif
+    if (is_row_list(w))
+        return "list";
     if (dynamic_cast<wxBookCtrlBase*>(w) != nullptr)
         return "tabs";
     if (dynamic_cast<wxStaticText*>(w) != nullptr)
@@ -1869,6 +1873,60 @@ void design_rows(DesignRowList& list, std::vector<ListRow>& out)
 }
 #endif
 
+// A step indicator's steps (the calibration's, a filament change's), in order: the current one and the
+// ones done before it are noted. They show progress and take no click.
+bool is_step_list(wxWindow* w) { return dynamic_cast<::StepIndicator*>(w) != nullptr || dynamic_cast<::FilamentStepIndicator*>(w) != nullptr; }
+
+void step_rows(::StepCtrlBase& steps, std::vector<ListRow>& out, std::size_t limit)
+{
+    const int current = steps.GetSelection();
+    for (unsigned i = 0; i < steps.GetCount() && out.size() < limit; ++i) {
+        wxString text = steps.GetItemText(i);
+        text.Replace("\n", " ");
+        ListRow row;
+        row.path  = {into_u8(text)};
+        row.note  = int(i) == current ? "current" : int(i) < current ? "done" : "";
+        row.index = int(i);
+        out.push_back(std::move(row));
+    }
+}
+
+// The Storage tab's cards, by file or folder name, a folder's noted so, with the buttons a card's hover
+// bar shows, which `column` names.
+void image_grid_rows(ImageGrid& grid, std::vector<ListRow>& out, std::size_t limit)
+{
+    for (std::size_t i = 0; i < grid.ItemCount() && out.size() < limit; ++i) {
+        std::vector<std::string> actions;
+        for (const wxString& action : grid.ItemActions(i))
+            actions.push_back(into_u8(action));
+        std::vector<std::string> notes;
+        if (grid.ItemIsFolder(i))
+            notes.emplace_back("folder");
+        if (!actions.empty())
+            notes.push_back("actions: " + joined(actions, " | "));
+        ListRow row;
+        row.path     = {grid.ItemName(i)};
+        row.note     = joined(notes, ", ");
+        row.selected = grid.ItemSelected(i);
+        row.index    = int(i);
+        out.push_back(std::move(row));
+    }
+}
+
+// A card is pressed as a click on it, or on its button `column`, does.
+json click_image_grid_row(ImageGrid& grid, const ListRow& row, const std::string& column, const ClickOptions& o)
+{
+    if (o.button != "left" || o.double_click || !o.modifiers.empty())
+        throw ToolFailure("A card takes a plain left click, on itself or with column on one of its buttons");
+    if (column.empty()) {
+        grid.ClickItem(std::size_t(row.index));
+        return {{"clicked", row.path.back()}};
+    }
+    if (!grid.PressItemAction(std::size_t(row.index), from_u8(column)))
+        throw ToolFailure("\"" + row.path.back() + "\" has no button \"" + column + "\"", {{"actions", row.note}});
+    return {{"clicked", row.path.back()}, {"action", column}};
+}
+
 std::optional<ListRow> find_row(wxWindow& list, const std::vector<std::string>& path, int twin)
 {
     for (ListRow& row : list_rows(&list))
@@ -2099,6 +2157,10 @@ std::vector<ListRow> list_rows(wxWindow* list, std::size_t limit)
     else if (auto* design = dynamic_cast<DesignRowList*>(list))
         design_rows(*design, out);
 #endif
+    else if (auto* grid = dynamic_cast<ImageGrid*>(list))
+        image_grid_rows(*grid, out, limit);
+    else if (is_step_list(list))
+        step_rows(*static_cast<::StepCtrlBase*>(list), out, limit);
     // Rows with the same labels are told apart by their order.
     std::map<std::vector<std::string>, int> seen;
     for (ListRow& row : out)
@@ -2113,7 +2175,8 @@ bool is_row_list(wxWindow* w)
         return true;
 #endif
     return dynamic_cast<wxDataViewCtrl*>(w) != nullptr || dynamic_cast<wxListBox*>(w) != nullptr || dynamic_cast<DropDown*>(w) != nullptr ||
-           dynamic_cast<wxGrid*>(w) != nullptr || dynamic_cast<wxListCtrl*>(w) != nullptr;
+           dynamic_cast<wxGrid*>(w) != nullptr || dynamic_cast<wxListCtrl*>(w) != nullptr || dynamic_cast<ImageGrid*>(w) != nullptr ||
+           is_step_list(w);
 }
 
 std::vector<std::string> list_columns(wxWindow* list)
@@ -2175,6 +2238,10 @@ json click_row(wxWindow& list, const ListRow& row, const std::string& column, co
     if (auto* design = dynamic_cast<DesignRowList*>(&list))
         return click_design_row(*design, row, column, o);
 #endif
+    if (auto* grid = dynamic_cast<ImageGrid*>(&list))
+        return click_image_grid_row(*grid, row, column, o);
+    if (is_step_list(&list))
+        throw ToolFailure("A step indicator's steps show how far a process got; they take no click");
     if (!column.empty())
         throw ToolFailure("This list's rows are clicked whole; leave out column");
     if (auto* box = dynamic_cast<wxListBox*>(&list))

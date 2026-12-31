@@ -31,6 +31,7 @@
 #include <wx/scrolwin.h>
 #include <wx/timer.h>
 #include <wx/notebook.h>
+#include <wx/bookctrl.h>
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "MainFrame.hpp"
@@ -568,6 +569,15 @@ void CalibrationPanel::init_tabpanel() {
 
     for (const HostedPage& hosted : m_hosted_pages)
         add_build_steps_of(*hosted.page);
+
+    // The wizard switched to is refreshed at once. It learns the selected printer only from a
+    // refresh, and the timer refreshes only the wizard shown, so until the next tick it would have no
+    // printer, and a calibration started in that time would be dropped. Bound once every page is
+    // added and its build steps queued, so the first page's selection finds the panel unbuilt.
+    m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
+        update_all();
+        e.Skip();
+    }, m_tabpanel->GetId());
 
     // ORCA use standard paddings and keep arrow icon for consistent look between sidebars
     //for (size_t i = 0; i < m_hosted_pages.size(); i++)

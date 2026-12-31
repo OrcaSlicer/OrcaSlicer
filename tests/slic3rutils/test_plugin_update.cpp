@@ -33,6 +33,7 @@
 #include <slic3r/plugin/PythonPluginInterface.hpp>
 
 #include "catch2/catch_message.hpp"
+#include "orca_cloud_test_utils.hpp"
 #include "plugin_test_utils.hpp"
 #include "test_utils.hpp"
 
@@ -43,10 +44,6 @@ using json   = nlohmann::json;
 namespace {
 
 using tcp = boost::asio::ip::tcp;
-
-// A JWT whose only claim is {"exp":4102444800} (2100-01-01). A session signed in with it never
-// expires, so the cloud agent does not try to refresh the token during a test.
-constexpr const char* FAR_FUTURE_JWT = "eyJhbGciOiJub25lIn0.eyJleHAiOjQxMDI0NDQ4MDB9.sig";
 
 // Signs a throwaway agent in for a test. The JSON overload's second argument is notify_login, not
 // persist: it forwards to the string overload, which defaults persist to true and would write the

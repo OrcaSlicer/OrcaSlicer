@@ -1,7 +1,6 @@
 #include "DevNozzleRack.h"
 #include "DevExtruderSystem.h"
 
-#include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -12,53 +11,53 @@
 #include <wx/thread.h>
 #include "slic3r/GUI/DeviceCore/DevFirmware.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
-
-
-using json = nlohmann::json;
+#include "slic3r/Utils/OPCPCommands.hpp"
 
 namespace Slic3r
 {
 
-void DevNozzleRack::CtrlRackPosMove(RackPos new_pos) const
+namespace {
+const char* rack_position_name(DevNozzleRack::RackPos position)
 {
-    if (!CheckRackMoveWarningDlg())
-    {
-        return;
-    }
-
-    int action_id = -1;
-    if (new_pos == RACK_POS_A_TOP)
-    {
-        action_id = 1;
-    }
-    else if(new_pos == RACK_POS_B_TOP)
-    {
-        action_id = 2;
-    }
-
-    if (action_id != -1)
-    {
-        json j;
-        j["print"]["command"] = "nozzle_holder_ctrl";
-        j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-        j["print"]["action"] = action_id;
-        m_nozzle_system->GetOwner()->publish_json(j);
+    switch (position) {
+    case DevNozzleRack::RACK_POS_CENTRE: return "center";
+    case DevNozzleRack::RACK_POS_A_TOP: return "a_top";
+    case DevNozzleRack::RACK_POS_B_TOP: return "b_top";
+    default: return nullptr;
     }
 }
+} // namespace
 
+bool DevNozzleRack::CanControl() const
+{
+    MachineObject* owner = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
+    return m_is_supported && owner != nullptr && owner->is_support_nozzle_rack_control && !PrimaryRackId().empty();
+}
+
+std::string DevNozzleRack::PrimaryRackId() const
+{
+    if (!m_primary_opcp_rack_id.empty())
+        return m_primary_opcp_rack_id;
+    return m_topology_racks.empty() ? std::string() : m_topology_racks.begin()->first;
+}
+
+void DevNozzleRack::CtrlRackPosMove(RackPos new_pos) const
+{
+    if (!CanControl())
+        return;
+    const char* position = rack_position_name(new_pos);
+    if (position == nullptr)
+        return;
+    if (!CheckRackMoveWarningDlg())
+        return;
+    const std::string rack_id = PrimaryRackId();
+    MachineObject* owner = m_nozzle_system->GetOwner();
+    owner->publish_json(OPCP::print::nozzle_rack_move(MachineObject::m_sequence_id++, rack_id, position));
+}
 
 void DevNozzleRack::CtrlRackPosGoHome() const
 {
-    if (!CheckRackMoveWarningDlg())
-    {
-        return;
-    }
-
-    json j;
-    j["print"]["command"] = "nozzle_holder_ctrl";
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["action"] = 0;
-    m_nozzle_system->GetOwner()->publish_json(j);
+    CtrlRackPosMove(RACK_POS_CENTRE);
 }
 
 bool DevNozzleRack::CheckRackMoveWarningDlg() const
@@ -86,34 +85,37 @@ bool DevNozzleRack::CheckRackMoveWarningDlg() const
 
 void DevNozzleRack::CtrlRackConfirmNozzle(int rack_nozzle_id) const
 {
-    json j;
-    j["print"]["command"] = "nozzle_info_confirm";
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["id"] = (rack_nozzle_id + 16); // from 0x16
-    m_nozzle_system->GetOwner()->publish_json(j);
+    if (!CanControl())
+        return;
+    const std::string rack_id = PrimaryRackId();
+    m_nozzle_system->GetOwner()->publish_json(
+        OPCP::print::nozzle_rack_confirm(MachineObject::m_sequence_id++, rack_id, rack_nozzle_id));
 }
 
 void DevNozzleRack::CtrlRackConfirmAll() const
 {
-    json j;
-    j["print"]["command"] = "nozzle_info_confirm";
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["id"] = 0xff;
-    m_nozzle_system->GetOwner()->publish_json(j);
+    if (!CanControl())
+        return;
+    const std::string rack_id = PrimaryRackId();
+    m_nozzle_system->GetOwner()->publish_json(
+        OPCP::print::nozzle_rack_confirm(MachineObject::m_sequence_id++, rack_id));
 }
 
 void DevNozzleRack::CrtlRackReadNozzle(int rack_nozzle_id) const
 {
-    json j;
-    j["print"]["command"] = "holder_nozzle_refresh";
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["id"] = (rack_nozzle_id + 16); // from 0x16
-    m_nozzle_system->GetOwner()->publish_json(j);
+    if (!CanControl())
+        return;
+    const std::string rack_id = PrimaryRackId();
+    m_nozzle_system->GetOwner()->publish_json(
+        OPCP::print::nozzle_rack_read(MachineObject::m_sequence_id++, rack_id, rack_nozzle_id));
 }
 
 
 bool DevNozzleRack::CtrlCanReadAll() const
 {
+    if (!CanControl())
+        return false;
+
     //is in print
     if (m_nozzle_system->GetOwner()->is_in_printing())
     {
@@ -163,6 +165,8 @@ bool DevNozzleRack::CtrlCanReadAll() const
 
 void DevNozzleRack::CtrlRackReadAll(bool gui_check) const
 {
+    if (!CanControl())
+        return;
     if (gui_check && wxThread::IsMain())
     {
 #if 0
@@ -193,98 +197,9 @@ void DevNozzleRack::CtrlRackReadAll(bool gui_check) const
         return;
     }
 
-    json j;
-    j["print"]["command"] = "holder_nozzle_refresh";
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["id"] = 0xff;
-    m_nozzle_system->GetOwner()->publish_json(j);
-}
-
-
-bool DevNozzleRack::CtrlCanUpdateAll() const
-{
-    if (m_nozzle_system->GetOwner()->is_in_printing())
-    {
-        return false;
-    }
-
-    auto ext_nozzle = m_nozzle_system->GetExtNozzle(MAIN_EXTRUDER_ID);
-    if (ext_nozzle.IsAbnormal())
-    {
-        return true;
-    }
-
-    auto ext_nozzle_firmware = m_nozzle_system->GetExtruderNozzleFirmware();
-    if (!ext_nozzle_firmware.sw_new_ver.empty() &&
-        ext_nozzle_firmware.sw_new_ver != ext_nozzle_firmware.sw_ver)
-    {
-        return true;
-    }
-
-    for (auto val : m_rack_nozzles_firmware)
-    {
-        const auto& firmware_info = val.second;
-        if (!firmware_info.sw_new_ver.empty() && firmware_info.sw_new_ver != firmware_info.sw_ver)
-        {
-            return true;
-        }
-        else if (GetNozzle(val.first).IsAbnormal())
-        {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-int DevNozzleRack::CtrlRackUpgradeExtruderNozzle() const
-{
-    return CtrlRackUpgrade("wtm");
-}
-
-int DevNozzleRack::CtrlRackUpgradeRackNozzle(int rack_nozzle_id) const
-{
-    return CtrlRackUpgrade("wtm/" + std::to_string(0x10 + rack_nozzle_id));
-}
-
-int DevNozzleRack::CtrlRackUpgradeAll() const
-{
-    return CtrlRackUpgrade("wtm_all");
-}
-
-int DevNozzleRack::CtrlRackUpgrade(const std::string& module_str) const
-{
-    if (wxThread::IsMain())
-    {
-        if (GetReadingCount() > 0)
-        {
-            Slic3r::GUI::MessageDialog dlg(nullptr, _L("Reading the hotends, please wait."), _L("Warning"), wxICON_WARNING | wxOK);
-            dlg.ShowModal();
-            return -1;
-        }
-
-        static bool s_show_upgrade_warning = true;
-        if (s_show_upgrade_warning)
-        {
-            Slic3r::GUI::MessageDialog dlg(nullptr, _L("During the hotend upgrade, the toolhead will move. Don't reach into the chamber."),
-                _L("Warning"), wxICON_WARNING | wxOK | wxCANCEL);
-            dlg.show_dsa_button();
-            dlg.SetButtonLabel(wxID_OK, _L("Update"));
-            int rtn = dlg.ShowModal();
-            s_show_upgrade_warning = !dlg.get_checkbox_state();
-            if (rtn != wxID_OK)
-            {
-                return -1;
-            }
-        }
-    }
-
-    json j;
-    j["upgrade"]["command"] = "wtm_upgrade";
-    j["upgrade"]["module"] = module_str;
-    j["upgrade"]["src_id"] = 1;
-    j["upgrade"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    return m_nozzle_system->GetOwner()->publish_json(j);
+    const std::string rack_id = PrimaryRackId();
+    m_nozzle_system->GetOwner()->publish_json(
+        OPCP::print::nozzle_rack_read(MachineObject::m_sequence_id++, rack_id));
 }
 
 };

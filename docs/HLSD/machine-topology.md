@@ -25,7 +25,7 @@ vendor formats and printer agents convert into and out of one description.
 | MachineTopology | OPCP | Orca's own word |
 | --- | --- | --- |
 | `tools` | `capabilities.topology.tools[]` (T0..Tn) | extruder, toolhead. Not the `T<n>` of G-code, which is a filament index in Orca. |
-| `Tool::nozzle_positions` | what the tool can hold | nozzle rack size |
+| `Tool::nozzle_positions` | | how many nozzles the tool can hold, the nozzle rack size |
 | `nozzles` | listed one by one in live status (`device.nozzle`, `hnow`), not in the topology | nozzle, hotend |
 | `Nozzle::addr_id` | | nozzle position, dock; Bambu's `addr_id`, so dock N in the UI and position N in `lane_feeds` are `addr_id` N-1, and a hotend keeps it while it is on the toolhead |
 | `Nozzle::installed` | | whether the position holds a hotend |

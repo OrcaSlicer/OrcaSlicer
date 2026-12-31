@@ -21,6 +21,7 @@ namespace Slic3r { struct DevNozzle; }
  // Forward declarations
 namespace Slic3r
 {
+class DynamicPrintConfig;
 class MachineObject;
 
 namespace GUI
@@ -46,6 +47,9 @@ public:
 
     // for filament preset
     static std::optional<DevFilamentDryingPreset> GetFilamentDryingPreset(const std::string& fila_id);
+    // The drying values one filament preset's config gives, its softening temperature standing in for a heat
+    // distortion or drying softening temperature the preset leaves unset.
+    static DevFilamentDryingPreset ReadFilamentDryingPreset(const std::string& fila_id, const DynamicPrintConfig& config);
 };
 
 }; // namespace Slic3r

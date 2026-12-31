@@ -169,7 +169,8 @@ public:
 	// On the first layer, extrude a brim around the future wipe tower first.
     WipeTower::ToolChangeResult tool_change(size_t new_tool);
 
-	// Fill the unfilled space with a sparse infill.
+	// Fill the unfilled space with a sparse infill, and print the outer wall around it unless smooth
+	// timelapse printed it first (timelapse_wall()).
 	// Call this method only if layer_finished() is false.
 	WipeTower::ToolChangeResult finish_layer();
 
@@ -294,6 +295,9 @@ private:
     float           m_bridging                  = 0.f;
     bool            m_sparse_layers_skipped     = false;
     bool            m_sparse_layers_combined    = false;
+    // Smooth timelapse: a tower on every layer up to the last, each opening with its outer wall.
+    // WipeTowerIntegration reads the same option to print that wall first.
+    bool            m_enable_timelapse_print    = false;
     bool            m_set_extruder_trimpot      = false;
     bool            m_adhesion                  = true;
     GCodeFlavor     m_gcode_flavor;
@@ -375,6 +379,15 @@ private:
 
 	// Calculates depth for all layers and propagates them downwards
 	void plan_tower();
+
+    // Smooth timelapse: the layer's outer wall, with the brim on the first layer, printed with the
+    // tool the layer starts with. It comes first after the frame, so the nozzle wipes off on it
+    // what oozed while the toolhead was away.
+    WipeTower::ToolChangeResult timelapse_wall();
+
+    // The outer wall from where the writer stands, then the brim on the first layer, then the wipe
+    // along the wall. Shared by finish_layer() and timelapse_wall().
+    void extrude_outer_wall(WipeTowerWriter2 &writer, bool first_layer);
 
     // Goes through m_plan, calculates border and finish_layer extrusions and subtracts them from last wipe
     void save_on_last_wipe();

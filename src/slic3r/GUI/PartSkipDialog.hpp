@@ -3,11 +3,10 @@
 #include "slic3r/GUI/wxExtensions.hpp"
 #include <map>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
-#include <boost/smart_ptr/shared_ptr.hpp>
 #include <wx/event.h>
-#include <boost/smart_ptr/weak_ptr.hpp>
 #include <wx/panel.h>
 #include <wx/bitmap.h>
 #include <wx/image.h>
@@ -31,7 +30,6 @@
 #include "Widgets/AnimaController.hpp"
 #include "DeviceManager.hpp"
 #include "PartSkipCommon.hpp"
-#include "Printer/PrinterFileSystem.h"
 #include "I18N.hpp"
 #include "GUI_Utils.hpp"
 
@@ -39,11 +37,6 @@
 namespace Slic3r { namespace GUI {
 
 class SkipPartCanvas;
-
-enum URL_STATE {
-    URL_TCP,
-    URL_TUTK,
-};
 
 class PartSkipConfirmDialog : public DPIDialog
 {
@@ -133,24 +126,24 @@ private:
     std::map<uint32_t, std::string> m_parts_name;
     std::vector<int>                m_partskip_ids;
 
-    enum URL_STATE m_url_state = URL_STATE::URL_TCP;
-
     PartsInfo GetPartsInfo();
     bool      is_drag_mode();
 
-    boost::shared_ptr<PrinterFileSystem> m_file_sys;
     std::string                          m_timestamp;
     std::string                          m_tmp_path;
     std::vector<std::string>             m_local_paths;
     std::vector<std::string>             m_target_paths;
     std::string                          create_tmp_path();
 
-    bool is_local_file_existed(const std::vector<std::string> &local_paths);
-
     void DownloadPartsFile();
-    void OnFileSystemEvent(wxCommandEvent &event);
-    void OnFileSystemResult(wxCommandEvent &event);
-    void fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs);
+    // Reads the job's plate's slice info and, when the project has one, its pick picture from the printer,
+    // out of the project its job runs from, into m_local_paths (OPCP 07, Files of the current project).
+    void DownloadOpcpPartsFile();
+    // Shows the parts read from the job's files, or the retry page with what `result` means when they
+    // could not be read.
+    void OnPartsFilesRead(int result);
+    // The OPCP read in flight. A newer read or the dialog's end drops it, and its answer with it.
+    std::shared_ptr<int> m_opcp_read;
 
     void OnZoomIn(wxCommandEvent &event);
     void OnZoomOut(wxCommandEvent &event);

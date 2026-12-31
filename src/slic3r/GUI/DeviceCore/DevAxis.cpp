@@ -1,7 +1,11 @@
 #include "DevAxis.h"
 #include "DevUtil.h"
 
+#include <algorithm>
+#include <cctype>
 #include <nlohmann/json.hpp>
+#include <string>
+#include <utility>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 
@@ -12,12 +16,11 @@ namespace Slic3r
 
 void DevAxis::ParseAxis(const json& print_json)
 {
-    DevJsonValParser::ParseVal(print_json, "home_flag", m_home_flag);
-
-    if (print_json.contains("fun")) {
-        const std::string& fun = print_json["fun"].get<std::string>();
-        m_is_support_mqtt_homing = DevUtil::get_flag_bits(fun, 32);
-        m_is_support_mqtt_axis_ctrl = DevUtil::get_flag_bits(fun, 38);
+    if (const auto it = print_json.find("homed_axes"); it != print_json.end() && it->is_string()) {
+        std::string homed = it->get<std::string>();
+        std::transform(homed.begin(), homed.end(), homed.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        m_homed_axes = std::move(homed);
     }
 }
 

@@ -1,13 +1,16 @@
 #include "BindJob.hpp"
 
+#include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/HMS.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include <wx/event.h>
+#include <cstdio>
 #include <string>
 #include <functional>
 #include <wx/datetime.h>
@@ -63,6 +66,7 @@ void BindJob::process(Ctl &ctl)
 
     NetworkAgent* m_agent = wxGetApp().getAgent();
     if (!m_agent) { return; }
+    const std::string binding_agent_id = m_agent->get_printer_agent_id();
 
     // get timezone
     wxDateTime::TimeZone tz(wxDateTime::Local);
@@ -117,8 +121,19 @@ void BindJob::process(Ctl &ctl)
             try
             {
                 error_code = stoi(result_info);
-                wxString error_msg = wxGetApp().get_hms_query()->query_print_error_msg(m_dev_id, error_code);
-                result_info = error_msg.ToStdString();
+                // Binding can fail before the device exists, so use the binding agent's identity.
+                HMSQuery* query = wxGetApp().get_hms_query();
+                if (query) {
+                    char buffer[9];
+                    std::snprintf(buffer, sizeof(buffer), "%08X", static_cast<unsigned>(error_code));
+                    const std::string key = buffer;
+                    const PrinterErrorInfo info =
+                        query->lookup_error(HMSQuery::context_for(m_dev_id, binding_agent_id),
+                                            PrinterErrorKind::dialog, key, key);
+                    // A found but empty message stays empty; an absent one keeps the raw reply.
+                    if (info.message.has_value())
+                        result_info = *info.message;
+                }
             }
             catch (...) {
                 ;

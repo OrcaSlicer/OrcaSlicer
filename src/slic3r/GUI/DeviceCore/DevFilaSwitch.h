@@ -1,6 +1,7 @@
 #pragma once
 #include "DevDefs.h"
 #include <optional>
+#include <nlohmann/json.hpp>
 
 namespace Slic3r
 {
@@ -43,6 +44,7 @@ public:
 public:
     bool IsInstalled() const { return m_is_installed; };
     bool IsReady() const;
+    bool HasRouting() const { return m_has_routing; };
 
     std::optional<bool> IsInA_HasFilament() const { return m_in_a_has_filament; };
     std::optional<bool> IsInB_HasFilament() const { return m_in_b_has_filament; };
@@ -60,12 +62,15 @@ public:
     CaliStatus GetCaliStatus() const { return m_cali_status; };
 
     void Reset();
-    void ParseFilaSwitchInfo(const nlohmann::json& print_jj);
+    void ParseFilamentSwitches(const nlohmann::json& print_jj);
 
 private:
     MachineObject* m_owner;
 
     bool m_is_installed = false;
+    // A canonical switch reports its complete route list; readiness depends on it and on the
+    // manifest topology binding the units, not on the removed vendor track/slot bindings.
+    bool m_has_routing = false;
 
     std::optional<bool> m_in_a_has_filament;
     std::optional<bool> m_in_b_has_filament;

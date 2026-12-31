@@ -219,6 +219,15 @@ that environment, so they stay off the desktop too.
   `{datadir}`.
 - `env`: variables for the test and, for a test in the job's app, for the launch: a test whose `env` differs from
   the one the job's app was launched with gets a new app launched with it.
+- `needs`: variables the test takes from the environment of the person running the sweep, such as the address of
+  the printer simulator the OPCP printer tests drive. A test whose `needs` are not all set is not run: the summary
+  lists it as not run, with the variables it lacks, and it neither passes nor fails the sweep. Named with `--only`,
+  with or without `--list`, it stops the run before anything starts, so asking for a test never runs nothing
+  silently.
+- `optional`, and the `why` it needs: the test is off by default, as one that drives something not every
+  developer can reach, such as the OPCP printer simulator. The sweep runs it only when `--only` names it or
+  `--optional` is given; otherwise it neither runs nor counts as not run, and `--list` lists it as off. Asked for
+  while its `needs` are unset, it stops the run before anything starts, as `--only` does.
 - `exclusive`, `locks`, and `why`, which each of them needs: what the test shares with others. An exclusive test
   runs in the serial phase.
 - `timeout_s`: how long the test may run (900 by default).
@@ -276,6 +285,7 @@ one `| [Area](test-entries/<file>.md) |` row per area, unindented, with no comme
 | [Windows, views, printers and web pages](test-entries/windows_web.md) |
 | [Runtime, command line and harness](test-entries/runtime.md) |
 | [Design tab](test-entries/design.md) |
+| [OPCP printers](test-entries/opcp_printers.md) |
 
 ## What the sweep does not catch
 
@@ -295,6 +305,10 @@ stays inside them passes.
 
 **Input does not pass through the window manager.** MCP input reaches the app through wxWidgets, not the OS,
 so a focus problem that only a window manager causes is out of the GUI tests' reach.
+
+**An optional test says nothing unless asked for.** The OPCP printer tests are optional, so a sweep without
+`--optional`, or `--only` naming them, leaves them out and a green sweep says nothing about OPCP printers. A test
+that is not optional but needs what the run lacks is listed as not run and still lets the sweep exit 0.
 
 **Pictures are compared only with each other.** Screenshots and recordings are checked by their size, their source,
 or how they differ from another capture of the same run, never against a reference picture, so a view that draws

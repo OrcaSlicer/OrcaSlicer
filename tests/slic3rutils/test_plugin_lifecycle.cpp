@@ -3,17 +3,24 @@
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <catch2/catch_all.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <ios>
 #include <libslic3r/LifecycleEvents.hpp>
 #include <libslic3r/Utils.hpp>
 #include <memory>
 #include <slic3r/Utils/Http.hpp>
+#include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/IPrinterFileOperations.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
+#include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
+#include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp>
+#include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
@@ -44,6 +51,7 @@
 
 using namespace Slic3r;
 namespace fs = boost::filesystem;
+namespace py = pybind11;
 
 // Plugin load/unload lifecycle: discovery -> load -> capability materialization -> enable/disable
 // -> unload.
@@ -73,6 +81,43 @@ struct ScopedPluginManager
 
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
     ~ScopedPluginManager() { PluginManager::instance().shutdown(); }
+};
+
+// Holds a Python object across manager calls, which must run without the GIL. Dropping the
+// reference reacquires the GIL so an early REQUIRE unwind cannot decref without it.
+class GilSafePythonObject
+{
+public:
+    GilSafePythonObject() = default;
+    GilSafePythonObject(const GilSafePythonObject&)            = delete;
+    GilSafePythonObject& operator=(const GilSafePythonObject&) = delete;
+
+    ~GilSafePythonObject() { reset(); }
+
+    // Requires the GIL to be held.
+    void set(py::object object)
+    {
+        if (m_object)
+            Py_DECREF(m_object);
+        m_object = object.release().ptr();
+    }
+
+    // Valid only while the GIL is held.
+    py::object borrow() const { return py::reinterpret_borrow<py::object>(m_object); }
+
+    void reset()
+    {
+        if (!m_object)
+            return;
+        PythonGILState gil;
+        if (gil) {
+            Py_DECREF(m_object);
+            m_object = nullptr;
+        }
+    }
+
+private:
+    PyObject* m_object = nullptr;
 };
 
 // A minimal script plugin exposing exactly one capability, "Echo".
@@ -148,11 +193,109 @@ class LifecycleTestAgentCapability(orca.printer_agent.PrinterAgentBase):
             description="Lifecycle test printer agent",
         )
 
+    def discovers_on_lan(self):
+        return True
+
+    def disconnect_printer(self):
+        return 0
+
 
 @orca.plugin
 class LifecycleTestPlugin(orca.base):
     def register_capabilities(self):
         orca.register_capability(LifecycleTestAgentCapability)
+)PY";
+
+// A printer-agent plugin whose disconnect_printer() returns how many times it has run.
+const char* const DISCONNECT_COUNTING_AGENT_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+#
+# [tool.orcaslicer.plugin]
+# name = "Disconnect Counting Agent"
+# description = "Printer-agent plugin that counts its disconnects."
+# author = "tests"
+# version = "1.0.0"
+# type = "printer-connection"
+# ///
+import orca
+
+
+class DisconnectCountingCapability(orca.printer_agent.PrinterAgentBase):
+    disconnects = 0
+
+    def get_name(self):
+        return "Disconnect Counting Agent"
+
+    def get_agent_info(self):
+        return orca.printer_agent.AgentInfo(
+            id="disconnect-counting-agent",
+            name="Disconnect Counting Agent",
+            version="1.0.0",
+            description="Counts its disconnects",
+        )
+
+    def disconnect_printer(self):
+        self.disconnects += 1
+        return self.disconnects
+
+
+@orca.plugin
+class DisconnectCountingPlugin(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(DisconnectCountingCapability)
+)PY";
+
+// A printer-agent plugin whose files_list() waits for on_cancelled() to release it.
+const char* const BLOCKING_FILE_AGENT_SOURCE = R"PY(# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+#
+# [tool.orcaslicer.plugin]
+# name = "Blocking File Agent"
+# description = "Printer-agent plugin whose file hook waits for cancellation."
+# author = "tests"
+# version = "1.0.0"
+# type = "printer-connection"
+# ///
+import threading
+
+import orca
+
+
+class BlockingFileAgentCapability(orca.printer_agent.PrinterAgentBase):
+    started = threading.Event()
+    release = threading.Event()
+    cancelled = False
+
+    def get_name(self):
+        return "Blocking File Agent"
+
+    def get_agent_info(self):
+        return orca.printer_agent.AgentInfo(
+            id="blocking-file-agent",
+            name="Blocking File Agent",
+            version="1.0.0",
+            description="Waits for cancellation in its file hook",
+        )
+
+    def supports_feature(self, dev_id, feature):
+        return feature == "printer_files"
+
+    def files_list(self, dev_id, root, path, offset):
+        type(self).started.set()
+        type(self).release.wait(5)
+        return (0, [], False)
+
+    def on_cancelled(self):
+        type(self).cancelled = True
+        type(self).release.set()
+
+
+@orca.plugin
+class BlockingFilePlugin(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(BlockingFileAgentCapability)
 )PY";
 
 // In production GUI_App::init_plugin_gui_wiring subscribes the agent-registry
@@ -511,11 +654,199 @@ TEST_CASE("A printer-agent plugin registers and deregisters with its lifecycle",
     const auto capabilities = manager.get_plugin_capabilities(
         "LifecycleTestAgent", PluginCapabilityType::PrinterConnection);
     REQUIRE(capabilities.size() == 1);
+    const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
+    REQUIRE(printer_agent);
+    CHECK(printer_agent->file_hooks_initialized());
+    CHECK_FALSE(printer_agent->supports_feature("dev-1", "printer_files"));
+    int        list_result = 0;
+    int        list_calls  = 0;
+    const int  list_sent   = printer_agent->list_printer_files(
+        "dev-1", PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<PrinterFileEntry>, bool) {
+            list_result = result;
+            ++list_calls;
+        });
+    CHECK(list_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(list_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(list_calls == 1);
+
     NetworkAgentFactory::register_python_printer_agent("LifecycleTestAgent", capabilities.front()->name());
 
     CHECK(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
     REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
     CHECK_FALSE(NetworkAgentFactory::is_printer_agent_registered("lifecycle-test-agent"));
+}
+
+TEST_CASE("Unloading a printer-agent plugin with active file work cancels and drains it", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-file-unload");
+    write_plugin(data_dir_guard, "BlockingFileAgent", BLOCKING_FILE_AGENT_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "BlockingFileAgent", error));
+    INFO("load error: " << error);
+
+    const auto capabilities = manager.get_plugin_capabilities("BlockingFileAgent", PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
+    REQUIRE(printer_agent);
+    REQUIRE(printer_agent->list_printer_files("dev-1", PrinterFileRoot::GCodes, "", 0,
+                                              [](int, std::vector<PrinterFileEntry>, bool) {}) == 0);
+
+    GilSafePythonObject agent_class;
+    bool                started = false;
+    {
+        py::gil_scoped_acquire gil;
+        py::object imported = py::module_::import("BlockingFileAgent").attr("BlockingFileAgentCapability");
+        started             = imported.attr("started").attr("wait")(5.0).cast<bool>();
+        agent_class.set(std::move(imported));
+    }
+    REQUIRE(started);
+    CHECK(PrinterAgentFileRuntime::instance().has_active_work(printer_agent.get()));
+
+    REQUIRE(manager.unload_plugin("BlockingFileAgent"));
+    CHECK(printer_agent->is_unloading());
+    CHECK_FALSE(PrinterAgentFileRuntime::instance().has_active_work(printer_agent.get()));
+    {
+        py::gil_scoped_acquire gil;
+        CHECK(agent_class.borrow().attr("cancelled").cast<bool>());
+    }
+}
+
+TEST_CASE("Disabling a printer-agent capability cancels its active file work", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-file-disable");
+    write_plugin(data_dir_guard, "BlockingFileAgent", BLOCKING_FILE_AGENT_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "BlockingFileAgent", error));
+    INFO("load error: " << error);
+
+    const auto capabilities = manager.get_plugin_capabilities("BlockingFileAgent", PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
+    REQUIRE(printer_agent);
+    REQUIRE(printer_agent->list_printer_files("dev-1", PrinterFileRoot::GCodes, "", 0,
+                                              [](int, std::vector<PrinterFileEntry>, bool) {}) == 0);
+
+    GilSafePythonObject agent_class;
+    bool                started = false;
+    {
+        py::gil_scoped_acquire gil;
+        py::object imported = py::module_::import("BlockingFileAgent").attr("BlockingFileAgentCapability");
+        started             = imported.attr("started").attr("wait")(5.0).cast<bool>();
+        agent_class.set(std::move(imported));
+    }
+    REQUIRE(started);
+
+    manager.set_capability_enabled({PluginCapabilityType::Unknown, printer_agent->name(), "BlockingFileAgent"}, false);
+    CHECK_FALSE(printer_agent->is_enabled());
+    REQUIRE(manager.unload_plugin("BlockingFileAgent"));
+    CHECK_FALSE(PrinterAgentFileRuntime::instance().has_active_work(printer_agent.get()));
+    {
+        py::gil_scoped_acquire gil;
+        CHECK(agent_class.borrow().attr("cancelled").cast<bool>());
+    }
+}
+
+TEST_CASE("Unloading a disabled printer-agent capability notifies its active file work", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-file-disabled-unload");
+    write_plugin(data_dir_guard, "BlockingFileAgent", BLOCKING_FILE_AGENT_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+    std::string error;
+    REQUIRE(load_and_wait(manager, "BlockingFileAgent", error));
+    INFO("load error: " << error);
+
+    const auto capabilities = manager.get_plugin_capabilities("BlockingFileAgent", PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
+    REQUIRE(printer_agent);
+    REQUIRE(printer_agent->list_printer_files("dev-1", PrinterFileRoot::GCodes, "", 0,
+                                              [](int, std::vector<PrinterFileEntry>, bool) {}) == 0);
+
+    GilSafePythonObject agent_class;
+    bool                started = false;
+    {
+        py::gil_scoped_acquire gil;
+        py::object imported = py::module_::import("BlockingFileAgent").attr("BlockingFileAgentCapability");
+        started             = imported.attr("started").attr("wait")(5.0).cast<bool>();
+        agent_class.set(std::move(imported));
+    }
+    REQUIRE(started);
+    // Simulate a capability left disabled while its file hook was still live.
+    static_cast<PluginCapabilityInterface*>(printer_agent.get())->set_enabled(false);
+    CHECK_FALSE(printer_agent->is_enabled());
+    CHECK(PrinterAgentFileRuntime::instance().has_active_work(printer_agent.get()));
+
+    REQUIRE(manager.unload_plugin("BlockingFileAgent"));
+    CHECK_FALSE(PrinterAgentFileRuntime::instance().has_active_work(printer_agent.get()));
+    {
+        py::gil_scoped_acquire gil;
+        CHECK(agent_class.borrow().attr("cancelled").cast<bool>());
+    }
+}
+
+TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python", "[PluginLifecycle][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("printer-agent-unloading");
+    write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    const bool  loaded = load_and_wait(manager, "LifecycleTestAgent", error);
+    INFO("load error: " << error);
+    REQUIRE(loaded);
+
+    const auto capabilities = manager.get_plugin_capabilities("LifecycleTestAgent", PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    const auto capability = capabilities.front();
+    NetworkAgentFactory::register_python_printer_agent("LifecycleTestAgent", capability->name());
+
+    // Registering caches the agent, so it is a discovery candidate before any preset selects it.
+    const auto candidates = NetworkAgentFactory::get_discovery_candidates();
+    CHECK(std::any_of(candidates.begin(), candidates.end(),
+                      [](const auto& candidate) { return candidate->get_agent_info().id == "lifecycle-test-agent"; }));
+
+    // The host may still hold the agent after the module is gone, as a deferred deregistration or a
+    // discovery refresh does when the unload ran on a worker thread.
+    const std::shared_ptr<IPrinterAgent> agent = NetworkAgentFactory::create_printer_agent_by_id("lifecycle-test-agent", nullptr, "");
+    REQUIRE(agent != nullptr);
+    CHECK_FALSE(capability->is_unloading());
+    CHECK(agent->get_agent_info().id == "lifecycle-test-agent");
+    CHECK(agent->discovers_on_lan());
+    CHECK(agent->disconnect_printer() == 0);
+
+    REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
+    CHECK(capability->is_unloading());
+    // Answered with the no-agent value instead of calling into the released module.
+    CHECK(agent->get_agent_info().id.empty());
+    CHECK_FALSE(agent->discovers_on_lan());
+    CHECK(agent->disconnect_printer() == -1);
 }
 
 TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner", "[PluginLifecycle][Python]")
@@ -637,6 +968,49 @@ TEST_CASE("Re-registering a printer-agent capability preserves its registration"
     CHECK(second->plugin_identifier == owner);
 
     manager.unload_plugin(plugin_key);
+}
+
+TEST_CASE("Re-registering a printer-agent capability disconnects only an agent that was selected", "[PluginLifecycle][Python]")
+{
+    const bool selected = GENERATE(false, true);
+    CAPTURE(selected);
+
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const std::string plugin_key = "DisconnectCountingAgent";
+    const std::string agent_id   = "disconnect-counting-agent";
+    ScopedDataDir     data_dir_guard("printer-agent-reregister-disconnect");
+    write_plugin(data_dir_guard, plugin_key, DISCONNECT_COUNTING_AGENT_SOURCE);
+
+    PluginManager& manager = PluginManager::instance();
+    install_agent_registry_wiring();
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_and_wait(manager, plugin_key, error));
+    const auto capabilities = manager.get_plugin_capabilities(plugin_key, PluginCapabilityType::PrinterConnection);
+    REQUIRE(capabilities.size() == 1);
+    NetworkAgentFactory::register_python_printer_agent(plugin_key, capabilities.front()->name());
+
+    // Selected, or cached by the registration only as a discovery candidate.
+    std::shared_ptr<IPrinterAgent> agent;
+    if (selected) {
+        agent = NetworkAgentFactory::create_printer_agent_by_id(agent_id, nullptr, "");
+    } else {
+        for (const auto& candidate : NetworkAgentFactory::get_discovery_candidates())
+            if (candidate->get_agent_info().id == agent_id)
+                agent = candidate;
+    }
+    REQUIRE(agent != nullptr);
+
+    NetworkAgentFactory::register_python_printer_agent(plugin_key, capabilities.front()->name());
+    // The count includes this call: a selected agent was disconnected once by the re-registration.
+    CHECK(agent->disconnect_printer() == (selected ? 2 : 1));
+
+    manager.unload_plugin(plugin_key);
+    NetworkAgentFactory::clear_printer_agent_cache();
 }
 
 TEST_CASE("Plugin manager can initialize again after shutdown", "[PluginLifecycle][Python]")

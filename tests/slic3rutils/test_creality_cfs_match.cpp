@@ -1,13 +1,17 @@
 #include <algorithm>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <map>
 #include <catch2/generators/catch_generators.hpp>
 #include <string>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/Utils/CrealityCfs.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 
@@ -314,6 +318,19 @@ TEST_CASE("The K2 CFS box response reads a null or mistyped field as blank", "[C
     CHECK(slots[0].filament_type == "PLA");
 }
 
+TEST_CASE("A CFS slot in any box reaches the printer as its box and slot", "[CFS][Creality]")
+{
+    nlohmann::json mapping = nlohmann::json::array();
+    for (const int ams : {opcp_slot_key(0, 2), opcp_slot_key(1, 3), VIRTUAL_TRAY_MAIN_ID, VIRTUAL_TRAY_DEPUTY_ID, -1})
+        mapping.push_back({{"ams", ams}, {"filamentType", "PLA"}, {"targetColor", "#112233"}});
+
+    CHECK(CrealityPrintAgent::color_matches(mapping.dump()) ==
+          std::map<std::string, std::string>{{"colorMatch_0", "T1A\tPLA\t#112233\t1\t2"},
+                                             {"colorMatch_1", "T1B\tPLA\t#112233\t2\t3"},
+                                             {"colorMatch_2", "T1C\tPLA\t#112233\t0\t0"},
+                                             {"colorMatch_3", "T1D\tPLA\t#112233\t0\t0"}});
+}
+
 // Orca: the CFS reports what is left on each spool as "percent". DevAmsTray::remain defaults to
 // 0, so a slot whose box never reports a level has to arrive as -1 ("unknown") rather than 0,
 // which the AMS views would draw as an empty spool.
@@ -355,4 +372,47 @@ TEST_CASE("A CFS slot with no RFID tag has no known filament level", "[CFS][Crea
     REQUIRE(slots.size() == 2);
     CHECK(slots[0].remain == -1);
     CHECK(slots[1].remain == 13);
+}
+
+TEST_CASE("Loaded CFS slots become the trays of every box, with the other slots empty", "[CFS][Creality]")
+{
+    std::vector<CrealityPrintAgent::CFSSlot> slots(2);
+    slots[0].box_id        = 1; // The second box, listed first
+    slots[0].slot_id       = 2;
+    slots[0].color_hex     = "#1E90FF";
+    slots[0].filament_type = "PETG";
+    slots[0].vendor        = "Creality";
+    slots[1].box_id        = 0;
+    slots[1].slot_id       = 1;
+    slots[1].color_hex     = "#FF8000";
+    slots[1].filament_type = "PLA Silk";
+    slots[1].brand_name    = "Hyper PLA";
+    slots[1].vendor        = "Creality";
+    slots[1].remain        = 40;
+
+    FilamentTestCollection filaments;
+    VendorProfile          vendor("Creality");
+    VendorProfile          library(PresetBundle::ORCA_FILAMENT_LIBRARY);
+    vendor.name  = "Creality";
+    library.name = PresetBundle::ORCA_FILAMENT_LIBRARY;
+    populate(filaments, k2_stock_nozzle, vendor, library);
+
+    const bool with_presets = GENERATE(true, false);
+    CAPTURE(with_presets);
+    const auto trays = CrealityPrintAgent::cfs_trays(slots, 2, with_presets ? &filaments : nullptr);
+
+    REQUIRE(trays.size() == 8);
+    for (int i = 0; i < 8; ++i) {
+        CAPTURE(i);
+        CHECK(trays[i].slot_index == i);
+        CHECK(trays[i].has_filament == (i == 1 || i == 6));
+    }
+    CHECK(trays[1].tray_type == "PLA"); // The base type, which presets are found by
+    CHECK(trays[1].tray_color == "#FF8000");
+    CHECK(trays[1].remain == 40);
+    CHECK(trays[1].tray_info_idx == (with_presets ? "PLA-HYPER" : ""));
+    CHECK(trays[6].tray_type == "PETG");
+    CHECK(trays[6].tray_color == "#1E90FF");
+    CHECK(trays[6].remain == -1); // Not measured
+    CHECK(trays[6].tray_info_idx == (with_presets ? "PETG-GENERIC" : ""));
 }

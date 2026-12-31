@@ -258,11 +258,11 @@ private:
 
     void  CreateDuct();
           
+    void  RefreshModeButtons();
     void  UpdateParts();
     void  UpdatePartSubMode();
           
     void  update_fan_data(const AirDuctData& data);
-    void  update_fan_data(AIR_FUN id, int speed);
 
     void  on_mode_changed(const wxMouseEvent& event);
     void  on_fan_changed(const wxCommandEvent& event);
@@ -272,7 +272,7 @@ private:
     void  on_show(wxShowEvent& evt);
     void  paintEvent(wxPaintEvent& evt);
 
-    void  command_control_air_duct(int mode_id, int submode = -1);
+    bool  command_control_air_duct(int mode_id, int submode = -1);
 
 public:
     void  update_fan_data(MachineObject *obj);

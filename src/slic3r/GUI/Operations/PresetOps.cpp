@@ -8,6 +8,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/MixedFilamentDialog.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/PartPlate.hpp"

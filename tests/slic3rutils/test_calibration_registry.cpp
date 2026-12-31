@@ -44,7 +44,6 @@ using Slic3r::GUI::CalibrationSessionLifetime;
 using Slic3r::GUI::CalibrationSubscription;
 using Slic3r::GUI::DeviceCalibration;
 using Slic3r::GUI::kBuiltinCalibrationIdCornering;
-using Slic3r::GUI::kBuiltinCalibrationIdDeviceExtrusion;
 using Slic3r::GUI::kBuiltinCalibrationIdDeviceHardware;
 using Slic3r::GUI::kBuiltinCalibrationIdFlowRatio;
 using Slic3r::GUI::kBuiltinCalibrationIdInputShapingDamping;
@@ -863,7 +862,7 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
 
     const CalibrationRegistry&                registry = Slic3r::GUI::calibration_registry();
     const std::vector<CalibrationEntryHandle> entries  = registry.entries();
-    REQUIRE(entries.size() == 13);
+    REQUIRE(entries.size() == 12);
 
     // The desktop wizards come first, in menu order, as the top bar and native menu populate them.
     auto entry_it = entries.begin();
@@ -901,11 +900,6 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
     CHECK((*entry_it)->device_calibration() != nullptr);
     CHECK((*entry_it)->project_calibration() == nullptr);
     ++entry_it;
-    REQUIRE(entry_it != entries.end());
-    CHECK((*entry_it)->id() == std::string_view(kBuiltinCalibrationIdDeviceExtrusion));
-    CHECK((*entry_it)->device_calibration() != nullptr);
-    CHECK((*entry_it)->project_calibration() == nullptr);
-    ++entry_it;
     CHECK(entry_it == entries.end());
 
     // The calibration guide is an external link, not a calibration session.
@@ -916,7 +910,7 @@ TEST_CASE("The built-in device calibration dialogs are ordered and expose their 
 {
     const CalibrationRegistry&                 registry = Slic3r::GUI::calibration_registry();
     const std::vector<CalibrationEntryHandle> devices  = registry.device_dialogs();
-    REQUIRE(devices.size() == 2);
+    REQUIRE(devices.size() == 1);
 
     REQUIRE(devices[0]->id() == std::string_view(kBuiltinCalibrationIdDeviceHardware));
     CHECK(devices[0]->provider() == std::string_view("orca"));
@@ -929,18 +923,6 @@ TEST_CASE("The built-in device calibration dialogs are ordered and expose their 
     CHECK(devices[0]->panel_label.empty());
     CHECK(devices[0]->lifetime == CalibrationSessionLifetime::Cached);
     CHECK(registry.find(kBuiltinCalibrationIdDeviceHardware) == devices[0]);
-
-    REQUIRE(devices[1]->id() == std::string_view(kBuiltinCalibrationIdDeviceExtrusion));
-    CHECK(devices[1]->provider() == std::string_view("orca"));
-    REQUIRE(devices[1]->device_calibration() != nullptr);
-    CHECK(devices[1]->device_calibration()->id() == devices[1]->id());
-    CHECK(devices[1]->device_calibration()->provider() == devices[1]->provider());
-    CHECK(devices[1]->project_calibration() == nullptr);
-    CHECK(devices[1]->printer_calibration() == nullptr);
-    CHECK(devices[1]->menu_label.empty());
-    CHECK(devices[1]->panel_label.empty());
-    CHECK(devices[1]->lifetime == CalibrationSessionLifetime::Cached);
-    CHECK(registry.find(kBuiltinCalibrationIdDeviceExtrusion) == devices[1]);
 }
 
 TEST_CASE("The built-in calibration registry exposes the hosted printer wizard pages in panel order", "[CalibrationRegistry]")
@@ -1389,12 +1371,6 @@ TEST_CASE("The calibration session boundary dispatches device sessions only to t
     CHECK(hardware->entry->device_calibration() != nullptr);
     CHECK(hardware->entry->id() == std::string_view(kBuiltinCalibrationIdDeviceHardware));
 
-    const std::optional<CalibrationSession> extrusion = find_calibration_session(kBuiltinCalibrationIdDeviceExtrusion);
-    REQUIRE(extrusion.has_value());
-    REQUIRE(extrusion->entry != nullptr);
-    CHECK(extrusion->entry->device_calibration() != nullptr);
-    CHECK(extrusion->entry->id() == std::string_view(kBuiltinCalibrationIdDeviceExtrusion));
-
     int         dialogs_activated = 0;
     int         pages_activated   = 0;
     int         devices_activated = 0;
@@ -1418,9 +1394,7 @@ TEST_CASE("The calibration session boundary dispatches device sessions only to t
 
     expected_device_id = kBuiltinCalibrationIdDeviceHardware;
     CHECK(activate_calibration_session(expected_device_id, host));
-    expected_device_id = kBuiltinCalibrationIdDeviceExtrusion;
-    CHECK(activate_calibration_session(expected_device_id, host));
-    CHECK(devices_activated == 2);
+    CHECK(devices_activated == 1);
     CHECK(dialogs_activated == 0);
     CHECK(pages_activated == 0);
 

@@ -284,7 +284,7 @@ with the same preference. `filament_sync_ams` refuses a printer of another model
 | `print_start` | Open the dialog the Print button's Print plate, or Print all, opens for the selected printer | `plates`: an index, `"current"`, `"all"` |
 | `printer_send` | Open the dialog the Print button's Send opens: a Bambu printer's storage dialog, or the print host's upload dialog | `plates` |
 | `printer_test_host` | Ask the printer's print host whether it answers, as the connection dialog's Test button does |  |
-| `printer_status` | What the Device tab shows of the printer it is connected to: state, progress, layers, the file, temperatures |  |
+| `printer_status` | What the Device tab shows of the printer it is connected to: state, progress, layers, the file, temperatures, and the stage, each tool with its nozzle and the slot it holds, the filament units and spool holders with their slots, fans, light, speed, homing, alerts, firmware modules, storage and timelapse |  |
 | `print_pause` | Pause that printer's print, as the Device tab's Pause does |  |
 | `print_resume` | Resume its paused print, as the tab's Resume does |  |
 | `print_stop` | Stop its print, as the tab's Stop does, without the tab's question |  |
@@ -418,6 +418,14 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   table's cells are only made current, never edited: `settings_set` with the target `object` writes the same values.
   A screenshot of a widget inside a popup (a drop-down list, the print button's menu) is refused; a screenshot of the
   window the popup opened from shows it.
+- **The Device and Storage tabs.** The Storage tab's cards are a list, a row per card named by its file or folder,
+  noted `folder` for a folder and `actions:` with the buttons its hover bar shows; a click on a row does what a click
+  on the card does, and `column` names one of those buttons to press. A step indicator, a calibration's or a filament
+  change's, lists its steps as rows, the current one noted `current` and those before it `done`, and takes no click.
+  The Device tab's filament slots and the print dialog's slot picker are named as the tab labels a slot: `A1`, and a
+  spool holder `Ext`, or with several tools `Ext-L` and `Ext-R` on a Bambu printer and `Ext T<n>` for an OPCP
+  printer's tool n. A unit's humidity button is named `<letter> humidity`, and a row of the printer list by the
+  printer's name and address.
 - **Plate icons.** A plate icon takes clicks only in the Prepare view, and not while variable layer height is being
   edited or a gizmo is open, where the canvas takes none; an icon the plate does not show (plate settings turned off,
   filament grouping without two nozzles, IDEX mode off) is refused by name. A click on the plate itself, on move to
@@ -768,7 +776,11 @@ the selected printer (`MainFrame::available_print_actions()`), so a call and the
 refused where the button offers no such action (`all_plates_not_offered`), and a route through a print host is
 refused with no `print_host` address (`no_print_host`). As the button's click does, `print_start` applies the slicing
 result first and is refused where the button would be disabled (`not_sliced`), and so is `printer_send` where it opens
-the storage dialog; a send to a print host slices the plate itself. `plates` names a plate, which becomes the current
+the storage dialog; a send to a print host slices the plate itself. With printer agents on, a route through the Print
+or storage dialog is refused for a connected printer the dialog would block behind a modal
+(`printer_model_mismatch`): a known model the preset's is not compatible with, or, through another agent than the
+preset's, no model or one no profile knows. Within the wait for a model the printer holds but has not reported, the
+code is `printer_model_pending`. `plates` names a plate, which becomes the current
 one; a refusal after that makes the plate that was current before current again.
 
 | The selected printer | `print_start` | with `plates: "all"` | `printer_send` | with `plates: "all"` |

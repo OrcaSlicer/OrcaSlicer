@@ -77,6 +77,8 @@ struct PrinterModel
 {
     std::string              vendor, model;
     std::vector<std::string> nozzles, installed_nozzles;
+    std::string              name;     // as the dialog shows it ("Bambu Lab X1 Carbon")
+    std::string              model_id; // the id the printer reports ("BL-P001"); empty where the profile names none
 };
 
 // The models of `profile` (printer_profile_data()'s), in its order, with the nozzles `installed` holds for each under

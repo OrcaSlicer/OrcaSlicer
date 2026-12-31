@@ -3,14 +3,11 @@
 #include "IMediaController.hpp"
 
 #include <wx/gdicmn.h>
-#include <string>
-#include <utility>
-#include <wx/image.h>
 
 #include <atomic>
 #include <chrono>
-#include <cstddef>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -22,21 +19,23 @@
 #include <wx/mediactrl.h>
 
 class wxImage;
-namespace Slic3r { class ICameraSignalingChannel; }
+namespace Slic3r { class CloudPrinterConnection; }
 namespace Slic3r { enum class CameraUnavailableReason; }
-namespace Slic3r { struct CameraIceServer; }
-
-namespace rtc {
-class DataChannel;
-class PeerConnection;
-}
 
 namespace Slic3r { namespace GUI {
 
+// Plays the camera of a printer reached through OrcaCloud: opens it on the printer's shared WebRTC
+// connection and decodes its JPEG frames on a thread of its own.
 class WebRtcMediaController : public IMediaController {
 public:
     struct Status {
-        enum Kind { Connecting, Playing, Stopped, Failed } kind = Stopped;
+        enum Kind {
+            Connecting,
+            Playing,
+            Paused, // a download takes the connection; the picture comes back by itself
+            Stopped,
+            Failed,
+        } kind = Stopped;
         enum Code {
             ICE_FAILED,
             SIGNALING_CLOSED,
@@ -45,6 +44,7 @@ public:
             UNAVAILABLE_DISABLED,
             DECODE_ERROR,
             TIMEOUT,
+            UNAVAILABLE_SIGN_IN_REFUSED,
         } code = ICE_FAILED;
         // Identifies the Play attempt this status belongs to, so the
         // consumer can drop CallAfter-queued events from a superseded attempt.
@@ -55,7 +55,8 @@ public:
                           std::function<void(Status)> on_status);
     ~WebRtcMediaController() override;
 
-    void set_signalling_channel(std::unique_ptr<ICameraSignalingChannel> channel);
+    // The connection the next Play() opens the camera on.
+    void set_connection(std::shared_ptr<CloudPrinterConnection> connection);
     std::uint64_t epoch() const { return m_epoch.load(); }
     bool is_active() const { return m_alive.load(); }
 
@@ -68,11 +69,8 @@ public:
 private:
     void teardown(bool notify);
     void report(Status status);
-    void bind_data_channel(const std::shared_ptr<rtc::DataChannel>& dc);
-    void on_ready(std::vector<CameraIceServer> servers);
-    void on_answer(std::string sdp);
-    void on_ice(std::string candidate, std::string mid);
-    void on_unavailable(CameraUnavailableReason reason, std::string detail);
+    void on_paused(bool paused);
+    void on_ended(CameraUnavailableReason reason);
     void decode_loop();
     void enqueue_jpeg(std::vector<std::byte> jpeg);
     void deliver_jpeg(std::vector<std::byte> jpeg);
@@ -80,14 +78,10 @@ private:
     mutable std::mutex m_mutex;
     std::condition_variable m_cond;
     std::deque<std::vector<std::byte>> m_jpeg_queue;
-    // Remote candidates can arrive before the answer; libdatachannel rejects
-    // addRemoteCandidate until a remote description is set, so buffer them.
-    std::vector<std::pair<std::string, std::string>> m_pending_candidates;
-    bool m_remote_description_set = false;
-    std::unique_ptr<ICameraSignalingChannel> m_pending_signaling;
-    std::unique_ptr<ICameraSignalingChannel> m_signaling;
-    std::shared_ptr<rtc::PeerConnection> m_peer_connection;
-    std::shared_ptr<rtc::DataChannel> m_data_channel;
+    // Used from the thread that plays and stops.
+    std::shared_ptr<CloudPrinterConnection> m_pending_connection;
+    std::shared_ptr<CloudPrinterConnection> m_connection;
+    std::uint64_t m_camera = 0;
     std::thread m_decode_thread;
     std::atomic<bool> m_alive{false};
     std::atomic<std::uint64_t> m_epoch{0};
@@ -95,6 +89,8 @@ private:
     wxSize m_video_size = wxDefaultSize;
     std::function<void(const wxImage&, wxSize)> m_frame_sink;
     std::function<void(Status)> m_on_status;
+    bool m_paused = false;
+    // Since the camera started, or came back from a pause.
     bool m_has_frame = false;
     std::chrono::steady_clock::time_point m_last_frame_time{};
 };

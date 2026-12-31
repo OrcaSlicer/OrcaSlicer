@@ -7,8 +7,8 @@
 namespace Slic3r
 {
 
-// Orca: the heater of a filament box that a printer agent other than Bambu's reports (a Qidi Box), from the status
-// report's "filament_box_heaters". Its target is set directly, like the bed's, unlike an AMS drying program.
+// Orca: the heater of a filament box, from the OPCP status field "filament_box_heaters". Its target is set
+// directly, like the bed's, unlike an AMS drying program.
 struct DevFilamentBoxHeater
 {
     int id          = 0; // the agent's id for it, sent back with a target

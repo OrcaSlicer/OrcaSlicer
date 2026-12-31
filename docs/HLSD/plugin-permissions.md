@@ -141,7 +141,8 @@ capability name, scoped filesystem roots and operation-root frames, then install
 current call's values. The trampoline machinery opens this scope for every C++ to Python
 capability call; the Script worker opens it for the whole invocation, including an async
 suspension, and the `_thread.start_new_thread` shim re-establishes it inside a thread the
-plugin creates. Events raised while no plugin scope is active are allowed and not
+plugin creates. The printer-agent file worker opens it for each synchronous `files_*` hook
+invocation. Events raised while no plugin scope is active are allowed and not
 attributed. Module import and `register_capabilities` run without such a scope.
 
 ### Decision order
@@ -214,9 +215,10 @@ sidecar show the absolute scope it covers.
 
 An event that is not covered by a saved grant or an implicit rule is either put to the
 user or denied. If the caller is on the wx main thread and no audit prompt is active, the
-modal runs inline. Otherwise, as on the Script workflow, the plugin-load worker, or the
-slicing worker, the current event is denied and the prompt is queued for the GUI thread. A
-plugin's tool call without the tools grant takes the same path from its Script worker.
+modal runs inline. Otherwise, as on the Script workflow, the plugin-load worker, the
+printer-agent file worker, or the slicing worker, the current event is denied and the prompt is
+queued for the GUI thread. A plugin's tool call without the tools grant takes the same path from
+its Script worker.
 `AuditPromptQueue` serializes runtime prompts, one-time recursive-delete consent, and
 load-time declarations, so at most one is shown at a time,
 including during a modal dialog's nested event loop. An event raised inside that loop is
@@ -486,8 +488,9 @@ never treated as an opt-out.
   entry no longer authorizes: the matcher requires an absolute tree root, so the entry must
   be re-entered as an absolute path to take effect.
 - **An off-main-thread prompt denies the current event.** A persistable grant is saved
-  only if the user later accepts, so the first attempt from a worker fails with
-  `PermissionError`; a later attempt can succeed after approval. A recursive-delete consent is
+  only if the user later accepts, so the first attempt from a worker (Script, plugin-load,
+  slicing or printer-agent file worker) fails with `PermissionError`; a later attempt can succeed
+  after approval. A recursive-delete consent is
   instead kept as a short-lived, single-use retry approval bound to the plugin and canonical
   target, valid for the next matching attempt within one minute after approval, and is never
   persisted. Duplicate prompts for the same plugin and target are not posted.

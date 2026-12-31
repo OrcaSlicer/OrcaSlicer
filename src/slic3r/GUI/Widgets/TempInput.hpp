@@ -16,6 +16,7 @@
 #include <wx/stattext.h>
 #include "StaticBox.hpp"
 
+#include <optional>
 #include <unordered_set>
 
 class wxDC;
@@ -38,6 +39,8 @@ class TempInput : public wxNavigationEnabled<StaticBox>
 
     bool           m_read_only{false};
     bool           m_on_changing {false};
+    // The text Enter sent since the field took the focus: leaving the field sends it only if it changed after.
+    std::optional<wxString> m_sent_on_enter;
     wxSize         labelSize;
     ScalableBitmap normal_icon;
     ScalableBitmap actice_icon;
@@ -54,11 +57,20 @@ class TempInput : public wxNavigationEnabled<StaticBox>
     int  min_temp     = 0;
     std::unordered_set<int> additional_temps;
     bool warning_mode = false;
-    TempInputType m_input_type;
+    TempInputType m_input_type = TEMP_OF_NORMAL_TYPE;
+    wxString      m_display_id_text; // optional badge (T1, T2, ...) beside the icon
     wxString      m_badge_text;        // TEMP_OF_TOOLHEAD_NOZZLE_TYPE only
     bool          m_badge_active{false};
     int           m_extruder_id{0};
     wxString      m_settled_text; // the target last shown or sent; the text differs while the user is typing another
+
+    // Badge shown over the round icon: L/R for Bambu's main/deputy nozzle, or the explicit tool id.
+    wxString badge_text() const;
+    bool     has_tool_id_badge() const
+    {
+        return m_input_type == TEMP_OF_NORMAL_TYPE && !m_display_id_text.IsEmpty();
+    }
+    int      badge_width(wxDC &dc) const;
 
     int              padding_left    = 0;
     static const int TempInputWidth  = 200;
@@ -108,7 +120,6 @@ public:
     void SetCurrTemp(int temp);
     void SetCurrTemp(wxString temp);
     void SetCurrType(TempInputType type);
-    TempInputType GetCurrType(){return m_input_type;};
 
     // TEMP_OF_TOOLHEAD_NOZZLE_TYPE: the badge text ("T1"), and the toolhead's id, which wxCUSTOMEVT_SET_TEMP_FINISH carries
     void SetBadgeText(const wxString& text);
@@ -137,6 +148,8 @@ public:
     int get_max_temp() { return max_temp; }
     int get_min_temp() const { return min_temp; }
     void SetLabel(const wxString &label) override;
+    // Tool identity shown in the round badge (for printers with more than two toolheads).
+    void SetDisplayIdText(const wxString &text);
 
     void SetTextColor(StateColor const &color);
 
@@ -172,7 +185,6 @@ private:
 	void messureMiniSize();
     void messureSize();
     // The width the badge or round icon takes before the current temperature, without the gap after it
-    int  badge_width(wxDC& dc) const;
 
     // some useful events
     void mouseMoved(wxMouseEvent &event);

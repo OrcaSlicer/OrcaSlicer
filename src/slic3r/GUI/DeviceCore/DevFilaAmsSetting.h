@@ -89,7 +89,6 @@ public:
 
     // setters
     void Reset();
-    void ParseFirmwareSwitch(const nlohmann::json& j);
 
 private:
     DevFilaSystem* m_owner = nullptr;

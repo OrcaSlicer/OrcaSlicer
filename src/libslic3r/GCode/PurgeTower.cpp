@@ -338,6 +338,10 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
                 }
             }
             layer_tools.wiping_extrusions().ensure_perimeters_infills_order(print);
+            // Smooth timelapse wipes the nozzle on the tower after every frame, so the tower goes on
+            // above the last toolchange, up to the last layer.
+            if (print.enable_timelapse_print())
+                continue;
             if (&layer_tools == &data.tool_ordering.back() || (&layer_tools + 1)->wipe_tower_partitions == 0)
                 break;
         }
@@ -357,6 +361,9 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     // Unload the current filament over the purge tower.
     coordf_t layer_height = print.objects().front()->config().layer_height.value;
     bool generate_final_purge = true;
+    // Smooth timelapse prints a tower for one filament too. One that changed no tools leaves the filament
+    // loaded at the end, as a single-filament print without a tower does.
+    const bool nothing_to_unload = print.enable_timelapse_print() && wipe_tower.get_number_of_toolchanges() == 0;
     if (data.tool_ordering.back().wipe_tower_partitions > 0) {
         // The wipe tower goes up to the last layer of the print.
         if (wipe_tower.layer_finished()) {
@@ -367,11 +374,12 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
         } else {
             // There is yet enough space at this layer of the wipe tower for the final purge.
         }
-    } else if (config.single_extruder_multi_material) {
-        // The tower stops below the last print layer, but a single-extruder MMU still has to unload the last
-        // filament. Unload at the object's top layer so the nozzle doesn't descend into the part on its way
-        // to the tower.
-        wipe_tower.set_layer(float(data.tool_ordering.back().print_z), float(layer_height), 0, false, true);
+    } else if (config.single_extruder_multi_material && !nothing_to_unload) {
+        // The toolchanges stop below the last print layer, but a single-extruder MMU still has to unload the
+        // last filament. Unload at the object's top layer so the nozzle doesn't descend into the part on its
+        // way to the tower. With smooth timelapse the tower itself reaches that layer, so unload one above it.
+        const coordf_t unload_z = data.tool_ordering.back().print_z + (print.enable_timelapse_print() ? layer_height : 0.);
+        wipe_tower.set_layer(float(unload_z), float(layer_height), 0, false, true);
     } else {
         // The wipe tower does not reach the last print layer and nothing needs unloading: without SEMM the
         // final purge only rams, with no retraction or parking, so it would just extrude in mid-air.

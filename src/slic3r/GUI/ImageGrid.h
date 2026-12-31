@@ -14,6 +14,7 @@
 #include <string>
 #include <cstddef>
 #include <utility>
+#include <vector>
 #include <wx/gdicmn.h>
 #include <wx/colour.h>
 #include <wx/window.h>
@@ -30,6 +31,19 @@ class Label;
 class PrinterFileSystem;
 
 wxDECLARE_EVENT(EVT_ITEM_ACTION, wxCommandEvent);
+
+// What a card's button asks for in EVT_ITEM_ACTION's int, with the card's index, or -1 for the
+// selection, in its extra long: a delete, a file card's second and third buttons (a model's Print and
+// Download, a video's Download, Play and Open Folder, a download's Cancel and Retry), and in an OPCP
+// printer's model view a file's move and a folder's opening and removal.
+enum ImageGridAction {
+    ITEM_ACTION_DELETE        = 0,
+    ITEM_ACTION_SECOND        = 1,
+    ITEM_ACTION_THIRD         = 2,
+    ITEM_ACTION_MOVE          = 3,
+    ITEM_ACTION_OPEN_FOLDER   = 4,
+    ITEM_ACTION_DELETE_FOLDER = 5,
+};
 
 namespace Slic3r {
 
@@ -60,6 +74,23 @@ public:
 
     void ShowDownload(bool show);
 
+    // Whether a model file's card offers Move and a folder's card Delete folder.
+    void ShowStorageActions(bool move, bool delete_folder);
+
+    // The cards as automation reads and presses them, by their place in the file list: each file's name (a
+    // year's or a month's card, the date it shows), whether it is selected, and the buttons its hover bar
+    // shows, which a press acts on as a click does.
+    size_t        ItemCount() const;
+    std::string   ItemName(size_t index) const;
+    bool          ItemSelected(size_t index) const;
+    bool          ItemIsFolder(size_t index) const;
+    wxArrayString ItemActions(size_t index) const;
+    // Does what a click on the card's button `label` does; false when the card shows no such button.
+    bool          PressItemAction(size_t index, const wxString &label);
+    // Does what a click on the card does: toggles its selection while selecting, else opens its group or
+    // its folder.
+    void          ClickItem(size_t index);
+
 public:
     void Rescale();
 
@@ -75,6 +106,19 @@ protected:
     void UpdateFocusRange();
 
     std::pair<int, size_t> HitTest(wxPoint const &pt);
+
+    struct CardButton
+    {
+        wxString label;
+        int      action; // an ImageGridAction
+    };
+
+    // The action of the hovered `button` of the card at `index`, or -1 when it draws no such button.
+    int ButtonAction(size_t index, int button) const;
+
+    // The buttons the card at `index` draws when hovered, left to right, the text its bar shows
+    // otherwise, and the bar's colour state. Only a card of the file list without groups draws them.
+    std::vector<CardButton> CardButtons(size_t index, wxString *idle_text = nullptr, int *states = nullptr) const;
 
 protected:
 
@@ -139,6 +183,8 @@ private:
 
     bool m_selecting = false;
     bool m_show_download = false;
+    bool m_show_move = false;
+    bool m_show_delete_folder = false;
 
     enum HitType {
         HIT_NONE,

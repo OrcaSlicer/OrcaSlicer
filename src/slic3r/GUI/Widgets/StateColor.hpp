@@ -31,6 +31,7 @@ public:
     static double GetLightness(const wxColour& color);
     static wxColour SetLightness(const wxColour& color, double lightness);
     static wxColour LightenDarkenColor(const wxColour& color, int amount);
+    static wxColour BlendColour(const wxColour& foreground, const wxColour& background, double foreground_weight);
     static double GetColorDifference(const wxColour& c1, const wxColour& c2);
     static double LAB_Delta_E(const wxColour& c1, const wxColour& c2);
 

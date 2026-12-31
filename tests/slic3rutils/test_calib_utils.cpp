@@ -29,10 +29,11 @@
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/Utils/CalibUtils.hpp"
 
-#include <nlohmann/json.hpp>
+#include "device_report_helpers.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
+using namespace Slic3r::test;
 
 TEST_CASE("Auto Flow Dynamics gives each filament the ID of the object it prints", "[CalibUtils]")
 {
@@ -81,16 +82,11 @@ TEST_CASE("Auto Flow Dynamics gives each filament the ID of the object it prints
 TEST_CASE("A calibration is refused for a hotend pulled from its dock", "[CalibUtils][H3C]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
-    DevNozzleSystemParser::ParseV2_0(nlohmann::json::parse(R"({
-        "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
-        "nozzle": {
-            "exist": 65536, "hc": 511,
-            "info": [
-                {"addr_id": 0, "id": 16, "diameter": 0.4, "type": "HS01", "stat": 160},
-                {"addr_id": 1, "id": 17, "diameter": 0.4, "type": "HS01", "stat": 160}
-            ]
-        }
-    })"), obj.GetNozzleSystem());
+    set_rack_topology(obj, true, 7);
+    auto nozzle = opcp_nozzle_report({{0, 16}, {1, 17}});
+    nozzle["racks"][0]["positions"][1] =
+        {{"id", 1}, {"occupied", false}, {"connected", true}};
+    parse_device_report(obj, nozzle, 1, -1);
     REQUIRE(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
 
     CalibInfo info;
@@ -117,10 +113,8 @@ TEST_CASE("The auto Flow Dynamics template has an object for each slot of a rack
     CHECK(CalibUtils::get_auto_pa_object_num(obj) == 4);
     CHECK(object_count() == 4);
 
-    DevNozzleSystemParser::ParseV2_0(nlohmann::json::parse(R"({
-        "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
-        "nozzle": { "exist": 65536, "hc": 511, "info": [ {"addr_id": 0, "id": 16, "diameter": 0.4, "type": "HS01", "stat": 160} ] }
-    })"), obj.GetNozzleSystem());
+    set_rack_topology(obj, true, 7);
+    parse_device_report(obj, opcp_nozzle_report({{0, 16}}), 1, -1);
     REQUIRE(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
     CHECK(CalibUtils::get_auto_pa_object_num(obj) == 34);
     CHECK(object_count() == 34);

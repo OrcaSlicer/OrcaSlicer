@@ -2,6 +2,7 @@
 #include "CalibrationBuiltinsHelpers.hpp"
 #include "CalibrationInterface.hpp"
 #include "Operations/Outcome.hpp"
+#include "CalibUtils.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
@@ -99,7 +100,7 @@ Ops::Outcome<Ops::Done> CalibMaxVolSpeed::prepare(Plater& plater, const Calib_Pa
     obj_cfg.set_key_value("brim_width", new ConfigOptionFloat(5.0));
     obj_cfg.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
     obj_cfg.set_key_value("precise_z_height", new ConfigOptionBool(false));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
     print_config->set_key_value("spiral_starting_flow_ratio", new ConfigOptionFloat(1));
     print_config->set_key_value("max_volumetric_extrusion_rate_slope", new ConfigOptionFloat(0));

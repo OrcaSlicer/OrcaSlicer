@@ -171,6 +171,11 @@ protected:
     wxStaticLine*          m_amshub_line_above = nullptr;
     uiDeviceUpdateVersion* m_amshub_version = nullptr;
 
+    /* the other modules an OPCP printer marks visible, a version row each (update_extra_modules) */
+    wxStaticLine*                       m_extra_modules_line_above = nullptr;
+    wxBoxSizer*                         m_extra_modules_sizer = nullptr;
+    std::vector<uiDeviceUpdateVersion*> m_extra_module_rows;
+
     /* nozzle rack (H2C induction hotend rack) — opens wgtDeviceNozzleRackUpgradeDlg */
     wxBoxSizer*     m_nozzle_rack_sizer = nullptr;
     wxStaticBitmap* m_nozzle_rack_img = nullptr;
@@ -206,6 +211,9 @@ protected:
     ScalableBitmap upgrade_yellow_icon;
     int last_status = -1;
     std::string last_status_str = "";
+    // The err_code the finished-update text was last decided from, so a failure reported only as a
+    // dis_state with a changed err_code is shown too.
+    int last_upgrade_err_code = -1;
 
     std::string m_last_laser_product_name = "";
 
@@ -241,17 +249,9 @@ public:
     void on_consisitency_upgrade_firmware(wxCommandEvent &event);
 
     MachineObject *m_obj{nullptr};
-    FirmwareInfo  m_ota_info;
     FirmwareInfo  m_ams_info;
 
     bool is_upgrading = false;
-
-    enum PanelType {
-        ptUndef,
-        ptPushPanel,
-        ptOtaPanel,
-        ptAmsPanel,
-    }panel_type;
 
 private:
     void createAirPumpWidgets(wxBoxSizer* main_left_sizer);
@@ -262,6 +262,7 @@ private:
     void createRotaryWidgets(wxBoxSizer* main_left_sizer);      // Orca: accessory firmware version display
     void createExhaustFan(wxBoxSizer* main_left_sizer);         // Orca: accessory firmware version display
     void createAmshubWidgets(wxBoxSizer* main_left_sizer);      // Orca: accessory firmware version display
+    void createExtraModuleWidgets(wxBoxSizer* main_left_sizer);
     void createNozzleRackWidgets(wxBoxSizer* main_left_sizer);
 
     void update_air_pump(MachineObject* obj);
@@ -272,6 +273,7 @@ private:
     void update_rotary(MachineObject* obj);                     // Orca: accessory firmware version display
     void update_exhaustfan(MachineObject* obj);                 // Orca: accessory firmware version display
     void update_amshub(MachineObject* obj);                     // Orca: accessory firmware version display
+    void update_extra_modules(MachineObject* obj);
     void update_nozzle_rack(MachineObject* obj);
 
     void show_air_pump(bool show = true);

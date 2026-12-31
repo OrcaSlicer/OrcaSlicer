@@ -223,6 +223,11 @@ public:
 
 
 
+// Asks whether to delete an OPCP printer's oldest timelapse videos, the room its timelapse storage
+// lacks for a print's video (OPCP 08, Timelapse storage): wxID_YES to delete them and print, wxID_NO to
+// print without deleting, wxID_CANCEL to print nothing.
+int ask_to_delete_oldest_timelapse_videos(wxWindow* parent);
+
 class PrinterMsgPanel : public wxPanel
 {
 public:

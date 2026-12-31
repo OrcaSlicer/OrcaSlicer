@@ -78,9 +78,12 @@ A granted prompt saves the target for a persistent category. A denied or unanswe
 `PermissionError` in the plugin.
 
 **Off the main thread the current event is denied and the prompt is queued.** The Script worker,
-the plugin-load worker and the slicing worker are not the UI thread, so the first attempt fails
-with `PermissionError` even when the user later says Yes; retry after approval and the saved grant
-applies. Recursive delete consent is one-time and bound to a matching retry within one minute.
+the plugin-load worker, the printer-agent file worker and the slicing worker are not the UI thread,
+so the first attempt fails with `PermissionError` even when the user later says Yes; retry after
+approval and the saved grant applies. Recursive delete consent is one-time and bound to a matching
+retry within one minute. Printer-agent `files_*` hooks run on that file worker, so network or
+filesystem work started inside a hook follows the same first-attempt-denied/retry rule;
+`supports_feature()` runs on the caller/UI thread and must not do network or blocking I/O.
 
 ## Scripts are not plugins
 

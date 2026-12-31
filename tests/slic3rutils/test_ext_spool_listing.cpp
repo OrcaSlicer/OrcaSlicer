@@ -18,6 +18,9 @@
 
 #include <wx/timer.h>
 
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevFilaBlackList.h"
@@ -25,6 +28,7 @@
 #include "slic3r/GUI/DeviceCore/DevMapping.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
+#include "slic3r/Utils/BBLPrinterAgent.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -77,22 +81,44 @@ void load_h3c_report(MachineObject& obj, int hotend_8_snow = 63488)
     for (int slot = 0; slot < 9; ++slot)
         print["ams"]["ams"][0]["tray"].push_back(json{{"id", std::to_string(slot)}});
 
-    DevNozzleSystemParser::ParseV2_0(device, obj.GetNozzleSystem());
-    DevFilaSystemParser::ParseV1_0(print, &obj, obj.GetFilaSystem().get(), false);
+    device["extruder"] = {
+        {"state", 1},
+        {"info", json::array({json{
+            {"id", 0}, {"temp", 0}, {"info", 0}, {"hnow", 0},
+            {"snow", 65535}, {"star", 65535}, {"spre", 65535}
+        }})}
+    };
+    print.update({{"command", "push_status"}, {"msg", 0},
+                  {"sequence_id", "1"}, {"device", device}});
+    print["vir_slot"] = json::array();
+    for (int id = 255; id >= 247; --id) {
+        json tray{{"id", std::to_string(id)}};
+        if (id >= 247 && id <= 249) {
+            tray["tray_type"] = "TPU";
+            tray["tray_info_idx"] = id == 248 ? "OFdcTYDD" : "OFgbpcy9";
+            tray["tray_color"] = "112233FF";
+        }
+        print["vir_slot"].push_back(tray);
+    }
 
-    // Only the ids go through the parser (its filament id lookup needs the running app); the loaded spools keep
-    // the filament ids the printer reported for them.
-    obj.vt_slot = ext_spools_with_ids(obj, {"255", "254", "253", "252", "251", "250", "249", "248", "247"});
-    obj.get_vt_slot("247")->setting_id = "OFgbpcy9";
-    obj.get_vt_slot("248")->setting_id = "OFdcTYDD"; // Bambu TPU 75A (2.85mm)
-    obj.get_vt_slot("249")->setting_id = "OFgbpcy9";
+    BBLPrinterAgent agent;
+    obj.printer_agent_id = agent.get_agent_info().id;
+    const auto result = agent.ingest_opcp(
+        obj.get_dev_id(), "lan", json{{"print", print}}.dump());
+    REQUIRE(result.status == 0);
+    REQUIRE(result.accepted);
+    REQUIRE_FALSE(result.envelopes.empty());
+    for (const auto& envelope : result.envelopes)
+        REQUIRE(obj.parse_json("lan", envelope) == 0);
 }
 
 } // namespace
 
 TEST_CASE("Only the external spool a rack hotend is fed from is offered for mapping", "[DevFilaSystem][H3C]")
 {
-    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    AppConfig config;
+    DeviceManager manager(nullptr, false, &config);
+    MachineObject obj(&manager, nullptr, "test", "test_dev", "127.0.0.1");
     load_h3c_report(obj);
 
     const DevNozzleSystem& system = *obj.GetNozzleSystem();
@@ -120,7 +146,9 @@ TEST_CASE("Only the external spool a rack hotend is fed from is offered for mapp
 
 TEST_CASE("A rack printer whose hotends are all fed from the AMS offers no external spool", "[DevFilaSystem][H3C]")
 {
-    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    AppConfig config;
+    DeviceManager manager(nullptr, false, &config);
+    MachineObject obj(&manager, nullptr, "test", "test_dev", "127.0.0.1");
     load_h3c_report(obj, 0x2007); // hotend 8 fed from AMS 32 slot 7 instead of its bypass
 
     const auto ids = obj.GetFilaSystem()->GetMappableExtSpoolIds();
@@ -155,7 +183,9 @@ TEST_CASE("Without a direct-connected rack, every reported external spool is off
 // What the Send dialog checks once a filament is mapped to the bypass spool of dock 8 (ams_id 248, slot 0).
 TEST_CASE("A filament mapped to a rack hotend's external spool passes the Send dialog's checks as external", "[DevFilaSystem][H3C]")
 {
-    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    AppConfig config;
+    DeviceManager manager(nullptr, false, &config);
+    MachineObject obj(&manager, nullptr, "test", "test_dev", "127.0.0.1");
     load_h3c_report(obj);
     const DevNozzleSystem& system = *obj.GetNozzleSystem();
 
@@ -188,15 +218,23 @@ TEST_CASE("A filament mapped to a rack hotend's external spool passes the Send d
     CHECK(system.GetRackPositionByBindSlot({248, 0}) == 7);
     REQUIRE(system.GetNozzleByAddrId(7).has_value());
     const NozzleFlowType flow = system.GetNozzleByAddrId(7)->GetNozzleFlowType();
+    CHECK(flow == NozzleFlowType::T_FLOW);
+    CHECK(DevNozzle::ToNozzleVolumeType(flow) == NozzleVolumeType::nvtTPU285);
+    CHECK(DevNozzle::ToNozzleFlowType(NozzleVolumeType::nvtTPU285) == flow);
+    CHECK(DevNozzle::GetNozzleFlowTypeString(flow) == "TPU285");
+    CHECK(DevNozzle::ToNozzleFlowString(flow) == "TPU285");
     CHECK(system.IsMatchingHotendAt(7, flow, 0.4f));
     CHECK_FALSE(system.IsMatchingHotendAt(7, flow, 0.6f));
+    CHECK(system.GetNozzleGroups().size() == 2);
 }
 
 // Send warns when one hotend prints from both an external spool and an AMS slot. On a direct-connected rack each slot
 // feeds one rack position: AMS slot n and external spool 255 - n feed hotend n + 1.
 TEST_CASE("The external and AMS mix warning is per hotend on a direct-connected rack", "[DevMapping][H3C]")
 {
-    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    AppConfig config;
+    DeviceManager manager(nullptr, false, &config);
+    MachineObject obj(&manager, nullptr, "test", "test_dev", "127.0.0.1");
     load_h3c_report(obj);
 
     const FilamentInfo ext_3  = mapped_to(1, "253", "0"); // 3-Ext

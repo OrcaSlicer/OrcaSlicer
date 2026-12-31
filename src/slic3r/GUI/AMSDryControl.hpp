@@ -202,6 +202,9 @@ private:
         std::unordered_map<std::string, std::string> m_filament_type;
         std::unordered_map<std::string, int> m_dry_temp;
         std::unordered_map<std::string, int> m_dry_time;
+        // The serial of the unit each setting was remembered for: an OPCP id can name another unit
+        // later, whose drying is not this one's.
+        std::unordered_map<std::string, std::string> m_serial;
     } m_dry_setting;
 
     struct {

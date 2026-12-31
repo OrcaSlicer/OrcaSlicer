@@ -18,7 +18,7 @@ class SnapmakerPrinterAgent final : public MoonrakerPrinterAgent
 {
 public:
     explicit SnapmakerPrinterAgent(std::string log_dir);
-    ~SnapmakerPrinterAgent() override = default;
+    ~SnapmakerPrinterAgent() override { shutdown(); }
 
     // Public so the tests can check the trays parse_filament_status() returns.
     using MoonrakerPrinterAgent::AmsTrayData;
@@ -26,7 +26,10 @@ public:
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
 
-    bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    int command_start_camera(std::string dev_id) override;
+
+    // Records that the Device tab is showing the camera, which keeps the stock firmware's picture current
+    std::string get_camera_url() const override;
 
     // Pick the filament_id of the closest visible base preset for a spool's vendor, type, sub type
     // and colour. Static so the matcher can be exercised without a printer.
@@ -45,9 +48,6 @@ public:
 
     // Combine filament_type + filament_sub_type into a unified type string
     static std::string combine_filament_type(const std::string& type, const std::string& sub_type);
-
-    // Records that the Device tab is showing the camera, which keeps the stock firmware's picture current
-    std::string get_camera_url() const override;
 
     // The stock firmware's camera picture, which it renews only while asked to
     static constexpr const char* STOCK_CAMERA_PATH = "/server/files/camera/monitor.jpg";
@@ -71,13 +71,9 @@ protected:
     std::vector<CameraInfo>     fetch_cameras(const std::string& base_url, const std::string& api_key,
                                               const std::function<bool()>& cancelled) const override;
     std::vector<nlohmann::json> take_ws_requests() override;
-    void                        refresh_filament_info(const nlohmann::json& lane_data) override;
     void                        on_status_stream_connected() override;
 
 private:
-    // Shows the trays of a print_task_config + filament_detect status; false when it has no usable print_task_config
-    bool apply_filament_status(const nlohmann::json& status);
-
     mutable std::atomic<std::chrono::steady_clock::rep> m_camera_watched{0};
     std::chrono::steady_clock::time_point               m_camera_requested{}; // the status stream's thread only
 };

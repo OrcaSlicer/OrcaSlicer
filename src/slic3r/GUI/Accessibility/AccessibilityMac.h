@@ -24,8 +24,9 @@ namespace Accessibility {
 // The NSAccessibility role an element advertises. Add values here as more custom
 // widgets are exposed. Keep in sync with role_string() in AccessibilityMac.mm.
 enum class Role {
-    Button,   // NSAccessibilityButtonRole
-    Checkbox, // NSAccessibilityCheckBoxRole
+    Button,      // NSAccessibilityButtonRole
+    Checkbox,    // NSAccessibilityCheckBoxRole
+    RadioButton, // NSAccessibilityRadioButtonRole
 };
 
 // How a wxWindow should be exposed to assistive technologies.
@@ -34,6 +35,7 @@ struct Descriptor {
     // Accessible name. When empty, the window's tooltip is used so icon-only controls
     // still get a name.
     wxString name;
+    bool checked = false;
     // Default action invoked when the assistive technology activates the element. Stored
     // as a block on the window's NSView (see detach()) and may capture the widget's
     // `this`. Ignored for native controls, which have their own press action.

@@ -16,6 +16,11 @@
 #include <string>
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/PresetBundle.hpp"
+#include "IPrinterAgent.hpp"
+#include "slic3r/Utils/Http.hpp"
+#include <wx/filedlg.h>
 
 #include "DeviceCore/DevManager.h"
 
@@ -73,7 +78,32 @@ ConnectPrinterDialog::ConnectPrinterDialog(wxWindow *parent, wxWindowID id, cons
 
     sizer_top->Add(sizer_connect);
 
-    sizer_top->Add(0, FromDIP(35));
+    sizer_top->Add(0, FromDIP(20));
+    auto* cafile_label = new Label(this, _L("HTTPS CA File"));
+    sizer_top->Add(cafile_label, 0, wxBOTTOM, FromDIP(4));
+
+    auto* cafile_sizer = new wxBoxSizer(wxHORIZONTAL);
+    // TextInput supplies the theme-aware background, text and border colors.
+    m_input_cafile = new TextInput(this, wxEmptyString);
+    m_input_cafile->SetMinSize(wxSize(FromDIP(260), FromDIP(28)));
+    m_input_cafile->SetMaxSize(wxSize(FromDIP(260), FromDIP(28)));
+    cafile_sizer->Add(m_input_cafile, 1, wxALIGN_CENTER_VERTICAL);
+    m_button_cafile = new Button(this, _L("Browse") + " ...");
+    m_button_cafile->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    m_button_cafile->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        const auto filemasks = _L("Certificate files (*.crt, *.pem)|*.crt;*.pem|All files|*.*");
+        wxFileDialog dialog(this, _L("Open CA certificate file"), "", "", filemasks,
+                            wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+        if (dialog.ShowModal() == wxID_OK)
+            m_input_cafile->GetTextCtrl()->SetValue(dialog.GetPath());
+    });
+    cafile_sizer->Add(m_button_cafile, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
+    sizer_top->Add(cafile_sizer);
+    m_cafile_hint = new Label(this, _L("HTTPS CA file is optional. It is only needed if you use HTTPS with a self-signed certificate."));
+    m_cafile_hint->Wrap(FromDIP(440));
+    sizer_top->Add(m_cafile_hint, 0, wxTOP, FromDIP(4));
+
+    sizer_top->Add(0, FromDIP(25));
 
     m_staticText_hints = new wxStaticText(this, wxID_ANY, _L("You can find it in \"Settings > Network > Access code\"\non the printer, as shown in the figure:"), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_hints->SetFont(Label::Body_15);
@@ -97,6 +127,7 @@ ConnectPrinterDialog::ConnectPrinterDialog(wxWindow *parent, wxWindowID id, cons
     main_sizer->Add(sizer_top);
 
     this->SetSizerAndFit(main_sizer);
+    main_sizer->SetSizeHints(this);
     this->Layout();
     CentreOnParent();
 
@@ -160,7 +191,34 @@ void ConnectPrinterDialog::init_bitmap()
 void ConnectPrinterDialog::set_machine_object(MachineObject* obj)
 {
     m_obj = obj;
+    const bool bbl_agent = is_bbl_agent();
+    const bool editable = bbl_agent || Http::ca_file_supported();
+    m_input_cafile->Enable(editable);
+    m_button_cafile->Enable(editable);
+    m_cafile_hint->SetLabel(editable ? _L("HTTPS CA file is optional. It is only needed if you use HTTPS with a self-signed certificate.") :
+                                      _L("This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."));
+    m_cafile_hint->Wrap(FromDIP(440));
+    wxString ca_file;
+    if (bbl_agent) {
+        if (m_obj)
+            ca_file = from_u8(m_obj->get_ca_file());
+    } else if (wxGetApp().preset_bundle) {
+        const auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        if (config.has("printhost_cafile"))
+            ca_file = from_u8(config.opt_string("printhost_cafile"));
+    }
+    m_input_cafile->GetTextCtrl()->ChangeValue(ca_file);
     init_bitmap();
+    GetSizer()->SetSizeHints(this);
+}
+
+bool ConnectPrinterDialog::is_bbl_agent() const
+{
+    std::string agent_id = m_obj ? m_obj->printer_agent_id : std::string();
+    if (agent_id.empty())
+        if (DeviceManager* dev = wxGetApp().getDeviceManager())
+            agent_id = dev->get_current_printer_agent_id();
+    return agent_id.empty() || agent_id == BBL_PRINTER_AGENT_ID;
 }
 
 void ConnectPrinterDialog::on_input_enter(wxCommandEvent& evt)
@@ -172,15 +230,24 @@ void ConnectPrinterDialog::on_input_enter(wxCommandEvent& evt)
 void ConnectPrinterDialog::on_button_confirm(wxCommandEvent &event)
 {
     wxString code = m_textCtrl_code->GetTextCtrl()->GetValue();
-    if (code.empty() && (!m_obj || m_obj->printer_agent_id != MOONRAKER_PRINTER_AGENT_ID))
-        code = "88888888";
+    // Validate only what the user typed; the no-key sentinel is applied afterwards (it contains
+    // non-alphanumeric characters, so it must not go through this check).
     for (char c : code) {
         if (!(('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z'))) {
             show_error(this, _L("Invalid input"));
             return;
         }
     }
+    if (code.empty())
+        code = NO_API_KEY_SENTINEL;
+    const std::string ca_file = into_u8(m_input_cafile->GetTextCtrl()->GetValue().Strip(wxString::both));
+    if (!is_bbl_agent() && Http::ca_file_supported() && wxGetApp().preset_bundle) {
+        auto& config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+        config.opt_string("printhost_cafile") = ca_file;
+    }
     if (m_obj) {
+        if (is_bbl_agent())
+            m_obj->set_ca_file(ca_file, false);
         m_obj->set_access_code(code.ToStdString());
     }
     EndModal(wxID_OK);
@@ -194,6 +261,12 @@ void ConnectPrinterDialog::on_dpi_changed(const wxRect &suggested_rect)
     m_textCtrl_code->GetTextCtrl()->SetMinSize(wxSize(-1, FromDIP(22)));
 
     m_button_confirm->Rescale(); // ORCA No need to set style again
+    m_button_cafile->Rescale();
+    m_input_cafile->Rescale();
+    m_input_cafile->SetMinSize(wxSize(FromDIP(260), FromDIP(28)));
+    m_input_cafile->SetMaxSize(wxSize(FromDIP(260), FromDIP(28)));
+    m_cafile_hint->Wrap(FromDIP(440));
+    GetSizer()->SetSizeHints(this);
     
     Layout();
     this->Refresh();

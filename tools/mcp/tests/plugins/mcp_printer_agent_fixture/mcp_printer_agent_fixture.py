@@ -114,6 +114,7 @@ class FixturePrinterAgent(orca.printer_agent.PrinterAgentBase):
                         "gcode_state": "IDLE",
                         "sdcard": True,
                         "device": {"type": 1},
+                        "vir_slot": [{"id": "255"}],
                     }
                 }))
             return 0

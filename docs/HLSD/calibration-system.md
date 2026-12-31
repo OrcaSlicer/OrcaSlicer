@@ -3,7 +3,7 @@
 The calibration registry identifies calibrations by stable namespaced
 identifiers and providers, independently of their translated names.
 `CalibrationBuiltins` registers nine desktop project calibrations, two
-printer-connected wizard pages and two device dialogs. Runtime providers use
+printer-connected wizard pages and one device dialog. Runtime providers use
 the same registry and workflow interfaces.
 
 Each registration carries exactly one workflow: `ProjectCalibration`,
@@ -107,22 +107,15 @@ the originating page even if tabs change.
 `DeviceCalibration` provides dialog construction, machine updates and
 presentation. `device_dialogs()` enumerates registered device workflows.
 `StatusPanel` keys its cached dialog slots by calibration identifier and
-routes its existing hardware calibration button and AMS extrusion-calibration
-event through `activate_calibration_session()` using their fixed registration
-identifiers and the shared `activate_device` callback. Device registration
-does not create a control, a Calibration menu item or a hosted wizard page.
+routes its existing hardware calibration button through
+`activate_calibration_session()` using its fixed registration identifier and
+the shared `activate_device` callback. Device registration does not create a
+control, a Calibration menu item or a hosted wizard page.
 
 The device Calibration button activates the hardware calibration workflow.
 Its `CalibrationDialog` presents the printer's supported calibration steps
 as options of one workflow and monitors their progress. Machine commands
 remain behind the printer-agent boundary.
-
-The AMS extrusion-calibration event handler activates the dynamic flow
-workflow. `StatusPanel` supplies the selected AMS, tray, filament identity
-and popup position. `ExtrusionCalibration::Popup()` initializes the
-filament choices and calibration steps before displaying the dialog.
-Periodic machine updates refresh progress without repeating that
-initialization.
 
 Each cached window is associated with its originating registration.
 `StatusPanel` holds a weak window reference and routes updates through the

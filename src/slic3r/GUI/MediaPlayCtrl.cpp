@@ -2,6 +2,7 @@
 #include "PrinterNetworkTypes.hpp"
 #include "WebMediaController.hpp"
 #include "IPrinterAgent.hpp"
+#include "slic3r/Utils/PrinterCommLogger.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/CheckBox.hpp"
 #include "Widgets/Label.hpp"
@@ -44,6 +45,7 @@
 #include <cstdio>
 #include <exception>
 #include <slic3r/GUI/DeviceManager.hpp>
+#include <slic3r/GUI/WebRtcMediaController.hpp>
 #include <string>
 #include "slic3r/GUI/wxMediaCtrl3.h"
 #include <wx/gdicmn.h>
@@ -84,6 +86,27 @@ static std::map<int, std::string> error_messages = {
 
 namespace Slic3r {
 namespace GUI {
+
+// Whether the active printer agent is Bambu's, whose camera streams through the Bambu path
+// rather than the agent's camera stream mode.
+static bool is_bambu_printer_agent()
+{
+    auto agent         = wxGetApp().getAgent();
+    auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    return printer_agent && printer_agent->get_agent_info().id == BBL_PRINTER_AGENT_ID;
+}
+
+// The failure code a WebRTC status sets. error_messages holds the Bambu player's codes,
+// whose 2 tells the user to reinstall the system player, so WebRTC failures use codes of
+// their own that it doesn't list: they show the network message and are retried. A busy
+// printer keeps code 1, which means the same there and stops the retries. A disabled camera
+// and a refused sign-in bring their own message and clear the retry in on_webrtc_status.
+static int webrtc_failed_code(WebRtcMediaController::Status::Code code)
+{
+    if (code == WebRtcMediaController::Status::UNAVAILABLE_BUSY)
+        return 1;
+    return 10 + static_cast<int>(code);
+}
 
 MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const wxPoint &pos, const wxSize &size)
     : wxPanel(parent, wxID_ANY, pos, size)
@@ -183,6 +206,9 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 
 MediaPlayCtrl::~MediaPlayCtrl()
 {
+    // A late snapshot failure report must not reach this object once it is gone.
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
+        web_ctrl->set_failure_callback(nullptr);
     if (m_webrtc_ctrl)
         m_webrtc_ctrl->Stop();
     m_media_ctrl->EndExternalStream();
@@ -201,6 +227,23 @@ MediaPlayCtrl::~MediaPlayCtrl()
 void MediaPlayCtrl::SetWebMediaController(IMediaController *ctrl)
 {
     m_web_ctrl = ctrl;
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl)) {
+        // The snapshot page reports when it stops receiving frames. The weak token keeps a queued
+        // report from reaching a destroyed MediaPlayCtrl.
+        web_ctrl->set_failure_callback([this, token = std::weak_ptr<int>(m_token)] {
+            if (token.expired())
+                return;
+            CallAfter([this, token] {
+                if (token.expired())
+                    return;
+                // Only a snapshot the user did not stop is a failure, and it is not reopened here.
+                if (m_last_mode != CameraStreamMode::http_snapshot || m_web_user_stopped || m_last_state == MEDIASTATE_IDLE)
+                    return;
+                m_failed_code = 3;
+                Stop(_L("Failed to load the camera stream."));
+            });
+        });
+    }
     set_active_media_controller(current_mode());
 }
 
@@ -242,9 +285,22 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+void MediaPlayCtrl::apply_camera_orientation()
+{
+    // A printer that reports none gets the plain frame, not the previous printer's turn.
+    auto agent         = wxGetApp().getAgent();
+    auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
+    m_media_ctrl->SetOrientation(orientation);
+    if (auto* web_ctrl = dynamic_cast<WebMediaController*>(m_web_ctrl))
+        web_ctrl->set_orientation(orientation);
+}
+
 void MediaPlayCtrl::update_idle_image()
 {
-    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
+    // The idle picture follows the selected printer preset's vendor.
+    PresetBundle* bundle = wxGetApp().preset_bundle;
+    if (bundle && bundle->is_bbl_vendor())
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
     else
         m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));
@@ -263,6 +319,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         m_last_mode = mode;
     }
     set_active_media_controller(mode);
+    apply_camera_orientation();
 
     const bool uses_local_camera_url = plays_agent_camera_url(mode);
     const bool uses_webrtc = mode == CameraStreamMode::webrtc;
@@ -287,6 +344,14 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         changed = machine != m_machine;
         BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::SetMachineObject webrtc: changed=" << changed
                                 << " last_state=" << m_last_state << " web_user_stopped=" << m_web_user_stopped;
+        m_url.clear();
+        m_agent_camera_url.clear();
+    } else if (!is_bambu_printer_agent()) {
+        // The active agent reports no camera stream (OPCP 08: no usable ipcam.streams entry).
+        const bool had_camera = m_camera_exists;
+        m_camera_exists = false;
+        Enable(false);
+        changed = machine != m_machine || !m_agent_camera_url.empty() || had_camera;
         m_url.clear();
         m_agent_camera_url.clear();
         m_agent_camera_orientation = {};
@@ -343,19 +408,30 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     }
 
     m_machine = machine;
-    if (!changed)
+    if (!changed) {
+        // This runs on every status update, which is what starts the retry Stop()
+        // schedules after a WebRTC stream fails; Play() itself waits for the player to be
+        // idle and the retry time to come. A stream the user stopped, or one that never
+        // started, schedules none.
+        if (uses_webrtc && m_failed_code != 0 && m_next_retry.IsValid())
+            Play();
         return;
-
-    // A genuine target switch is not a stream failure and should clear the
-    // manual-stop state before the new target is allowed to play.
-    m_web_user_stopped = false;
-    if (uses_local_camera_url) {
-        m_failed_code = 0;
-        m_failed_retry = 0;
-        m_next_retry = wxDateTime();
     }
+
+    // A genuine target switch is not a stream failure: it clears the manual-stop
+    // state, and a retry scheduled for the previous target, before the new one plays.
+    m_web_user_stopped = false;
+    m_failed_code = 0;
+    m_failed_retry = 0;
+    m_next_retry = wxDateTime();
     if (m_last_state != MEDIASTATE_IDLE)
         Stop(" ");
+    if (!uses_webrtc) {
+        if (!m_camera_exists)
+            SetStatus(obj ? _L("No camera stream is available from this printer.") : wxString(), false);
+        else
+            SetStatus("", false);
+    }
 }
 
 wxString hide_id_middle_string(wxString const &str, size_t offset = 0, size_t length = -1)
@@ -399,6 +475,7 @@ void refresh_agora_url(char const* device, char const* dev_ver, char const* chan
     device2 += dev_ver;
     device2 += "|\"agora\"|";
     device2 += channel;
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "agora_refresh", {{"request", device2}}));
     wxGetApp().getAgent()->get_camera_url(device2, [context, callback](std::string url) {
         callback(context, url.c_str());
     }, wxGetApp().get_printer_cloud_provider());
@@ -415,30 +492,37 @@ void MediaPlayCtrl::Play()
     auto agent = wxGetApp().getAgent();
 
     auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
-    const bool is_bbl = (printer_agent ? printer_agent->get_agent_info().id : "") == BBL_PRINTER_AGENT_ID;
     const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
     m_media_ctrl->SetOrientation(orientation);
     if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
         web_ctrl->set_orientation(orientation);
 
-    if (!is_bbl) {
+    if (!is_bambu_printer_agent()) {
         const bool is_webrtc = mode == CameraStreamMode::webrtc;
         const bool is_snapshot = mode == CameraStreamMode::http_snapshot;
         const bool is_http_stream = mode == CameraStreamMode::http || mode == CameraStreamMode::https || mode == CameraStreamMode::rtsp;
-        if (!is_webrtc && !is_snapshot && !is_http_stream)
-            return;
 
         auto *webrtc_ctrl = is_webrtc ? dynamic_cast<WebRtcMediaController *>(m_active_media_controller) : nullptr;
         if (is_webrtc && (!webrtc_ctrl || !m_media_ctrl)) {
             Stop(_L("Please confirm if the printer is connected."));
             return;
         }
+
+        if (!is_webrtc && (!m_camera_exists || (!is_snapshot && !is_http_stream))) {
+            m_failed_code = 0;
+            Stop(_L("No camera stream is available from this printer."));
+            return;
+        }
+        if (!is_webrtc && m_url.IsEmpty()) {
+            m_failed_code = 0;
+            Stop(_L("No camera stream is available from this printer."));
+            return;
+        }
         if (webrtc_ctrl && webrtc_ctrl->is_active())
             return;
 
         m_failed_code = 0;
-        if (!m_active_media_controller || m_machine.empty() || !IsEnabled() || !m_camera_exists ||
-            (!is_webrtc && m_url.IsEmpty())) {
+        if (!m_active_media_controller || m_machine.empty() || !IsEnabled() || !m_camera_exists) {
             Stop(_L("Please confirm if the printer is connected."));
             return;
         }
@@ -446,12 +530,12 @@ void MediaPlayCtrl::Play()
         if (is_webrtc) {
             BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play webrtc: last_state=" << m_last_state << " failed_retry=" << m_failed_retry
                                     << " shown=" << IsShownOnScreen();
-            auto channel = agent ? agent->create_camera_signaling_channel(m_machine, wxGetApp().get_printer_cloud_provider()) : nullptr;
-            if (!channel) {
+            auto connection = agent ? agent->get_printer_connection(m_machine, wxGetApp().get_printer_cloud_provider()) : nullptr;
+            if (!connection) {
                 Stop(_L("Sign in to OrcaCloud to view the camera."));
                 return;
             }
-            webrtc_ctrl->set_signalling_channel(std::move(channel));
+            webrtc_ctrl->set_connection(std::move(connection));
             m_media_ctrl->BeginExternalStream();
             m_last_state = MEDIASTATE_INITIALIZING;
             SetStatus(_L("Initializing..."), false);
@@ -511,6 +595,15 @@ void MediaPlayCtrl::Play()
     }
 
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play: " << m_lan_proto << m_remote_proto << m_disable_lan;
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "play",
+                                           {{"lan_mode", m_lan_mode},
+                                            {"lan_proto", m_lan_proto},
+                                            {"remote_proto", m_remote_proto},
+                                            {"disable_lan", m_disable_lan},
+                                            {"has_lan_ip", !m_lan_ip.empty()},
+                                            {"tutk_state", m_tutk_state},
+                                            {"camera_exists", m_camera_exists},
+                                            {"device_busy", m_device_busy}}));
     std::string  agent_version = agent ? agent->get_version() : "";
     if (m_lan_proto > LiveviewLocal::LVL_Disable && (m_lan_mode || !m_remote_proto) && !m_disable_lan && !m_lan_ip.empty()) {
         m_disable_lan = m_remote_proto && !m_lan_mode; // try remote next time
@@ -527,6 +620,8 @@ void MediaPlayCtrl::Play()
         url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
         url += "&cli_ver=" + std::string(SLIC3R_VERSION);
         BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(hide_id_middle_string(url, url.find(m_lan_ip), m_lan_ip.length()), {m_lan_passwd});
+        PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "url_lan",
+                                               {{"lan_proto", m_lan_proto}, {"url", PrinterCommLogger::redact_url(url)}}));
         m_url = url;
         load();
         m_button_play->SetIcon("media_stop");
@@ -582,6 +677,8 @@ void MediaPlayCtrl::Play()
             }
             BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(url,
                     {"?uid=", "authkey=", "passwd=", "license=", "token="});
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "url_remote",
+                                                   {{"url", PrinterCommLogger::redact_url(url)}}));
             CallAfter([this, m, url] {
                 if (m != m_machine) {
                     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late ttcode for machine: " << m;
@@ -659,6 +756,8 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
             m_last_state = MEDIASTATE_IDLE;
             if (!msg.IsEmpty())
                 SetStatus(msg);
+            else if (m_failed_code != 0)
+                SetStatus(_L("Failed to load the camera stream."), false);
             else
                 SetStatus(_L("Video Stopped."), false);
             // Keep retries bounded for an explicit or retry-driven playback attempt.
@@ -721,6 +820,11 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
     auto tunnel = m_url.empty() ? "" : into_u8(wxURI(m_url).GetPath()).substr(1);
     if (auto n = tunnel.find_first_of("/_"); n != std::string::npos)
         tunnel = tunnel.substr(0, n);
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "stop",
+                                           {{"tunnel", tunnel},
+                                            {"last_state", last_state},
+                                            {"failed_code", m_failed_code},
+                                            {"failed_retry", m_failed_retry}}));
     if (last_state != wxMEDIASTATE_PLAYING && m_failed_code != 0
             && m_last_failed_codes.find(m_failed_code) == m_last_failed_codes.end()
             && (m_user_triggered || m_failed_retry > 3)) {
@@ -762,9 +866,32 @@ void MediaPlayCtrl::on_webrtc_status(WebRtcMediaController::Status status)
         m_failed_code = 0;
         m_failed_retry = 0;
         SetStatus(_L("Playing..."), false);
+    } else if (status.kind == WebRtcMediaController::Status::Paused) {
+        // The picture comes back by itself when the download ends.
+        SetStatus(_L("The camera is paused while a large file downloads over a slow connection."), false);
     } else if (status.kind == WebRtcMediaController::Status::Failed) {
-        m_failed_code = static_cast<int>(status.code) + 1;
-        Stop();
+        // An attempt can report several failures, such as one per undecodable frame, or
+        // the peer and its signaling failing together. The first stops it and schedules
+        // the retry; a later one must not clear that.
+        if (m_last_state == MEDIASTATE_IDLE)
+            return;
+        m_failed_code = webrtc_failed_code(status.code);
+        if (status.code == WebRtcMediaController::Status::UNAVAILABLE_DISABLED) {
+            // Retrying can't help until someone turns the camera on at the printer.
+            Stop(_L("The printer's camera is turned off."));
+            m_next_retry = wxDateTime();
+        } else if (status.code == WebRtcMediaController::Status::UNAVAILABLE_SIGN_IN_REFUSED) {
+            // OrcaCloud refused even a refreshed sign-in; retrying by itself would only refresh
+            // again. Pressing play tries again.
+            Stop(_L("OrcaCloud refused access to the camera."));
+            m_next_retry = wxDateTime();
+        } else if (status.code == WebRtcMediaController::Status::TIMEOUT) {
+            // The camera opened but sent no video; retrying by itself would only start the same wait.
+            Stop(_L("The printer's camera is not sending any video."));
+            m_next_retry = wxDateTime();
+        } else {
+            Stop();
+        }
     }
     // Status::Stopped needs no action: a genuine failure arrives as Failed, and
     // a stop we initiated is already handled by Stop() itself.
@@ -786,6 +913,7 @@ void MediaPlayCtrl::TogglePlay()
             m_last_user_play = wxDateTime::Now();
         }
         m_next_retry = wxDateTime::Now();
+        apply_camera_orientation();
         Play();
     }
 }

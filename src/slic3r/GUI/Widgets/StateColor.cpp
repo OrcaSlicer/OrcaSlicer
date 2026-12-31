@@ -185,6 +185,15 @@ wxColour StateColor::LightenDarkenColor(const wxColour& color, int amount) {
     return wxColour(r_int, g_int, b_int);
 }
 
+wxColour StateColor::BlendColour(const wxColour& foreground, const wxColour& background, double foreground_weight)
+{
+    const auto mix = [foreground_weight](int a, int b) {
+        return static_cast<unsigned char>(std::lround(a * foreground_weight + b * (1.0 - foreground_weight)));
+    };
+    return wxColour(mix(foreground.Red(), background.Red()), mix(foreground.Green(), background.Green()),
+                    mix(foreground.Blue(), background.Blue()));
+}
+
 std::map<wxColour, wxColour> const & StateColor::GetDarkMap()
 {
     return gDarkColors;

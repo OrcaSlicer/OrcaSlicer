@@ -204,7 +204,6 @@
 	"symmetric_infill_y_axis": "0",
 	"thick_bridges": "1",
 	"thick_internal_bridges": "1",
-	"timelapse_type": "0",
 	"top_bottom_infill_wall_overlap": "15%",
 	"top_surface_acceleration": "1000",
 	"top_surface_density": "100%",

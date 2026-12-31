@@ -3,18 +3,16 @@
 
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
-// why: these extend the BAMBU_NETWORK_* return space rather than opening a new one - the value
-// flows through the same int domain callers already compare against BAMBU_NETWORK_SUCCESS.
-// They live here and not in bambu_networking.hpp because that file is a vendor header replaced
-// wholesale by header-sync commits (see c09252ce11), which would silently clobber them.
-// -70xx is free: the vendor occupies -1..-25 and -10xx through -60xx.
-#define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
-#define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
+#include "PrinterAgentErrors.hpp"
+#include "IPrinterFileOperations.hpp"
 #include <string>
 #include <string_view>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <functional>
+#include <cstddef>
+#include <cstdint>
 #include <cmath>
 #include <nlohmann/json.hpp>
 #include <boost/format.hpp>
@@ -76,6 +74,42 @@ struct AgentInfo {
     std::string description; ///< Brief description of the agent's capabilities, e.g. "Orca printer agent"
 };
 
+// Which device error is being looked up. The two kinds use different code widths and
+// different vendor data in several protocols, so they stay distinct in the API.
+enum class PrinterErrorKind {
+    hms,
+    dialog
+};
+
+// One per-device error lookup. The agent decides how to use the fields. `code` is the
+// protocol's normalised lookup key (the legacy normalised HMS key or the eight-digit
+// dialog code); `raw_code` is the exact OPCP key where that differs (the full sixteen
+// hexadecimal HMS attr/code key). A generic caller does not interpret serial prefixes.
+struct PrinterErrorQuery {
+    std::string      dev_id;
+    std::string      model_id;
+    std::string      locale;
+    PrinterErrorKind kind = PrinterErrorKind::dialog;
+    std::string      code;
+    std::string      raw_code;
+    // False when policy forbids network access. The caller combines stealth mode with
+    // the owning agent's allows_diagnostic_network() answer, so remote images and wiki
+    // links must not be returned when this is false.
+    bool             allow_network = false;
+};
+
+// What an agent found for one query. Every field is optional so "not found" and
+// "found but empty" stay different: a present but empty message is a deliberate
+// suppression and must not fall back to another source. A nullopt return from
+// lookup_error() means the agent has nothing for this query.
+struct PrinterErrorInfo {
+    std::optional<std::string>      message;
+    std::optional<std::string>      image;
+    std::optional<std::vector<int>> buttons;
+    std::optional<std::string>      wiki_url;
+    bool                            internal = false;
+};
+
 struct PrinterConnectionParams
 {
     std::string dev_id;
@@ -86,6 +120,17 @@ struct PrinterConnectionParams
     bool use_ssl = false; // indicates if http or https
     std::string ca_file;
 };
+
+// Sentinel stored as a LAN device's access code when the user has not supplied one, so the device
+// stays registered (has_access_right() is !access_code.empty()). It is not a real credential: every
+// printer agent must translate it back to an empty string before using/sending it on the wire.
+inline constexpr const char* NO_API_KEY_SENTINEL = "*_{NO_API_KEY}_*";
+
+// Returns an empty string when `code` is the "no API key" sentinel, otherwise `code` unchanged.
+inline std::string normalize_access_code(const std::string& code)
+{
+    return code == NO_API_KEY_SENTINEL ? std::string() : code;
+}
 
 /**
  * FilamentSyncMode - Modes for filament data synchronization.
@@ -109,6 +154,27 @@ enum class CameraStreamMode {
     webrtc, // Cloud only
     http_snapshot // HTTP endpoint returning one image per request
 };
+
+// Private vendor camera/file transport selection for the device layer. It is telemetry kept
+// outside canonical status and must never be serialized into status, replies or logs. The string
+// values use the vendor's legacy transport tokens ("none", "disabled", "local", "rtsps", "rtsp";
+// "tutk", "agora", "tutk_agora") for a follow-up mapping to the device-layer enums.
+struct PrinterPrivateTransportState {
+    std::string liveview_local = "none";
+    std::string liveview_remote = "none";
+    std::string file_local = "none";
+    std::string file_remote = "none";
+    bool        model_download = false;
+    std::string tutk_state;
+    bool        support_agora = false;
+    bool        support_brtc = false;
+    bool        firmware_support_print_tpu_left = false;
+};
+
+// A Cloud relay error: the Cloud refused a command itself and the printer never received
+// it (`relay_code` is the Cloud's code, `command` the "<namespace>.<command>" it names).
+using OnRelayErrorFn = std::function<void(std::string relay_code, std::string command)>;
+
 
 // How a camera is mounted: its picture is turned clockwise by rotation degrees (0, 90, 180 or 270), then mirrored, as
 // Moonraker's webcam settings and the web frontends have it
@@ -155,9 +221,9 @@ struct CameraInfo {
  * access tokens for cloud-relay operations.
  */
 
-class IPrinterAgent {
+class IPrinterAgent : public IPrinterFileOperations {
 public:
-    virtual ~IPrinterAgent() = default;
+    ~IPrinterAgent() override = default;
 
     // Cloud Agent Dependency
     // ========================================================================
@@ -175,6 +241,39 @@ public:
      */
     virtual int send_message(std::string dev_id, std::string json_str, int qos, int flag) = 0;
 
+    // Capability queries are per-device because one agent may own many printers.
+    // Legacy agents keep their existing behavior unless they override these.
+    virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
+    virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
+    // A credential the agent fetched through its own protocol for a printer, empty when it has none.
+    virtual std::string access_code(const std::string& /*dev_id*/) const { return {}; }
+    virtual void clear_access_code(const std::string& /*dev_id*/) {}
+    // Seeds the trusted model identity from discovery/connection setup so the agent can load the
+    // matching printer profile (camera/file transport, model-specific gates).
+    virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}
+
+    // Load or refresh whatever this agent needs before error lookups for one device.
+    // Called before lookup_error() for the device's owning agent. A caller passes
+    // allow_network=false when stealth mode or the device's owning agent forbids
+    // downloads; the agent must still use local caches and bundled data.
+    virtual void initialize_error_lookup(const std::string& /*dev_id*/, const std::string& /*model_id*/,
+                                         const std::string& /*locale*/, bool /*allow_network*/)
+    {}
+
+    // The agent's own message for one device error. Returning nullopt means the agent
+    // has no entry and the caller may try vendor and Orca catalogues. A returned
+    // PrinterErrorInfo with a present but empty message is a deliberate suppression;
+    // the caller must not fall back, and must not display the empty text as unknown.
+    virtual std::optional<PrinterErrorInfo> lookup_error(const PrinterErrorQuery& /*query*/) const
+    {
+        return std::nullopt;
+    }
+
+    // Whether this agent serializes AMS lane selection into print.gcode_file's
+    // per-print filament_mapping field. A dialect question, not a capability one:
+    // the no-AMS external-spool normalization runs before capabilities are known.
+    virtual bool uses_filament_mapping() const { return false; }
+
     // why: gcode is firmware dialect, not a waist concept - commands whose body is Bambu-dialect
     // gcode live on the agent that speaks it; the default is an honest refusal that MachineObject's
     // publish funnel turns into a dialog.
@@ -188,6 +287,14 @@ public:
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_get_auto_nozzle_mapping(std::string, const nlohmann::json&, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ams_switch_firmware(std::string, int, int, bool, nlohmann::json* = nullptr)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ack_proceed(std::string, const nlohmann::json&, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_dont_remind_next_time(std::string, const nlohmann::json&, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_start_camera(std::string)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
@@ -255,8 +362,9 @@ public:
     {
         (void) supports_mqtt_axis_control;
 
+        // Z comes with its sign in G-code coordinates already.
         double value = input_val;
-        if (!is_core_xy && (axis == "Y" || axis == "Z"))
+        if (!is_core_xy && axis == "Y")
             value = -input_val;
 
         std::string value_str = (boost::format("%.1f") % (value * unit)).str();
@@ -322,6 +430,13 @@ public:
      */
     virtual bool start_discovery(bool start, bool sending) = 0;
 
+    /**
+     * Whether start_discovery() scans the LAN for printers, as opposed to reporting a host the
+     * user already configured. Scanning agents are discovered in the background while they are not
+     * the live agent; the others only report while they are live.
+     */
+    virtual bool discovers_on_lan() const { return false; }
+
     // ========================================================================
     // Binding
     // ========================================================================
@@ -336,6 +451,7 @@ public:
 
     /**
      * Perform binding detection/handshake on a LAN printer.
+     * Set detect.model_id only from a printer-reported model, never from a preset.
      */
     virtual int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) = 0;
 
@@ -451,6 +567,13 @@ public:
     virtual bool supports_upload_directories() const { return false; }
 
     /**
+     * The name start_send_gcode_to_sdcard() stores `params`' file under on the printer, which the app
+     * tells the user once the file is sent. An agent that stores it under params.project_name keeps
+     * this default.
+     */
+    virtual std::string stored_file_name(const PrintParams& params) const { return params.project_name; }
+
+    /**
      * Start a LAN-only print.
      */
     virtual int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
@@ -465,6 +588,7 @@ public:
     // ========================================================================
     /**
      * Register SSDP discovery callback.
+     * Discovery dev_type must identify a model reported by the printer, or be empty when unknown.
      */
     virtual int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) = 0;
 
@@ -497,6 +621,16 @@ public:
      * Register LAN message callback.
      */
     virtual int set_on_local_message_fn(OnMessageFn fn) = 0;
+
+    /**
+     * Register the Cloud relay error callback: a command the Cloud refused in the
+     * printer's place. Agents without a relay leg leave this at the default no-op.
+     */
+    virtual int set_on_relay_error_fn(OnRelayErrorFn fn)
+    {
+        (void) fn;
+        return BAMBU_NETWORK_SUCCESS;
+    }
 
     /**
      * Provide main thread queue callback.
@@ -545,10 +679,26 @@ public:
      */
     virtual CameraStreamMode get_camera_stream_mode() const { return CameraStreamMode::none; }
 
+    // The orientation the printer applies to its camera image; an agent that cannot report it
+    // leaves this default of false.
+    virtual bool get_camera_orientation(bool& /*flip_horizontal*/, bool& /*flip_vertical*/, int& /*rotation*/) const { return false; }
+
+    // Private vendor transport selection for live view and file transfer, including profile
+    // defaults. Never serialized into canonical status; a consumer that needs the legacy device
+    // fields queries this explicitly. Returns false when the agent has no cached transport state.
+    virtual bool get_private_transport_state(const std::string& /*dev_id*/, PrinterPrivateTransportState& /*out*/) const { return false; }
+
     /**
-     * Refresh filament info from the printer synchronously.
-     * Should only be called when get_filament_sync_mode() returns FilamentSyncMode::pull.
-     * Populates the MachineObject's DevFilaSystem with fetched filament data.
+     * Refresh filament info from the printer.
+     *
+     * When called with FilamentSyncMode::pull (which requires get_filament_sync_mode() to
+     * return pull) this is a blocking, synchronous call: when it returns true the MachineObject's
+     * DevFilaSystem has already been populated and the caller may read it immediately.
+     *
+     * When called with FilamentSyncMode::subscription — by an implementation's own status loop —
+     * the refresh may be performed asynchronously: a true return then means the refresh was
+     * scheduled (or is already in flight), and DevFilaSystem is updated later on the main thread.
+     * Callers must not assume the data is ready on return.
      */
     virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
 
@@ -569,6 +719,11 @@ public:
      */
     virtual std::string to_orca_filament_id(const std::string& printer_filament_id) const { return printer_filament_id; }
     virtual std::string from_orca_filament_id(const std::string& orca_filament_id) const { return orca_filament_id; }
+
+    // Device tool IDs in physical display order. Empty means that the agent has no
+    // layout information. This is not the preset's logical-to-physical tool map.
+    // Implementations must use cached state and must not perform network I/O.
+    virtual std::vector<int> tool_display_order(const std::string&, int) const { return {}; }
 
     /**
      * Get the current camera stream URL for this agent's active machine.
@@ -598,6 +753,27 @@ public:
      * The default returns an empty string.
      */
     virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
+
+    /**
+     * Whether this agent's diagnostic sources for the device (error catalogues, remote
+     * images and help links) may use the network.
+     *
+     * Stealth mode is a global policy the caller applies and is not repeated here. An
+     * agent returns false to narrow that policy further, for example when its network
+     * plug-in is disabled. It defaults to true, and local caches and bundled data must
+     * stay available either way.
+     */
+    virtual bool allows_diagnostic_network(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return true;
+    }
+
+    /**
+     * Get the administration page URL for the given printer.
+     * Returns an empty string when no administration page is available.
+     */
+    virtual std::string get_printer_admin_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r
