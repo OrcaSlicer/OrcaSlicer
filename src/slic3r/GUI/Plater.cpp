@@ -7272,10 +7272,11 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  *
  * Return Value:
  * - Map key encoding:
- *   - With a Bambu preset, filament_list_key(): the slot key, plus 0x10000 for the main/right extruder.
- *   - Otherwise AMS trays: opcp_slot_key(); virtual trays: their id, plus 0x10000 for the main/right extruder.
- * - Map value: DynamicPrintConfig with filament properties and, when available,
- *   device_tray_extruder_id identifying the device tool.
+ *   - AMS trays: opcp_slot_key(). Virtual trays: their id, or opcp_slot_key() with a Bambu preset.
+ *   - 0x10000 is added for the main extruder's virtual tray, and with a Bambu preset for its AMS trays
+ *     too, so that the left extruder's slots come first. Read a slot's tool from its config, not its key.
+ * - Map value: DynamicPrintConfig with filament properties and device_tray_extruder_id, the device
+ *   tool the slot feeds.
  *
  * @param obj The MachineObject representing the connected printer (nullable)
  * @return Map of tray indices to filament configurations
@@ -7314,12 +7315,9 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
         tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
         tray.write_sync_flags(tray_config, is_bbl_vendor);
-        // Transient (never persisted) per-extruder association of a generic slot, so the sync and
-        // the slicing per-extruder grouping keep the real extruder instead of the legacy left/right
-        // buckets. Bambu entries omit it and keep the legacy key-only convention. It is stripped
-        // before a config reaches slicing; an unknown tool (-1) is omitted so the entry keeps the
-        // legacy key-only association instead of being dropped.
-        if (!is_bbl_vendor && extruder_id >= 0)
+        // Transient (never persisted): the device tool the slot feeds, for the slicing per-extruder
+        // grouping and the filament picker. It is stripped before a config reaches slicing.
+        if (extruder_id >= 0)
             tray_config.set_key_value("device_tray_extruder_id", new ConfigOptionInt(extruder_id));
         std::optional<FilamentBaseInfo> info;
         if (wxGetApp().preset_bundle) {
@@ -7382,8 +7380,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             const int tool = obj->get_extruder_id_by_ams_id(vt_tray.id);
             const bool main_side = index == 0 || !multi;
             // Bambu's holders sort after the units of their side.
-            const int key = is_bbl_vendor ? filament_list_key(vt_id, 0, main_side ? MAIN_EXTRUDER_ID : DEPUTY_EXTRUDER_ID, true) :
-                                            (main_side ? 0x10000 : 0) + vt_id;
+            const int key = (main_side ? 0x10000 : 0) + (is_bbl_vendor ? opcp_slot_key(vt_id, 0) : vt_id);
             const auto inserted = filament_ams_list.emplace(
                 key, build_tray_config(vt_tray, name, vt_tray.id, "0", tool));
             virtual_slot_keys.insert(key);
@@ -7413,7 +7410,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             const auto tool = obj->opcp_sync_tool(ams_id, slot_id);
             if (!tool)
                 continue;
-            const int key = filament_list_key(ams_id, slot_id, *tool, is_bbl_vendor);
+            const int key = (is_bbl_vendor && *tool == MAIN_EXTRUDER_ID ? 0x10000 : 0) + opcp_slot_key(ams_id, slot_id);
             const std::string name = ams.second->IsRackConnected()
                 ? into_u8(wxGetApp().transition_tridid(opcp_slot_key(ams_id, slot_id), obj))
                 : obj->GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString();
