@@ -2512,12 +2512,12 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
 }
 
 namespace {
-// Wall length in mm on the layer at z = 10, keyed by the wall loops and the outer wall filament of the region holding it.
-std::map<std::pair<int, int>, double> walls_at_mid_height(const Print &print)
+// Wall length in mm on the first layer above z, keyed by the wall loops and the outer wall filament of the region holding it.
+std::map<std::pair<int, int>, double> walls_at_mid_height(const Print &print, double z = 10.)
 {
     std::map<std::pair<int, int>, double> lengths;
     const PrintObject &object = *print.objects().front();
-    const auto it = std::find_if(object.layers().begin(), object.layers().end(), [](const Layer *l) { return l->slice_z > 10.; });
+    const auto it = std::find_if(object.layers().begin(), object.layers().end(), [z](const Layer *l) { return l->slice_z > z; });
     REQUIRE(it != object.layers().end());
     for (const LayerRegion *region : (*it)->regions())
         for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
@@ -2764,6 +2764,58 @@ TEST_CASE("A modifier inside two parts leaves the walls of both unchanged", "[Pe
         CAPTURE(key.second);
         CHECK_THAT(walls.at(key), Catch::Matchers::WithinAbs(length, 0.5));
     }
+}
+
+TEST_CASE("A modifier in the top or bottom face keeps its walls on the visible layer", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    object.add_volume(make_cube(20., 20., 20.))->config.set_key_value("extruder", new ConfigOptionInt(1));
+    object.add_instance();
+    object.ensure_on_bed();
+
+    // A box clear of the outline, reaching 2 mm into the top or the bottom face.
+    const bool top = GENERATE(true, false);
+    CAPTURE(top);
+    add_wall_modifier(object, 10., Vec3f(5.f, 5.f, top ? 18.f : -8.f)).config.set_key_value("extruder", new ConfigOptionInt(2));
+
+    Print print;
+    apply_and_process(print, model, config);
+    // Four loops around the box on the face, none on the covered layers inside it.
+    CHECK(walls_at_mid_height(print, top ? 19.8 : 0.)[{ 4, 2 }] > 60.);
+    CHECK(walls_at_mid_height(print, 1.).count({ 4, 2 }) == 0);
+    CHECK(walls_at_mid_height(print, 19.).count({ 4, 2 }) == 0);
+}
+
+TEST_CASE("A modifier inside a painted part gets no walls of its own", "[Perimeters][ModifierWalls]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}, {"wall_loops", "2"}});
+    Model        model;
+    ModelObject &object = *model.add_object();
+    ModelVolume &part   = *object.add_volume(make_cube(20., 20., 20.));
+    part.config.set_key_value("extruder", new ConfigOptionInt(1));
+    object.add_instance();
+    object.ensure_on_bed();
+
+    // Painted all over in filament 2, or with fuzzy skin.
+    const bool fuzzy = GENERATE(false, true);
+    CAPTURE(fuzzy);
+    TriangleSelector selector(part.mesh());
+    for (int facet = 0; facet < int(part.mesh().its.indices.size()); ++facet)
+        selector.set_facet(facet, fuzzy ? EnforcerBlockerType::FUZZY_SKIN : EnforcerBlockerType::Extruder2);
+    REQUIRE((fuzzy ? part.fuzzy_skin_facets : part.mmu_segmentation_facets).set(selector));
+    add_wall_modifier(object, 8., Vec3f(8.f, 8.f, 6.f));
+
+    Print print;
+    apply_and_process(print, model, config);
+    const std::map<std::pair<int, int>, double> walls = walls_at_mid_height(print);
+    for (const auto &[key, length] : walls) {
+        CAPTURE(key.first, key.second, length);
+        CHECK(key.first == 2);
+    }
+    if (! fuzzy)
+        CHECK_THAT(total_length(walls), Catch::Matchers::WithinAbs(153., 2.));
 }
 
 namespace {
