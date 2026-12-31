@@ -43,8 +43,11 @@ public:
         return false;
     }
 
-    // File bridge overrides. Batch operations stay inherited (unsupported/false), so the typed
-    // AgentFileBackend uses its sequential fallback for this capability.
+    PrinterStorageActions storage_actions(const std::string& dev_id) const override;
+
+    // File bridge overrides. Batch operations stay inherited (unsupported/false), so the filesystem
+    // uses its sequential per-file fallback for this capability.
+    PrinterFileCapabilities file_capabilities(const std::string& dev_id) const final override;
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
                            PrinterFileListFn callback) final override;
     int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,

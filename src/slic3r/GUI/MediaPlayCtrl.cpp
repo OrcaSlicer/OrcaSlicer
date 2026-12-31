@@ -1,5 +1,4 @@
 #include "MediaPlayCtrl.h"
-#include "PrinterNetworkTypes.hpp"
 #include "WebMediaController.hpp"
 #include "IPrinterAgent.hpp"
 #include "slic3r/Utils/PrinterCommLogger.hpp"
@@ -9,22 +8,17 @@
 #include "GUI_App.hpp"
 #include "GUI.hpp"
 #include "DeviceManager.hpp"
-#include "DeviceCore/DevConfigUtil.h"
-#include "libslic3r_version.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "DownloadProgressDialog.hpp"
-#include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include "libslic3r/PresetBundle.hpp"
 
 
 #include <algorithm>
 
 #include <boost/chrono/duration.hpp>
-#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
@@ -86,15 +80,6 @@ static std::map<int, std::string> error_messages = {
 
 namespace Slic3r {
 namespace GUI {
-
-// Whether the active printer agent is Bambu's, whose camera streams through the Bambu path
-// rather than the agent's camera stream mode.
-static bool is_bambu_printer_agent()
-{
-    auto agent         = wxGetApp().getAgent();
-    auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
-    return printer_agent && printer_agent->get_agent_info().id == BBL_PRINTER_AGENT_ID;
-}
 
 // The failure code a WebRTC status sets. error_messages holds the Bambu player's codes,
 // whose 2 tells the user to reinstall the system player, so WebRTC failures use codes of
@@ -199,9 +184,6 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 
     parent->Bind(wxEVT_SHOW, &MediaPlayCtrl::on_show_hide, this);
     parent->GetParent()->GetParent()->Bind(wxEVT_SHOW, &MediaPlayCtrl::on_show_hide, this);
-
-    m_lan_user = "bblp";
-    m_lan_passwd = "bblp";
 }
 
 MediaPlayCtrl::~MediaPlayCtrl()
@@ -346,65 +328,46 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
                                 << " last_state=" << m_last_state << " web_user_stopped=" << m_web_user_stopped;
         m_url.clear();
         m_agent_camera_url.clear();
-    } else if (!is_bambu_printer_agent()) {
-        // The active agent reports no camera stream (OPCP 08: no usable ipcam.streams entry).
-        const bool had_camera = m_camera_exists;
-        m_camera_exists = false;
-        Enable(false);
-        changed = machine != m_machine || !m_agent_camera_url.empty() || had_camera;
-        m_url.clear();
-        m_agent_camera_url.clear();
-        m_agent_camera_orientation = {};
     } else {
-        if (obj) {
-            m_camera_exists  = obj->has_ipcam;
-            m_dev_ver        = obj->get_ota_version();
-            m_lan_mode       = obj->is_lan_mode_printer();
-            m_lan_proto      = obj->liveview_local;
-            m_remote_proto   = obj->get_liveview_remote();
-            m_lan_ip         = obj->get_dev_ip();
-            m_lan_passwd     = obj->get_access_code();
-            m_device_busy    = obj->is_camera_busy_off();
-            m_tutk_state     = obj->tutk_state;
-
-            if (DevPrinterConfigUtil::get_printer_series_str(obj->printer_type) == "series_o" && BBLNetworkPlugin::instance().use_legacy_network()) {
-                // Legacy plugin cannot support remote play for H2D, force using local mode
-                m_remote_proto = LiveviewRemote::LVR_None;
-            }
-        } else {
+        // Camera streams without a direct agent URL use endpoint plans. An agent without an
+        // endpoint transport keeps reporting no camera stream.
+        m_transport_context = obj ? obj->make_transport_context() : PrinterTransportContext{};
+        m_transport_context.prefer_remote = m_prefer_remote;
+        const PrinterEndpointPlan preview = m_transport_context.agent
+            ? m_transport_context.agent->plan_endpoint(m_transport_context, PrinterEndpointUse::LiveView)
+            : PrinterEndpointPlan{};
+        const bool endpoint_route = preview.resolve != nullptr || preview.state != PrinterEndpointState::Unsupported;
+        if (!endpoint_route) {
+            const bool had_camera = m_camera_exists;
             m_camera_exists = false;
-            m_lan_mode = false;
-            m_lan_proto = LiveviewLocal::LVL_None;
-            m_lan_ip.clear();
-            m_lan_passwd.clear();
-            m_dev_ver.clear();
-            m_tutk_state.clear();
-            m_remote_proto = 0;
-            m_device_busy = false;
-        }
-        Enable(obj && obj->is_info_ready() && obj->m_push_count > 0);
-        if (machine == m_machine)
-            return;
-
-        m_machine = machine;
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl switch machine: " << m_machine;
-        m_disable_lan = false;
-        m_failed_retry = 0;
-        m_last_failed_codes.clear();
-        m_last_user_play = wxDateTime::Now();
-        std::string stream_url;
-        if (get_stream_url(&stream_url)) {
-            m_streaming = boost::algorithm::contains(stream_url, "device=" + m_machine);
+            Enable(false);
+            changed = machine != m_machine || !m_agent_camera_url.empty() || had_camera;
+            m_url.clear();
+            m_agent_camera_url.clear();
+            m_agent_camera_orientation = {};
         } else {
-            m_streaming = false;
+            m_camera_exists = obj && obj->has_ipcam;
+            Enable(obj && obj->is_info_ready() && obj->m_push_count > 0);
+            if (machine == m_machine)
+                return;
+
+            m_machine = machine;
+            m_prefer_remote = false;
+            m_transport_context.prefer_remote = false;
+            BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl switch machine: " << m_machine;
+            m_failed_retry = 0;
+            m_last_failed_codes.clear();
+            m_last_user_play = wxDateTime::Now();
+            m_streaming = !m_machine.empty() && m_streaming && m_virtual_camera_machine == m_machine &&
+                          get_stream_url(nullptr);
+            if (m_last_state != MEDIASTATE_IDLE)
+                Stop(" ");
+            if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict
+                m_next_retry = wxDateTime::Now() + wxTimeSpan::Seconds(2);
+            else
+                SetStatus("", false);
+            return;
         }
-        if (m_last_state != MEDIASTATE_IDLE)
-            Stop(" ");
-        if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict
-            m_next_retry = wxDateTime::Now() + wxTimeSpan::Seconds(2);
-        else
-            SetStatus("", false);
-        return;
     }
 
     m_machine = machine;
@@ -434,51 +397,24 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     }
 }
 
-wxString hide_id_middle_string(wxString const &str, size_t offset = 0, size_t length = -1)
+static wxString endpoint_message(const PrinterEndpointResult& result, bool camera_exists)
 {
-#if BBL_RELEASE_TO_PUBLIC
-    if (length == size_t(-1)) length = str.Length() - offset;
-    if (length <= 8) return str;
-    return str.Left(offset + 4) + wxString(length - 8, '*') + str.Mid(offset + length - 4);
-#else
-    return str;
-#endif
-}
-
-wxString hide_passwd(wxString url, std::vector<wxString> const &passwords)
-{
-#if BBL_RELEASE_TO_PUBLIC
-    for (auto &p : passwords) {
-        auto i = url.find(p);
-        if (i == wxString::npos)
-            continue;
-        auto j = i + p.length();
-        if (p[p.length() - 1] == '=') {
-            i = j;
-            j = url.find('&', i);
-            if (j == wxString::npos) j = url.length();
-        }
-        auto l = size_t(j - i);
-        if (p[0] == '?' || p[0] == '&')
-            url = hide_id_middle_string(url, i, l);
-        else if (j == url.length() || url[j] == '@' || url[j] == '&')
-            url.replace(i, l, l, wxUniChar('*'));
+    if (!result.message.empty())
+        return from_u8(result.message);
+    switch (result.state) {
+    case PrinterEndpointState::Busy:
+        return _L("The printer is currently busy downloading. Please try again after it finishes.");
+    case PrinterEndpointState::Disabled:
+    case PrinterEndpointState::LanOnlyUnavailable:
+        return _L("LAN Only Liveview is off. Please turn on the liveview on printer screen.");
+    case PrinterEndpointState::AddressRequired:
+        return _L("Please enter the IP of the printer to connect.");
+    case PrinterEndpointState::Unsupported:
+        return camera_exists ? _L("A problem occurred. Please update the printer firmware and try again.")
+                             : _L("Printer camera is malfunctioning.");
+    default:
+        return _L("Failed to load the camera stream.");
     }
-#endif
-    return url;
-}
-
-void refresh_agora_url(char const* device, char const* dev_ver, char const* channel, void* context, void (*callback)(void* context, char const* url))
-{
-    std::string device2 =device;
-    device2 += "|";
-    device2 += dev_ver;
-    device2 += "|\"agora\"|";
-    device2 += channel;
-    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "agora_refresh", {{"request", device2}}));
-    wxGetApp().getAgent()->get_camera_url(device2, [context, callback](std::string url) {
-        callback(context, url.c_str());
-    }, wxGetApp().get_printer_cloud_provider());
 }
 
 void MediaPlayCtrl::Play()
@@ -497,7 +433,7 @@ void MediaPlayCtrl::Play()
     if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
         web_ctrl->set_orientation(orientation);
 
-    if (!is_bambu_printer_agent()) {
+    if (plays_agent_camera_url(mode) || mode == CameraStreamMode::webrtc) {
         const bool is_webrtc = mode == CameraStreamMode::webrtc;
         const bool is_snapshot = mode == CameraStreamMode::http_snapshot;
         const bool is_http_stream = mode == CameraStreamMode::http || mode == CameraStreamMode::https || mode == CameraStreamMode::rtsp;
@@ -576,7 +512,7 @@ void MediaPlayCtrl::Play()
     }
 
     m_failed_code = 0;
-    if (m_machine.empty()) {
+    if (m_machine.empty() || m_transport_context.dev_id != m_machine || !m_transport_context.agent) {
         Stop(_L("Please confirm if the printer is connected."));
         return;
     }
@@ -584,124 +520,103 @@ void MediaPlayCtrl::Play()
         Stop(_L("Please confirm if the printer is connected."));
         return;
     }
-    if (m_device_busy) {
-        Stop(_L("The printer is currently busy downloading. Please try again after it finishes."));
-        m_failed_retry = 0;
-        return;
-    }
-    if (!m_camera_exists) {
+
+    const std::uint64_t epoch = ++m_endpoint_epoch;
+    m_transport_context.prefer_remote = m_prefer_remote;
+    const PrinterEndpointPlan plan =
+        m_transport_context.agent->plan_endpoint(m_transport_context, PrinterEndpointUse::LiveView);
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "plan_endpoint",
+                                           {{"use", "live_view"}, {"state", static_cast<int>(plan.state)}}));
+    if ((plan.state == PrinterEndpointState::Local || plan.state == PrinterEndpointState::Remote) && !m_camera_exists) {
         Stop(_L("Printer camera is malfunctioning."));
         return;
     }
-
-    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play: " << m_lan_proto << m_remote_proto << m_disable_lan;
-    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "play",
-                                           {{"lan_mode", m_lan_mode},
-                                            {"lan_proto", m_lan_proto},
-                                            {"remote_proto", m_remote_proto},
-                                            {"disable_lan", m_disable_lan},
-                                            {"has_lan_ip", !m_lan_ip.empty()},
-                                            {"tutk_state", m_tutk_state},
-                                            {"camera_exists", m_camera_exists},
-                                            {"device_busy", m_device_busy}}));
-    std::string  agent_version = agent ? agent->get_version() : "";
-    if (m_lan_proto > LiveviewLocal::LVL_Disable && (m_lan_mode || !m_remote_proto) && !m_disable_lan && !m_lan_ip.empty()) {
-        m_disable_lan = m_remote_proto && !m_lan_mode; // try remote next time
-        std::string url;
-        if (m_lan_proto == LiveviewLocal::LVL_Local)
-            url = "bambu:///local/" + m_lan_ip + ".?port=6000&user=" + m_lan_user + "&passwd=" + m_lan_passwd;
-        else if (m_lan_proto == LiveviewLocal::LVL_Rtsps)
-            url = "bambu:///rtsps___" + m_lan_user + ":" + m_lan_passwd + "@" + m_lan_ip + "/streaming/live/1?proto=rtsps";
-        else if (m_lan_proto == LiveviewLocal::LVL_Rtsp)
-            url = "bambu:///rtsp___" + m_lan_user + ":" + m_lan_passwd + "@" + m_lan_ip + "/streaming/live/1?proto=rtsp";
-        url += "&device=" + m_machine;
-        url += "&net_ver=" + agent_version;
-        url += "&dev_ver=" + m_dev_ver;
-        url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
-        url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(hide_id_middle_string(url, url.find(m_lan_ip), m_lan_ip.length()), {m_lan_passwd});
-        PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "url_lan",
-                                               {{"lan_proto", m_lan_proto}, {"url", PrinterCommLogger::redact_url(url)}}));
-        m_url = url;
-        load();
-        m_button_play->SetIcon("media_stop");
+    if (!plan.resolve) {
+        apply_endpoint_result(PrinterEndpointResult{plan.state, {}, {}, 0}, epoch, m_machine);
         return;
     }
 
-    // m_lan_mode && m_lan_proto > LVL_Disable (use local tunnel)
-    // m_lan_mode && m_lan_proto == LVL_Disable (*)
-    // m_lan_mode && m_lan_proto == LVL_None (x)
-    // !m_lan_mode && m_remote_proto (go on)
-    // !m_lan_mode && !m_remote_proto && m_lan_proto > LVL_None (use local tunnel)
-    // !m_lan_mode && !m_remote_proto && m_lan_proto == LVL_Disable (*)
-    // !m_lan_mode && !m_remote_proto && m_lan_proto == LVL_None (x)
-
-    if (m_lan_proto <= LiveviewLocal::LVL_Disable && (m_lan_mode || !m_remote_proto)) {
-        Stop(m_lan_proto == LiveviewLocal::LVL_None
-            ? _L("A problem occurred. Please update the printer firmware and try again.")
-            : _L("LAN Only Liveview is off. Please turn on the liveview on printer screen."));
-        return;
-    }
-
-    m_disable_lan = false;
-    m_failed_code = 0;
-    m_last_state  = MEDIASTATE_INITIALIZING;
+    m_last_state = MEDIASTATE_INITIALIZING;
     m_button_play->SetIcon("media_stop");
-
-    if (!m_remote_proto) { // not support tutk
-        m_failed_code = -1;
-        m_url = "bambu:///local/";
-        Stop(_L("Please enter the IP of the printer to connect."));
-        return;
-    }
-
     m_label_stat->SetLabel({});
     SetStatus(_L("Initializing..."));
 
-    if (agent) {
-        std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
-        agent->get_camera_url(m_machine + "|" + m_dev_ver + "|" + protocols[m_remote_proto],
-                [this, m = m_machine, v = agent_version, dv = m_dev_ver, token = std::weak_ptr(m_token)](std::string url) {
-            if (token.expired()) {
-                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": token has been expired";
+    PrinterEndpointDone done = [this, token = std::weak_ptr<int>(m_token), machine = m_machine, epoch](PrinterEndpointResult result) {
+        if (token.expired()) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": token has been expired";
+            return;
+        }
+        CallAfter([this, token, machine, epoch, result = std::move(result)] {
+            if (token.expired() || epoch != m_endpoint_epoch || machine != m_machine) {
+                BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late endpoint result for machine: " << machine;
                 return;
             }
+            apply_endpoint_result(result, epoch, machine);
+        });
+    };
+    plan.resolve(std::move(done));
+}
 
-            if (boost::algorithm::starts_with(url, "bambu:///")) {
-                url += "&device=" + into_u8(m);
-                url += "&net_ver=" + v;
-                url += "&dev_ver=" + dv;
-                url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
-                url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
-                url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-            }
-            BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: " << hide_passwd(url,
-                    {"?uid=", "authkey=", "passwd=", "license=", "token="});
-            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "url_remote",
-                                                   {{"url", PrinterCommLogger::redact_url(url)}}));
-            CallAfter([this, m, url] {
-                if (m != m_machine) {
-                    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late ttcode for machine: " << m;
-                    return;
-                }
-                if (m_last_state == MEDIASTATE_INITIALIZING) {
-                    if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
-                        m_failed_code = 3;
-                        if (boost::ends_with(url, "]")) {
-                            size_t n = url.find_last_of('[');
-                            if (n != std::string::npos)
-                                m_failed_code = std::atoi(url.substr(n + 1, url.length() - n - 2).c_str());
-                        }
-                        Stop(_L("Connection Failed. Please check the network and try again"), from_u8(url));
-                    } else {
-                        m_url = url;
-                        load();
-                    }
-                } else {
-                    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late ttcode for state: " << m_last_state;
-                }
-            });
-        }, wxGetApp().get_printer_cloud_provider());
+void MediaPlayCtrl::apply_endpoint_result(const PrinterEndpointResult& result, std::uint64_t epoch, const std::string& machine)
+{
+    if (epoch != m_endpoint_epoch || machine != m_machine) {
+        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late endpoint result for machine: " << machine;
+        return;
+    }
+
+    const bool success = (result.state == PrinterEndpointState::Local || result.state == PrinterEndpointState::Remote) &&
+                         result.error == 0 && !result.url.empty();
+    if (success) {
+        m_endpoint_local = result.state == PrinterEndpointState::Local;
+        if (result.state == PrinterEndpointState::Remote)
+            m_prefer_remote = false;
+        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: endpoint resolved local=" << m_endpoint_local;
+        PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "url_endpoint",
+                                               {{"local", m_endpoint_local},
+                                                {"url", PrinterCommLogger::redact_url(result.url)}}));
+        if (m_last_state == MEDIASTATE_INITIALIZING) {
+            m_url = from_u8(result.url);
+            load();
+        } else {
+            BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl drop late endpoint for state: " << m_last_state;
+        }
+        return;
+    }
+
+    m_endpoint_local = result.state == PrinterEndpointState::Local || result.state == PrinterEndpointState::AddressRequired;
+    const wxString msg = endpoint_message(result, m_camera_exists);
+    switch (result.state) {
+    case PrinterEndpointState::Busy:
+    case PrinterEndpointState::Disabled:
+    case PrinterEndpointState::LanOnlyUnavailable:
+    case PrinterEndpointState::Unsupported:
+        if (m_last_state != MEDIASTATE_IDLE) {
+            m_button_play->SetIcon("media_play");
+            m_last_state = MEDIASTATE_IDLE;
+        }
+        m_failed_code = 0;
+        if (result.state == PrinterEndpointState::Busy)
+            m_failed_retry = 0;
+        SetStatus(msg, false);
+        return;
+    case PrinterEndpointState::AddressRequired:
+        m_prefer_remote = false;
+        if (m_last_state == MEDIASTATE_IDLE)
+            m_last_state = MEDIASTATE_INITIALIZING;
+        m_failed_code = result.error != 0 ? result.error : -1;
+        Stop(msg);
+        return;
+    case PrinterEndpointState::Local:
+    case PrinterEndpointState::Remote:
+        if (result.state == PrinterEndpointState::Local)
+            m_prefer_remote = true;
+        else
+            m_prefer_remote = false;
+        if (m_last_state == MEDIASTATE_IDLE)
+            m_last_state = MEDIASTATE_INITIALIZING;
+        m_failed_code = result.error != 0 ? result.error : 3;
+        Stop(msg);
+        return;
     }
 }
 
@@ -728,6 +643,7 @@ void MediaPlayCtrl::StopPlayback()
 
 void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
 {
+    ++m_endpoint_epoch;
     const bool webrtc_active = m_last_mode == CameraStreamMode::webrtc &&
                                dynamic_cast<WebRtcMediaController *>(m_active_media_controller) != nullptr;
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Stop: last_state=" << m_last_state
@@ -737,7 +653,7 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
         m_active_media_controller->Stop();
         m_media_ctrl->EndExternalStream();
     }
-    // The Bambu Lab path below clears m_url and reads a tunnel from its path, which an agent's camera URL has not
+    // An agent camera URL is stopped without touching the endpoint-plan state below.
     if (plays_agent_camera_url(m_last_mode)) {
         const bool snapshot = m_last_mode == CameraStreamMode::http_snapshot;
         if (m_last_state != MEDIASTATE_IDLE) {
@@ -817,11 +733,9 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
         return;
     }
 
-    auto tunnel = m_url.empty() ? "" : into_u8(wxURI(m_url).GetPath()).substr(1);
-    if (auto n = tunnel.find_first_of("/_"); n != std::string::npos)
-        tunnel = tunnel.substr(0, n);
+    const bool local = m_endpoint_local;
     PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "stop",
-                                           {{"tunnel", tunnel},
+                                           {{"local_endpoint", local},
                                             {"last_state", last_state},
                                             {"failed_code", m_failed_code},
                                             {"failed_retry", m_failed_retry}}));
@@ -832,9 +746,10 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
     }
 
     m_url.clear();
+    if (local && m_failed_code != 0)
+        m_prefer_remote = true;
+    m_endpoint_local = false;
     ++m_failed_retry;
-    bool local = tunnel == "local" || tunnel == "rtsp" ||
-                 tunnel == "rtsps";
     if (m_failed_code < 0 && last_state != wxMEDIASTATE_PLAYING && local && (m_failed_retry > 1 || m_user_triggered)) {
         m_next_retry = wxDateTime(); // stop retry
         if (wxGetApp().show_modal_ip_address_enter_dialog(false, _L("LAN Connection Failed (Failed to start liveview)"))) {
@@ -925,6 +840,7 @@ void MediaPlayCtrl::ToggleStream()
         boost::nowide::ofstream file(file_url);
         file.close();
         m_streaming = false;
+        m_virtual_camera_machine.clear();
         return;
     } else if (!boost::filesystem::exists(file_url)) {
         boost::nowide::ofstream file(file_url);
@@ -974,56 +890,53 @@ void MediaPlayCtrl::ToggleStream()
             wxGetApp().app_config->set("not_show_vcamera_stop_prev", "1");
         if (res == wxID_CANCEL) return;
     }
-    if (m_lan_proto > LiveviewLocal::LVL_Disable && (m_lan_mode || !m_remote_proto) && !m_disable_lan && !m_lan_ip.empty()) {
-        std::string url;
-        if (m_lan_proto == LiveviewLocal::LVL_Local)
-            url = "bambu:///local/" + m_lan_ip + ".?port=6000&user=" + m_lan_user + "&passwd=" + m_lan_passwd;
-        else if (m_lan_proto == LiveviewLocal::LVL_Rtsps)
-            url = "bambu:///rtsps___" + m_lan_user + ":" + m_lan_passwd + "@" + m_lan_ip + "/streaming/live/1?proto=rtsps";
-        else if (m_lan_proto == LiveviewLocal::LVL_Rtsp)
-            url = "bambu:///rtsp___" + m_lan_user + ":" + m_lan_passwd + "@" + m_lan_ip + "/streaming/live/1?proto=rtsp";
-        url += "&device=" + into_u8(m_machine);
-        url += "&dev_ver=" + m_dev_ver;
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::ToggleStream: " << hide_passwd(hide_id_middle_string(url, url.find(m_lan_ip), m_lan_ip.length()), {m_lan_passwd});
+    if (m_machine.empty() || m_transport_context.dev_id != m_machine || !m_transport_context.agent)
+        return;
+
+    const std::uint64_t epoch = ++m_virtual_camera_epoch;
+    const std::string machine = m_machine;
+    auto apply_result = [this, token = std::weak_ptr<int>(m_token), machine, epoch](PrinterEndpointResult result) {
+        if (token.expired() || epoch != m_virtual_camera_epoch || machine != m_machine)
+            return;
+        const bool ok = (result.state == PrinterEndpointState::Local || result.state == PrinterEndpointState::Remote) &&
+                        result.error == 0 && !result.url.empty();
+        if (!ok) {
+            const wxString reason = !result.message.empty() ? from_u8(result.message) : _L("Network unreachable");
+            MessageDialog(this->GetParent(), wxString::Format(_L("Virtual camera initialize failed (%s)!"), reason), _L("Information"),
+                          wxICON_INFORMATION)
+                .ShowModal();
+            return;
+        }
         std::string             file_url = data_dir() + "/cameratools/url.txt";
         boost::nowide::ofstream file(file_url);
-        auto                    url2 = encode_path(url.c_str());
+        auto                    url2 = encode_path(result.url.c_str());
         file.write(url2.c_str(), url2.size());
         file.close();
         m_streaming = true;
+        m_virtual_camera_machine = m_machine;
+    };
+    PrinterEndpointDone done = [this, token = std::weak_ptr<int>(m_token), apply_result](PrinterEndpointResult result) {
+        if (token.expired())
+            return;
+        CallAfter([token, apply_result, result = std::move(result)]() mutable {
+            if (token.expired())
+                return;
+            apply_result(std::move(result));
+        });
+    };
+    m_transport_context.prefer_remote = m_prefer_remote;
+    const PrinterEndpointPlan plan =
+        m_transport_context.agent->plan_endpoint(m_transport_context, PrinterEndpointUse::VirtualCamera);
+    if (!plan.resolve) {
+        PrinterEndpointResult result{plan.state, {}, {}, 0};
+        CallAfter([token = std::weak_ptr<int>(m_token), apply_result, result = std::move(result)]() mutable {
+            if (token.expired())
+                return;
+            apply_result(std::move(result));
+        });
         return;
     }
-    NetworkAgent *agent = wxGetApp().getAgent();
-    if (!agent) return;
-    std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
-    agent->get_camera_url(m_machine + "|" + m_dev_ver + "|" + protocols[m_remote_proto],
-            [this, m = m_machine, v = agent->get_version(), dv = m_dev_ver](std::string url) {
-        if (boost::algorithm::starts_with(url, "bambu:///")) {
-            url += "&device=" + m;
-            url += "&net_ver=" + v;
-            url += "&dev_ver=" + dv;
-            url += "&refresh_url=" + boost::lexical_cast<std::string>(&refresh_agora_url);
-            url += "&cli_id=" + wxGetApp().app_config->get("slicer_uuid");
-            url += "&cli_ver=" + std::string(SLIC3R_VERSION);
-        }
-        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::ToggleStream: " << hide_passwd(url,
-                {"?uid=", "authkey=", "passwd=", "license=", "token="});
-        CallAfter([this, m, url] {
-            if (m != m_machine) return;
-            if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
-                MessageDialog(this->GetParent(), wxString::Format(_L("Virtual camera initialize failed (%s)!"), url.empty() ? _L("Network unreachable") : from_u8(url)), _L("Information"),
-                              wxICON_INFORMATION)
-                    .ShowModal();
-                return;
-            }
-            std::string             file_url = data_dir() + "/cameratools/url.txt";
-            boost::nowide::ofstream file(file_url);
-            auto                    url2 = encode_path(url.c_str());
-            file.write(url2.c_str(), url2.size());
-            file.close();
-            m_streaming = true;
-        });
-    }, wxGetApp().get_printer_cloud_provider());
+    plan.resolve(std::move(done));
 }
 
 void MediaPlayCtrl::msw_rescale() {
@@ -1076,7 +989,6 @@ void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
 
 
             m_failed_retry = 0;
-            m_disable_lan = false;
             boost::unique_lock lock(m_mutex);
             m_tasks.push_back({"<play>", m_active_media_controller});
             m_cond.notify_all();
@@ -1098,7 +1010,7 @@ void MediaPlayCtrl::SetStatus(wxString const &msg2, bool hyperlink)
                                                        m_last_state + MEDIASTATE_BUFFERING - MEDIASTATE_IDLE;
         msg += wxString::Format(" [%d:%d]", state2, m_failed_code);
     }
-    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::SetStatus: " << msg.ToUTF8().data() << " tutk_state: " << m_tutk_state;
+    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::SetStatus: " << msg.ToUTF8().data();
 #ifdef __WXMSW__
     OutputDebugStringA("MediaPlayCtrl::SetStatus: ");
     OutputDebugStringA(msg.ToUTF8().data());
@@ -1158,7 +1070,7 @@ void MediaPlayCtrl::media_proc()
         MediaTask task = m_tasks.front();
         if (m_tasks.size() >= 2 && !task.command.IsEmpty() && task.command[0] != '<' &&
             m_tasks[1].command == "<stop>" && task.controller == m_tasks[1].controller) {
-            BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: busy skip url: " << task.command;
+            BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: busy skip queued stream";
             m_tasks.pop_front();
             m_tasks.pop_front();
             continue;

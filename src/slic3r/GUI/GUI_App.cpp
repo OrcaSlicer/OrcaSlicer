@@ -270,6 +270,7 @@
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/PayloadLogRedaction.hpp"
 #include "slic3r/Utils/PrinterCommLogger.hpp"
 
 #include "PluginsDialog.hpp"
@@ -1459,7 +1460,7 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
     std::string  url = get_plugin_url(name, app_config->get_country_code());
     std::string download_url;
     Slic3r::Http http_url = Slic3r::Http::get(url);
-    BOOST_LOG_TRIVIAL(info) << "[download_plugin]: check the plugin from " << url;
+    BOOST_LOG_TRIVIAL(info) << "[download_plugin]: checking plugin manifest";
     http_url.timeout_connect(TIMEOUT_CONNECT)
         .timeout_max(TIMEOUT_RESPONSE)
         .header("X-BBL-OS-Type", os_type)
@@ -1495,13 +1496,13 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
                                     url = sub_iter.value();
                                 }
                             }
-                            BOOST_LOG_TRIVIAL(info) << "[download_plugin 1]: get type " << type << ", version " << version.to_string() << ", url " << url;
+                            BOOST_LOG_TRIVIAL(info) << "[download_plugin 1]: get type " << type << ", version " << version.to_string();
                             download_url = url;
                         }
                     }
                 }
                 else {
-                    BOOST_LOG_TRIVIAL(info) << "[download_plugin 1]: get version of plugin failed, body=" << body;
+                    BOOST_LOG_TRIVIAL(info) << "[download_plugin 1]: get version of plugin failed, body=" << redact_diagnostic_text(body);
                 }
             }
             catch (...) {
@@ -1510,7 +1511,7 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
             }
         }).on_error(
             [&result, &err_msg](std::string body, std::string error, unsigned int status) {
-                BOOST_LOG_TRIVIAL(error) << "[download_plugin 1] on_error: " << error<<", body = " << body;
+                BOOST_LOG_TRIVIAL(error) << "[download_plugin 1] on_error: " << error<<", body = " << redact_diagnostic_text(body);
                 err_msg += "[download_plugin 1] on_error: " + error + ", body = " + body;
                 result = -1;
         }).perform_sync();
@@ -1541,7 +1542,7 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
         j["error_msg"] = (boost::format("[download_plugin 1]: %1%, cancelled by user") % __LINE__).str();
         return -1;
     }
-    BOOST_LOG_TRIVIAL(info) << "[download_plugin] get_url = " << download_url;
+    BOOST_LOG_TRIVIAL(info) << "[download_plugin]: manifest resource resolved";
 
     // download
     Slic3r::Http http = Slic3r::Http::get(download_url);
@@ -1581,7 +1582,7 @@ int GUI_App::download_plugin(std::string name, std::string package_name, Install
         .on_error([&pro_fn, &result, &err_msg](std::string body, std::string error, unsigned int status) {
             bool cancel = false;
             if (pro_fn) pro_fn(InstallStatusDownloadFailed, 0, cancel);
-            BOOST_LOG_TRIVIAL(error) << "[download_plugin 2] on_error: " << error<<", body = " << body;
+            BOOST_LOG_TRIVIAL(error) << "[download_plugin 2] on_error: " << error<<", body = " << redact_diagnostic_text(body);
             err_msg += "[download_plugin 2] on_error: " + error + ", body = " + body;
             result = -1;
         });
@@ -2316,7 +2317,8 @@ void GUI_App::init_networking_callbacks()
     if (m_agent) {
         //set callbacks
         m_agent->set_server_callback([](std::string url, int status) {
-            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": server_callback, url=%1%, status=%2%") % url % status;
+            (void) url;
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": server_callback, status=%1%") % status;
             //CallAfter([this]() {
             //    if (!m_server_error_dialog) {
             //        /*m_server_error_dialog->EndModal(wxCLOSE);
@@ -2405,11 +2407,12 @@ void GUI_App::init_networking_callbacks()
                 if (is_closing())
                     return;
                 PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("lifecycle", "printer_connected", {{"topic", dev_id}}));
-                bool tunnel = boost::algorithm::starts_with(dev_id, "tunnel/");
+                const bool status_tunnel = m_agent && m_agent->uses_status_tunnel();
                 /* request_pushing */
-                MachineObject* obj = m_device_manager->get_my_machine(tunnel ? dev_id.substr(7) : dev_id);
+                MachineObject* obj = m_device_manager->get_my_machine(dev_id);
                 if (obj) {
-                    obj->is_tunnel_mqtt = tunnel;
+                    BOOST_LOG_TRIVIAL(info) << "printer_connected: dev_id=" << dev_id
+                                            << ", status_tunnel=" << status_tunnel;
                     obj->start_status_session();
                     // The Orca agent sends its own connect requests on the Cloud leg, and a
                     // connected relay does not mean the printer is online.
@@ -6273,7 +6276,7 @@ std::string GUI_App::handle_web_request(std::string cmd)
         }
     }
     catch (...) {
-        BOOST_LOG_TRIVIAL(warning) << "parse json cmd failed " << cmd;
+        BOOST_LOG_TRIVIAL(warning) << "parse json cmd failed (" << cmd.size() << " bytes)";
         return "";
     }
     return "";
@@ -8118,7 +8121,7 @@ void GUI_App::check_privacy_version(int online_login, const std::string& provide
         })
         .on_error([this, online_login, provider](std::string body, std::string error, unsigned int status) {
             request_user_handle(online_login, provider);
-            BOOST_LOG_TRIVIAL(error) << "check privacy version error" << body;
+            BOOST_LOG_TRIVIAL(error) << "check privacy version error, body = " << redact_diagnostic_text(body);
     }).perform();
 }
 

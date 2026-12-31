@@ -14,6 +14,7 @@
 #include <wx/event.h>
 #include "slic3r/GUI/GUI_App.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <wx/wx.h>
 #include <wx/intl.h>
 #include <wx/collpane.h>
@@ -35,6 +36,7 @@
 #include <wx/wrapsizer.h>
 #include <wx/srchctrl.h>
 
+#include "slic3r/Utils/IPrinterUploadSession.hpp"
 #include "SelectMachine.hpp"
 #include "GUI_Utils.hpp"
 #include "wxExtensions.hpp"
@@ -54,9 +56,6 @@
 
 
 namespace Slic3r {
-class FileTransferTunnel;
-class FileTransferJob;
-
 namespace GUI {
 
 class SendToPrinterDialog : public DPIDialog
@@ -68,7 +67,6 @@ private:
     int                                 m_print_plate_idx;
     int                                 m_print_error_code = 0;
     int                                 timeout_count = 0;
-    int                                 m_connect_try_times = 0;
     bool                                m_is_in_sending_mode{ false };
     bool                                m_is_rename_mode{ false };
     bool                                enable_prepare_mode{ true };
@@ -77,14 +75,10 @@ private:
     bool                                m_pull_filament_pending{ false };
     bool                                m_export_3mf_cancel{ false };
     bool                                m_is_canceled{ false };
-    bool                                m_tcp_try_connect{true};
-    bool                                m_tutk_try_connect{false};
-    bool                                m_ftp_try_connect{false};
     std::string                         m_print_error_msg;
     std::string                         m_print_error_extra;
     std::string                         m_print_info;
     std::string                         m_printer_last_select;
-    std::string                         m_device_select;
     wxString                            m_current_project_name;
 
     TextInput*                          m_rename_input{ nullptr };
@@ -134,16 +128,26 @@ private:
     wxColour                            m_colour_def_color{ wxColour(255, 255, 255) };
     wxColour                            m_colour_bold_color{ wxColour(38, 46, 48) };
     wxTimer*                            m_refresh_timer{ nullptr };
-    std::unique_ptr<wxTimer>            m_task_timer{ nullptr };
-    std::unique_ptr<wxTimer>            m_url_timer{nullptr};
     std::shared_ptr<BBLStatusBarSend>   m_status_bar;
     std::unique_ptr<Worker>             m_worker;
     wxScrolledWindow                   *m_sw_print_failed_info{nullptr};
     std::shared_ptr<int>                m_token = std::make_shared<int>(0);
     std::vector<RadioBox *>             m_storage_radioBox;
     std::string                         m_selected_storage;
-    bool                                m_if_has_sdcard;
-    std::vector<std::string>            m_ability_list;
+    bool                                m_if_has_sdcard{ false };
+    enum class UploadDiscoveryState { Idle, Pending, Ready, Unsupported, Failed };
+    std::shared_ptr<IPrinterUploadSession> m_upload_session;
+    std::weak_ptr<IPrinterAgent>         m_upload_agent;
+    std::string                         m_upload_dev_id;
+    std::uint64_t                       m_upload_generation = 0;
+    std::uint64_t                       m_upload_epoch = 0;
+    UploadDiscoveryState                m_upload_discovery = UploadDiscoveryState::Idle;
+    std::string                         m_upload_discovery_message;
+    std::vector<std::string>            m_upload_storages;
+    std::vector<bool>                   m_upload_storage_available;
+    std::string                         m_sending_dev_id;
+    std::uint64_t                       m_sending_generation = 0;
+    std::weak_ptr<IPrinterAgent>        m_sending_agent;
 
 public:
     enum {
@@ -173,12 +177,6 @@ public:
 };
 
 private:
-    enum ConnectionStatus { NOT_START, CONNECTING, CONNECTED, CONNECTION_FAILED, DISCONNECTED };
-    ConnectionStatus m_connection_status{ConnectionStatus::NOT_START};
-
-    std::unique_ptr<FileTransferTunnel> m_filetransfer_tunnel;
-    std::unique_ptr<FileTransferJob>    m_filetransfer_mediability_job;
-    std::unique_ptr<FileTransferJob>    m_filetransfer_uploadfile_job;
     wxDateTime                          m_last_refresh_time;
 
 public:
@@ -221,17 +219,15 @@ public:
     std::string get_storage_selected();
 
     wxString format_text(wxString& m_msg);
-    void GetConnection();
 
 private:
-    void ResetConnectMethod();
-    void ResetTunnelAndJob();
-    void OnConnection(bool is_success, int error_code, std::string error_msg);
-    void CreateMediaAbilityJob();
-    void CreateUploadFileJob(const std::string &path, const std::string &name);
-    void ChangeConnectMethod();
-    void UploadFileProgressCallback(int progress);
-    void UploadFileRessultCallback(int res, int resp_ec, std::string json_res, std::vector<std::byte> bin_res);
+    void cancel_upload_session();
+    void apply_upload_storage_discovery(const PrinterUploadStorageList& result, const std::string& dev_id,
+                                        const std::weak_ptr<IPrinterAgent>& weak_agent,
+                                        std::uint64_t generation, std::uint64_t epoch);
+    void recover_from_sending_target_change();
+    void abort_sending_to_prepare(const wxString& message);
+    bool selected_upload_storage_available(const MachineObject* obj, bool refresh_ui);
     void Reset();
 };
 

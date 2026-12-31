@@ -4,70 +4,92 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/PrinterAgentErrors.hpp"
 
 #include "../BitmapCache.hpp"
-#include "IPrinterFileBackend.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <boost/algorithm/hex.hpp>
 #include <boost/algorithm/string/predicate.hpp>
-#include <boost/date_time/posix_time/posix_time_duration.hpp>
-#include <boost/date_time/posix_time/posix_time_types.hpp>
-#include <boost/date_time/posix_time/posix_time_config.hpp>
 #include <boost/endian/conversion.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
-#include <boost/thread/lock_types.hpp>
+#include <boost/regex.hpp>
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <boost/smart_ptr/weak_ptr.hpp>
 #include <boost/uuid/detail/md5.hpp>
-#include <boost/regex.hpp>
 
-#include <string>
-#include <cerrno>
-#include <system_error>
-#include <wx/event.h>
-#include <wx/image.h>
-#include <map>
-#include <vector>
 #include <cassert>
-#include <utility>
-#include <ctime>
-#include <openssl/md5.h>
-#include <atomic>
-#include <memory>
-#include <wx/log.h>
-#include <wx/string.h>
-#include <ios>
-#include <iterator>
-#include <functional>
-#include <wx/datetime.h>
-#include <sstream>
-#include <istream>
-#include <optional>
-#include <variant>
-#include "libslic3r/Semver.hpp"
+#include <cerrno>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cctype>
-#include <wx/mstream.h>
-#include "nlohmann/json.hpp"
+#include <cstring>
+#include <ctime>
+#include <functional>
+#include <ios>
+#include <istream>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <utility>
+#include <vector>
 
+#include <wx/datetime.h>
+#include <wx/event.h>
+#include <wx/image.h>
+#include <wx/log.h>
+#include <wx/mstream.h>
+#include <wx/string.h>
 #include <wx/thread.h>
 
-#ifndef NDEBUG
-//#define PRINTER_FILE_SYSTEM_TEST
+#include "libslic3r/Semver.hpp"
+#include "nlohmann/json.hpp"
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
-static Slic3r::GUI::files::Unpack empty_body_source()
-{
-    return [] { return Slic3r::GUI::files::Body{std::monostate{}}; };
-}
+using Slic3r::IPrinterAgent;
+using Slic3r::IPrinterFileOperations;
+using Slic3r::PrinterFileCapabilities;
+using Slic3r::PrinterFileChange;
+using Slic3r::PrinterFileChangeFn;
+using Slic3r::PrinterFileDeleteOutcome;
+using Slic3r::PrinterFileEntry;
+using Slic3r::PrinterFileIdentifier;
+using Slic3r::PrinterFileIdentifierKind;
+using Slic3r::PrinterFileMetadata;
+using Slic3r::PrinterFileMetadataBatch;
+using Slic3r::PrinterFileMetadataEntry;
+using Slic3r::PrinterFileRoot;
+using Slic3r::PrinterStorageActions;
+using Slic3r::StoredPrintMode;
+using Slic3r::GUI::PrinterStorageCapabilities;
 
-std::string last_system_error() {
+namespace {
+
+std::string last_system_error()
+{
     return Slic3r::decode_path(std::error_code(
 #ifdef _WIN32
         GetLastError(),
@@ -76,6 +98,851 @@ std::string last_system_error() {
 #endif
         std::system_category()).message().c_str());
 }
+
+std::string safe_download_filename(std::string const &name)
+{
+    std::string out;
+    out.reserve(std::min<std::size_t>(name.size(), 180));
+    bool unsafe = name.empty() || name == "." || name == ".." ||
+                  (name.size() >= 2 && name[0] == '.' && name[1] == '.');
+    for (unsigned char c : name) {
+        if (out.size() >= 180) {
+            unsafe = true;
+            break;
+        }
+        const bool bad = c == '/' || c == '\\' || c == ':' || c == 0 || c < 32 || c == 127 ||
+                         c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*';
+        if (bad) {
+            out.push_back('_');
+            unsafe = true;
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    if (out.empty() || std::all_of(out.begin(), out.end(), [](char c) { return c == '.'; }) ||
+        out == "." || out == "..") {
+        out = "download";
+        unsafe = true;
+    }
+    while (!out.empty() && (out.back() == '.' || out.back() == ' ')) {
+        out.back() = '_';
+        unsafe = true;
+    }
+    if (unsafe) {
+        std::uint32_t hash = 2166136261u;
+        for (unsigned char c : name) {
+            hash ^= c;
+            hash *= 16777619u;
+        }
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "%08x", hash);
+        out = std::string("download_") + suffix;
+    }
+    return out;
+}
+
+struct TempFileHandle
+{
+#ifdef _WIN32
+    HANDLE value = INVALID_HANDLE_VALUE;
+    bool   identity_valid = false;
+    DWORD  volume_serial = 0;
+    DWORD  file_index_high = 0;
+    DWORD  file_index_low = 0;
+    bool valid() const { return value != INVALID_HANDLE_VALUE; }
+#else
+    int         value = -1;
+    int         dir_fd = -1;
+    std::string entry_name;
+    bool        identity_valid = false;
+    dev_t       device = 0;
+    ino_t       inode = 0;
+    dev_t       dir_device = 0;
+    ino_t       dir_inode = 0;
+    bool valid() const { return value >= 0; }
+#endif
+    TempFileHandle() = default;
+    TempFileHandle(const TempFileHandle&) = delete;
+    TempFileHandle& operator=(const TempFileHandle&) = delete;
+    TempFileHandle(TempFileHandle&& other) noexcept { *this = std::move(other); }
+    TempFileHandle& operator=(TempFileHandle&& other) noexcept
+    {
+        if (this != &other) {
+            close_quietly();
+#ifdef _WIN32
+            value              = other.value;
+            identity_valid     = other.identity_valid;
+            volume_serial      = other.volume_serial;
+            file_index_high    = other.file_index_high;
+            file_index_low     = other.file_index_low;
+            other.value        = INVALID_HANDLE_VALUE;
+            other.identity_valid = false;
+#else
+            value          = other.value;
+            dir_fd         = other.dir_fd;
+            entry_name     = std::move(other.entry_name);
+            identity_valid = other.identity_valid;
+            device         = other.device;
+            inode          = other.inode;
+            dir_device     = other.dir_device;
+            dir_inode      = other.dir_inode;
+            other.value    = -1;
+            other.dir_fd   = -1;
+            other.identity_valid = false;
+#endif
+        }
+        return *this;
+    }
+    ~TempFileHandle() { close_quietly(); }
+    void close_value_quietly()
+    {
+#ifdef _WIN32
+        if (value != INVALID_HANDLE_VALUE) {
+            ::CloseHandle(value);
+            value = INVALID_HANDLE_VALUE;
+        }
+#else
+        if (value >= 0) {
+            ::close(value);
+            value = -1;
+        }
+#endif
+    }
+    void close_dir_quietly()
+    {
+#ifndef _WIN32
+        if (dir_fd >= 0) {
+            ::close(dir_fd);
+            dir_fd = -1;
+        }
+#endif
+    }
+    void close_quietly()
+    {
+        close_value_quietly();
+        close_dir_quietly();
+    }
+};
+
+bool create_exclusive_temp_file(std::string const &path, TempFileHandle &handle, std::string &error)
+{
+#ifdef _WIN32
+    const std::wstring wide = wxString::FromUTF8(path).ToStdWstring();
+    HANDLE opened = ::CreateFileW(wide.c_str(), GENERIC_WRITE | DELETE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (opened == INVALID_HANDLE_VALUE) {
+        error = "CreateFileW failed with error " + std::to_string(static_cast<unsigned long>(::GetLastError()));
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!::GetFileInformationByHandle(opened, &info) ||
+        (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0) {
+        const DWORD last = ::GetLastError();
+        FILE_DISPOSITION_INFO disposition{};
+        disposition.DeleteFile = TRUE;
+        ::SetFileInformationByHandle(opened, FileDispositionInfo, &disposition, sizeof(disposition));
+        ::CloseHandle(opened);
+        error = "GetFileInformationByHandle failed with error " + std::to_string(static_cast<unsigned long>(last));
+        return false;
+    }
+    handle.value           = opened;
+    handle.identity_valid  = true;
+    handle.volume_serial   = info.dwVolumeSerialNumber;
+    handle.file_index_high = info.nFileIndexHigh;
+    handle.file_index_low  = info.nFileIndexLow;
+    return true;
+#else
+    const boost::filesystem::path target(path);
+    const boost::filesystem::path parent = target.parent_path().empty() ? boost::filesystem::path(".") : target.parent_path();
+    const std::string             name   = target.filename().string();
+    int dir_flags = O_RDONLY | O_DIRECTORY;
+#ifdef O_CLOEXEC
+    dir_flags |= O_CLOEXEC;
+#endif
+    const int dir_fd = ::open(parent.string().c_str(), dir_flags);
+    if (dir_fd < 0) {
+        error = last_system_error();
+        return false;
+    }
+    int file_flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_CLOEXEC
+    file_flags |= O_CLOEXEC;
+#endif
+    const int fd = ::openat(dir_fd, name.c_str(), file_flags, 0666);
+    if (fd < 0) {
+        error = last_system_error();
+        ::close(dir_fd);
+        return false;
+    }
+    struct stat file_stat{};
+    struct stat dir_stat{};
+    const bool file_stat_ok = ::fstat(fd, &file_stat) == 0;
+    const bool dir_stat_ok  = file_stat_ok && ::fstat(dir_fd, &dir_stat) == 0;
+    if (!file_stat_ok || !dir_stat_ok || !S_ISREG(file_stat.st_mode)) {
+        error = file_stat_ok && dir_stat_ok ? "Temporary file is not a regular file." : last_system_error();
+        if (file_stat_ok) {
+            struct stat entry_stat{};
+            if (::fstatat(dir_fd, name.c_str(), &entry_stat, AT_SYMLINK_NOFOLLOW) == 0 &&
+                entry_stat.st_dev == file_stat.st_dev && entry_stat.st_ino == file_stat.st_ino)
+                ::unlinkat(dir_fd, name.c_str(), 0);
+        }
+        ::close(fd);
+        ::close(dir_fd);
+        return false;
+    }
+    handle.value          = fd;
+    handle.dir_fd         = dir_fd;
+    handle.entry_name     = name;
+    handle.identity_valid = true;
+    handle.device         = file_stat.st_dev;
+    handle.inode          = file_stat.st_ino;
+    handle.dir_device     = dir_stat.st_dev;
+    handle.dir_inode      = dir_stat.st_ino;
+    return true;
+#endif
+}
+
+bool create_unique_temp_file(std::string const &local_path, std::string &out_path, TempFileHandle &out_handle,
+                             std::string &error)
+{
+    static std::atomic<unsigned> counter{0};
+    const boost::filesystem::path target(local_path);
+    const boost::filesystem::path dir  = target.parent_path();
+    const std::string             base = target.filename().string();
+    for (int attempt = 0; attempt < 64; ++attempt) {
+        const unsigned id = counter.fetch_add(1, std::memory_order_relaxed);
+        const long long ticks = static_cast<long long>(std::chrono::steady_clock::now().time_since_epoch().count());
+        const std::string candidate = (dir / (base + "." + std::to_string(Slic3r::get_current_pid()) + "." +
+                                              std::to_string(ticks) + "." + std::to_string(id) + ".part")).string();
+        std::string create_error;
+        TempFileHandle handle;
+        if (create_exclusive_temp_file(candidate, handle, create_error)) {
+            out_path   = candidate;
+            out_handle = std::move(handle);
+            return true;
+        }
+        boost::system::error_code ec;
+        if (boost::filesystem::exists(candidate, ec) && !ec)
+            continue;
+        error = create_error;
+        return false;
+    }
+    error = "Could not create a unique temporary file.";
+    return false;
+}
+
+bool write_temp_file(TempFileHandle &handle, const char *data, std::size_t size, std::string &error)
+{
+    if (!handle.valid()) {
+        error = "Temporary file handle is not open.";
+        return false;
+    }
+#ifdef _WIN32
+    while (size > 0) {
+        const DWORD chunk = static_cast<DWORD>(std::min<std::size_t>(size, 1u << 20));
+        DWORD written = 0;
+        if (!::WriteFile(handle.value, data, chunk, &written, nullptr) || written == 0) {
+            error = "WriteFile failed with error " + std::to_string(static_cast<unsigned long>(::GetLastError()));
+            return false;
+        }
+        data += written;
+        size -= written;
+    }
+    return true;
+#else
+    while (size > 0) {
+        const ssize_t written = ::write(handle.value, data, size);
+        if (written < 0) {
+            if (errno == EINTR)
+                continue;
+            error = last_system_error();
+            return false;
+        }
+        if (written == 0) {
+            error = "Failed to write the temporary file.";
+            return false;
+        }
+        data += written;
+        size -= static_cast<std::size_t>(written);
+    }
+    return true;
+#endif
+}
+
+bool sync_temp_file(TempFileHandle &handle, std::string &error)
+{
+    if (!handle.valid()) {
+        error = "Temporary file handle is not open.";
+        return false;
+    }
+#ifdef _WIN32
+    if (!::FlushFileBuffers(handle.value)) {
+        error = "FlushFileBuffers failed with error " + std::to_string(static_cast<unsigned long>(::GetLastError()));
+        return false;
+    }
+#else
+    if (::fsync(handle.value) != 0) {
+        error = last_system_error();
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool close_temp_file(TempFileHandle &handle, std::string &error)
+{
+    if (!handle.valid())
+        return true;
+#ifdef _WIN32
+    if (!::CloseHandle(handle.value)) {
+        error = "CloseHandle failed with error " + std::to_string(static_cast<unsigned long>(::GetLastError()));
+        handle.value = INVALID_HANDLE_VALUE;
+        return false;
+    }
+    handle.value = INVALID_HANDLE_VALUE;
+#else
+    const int fd = handle.value;
+    handle.value = -1;
+    if (::close(fd) != 0) {
+        error = last_system_error();
+        return false;
+    }
+#endif
+    return true;
+}
+
+bool verify_temp_file_identity(TempFileHandle const &handle, std::string const &path, std::string &error)
+{
+#ifdef _WIN32
+    if (!handle.valid() || !handle.identity_valid) {
+        error = "Temporary file identity is unavailable.";
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION handle_info{};
+    if (!::GetFileInformationByHandle(handle.value, &handle_info) ||
+        (handle_info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+        handle_info.dwVolumeSerialNumber != handle.volume_serial ||
+        handle_info.nFileIndexHigh != handle.file_index_high ||
+        handle_info.nFileIndexLow != handle.file_index_low) {
+        error = "Temporary file handle identity changed.";
+        return false;
+    }
+    const std::wstring wide_path = wxString::FromUTF8(path).ToStdWstring();
+    HANDLE check = ::CreateFileW(wide_path.c_str(), FILE_READ_ATTRIBUTES,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (check == INVALID_HANDLE_VALUE) {
+        error = "Could not open temporary path for identity verification: " +
+                std::to_string(static_cast<unsigned long>(::GetLastError()));
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION path_info{};
+    const bool ok = ::GetFileInformationByHandle(check, &path_info) != 0;
+    ::CloseHandle(check);
+    if (!ok || (path_info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+        path_info.dwVolumeSerialNumber != handle.volume_serial ||
+        path_info.nFileIndexHigh != handle.file_index_high ||
+        path_info.nFileIndexLow != handle.file_index_low) {
+        error = "Temporary path does not refer to the validated file.";
+        return false;
+    }
+    return true;
+#else
+    if (!handle.valid() || !handle.identity_valid || handle.dir_fd < 0 || handle.entry_name.empty()) {
+        error = "Temporary file identity is unavailable.";
+        return false;
+    }
+    struct stat handle_stat{};
+    struct stat entry_stat{};
+    struct stat dir_stat{};
+    if (::fstat(handle.value, &handle_stat) != 0 || !S_ISREG(handle_stat.st_mode) ||
+        ::fstat(handle.dir_fd, &dir_stat) != 0 ||
+        ::fstatat(handle.dir_fd, handle.entry_name.c_str(), &entry_stat, AT_SYMLINK_NOFOLLOW) != 0 ||
+        !S_ISREG(entry_stat.st_mode)) {
+        error = "Temporary file identity could not be verified.";
+        return false;
+    }
+    if (handle_stat.st_dev != handle.device || handle_stat.st_ino != handle.inode ||
+        entry_stat.st_dev != handle.device || entry_stat.st_ino != handle.inode ||
+        dir_stat.st_dev != handle.dir_device || dir_stat.st_ino != handle.dir_inode) {
+        error = "Temporary file identity changed before publication.";
+        return false;
+    }
+    const boost::filesystem::path dest(path);
+    const boost::filesystem::path parent = dest.parent_path().empty() ? boost::filesystem::path(".") : dest.parent_path();
+    struct stat parent_stat{};
+    if (::stat(parent.string().c_str(), &parent_stat) != 0 ||
+        parent_stat.st_dev != handle.dir_device || parent_stat.st_ino != handle.dir_inode) {
+        error = "Temporary file directory changed before publication.";
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool remove_owned_temp_file(std::string const &path, TempFileHandle &handle, std::string &error)
+{
+#ifdef _WIN32
+    if (!handle.identity_valid) {
+        error = "Temporary file identity is unavailable for cleanup.";
+        return false;
+    }
+    const std::wstring wide_path = wxString::FromUTF8(path).ToStdWstring();
+    HANDLE existing = ::CreateFileW(wide_path.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (existing == INVALID_HANDLE_VALUE) {
+        const DWORD last = ::GetLastError();
+        if (last == ERROR_FILE_NOT_FOUND || last == ERROR_PATH_NOT_FOUND)
+            return true;
+        error = "Could not open temporary file for cleanup: " + std::to_string(static_cast<unsigned long>(last));
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = ::GetFileInformationByHandle(existing, &info) != 0;
+    if (!ok || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != 0 ||
+        info.dwVolumeSerialNumber != handle.volume_serial ||
+        info.nFileIndexHigh != handle.file_index_high ||
+        info.nFileIndexLow != handle.file_index_low) {
+        ::CloseHandle(existing);
+        error = "Temporary path no longer refers to the owned file; left untouched.";
+        return false;
+    }
+    FILE_DISPOSITION_INFO disposition{};
+    disposition.DeleteFile = TRUE;
+    const BOOL removed = ::SetFileInformationByHandle(existing, FileDispositionInfo, &disposition, sizeof(disposition));
+    if (!removed)
+        error = "Could not remove temporary file: " + std::to_string(static_cast<unsigned long>(::GetLastError()));
+    ::CloseHandle(existing);
+    return removed != 0;
+#else
+    (void) path;
+    if (!handle.identity_valid || handle.dir_fd < 0 || handle.entry_name.empty()) {
+        error = "Temporary file identity is unavailable for cleanup.";
+        return false;
+    }
+    struct stat entry_stat{};
+    if (::fstatat(handle.dir_fd, handle.entry_name.c_str(), &entry_stat, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno == ENOENT)
+            return true;
+        error = last_system_error();
+        return false;
+    }
+    if (!S_ISREG(entry_stat.st_mode) ||
+        entry_stat.st_dev != handle.device || entry_stat.st_ino != handle.inode) {
+        error = "Temporary path no longer refers to the owned file; left untouched.";
+        return false;
+    }
+    if (::unlinkat(handle.dir_fd, handle.entry_name.c_str(), 0) != 0 && errno != ENOENT) {
+        error = last_system_error();
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool replace_file_safely(TempFileHandle &handle, std::string const &from, std::string const &to, std::string &error)
+{
+#ifdef _WIN32
+    if (!verify_temp_file_identity(handle, from, error))
+        return false;
+    const std::wstring wide_from   = wxString::FromUTF8(from).ToStdWstring();
+    const std::wstring wide_target = wxString::FromUTF8(to).ToStdWstring();
+    constexpr unsigned max_attempts = 200;
+    for (unsigned attempt = 0;; ++attempt) {
+        if (::MoveFileExW(wide_from.c_str(), wide_target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return true;
+        const DWORD last_error = ::GetLastError();
+        const bool  transient = last_error == ERROR_SHARING_VIOLATION || last_error == ERROR_LOCK_VIOLATION ||
+                                last_error == ERROR_ACCESS_DENIED;
+        if (!transient || attempt + 1 == max_attempts) {
+            error = "MoveFileExW failed with error " + std::to_string(static_cast<unsigned long>(last_error));
+            return false;
+        }
+        ::Sleep(10);
+    }
+#else
+    const boost::filesystem::path dest(to);
+    const std::string             dest_name = dest.filename().string();
+    if (dest_name.empty() || dest_name == "." || dest_name == ".." ||
+        dest_name.find_first_of("/\\") != std::string::npos) {
+        error = "Destination file name is not a safe basename.";
+        return false;
+    }
+    if (!verify_temp_file_identity(handle, from, error))
+        return false;
+    const boost::filesystem::path dest_parent = dest.parent_path().empty() ? boost::filesystem::path(".") : dest.parent_path();
+    struct stat dest_parent_stat{};
+    if (::stat(dest_parent.string().c_str(), &dest_parent_stat) != 0 ||
+        dest_parent_stat.st_dev != handle.dir_device || dest_parent_stat.st_ino != handle.dir_inode) {
+        error = "Destination directory changed before publication.";
+        return false;
+    }
+    if (::renameat(handle.dir_fd, handle.entry_name.c_str(), handle.dir_fd, dest_name.c_str()) != 0) {
+        error = last_system_error();
+        return false;
+    }
+    return true;
+#endif
+}
+char ascii_lower(unsigned char c)
+{
+    return c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : char(c);
+}
+
+bool iends_with(std::string const &text, char const *suffix)
+{
+    const std::size_t n = std::strlen(suffix);
+    if (text.size() < n)
+        return false;
+    for (std::size_t i = 0; i < n; ++i)
+        if (ascii_lower(static_cast<unsigned char>(text[text.size() - n + i])) !=
+            ascii_lower(static_cast<unsigned char>(suffix[i])))
+            return false;
+    return true;
+}
+
+std::string boost_md5_hex(boost::uuids::detail::md5 &md5)
+{
+    boost::uuids::detail::md5::digest_type digest;
+    md5.get_digest(digest);
+    for (int i = 0; i < 4; ++i)
+        digest[i] = boost::endian::endian_reverse(digest[i]);
+    static const char digits[] = "0123456789abcdef";
+    std::string       text;
+    const auto        bytes = reinterpret_cast<const unsigned char *>(&digest[0]);
+    for (std::size_t i = 0; i < sizeof(digest); ++i) {
+        text += digits[bytes[i] >> 4];
+        text += digits[bytes[i] & 15];
+    }
+    return text;
+}
+
+bool file_md5_hex(std::string const &path, std::string &out)
+{
+    boost::filesystem::ifstream in(path, std::ios::binary);
+    if (!in)
+        return false;
+    boost::uuids::detail::md5 md5;
+    char                       buffer[64 * 1024];
+    while (in) {
+        in.read(buffer, sizeof(buffer));
+        const std::streamsize count = in.gcount();
+        if (count > 0)
+            md5.process_bytes(buffer, static_cast<std::size_t>(count));
+    }
+    if (!in.eof())
+        return false;
+    out = boost_md5_hex(md5);
+    return true;
+}
+
+std::string download_path_key(std::string const &path)
+{
+    return boost::filesystem::path(path).lexically_normal().string();
+}
+
+PrinterFileIdentifierKind normalized_identifier_kind(std::string const &path, std::string const &name,
+                                                      PrinterFileIdentifierKind kind)
+{
+    if (kind == PrinterFileIdentifierKind::Name)
+        return PrinterFileIdentifierKind::Name;
+    if (path.empty() && !name.empty())
+        return PrinterFileIdentifierKind::Name;
+    return PrinterFileIdentifierKind::Path;
+}
+
+std::string identifier_key(std::string const &path, std::string const &name, PrinterFileIdentifierKind kind)
+{
+    return normalized_identifier_kind(path, name, kind) == PrinterFileIdentifierKind::Name ? name : path;
+}
+
+std::string entry_identifier_key(PrinterFileEntry const &entry)
+{
+    return identifier_key(entry.path, entry.name, entry.identifier_kind);
+}
+
+PrinterFileIdentifier make_file_identifier(std::string const &path, std::string const &name,
+                                           PrinterFileIdentifierKind kind)
+{
+    const PrinterFileIdentifierKind normalized = normalized_identifier_kind(path, name, kind);
+    return PrinterFileIdentifier{normalized == PrinterFileIdentifierKind::Name ? name : path, normalized};
+}
+
+// G-code, projects and the directories that hold them in `gcodes`; every file in `timelapse`, whose
+// listing holds only the videos.
+bool is_listed(PrinterFileRoot root, PrinterFileEntry const &entry)
+{
+    if (root == PrinterFileRoot::Timelapse)
+        return !entry.is_dir;
+    return entry.is_dir || iends_with(entry.path, ".gcode") || iends_with(entry.path, ".3mf");
+}
+
+std::string image_type(std::string const &image)
+{
+    if (image.size() >= 4 && std::memcmp(image.data(), "\x89PNG", 4) == 0)
+        return "image/png";
+    if (image.size() >= 2 && static_cast<unsigned char>(image[0]) == 0xFF &&
+        static_cast<unsigned char>(image[1]) == 0xD8)
+        return "image/jpeg";
+    return {};
+}
+
+struct PreviewData
+{
+    enum class Kind { Missing, Image, Metadata };
+    Kind            kind = Kind::Missing;
+    std::string     name;
+    std::string     path;
+    std::string     mime;
+    std::string     bytes;
+    bool            has_metadata = false;
+    PrinterFileMetadata metadata;
+};
+
+PreviewData missing_preview(std::string const &path = {})
+{
+    PreviewData preview;
+    preview.kind = PreviewData::Kind::Missing;
+    preview.path = path;
+    return preview;
+}
+
+PreviewData picture_preview(std::string const &path, std::string image)
+{
+    PreviewData preview;
+    preview.path = path;
+    if (image.empty()) {
+        preview.kind = PreviewData::Kind::Missing;
+        return preview;
+    }
+    preview.kind  = PreviewData::Kind::Image;
+    preview.bytes = std::move(image);
+    preview.mime  = image_type(preview.bytes);
+    if (preview.mime.empty())
+        preview.mime = "image/jpeg";
+    return preview;
+}
+
+PreviewData metadata_preview(std::string const &path, PrinterFileMetadata const &meta)
+{
+    PreviewData preview;
+    preview.kind         = PreviewData::Kind::Metadata;
+    preview.path         = path;
+    preview.mime         = "application/json";
+    preview.has_metadata = true;
+    preview.metadata     = meta;
+    return preview;
+}
+
+using Once = std::shared_ptr<std::atomic_bool>;
+Once make_once() { return std::make_shared<std::atomic_bool>(false); }
+
+struct ListingAccum
+{
+    std::vector<PrinterFileEntry> entries;
+    std::set<std::string>         paths;
+};
+
+constexpr std::size_t MAX_LISTED_ENTRIES = 5000;
+
+using ListDoneFn = std::function<void(int result, std::vector<PrinterFileEntry> entries, bool truncated)>;
+
+void request_list_page(std::shared_ptr<IPrinterFileOperations> const &agent, std::string const &dev_id,
+                       PrinterFileRoot root, std::string const &storage, std::string const &path,
+                       std::shared_ptr<ListingAccum> const &accum, std::size_t offset, ListDoneFn const &done)
+{
+    if (!agent) {
+        done(PrinterFileSystem::ERROR_PIPE, {}, false);
+        return;
+    }
+    const Once once = make_once();
+    auto answer = [accum, root, done](bool truncated) {
+        std::vector<PrinterFileEntry> listed;
+        listed.reserve(accum->entries.size());
+        for (PrinterFileEntry entry : accum->entries) {
+            if (!is_listed(root, entry))
+                continue;
+            // The baseline wire decoder read `time` through JSON int before storing time_t.
+            entry.modified = static_cast<int>(entry.modified);
+            entry.identifier_kind = normalized_identifier_kind(entry.path, entry.name, entry.identifier_kind);
+            listed.push_back(std::move(entry));
+        }
+        done(0, std::move(listed), truncated);
+    };
+    auto fail = [offset, done, answer](bool truncated) {
+        if (offset == 0)
+            done(PrinterFileSystem::ERROR_PIPE, {}, false);
+        else
+            answer(truncated);
+    };
+    const int sent = agent->list_printer_files(dev_id, root, storage, path, offset,
+        [agent, dev_id, root, storage, path, accum, offset, once, done, answer, fail](int result, std::vector<PrinterFileEntry> page, bool truncated) {
+            if (once->exchange(true))
+                return;
+            if (result != 0) {
+                fail(offset != 0);
+                return;
+            }
+            const std::size_t page_size = page.size();
+            const std::size_t before    = accum->entries.size();
+            for (PrinterFileEntry &entry : page) {
+                entry.identifier_kind = normalized_identifier_kind(entry.path, entry.name, entry.identifier_kind);
+                if (accum->paths.insert(entry_identifier_key(entry)).second)
+                    accum->entries.push_back(std::move(entry));
+            }
+            if (truncated && accum->entries.size() > before && accum->entries.size() < MAX_LISTED_ENTRIES) {
+                request_list_page(agent, dev_id, root, storage, path, accum, offset + page_size, done);
+                return;
+            }
+            answer(truncated);
+        });
+    if (sent != 0 && !once->exchange(true))
+        fail(offset != 0);
+}
+
+struct DeleteGroup
+{
+    PrinterFileRoot                   root;
+    PrinterFileIdentifierKind         kind = PrinterFileIdentifierKind::Path;
+    std::vector<PrinterFileIdentifier> files;
+};
+
+using DeleteDoneFn = std::function<void(int result, std::string const &reason, std::set<std::string> const &failed)>;
+
+struct DeleteBatchState
+{
+    std::shared_ptr<IPrinterFileOperations> agent;
+    std::string                             dev_id;
+    std::vector<DeleteGroup>                groups;
+    std::shared_ptr<std::set<std::string>>  failed;
+    std::shared_ptr<std::string>            reason;
+    std::shared_ptr<int>                    failure;
+    DeleteDoneFn                            done;
+};
+
+void delete_batch_next(std::shared_ptr<DeleteBatchState> const &state, std::size_t index)
+{
+    if (index == state->groups.size()) {
+        state->done(*state->failure, *state->reason, *state->failed);
+        return;
+    }
+    const DeleteGroup &group = state->groups[index];
+    const Once         once  = make_once();
+    auto next = [state, index, once](PrinterFileDeleteOutcome const &outcome) {
+        if (once->exchange(true))
+            return;
+        state->failed->insert(outcome.failed.begin(), outcome.failed.end());
+        if (!outcome.failed.empty() || outcome.result != 0) {
+            if (*state->failure == 0)
+                *state->failure = PrinterFileSystem::ERROR_PIPE;
+            if (state->reason->empty() && !outcome.reason.empty())
+                *state->reason = outcome.reason;
+        }
+        delete_batch_next(state, index + 1);
+    };
+    const int sent = state->agent->delete_printer_files(state->dev_id, group.root, group.files, next);
+    if (sent != 0) {
+        PrinterFileDeleteOutcome outcome;
+        outcome.answered = false;
+        outcome.result   = PrinterFileSystem::ERROR_PIPE;
+        for (PrinterFileIdentifier const &file : group.files)
+            outcome.failed.push_back(file.value);
+        next(outcome);
+    }
+}
+
+struct DeleteSeqState
+{
+    struct Target
+    {
+        PrinterFileRoot      root;
+        PrinterFileIdentifier identifier;
+    };
+    std::shared_ptr<IPrinterFileOperations> agent;
+    std::string                             dev_id;
+    std::vector<Target>                     targets;
+    std::shared_ptr<std::set<std::string>>  failed;
+    std::shared_ptr<std::string>            reason;
+    std::shared_ptr<int>                    failure;
+    DeleteDoneFn                            done;
+};
+
+void delete_seq_next(std::shared_ptr<DeleteSeqState> const &state, std::size_t index)
+{
+    if (index == state->targets.size()) {
+        state->done(*state->failure, *state->reason, *state->failed);
+        return;
+    }
+    const auto &target = state->targets[index];
+    const Once  once   = make_once();
+    auto next = [state, index, once, value = target.identifier.value](int result) {
+        if (once->exchange(true))
+            return;
+        if (result == 0) {
+            delete_seq_next(state, index + 1);
+            return;
+        }
+        state->failed->insert(value);
+        if (*state->failure == 0)
+            *state->failure = PrinterFileSystem::ERROR_PIPE;
+        delete_seq_next(state, index + 1);
+    };
+    const int sent = state->agent->delete_printer_file(state->dev_id, target.root, target.identifier,
+        [next](int result) { next(result); });
+    if (sent != 0)
+        next(sent);
+}
+
+struct DeleteTarget
+{
+    PrinterFileRoot      root;
+    PrinterFileIdentifier identifier;
+};
+
+void delete_targets(std::shared_ptr<IPrinterFileOperations> const &agent, std::string const &dev_id, bool batch,
+                    std::vector<DeleteTarget> const &targets, DeleteDoneFn done)
+{
+    if (!agent || targets.empty()) {
+        done(0, {}, {});
+        return;
+    }
+    auto failed  = std::make_shared<std::set<std::string>>();
+    auto reason  = std::make_shared<std::string>();
+    auto failure = std::make_shared<int>(0);
+    if (batch && targets.size() > 1 && agent->supports_files_batch(dev_id)) {
+        auto state = std::make_shared<DeleteBatchState>();
+        state->agent   = agent;
+        state->dev_id  = dev_id;
+        state->failed  = failed;
+        state->reason  = reason;
+        state->failure = failure;
+        state->done    = std::move(done);
+        for (auto const &target : targets) {
+            auto it = std::find_if(state->groups.begin(), state->groups.end(), [&target](DeleteGroup const &group) {
+                return group.root == target.root && group.kind == target.identifier.kind;
+            });
+            if (it == state->groups.end())
+                state->groups.push_back({target.root, target.identifier.kind, {target.identifier}});
+            else
+                it->files.push_back(target.identifier);
+        }
+        delete_batch_next(state, 0);
+        return;
+    }
+    auto state = std::make_shared<DeleteSeqState>();
+    state->agent   = agent;
+    state->dev_id  = dev_id;
+    state->failed  = failed;
+    state->reason  = reason;
+    state->failure = failure;
+    state->done    = std::move(done);
+    for (auto const &target : targets)
+        state->targets.push_back({target.root, target.identifier});
+    delete_seq_next(state, 0);
+}
+} // namespace
 
 wxDEFINE_EVENT(EVT_STATUS_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_MODE_CHANGED, wxCommandEvent);
@@ -90,9 +957,9 @@ wxDEFINE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_FILE_CALLBACK, wxCommandEvent);
 
 static wxBitmap default_thumbnail;
-// The picture of a file without one of its own on an OPCP printer: printer_file carries the Bambu Lab logo.
+// The picture of a file without one of its own in agent-backed listings: printer_file carries the Bambu Lab logo.
 static wxBitmap neutral_thumbnail;
-// The picture of a directory of an OPCP printer's model listing.
+// The picture of a directory in a model listing.
 static wxBitmap folder_thumbnail;
 
 static wxBitmap load_placeholder(std::string const &name)
@@ -115,70 +982,355 @@ static void ensure_placeholder_thumbnails(bool native)
 }
 
 static std::map<int, std::string> error_messages = {
-     {PrinterFileSystem::ERROR_PIPE, L("Reconnecting the printer, the operation cannot be completed immediately, please try again later.")},
-     {PrinterFileSystem::ERROR_RES_BUSY, L("The device cannot handle more conversations. Please retry later.")},
-     {PrinterFileSystem::ERROR_TIME_OUT, L("Timeout, please try again.")},
-     {PrinterFileSystem::FILE_NO_EXIST, L("File does not exist.")},
-     {PrinterFileSystem::FILE_CHECK_ERR, L("File checksum error. Please retry.")},
-     {PrinterFileSystem::FILE_TYPE_ERR, L("Not supported on the current printer version.")},
-     {PrinterFileSystem::STORAGE_UNAVAILABLE, L("Please check if the storage is inserted into the printer.\nIf it still cannot be read, you can try formatting the storage.")},
-     {PrinterFileSystem::API_VERSION_UNSUPPORT, L("The firmware version of the printer is too low. Please update the firmware and try again.")},
-     {PrinterFileSystem::FILE_EXIST, L("The file already exists, do you want to replace it?")},
-     {PrinterFileSystem::STORAGE_SPACE_NOT_ENOUGH, L("Insufficient storage space, please clear the space and try again.")},
-     {PrinterFileSystem::FILE_CREATE_ERR, L("File creation failed, please try again.")},
-     {PrinterFileSystem::FILE_WRITE_ERR, L("File write failed, please try again.")},
-     {PrinterFileSystem::MD5_COMPARE_ERR, L("MD5 verification failed, please try again.")},
-     {PrinterFileSystem::FILE_RENAME_ERR, L("File renaming failed, please try again.")},
-     {PrinterFileSystem::SEND_ERR, L("File upload failed, please try again.")},
-     {PrinterFileSystem::PRINTER_UPDATE_REQUIRED, L("OrcaSonar on the printer is too old to send files through OrcaCloud. Please update OrcaSonar, then try again.")}
+    {PrinterFileSystem::ERROR_PIPE, L("Reconnecting the printer, the operation cannot be completed immediately, please try again later.")},
+    {PrinterFileSystem::ERROR_RES_BUSY, L("The device cannot handle more conversations. Please retry later.")},
+    {PrinterFileSystem::ERROR_TIME_OUT, L("Timeout, please try again.")},
+    {PrinterFileSystem::FILE_NO_EXIST, L("File does not exist.")},
+    {PrinterFileSystem::FILE_CHECK_ERR, L("File checksum error. Please retry.")},
+    {PrinterFileSystem::FILE_TYPE_ERR, L("Not supported on the current printer version.")},
+    {PrinterFileSystem::STORAGE_UNAVAILABLE, L("Please check if the storage is inserted into the printer.\nIf it still cannot be read, you can try formatting the storage.")},
+    {PrinterFileSystem::API_VERSION_UNSUPPORT, L("The firmware version of the printer is too low. Please update the firmware and try again.")},
+    {PrinterFileSystem::FILE_EXIST, L("The file already exists, do you want to replace it?")},
+    {PrinterFileSystem::STORAGE_SPACE_NOT_ENOUGH, L("Insufficient storage space, please clear the space and try again.")},
+    {PrinterFileSystem::FILE_CREATE_ERR, L("File creation failed, please try again.")},
+    {PrinterFileSystem::FILE_WRITE_ERR, L("File write failed, please try again.")},
+    {PrinterFileSystem::MD5_COMPARE_ERR, L("MD5 verification failed, please try again.")},
+    {PrinterFileSystem::FILE_RENAME_ERR, L("File renaming failed, please try again.")},
+    {PrinterFileSystem::SEND_ERR, L("File upload failed, please try again.")},
+    {PrinterFileSystem::PRINTER_UPDATE_REQUIRED, L("OrcaSonar on the printer is too old to send files through OrcaCloud. Please update OrcaSonar, then try again.")}
 };
 
-PrinterFileSystem::PrinterFileSystem()
-    : PrinterFileSystem(Route::Native)
+struct PrinterFileSystem::DownloadActivity
 {
+    std::shared_ptr<Download> download;
+    std::pair<FileType, std::string> list_type;
+    boost::uint64_t           expected_size = 0;
+    std::atomic<bool>         cancelled{false};
+    std::atomic<bool>         finished{false};
+    std::atomic<bool>         done_once{false};
+    std::atomic<bool>         published{false};
+    std::atomic<int>          io_error{0};
+    std::atomic<boost::uint64_t> received{0};
+    std::mutex                mutex;
+    std::string               error;
+    std::string               checksum;
+    std::string               expected_checksum;
+    std::string               temp_path;
+
+    void remove_temp();
+    ~DownloadActivity();
+};
+
+struct PrinterFileSystem::FetchModelActivity
+{
+    std::atomic<bool> finished{false};
+    std::atomic<bool> done_once{false};
+    std::function<void(int, std::string const &)> callback;
+};
+
+struct PrinterFileSystem::FocusRunner : public std::enable_shared_from_this<FocusRunner>
+{
+    struct Item
+    {
+        File            source;
+        PrinterFileRoot root = PrinterFileRoot::GCodes;
+        std::string     thumbnail;
+    };
+
+    boost::weak_ptr<PrinterFileSystem>             weak;
+    std::shared_ptr<std::vector<File>>             files;
+    int                                            type = 0;
+    std::shared_ptr<IPrinterFileOperations>        agent;
+    std::string                                    dev_id;
+    std::vector<Item>                              items;
+    std::vector<std::string>                       paths;
+    std::map<std::string, Slic3r::PrinterFileMetadataEntry> metadata_done;
+    int                                            metadata_attempts = 0;
+
+    static int  to_file(PreviewData const &preview, File &file);
+    void        deliver(int result, File file, bool last);
+    void        start();
+    void        start_thumbnails(size_t index);
+    void        start_metadata(size_t index);
+    void        request_metadata_batch(std::shared_ptr<std::vector<std::string>> const &pending);
+    void        answer_metadata();
+};
+
+int PrinterFileSystem::FocusRunner::to_file(PreviewData const &preview, File &file)
+{
+    file.name = preview.name;
+    file.path = preview.path;
+    switch (preview.kind) {
+    case PreviewData::Kind::Missing:
+        return PrinterFileSystem::FILE_SIZE_ERR;
+    case PreviewData::Kind::Metadata:
+        file.local_path.assign(preview.bytes);
+        if (preview.has_metadata)
+            PrinterFileSystem::ParseMetadata(file, preview.metadata);
+        return 0;
+    case PreviewData::Kind::Image: {
+        wxString          mimetype = wxString::FromUTF8(preview.mime);
+        wxMemoryInputStream mis(preview.bytes.data(), preview.bytes.size());
+        file.thumbnail = wxImage(mis, mimetype);
+        if (!file.thumbnail.IsOk())
+            BOOST_LOG_TRIVIAL(info) << "PrinterFileSystem: parse thumbnail failed" << preview.bytes.size() << mimetype;
+        return 0;
+    }
+    }
+    return 0;
 }
 
-PrinterFileSystem::PrinterFileSystem(Route route)
+void PrinterFileSystem::FocusRunner::deliver(int result, File file, bool last)
 {
-    if (route == Route::Native) {
-        m_native_backend = Slic3r::GUI::make_printer_file_backend();
-        ensure_placeholder_thumbnails(true);
-    } else if (route == Route::Agent) {
-        ensure_placeholder_thumbnails(false);
+    if (auto fs = weak.lock()) {
+        auto weak_fs = weak;
+        auto files_copy = files;
+        const int phase = type;
+        fs->PostCallback([weak_fs, files_copy, phase, result, file, last]() mutable {
+            if (auto self = weak_fs.lock()) {
+                self->ApplyFocusPreview(files_copy, phase, result, file);
+                if (last) {
+                    if (phase == 2) // ModelMetadata
+                        self->UpdateFocusThumbnail2(files_copy, 3); // ModelThumbnail
+                    else if (phase == 0 || phase == 1 || phase == 3)
+                        self->UpdateFocusThumbnail2(files_copy, 4); // FinishThumbnail
+                    else
+                        self->UpdateFocusThumbnail();
+                }
+            }
+        });
     }
-#ifdef PRINTER_FILE_SYSTEM_TEST
-    auto time = wxDateTime::Now();
-    wxString path = "D:\\work\\pic\\";
-    for (int i = 0; i < 10; ++i) {
-        auto name = wxString::Format(L"gcode-%02d.3mf", i + 1);
-        m_file_list.push_back({name.ToUTF8().data(), "", time.GetTicks(), 26937, i < 5 ? FF_DOWNLOAD : 0, default_thumbnail});
-        std::ifstream ifs((path + name).ToUTF8().data(), std::ios::binary);
-        if (ifs)
-            ParseThumbnail(m_file_list.back(), ifs);
-        time.Add(wxDateSpan::Days(-1));
+}
+
+void PrinterFileSystem::FocusRunner::start()
+{
+    auto fs = weak.lock();
+    if (!fs)
+        return;
+    if (type == 0) { // OldThumbnail: legacy name-addressed timelapse entries
+        for (auto const &file : *files) {
+            Item item;
+            item.source = file;
+            const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+            item.root = fs->LookupKnown(file.path, file.name, kind).root;
+            items.push_back(std::move(item));
+        }
+        if (items.empty()) {
+            deliver(PrinterFileSystem::FILE_SIZE_ERR, File{}, true);
+            return;
+        }
+        start_thumbnails(0);
+        return;
     }
-    m_file_list.swap(m_file_list_cache[{F_MODEL, ""}]);
-    time = wxDateTime::Now();
-    for (int i = 0; i < 100; ++i) {
-        auto name = wxString::Format(L"img-%03d.jpg", i + 1);
-        wxImage im(path + name);
-        m_file_list.push_back({name.ToUTF8().data(), "", time.GetTicks(), 26937, i < 20 ? FF_DOWNLOAD : 0, i > 3 ? im : default_thumbnail});
-        time.Add(wxDateSpan::Days(-1));
+    if (type == 1 || type == 3) { // VideoThumbnail or ModelThumbnail
+        if (type == 3) {
+            // The metadata requests of a model can have found a picture to fetch; the rest keep the
+            // placeholder thumbnail they were given.
+            std::vector<std::pair<std::string, std::string>> fails;
+            for (auto &file : *files) {
+                if ((file.flags & PrinterFileSystem::FF_THUMNAIL) == 0) {
+                    fails.emplace_back(file.path, file.name);
+                    file.flags |= PrinterFileSystem::FF_THUMNAIL;
+                }
+            }
+            for (auto const &failed : fails) {
+                const bool  by_path = !failed.first.empty();
+                auto iter = std::find_if(fs->m_file_list.begin(), fs->m_file_list.end(), [&failed, by_path](File const &f) {
+                    return (by_path ? f.path : f.name) == (by_path ? failed.first : failed.second);
+                });
+                if (iter != fs->m_file_list.end()) {
+                    iter->metadata.clear();
+                    iter->flags |= fails.size() == 1 ? PrinterFileSystem::FF_THUMNAIL : PrinterFileSystem::FF_THUMNAIL_RETRY;
+                }
+            }
+        }
+        for (auto const &file : *files) {
+            if (type == 3) {
+                auto thumbnail = file.metadata.find("Thumbnail");
+                if (thumbnail == file.metadata.end() || thumbnail->second.empty())
+                    continue;
+            }
+            Item item;
+            item.source = file;
+            const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+            item.root = fs->LookupKnown(file.path, file.name, kind).root;
+            if (type == 3) {
+                auto thumbnail = file.metadata.find("Thumbnail");
+                if (thumbnail != file.metadata.end())
+                    item.thumbnail = thumbnail->second;
+            }
+            items.push_back(std::move(item));
+        }
+        if (items.empty()) {
+            if (type == 3) {
+                fs->UpdateFocusThumbnail();
+                return;
+            }
+            deliver(PrinterFileSystem::FILE_SIZE_ERR, File{}, true);
+            return;
+        }
+        if (type == 3) {
+            for (auto &file : *files) {
+                auto thumbnail = file.metadata.find("Thumbnail");
+                if (thumbnail != file.metadata.end() && !thumbnail->second.empty()) {
+                    file.flags &= ~PrinterFileSystem::FF_THUMNAIL;
+                    file.local_path.clear();
+                }
+            }
+        }
+        start_thumbnails(0);
+        return;
     }
-    m_file_list[0].thumbnail = default_thumbnail;
-    m_file_list.swap(m_file_list_cache[{F_TIMELAPSE, ""}]);
-#endif
+    if (type == 4) { // FinishThumbnail
+        fs->UpdateFocusThumbnail();
+        return;
+    }
+    // ModelMetadata
+    for (auto const &file : *files)
+        if (std::find(paths.begin(), paths.end(), file.path) == paths.end())
+            paths.push_back(file.path);
+    if (paths.empty()) {
+        deliver(PrinterFileSystem::FILE_SIZE_ERR, File{}, true);
+        return;
+    }
+    if (paths.size() > 1 && agent && agent->supports_files_batch(dev_id)) {
+        request_metadata_batch(std::make_shared<std::vector<std::string>>(paths));
+        return;
+    }
+    start_metadata(0);
+}
+
+void PrinterFileSystem::FocusRunner::start_thumbnails(size_t index)
+{
+    if (index >= items.size()) {
+        deliver(PrinterFileSystem::FILE_SIZE_ERR, File{}, true);
+        return;
+    }
+    const Item item = items[index];
+    auto once = make_once();
+    auto runner = shared_from_this();
+    auto complete = [runner, item, index, once](int result, std::string image) {
+        if (once->exchange(true))
+            return;
+        PreviewData preview = result == 0 && !image.empty() ? picture_preview(item.source.path, std::move(image)) : missing_preview(item.source.path);
+        File file;
+        int  file_result = to_file(preview, file);
+        if (item.source.path.empty() && !item.source.name.empty())
+            file.name = item.source.name;
+        runner->deliver(file_result, file, index + 1 == runner->items.size());
+        if (index + 1 < runner->items.size())
+            runner->start_thumbnails(index + 1);
+    };
+    if (!agent || !runner->weak.lock()) {
+        complete(PrinterFileSystem::ERROR_PIPE, {});
+        return;
+    }
+    const PrinterFileIdentifier identifier =
+        make_file_identifier(item.source.path, item.source.name, item.source.identifier_kind);
+    const int sent = agent->get_printer_file_thumbnail(dev_id, item.root, identifier, item.thumbnail,
+        [complete](int result, std::string image) mutable { complete(result, std::move(image)); });
+    if (sent != 0)
+        complete(sent, {});
+}
+
+void PrinterFileSystem::FocusRunner::start_metadata(size_t index)
+{
+    if (index >= paths.size()) {
+        deliver(PrinterFileSystem::FILE_SIZE_ERR, File{}, true);
+        return;
+    }
+    const std::string path = paths[index];
+    auto once = make_once();
+    auto runner = shared_from_this();
+    auto complete = [runner, path, index, once](int result, PrinterFileMetadata meta) {
+        if (once->exchange(true))
+            return;
+        PreviewData preview = result == 0 ? metadata_preview(path, meta) : missing_preview(path);
+        File file;
+        int  file_result = to_file(preview, file);
+        runner->deliver(file_result, file, index + 1 == runner->paths.size());
+        if (index + 1 < runner->paths.size())
+            runner->start_metadata(index + 1);
+    };
+    if (!agent || !runner->weak.lock()) {
+        complete(PrinterFileSystem::ERROR_PIPE, {});
+        return;
+    }
+    const int sent = agent->get_printer_file_metadata(dev_id, path,
+        [complete](int result, PrinterFileMetadata meta) mutable { complete(result, std::move(meta)); });
+    if (sent != 0)
+        complete(sent, {});
+}
+
+void PrinterFileSystem::FocusRunner::answer_metadata()
+{
+    if (paths.empty()) {
+        deliver(PrinterFileSystem::FILE_SIZE_ERR, File{}, true);
+        return;
+    }
+    for (size_t i = 0; i < paths.size(); ++i) {
+        const std::string &path = paths[i];
+        PreviewData        preview;
+        auto               it = metadata_done.find(path);
+        if (it != metadata_done.end() && it->second.result == 0)
+            preview = metadata_preview(path, it->second.meta);
+        else
+            preview = missing_preview(path);
+        File file;
+        int  file_result = to_file(preview, file);
+        deliver(file_result, file, i + 1 == paths.size());
+    }
+}
+
+void PrinterFileSystem::FocusRunner::request_metadata_batch(std::shared_ptr<std::vector<std::string>> const &pending)
+{
+    if (!agent || pending->empty()) {
+        answer_metadata();
+        return;
+    }
+    const Once once = make_once();
+    auto runner = shared_from_this();
+    auto finish = [runner, pending, once](PrinterFileMetadataBatch const &outcome) {
+        if (once->exchange(true))
+            return;
+        for (PrinterFileMetadataEntry const &entry : outcome.results) {
+            if (std::find(runner->paths.begin(), runner->paths.end(), entry.path) != runner->paths.end())
+                runner->metadata_done.emplace(entry.path, entry);
+        }
+        std::vector<std::string> deferred;
+        for (std::string const &path : outcome.deferred) {
+            if (runner->metadata_done.count(path) == 0 &&
+                std::find(deferred.begin(), deferred.end(), path) == deferred.end())
+                deferred.push_back(path);
+        }
+        if (!deferred.empty() && ++runner->metadata_attempts < 8)
+            runner->request_metadata_batch(std::make_shared<std::vector<std::string>>(std::move(deferred)));
+        else
+            runner->answer_metadata();
+    };
+    const int sent = agent->get_printer_file_metadata_batch(dev_id, PrinterFileRoot::GCodes, *pending, finish);
+    if (sent != 0) {
+        PrinterFileMetadataBatch outcome;
+        outcome.request_result = PrinterFileSystem::ERROR_PIPE;
+        finish(outcome);
+    }
+}
+
+PrinterFileSystem::PrinterFileSystem()
+{
+    ensure_placeholder_thumbnails(false);
 }
 
 PrinterFileSystem::~PrinterFileSystem()
 {
-    m_recv_thread.detach();
+    Detach();
 }
 
 void PrinterFileSystem::SetFileType(FileType type, std::string const &storage)
 {
     if (m_file_type == type && m_file_storage == storage)
         return;
+    ++m_list_generation;
     SelectAll(false);
     assert(m_file_list_cache[std::make_pair(m_file_type, m_file_storage)].empty());
     m_file_list.swap(m_file_list_cache[{m_file_type, m_file_storage}]);
@@ -191,7 +1343,7 @@ void PrinterFileSystem::SetFileType(FileType type, std::string const &storage)
     SendChangedEvent(EVT_FILE_CHANGED);
     if (type == F_INVALID_TYPE)
         return;
-    if (!m_connected)
+    if (!m_connection_ready)
         return;
     m_status = Status::ListSyncing;
     SendChangedEvent(EVT_STATUS_CHANGED, m_status);
@@ -216,88 +1368,169 @@ size_t PrinterFileSystem::EnterSubGroup(size_t index)
     return index;
 }
 
-void PrinterFileSystem::ListAllFiles()
+void PrinterFileSystem::ApplyListing(FileType type, std::string const &storage, std::string const &directory, bool directories,
+                                     bool neutral_thumbnails, std::uint64_t generation, int result,
+                                     std::vector<PrinterFileEntry> entries, bool truncated)
 {
-    Slic3r::GUI::files::List request;
-    switch (m_file_type) {
-    case F_TIMELAPSE: request.type = Slic3r::GUI::files::FileType::Timelapse; break;
-    case F_VIDEO:     request.type = Slic3r::GUI::files::FileType::Video; break;
-    case F_MODEL:     request.type = Slic3r::GUI::files::FileType::Model; break;
-    default:          request.type = Slic3r::GUI::files::FileType::Model; break;
-    }
-    request.storage = m_file_storage;
-    // An OPCP printer lists one directory of its models at a time.
-    const std::string directory = m_opcp && m_file_type == F_MODEL ? m_directory : std::string();
-    request.directory = directory;
-    // Whether the printer left files out of the list, which only an OPCP printer's answer says.
-    auto truncated = std::make_shared<std::atomic<bool>>(false);
-    SendRequest<FileList>(Slic3r::GUI::files::Request{request}, [type = m_file_type, truncated](Slic3r::GUI::files::Body const &body, FileList & list) -> int {
-        const auto& listing = std::get<Slic3r::GUI::files::Listing>(body);
-        truncated->store(listing.truncated);
-        for (const auto& entry : listing.files) {
-            if (type > F_TIMELAPSE && entry.path.empty()) // Fix old printer that always return timelapses
-                return FILE_TYPE_ERR;
-            File ff   = {entry.name, entry.path, time_t(entry.modified), entry.size, 0};
-            ff.is_dir = entry.is_dir;
-            list.push_back(ff);
-        }
-        return 0;
-    }, [this, type = m_file_type, truncated, directory](int result, FileList list) {
-        if (result != 0) {
-            m_last_error = result;
-            m_status = Status::Failed;
-            m_list_truncated = false;
-            m_file_list.clear();
-            BuildGroups();
-            UpdateGroupSelect();
-            SendChangedEvent(EVT_STATUS_CHANGED, m_status, "", result);
-            SendChangedEvent(EVT_FILE_CHANGED);
-            return 0;
-        }
-        // A list of another type, or of a directory left since, is stale.
-        if (type != m_file_type || directory != (m_opcp && m_file_type == F_MODEL ? m_directory : std::string()))
-            return 0;
-        m_list_truncated = truncated->load();
-        m_file_list.swap(list);
-        for (auto & file : m_file_list) {
-            file.thumbnail = file.is_dir ? folder_thumbnail : m_opcp ? neutral_thumbnail : default_thumbnail;
-            // A directory has no picture or metadata to ask for.
-            if (file.is_dir)
-                file.flags |= FF_THUMNAIL;
-        }
-        std::sort(m_file_list.begin(), m_file_list.end());
-        auto iter1 = m_file_list.begin();
-        auto end1  = m_file_list.end();
-        auto iter2 = list.begin();
-        auto end2  = list.end();
-        while (iter1 != end1 && iter2 != end2) {
-            if (*iter1 < *iter2) {
-                ++iter1;
-            } else if (*iter2 < *iter1) {
-                ++iter2;
-            } else {
-                if (iter1->path == iter2->path && iter1->name == iter2->name) {
-                    iter1->thumbnail = iter2->thumbnail;
-                    iter1->flags     = iter2->flags;
-                    if (!iter1->thumbnail.IsOk())
-                        iter1->flags &= ~FF_THUMNAIL;
-                    iter1->download   = iter2->download;
-                    iter1->local_path = iter2->local_path;
-                    iter1->metadata   = iter2->metadata;
-                }
-                ++iter1;
-                ++iter2;
+    // A list of another type, storage or directory, or one superseded by a newer request, is stale:
+    // neither its entries nor its error may touch the view now shown.
+    if (generation != m_list_generation || type != m_file_type || storage != m_file_storage ||
+        directory != (directories && m_file_type == F_MODEL ? m_directory : std::string()))
+        return;
+    if (result == 0 && type > F_TIMELAPSE) {
+        for (auto const &entry : entries)
+            if (entry.path.empty()) {
+                result = FILE_TYPE_ERR;
+                break;
             }
+    }
+    if (result != 0) {
+        m_last_error = result;
+        m_status = Status::Failed;
+        if (result == ERROR_PIPE) {
+            // A dropped transfer/tunnel is a connection failure: let Retry reconnect and list again.
+            m_connection_ready      = false;
+            m_prepare_retry_pending = true;
+            m_retry_listing         = true;
         }
+        m_list_truncated = false;
+        m_file_list.clear();
         BuildGroups();
         UpdateGroupSelect();
-        m_last_error = 0;
-        m_status = Status::ListReady;
-        SendChangedEvent(EVT_STATUS_CHANGED, m_status);
+        SendChangedEvent(EVT_STATUS_CHANGED, m_status, "", result);
         SendChangedEvent(EVT_FILE_CHANGED);
-        if ((m_task_flags & FF_DOWNLOAD) == 0)
-            DownloadNextFile();
-        return 0;
+        return;
+    }
+    m_retry_listing = false;
+    m_prepare_auto_retry_used       = false;
+    m_prepare_failure_retry_pending = false;
+    const PrinterFileRoot root = type == F_TIMELAPSE ? PrinterFileRoot::Timelapse : PrinterFileRoot::GCodes;
+    if (type != F_VIDEO) {
+        for (auto it = m_known_files.begin(); it != m_known_files.end();) {
+            if (it->second.root == root)
+                it = m_known_files.erase(it);
+            else
+                ++it;
+        }
+        for (auto const &entry : entries) {
+            if (entry.is_dir)
+                continue;
+            const PrinterFileIdentifierKind kind = normalized_identifier_kind(entry.path, entry.name, entry.identifier_kind);
+            KnownFile known;
+            known.root            = root;
+            known.size            = entry.size;
+            known.identifier_kind = kind;
+            m_known_files[identifier_key(entry.path, entry.name, kind)] = known;
+        }
+    }
+    FileList list;
+    list.reserve(entries.size());
+    for (auto const &entry : entries) {
+        File ff = {entry.name, entry.path, time_t(entry.modified), entry.size, 0};
+        ff.is_dir          = entry.is_dir;
+        ff.identifier_kind = normalized_identifier_kind(entry.path, entry.name, entry.identifier_kind);
+        list.push_back(std::move(ff));
+    }
+    m_list_truncated = truncated;
+    m_file_list.swap(list);
+    for (auto &file : m_file_list) {
+        file.thumbnail = file.is_dir ? folder_thumbnail : neutral_thumbnails ? neutral_thumbnail : default_thumbnail;
+        // A directory has no picture or metadata to ask for.
+        if (file.is_dir)
+            file.flags |= FF_THUMNAIL;
+    }
+    std::sort(m_file_list.begin(), m_file_list.end());
+    auto iter1 = m_file_list.begin();
+    auto end1  = m_file_list.end();
+    auto iter2 = list.begin();
+    auto end2  = list.end();
+    while (iter1 != end1 && iter2 != end2) {
+        if (*iter1 < *iter2) {
+            ++iter1;
+        } else if (*iter2 < *iter1) {
+            ++iter2;
+        } else {
+            if (iter1->path == iter2->path && iter1->name == iter2->name) {
+                iter1->thumbnail = iter2->thumbnail;
+                iter1->flags     = iter2->flags;
+                if (!iter1->thumbnail.IsOk())
+                    iter1->flags &= ~FF_THUMNAIL;
+                iter1->download   = iter2->download;
+                iter1->local_path = iter2->local_path;
+                iter1->metadata   = iter2->metadata;
+                if (iter1->identifier_kind == PrinterFileIdentifierKind::Path &&
+                    iter2->identifier_kind == PrinterFileIdentifierKind::Name)
+                    iter1->identifier_kind = PrinterFileIdentifierKind::Name;
+            }
+            ++iter1;
+            ++iter2;
+        }
+    }
+    BuildGroups();
+    UpdateGroupSelect();
+    m_last_error = 0;
+    m_status = Status::ListReady;
+    SendChangedEvent(EVT_STATUS_CHANGED, m_status);
+    SendChangedEvent(EVT_FILE_CHANGED);
+    if ((m_task_flags & FF_DOWNLOAD) == 0)
+        DownloadNextFile();
+}
+
+void PrinterFileSystem::ListAllFiles()
+{
+    const FileType type        = m_file_type;
+    const std::string storage  = m_file_storage;
+    const bool     directories = m_options.directories;
+    const bool     neutral     = m_options.neutral_thumbnails;
+    const std::string directory = directories && type == F_MODEL ? m_directory : std::string();
+    ++m_list_generation;
+    const std::uint64_t list_generation = m_list_generation;
+    auto weak = weak_from_this();
+    const std::uint64_t generation = m_attach_generation;
+    auto deliver = [weak, generation, list_generation, type, storage, directory, directories, neutral](int result, std::vector<PrinterFileEntry> entries, bool truncated) {
+        if (auto self = weak.lock()) {
+            self->PostCallback([weak, generation, list_generation, type, storage, directory, directories, neutral, result, entries = std::move(entries), truncated]() mutable {
+                if (auto fs = weak.lock()) {
+                    if (fs->m_attach_generation != generation || fs->m_quit)
+                        return;
+                    fs->ApplyListing(type, storage, directory, directories, neutral, list_generation, result, std::move(entries), truncated);
+                }
+            });
+        }
+    };
+    if (!m_connection_ready || !m_operations) {
+        deliver(ERROR_PIPE, {}, false);
+        if (!m_stopped)
+            Retry();
+        return;
+    }
+    m_retry_listing = false;
+    if (type == F_VIDEO) {
+        deliver(SUCCESS, {}, false);
+        return;
+    }
+    const PrinterFileRoot root = type == F_TIMELAPSE ? PrinterFileRoot::Timelapse : PrinterFileRoot::GCodes;
+    const std::string     path = root == PrinterFileRoot::GCodes ? directory : std::string();
+    std::shared_ptr<IPrinterFileOperations> agent = m_operations;
+    const std::string dev_id = m_dev_id;
+    request_list_page(agent, dev_id, root, storage, path, std::make_shared<ListingAccum>(), 0,
+        [deliver](int result, std::vector<PrinterFileEntry> entries, bool truncated) {
+            deliver(result, std::move(entries), truncated);
+        });
+}
+
+void PrinterFileSystem::SchedulePendingListing()
+{
+    if (!m_retry_listing)
+        return;
+    auto weak = weak_from_this();
+    const std::uint64_t generation = m_attach_generation;
+    PostCallback([weak, generation]() {
+        if (auto fs = weak.lock()) {
+            if (fs->m_attach_generation != generation || fs->m_quit || !fs->m_retry_listing)
+                return;
+            fs->ListAllFiles();
+        }
     });
 }
 
@@ -305,6 +1538,7 @@ void PrinterFileSystem::EnterDirectory(std::string const &path)
 {
     if (m_directory == path)
         return;
+    ++m_list_generation;
     m_directory = path;
     SelectAll(false);
     m_file_list.clear();
@@ -313,7 +1547,7 @@ void PrinterFileSystem::EnterDirectory(std::string const &path)
     BuildGroups();
     UpdateGroupSelect();
     SendChangedEvent(EVT_FILE_CHANGED);
-    if (!m_connected || m_file_type != F_MODEL)
+    if (!m_connection_ready || m_file_type != F_MODEL)
         return;
     m_status = Status::ListSyncing;
     SendChangedEvent(EVT_STATUS_CHANGED, m_status);
@@ -361,17 +1595,49 @@ struct PrinterFileSystem::Download : Progress
     std::string                 path;
     std::string                 local_path;
     std::string                 error;
-    boost::filesystem::ofstream ofs;
+    TempFileHandle              temp;
     boost::uuids::detail::md5   boost_md5;
 };
 
 struct PrinterFileSystem::Upload : Progress
 {
     std::string                 error;
-    boost::uint32_t             frag_id{0};
-    MD5_CTX                     ctx;
     boost::filesystem::ifstream ifs;
 };
+
+void PrinterFileSystem::DownloadActivity::remove_temp()
+{
+    std::string path;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        path.swap(temp_path);
+    }
+    if (path.empty())
+        return;
+    std::string remove_error;
+    bool        removed = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (download)
+            removed = remove_owned_temp_file(path, download->temp, remove_error);
+    }
+    if (!removed) {
+        if (!remove_error.empty())
+            wxLogWarning("PrinterFileSystem::Download cleanup error: %s\n", wxString::FromUTF8(remove_error));
+        std::lock_guard<std::mutex> lock(mutex);
+        if (temp_path.empty())
+            temp_path = path;
+    }
+}
+
+PrinterFileSystem::DownloadActivity::~DownloadActivity()
+{
+    if (!published.load()) {
+        remove_temp();
+        if (download)
+            download->temp.close_quietly();
+    }
+}
 
 void PrinterFileSystem::DownloadFiles(size_t index, std::string const &path)
 {
@@ -384,7 +1650,7 @@ void PrinterFileSystem::DownloadFiles(size_t index, std::string const &path)
             file.flags |= FF_DOWNLOAD;
             std::shared_ptr<Download> download(new Download);
             download->progress = -1;
-            download->local_path = (boost::filesystem::path(path) / file.name).string();
+            download->local_path = (boost::filesystem::path(path) / safe_download_filename(file.name)).string();
             file.download = download;
             ++n;
         }
@@ -398,7 +1664,7 @@ void PrinterFileSystem::DownloadFiles(size_t index, std::string const &path)
         file.flags |= FF_DOWNLOAD;
         std::shared_ptr<Download> download(new Download);
         download->progress   = -1;
-        download->local_path = (boost::filesystem::path(path) / file.name).string();
+        download->local_path = (boost::filesystem::path(path) / safe_download_filename(file.name)).string();
         file.download        = download;
     }
     boost::filesystem::create_directories(path);
@@ -406,20 +1672,28 @@ void PrinterFileSystem::DownloadFiles(size_t index, std::string const &path)
         DownloadNextFile();
 }
 
-
-
-
-
 void PrinterFileSystem::DownloadCheckFiles(std::string const &path)
 {
     for (size_t i = 0; i < m_file_list.size(); ++i) {
         auto &file = m_file_list[i];
         if (((file.flags & FF_DOWNLOAD) != 0 && file.download) || file.is_dir) continue;
-        auto path2 = boost::filesystem::path(path) / file.name;
+        auto            path2 = boost::filesystem::path(path) / safe_download_filename(file.name);
+        const std::string path_text = path2.string();
         boost::system::error_code ec;
-        if (boost::filesystem::file_size(path2, ec) == file.size) {
+        bool valid = boost::filesystem::exists(path2, ec) && !ec && boost::filesystem::file_size(path2, ec) == file.size && !ec;
+        if (valid) {
+            const auto checksum = m_downloaded_checksums.find(download_path_key(path_text));
+            if (checksum != m_downloaded_checksums.end()) {
+                std::string digest;
+                valid = file_md5_hex(path_text, digest) && boost::algorithm::iequals(digest, checksum->second);
+            }
+        }
+        if (valid) {
             file.flags |= FF_DOWNLOAD;
-            file.local_path = path2.string();
+            file.local_path = path_text;
+        } else if ((file.flags & FF_DOWNLOAD) != 0 || !file.local_path.empty()) {
+            file.flags &= ~FF_DOWNLOAD;
+            file.local_path.clear();
         }
     }
 }
@@ -430,7 +1704,20 @@ bool PrinterFileSystem::DownloadCheckFile(size_t index)
     auto &file = m_file_list[index];
     if ((file.flags & FF_DOWNLOAD) == 0 || file.local_path.empty())
         return false;
-    if (!boost::filesystem::exists(file.local_path)) {
+    boost::system::error_code ec;
+    bool valid = boost::filesystem::exists(file.local_path, ec) && !ec;
+    if (valid) {
+        ec.clear();
+        valid = boost::filesystem::file_size(file.local_path, ec) == file.size && !ec;
+    }
+    if (valid) {
+        const auto checksum = m_downloaded_checksums.find(download_path_key(file.local_path));
+        if (checksum != m_downloaded_checksums.end()) {
+            std::string digest;
+            valid = file_md5_hex(file.local_path, digest) && boost::algorithm::iequals(digest, checksum->second);
+        }
+    }
+    if (!valid) {
         file.flags &= ~FF_DOWNLOAD;
         file.local_path.clear();
         SendChangedEvent(EVT_DOWNLOAD, index, file.local_path);
@@ -445,59 +1732,174 @@ void PrinterFileSystem::DownloadCancel(size_t index)
     if (index >= m_file_list.size()) return;
     auto &file = m_file_list[index];
     if ((file.flags & FF_DOWNLOAD) == 0 || !file.download) return;
-    if (file.DownloadProgress() >= 0)
-        CancelRequest(m_download_seq);
-    else
-        file.flags &= ~FF_DOWNLOAD, file.download.reset();
+    auto activity = m_download_activity;
+    if (activity && activity->download == file.download) {
+        activity->cancelled.store(true);
+        if (!activity->finished.exchange(true)) {
+            auto weak = weak_from_this();
+            if (auto self = weak.lock()) {
+                self->PostCallback([weak, activity]() {
+                    if (auto fs = weak.lock())
+                        fs->CompleteDownload(activity, ERROR_CANCEL, {}, {});
+                });
+            }
+        }
+        return;
+    }
+    file.flags &= ~FF_DOWNLOAD;
+    file.download.reset();
 }
 
-void PrinterFileSystem::FetchModel(size_t index, std::function<void(int, std::string const &)> callback)
+bool PrinterFileSystem::FetchModel(size_t index, std::function<void(int, std::string const &)> callback)
 {
     if (m_task_flags & FF_FETCH_MODEL)
-        return;
-    if (index == (size_t) -1) return;
-    if (index >= m_file_list.size()) return;
-    auto &file = m_file_list[index];
-    Slic3r::GUI::files::FetchModel request;
-    request.path = file.path;
-    for (auto & meta : file.metadata) {
-        if (boost::algorithm::starts_with(meta.first, "plate_thumbnail_"))
-            request.plate_thumbnails.push_back(meta.second);
-    }
+        return false;
+    if (index == (size_t) -1) return false;
+    if (index >= m_file_list.size()) return false;
+    auto activity = std::make_shared<FetchModelActivity>();
+    activity->callback = std::move(callback);
     m_task_flags |= FF_FETCH_MODEL;
-    std::shared_ptr<std::string> file_data(new std::string());
-    m_fetch_model_seq = SendRequest<Void>(
-        Slic3r::GUI::files::Request{std::move(request)},
-        [file_data](Slic3r::GUI::files::Body const &body, Void &) -> int {
-            // in work thread, continue recv
-            // receive data
-            const auto& data = std::get<Slic3r::GUI::files::ModelData>(body);
-            if (!data.bytes.empty()) {
-                *file_data += std::string(data.bytes.data(), data.bytes.size());
-            } else if (data.metadata) {
-                *file_data += nlohmann::json{{"estimated_time", data.metadata->estimated_time},
-                                             {"filament_weight_total", data.metadata->filament_weight}}.dump();
-            }
-            return 0;
-        },
-        [this, file_data, callback](int result, Void const &) {
-            if (result == CONTINUE) return;
-            m_task_flags &= ~FF_FETCH_MODEL;
-            if (result != 0) {
-                auto iter = error_messages.find(result);
-                if (iter != error_messages.end())
-                    *file_data = _u8L(iter->second.c_str());
-                else
-                    file_data->clear();
-            }
-            callback(result, *file_data);
-        });
+    m_fetch_activity = activity;
+    const File &file = m_file_list[index];
+    const std::string path = file.path;
+    const std::string name = file.name;
+    const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+    const PrinterFileIdentifier identifier = make_file_identifier(file.path, file.name, kind);
+    const boost::uint64_t file_size = file.size;
+    auto weak = weak_from_this();
+    auto post_complete = [weak, activity](int result, std::string data) {
+        if (activity->finished.exchange(true))
+            return;
+        if (auto self = weak.lock()) {
+            self->PostCallback([weak, activity, result, data = std::move(data)]() mutable {
+                if (auto fs = weak.lock())
+                    fs->CompleteFetchModel(activity, result, data);
+            });
+        }
+    };
+    if (!m_connection_ready || !m_operations) {
+        post_complete(ERROR_PIPE, {});
+        if (!m_stopped)
+            Retry();
+        return true;
+    }
+    std::shared_ptr<IPrinterFileOperations> agent = m_operations;
+    if (m_storage_capabilities.stored_print == StoredPrintMode::ModelArchive) {
+        const KnownFile known = LookupKnown(path, name, kind);
+        const boost::uint64_t expected_size = known.size ? known.size : file_size;
+        auto start_full_read = [agent, activity, post_complete, dev_id = m_dev_id, root = known.root, identifier, expected_size]() {
+            if (activity->finished.load())
+                return;
+            auto bytes = std::make_shared<std::string>();
+            auto once  = make_once();
+            auto finish = [activity, post_complete](int raw_result, std::string const &data) mutable {
+                if (activity->finished.load())
+                    return;
+                const int result = raw_result == 0 ? SUCCESS
+                                                   : raw_result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED
+                                                         ? PRINTER_UPDATE_REQUIRED
+                                                         : ERROR_PIPE;
+                post_complete(result, result == 0 ? data : std::string());
+            };
+            auto chunk = [activity, bytes](std::uint64_t, std::string range) -> bool {
+                if (activity->finished.load())
+                    return false;
+                if (!range.empty())
+                    bytes->append(range);
+                return true;
+            };
+            const int sent = agent->read_printer_file(dev_id, root, identifier, expected_size, chunk,
+                [once, finish, bytes](int result) mutable {
+                    if (once->exchange(true))
+                        return;
+                    finish(result, *bytes);
+                });
+            if (sent != 0 && !once->exchange(true))
+                finish(sent, *bytes);
+        };
+        auto start_archive = [agent, activity, post_complete, dev_id = m_dev_id, path, start_full_read](std::vector<std::string> plate_thumbnails) {
+            if (activity->finished.load())
+                return;
+            auto once = make_once();
+            auto archive_done = [activity, post_complete, start_full_read, once](int raw_result, std::string archive) mutable {
+                if (once->exchange(true))
+                    return;
+                if (activity->finished.load())
+                    return;
+                if (raw_result == 0) {
+                    post_complete(SUCCESS, std::move(archive));
+                    return;
+                }
+                if (raw_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED) {
+                    start_full_read();
+                    return;
+                }
+                const int result = raw_result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED ? PRINTER_UPDATE_REQUIRED : ERROR_PIPE;
+                post_complete(result, {});
+            };
+            const int sent = agent->fetch_printer_model_archive(dev_id, path, plate_thumbnails,
+                [archive_done](int result, std::string archive) mutable { archive_done(result, std::move(archive)); });
+            if (sent != 0)
+                archive_done(sent, {});
+        };
+        auto meta_once = make_once();
+        auto metadata_done = [activity, start_archive, meta_once](int result, PrinterFileMetadata meta) mutable {
+            if (meta_once->exchange(true) || activity->finished.load())
+                return;
+            start_archive(result == 0 ? meta.plate_thumbnails : std::vector<std::string>{});
+        };
+        const int sent = agent->get_printer_file_metadata(m_dev_id, path, metadata_done);
+        if (sent != 0)
+            metadata_done(sent, {});
+        return true;
+    }
+    auto once = make_once();
+    auto metadata_complete = [once, post_complete](int result, PrinterFileMetadata meta) mutable {
+        if (once->exchange(true))
+            return;
+        std::string data;
+        if (result == 0)
+            data = nlohmann::json{{"estimated_time", meta.estimated_time}, {"filament_weight", meta.filament_weight}}.dump();
+        post_complete(SUCCESS, std::move(data));
+    };
+    const int sent = agent->get_printer_file_metadata(m_dev_id, path, metadata_complete);
+    if (sent != 0 && !once->exchange(true))
+        post_complete(SUCCESS, {});
+    return true;
 }
-
 void PrinterFileSystem::FetchModelCancel()
 {
     if ((m_task_flags & FF_FETCH_MODEL) == 0) return;
-    CancelRequests2({m_fetch_model_seq});
+    auto activity = m_fetch_activity;
+    if (!activity)
+        return;
+    if (activity->finished.exchange(true))
+        return;
+    auto weak = weak_from_this();
+    if (auto self = weak.lock()) {
+        self->PostCallback([weak, activity]() {
+            if (auto fs = weak.lock())
+                fs->CompleteFetchModel(activity, ERROR_CANCEL, {});
+        });
+    }
+}
+
+void PrinterFileSystem::CompleteFetchModel(std::shared_ptr<FetchModelActivity> const &activity, int result, std::string const &data_in)
+{
+    if (!activity || m_fetch_activity != activity)
+        return;
+    m_fetch_activity.reset();
+    m_task_flags &= ~FF_FETCH_MODEL;
+    std::string data = data_in;
+    if (result != 0) {
+        auto iter = error_messages.find(result);
+        if (iter != error_messages.end())
+            data = _u8L(iter->second.c_str());
+        else
+            data.clear();
+    }
+    if (activity && activity->callback)
+        activity->callback(result, data);
 }
 
 size_t PrinterFileSystem::GetCount() const
@@ -625,89 +2027,397 @@ PrinterFileSystem::File const &PrinterFileSystem::GetFile(size_t index, bool &se
     return m_file_list[m_group_month[index]];
 }
 
-void PrinterFileSystem::Attached()
+void PrinterFileSystem::SetOptions(FileSystemOptions const &options)
 {
-    boost::unique_lock lock(m_mutex);
-    m_recv_thread = boost::thread([w = weak_from_this()] {
-        boost::shared_ptr<PrinterFileSystem> s = w.lock();
-        if (s) s->RecvMessageThread();
-    });
+    m_options          = options;
+    m_options_explicit = true;
+}
+
+PrinterFileSystem::DeviceContext PrinterFileSystem::CurrentDeviceContext() const
+{
+    if (m_context)
+        return m_context();
+    DeviceContext context;
+    context.ready = true;
+    return context;
+}
+
+void PrinterFileSystem::ApplyOptionsFromCapabilities()
+{
+    if (m_options_explicit)
+        return;
+    FileSystemOptions options;
+    options.directories              = m_storage_capabilities.files.directories;
+    options.neutral_thumbnails       = m_storage_capabilities.stored_print != StoredPrintMode::ModelArchive;
+    options.restrict_printable_names = options.neutral_thumbnails;
+    m_options = options;
+}
+
+void PrinterFileSystem::ComposeCapabilities(DeviceContext const &context)
+{
+    PrinterStorageCapabilities caps;
+    caps.ready = context.ready;
+    if (m_operations) {
+        const PrinterFileCapabilities files = m_operations->file_capabilities(m_dev_id);
+        const PrinterStorageActions actions = m_agent ? m_agent->storage_actions(m_dev_id) : PrinterStorageActions{};
+        auto offers = [&context](std::string const &command) {
+            return !context.offers_command || context.offers_command(command);
+        };
+        caps.files          = files;
+        caps.stored_print   = actions.effective_stored_print();
+        caps.model_download = actions.model_download ||
+                              (files.read && caps.stored_print != StoredPrintMode::ModelArchive);
+        caps.history        = actions.print_history && offers("info.get_print_history");
+        caps.mkdir          = files.mkdir && offers("files.mkdir");
+        caps.rmdir          = files.rmdir && offers("files.rmdir");
+        caps.move           = files.move && offers("files.move");
+        caps.timelapse_space = actions.timelapse_space;
+        caps.files.mkdir     = caps.mkdir;
+        caps.files.rmdir     = caps.rmdir;
+        caps.files.move      = caps.move;
+    }
+    m_storage_capabilities = caps;
+    m_capabilities         = caps.files;
+    ApplyOptionsFromCapabilities();
+}
+
+void PrinterFileSystem::RefreshCapabilities()
+{
+    ComposeCapabilities(CurrentDeviceContext());
+}
+
+void PrinterFileSystem::Attach(std::string dev_id, std::shared_ptr<IPrinterFileOperations> operations, DeviceContextFn context)
+{
+    AttachImpl(std::move(dev_id), std::move(operations), nullptr, std::move(context));
+}
+
+void PrinterFileSystem::Attach(std::string dev_id, std::shared_ptr<IPrinterAgent> agent, DeviceContextFn context)
+{
+    std::shared_ptr<IPrinterFileOperations> operations = agent;
+    AttachImpl(std::move(dev_id), std::move(operations), std::move(agent), std::move(context));
+}
+
+void PrinterFileSystem::AttachImpl(std::string dev_id, std::shared_ptr<IPrinterFileOperations> operations,
+                                   std::shared_ptr<IPrinterAgent> agent, DeviceContextFn context)
+{
+    if (!m_dev_id.empty() || m_operations || m_agent)
+        Detach();
+    std::shared_ptr<IPrinterAgent> agent_impl = agent;
+    if (!agent_impl)
+        agent_impl = std::dynamic_pointer_cast<IPrinterAgent>(operations);
+    m_dev_id     = std::move(dev_id);
+    m_operations = std::move(operations);
+    m_agent      = std::move(agent_impl);
+    m_context    = std::move(context);
+    ++m_attach_generation;
+    m_prepare_serial    = 0;
+    m_prepare_enabled   = false;
+    m_prepare_in_flight = false;
+    m_connection_ready  = false;
+    m_waiting_enable        = false;
+    m_waiting_support       = false;
+    m_prepare_retry_pending = false;
+    m_prepare_failure_retry_pending = false;
+    m_prepare_auto_retry_used = false;
+    m_connection_status.clear();
+    m_quit      = false;
+    m_stopped   = true;
+    m_status    = Reconnecting;
+    m_last_error = 0;
+    ensure_placeholder_thumbnails(true);
+    const DeviceContext context_now = CurrentDeviceContext();
+    m_device_ready = context_now.ready;
+    ComposeCapabilities(context_now);
+}
+
+void PrinterFileSystem::Detach()
+{
+    Stop(true);
+    if (m_operations && !m_dev_id.empty())
+        m_operations->reset_printer_file_connection(m_dev_id);
+    m_agent.reset();
+    m_operations.reset();
+    m_dev_id.clear();
+    m_context = {};
+    ++m_attach_generation;
+    m_prepare_serial   = 0;
+    m_prepare_enabled  = false;
+    m_prepare_in_flight = false;
+    m_connection_ready = false;
+    m_waiting_enable        = false;
+    m_waiting_support       = false;
+    m_prepare_retry_pending = false;
+    m_prepare_failure_retry_pending = false;
+    m_prepare_auto_retry_used = false;
+    m_connection_status.clear();
+    m_device_ready     = false;
+    m_status           = Reconnecting;
+    m_last_error       = 0;
+    m_known_files.clear();
+    m_downloaded_checksums.clear();
+    ++m_list_generation;
+    m_retry_listing = false;
+    m_file_list.clear();
+    m_file_list_cache.clear();
+    m_group_year.clear();
+    m_group_month.clear();
+    m_group_flags.clear();
+    m_select_count = 0;
+    m_lock_start = m_lock_end = 0;
+    m_list_truncated = false;
+    m_directory.clear();
+    m_task_flags = 0;
+    m_media_ability_list.clear();
+    m_upload_file.reset();
+}
+
+void PrinterFileSystem::UpdateDeviceState()
+{
+    if (m_dev_id.empty() && !m_operations)
+        return;
+    const bool was_ready = m_device_ready;
+    const DeviceContext context_now = CurrentDeviceContext();
+    m_device_ready = context_now.ready;
+    ComposeCapabilities(context_now);
+    if (m_quit || m_prepare_in_flight)
+        return;
+    // A failed preparation is retried once automatically; repeated readiness polling never
+    // restarts a waiting/busy/remote preparation. Explicit Retry re-drives those.
+    if (m_prepare_failure_retry_pending && m_device_ready && !m_connection_ready) {
+        m_prepare_failure_retry_pending = false;
+        m_prepare_auto_retry_used        = true;
+        RetryInternal(false);
+    } else if (!was_ready && m_device_ready && !m_connection_ready) {
+        m_prepare_auto_retry_used       = false;
+        m_prepare_failure_retry_pending = false;
+        RetryInternal(false);
+    }
 }
 
 void PrinterFileSystem::Start()
 {
-    boost::unique_lock l(m_mutex);
-    if (!m_stopped) return;
+    if (!m_stopped)
+        return;
     m_stopped = false;
-    m_cond.notify_all();
+    m_quit    = false;
+    if (m_connection_ready) {
+        Transition(ListSyncing);
+        return;
+    }
+    Transition(Initializing);
+    PrepareConnection();
 }
 
 void PrinterFileSystem::Retry()
 {
-    boost::unique_lock l(m_mutex);
+    RetryInternal(true);
+}
+
+void PrinterFileSystem::RetryInternal(bool explicit_retry)
+{
+    if (m_dev_id.empty() && !m_operations)
+        return;
+    if (m_prepare_in_flight)
+        return;
     m_stopped = false;
-    m_cond.notify_all();
-}
-
-void PrinterFileSystem::SetUrl(std::string const &url)
-{
-    const bool real_target = url.size() >= 2;
-    if (real_target) {
-        m_opcp = false;
-        ensure_placeholder_thumbnails(true);
+    m_quit    = false;
+    if (m_connection_ready) {
+        if (m_status == Failed) {
+            m_retry_listing = true;
+            Transition(ListSyncing);
+            SchedulePendingListing();
+        }
+        return;
     }
-    boost::unique_lock l(m_mutex);
-    QueuedMessage message;
-    message.is_target = true;
-    if (real_target)
-        message.target.backend = ensure_native_backend_locked();
-    message.target.value = url;
-    m_messages.push_back(std::move(message));
-    m_cond.notify_all();
-}
-
-void PrinterFileSystem::SetAgentTarget(std::string const &dev_id, Slic3r::GUI::files::ResolveFiles resolve)
-{
-    ensure_placeholder_thumbnails(false);
-    boost::unique_lock l(m_mutex);
-    m_opcp = true;
-    QueuedMessage message;
-    message.is_target = true;
-    message.target.backend = ensure_agent_backend_locked(std::move(resolve));
-    message.target.value = dev_id;
-    m_messages.push_back(std::move(message));
-    m_cond.notify_all();
-}
-
-Slic3r::GUI::IPrinterFileBackend* PrinterFileSystem::ensure_native_backend_locked()
-{
-    if (!m_native_backend)
-        m_native_backend = Slic3r::GUI::make_printer_file_backend();
-    return m_native_backend.get();
-}
-
-Slic3r::GUI::IPrinterFileBackend* PrinterFileSystem::ensure_agent_backend_locked(Slic3r::GUI::files::ResolveFiles resolve)
-{
-    if (!m_agent_backend)
-        m_agent_backend = Slic3r::GUI::make_agent_file_backend(std::move(resolve));
-    return m_agent_backend.get();
+    if (explicit_retry) {
+        m_prepare_failure_retry_pending = false;
+        m_prepare_auto_retry_used       = true;
+    }
+    Transition(Initializing);
+    if (m_operations && m_prepare_serial > 0 && m_prepare_enabled) {
+        // A preparation that already ran with the device ready is waiting or failed: let the
+        // implementation retry it with the callbacks it kept from prepare. Implementations that
+        // inherit the default no-op retry are retried through prepare instead.
+        const std::uint32_t default_retries = m_operations->printer_file_connection_default_retry_count();
+        m_prepare_in_flight = true;
+        m_operations->retry_printer_file_connection(m_dev_id);
+        if (m_operations->printer_file_connection_default_retry_count() != default_retries) {
+            m_prepare_in_flight = false;
+            PrepareConnection();
+        }
+        return;
+    }
+    PrepareConnection();
 }
 
 void PrinterFileSystem::Stop(bool quit)
 {
-    boost::unique_lock l(m_mutex);
     if (quit) {
         m_quit = true;
+        m_prepare_in_flight = false;
+        ++m_prepare_serial;
+        if (auto activity = m_download_activity) {
+            activity->cancelled.store(true);
+            activity->finished.store(true);
+            {
+                std::lock_guard<std::mutex> lock(activity->mutex);
+                std::string close_error;
+                close_temp_file(activity->download->temp, close_error);
+                if (!close_error.empty())
+                    wxLogWarning("PrinterFileSystem::Stop close error: %s\n", wxString::FromUTF8(close_error));
+            }
+            activity->remove_temp();
+            m_download_activity.reset();
+        }
+        if (auto fetch = m_fetch_activity) {
+            fetch->finished.store(true);
+            fetch->callback = {};
+            m_fetch_activity.reset();
+        }
+        m_task_flags &= ~(FF_FETCH_MODEL | FF_DOWNLOAD | FF_DELETED);
+        if (m_upload_file) {
+            if (m_upload_file->upload && m_upload_file->upload->ifs.is_open())
+                m_upload_file->upload->ifs.close();
+            m_upload_file.reset();
+        }
     } else if (m_stopped) {
         return;
     }
     m_stopped = true;
-    m_cond.notify_all();
+}
+
+void PrinterFileSystem::Transition(Status status, long extra, std::string const &str)
+{
+    m_status = status;
+    auto weak = weak_from_this();
+    const std::uint64_t generation = m_attach_generation;
+    PostCallback([weak, generation, status, extra, str]() {
+        auto self = weak.lock();
+        if (!self || self->m_attach_generation != generation || self->m_quit)
+            return;
+        self->SendChangedEvent(EVT_STATUS_CHANGED, static_cast<size_t>(status), str, extra);
+    });
+}
+
+void PrinterFileSystem::PrepareConnection()
+{
+    if (m_quit || m_prepare_in_flight)
+        return;
+    if (m_dev_id.empty()) {
+        m_connection_ready = false;
+        Transition(Failed, 1);
+        return;
+    }
+    const DeviceContext context_now = CurrentDeviceContext();
+    m_device_ready = context_now.ready;
+    ComposeCapabilities(context_now);
+    if (!m_operations) {
+        m_connection_ready = false;
+        m_waiting_enable   = false;
+        m_waiting_support  = false;
+        m_connection_status = _u8L("Browsing file in storage is not supported in current firmware. Please update the printer firmware.");
+        m_last_error = 0;
+        Transition(Failed, 1);
+        return;
+    }
+    const std::uint64_t generation = m_attach_generation;
+    const std::uint64_t serial     = ++m_prepare_serial;
+    m_prepare_enabled         = m_device_ready;
+    m_prepare_retry_pending   = false;
+    m_prepare_failure_retry_pending = false;
+    m_connection_status.clear();
+    if (!m_prepare_enabled)
+        m_connection_status = _u8L("Please confirm if the printer is connected.");
+    auto weak = weak_from_this();
+    auto done = [weak, generation, serial](auto const &info) {
+        auto self = weak.lock();
+        if (!self)
+            return;
+        const bool waiting_enable  = info.waiting_enable;
+        const bool waiting_support = info.waiting_support;
+        const std::string status   = info.status;
+        auto apply = [weak, generation, serial, waiting_enable, waiting_support, status]() {
+            if (auto fs = weak.lock())
+                fs->ApplyPrepareInfo(generation, serial, waiting_enable, waiting_support, status);
+        };
+        if (wxIsMainThread())
+            apply();
+        else
+            self->PostCallback(apply);
+    };
+    auto on_failure = [weak, generation, serial](std::string const &status) {
+        auto self = weak.lock();
+        if (!self)
+            return;
+        auto apply = [weak, generation, serial, status]() {
+            if (auto fs = weak.lock())
+                fs->ApplyPrepareFailure(generation, serial, status);
+        };
+        if (wxIsMainThread())
+            apply();
+        else
+            self->PostCallback(apply);
+    };
+    m_prepare_in_flight = true;
+    m_operations->prepare_printer_file_connection(m_dev_id, m_prepare_enabled, std::move(done), std::move(on_failure));
+}
+
+void PrinterFileSystem::ConnectReady()
+{
+    if (m_connection_ready)
+        return;
+    m_connection_ready      = true;
+    m_waiting_enable        = false;
+    m_waiting_support       = false;
+    m_prepare_retry_pending = false;
+    m_prepare_failure_retry_pending = false;
+    m_prepare_in_flight     = false;
+    m_last_error       = 0;
+    ++m_list_generation;
+    Transition(Connecting);
+    Transition(ListSyncing);
+    SchedulePendingListing();
+}
+
+void PrinterFileSystem::ApplyPrepareInfo(std::uint64_t generation, std::uint64_t serial, bool waiting_enable, bool waiting_support,
+                                         std::string const &status)
+{
+    if (generation != m_attach_generation || serial != m_prepare_serial || m_quit)
+        return;
+    m_prepare_in_flight = false;
+    m_waiting_enable  = waiting_enable;
+    m_waiting_support = waiting_support;
+    if (!status.empty())
+        m_connection_status = status;
+    else if (m_prepare_enabled)
+        m_connection_status.clear();
+    if (!m_prepare_enabled || m_waiting_enable || m_waiting_support || !status.empty()) {
+        m_connection_ready      = false;
+        m_prepare_retry_pending = true;
+        m_prepare_failure_retry_pending = false;
+        m_last_error            = 0;
+        Transition(Failed, 1);
+        return;
+    }
+    ConnectReady();
+}
+
+void PrinterFileSystem::ApplyPrepareFailure(std::uint64_t generation, std::uint64_t serial, std::string const &status)
+{
+    if (generation != m_attach_generation || serial != m_prepare_serial || m_quit)
+        return;
+    m_prepare_in_flight = false;
+    if (!status.empty())
+        m_connection_status = status;
+    m_connection_ready      = false;
+    m_prepare_retry_pending = m_prepare_enabled;
+    m_prepare_failure_retry_pending = m_prepare_enabled && !m_prepare_auto_retry_used;
+    m_last_error            = 0;
+    Transition(Failed, 1);
 }
 
 void PrinterFileSystem::SetUploadFile(const std::string &path, const std::string &name, const std::string &select_storage)
 {
-    boost::unique_lock l(m_mutex);
     if (!m_upload_file) {
         m_upload_file = std::make_unique<UploadFile>();
     }
@@ -757,40 +2467,85 @@ void PrinterFileSystem::UpdateGroupSelect()
     }
 }
 
+PrinterFileSystem::KnownFile PrinterFileSystem::LookupKnown(std::string const &path, std::string const &name,
+                                                           Slic3r::PrinterFileIdentifierKind identifier_kind) const
+{
+    auto it = m_known_files.find(identifier_key(path, name, identifier_kind));
+    if (it != m_known_files.end())
+        return it->second;
+    if (!path.empty() && identifier_kind != PrinterFileIdentifierKind::Path) {
+        it = m_known_files.find(path);
+        if (it != m_known_files.end())
+            return it->second;
+    }
+    if (!name.empty()) {
+        it = m_known_files.find(name);
+        if (it != m_known_files.end())
+            return it->second;
+    }
+    return KnownFile{};
+}
+
 void PrinterFileSystem::DeleteFilesContinue()
 {
     std::vector<size_t> indexes;
-    std::vector<std::string> names;
-    std::vector<std::string> paths;
+    std::vector<std::string> identifiers;
+    std::vector<bool> by_paths;
+    size_t name_count = 0;
+    size_t path_count = 0;
+    std::vector<DeleteTarget> targets;
     for (size_t i = 0; i < m_file_list.size(); ++i)
         if ((m_file_list[i].flags & FF_DELETED) && !m_file_list[i].name.empty()) {
-            indexes.push_back(i);
             auto &file = m_file_list[i];
-            if (file.path.empty())
-                names.push_back(file.name);
+            const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+            const PrinterFileIdentifier identifier = make_file_identifier(file.path, file.name, kind);
+            const bool by_path = identifier.kind == PrinterFileIdentifierKind::Path;
+            indexes.push_back(i);
+            identifiers.push_back(identifier.value);
+            by_paths.push_back(by_path);
+            targets.push_back({LookupKnown(file.path, file.name, kind).root, identifier});
+            if (by_path)
+                ++path_count;
             else
-                paths.push_back(file.path);
-            if (names.size() >= 64 || paths.size() >= 64)
+                ++name_count;
+            if (name_count >= 64 || path_count >= 64)
                 break;
         }
     m_task_flags &= ~FF_DELETED;
-    if (names.empty() && paths.empty())
+    if (indexes.empty())
         return;
-    const bool by_path = !paths.empty();
-    Slic3r::GUI::files::Remove request;
-    request.by_path = by_path;
-    request.files   = by_path ? paths : names;
     m_task_flags |= FF_DELETED;
     auto type = std::make_pair(m_file_type, m_file_storage);
-    SendRequest<Void>(
-        Slic3r::GUI::files::Request{std::move(request)}, nullptr,
-        [indexes, type, names = by_path ? paths : names, bypath = by_path, this](int, Void const &) {
-            // TODO:
+    auto weak = weak_from_this();
+    const std::uint64_t generation = m_attach_generation;
+    auto done = [weak, generation, indexes, type, identifiers, by_paths](int result, std::string const &reason,
+                                                                          std::set<std::string> const &failed) {
+        (void) result;
+        (void) reason;
+        auto apply = [weak, generation, indexes, type, identifiers, by_paths, failed]() {
+            auto fs = weak.lock();
+            if (!fs || fs->m_attach_generation != generation)
+                return;
+            for (auto const &id : identifiers)
+                if (failed.count(id) == 0)
+                    fs->m_known_files.erase(id);
             for (size_t i = indexes.size() - 1; i != size_t(-1); --i)
-                FileRemoved(type, indexes[i], names[i], bypath);
-            SendChangedEvent(EVT_FILE_CHANGED, indexes.size());
-            DeleteFilesContinue();
-        });
+                fs->FileRemoved(type, indexes[i], identifiers[i], by_paths[i]);
+            fs->SendChangedEvent(EVT_FILE_CHANGED, indexes.size());
+            fs->DeleteFilesContinue();
+        };
+        if (auto self = weak.lock())
+            self->PostCallback(apply);
+    };
+    if (!m_connection_ready || !m_operations) {
+        done(ERROR_PIPE, {}, {});
+        if (!m_stopped)
+            Retry();
+        return;
+    }
+    std::shared_ptr<IPrinterFileOperations> agent = m_operations;
+    const std::string dev_id = m_dev_id;
+    delete_targets(agent, dev_id, true, targets, done);
 }
 
 void PrinterFileSystem::DownloadNextFile()
@@ -806,99 +2561,241 @@ void PrinterFileSystem::DownloadNextFile()
     if (index >= m_file_list.size())
         return;
     auto &file = m_file_list[index];
-    Slic3r::GUI::files::Download request;
-    request.file = {file.name, file.path};
-    SendChangedEvent(EVT_DOWNLOAD, index, m_file_list[index].name);
-    std::shared_ptr<Download> download(m_file_list[index].download);
+    if (!file.download)
+        return;
+    const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+    const KnownFile known = LookupKnown(file.path, file.name, kind);
+    const PrinterFileIdentifier identifier = make_file_identifier(file.path, file.name, kind);
+    const boost::uint64_t expected_size = known.size ? known.size : file.size;
+    SendChangedEvent(EVT_DOWNLOAD, index, file.name);
+    std::shared_ptr<Download> download = file.download;
     download->index = index;
-    download->name = file.name;
-    download->path = file.path;
+    download->name  = file.name;
+    download->path  = file.path;
+    auto activity = std::make_shared<DownloadActivity>();
+    activity->download      = download;
+    activity->list_type     = std::make_pair(m_file_type, m_file_storage);
+    activity->expected_size = expected_size;
     m_task_flags |= FF_DOWNLOAD;
-    m_download_seq = SendRequest<Progress>(
-        Slic3r::GUI::files::Request{std::move(request)},
-        [download](Slic3r::GUI::files::Body const &body, Progress &prog) -> int {
-            // in work thread, continue recv
-            const auto& chunk = std::get<Slic3r::GUI::files::DownloadChunk>(body);
-            size_t size = chunk.bytes.size();
-            prog.size   = chunk.offset;
-            prog.total  = chunk.total;
-            if (prog.size == 0) {
-                download->ofs.open(download->local_path, std::ios::binary);
-                if (!download->ofs) {
-                    download->error = last_system_error();
-                    wxLogWarning("PrinterFileSystem::DownloadNextFile open error: %s\n", wxString::FromUTF8(download->error));
-                    return FILE_OPEN_ERR;
+    ++m_download_seq;
+    m_download_activity = activity;
+    auto weak = weak_from_this();
+    auto post_complete = [weak, activity](int result, std::string local_path, std::string error) {
+        if (activity->finished.exchange(true))
+            return;
+        if (auto self = weak.lock()) {
+            self->PostCallback([weak, activity, result, local_path = std::move(local_path), error = std::move(error)]() mutable {
+                if (auto fs = weak.lock())
+                    fs->CompleteDownload(activity, result, local_path, error);
+            });
+        }
+    };
+    if (!m_connection_ready || !m_operations) {
+        post_complete(ERROR_PIPE, {}, {});
+        if (!m_stopped)
+            Retry();
+        return;
+    }
+    std::string    temp_path, temp_error;
+    TempFileHandle temp_handle;
+    if (!create_unique_temp_file(download->local_path, temp_path, temp_handle, temp_error)) {
+        post_complete(FILE_OPEN_ERR, {}, temp_error);
+        return;
+    }
+    download->temp = std::move(temp_handle);
+    activity->temp_path = temp_path;
+    auto chunk = [weak, activity, temp_path](std::uint64_t offset, std::string bytes) -> bool {
+        if (activity->cancelled.load() || activity->finished.load())
+            return false;
+        if (bytes.empty())
+            return true;
+        const boost::uint64_t expected_offset = activity->received.load();
+        if (offset != expected_offset) {
+            std::lock_guard<std::mutex> lock(activity->mutex);
+            activity->error = std::string();
+            activity->io_error.store(FILE_SIZE_ERR);
+            wxLogWarning("PrinterFileSystem::DownloadNextFile offset error: %llu != %llu\n",
+                         static_cast<unsigned long long>(offset), static_cast<unsigned long long>(expected_offset));
+            return false;
+        }
+        auto &download = *activity->download;
+        const std::size_t size = bytes.size();
+        {
+            std::lock_guard<std::mutex> lock(activity->mutex);
+            std::string write_error;
+            if (!write_temp_file(download.temp, bytes.data(), size, write_error)) {
+                activity->error = write_error;
+                activity->io_error.store(FILE_READ_WRITE_ERR);
+                wxLogWarning("PrinterFileSystem::DownloadNextFile write error: %s\n", wxString::FromUTF8(write_error));
+                return false;
+            }
+        }
+        download.boost_md5.process_bytes(bytes.data(), size);
+        const boost::uint64_t received = offset + size;
+        activity->received.store(received);
+        const int progress = activity->expected_size ? int(received * 100 / activity->expected_size) : 0;
+        if (auto self = weak.lock()) {
+            self->PostCallback([weak, activity, progress]() {
+                if (auto fs = weak.lock()) {
+                    if (fs->m_download_activity != activity || activity->finished.load() || activity->cancelled.load())
+                        return;
+                    auto &dl = *activity->download;
+                    if (dl.progress == progress)
+                        return;
+                    dl.progress = progress;
+                    auto file_index = fs->FindFile(activity->list_type, dl.index, dl.path.empty() ? dl.name : dl.path, !dl.path.empty());
+                    dl.index = file_index.second;
+                    if (dl.index != size_t(-1) && &file_index.first == &fs->m_file_list)
+                        fs->SendChangedEvent(EVT_DOWNLOAD, dl.index, {}, CONTINUE);
                 }
+            });
+        }
+        return true;
+    };
+    auto finish_read = [activity, post_complete, temp_path](int raw_result) {
+        if (activity->finished.load())
+            return;
+        int result = raw_result == 0                       ? 0
+                     : raw_result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED ? PRINTER_UPDATE_REQUIRED
+                     : raw_result == FILE_CHECK_ERR     ? FILE_CHECK_ERR
+                     : raw_result == MD5_COMPARE_ERR    ? MD5_COMPARE_ERR
+                                                        : ERROR_PIPE;
+        const int io_error = activity->io_error.load();
+        if (io_error != 0)
+            result = io_error;
+        std::string error;
+        {
+            std::lock_guard<std::mutex> lock(activity->mutex);
+            error = activity->error;
+        }
+        auto &download = *activity->download;
+        auto close_download_temp = [activity, &download](std::string &close_error) {
+            std::lock_guard<std::mutex> lock(activity->mutex);
+            return close_temp_file(download.temp, close_error);
+        };
+        if (result == 0) {
+            std::string sync_error;
+            bool        synced = false;
+            {
+                std::lock_guard<std::mutex> lock(activity->mutex);
+                synced = sync_temp_file(download.temp, sync_error);
             }
-            if (download->total && (download->size != prog.size || download->total != prog.total)) {
-                wxLogWarning("PrinterFileSystem::DownloadNextFile data error: %d != %d\n", download->size, prog.size);
+            if (!synced) {
+                error = sync_error;
+                result = FILE_READ_WRITE_ERR;
             }
-            // receive data
-            download->ofs.write(chunk.bytes.data(), size);
-            if (!download->ofs) {
-                download->error = last_system_error();
-                wxLogWarning("PrinterFileSystem::DownloadNextFile write error: %s\n", wxString::FromUTF8(download->error));
-                return FILE_READ_WRITE_ERR;
+        }
+        if (result == 0 && activity->received.load() != activity->expected_size) {
+            wxLogWarning("PrinterFileSystem::DownloadNextFile data error: %llu != %llu\n",
+                         static_cast<unsigned long long>(activity->received.load()),
+                         static_cast<unsigned long long>(activity->expected_size));
+            result = FILE_SIZE_ERR;
+        }
+        if (result == 0 && activity->finished.load()) {
+            std::string close_error;
+            close_download_temp(close_error);
+            activity->remove_temp();
+            return;
+        }
+        if (result == 0) {
+            activity->checksum = boost_md5_hex(download.boost_md5);
+            if (!activity->expected_checksum.empty() &&
+                !boost::algorithm::iequals(activity->checksum, activity->expected_checksum)) {
+                wxLogWarning("PrinterFileSystem::DownloadNextFile checksum error\n");
+                result = FILE_CHECK_ERR;
             }
-            download->boost_md5.process_bytes(chunk.bytes.data(), size);
-            prog.size += size;
-            download->total = prog.total;
-            download->size = prog.size;
-            if (prog.size < prog.total) { return 0; }
-            download->ofs.close();
-            int result = 0;
-            if (chunk.checksum_error)
-                return ERROR_JSON;
-            std::string md5 = chunk.checksum.value_or(std::string());
-            // check size and md5
-            if (prog.size == prog.total) {
-                boost::uuids::detail::md5::digest_type digest;
-                download->boost_md5.get_digest(digest);
-                for (int i = 0; i < 4; ++i) digest[i] = boost::endian::endian_reverse(digest[i]);
-                std::string str_md5;
-                const auto  char_digest = reinterpret_cast<const char *>(&digest[0]);
-                boost::algorithm::hex(char_digest, char_digest + sizeof(digest), std::back_inserter(str_md5));
-                if (!boost::iequals(str_md5, md5)) {
-                    wxLogWarning("PrinterFileSystem::DownloadNextFile checksum error: %s != %s\n", str_md5, md5);
-                    boost::system::error_code ec;
-                    boost::filesystem::rename(download->local_path, download->local_path + ".tmp", ec);
-                    result = FILE_CHECK_ERR;
-                }
+        }
+        if (result == 0 && activity->finished.load()) {
+            std::string close_error;
+            close_download_temp(close_error);
+            activity->remove_temp();
+            return;
+        }
+        if (result == 0) {
+            std::string rename_error;
+            bool        renamed = false;
+            {
+                std::lock_guard<std::mutex> lock(activity->mutex);
+                renamed = replace_file_safely(download.temp, temp_path, download.local_path, rename_error);
+                if (renamed)
+                    activity->published.store(true);
+            }
+            if (!renamed) {
+                error = rename_error;
+                wxLogWarning("PrinterFileSystem::DownloadNextFile rename error: %s\n", wxString::FromUTF8(error));
+                result = FILE_RENAME_ERR;
             } else {
-                result = FILE_SIZE_ERR;
-            }
-            if (result != 0) {
-                boost::system::error_code ec;
-                boost::filesystem::remove(download->local_path, ec);
-            }
-            return result;
-        },
-        [this, download, type = std::make_pair(m_file_type, m_file_storage)](int result, Progress const &data) {
-            int progress = data.total ? data.size * 100 / data.total : 0;
-            if (result == CONTINUE) {
-                if (download->progress == progress)
-                    return;
-            }
-            download->progress = progress;
-            if (download->index != size_t(-1)) {
-                auto file_index = FindFile(type, download->index, download->path.empty() ? download->name : download->path, !download->path.empty());
-                download->index = file_index.second;
-                if (download->index != size_t(-1)) {
-                    auto &file = file_index.first[download->index];
-                    if (result == CONTINUE)
-                        ;
-                    else if (result == SUCCESS)
-                        file.download.reset(), file.local_path = download->local_path;
-                    else if (result == ERROR_CANCEL)
-                        file.download.reset(), file.flags &= ~FF_DOWNLOAD;
-                    else // FAILED
-                        file.download.reset();
-                    if (&file_index.first == &m_file_list)
-                        SendChangedEvent(EVT_DOWNLOAD, download->index, result ? download->error : file.local_path, result);
+                std::string close_error;
+                if (!close_download_temp(close_error)) {
+                    wxLogWarning("PrinterFileSystem::DownloadNextFile close error: %s\n", wxString::FromUTF8(close_error));
+                    if (error.empty())
+                        error = close_error;
                 }
             }
-            if (result != CONTINUE) DownloadNextFile();
-        });
+        }
+        if (result != 0) {
+            std::string close_error;
+            if (!close_download_temp(close_error) && error.empty())
+                error = close_error;
+            activity->remove_temp();
+        }
+        std::string local_path = result == SUCCESS ? download.local_path : std::string();
+        post_complete(result, std::move(local_path), error);
+    };
+    auto done = [activity, finish_read](int result) {
+        if (activity->done_once.exchange(true))
+            return;
+        finish_read(result);
+    };
+    std::shared_ptr<IPrinterFileOperations> agent = m_operations;
+    const int sent = agent->read_printer_file(m_dev_id, known.root, identifier, expected_size, chunk, done);
+    if (sent != 0) {
+        if (!activity->done_once.exchange(true))
+            finish_read(sent);
+    }
+}
+
+void PrinterFileSystem::CompleteDownload(std::shared_ptr<DownloadActivity> const &activity, int result,
+                                         std::string const &local_path, std::string const &error)
+{
+    if (!activity || m_download_activity != activity)
+        return;
+    std::shared_ptr<Download> download = activity->download;
+    download->progress = result == SUCCESS ? 100 : 0;
+    download->error    = error;
+    if (result != SUCCESS) {
+        std::string close_error;
+        {
+            std::lock_guard<std::mutex> lock(activity->mutex);
+            close_temp_file(activity->download->temp, close_error);
+        }
+        if (!close_error.empty())
+            wxLogWarning("PrinterFileSystem::CompleteDownload close error: %s\n", wxString::FromUTF8(close_error));
+        activity->remove_temp();
+    }
+    auto file_index = FindFile(activity->list_type, download->index,
+                               download->path.empty() ? download->name : download->path, !download->path.empty());
+    download->index = file_index.second;
+    if (download->index != size_t(-1)) {
+        auto &file = file_index.first[download->index];
+        if (result == SUCCESS) {
+            file.download.reset();
+            file.local_path = local_path;
+            if (!activity->checksum.empty())
+                m_downloaded_checksums[download_path_key(local_path)] = activity->checksum;
+        } else if (result == ERROR_CANCEL) {
+            file.download.reset();
+            file.flags &= ~FF_DOWNLOAD;
+        } else {
+            file.download.reset();
+        }
+        if (&file_index.first == &m_file_list)
+            SendChangedEvent(EVT_DOWNLOAD, download->index, result ? download->error : file.local_path, result);
+    }
+    if (m_download_activity == activity)
+        m_download_activity.reset();
+    m_task_flags &= ~FF_DOWNLOAD;
+    DownloadNextFile();
 }
 
 enum ThumbnailType
@@ -907,7 +2804,7 @@ enum ThumbnailType
     VideoThumbnail = 1,
     ModelMetadata = 2,
     ModelThumbnail = 3,
-    FinishThumbnail
+    FinishThumbnail = 4
 };
 
 void PrinterFileSystem::UpdateFocusThumbnail()
@@ -926,10 +2823,13 @@ void PrinterFileSystem::UpdateFocusThumbnail()
                 const_cast<File &>(file).metadata.emplace("Time", "...");
                 const_cast<File &>(file).metadata.emplace("Weight", "...");
             }
-            if (file.path.empty())
+            if (file.path.empty()) {
                 names.push_back({file.name, ""});
-            else
+                names.back().identifier_kind = file.identifier_kind;
+            } else {
                 paths.push_back({file.name, file.path});
+                paths.back().identifier_kind = file.identifier_kind;
+            }
             if (names.size() >= 2 || paths.size() >= 2)
                 break;
             if ((file.flags & FF_THUMNAIL_RETRY) != 0) {
@@ -985,143 +2885,178 @@ bool PrinterFileSystem::ParseThumbnail(File &file, std::istream &is)
     return true;
 }
 
-// The metadata an OPCP printer gives for a G-code file, in the fields of `files.metadata`,
-// with the file's own picture.
-void PrinterFileSystem::ParseMetadata(File &file, Slic3r::GUI::files::CardMetadata const &meta)
+void PrinterFileSystem::ParseMetadata(File &file, Slic3r::PrinterFileMetadata const &meta)
 {
     if (meta.estimated_time > 0)
         file.metadata.emplace("Time", durationString(meta.estimated_time));
     if (meta.filament_weight > 0)
         file.metadata.emplace("Weight", std::to_string(int(round(meta.filament_weight))) + 'g');
-    file.metadata.emplace("Thumbnail", "thumbnail");
+    if (!meta.title.empty())
+        file.metadata.emplace("Title", meta.title);
+    file.metadata.emplace("Thumbnail", meta.thumbnail.empty() ? std::string("thumbnail") : meta.thumbnail);
+    int plate = 1;
+    for (std::string const &thumbnail : meta.plate_thumbnails)
+        if (!thumbnail.empty())
+            file.metadata.emplace("plate_thumbnail_" + std::to_string(plate++), thumbnail);
+}
+
+void PrinterFileSystem::ApplyFocusPreview(std::shared_ptr<std::vector<File>> const &files, int type, int result, File const &file)
+{
+    (void) result;
+    auto n    = file.name.find_last_of('.');
+    auto name = n == std::string::npos ? file.name : file.name.substr(0, n) + ".mp4";
+    auto path = file.path;
+    auto by_name = [&file, &name](File const &f) { return f.name == file.name || f.name == name; };
+    auto iter = path.empty() ? std::find_if(m_file_list.begin(), m_file_list.end(), by_name) :
+                               std::find_if(m_file_list.begin(), m_file_list.end(), [&path](auto &f) { return f.path == path; });
+    auto iter2 = path.empty() ? std::find_if(files->begin(), files->end(), by_name) :
+                                std::find_if(files->begin(), files->end(), [&path](auto &f) { return f.path == path; });
+    if (iter != m_file_list.end()) {
+        if (type == ModelMetadata) {
+            iter->metadata = file.metadata;
+            auto thumbnail = iter->metadata["Thumbnail"];
+            if (thumbnail.empty())
+                iter->flags |= FF_THUMNAIL; // DOTO: retry on fail
+            int index = iter - m_file_list.begin();
+            SendChangedEvent(EVT_THUMBNAIL, index, file.name);
+            if (iter2 != files->end())
+                iter2->metadata = file.metadata;
+        } else {
+            iter->flags |= FF_THUMNAIL; // DOTO: retry on fail
+            if (file.thumbnail.IsOk()) {
+                iter->thumbnail = file.thumbnail;
+                int index = iter - m_file_list.begin();
+                SendChangedEvent(EVT_THUMBNAIL, index, file.name);
+            }
+        }
+    }
+    if (iter2 != files->end())
+        iter2->flags |= FF_THUMNAIL; // have received response
 }
 
 void PrinterFileSystem::UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>> files, int type)
 {
-    auto translator = [](Slic3r::GUI::files::Body const &body, File &file) -> int {
-        const auto& preview = std::get<Slic3r::GUI::files::Preview>(body);
-        if (preview.kind == Slic3r::GUI::files::Preview::Kind::Partial)
-            return 0;
-        if (preview.kind == Slic3r::GUI::files::Preview::Kind::Missing) {
-            file.name = preview.name;
-            file.path = preview.path;
-            return FILE_SIZE_ERR;
-        }
-        switch (preview.kind) {
-        case Slic3r::GUI::files::Preview::Kind::ModelArchive: {
-            file.local_path.assign(preview.bytes.data(), preview.bytes.size());
-            std::istringstream iss(file.local_path, std::ios::binary);
-            ParseThumbnail(file, iss);
-            break;
-        }
-        case Slic3r::GUI::files::Preview::Kind::Metadata:
-            file.local_path.assign(preview.bytes.data(), preview.bytes.size());
-            if (preview.metadata)
-                ParseMetadata(file, *preview.metadata);
-            break;
-        case Slic3r::GUI::files::Preview::Kind::Image: {
-            wxString mimetype = wxString::FromUTF8(preview.mime);
-            wxMemoryInputStream mis(preview.bytes.data(), preview.bytes.size());
-            file.thumbnail = wxImage(mis, mimetype);
-            if (!file.thumbnail.IsOk()) {
-                BOOST_LOG_TRIVIAL(info) << "PrinterFileSystem: parse thumbnail failed" << preview.bytes.size() << mimetype;
-            }
-            break;
-        }
-        case Slic3r::GUI::files::Preview::Kind::Missing:
-        case Slic3r::GUI::files::Preview::Kind::Partial:
-            break;
-        }
-        file.name = preview.name;
-        file.path = preview.path;
-        return 0;
-    };
-    auto callback = [this, files, type](int result, File const &file) {
-        auto n    = file.name.find_last_of('.');
-        auto name  = n == std::string::npos ? file.name : file.name.substr(0, n) + ".mp4";
-        auto path = file.path;
-        auto iter = path.empty() ? std::find_if(m_file_list.begin(), m_file_list.end(), [&name](auto &f) { return f.name == name; }) :
-                                   std::find_if(m_file_list.begin(), m_file_list.end(), [&path](auto &f) { return f.path == path; });
-        auto iter2 = path.empty() ? std::find_if(files->begin(), files->end(), [&name](auto &f) { return f.name == name; }) :
-                                    std::find_if(files->begin(), files->end(), [&path](auto &f) { return f.path == path; });
-        if (iter != m_file_list.end()) {
-            if (type == ModelMetadata) {
-                iter->metadata = file.metadata;
-                auto thumbnail = iter->metadata["Thumbnail"];
-                if (thumbnail.empty())
-                    iter->flags |= FF_THUMNAIL; // DOTO: retry on fail
-                int index       = iter - m_file_list.begin();
-                SendChangedEvent(EVT_THUMBNAIL, index, file.name);
-                if (iter2 != files->end())
-                    iter2->metadata = file.metadata;
-            } else {
-                iter->flags |= FF_THUMNAIL; // DOTO: retry on fail
-                if (file.thumbnail.IsOk()) {
-                    iter->thumbnail = file.thumbnail;
-                    int index       = iter - m_file_list.begin();
-                    SendChangedEvent(EVT_THUMBNAIL, index, file.name);
-                }
-            }
-        }
-        if (iter2 != files->end())
-            iter2->flags |= FF_THUMNAIL; // have received response
-        if (result != CONTINUE)
-            UpdateFocusThumbnail2(files, type == ModelMetadata ? ModelThumbnail : FinishThumbnail);
-    };
-    if (type == OldThumbnail) {
-        Slic3r::GUI::files::Pictures request;
-        for (auto &file : *files)
-            request.items.push_back({{file.name, ""}, ""});
-        SendRequest<File>(Slic3r::GUI::files::Request{std::move(request)}, translator, callback);
-        return;
-    }
-    if (type == VideoThumbnail) {
-        Slic3r::GUI::files::Pictures request;
-        for (auto &file : *files)
-            request.items.push_back({{file.name, file.path}, "thumbnail"});
-        SendRequest<File>(Slic3r::GUI::files::Request{std::move(request)}, translator, callback);
-        return;
-    }
-    if (type == ModelMetadata) {
-        Slic3r::GUI::files::Metadata request;
-        for (auto &file : *files)
-            request.paths.push_back(file.path);
-        SendRequest<File>(Slic3r::GUI::files::Request{std::move(request)}, translator, callback);
-        return;
-    }
-    // ModelThumbnail, FinishThumbnail
-    std::vector<std::string> fails;
-    for (auto &file : *files) {
-        if ((file.flags & FF_THUMNAIL) == 0) {
-            fails.push_back(file.path);
-            file.flags |= FF_THUMNAIL;
-        }
-    }
-    for (auto &path : fails) {
-        auto iter = std::find_if(m_file_list.begin(), m_file_list.end(), [&path](auto &f) { return f.path == path; });
-        if (iter != m_file_list.end()) {
-            if (type == ModelThumbnail) iter->metadata.clear();
-            iter->flags |= fails.size() == 1 ? FF_THUMNAIL : FF_THUMNAIL_RETRY;
-        }
-    }
-    if (type == ModelThumbnail) {
-        Slic3r::GUI::files::Pictures request;
-        for (auto &file : *files) {
-            auto thumbnail = file.metadata["Thumbnail"];
-            if (!thumbnail.empty()) {
-                request.items.push_back({{file.name, file.path}, thumbnail});
-                file.flags &= ~FF_THUMNAIL;
-                file.local_path.clear();
-            }
-        }
-        if (request.items.empty()) {
+    if (!files || files->empty()) {
+        if (type == FinishThumbnail || type == OldThumbnail || type == VideoThumbnail || type == ModelMetadata || type == ModelThumbnail)
             UpdateFocusThumbnail();
-            return;
-        }
-        SendRequest<File>(Slic3r::GUI::files::Request{std::move(request)}, translator, callback);
         return;
     }
-    UpdateFocusThumbnail();
+    if (type == FinishThumbnail) {
+        std::vector<std::pair<std::string, std::string>> fails;
+        for (auto &file : *files) {
+            if ((file.flags & FF_THUMNAIL) == 0) {
+                fails.emplace_back(file.path, file.name);
+                file.flags |= FF_THUMNAIL;
+            }
+        }
+        for (auto const &failed : fails) {
+            const bool by_path = !failed.first.empty();
+            auto iter = std::find_if(m_file_list.begin(), m_file_list.end(), [&failed, by_path](auto &f) {
+                return (by_path ? f.path : f.name) == (by_path ? failed.first : failed.second);
+            });
+            if (iter != m_file_list.end()) {
+                if (type == ModelThumbnail) iter->metadata.clear();
+                iter->flags |= fails.size() == 1 ? FF_THUMNAIL : FF_THUMNAIL_RETRY;
+            }
+        }
+        UpdateFocusThumbnail();
+        return;
+    }
+    auto runner = std::make_shared<FocusRunner>();
+    runner->weak   = weak_from_this();
+    runner->files  = std::move(files);
+    runner->type   = type;
+    runner->agent  = m_operations;
+    runner->dev_id = m_dev_id;
+    runner->start();
+}
+
+void PrinterFileSystem::MakeDirectory(std::string const &path)
+{
+    if (!m_storage_capabilities.mkdir || !m_operations)
+        return;
+    const std::string machine = m_dev_id;
+    ChangeStorage("files.mkdir", [machine, path](IPrinterFileOperations &ops, PrinterFileChangeFn done) {
+        return ops.make_printer_directory(machine, path, std::move(done));
+    });
+}
+
+void PrinterFileSystem::RemoveDirectory(std::string const &path)
+{
+    if (!m_storage_capabilities.rmdir || !m_operations)
+        return;
+    const std::string machine = m_dev_id;
+    ChangeStorage("files.rmdir", [machine, path](IPrinterFileOperations &ops, PrinterFileChangeFn done) {
+        return ops.remove_printer_directory(machine, path, std::move(done));
+    });
+}
+
+void PrinterFileSystem::MoveFile(std::string const &path, std::string const &to)
+{
+    if (!m_storage_capabilities.move || !m_operations)
+        return;
+    const std::string machine = m_dev_id;
+    ChangeStorage("files.move", [machine, path, to](IPrinterFileOperations &ops, PrinterFileChangeFn done) {
+        return ops.move_printer_file(machine, path, to, std::move(done));
+    });
+}
+
+void PrinterFileSystem::ChangeStorage(std::string const &command,
+                                      std::function<int(IPrinterFileOperations &, PrinterFileChangeFn)> send)
+{
+    auto agent = m_operations;
+    if (!agent || !send)
+        return;
+    const std::uint64_t generation = m_attach_generation;
+    const Once     once       = make_once();
+    auto weak = weak_from_this();
+    auto deliver = [weak, generation, command](PrinterFileChange const &change) {
+        if (auto self = weak.lock()) {
+            self->PostCallback([weak, generation, command, change]() {
+                if (auto fs = weak.lock())
+                    fs->DeliverStorageChange(generation, command, change);
+            });
+        }
+    };
+    auto handler = [once, deliver](PrinterFileChange change) {
+        if (once->exchange(true))
+            return;
+        deliver(change);
+    };
+    const int sent = send(*agent, handler);
+    if (sent != 0 && !once->exchange(true)) {
+        PrinterFileChange change;
+        change.answered = false;
+        change.result   = sent;
+        deliver(change);
+    }
+}
+
+void PrinterFileSystem::DeliverStorageChange(std::uint64_t generation, std::string const &command, PrinterFileChange const &change)
+{
+    if (generation != m_attach_generation || m_quit)
+        return;
+    if (change.answered && change.result == 0) {
+        ListAllFiles();
+        return;
+    }
+    const DeviceContext context_now = CurrentDeviceContext();
+    bool hidden = false;
+    if (context_now.note_unsupported)
+        hidden = context_now.note_unsupported(command, change.result, change.reason);
+    if (hidden) {
+        const DeviceContext after = CurrentDeviceContext();
+        m_device_ready = after.ready;
+        ComposeCapabilities(after);
+        SendChangedEvent(EVT_FILE_CHANGED);
+        return;
+    }
+    // A device err_code is presented once by DeviceManager's request-scoped diagnostic,
+    // which carries the result and reason; no-err_code and timeout failures stay here.
+    if (change.err_code != 0)
+        return;
+    if (context_now.notify_refused)
+        context_now.notify_refused(command, change.reason);
 }
 
 std::pair<PrinterFileSystem::FileList &, size_t> PrinterFileSystem::FindFile(std::pair<FileType, std::string> type, size_t index, std::string const &name, bool by_path)
@@ -1130,10 +3065,10 @@ std::pair<PrinterFileSystem::FileList &, size_t> PrinterFileSystem::FindFile(std
                                m_file_list :
                                m_file_list_cache[type];
     if (index >= file_list.size() || (by_path ? file_list[index].path : file_list[index].name) != name) {
-        auto iter = std::find_if(m_file_list.begin(), file_list.end(),
+        auto iter = std::find_if(file_list.begin(), file_list.end(),
                 [name, by_path](File &f) { return (by_path ? f.path : f.name) == name; });
-        if (iter == m_file_list.end()) return {file_list, -1};
-        index = std::distance(m_file_list.begin(), iter);
+        if (iter == file_list.end()) return {file_list, size_t(-1)};
+        index = std::distance(file_list.begin(), iter);
     }
     return {file_list, index};
 }
@@ -1143,10 +3078,11 @@ void PrinterFileSystem::FileRemoved(std::pair<FileType, std::string> type, size_
     auto file_index = FindFile(type, index, name, by_path);
     if (file_index.second == size_t(-1))
         return;
+    const size_t remove_index = file_index.second;
     if (&file_index.first == &m_file_list) {
         auto removeFromGroup = [](std::vector<size_t> &group, size_t index, size_t total) {
             for (auto iter = group.begin(); iter != group.end(); ++iter) {
-                size_t index2 = -1;
+                size_t index2 = size_t(-1);
                 if (*iter < index) continue;
                 if (*iter == index) {
                     auto iter2 = iter + 1;
@@ -1162,9 +3098,9 @@ void PrinterFileSystem::FileRemoved(std::pair<FileType, std::string> type, size_
             }
             return size_t(-1);
         };
-        size_t index2 = removeFromGroup(m_group_month, index, m_file_list.size());
+        size_t index2 = removeFromGroup(m_group_month, remove_index, m_file_list.size());
         if (index2 < m_group_month.size()) {
-            int index3 = removeFromGroup(m_group_year, index2, m_group_month.size());
+            size_t index3 = removeFromGroup(m_group_year, index2, m_group_month.size());
             if (index3 < m_group_year.size()) {
                 m_group_year.erase(m_group_year.begin() + index3);
                 if (m_group_mode == G_YEAR)
@@ -1175,7 +3111,8 @@ void PrinterFileSystem::FileRemoved(std::pair<FileType, std::string> type, size_
                 m_group_flags.erase(m_group_flags.begin() + index2);
         }
     }
-    file_index.first.erase(file_index.first.begin() + index);
+    if (remove_index < file_index.first.size())
+        file_index.first.erase(file_index.first.begin() + remove_index);
 }
 
 struct CallbackEvent : wxCommandEvent
@@ -1188,7 +3125,7 @@ struct CallbackEvent : wxCommandEvent
 
 void PrinterFileSystem::PostCallback(std::function<void(void)> const& callback)
 {
-    wxCommandEvent *e = new CallbackEvent(callback, boost::weak_ptr(shared_from_this()));
+    wxCommandEvent *e = new CallbackEvent(callback, boost::weak_ptr<PrinterFileSystem>(shared_from_this()));
     wxQueueEvent(this, e);
 }
 
@@ -1212,171 +3149,26 @@ void PrinterFileSystem::SendChangedEvent(wxEventType type, size_t index, std::st
 
 boost::uint32_t PrinterFileSystem::RequestMediaAbility(int api_version)
 {
-    return SendRequest<MediaAbilityList>(
-        Slic3r::GUI::files::Request{Slic3r::GUI::files::MediaAbility{api_version}},
-        [](Slic3r::GUI::files::Body const &body, MediaAbilityList &list) -> int {
-            list = std::get<Slic3r::GUI::files::StorageList>(body).storage;
-            return 0;
-        },
-        [this](int result, MediaAbilityList list){
-            if (result != 0) {
-                m_last_error = result;
-                m_media_ability_list.clear();
-                SendChangedEvent(EVT_MEDIA_ABILITY_CHANGED, RequestMediaAbilityStatus::S_FAILED, "", m_last_error);
-                return result;
-            }
-
-            m_media_ability_list.swap(list);
-            SendChangedEvent(EVT_MEDIA_ABILITY_CHANGED, RequestMediaAbilityStatus::S_SUCCESS);
-            return 0;
-        });
+    (void) api_version;
+    m_last_error = API_VERSION_UNSUPPORT;
+    m_media_ability_list.clear();
+    SendChangedEvent(EVT_MEDIA_ABILITY_CHANGED, RequestMediaAbilityStatus::S_FAILED, "", m_last_error);
+    return 0;
 }
 
 void PrinterFileSystem::RequestUploadFile()
 {
-    if (!m_upload_file) {
+    if (!m_upload_file)
         return;
-    }
-
     m_upload_file->upload = std::make_unique<Upload>();
-    boost::filesystem::path   path = boost::filesystem::path(m_upload_file->path);
-    boost::system::error_code ec;
-    boost::uint32_t           file_size = boost::filesystem::file_size(path, ec);
-
-    Slic3r::GUI::files::BeginUpload request;
-    request.storage = m_upload_file->select_storage;
-    request.path    = m_upload_file->name;
-    request.total   = file_size;
-    m_upload_file->size          = file_size;
-    m_upload_file->upload->total = file_size;
-
-    m_upload_seq = SendRequest(
-        Slic3r::GUI::files::Request{std::move(request)},
-        [this](int result, Slic3r::GUI::files::Unpack const &unpack) -> int {
-            if (result != SUCCESS && result != CONTINUE && result != FILE_EXIST) {
-                std::string error_msg = "";
-                if (result == ERROR_CANCEL) {
-                    error_msg = _u8L("User cancels task.");
-                } else if (result == FILE_READ_WRITE_ERR || result == FILE_OPEN_ERR) {
-                    error_msg = _u8L("Failed to read file, please try again.");
-                }
-                wxLogWarning("PrinterFileSystem::UploadFile error: %d\n", result);
-                SendChangedEvent(EVT_UPLOAD_CHANGED, FF_UPLOADCANCEL, error_msg, result);
-            } else if (result == SUCCESS) {
-                SendChangedEvent(EVT_UPLOADING, 100);
-                SendChangedEvent(EVT_UPLOAD_CHANGED, FF_UPLOADDONE);
-            } else if (result == CONTINUE || result == FILE_EXIST) {
-                if (m_upload_file) {
-                    Slic3r::GUI::files::Body body = unpack();
-                    const auto& ready = std::get<Slic3r::GUI::files::UploadReady>(body);
-                    m_upload_file->chunk_size   = ready.chunk_kib;
-                    m_upload_file->upload->size = ready.offset;
-                    m_upload_file->flags |= FF_UPLOADING;
-                }
-
-                {
-                    boost::unique_lock l(m_mutex);
-                    auto cb = [this, upload_file = m_upload_file, seq = m_upload_seq](Slic3r::GUI::files::Outgoing &outgoing) -> int {
-                        return UploadFileTask(upload_file, seq, outgoing);
-                    };
-                    m_produce_message_cb_map[m_upload_seq] = cb;
-                }
-
-                return CONTINUE;
-            }
-
-            // reset m_upload_file
-            if (m_upload_file) {
-                if (m_upload_file->upload->ifs.is_open()) {
-                    m_upload_file->upload->ifs.close();
-                }
-                m_upload_file.reset();
-            }
-            return result;
-        });
-}
-
-int PrinterFileSystem::UploadFileTask(std::shared_ptr<UploadFile> upload_file, boost::uint64_t seq, Slic3r::GUI::files::Outgoing &outgoing)
-{
-    if (!upload_file)
-        return FILE_OPEN_ERR;
-
-    if (!(upload_file->flags & FF_UPLOADING))
-        return FILE_OPEN_ERR;
-
-    Slic3r::GUI::IPrinterFileBackend* backend = active_backend();
-    if (!backend)
-        return FILE_OPEN_ERR;
-
-    auto &upload = upload_file->upload;
-    if (!upload->ifs.is_open()) {
-        upload->ifs.open(upload_file->path, std::ios::binary);
-        if (!upload_file->upload->ifs) {
-            wxLogWarning("PrinterFileSystem::UploadFile open error: %s\n", wxString::FromUTF8(upload_file->path));
-            return FILE_OPEN_ERR;
-        }
-        MD5_Init(&upload->ctx);
+    const int result = API_VERSION_UNSUPPORT;
+    wxLogWarning("PrinterFileSystem::UploadFile error: %d\n", result);
+    SendChangedEvent(EVT_UPLOAD_CHANGED, FF_UPLOADCANCEL, "", result);
+    if (m_upload_file) {
+        if (m_upload_file->upload && m_upload_file->upload->ifs.is_open())
+            m_upload_file->upload->ifs.close();
+        m_upload_file.reset();
     }
-
-    const boost::uint32_t buffer_size = upload_file->chunk_size * 1024;
-    char *buffer = new char[buffer_size];
-
-    upload->ifs.seekg(upload->size, std::ios::beg);
-    upload->ifs.read(buffer, buffer_size);
-    boost::int32_t read_size = upload->ifs.gcount();
-
-    if (read_size <= 0) {
-        wxLogWarning("PrinterFileSystem::Upload read error.\n");
-        upload->ifs.close();
-
-        if (buffer) {
-            delete[] buffer;
-            buffer = nullptr;
-        }
-        return FILE_READ_WRITE_ERR;
-    }
-
-    Slic3r::GUI::files::UploadChunk chunk;
-    chunk.fragment = upload->frag_id;
-    chunk.offset   = upload->size;
-
-    MD5_Update(&upload->ctx, buffer, read_size);
-    upload->size += read_size;
-    if (upload->size == upload->total) {
-        unsigned char digest[16];
-        MD5_Final(digest, &upload->ctx);
-        char md5_str[33];
-        for (int j = 0; j < 16; j++) { sprintf(&md5_str[j * 2], "%02X", (unsigned int) digest[j]); }
-        std::string md5_out = std::string(md5_str);
-        std::transform(md5_out.begin(), md5_out.end(), md5_out.begin(), ::tolower);
-
-        chunk.checksum = md5_out;
-        // OutputDebugStringA(md5_out.c_str());
-        // OutputDebugStringA("\n");
-    }
-
-    if (m_upload_file && m_upload_file->flags & FF_UPLOADING) {
-        upload->frag_id++;
-        upload->progress = upload->size * 100 / upload->total;
-        int progress     = upload->progress == 100 ? 99 : upload->progress;
-        SendChangedEvent(EVT_UPLOADING, progress);
-    }
-
-    chunk.bytes.assign(buffer, static_cast<std::size_t>(read_size));
-    auto prepared = backend->prepare(static_cast<Slic3r::GUI::files::RequestId>(seq), Slic3r::GUI::files::Request{std::move(chunk)});
-    outgoing = std::move(prepared.outgoing);
-
-    if (buffer) {
-        delete[] buffer;
-        buffer = nullptr;
-    }
-
-    if (upload->size == upload->total) {
-        upload->ifs.close();
-        return SUCCESS;
-    }
-
-    return CONTINUE;
 }
 
 PrinterFileSystem::MediaAbilityList PrinterFileSystem::GetMediaAbilityList() const
@@ -1386,342 +3178,10 @@ PrinterFileSystem::MediaAbilityList PrinterFileSystem::GetMediaAbilityList() con
 
 void PrinterFileSystem::CancelUploadTask(bool send_cancel_req)
 {
+    (void) send_cancel_req;
     if (!m_upload_file)
         return;
-
-    {
-        boost::unique_lock l(m_mutex);
-        if (m_produce_message_cb_map.find(m_upload_seq) != m_produce_message_cb_map.end())
-            m_produce_message_cb_map.erase(m_upload_seq);
-        if (m_upload_file->upload->ifs.is_open()) {
-            m_upload_file->upload->ifs.close();
-        }
-        m_upload_file.reset();
-    }
-
-    if (send_cancel_req) {
-        CancelRequest(m_upload_seq);
-    } else {
-        CancelRequests2({m_upload_seq});
-    }
-}
-
-boost::uint32_t PrinterFileSystem::SendRequest(Slic3r::GUI::files::Request request, Handler callback)
-{
-    if (!m_connected) {
-        Retry();
-        callback(ERROR_PIPE, empty_body_source());
-        return 0;
-    }
-    Slic3r::GUI::IPrinterFileBackend* backend = active_backend();
-    if (!backend) {
-        Retry();
-        callback(ERROR_PIPE, empty_body_source());
-        return 0;
-    }
-    boost::uint32_t seq = m_sequence + m_callbacks.size();
-    Slic3r::GUI::files::Prepared prepared = backend->prepare(seq, std::move(request));
-    boost::unique_lock l(m_mutex);
-    if (!m_connected || active_backend() != backend) {
-        l.unlock();
-        Retry();
-        callback(ERROR_PIPE, empty_body_source());
-        return 0;
-    }
-    QueuedMessage message;
-    message.outgoing = std::move(prepared.outgoing);
-    m_messages.push_back(std::move(message));
-    m_callbacks.emplace_back(Pending{std::move(prepared.unpack), std::move(callback)});
-    m_cond.notify_all();
-    return seq;
-}
-
-void PrinterFileSystem::CancelRequest(boost::uint32_t seq) { CancelRequests({seq}); }
-
-void PrinterFileSystem::CancelRequests(std::vector<boost::uint32_t> const &seqs)
-{
-    Slic3r::GUI::files::TaskIds tasks;
-    for (auto seq : seqs)
-        tasks.push_back(seq);
-    SendRequest(Slic3r::GUI::files::Request{Slic3r::GUI::files::Cancel{std::move(tasks)}},
-        [this](int result, Slic3r::GUI::files::Unpack const &unpack) -> int {
-            if (result != 0) return result;
-            Slic3r::GUI::files::Body body = unpack();
-            const auto& cancelled = std::get<Slic3r::GUI::files::Cancelled>(body);
-            std::vector<boost::uint32_t> seqs;
-            for (auto task : cancelled.tasks)
-                seqs.push_back(task);
-            CancelRequests2(seqs);
-            return 0;
-        });
-}
-
-void PrinterFileSystem::CancelRequests2(std::vector<boost::uint32_t> const &seqs)
-{
-    std::vector<std::pair<boost::uint32_t, Pending>> callbacks;
-    boost::unique_lock      l(m_mutex);
-    for (auto &f : seqs) {
-        boost::uint32_t seq = f;
-        seq -= m_sequence;
-        if (size_t(seq) >= m_callbacks.size()) continue;
-        auto &c = m_callbacks[seq];
-        if (!c) continue;
-        callbacks.emplace_back(f, *c);
-        c = std::nullopt;
-
-        // erase m_produce_message_cb
-        if (m_produce_message_cb_map.find(seq) != m_produce_message_cb_map.end())
-            m_produce_message_cb_map.erase(seq);
-    }
-    while (!m_callbacks.empty() && !m_callbacks.front()) {
-        m_callbacks.pop_front();
-        ++m_sequence;
-    }
-    l.unlock();
-    for (auto &c : callbacks) {
-        wxLogInfo("PrinterFileSystem::CancelRequests2: %u\n", c.first);
-        c.second.handler(ERROR_CANCEL, empty_body_source());
-    }
-}
-
-void PrinterFileSystem::RecvMessageThread()
-{
-    boost::unique_lock l(m_mutex);
-    Reconnect(l, 0);
-    while (true) {
-        if (m_stopped && (m_quit || (m_messages.empty() && m_callbacks.empty()))) {
-            Reconnect(l, 0); // Close and wait start again
-            if (m_quit) {
-                // clear callbacks first
-                auto callbacks(std::move(m_callbacks));
-                break;
-            }
-        }
-        if (m_messages.empty() && !m_produce_message_cb_map.empty()) {
-            auto it = m_produce_message_cb_map.begin();
-            while(it != m_produce_message_cb_map.end()) {
-                Slic3r::GUI::files::Outgoing outgoing;
-                auto            prodeuce_message_cb = it->second;
-                l.unlock();
-                int res = prodeuce_message_cb(outgoing);
-                l.lock();
-                if (!m_connected && (res == CONTINUE || res == SUCCESS))
-                    res = ERROR_PIPE;
-                if (res == CONTINUE || res == SUCCESS) {
-                    QueuedMessage message;
-                    message.outgoing = std::move(outgoing);
-                    m_messages.push_back(std::move(message));
-                    if (res == SUCCESS) {
-                        it = m_produce_message_cb_map.erase(it);
-                        continue;
-                    }
-                    it++;
-                } else {
-                    int seq2 = it->first - m_sequence;
-                    // erase it
-                    it = m_produce_message_cb_map.erase(it);
-                    if (size_t(seq2) >= m_callbacks.size())
-                        continue;
-                    auto c = m_callbacks[seq2];
-                    if (!c)
-                        continue;;
-                    m_callbacks[seq2] = std::nullopt;
-                    if (seq2 == 0) {
-                        // if produce message return error, erase callback and sequence should plus
-                        while (!m_callbacks.empty() && !m_callbacks.front()) {
-                            m_callbacks.pop_front();
-                            ++m_sequence;
-                        }
-                    }
-
-                    l.unlock();
-                    c->handler(res, empty_body_source());
-                    l.lock();
-                }
-            }
-        }
-        if (!m_messages.empty()) {
-            auto & queued = m_messages.front();
-            int n = 0;
-            if (queued.is_target) {
-                Slic3r::GUI::IPrinterFileBackend* backend = active_backend();
-                if (backend) {
-                    Slic3r::GUI::files::Outgoing raw = backend->raw_outgoing(queued.target.value);
-                    raw.trace();
-                    l.unlock();
-                    n = raw.send();
-                    l.lock();
-                }
-            } else {
-                queued.outgoing.trace();
-                l.unlock();
-                n = queued.outgoing.send();
-                l.lock();
-            }
-            if (n == 0)
-                m_messages.pop_front();
-            else if (n != Slic3r::GUI::IPrinterFileBackend::would_block) {
-                Reconnect(l, n);
-                continue;
-            }
-        }
-        Slic3r::GUI::IPrinterFileBackend* read_backend = active_backend();
-        l.unlock();
-        int n = read_backend ? read_backend->read() : Slic3r::GUI::IPrinterFileBackend::would_block;
-        l.lock();
-        if (n == 0) {
-            HandleResponse(l);
-        } else if (n == Slic3r::GUI::IPrinterFileBackend::stream_end) {
-            m_stopped = true;
-            Reconnect(l, m_status == ListSyncing ? ERROR_RES_BUSY : ERROR_PIPE);
-        } else if (n == Slic3r::GUI::IPrinterFileBackend::would_block) {
-            m_cond.timed_wait(l, boost::posix_time::milliseconds(m_messages.empty() && m_callbacks.empty() ? 1000 : 20));
-        } else {
-            Reconnect(l, n);
-        }
-    } // while
-}
-
-void PrinterFileSystem::HandleResponse(boost::unique_lock<boost::mutex> &l)
-{
-    Slic3r::GUI::IPrinterFileBackend* backend = active_backend();
-    Slic3r::GUI::files::Header header;
-    if (!backend || !backend->decode_header(header))
-        return;
-    int seq    = static_cast<int>(header.sequence);
-    int result = header.result;
-    int seq2   = seq - m_sequence;
-    if (size_t(seq2) >= m_callbacks.size()) return;
-    auto pending = m_callbacks[seq2];
-    if (!pending) return;
-    l.unlock();
-    int result2 = pending->handler(result, pending->unpack);
-    l.lock();
-    if (result2 != CONTINUE) {
-        int seq2          = seq - m_sequence;
-        m_callbacks[seq2] = std::nullopt;
-        if (seq2 == 0) {
-            while (!m_callbacks.empty() && !m_callbacks.front()) {
-                m_callbacks.pop_front();
-                ++m_sequence;
-            }
-        }
-        if (result == CONTINUE) {
-            l.unlock();
-            CancelRequest(seq);
-            l.lock();
-        }
-
-        // error should erase m_produce_message_cb
-        if (m_produce_message_cb_map.find(seq2) != m_produce_message_cb_map.end()) {
-            m_produce_message_cb_map.erase(seq2);
-        }
-    }
-}
-
-void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int result)
-{
-    if (m_connected) {
-        m_connected = false;
-        Slic3r::GUI::IPrinterFileBackend* closing = m_active_backend.exchange(nullptr, std::memory_order_acq_rel);
-        wxLogMessage("PrinterFileSystem::Reconnect close %d", result);
-        l.unlock();
-        if (closing)
-            closing->close();
-        l.lock();
-    }
-    if (m_quit)
-        return;
-    while(!m_callbacks.empty()) {
-        auto c = std::move(m_callbacks.front());
-        m_callbacks.pop_front();
-        ++m_sequence;
-        if (c) c->handler(result, empty_body_source());
-    }
-    m_messages.clear();
-    if (result)
-        m_cond.timed_wait(l, boost::posix_time::seconds(10));
-
-
-    while (true) {
-        while (m_stopped) {
-            if (m_quit)
-                return;
-           m_status = Status::Reconnecting;
-           SendChangedEvent(EVT_STATUS_CHANGED, m_status);
-           m_cond.wait(l);
-        }
-        wxLogMessage("PrinterFileSystem::Reconnect Initializing");
-        m_status = Status::Initializing;
-        m_last_error = 0;
-        SendChangedEvent(EVT_STATUS_CHANGED, m_status);
-        // wait for url
-        while (!m_stopped && m_messages.empty())
-            m_cond.wait(l);
-        if (m_stopped || m_messages.empty()) continue;
-        ConnectionTarget target;
-        if (m_messages.front().is_target)
-            target = m_messages.front().target;
-        m_messages.clear();
-        if (target.backend == nullptr) {
-            wxLogMessage("PrinterFileSystem::Reconnect Initialize failed: %s", wxString::FromUTF8(target.value));
-            m_last_error = atoi(target.value.c_str());
-            if (m_last_error == 0)
-                m_stopped = true;
-        } else {
-            Slic3r::GUI::IPrinterFileBackend* backend = target.backend;
-            m_active_backend.store(backend, std::memory_order_release);
-            wxLogInfo("PrinterFileSystem::Reconnect Initialized: %s", wxString::FromUTF8(target.value));
-            l.unlock();
-            m_status = Status::Connecting;
-            wxLogMessage("PrinterFileSystem::Reconnect Connecting");
-            SendChangedEvent(EVT_STATUS_CHANGED, m_status);
-            int ret = backend->open(target.value);
-
-            if (ret == 0)
-            {
-                auto                             start_time = boost::posix_time::microsec_clock::universal_time();
-                boost::posix_time::time_duration timeout    = boost::posix_time::seconds(3);
-                do{
-                    ret = backend->start();
-                    if (ret == Slic3r::GUI::IPrinterFileBackend::would_block)
-                        boost::this_thread::sleep(boost::posix_time::milliseconds(100));
-
-                     auto now = boost::posix_time::microsec_clock::universal_time();
-                    if (now - start_time > timeout) {
-                        BOOST_LOG_TRIVIAL(warning) << "StartStream timeout after 5 seconds.";
-                        break;
-                    }
-
-                } while (ret == Slic3r::GUI::IPrinterFileBackend::would_block && !m_stopped);
-            }
-            l.lock();
-            if (ret == 0) {
-                m_connected = true;
-                wxLogMessage("PrinterFileSystem::Reconnect Connected");
-                break;
-            } else if (ret == 1) {
-                m_stopped = true;
-                ret = ERROR_RES_BUSY;
-            }
-            backend->close();
-            m_active_backend.store(nullptr, std::memory_order_release);
-            m_last_error = ret;
-        }
-        wxLogMessage("PrinterFileSystem::Reconnect Failed");
-        m_status = Status::Failed;
-
-        SendChangedEvent(EVT_STATUS_CHANGED, m_status, "", target.backend == nullptr ? 1 : m_last_error);
-        m_cond.timed_wait(l, boost::posix_time::seconds(10));
-    }
-
-#ifdef PRINTER_FILE_SYSTEM_TEST
-    PostCallback([this] { SendChangedEvent(EVT_FILE_CHANGED); });
-#else
-    PostCallback([this] {
-        m_task_flags = 0;
-        m_status     = Status::ListSyncing;
-        SendChangedEvent(EVT_STATUS_CHANGED, m_status);
-        });
-#endif
+    if (m_upload_file->upload && m_upload_file->upload->ifs.is_open())
+        m_upload_file->upload->ifs.close();
+    m_upload_file.reset();
 }

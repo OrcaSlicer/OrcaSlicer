@@ -197,6 +197,23 @@ public:
     // `available` (the object list could not be read) asks only for what `status` holds.
     static nlohmann::json pick_objects(const nlohmann::json& status, const std::set<std::string>& available, const std::set<std::string>& names);
 
+    // Printer file operations over Moonraker's HTTP file API.
+    PrinterFileCapabilities file_capabilities(const std::string& dev_id) const override;
+    PrinterStorageActions  storage_actions(const std::string& dev_id) const override;
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                           PrinterFileListFn callback) override;
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                   PrinterFileThumbnailFn callback) override;
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                          PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                            PrinterFileDeleteFn callback) override;
+    int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
+    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
+                          PrinterFileChangeFn callback) override;
+    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+
     // Called by the fetch-thread RAII guard when a background filament fetch finishes.
     // Serialized with the reservation so shutdown()'s wait cannot miss the transition to 0.
     void release_fetch_slot() noexcept;
@@ -489,6 +506,24 @@ private:
     int handle_request(const std::string& dev_id, const std::string& json_str);
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key,
                              uint64_t generation);
+
+    struct FileApiReply
+    {
+        unsigned    status = 0;
+        bool        transport_error = false;
+        std::string body;
+        std::string error;
+    };
+    // One request of Moonraker's HTTP file API, with the connection's TLS settings and API key.
+    static FileApiReply file_api_request(const ConnectionSettings& connection, const std::string& method,
+                                         const std::string& url, const std::string& json_body, long timeout_max,
+                                         std::size_t max_bytes = 0, const std::string& range = {});
+    static int         file_api_result(const FileApiReply& reply);
+    static std::string file_api_reason(const FileApiReply& reply);
+    QueueOnMainFn      file_callback_queue() const;
+    int                dispatch_file_change(const std::string& dev_id, const std::string& method,
+                                            const std::string& path, const nlohmann::json& body,
+                                            PrinterFileChangeFn callback);
 
     // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true. `http_status`, when
     // given, is set to the status of the answer, or 0 without one.

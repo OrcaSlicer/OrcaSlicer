@@ -5,6 +5,8 @@
 #include "libslic3r/MachineTopology.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "IPrinterFileOperations.hpp"
+#include "IPrinterUploadSession.hpp"
+#include "PrinterTransport.hpp"
 #include <string>
 #include <string_view>
 #include <memory>
@@ -72,6 +74,30 @@ struct AgentInfo {
     std::string name;       ///< Human-readable agent name, e.g. "Orca", "Bambu Lab"
     std::string version;    ///< Agent version string, e.g. "1.0.0"
     std::string description; ///< Brief description of the agent's capabilities, e.g. "Orca printer agent"
+};
+
+// Printer-storage actions beyond the typed file operations: printing a file already stored on the
+// printer, reading its print history, and checking or freeing timelapse storage space.
+struct PrinterStorageActions {
+    bool start_stored_file = false;
+    bool print_history = false;
+    bool timelapse_space = false;
+    // How the Storage tab prints a model from the printer's storage: starting the stored file
+    // itself (StoredPath) through start_stored_file, reading the model archive (ModelArchive)
+    // through the legacy model-download path, or not printing it (NoPrint).
+    StoredPrintMode stored_print = StoredPrintMode::NoPrint;
+    // Whether the printer supports downloading a model from its storage. Agents whose file read
+    // capability already covers model downloads leave this false.
+    bool model_download = false;
+
+    // The print mode to compose: an explicit mode wins; an agent that only sets
+    // start_stored_file keeps StoredPath.
+    StoredPrintMode effective_stored_print() const
+    {
+        if (stored_print != StoredPrintMode::NoPrint)
+            return stored_print;
+        return start_stored_file ? StoredPrintMode::StoredPath : StoredPrintMode::NoPrint;
+    }
 };
 
 // Which device error is being looked up. The two kinds use different code widths and
@@ -155,22 +181,6 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
-// Private vendor camera/file transport selection for the device layer. It is telemetry kept
-// outside canonical status and must never be serialized into status, replies or logs. The string
-// values use the vendor's legacy transport tokens ("none", "disabled", "local", "rtsps", "rtsp";
-// "tutk", "agora", "tutk_agora") for a follow-up mapping to the device-layer enums.
-struct PrinterPrivateTransportState {
-    std::string liveview_local = "none";
-    std::string liveview_remote = "none";
-    std::string file_local = "none";
-    std::string file_remote = "none";
-    bool        model_download = false;
-    std::string tutk_state;
-    bool        support_agora = false;
-    bool        support_brtc = false;
-    bool        firmware_support_print_tpu_left = false;
-};
-
 // A Cloud relay error: the Cloud refused a command itself and the printer never received
 // it (`relay_code` is the Cloud's code, `command` the "<namespace>.<command>" it names).
 using OnRelayErrorFn = std::function<void(std::string relay_code, std::string command)>;
@@ -248,6 +258,33 @@ public:
     // A credential the agent fetched through its own protocol for a printer, empty when it has none.
     virtual std::string access_code(const std::string& /*dev_id*/) const { return {}; }
     virtual void clear_access_code(const std::string& /*dev_id*/) {}
+    // Storage actions beyond the typed file operations. Agents must answer from cached state
+    // without network I/O.
+    virtual PrinterStorageActions storage_actions(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return {};
+    }
+    // Optional transport operations. Agents without a vendor transport keep the defaults:
+    // unsupported endpoint plans, no upload session, no internal upload probe and no status
+    // tunnel. No backend or filesystem factory belongs on this interface.
+    virtual PrinterEndpointPlan plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use)
+    {
+        (void) context;
+        (void) use;
+        return {};
+    }
+    virtual std::shared_ptr<IPrinterUploadSession> create_upload_session(const PrinterTransportContext& context)
+    {
+        (void) context;
+        return {};
+    }
+    virtual bool probe_internal_upload(const PrinterTransportContext& context)
+    {
+        (void) context;
+        return false;
+    }
+    virtual bool uses_status_tunnel() const { return false; }
     // Seeds the trusted model identity from discovery/connection setup so the agent can load the
     // matching printer profile (camera/file transport, model-specific gates).
     virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}
@@ -682,11 +719,6 @@ public:
     // The orientation the printer applies to its camera image; an agent that cannot report it
     // leaves this default of false.
     virtual bool get_camera_orientation(bool& /*flip_horizontal*/, bool& /*flip_vertical*/, int& /*rotation*/) const { return false; }
-
-    // Private vendor transport selection for live view and file transfer, including profile
-    // defaults. Never serialized into canonical status; a consumer that needs the legacy device
-    // fields queries this explicitly. Returns false when the agent has no cached transport state.
-    virtual bool get_private_transport_state(const std::string& /*dev_id*/, PrinterPrivateTransportState& /*out*/) const { return false; }
 
     /**
      * Refresh filament info from the printer.

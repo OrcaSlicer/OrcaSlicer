@@ -1096,6 +1096,34 @@ std::shared_ptr<PrinterAgentPluginCapability> PrinterAgentPluginCapability::file
     return m_file_self.lock();
 }
 
+PrinterFileCapabilities PrinterAgentPluginCapability::file_capabilities(const std::string& /*dev_id*/) const
+{
+    PrinterFileCapabilities capabilities;
+    if (!is_enabled() || is_unloading())
+        return capabilities;
+
+    // Hooks are detected once after load; the lazy fallback covers a capability created without
+    // the loader. Once initialized, only the cached mask is read.
+    ensure_file_bridge_ready(const_cast<PrinterAgentPluginCapability&>(*this));
+    if (!is_enabled() || is_unloading())
+        return capabilities;
+
+    const std::uint32_t mask = file_hook_mask();
+    const auto has = [mask](PrinterFileHook hook) { return (mask & printer_file_hook_bit(hook)) != 0; };
+    capabilities.list         = has(PrinterFileHook::List);
+    capabilities.thumbnail    = has(PrinterFileHook::Thumbnail);
+    capabilities.read         = has(PrinterFileHook::Read);
+    capabilities.remove       = has(PrinterFileHook::Delete);
+    capabilities.metadata     = has(PrinterFileHook::Metadata);
+    capabilities.read_project = has(PrinterFileHook::ReadProject);
+    capabilities.move         = has(PrinterFileHook::Move);
+    capabilities.mkdir        = has(PrinterFileHook::Mkdir);
+    capabilities.rmdir        = has(PrinterFileHook::Rmdir);
+    // Directory navigation is meaningful when the plugin can list a directory.
+    capabilities.directories  = capabilities.list;
+    return capabilities;
+}
+
 void PrinterAgentPluginCapability::initialize_file_hooks()
 {
     PluginCapabilityInterface::RefCounter ref_counter(static_cast<PluginCapabilityInterface&>(*this));

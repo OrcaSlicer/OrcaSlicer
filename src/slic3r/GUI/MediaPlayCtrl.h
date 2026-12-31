@@ -10,6 +10,7 @@
 
 #include "WebRtcMediaController.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/PrinterTransport.hpp"
 
 #include <wx/gdicmn.h>
 #include <wx/mediactrl.h>
@@ -103,6 +104,9 @@ private:
     CameraStreamMode current_mode() const;
     void set_active_media_controller(CameraStreamMode mode);
 
+    // Applies an endpoint plan result to the live-view state machine.
+    void apply_endpoint_result(const PrinterEndpointResult& result, std::uint64_t epoch, const std::string& machine);
+
     // How the selected printer's camera must be turned to appear upright.
     void apply_camera_orientation();
 
@@ -126,17 +130,13 @@ private:
     bool m_web_user_stopped = false;
     wxMediaState m_last_state = MEDIASTATE_IDLE;
     std::string m_machine;
-    int m_lan_proto = 0;
-    std::string m_lan_ip;
-    std::string m_lan_user;
-    std::string m_lan_passwd;
-    std::string m_dev_ver;
-    std::string m_tutk_state;
+    PrinterTransportContext m_transport_context;
+    bool m_endpoint_local = false;
+    bool m_prefer_remote = false;
+    std::uint64_t m_endpoint_epoch = 0;
+    std::uint64_t m_virtual_camera_epoch = 0;
+    std::string m_virtual_camera_machine;
     bool m_camera_exists = false;
-    bool m_lan_mode = false;
-    int m_remote_proto = 0;
-    bool m_device_busy = false;
-    bool m_disable_lan = false;
     wxString m_url;
 
     struct MediaTask {

@@ -2,9 +2,11 @@
 #define slic3r_GUI_PrinterFileSystem_h_
 
 #include <boost/cstdint.hpp>
+#include <boost/enable_shared_from_this.hpp>
 #include <boost/smart_ptr/enable_shared_from_this.hpp>
 #include <string>
 #include <cstddef>
+#include <cstdint>
 #include <wx/types.h>
 #include <ctime>
 #include <memory>
@@ -12,20 +14,14 @@
 #include <vector>
 #include <istream>
 #include <utility>
-#include <boost/thread/lock_types.hpp>
-#include <atomic>
 
 #include <wx/bitmap.h>
 #include <wx/event.h>
 
-#include <boost/thread.hpp>
-#include <boost/enable_shared_from_this.hpp>
-
-#include "IPrinterFileBackend.hpp"
+#include "PrinterStorageTypes.hpp"
+#include "slic3r/Utils/IPrinterFileOperations.hpp"
 
 #include <functional>
-#include <deque>
-#include <optional>
 
 wxDECLARE_EVENT(EVT_STATUS_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MODE_CHANGED, wxCommandEvent);
@@ -37,43 +33,51 @@ wxDECLARE_EVENT(EVT_MEDIA_ABILITY_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPLOADING, wxCommandEvent);
 wxDECLARE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 
-namespace Slic3r { namespace GUI { class MediaFilePanel; } }
+namespace Slic3r { class IPrinterAgent; }
 
 class PrinterFileSystem : public wxEvtHandler, public boost::enable_shared_from_this<PrinterFileSystem>
 {
-    friend class Slic3r::GUI::MediaFilePanel;
-
-    enum class Route { Native, Agent };
-    explicit PrinterFileSystem(Route route);
-
 public:
     enum {
-        SUCCESS                  = Slic3r::GUI::files::SUCCESS,
-        CONTINUE                 = Slic3r::GUI::files::CONTINUE,
-        ERROR_JSON               = Slic3r::GUI::files::ERROR_JSON,
-        ERROR_PIPE               = Slic3r::GUI::files::ERROR_PIPE,
-        ERROR_CANCEL             = Slic3r::GUI::files::ERROR_CANCEL,
-        ERROR_RES_BUSY           = Slic3r::GUI::files::ERROR_RES_BUSY,
-        ERROR_TIME_OUT           = Slic3r::GUI::files::ERROR_TIME_OUT,
-        FILE_NO_EXIST            = Slic3r::GUI::files::FILE_NO_EXIST,
-        FILE_NAME_INVALID        = Slic3r::GUI::files::FILE_NAME_INVALID,
-        FILE_SIZE_ERR            = Slic3r::GUI::files::FILE_SIZE_ERR,
-        FILE_OPEN_ERR            = Slic3r::GUI::files::FILE_OPEN_ERR,
-        FILE_READ_WRITE_ERR      = Slic3r::GUI::files::FILE_READ_WRITE_ERR,
-        FILE_CHECK_ERR           = Slic3r::GUI::files::FILE_CHECK_ERR,
-        FILE_TYPE_ERR            = Slic3r::GUI::files::FILE_TYPE_ERR,
-        STORAGE_UNAVAILABLE      = Slic3r::GUI::files::STORAGE_UNAVAILABLE,
-        API_VERSION_UNSUPPORT    = Slic3r::GUI::files::API_VERSION_UNSUPPORT,
-        FILE_EXIST               = Slic3r::GUI::files::FILE_EXIST,
-        STORAGE_SPACE_NOT_ENOUGH = Slic3r::GUI::files::STORAGE_SPACE_NOT_ENOUGH,
-        FILE_CREATE_ERR          = Slic3r::GUI::files::FILE_CREATE_ERR,
-        FILE_WRITE_ERR           = Slic3r::GUI::files::FILE_WRITE_ERR,
-        MD5_COMPARE_ERR          = Slic3r::GUI::files::MD5_COMPARE_ERR,
-        FILE_RENAME_ERR          = Slic3r::GUI::files::FILE_RENAME_ERR,
-        SEND_ERR                 = Slic3r::GUI::files::SEND_ERR,
-        PRINTER_UPDATE_REQUIRED  = Slic3r::GUI::files::PRINTER_UPDATE_REQUIRED,
+        SUCCESS                  = 0,
+        CONTINUE                 = 1,
+        ERROR_JSON               = 2,
+        ERROR_PIPE               = 3,
+        ERROR_CANCEL             = 4,
+        ERROR_RES_BUSY           = 5,
+        ERROR_TIME_OUT           = 6,
+        FILE_NO_EXIST            = 10,
+        FILE_NAME_INVALID        = 11,
+        FILE_SIZE_ERR            = 12,
+        FILE_OPEN_ERR            = 13,
+        FILE_READ_WRITE_ERR      = 14,
+        FILE_CHECK_ERR           = 15,
+        FILE_TYPE_ERR            = 16,
+        STORAGE_UNAVAILABLE      = 17,
+        API_VERSION_UNSUPPORT    = 18,
+        FILE_EXIST               = 19,
+        STORAGE_SPACE_NOT_ENOUGH = 20,
+        FILE_CREATE_ERR          = 21,
+        FILE_WRITE_ERR           = 22,
+        MD5_COMPARE_ERR          = 23,
+        FILE_RENAME_ERR          = 24,
+        SEND_ERR                 = 25,
+        PRINTER_UPDATE_REQUIRED  = 26,
     };
 
+    // Generic device state a caller supplies for capability composition and mutation refusal
+    // handling. The filesystem does not look up a device implementation or choose a transport.
+    struct DeviceContext
+    {
+        bool ready = false;
+        // Whether the printer offers one command ("files.mkdir", "info.get_print_history", ...).
+        std::function<bool(const std::string &command)> offers_command;
+        // Records an unsupported command on the device; true when its control should be hidden.
+        std::function<bool(const std::string &command, int result, const std::string &reason)> note_unsupported;
+        // Tells the user a storage command was refused.
+        std::function<void(const std::string &command, const std::string &reason)> notify_refused;
+    };
+    using DeviceContextFn = std::function<DeviceContext()>;
 
 public:
     PrinterFileSystem();
@@ -93,6 +97,20 @@ public:
         G_MONTH,
         G_YEAR,
     };
+
+    struct FileSystemOptions
+    {
+        bool directories = false;              // directory path in model listings/navigation
+        bool neutral_thumbnails = false;       // placeholder style used by agent-backed listings
+        bool restrict_printable_names = false; // IsOpcpPrintableName() check for stored-print selection
+    };
+
+    void SetOptions(const FileSystemOptions &options);
+
+    // The storage operations the attached agent offers for the current printer, kept in step with
+    // FileSystemOptions by the composed capabilities.
+    const Slic3r::PrinterFileCapabilities &GetCapabilities() const { return m_capabilities; }
+    const Slic3r::GUI::PrinterStorageCapabilities &GetStorageCapabilities() const { return m_storage_capabilities; }
 
     void SetFileType(FileType type, std::string const & storage = {});
 
@@ -152,8 +170,10 @@ public:
         std::shared_ptr<Download> download;
         std::string local_path;
         std::map<std::string, std::string> metadata;
-        // A directory of an OPCP printer's model listing, which opens instead of printing or downloading.
+        // A directory in a model listing, which opens instead of printing or downloading.
         bool        is_dir = false;
+        // Whether the file is addressed by its path or by a bare legacy name (old timelapse firmware).
+        Slic3r::PrinterFileIdentifierKind identifier_kind = Slic3r::PrinterFileIdentifierKind::Path;
 
         bool IsSelect() const { return flags & FF_SELECT; }
         bool IsDownload() const { return flags & FF_DOWNLOAD; }
@@ -196,7 +216,8 @@ public:
 
     void DownloadCancel(size_t index);
 
-    void FetchModel(size_t index, std::function<void(int, std::string const &)> callback);
+    // Returns false when the file cannot be fetched now (invalid index, or another fetch running).
+    bool FetchModel(size_t index, std::function<void(int, std::string const &)> callback);
 
     void FetchModelCancel();
 
@@ -216,16 +237,16 @@ public:
 
     File const &GetFile(size_t index, bool &select);
 
-    // Whether the Storage tab offers to print `file`. An OPCP printer prints only G-code, plain or in a
-    // sliced .gcode.3mf (OPCP 07, File types); another printer prints every model file it lists.
-    bool IsPrintable(File const &file) const { return !m_opcp || IsOpcpPrintableName(file.name); }
+    // Whether the Storage tab offers to print `file`. With restrict_printable_names only G-code, plain
+    // or in a sliced .gcode.3mf, is printable; otherwise every model file the printer lists is.
+    bool IsPrintable(File const &file) const { return !m_options.restrict_printable_names || IsOpcpPrintableName(file.name); }
     static bool IsOpcpPrintableName(std::string const &name);
 
-    // Whether the printer left files out of the latest list (OPCP 07, Listing a directory).
+    // Whether the printer left files out of the latest list.
     bool IsListTruncated() const { return m_list_truncated; }
 
-    // The directory of an OPCP printer's `gcodes` root that the model listing shows, relative to the
-    // root: "" for the root itself. Entering another lists it at once.
+    // The directory of the model listing that is shown, relative to the root: "" for the root itself.
+    // Entering another lists it at once.
     std::string const &GetDirectory() const { return m_directory; }
     void EnterDirectory(std::string const &path);
     // The directory that holds `path`, "" for one at the top of the root.
@@ -245,17 +266,35 @@ public:
     Status GetStatus() const { return m_status; }
     int GetLastError() const { return m_last_error; }
 
-    void Attached();
+    // Attaches the device implementation the filesystem calls directly. The context supplies the
+    // device's ready state and command offers for capability composition; it is queried on the GUI
+    // thread and must remain valid while the filesystem is attached.
+    void Attach(std::string dev_id, std::shared_ptr<Slic3r::IPrinterFileOperations> operations,
+                DeviceContextFn context = {});
+    void Attach(std::string dev_id, std::shared_ptr<Slic3r::IPrinterAgent> agent, DeviceContextFn context = {});
+    // Stops the filesystem and forgets the device implementation, resetting its connection state.
+    void Detach();
+    bool IsAttached() const { return !m_dev_id.empty(); }
+    std::string const &GetDeviceId() const { return m_dev_id; }
+
+    // Recomputes composed capabilities and retries a disabled or waiting connection when ready.
+    void UpdateDeviceState();
 
     void Start();
 
     void Retry();
 
-    void SetUrl(std::string const &url);
-
-    void SetAgentTarget(std::string const &dev_id, Slic3r::GUI::files::ResolveFiles resolve);
-
     void Stop(bool quit = false);
+
+    bool waiting_enable() const { return m_waiting_enable; }
+    bool waiting_support() const { return m_waiting_support; }
+    std::string const &connection_status() const { return m_connection_status; }
+
+    // Storage mutations: the answer is marshalled to the GUI thread, the list refreshed on success,
+    // and an unsupported command recorded on the printer with the UI told to update its controls.
+    void MakeDirectory(std::string const &path);
+    void RemoveDirectory(std::string const &path);
+    void MoveFile(std::string const &path, std::string const &to);
 
     boost::uint32_t RequestMediaAbility(int api_version);
 
@@ -268,6 +307,16 @@ public:
     void CancelUploadTask(bool send_cancel_req = true);
 
 private:
+    struct DownloadActivity;
+    struct FetchModelActivity;
+    struct FocusRunner;
+    struct KnownFile
+    {
+        Slic3r::PrinterFileRoot root = Slic3r::PrinterFileRoot::GCodes;
+        boost::uint64_t        size = 0;
+        Slic3r::PrinterFileIdentifierKind identifier_kind = Slic3r::PrinterFileIdentifierKind::Path;
+    };
+
     void BuildGroups();
 
     void UpdateGroupSelect();
@@ -282,9 +331,11 @@ private:
 
     static bool ParseThumbnail(File &file, std::istream &is);
 
-    static void ParseMetadata(File &file, Slic3r::GUI::files::CardMetadata const &meta);
+    static void ParseMetadata(File &file, Slic3r::PrinterFileMetadata const &meta);
 
     void UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>> files, int type);
+
+    void ApplyFocusPreview(std::shared_ptr<std::vector<File>> const &files, int type, int result, File const &file);
 
     void FileRemoved(std::pair<FileType, std::string> type, size_t index, std::string const &name, bool by_path);
 
@@ -292,68 +343,35 @@ private:
 
     void SendChangedEvent(wxEventType type, size_t index = (size_t)-1, std::string const &str = {}, long extra = 0);
 
-    Slic3r::GUI::IPrinterFileBackend* active_backend() const { return m_active_backend.load(std::memory_order_acquire); }
-    Slic3r::GUI::IPrinterFileBackend* ensure_native_backend_locked();
-    Slic3r::GUI::IPrinterFileBackend* ensure_agent_backend_locked(Slic3r::GUI::files::ResolveFiles resolve);
+    DeviceContext CurrentDeviceContext() const;
+    void          ComposeCapabilities(DeviceContext const &context);
+    void          RefreshCapabilities();
+    void          ApplyOptionsFromCapabilities();
+    void          AttachImpl(std::string dev_id, std::shared_ptr<Slic3r::IPrinterFileOperations> operations,
+                             std::shared_ptr<Slic3r::IPrinterAgent> agent, DeviceContextFn context);
 
-private:
-    using Handler = std::function<int(int, Slic3r::GUI::files::Unpack const &)>;
-    struct Pending
-    {
-        Slic3r::GUI::files::Unpack unpack;
-        Handler                    handler;
-    };
-    struct ConnectionTarget
-    {
-        Slic3r::GUI::IPrinterFileBackend* backend = nullptr;
-        std::string                       value;
-    };
-    struct QueuedMessage
-    {
-        bool                             is_target = false;
-        ConnectionTarget                 target;
-        Slic3r::GUI::files::Outgoing     outgoing;
-    };
+    void RetryInternal(bool explicit_retry);
+    void PrepareConnection();
+    void ConnectReady();
+    void ApplyPrepareInfo(std::uint64_t generation, std::uint64_t serial, bool waiting_enable, bool waiting_support, std::string const &status);
+    void ApplyPrepareFailure(std::uint64_t generation, std::uint64_t serial, std::string const &status);
+    void Transition(Status status, long extra = 0, std::string const &str = {});
 
-    template<typename T> using Translator = std::function<int(Slic3r::GUI::files::Body const &, T &)>;
+    void ApplyListing(FileType type, std::string const &storage, std::string const &directory, bool directories,
+                      bool neutral_thumbnails, std::uint64_t generation, int result,
+                      std::vector<Slic3r::PrinterFileEntry> entries, bool truncated);
+    void SchedulePendingListing();
 
-    template<typename T> boost::uint32_t SendRequest(Slic3r::GUI::files::Request request, Translator<T> const &translator, Callback<T> const &callback)
-    {
-        auto c = [translator, callback, this](int result, Slic3r::GUI::files::Unpack const &unpack) -> int
-        {
-            T t;
-            if (result == 0 || result == CONTINUE || result == FILE_EXIST) {
-                try {
-                    int n = 0;
-                    if (translator != nullptr) {
-                        Slic3r::GUI::files::Body body = unpack();
-                        n = translator(body, t);
-                    }
-                    result = n == 0 ? result : n;
-                }
-                catch (...) {
-                    result = ERROR_JSON;
-                }
-            }
-            PostCallback<T>(callback, result, t);
-            return result;
-        };
-        return SendRequest(std::move(request), c);
-    }
+    KnownFile LookupKnown(std::string const &path, std::string const &name,
+                          Slic3r::PrinterFileIdentifierKind identifier_kind = Slic3r::PrinterFileIdentifierKind::Path) const;
 
-    boost::uint32_t SendRequest(Slic3r::GUI::files::Request request, Handler callback);
+    void ChangeStorage(std::string const &command,
+                       std::function<int(Slic3r::IPrinterFileOperations &, Slic3r::PrinterFileChangeFn)> send);
+    void DeliverStorageChange(std::uint64_t generation, std::string const &command, Slic3r::PrinterFileChange const &change);
 
-    void CancelRequest(boost::uint32_t seq);
-
-    void CancelRequests(std::vector<boost::uint32_t> const &seqs);
-
-    void CancelRequests2(std::vector<boost::uint32_t> const & seqs);
-
-    void RecvMessageThread();
-
-    void HandleResponse(boost::unique_lock<boost::mutex> &l);
-
-    void Reconnect(boost::unique_lock<boost::mutex> & l, int result);
+    void CompleteDownload(std::shared_ptr<DownloadActivity> const &activity, int result, std::string const &local_path,
+                          std::string const &error);
+    void CompleteFetchModel(std::shared_ptr<FetchModelActivity> const &activity, int result, std::string const &data);
 
     template <typename T>
     void PostCallback(Callback<T> const& callback, int result, T const& resp)
@@ -362,8 +380,6 @@ private:
     }
 
     void PostCallback(std::function<void(void)> const & callback);
-
-    int UploadFileTask(std::shared_ptr<UploadFile> upload_file, boost::uint64_t seq, Slic3r::GUI::files::Outgoing &outgoing);
 
 protected:
     FileType m_file_type = F_INVALID_TYPE;
@@ -382,31 +398,43 @@ private:
     size_t m_lock_end   = 0;
     int m_task_flags = 0;
 
-
 private:
-    std::unique_ptr<Slic3r::GUI::IPrinterFileBackend> m_native_backend;
-    std::unique_ptr<Slic3r::GUI::IPrinterFileBackend> m_agent_backend;
-    std::atomic<Slic3r::GUI::IPrinterFileBackend*> m_active_backend{nullptr};
-    std::atomic_bool m_connected{false};
+    std::string m_dev_id;
+    std::shared_ptr<Slic3r::IPrinterFileOperations> m_operations;
+    std::shared_ptr<Slic3r::IPrinterAgent> m_agent;
+    DeviceContextFn m_context;
+    std::uint64_t m_attach_generation = 0;
+    std::uint64_t m_prepare_serial    = 0;
+    bool m_prepare_enabled       = false;
+    bool m_prepare_in_flight     = false;
+    bool m_device_ready          = false;
+    bool m_connection_ready      = false;
+    bool m_waiting_enable        = false;
+    bool m_waiting_support       = false;
+    bool m_prepare_retry_pending = false;
+    bool m_prepare_failure_retry_pending = false;
+    bool m_prepare_auto_retry_used = false;
+    std::string m_connection_status;
     bool m_quit = false;
-    boost::uint32_t m_sequence = 0;
-    boost::uint32_t m_download_seq = 0;
-    boost::uint32_t m_fetch_model_seq = 0;
-    boost::uint32_t m_upload_seq = 0;
-    std::deque<QueuedMessage> m_messages;
-    std::deque<std::optional<Pending>> m_callbacks;
     bool m_stopped = true;
-    boost::mutex m_mutex;
-    boost::condition_variable m_cond;
-    boost::thread m_recv_thread;
-    Status m_status;
+    Status m_status = Reconnecting;
     int m_last_error = 0;
-    bool m_opcp = false;
+    FileSystemOptions m_options;
+    bool m_options_explicit = false;
+    Slic3r::PrinterFileCapabilities m_capabilities;
+    Slic3r::GUI::PrinterStorageCapabilities m_storage_capabilities;
+    std::map<std::string, KnownFile> m_known_files;
+    std::map<std::string, std::string> m_downloaded_checksums;
+    std::uint64_t m_list_generation = 0;
     bool m_list_truncated = false;
+    bool m_retry_listing = false;
     std::string m_directory;
 
+    boost::uint32_t m_download_seq = 0;
+    std::shared_ptr<DownloadActivity> m_download_activity;
+    std::shared_ptr<FetchModelActivity> m_fetch_activity;
+
     MediaAbilityList m_media_ability_list;
-    std::map<boost::uint32_t, std::function<int(Slic3r::GUI::files::Outgoing &)>> m_produce_message_cb_map;
 };
 
 #endif // !slic3r_GUI_PrinterFileSystem_h_

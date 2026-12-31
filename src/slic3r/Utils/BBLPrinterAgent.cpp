@@ -1,8 +1,12 @@
 #include "BBLPrinterAgent.hpp"
+#include "BBLPrinterFileSession.hpp"
+#include "BBLPrinterTransport.hpp"
+#include "BBLPrinterUploadSession.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "OPCPCommands.hpp"
+#include "FileTransferUtils.hpp"
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -58,6 +62,7 @@
 #include <utility>
 #include <vector>
 #include <wx/app.h>
+#include <wx/thread.h>
 using json = nlohmann::json;
 
 #include <type_traits>
@@ -6461,6 +6466,8 @@ struct BBLPrinterAgent::CallbackOwnership
     OnPrinterConnectedFn                 connected_fn;
     std::map<std::string, std::string>   access_code_requests;
     std::map<std::string, std::string>   access_codes;
+    std::map<std::string, bool>          cloud_status_tunnel;
+    bool                                 last_status_tunnel = false;
 };
 
 namespace {
@@ -7426,8 +7433,11 @@ int install_connected_wrapper(const std::shared_ptr<BBLPrinterAgent::CallbackOwn
     OnPrinterConnectedFn wrapped = [ownership, adapter, fn = std::move(fn)](std::string dev_id) {
         std::string normalized = dev_id;
         static constexpr const char* tunnel_prefix = "tunnel/";
-        if (normalized.rfind(tunnel_prefix, 0) == 0)
+        bool tunnel = false;
+        if (normalized.rfind(tunnel_prefix, 0) == 0) {
+            tunnel = true;
             normalized.erase(0, std::char_traits<char>::length(tunnel_prefix));
+        }
         bool rejected = false;
         if (adapter) {
             if (!normalized.empty()) {
@@ -7451,8 +7461,13 @@ int install_connected_wrapper(const std::shared_ptr<BBLPrinterAgent::CallbackOwn
             }
         }
         if (!rejected) {
+            if (ownership && !normalized.empty()) {
+                std::lock_guard<std::mutex> lock(ownership->mutex);
+                ownership->cloud_status_tunnel[normalized] = tunnel;
+                ownership->last_status_tunnel = tunnel;
+            }
             BblRequestAccessCode::send(ownership, normalized);
-            fn(std::move(dev_id));
+            fn(normalized);
         }
     };
     return func(agent, std::move(wrapped));
@@ -7689,13 +7704,6 @@ std::optional<std::pair<std::string, CameraStreamMode>> private_camera_stream_fr
 
 namespace {
 
-std::string normalize_private_liveview_local(const std::string& value)
-{
-    if (value == "none" || value == "disabled" || value == "local" || value == "rtsps" || value == "rtsp")
-        return value;
-    return "none";
-}
-
 std::string normalize_private_remote(const std::string& value)
 {
     const std::string lower = lowercase_ascii(value);
@@ -7704,11 +7712,6 @@ std::string normalize_private_remote(const std::string& value)
     if (lower == "tutk_agora" || lower == "tutk_agaro")
         return "tutk_agora";
     return "none";
-}
-
-std::string normalize_private_file_local(const std::string& value)
-{
-    return value == "local" ? "local" : "none";
 }
 
 const json* private_ipcam_object(const json* print)
@@ -7816,73 +7819,6 @@ CameraOrientation BBLPrinterAgent::get_camera_orientation() const
     return orientation;
 }
 
-bool BBLPrinterAgent::get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const
-{
-    out = PrinterPrivateTransportState{};
-    if (!m_opcp_adapter)
-        return false;
-    const auto raw_state = m_opcp_adapter->merged_raw_state(dev_id);
-    const auto profile   = m_opcp_adapter->device_profile_print(dev_id);
-    if (!raw_state && !profile)
-        return false;
-    const json* raw_print = nullptr;
-    if (raw_state) {
-        const auto print_it = raw_state->find("print");
-        if (print_it != raw_state->end() && print_it->is_object())
-            raw_print = &*print_it;
-    }
-    const json* profile_print = profile ? &*profile : nullptr;
-    const json* raw_ipcam     = private_ipcam_object(raw_print);
-    const json* profile_ipcam = private_ipcam_object(profile_print);
-
-    out.liveview_local = normalize_private_liveview_local(
-        private_ipcam_string(raw_ipcam, profile_ipcam, "liveview", "local").value_or("none"));
-    out.liveview_remote = normalize_private_remote(
-        private_ipcam_string(raw_ipcam, profile_ipcam, "liveview", "remote").value_or("none"));
-    out.file_local = normalize_private_file_local(
-        private_ipcam_string(raw_ipcam, profile_ipcam, "file", "local").value_or("none"));
-    out.file_remote = normalize_private_remote(
-        private_ipcam_string(raw_ipcam, profile_ipcam, "file", "remote").value_or("none"));
-    out.model_download = private_ipcam_model_download(raw_ipcam, profile_ipcam).value_or("disabled") == "enabled";
-
-    // The legacy parser gave rtsp_url precedence for the local live-view transport.
-    if (raw_ipcam) {
-        if (const auto rtsp_url = raw_string_field(*raw_ipcam, "rtsp_url")) {
-            out.liveview_local = rtsp_url->empty()              ? "none" :
-                                 *rtsp_url == "disable"         ? "disabled" :
-                                 rtsp_url->rfind("rtsps", 0) == 0 ? "rtsps" : "rtsp";
-        }
-    }
-
-    if (raw_ipcam) {
-        if (const auto tutk = raw_string_field(*raw_ipcam, "tutk_server"))
-            out.tutk_state = *tutk;
-    }
-    if (out.tutk_state.empty() && raw_print) {
-        if (const auto cfg = read_hex_bits(*raw_print, "cfg", 64))
-            if (cfg->bit(6) == 1)
-                out.tutk_state = "disable";
-    }
-    if (raw_print) {
-        if (const auto fun = read_hex_bits(*raw_print, "fun", 64)) {
-            out.support_agora = fun->bit(1) != 0;
-            out.support_brtc  = fun->bit(31) != 0;
-        }
-    }
-
-    const bool profile_tpu_left =
-        profile_print && raw_bool_field(*profile_print, "support_print_check_firmware_for_tpu_left").value_or(false);
-    bool raw_tpu_left = false;
-    if (raw_print) {
-        if (raw_bool_field(*raw_print, "firmware_support_print_tpu_left").value_or(false))
-            raw_tpu_left = true;
-        else if (const auto fun2 = read_hex_bits(*raw_print, "fun2", 0))
-            raw_tpu_left = fun2->bit(7) == 1;
-    }
-    out.firmware_support_print_tpu_left = profile_tpu_left && raw_tpu_left;
-    return true;
-}
-
 std::string BBLPrinterAgent::access_code(const std::string& dev_id) const
 {
     if (!m_callback_ownership || dev_id.empty())
@@ -7903,8 +7839,29 @@ void BBLPrinterAgent::clear_access_code(const std::string& dev_id)
 bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::string& feature) const
 {
     if (feature == "firmware_support_print_tpu_left" || feature == "tpu_left") {
-        PrinterPrivateTransportState state;
-        return get_private_transport_state(dev_id, state) && state.firmware_support_print_tpu_left;
+        if (!m_opcp_adapter)
+            return false;
+        const auto raw_state = m_opcp_adapter->merged_raw_state(dev_id);
+        const auto profile   = m_opcp_adapter->device_profile_print(dev_id);
+        if (!raw_state && !profile)
+            return false;
+        const json* raw_print = nullptr;
+        if (raw_state) {
+            const auto print_it = raw_state->find("print");
+            if (print_it != raw_state->end() && print_it->is_object())
+                raw_print = &*print_it;
+        }
+        const json* profile_print = profile ? &*profile : nullptr;
+        const bool profile_tpu_left =
+            profile_print && raw_bool_field(*profile_print, "support_print_check_firmware_for_tpu_left").value_or(false);
+        bool raw_tpu_left = false;
+        if (raw_print) {
+            if (raw_bool_field(*raw_print, "firmware_support_print_tpu_left").value_or(false))
+                raw_tpu_left = true;
+            else if (const auto fun2 = read_hex_bits(*raw_print, "fun2", 0))
+                raw_tpu_left = fun2->bit(7) == 1;
+        }
+        return profile_tpu_left && raw_tpu_left;
     }
     if (!m_opcp_adapter)
         return false;
@@ -8020,13 +7977,611 @@ void BBLPrinterAgent::install_ssdp_callback()
     install_ssdp_wrapper(m_callback_ownership, m_opcp_adapter);
 }
 
+namespace {
+
+bool bbl_file_device_ready(const std::string& dev_id)
+{
+    if (!wxTheApp)
+        return false;
+    auto* devices = GUI::wxGetApp().getDeviceManager();
+    auto* obj     = devices ? devices->get_my_machine(dev_id) : nullptr;
+    return obj && obj->is_info_ready() && obj->m_push_count > 0;
+}
+
+} // namespace
+
+struct BBLPrinterAgent::FileSessionState : public std::enable_shared_from_this<BBLPrinterAgent::FileSessionState>
+{
+    explicit FileSessionState(std::shared_ptr<BBLPrinterTransport> transport_in)
+        : transport(std::move(transport_in))
+    {}
+
+    BblMediaTransport transport_snapshot(const std::string& dev_id) const
+    {
+        return transport ? transport->media_transport(dev_id) : BblMediaTransport{};
+    }
+
+    BblTransportDeviceInfo capture_snapshot(const std::string& dev_id) const
+    {
+        PrinterTransportContext context;
+        context.dev_id = dev_id;
+        context.ready  = bbl_file_device_ready(dev_id);
+        return transport ? transport->device_info(context) : BblTransportDeviceInfo{};
+    }
+
+    std::shared_ptr<BBLPrinterFileSession> get_or_create(const std::string& dev_id)
+    {
+        std::function<void(std::function<void()>)> queue;
+        std::shared_ptr<BBLPrinterFileSession>     session;
+        bool                                       created = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            session = sessions[dev_id];
+            if (session && session->is_shutdown()) {
+                sessions.erase(dev_id);
+                session.reset();
+            }
+            if (!session) {
+                session = std::make_shared<BBLPrinterFileSession>(dev_id, transport);
+                sessions[dev_id] = session;
+                created = true;
+            }
+            queue = main_queue;
+        }
+        if (created)
+            register_bbl_printer_file_session(session);
+        if (session && queue)
+            session->set_main_queue(queue);
+        return session;
+    }
+
+    std::shared_ptr<BBLPrinterFileSession> find_session(const std::string& dev_id) const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        const auto it = sessions.find(dev_id);
+        if (it == sessions.end() || !it->second || it->second->is_shutdown())
+            return nullptr;
+        return it->second;
+    }
+
+    std::function<void(std::function<void()>)> main_queue_fn() const
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return main_queue;
+    }
+
+    void set_main_queue(std::function<void(std::function<void()>)> fn)
+    {
+        std::vector<std::shared_ptr<BBLPrinterFileSession>> copy;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            main_queue = fn;
+            copy.reserve(sessions.size());
+            for (const auto& entry : sessions)
+                if (entry.second)
+                    copy.push_back(entry.second);
+        }
+        for (const auto& session : copy)
+            session->set_main_queue(fn);
+    }
+
+    void shutdown()
+    {
+        std::vector<std::shared_ptr<BBLPrinterFileSession>> copy;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            main_queue = {};
+            copy.reserve(sessions.size());
+            for (const auto& entry : sessions)
+                if (entry.second)
+                    copy.push_back(entry.second);
+            sessions.clear();
+        }
+        for (const auto& session : copy)
+            session->shutdown();
+    }
+
+    void prepare(const std::string& dev_id, bool enabled, PrinterFileConnectionInfoFn done,
+                 PrinterFileConnectionErrorFn on_failure)
+    {
+        if (wxTheApp && !wxIsMainThread()) {
+            auto weak = weak_from_this();
+            wxTheApp->CallAfter([weak, dev_id, enabled, done = std::move(done), on_failure = std::move(on_failure)]() mutable {
+                if (auto state = weak.lock())
+                    state->prepare_on_main(dev_id, enabled, std::move(done), std::move(on_failure));
+            });
+            return;
+        }
+        prepare_on_main(dev_id, enabled, std::move(done), std::move(on_failure));
+    }
+
+    void prepare_on_main(const std::string& dev_id, bool enabled, PrinterFileConnectionInfoFn done,
+                         PrinterFileConnectionErrorFn on_failure)
+    {
+        auto session = get_or_create(dev_id);
+        if (!session) {
+            if (done)
+                done(PrinterFileConnectionInfo{});
+            return;
+        }
+        BblTransportDeviceInfo snapshot = capture_snapshot(dev_id);
+        auto weak = weak_from_this();
+        auto retry = [weak, dev_id]() {
+            if (auto state = weak.lock())
+                state->retry(dev_id);
+        };
+        session->prepare_connection(snapshot, enabled, std::move(done), std::move(on_failure), std::move(retry));
+    }
+
+    void ensure_operation_preparation(const std::shared_ptr<BBLPrinterFileSession>& session, const std::string& dev_id)
+    {
+        if (!session || !session->begin_transparent_preparation())
+            return;
+        auto weak  = weak_from_this();
+        auto start = [weak, session, dev_id]() {
+            auto state = weak.lock();
+            if (!state || !session->take_scheduled_preparation())
+                return;
+            BblTransportDeviceInfo snapshot = state->capture_snapshot(dev_id);
+            const bool enabled = bbl_file_device_ready(dev_id);
+            auto retry = [weak, dev_id]() {
+                if (auto current = weak.lock())
+                    current->retry(dev_id);
+            };
+            session->prepare_transparent(snapshot, enabled, std::move(retry));
+        };
+        if (wxTheApp && !wxIsMainThread())
+            wxTheApp->CallAfter(std::move(start));
+        else
+            start();
+    }
+
+    void retry(const std::string& dev_id)
+    {
+        if (wxTheApp && !wxIsMainThread()) {
+            auto weak = weak_from_this();
+            wxTheApp->CallAfter([weak, dev_id]() {
+                if (auto state = weak.lock())
+                    state->retry(dev_id);
+            });
+            return;
+        }
+        auto session = find_session(dev_id);
+        if (!session)
+            return;
+        BblTransportDeviceInfo snapshot = capture_snapshot(dev_id);
+        const bool enabled = session->last_enabled() || bbl_file_device_ready(dev_id);
+        session->prepare_retry(snapshot, enabled);
+    }
+
+    void reset(const std::string& dev_id)
+    {
+        if (auto session = find_session(dev_id))
+            session->reset_connection();
+    }
+
+    std::shared_ptr<BBLPrinterTransport> transport;
+    mutable std::mutex                   mutex;
+    std::map<std::string, std::shared_ptr<BBLPrinterFileSession>> sessions;
+    std::function<void(std::function<void()>)> main_queue;
+};
+
 BBLPrinterAgent::BBLPrinterAgent()
     : m_error_lookup(std::make_unique<BblErrorLookupState>())
     , m_opcp_adapter(std::make_shared<BambuToOpcpAdapter>())
     , m_callback_ownership(std::make_shared<CallbackOwnership>())
+    , m_transport(std::make_shared<BBLPrinterTransport>(
+          m_opcp_adapter, [ownership = m_callback_ownership](const std::string& dev_id) {
+              if (!ownership || dev_id.empty())
+                  return std::string();
+              std::lock_guard<std::mutex> lock(ownership->mutex);
+              const auto it = ownership->access_codes.find(dev_id);
+              return it == ownership->access_codes.end() ? std::string() : it->second;
+          }))
+    , m_file_state(std::make_shared<FileSessionState>(m_transport))
+    , m_life_token(std::make_shared<int>(0))
 {}
 
-BBLPrinterAgent::~BBLPrinterAgent() = default;
+BBLPrinterAgent::~BBLPrinterAgent()
+{
+    if (m_file_state)
+        m_file_state->shutdown();
+    if (m_life_token)
+        m_life_token.reset();
+}
+
+PrinterFileCapabilities BBLPrinterAgent::file_capabilities(const std::string& /*dev_id*/) const
+{
+    // The native file protocol lists, previews, reads and deletes files and directories, reads G-code
+    // metadata and the running job's project files. It has no command for creating, removing or
+    // moving storage entries.
+    PrinterFileCapabilities capabilities;
+    capabilities.list         = true;
+    capabilities.thumbnail    = true;
+    capabilities.read         = true;
+    capabilities.remove       = true;
+    capabilities.metadata     = true;
+    capabilities.read_project = true;
+    capabilities.directories  = true;
+    capabilities.move         = false;
+    capabilities.mkdir        = false;
+    capabilities.rmdir        = false;
+    return capabilities;
+}
+
+PrinterStorageActions BBLPrinterAgent::storage_actions(const std::string& dev_id) const
+{
+    PrinterStorageActions actions;
+    actions.start_stored_file = false;
+    actions.print_history     = false;
+    actions.timelapse_space   = true;
+    actions.stored_print      = StoredPrintMode::ModelArchive;
+    actions.model_download    = m_file_state ? m_file_state->transport_snapshot(dev_id).model_download : false;
+    return actions;
+}
+
+PrinterEndpointPlan BBLPrinterAgent::plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use)
+{
+    if (!m_transport)
+        return {};
+    return m_transport->plan_endpoint(context, use);
+}
+
+std::shared_ptr<IPrinterUploadSession> BBLPrinterAgent::create_upload_session(const PrinterTransportContext& context)
+{
+    if (!m_transport || context.dev_id.empty() || !m_life_token)
+        return nullptr;
+    const BblTransportDeviceInfo device = m_transport->device_info(context);
+    if (!device.media.upload)
+        return nullptr;
+    if (device.lan_mode && m_transport->local_upload_url(device).empty())
+        return nullptr;
+    std::function<void(std::function<void()>)> queue_on_main = m_file_state ? m_file_state->main_queue_fn() : nullptr;
+    if (!queue_on_main && wxTheApp)
+        queue_on_main = [](std::function<void()> fn) {
+            if (wxTheApp && fn)
+                wxTheApp->CallAfter(std::move(fn));
+            else if (fn)
+                fn();
+        };
+    return create_bbl_printer_upload_session(m_transport, m_life_token, std::move(queue_on_main));
+}
+
+bool BBLPrinterAgent::probe_internal_upload(const PrinterTransportContext& context)
+{
+    if (!m_transport)
+        return false;
+    const BblTransportDeviceInfo device = m_transport->device_info(context);
+    bool internal_storage = device.media.internal_storage;
+    if (!internal_storage && wxTheApp) {
+        auto* devices = GUI::wxGetApp().getDeviceManager();
+        auto* obj     = devices ? devices->get_my_machine(context.dev_id) : nullptr;
+        if (obj)
+            internal_storage = obj->is_support_print_with_emmc;
+    }
+    if (!device.lan_mode || !internal_storage)
+        return false;
+    if (wxTheApp && GUI::wxGetApp().app_config) {
+        const std::string disable_emmc_print = GUI::wxGetApp().app_config->get("disable_emmc_print");
+        if (disable_emmc_print != "0" && disable_emmc_print != "false")
+            return false;
+    }
+    const std::string url = m_transport->local_upload_url(device);
+    if (url.empty())
+        return false;
+    try {
+        FileTransferTunnel tunnel(module(), url);
+        return tunnel.sync_start_connect();
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(warning) << "eMMC tunnel unavailable, falling back to FTP: " << e.what();
+        return false;
+    }
+}
+
+bool BBLPrinterAgent::uses_status_tunnel() const
+{
+    if (!m_callback_ownership)
+        return false;
+    std::lock_guard<std::mutex> lock(m_callback_ownership->mutex);
+    if (!m_callback_ownership->selected_cloud.empty()) {
+        const auto it = m_callback_ownership->cloud_status_tunnel.find(m_callback_ownership->selected_cloud);
+        if (it != m_callback_ownership->cloud_status_tunnel.end())
+            return it->second;
+    }
+    return m_callback_ownership->last_status_tunnel;
+}
+
+PrinterFileConnectionInfo BBLPrinterAgent::printer_file_connection_info(const std::string& dev_id) const
+{
+    auto session = m_file_state ? m_file_state->find_session(dev_id) : nullptr;
+    return session ? session->connection_info() : PrinterFileConnectionInfo{};
+}
+
+void BBLPrinterAgent::prepare_printer_file_connection(const std::string& dev_id, bool enabled,
+                                                      PrinterFileConnectionInfoFn done,
+                                                      PrinterFileConnectionErrorFn on_failure)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (done)
+            done(PrinterFileConnectionInfo{});
+        return;
+    }
+    m_file_state->prepare(dev_id, enabled, std::move(done), std::move(on_failure));
+}
+
+void BBLPrinterAgent::retry_printer_file_connection(const std::string& dev_id)
+{
+    if (m_file_state && !dev_id.empty())
+        m_file_state->retry(dev_id);
+}
+
+void BBLPrinterAgent::reset_printer_file_connection(const std::string& dev_id)
+{
+    if (m_file_state && !dev_id.empty())
+        m_file_state->reset(dev_id);
+}
+
+int BBLPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                        std::size_t offset, PrinterFileListFn callback)
+{
+    return list_printer_files(dev_id, root, std::string(), path, offset, std::move(callback));
+}
+
+int BBLPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& storage,
+                                        const std::string& path, std::size_t offset, PrinterFileListFn callback)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (callback)
+            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {}, false);
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->list_printer_files(root, storage, path, offset, std::move(callback));
+    if (result != 0 && report)
+        report(result, {}, false);
+    return result;
+}
+
+int BBLPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                PrinterFileThumbnailFn callback)
+{
+    return get_printer_file_thumbnail(dev_id, root, PrinterFileIdentifier{path, PrinterFileIdentifierKind::Path},
+                                      std::string(), std::move(callback));
+}
+
+int BBLPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root,
+                                                const PrinterFileIdentifier& file, const std::string& thumbnail,
+                                                PrinterFileThumbnailFn callback)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (callback)
+            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->get_printer_file_thumbnail(root, file, thumbnail, std::move(callback));
+    if (result != 0 && report)
+        report(result, {});
+    return result;
+}
+
+int BBLPrinterAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                       std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done)
+{
+    return read_printer_file(dev_id, root, PrinterFileIdentifier{path, PrinterFileIdentifierKind::Path}, size,
+                             std::move(chunk), std::move(done));
+}
+
+int BBLPrinterAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root,
+                                       const PrinterFileIdentifier& file, std::uint64_t size,
+                                       PrinterFileChunkFn chunk, PrinterFileReadFn done)
+{
+    if (!m_file_state || dev_id.empty())
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    return session->read_printer_file(root, file, size, std::move(chunk), std::move(done));
+}
+
+int BBLPrinterAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                         PrinterFileDeleteFn callback)
+{
+    return delete_printer_file(dev_id, root, PrinterFileIdentifier{path, PrinterFileIdentifierKind::Path},
+                               std::move(callback));
+}
+
+int BBLPrinterAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root,
+                                         const PrinterFileIdentifier& file, PrinterFileDeleteFn callback)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (callback)
+            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->delete_printer_file(root, file, std::move(callback));
+    if (result != 0 && report)
+        report(result);
+    return result;
+}
+
+bool BBLPrinterAgent::supports_files_batch(const std::string& /*dev_id*/) const
+{
+    return true;
+}
+
+int BBLPrinterAgent::delete_printer_files(const std::string& dev_id, PrinterFileRoot root,
+                                          const std::vector<std::string>& paths, PrinterFileDeleteBatchFn callback)
+{
+    std::vector<PrinterFileIdentifier> files;
+    files.reserve(paths.size());
+    for (const std::string& path : paths)
+        files.push_back(PrinterFileIdentifier{path, PrinterFileIdentifierKind::Path});
+    return delete_printer_files(dev_id, root, files, std::move(callback));
+}
+
+int BBLPrinterAgent::delete_printer_files(const std::string& dev_id, PrinterFileRoot root,
+                                          const std::vector<PrinterFileIdentifier>& files,
+                                          PrinterFileDeleteBatchFn callback)
+{
+    if (files.empty()) {
+        PrinterFileDeleteOutcome outcome;
+        outcome.answered = false;
+        outcome.result   = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        if (callback)
+            callback(outcome);
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+    if (!m_file_state || dev_id.empty()) {
+        PrinterFileDeleteOutcome outcome;
+        outcome.result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        for (const PrinterFileIdentifier& file : files)
+            outcome.failed.push_back(file.value);
+        if (callback)
+            callback(outcome);
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->delete_printer_files(root, files, std::move(callback));
+    if (result != 0 && report) {
+        PrinterFileDeleteOutcome outcome;
+        outcome.answered = false;
+        outcome.result   = result;
+        for (const PrinterFileIdentifier& file : files)
+            outcome.failed.push_back(file.value);
+        report(outcome);
+    }
+    return result;
+}
+
+int BBLPrinterAgent::get_printer_file_metadata(const std::string& dev_id, const std::string& path,
+                                               PrinterFileMetadataFn callback)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (callback)
+            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->get_printer_file_metadata(path, std::move(callback));
+    if (result != 0 && report)
+        report(result, {});
+    return result;
+}
+
+int BBLPrinterAgent::get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root,
+                                                     const std::vector<std::string>& paths,
+                                                     PrinterFileMetadataBatchFn callback)
+{
+    if (paths.empty()) {
+        PrinterFileMetadataBatch outcome;
+        outcome.request_result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        outcome.result         = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        if (callback)
+            callback(outcome);
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+    if (!m_file_state || dev_id.empty()) {
+        PrinterFileMetadataBatch outcome;
+        outcome.request_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        outcome.result         = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        for (const std::string& path : paths) {
+            PrinterFileMetadataEntry entry;
+            entry.path   = path;
+            entry.result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+            outcome.results.push_back(std::move(entry));
+        }
+        if (callback)
+            callback(outcome);
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->get_printer_file_metadata_batch(root, paths, std::move(callback));
+    if (result != 0 && report) {
+        PrinterFileMetadataBatch outcome;
+        outcome.request_result = result;
+        outcome.result         = result;
+        for (const std::string& path : paths) {
+            PrinterFileMetadataEntry entry;
+            entry.path   = path;
+            entry.result = result;
+            outcome.results.push_back(std::move(entry));
+        }
+        report(outcome);
+    }
+    return result;
+}
+
+int BBLPrinterAgent::fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
+                                                 const std::vector<std::string>& plate_thumbnails,
+                                                 PrinterFileModelArchiveFn callback)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (callback)
+            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->fetch_printer_model_archive(path, plate_thumbnails, std::move(callback));
+    if (result != 0 && report)
+        report(result, {});
+    return result;
+}
+
+int BBLPrinterAgent::read_project_file(const std::string& dev_id, const std::string& rel_path,
+                                       PrinterProjectFileFn callback)
+{
+    if (!m_file_state || dev_id.empty()) {
+        if (callback)
+            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(dev_id);
+    m_file_state->ensure_operation_preparation(session, dev_id);
+    auto report  = callback;
+    const int result = session->read_project_file(rel_path, std::move(callback));
+    if (result != 0 && report)
+        report(result, {});
+    return result;
+}
+
+int BBLPrinterAgent::move_printer_file(const std::string& /*dev_id*/, const std::string& /*path*/,
+                                       const std::string& /*to*/, PrinterFileChangeFn callback)
+{
+    if (callback)
+        callback(PrinterFileChange{false, ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {}, 0});
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int BBLPrinterAgent::make_printer_directory(const std::string& /*dev_id*/, const std::string& /*path*/,
+                                            PrinterFileChangeFn callback)
+{
+    if (callback)
+        callback(PrinterFileChange{false, ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {}, 0});
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int BBLPrinterAgent::remove_printer_directory(const std::string& /*dev_id*/, const std::string& /*path*/,
+                                              PrinterFileChangeFn callback)
+{
+    if (callback)
+        callback(PrinterFileChange{false, ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {}, 0});
+    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
 
 bool BBLPrinterAgent::network_plugin_enabled(const AppConfig* config)
 {
@@ -8211,8 +8766,10 @@ std::optional<PrinterErrorInfo> BBLPrinterAgent::lookup_error(const PrinterError
 
 void BBLPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud)
 {
-    (void) cloud;
-    // BBL DLL manages tokens internally, so this is just for interface compliance
+    // BBL uses the networking plug-in for cloud transport, but its cloud agent owns the
+    // camera/tunnel URL lookup used by remote endpoints and upload fallback.
+    if (m_transport)
+        m_transport->set_cloud_agent(std::move(cloud));
 }
 
 // ============================================================================
@@ -8523,6 +9080,8 @@ int BBLPrinterAgent::disconnect_printer()
             m_callback_ownership->selected_cloud.clear();
             m_callback_ownership->access_code_requests.clear();
             m_callback_ownership->access_codes.clear();
+            m_callback_ownership->cloud_status_tunnel.clear();
+            m_callback_ownership->last_status_tunnel = false;
         }
         install_cloud_message_callback();
         install_local_message_callback();
@@ -8694,8 +9253,11 @@ int BBLPrinterAgent::unbind(std::string dev_id)
             m_callback_ownership->cloud.erase(dev_id);
             m_callback_ownership->access_code_requests.erase(dev_id);
             m_callback_ownership->access_codes.erase(dev_id);
-            if (m_callback_ownership->selected_cloud == dev_id)
+            m_callback_ownership->cloud_status_tunnel.erase(dev_id);
+            if (m_callback_ownership->selected_cloud == dev_id) {
                 m_callback_ownership->selected_cloud.clear();
+                m_callback_ownership->last_status_tunnel = false;
+            }
             if (m_callback_ownership->lan_dev == dev_id) {
                 m_callback_ownership->lan_active     = false;
                 m_callback_ownership->lan_dev.clear();
@@ -8778,12 +9340,15 @@ int BBLPrinterAgent::set_user_selected_machine(std::string dev_id)
                 if (!m_callback_ownership->selected_cloud.empty()) {
                     m_callback_ownership->cloud.erase(m_callback_ownership->selected_cloud);
                     m_callback_ownership->access_codes.erase(m_callback_ownership->selected_cloud);
+                    m_callback_ownership->cloud_status_tunnel.erase(m_callback_ownership->selected_cloud);
                 }
                 if (!dev_id.empty()) {
                     m_callback_ownership->cloud.erase(dev_id);
                     m_callback_ownership->access_codes.erase(dev_id);
+                    m_callback_ownership->cloud_status_tunnel.erase(dev_id);
                 }
                 m_callback_ownership->selected_cloud = dev_id;
+                m_callback_ownership->last_status_tunnel = false;
                 changed = true;
             }
         }
@@ -8849,8 +9414,11 @@ int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
                 changed = m_callback_ownership->cloud.erase(dev_id) > 0 || changed;
                 m_callback_ownership->access_code_requests.erase(dev_id);
                 m_callback_ownership->access_codes.erase(dev_id);
-                if (m_callback_ownership->selected_cloud == dev_id)
+                m_callback_ownership->cloud_status_tunnel.erase(dev_id);
+                if (m_callback_ownership->selected_cloud == dev_id) {
                     m_callback_ownership->selected_cloud.clear();
+                    m_callback_ownership->last_status_tunnel = false;
+                }
             }
         }
         if (changed)
@@ -9073,6 +9641,8 @@ int BBLPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
 
 int BBLPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 {
+    if (m_file_state)
+        m_file_state->set_main_queue(fn);
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_queue_on_main_fn();

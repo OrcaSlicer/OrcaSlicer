@@ -29,6 +29,7 @@
 #include <thread>
 #include <pybind11/cast.h>
 #include <utility>
+#include <vector>
 
 namespace Slic3r { class ICloudServiceAgent; }
 namespace Slic3r { class IPrinterAgent; }
@@ -75,6 +76,114 @@ TEST_CASE("default agent commands report not supported", "[MoonrakerPrinterAgent
     CHECK(agent.command_ams_switch_firmware("dev", 1, 2, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.command_ack_proceed("dev", nlohmann::json{}, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.command_dont_remind_next_time("dev", nlohmann::json{}, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+TEST_CASE("default file operations report empty capabilities and unsupported calls", "[PrinterAgent]")
+{
+    struct DefaultOperations : IPrinterFileOperations {};
+    DefaultOperations ops;
+
+    const PrinterFileCapabilities capabilities = ops.file_capabilities("dev");
+    CHECK_FALSE(capabilities.list);
+    CHECK_FALSE(capabilities.thumbnail);
+    CHECK_FALSE(capabilities.read);
+    CHECK_FALSE(capabilities.remove);
+    CHECK_FALSE(capabilities.metadata);
+    CHECK_FALSE(capabilities.read_project);
+    CHECK_FALSE(capabilities.move);
+    CHECK_FALSE(capabilities.mkdir);
+    CHECK_FALSE(capabilities.rmdir);
+    CHECK_FALSE(capabilities.directories);
+    CHECK_FALSE(ops.supports_files_batch("dev"));
+
+    const std::string empty;
+    const PrinterFileIdentifier identifier{empty, PrinterFileIdentifierKind::Name};
+    CHECK(ops.list_printer_files("dev", PrinterFileRoot::GCodes, empty, 0, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.list_printer_files("dev", PrinterFileRoot::GCodes, "sdcard", empty, 0, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.get_printer_file_thumbnail("dev", PrinterFileRoot::GCodes, empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.get_printer_file_thumbnail("dev", PrinterFileRoot::GCodes, identifier, "thumb", {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.read_printer_file("dev", PrinterFileRoot::GCodes, empty, 0, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.read_printer_file("dev", PrinterFileRoot::GCodes, identifier, 0, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.delete_printer_file("dev", PrinterFileRoot::GCodes, empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.delete_printer_file("dev", PrinterFileRoot::GCodes, identifier, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.delete_printer_files("dev", PrinterFileRoot::GCodes, std::vector<std::string>{}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.delete_printer_files("dev", PrinterFileRoot::GCodes, std::vector<PrinterFileIdentifier>{identifier}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.get_printer_file_metadata("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.get_printer_file_metadata_batch("dev", PrinterFileRoot::GCodes, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.fetch_printer_model_archive("dev", empty, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.read_project_file("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.move_printer_file("dev", empty, empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.make_printer_directory("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.remove_printer_directory("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
+    const PrinterFileEntry entry;
+    CHECK(entry.identifier_kind == PrinterFileIdentifierKind::Path);
+    const PrinterFileMetadata metadata;
+    CHECK(metadata.title.empty());
+    CHECK(metadata.thumbnail.empty());
+    CHECK(metadata.plate_thumbnails.empty());
+
+    CHECK(ops.printer_file_connection_default_retry_count() == 0u);
+    ops.retry_printer_file_connection("dev");
+    ops.retry_printer_file_connection("dev");
+    CHECK(ops.printer_file_connection_default_retry_count() == 2u);
+}
+
+TEST_CASE("Moonraker reports HTTP file capabilities and no storage actions or transport operations",
+          "[MoonrakerPrinterAgent][PrinterAgent]")
+{
+    MoonrakerPrinterAgent agent("");
+
+    const PrinterFileCapabilities capabilities = agent.file_capabilities("dev");
+    CHECK(capabilities.list);
+    CHECK(capabilities.thumbnail);
+    CHECK(capabilities.read);
+    CHECK(capabilities.remove);
+    CHECK(capabilities.metadata);
+    CHECK_FALSE(capabilities.read_project);
+    CHECK(capabilities.move);
+    CHECK(capabilities.mkdir);
+    CHECK(capabilities.rmdir);
+    CHECK(capabilities.directories);
+    CHECK_FALSE(agent.supports_files_batch("dev"));
+    CHECK(agent.delete_printer_files("dev", PrinterFileRoot::GCodes, std::vector<std::string>{"a.gcode"}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.get_printer_file_metadata_batch("dev", PrinterFileRoot::GCodes, {"a.gcode"}, {}) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.read_project_file("dev", "Metadata/slice_info.config", {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.supports_command("dev", "files.mkdir"));
+    CHECK(agent.supports_command("dev", "files.rmdir"));
+    CHECK(agent.supports_command("dev", "files.move"));
+    CHECK(MoonrakerOpcp::supports_command("files.mkdir"));
+    CHECK(MoonrakerOpcp::supports_command("files.rmdir"));
+    CHECK(MoonrakerOpcp::supports_command("files.move"));
+
+    const PrinterStorageActions actions = agent.storage_actions("dev");
+    CHECK_FALSE(actions.start_stored_file);
+    CHECK_FALSE(actions.print_history);
+    CHECK_FALSE(actions.timelapse_space);
+    CHECK_FALSE(actions.model_download);
+    CHECK(actions.stored_print == StoredPrintMode::NoPrint);
+    CHECK(actions.effective_stored_print() == StoredPrintMode::NoPrint);
+
+    PrinterStorageActions stored_path;
+    stored_path.start_stored_file = true;
+    CHECK(stored_path.effective_stored_print() == StoredPrintMode::StoredPath);
+
+    PrinterStorageActions model_archive;
+    model_archive.start_stored_file = true;
+    model_archive.stored_print      = StoredPrintMode::ModelArchive;
+    CHECK(model_archive.effective_stored_print() == StoredPrintMode::ModelArchive);
+
+    PrinterTransportContext context;
+    context.dev_id = "dev";
+    const PrinterEndpointPlan plan = agent.plan_endpoint(context, PrinterEndpointUse::LiveView);
+    CHECK(plan.state == PrinterEndpointState::Unsupported);
+    CHECK_FALSE(static_cast<bool>(plan.resolve));
+    CHECK(agent.create_upload_session(context) == nullptr);
+    CHECK_FALSE(agent.probe_internal_upload(context));
+    CHECK_FALSE(agent.uses_status_tunnel());
 }
 
 TEST_CASE("Moonraker webcam selection skips disabled webcams and prefers the first enabled one",

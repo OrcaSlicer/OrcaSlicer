@@ -21,6 +21,7 @@
 #include <wx/arrstr.h>
 #include <wx/dcgraph.h>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
@@ -56,6 +57,15 @@ static constexpr int SHADOW_WIDTH = 3;
 static constexpr wchar_t const *TIME_FORMATS[] = {_T("%Y-%m-%d"), _T("%Y-%m"), _T("%Y")};
 
 static wxString card_date(time_t time, int group_mode) { return wxDateTime(time).Format(_L(TIME_FORMATS[group_mode])); }
+
+// Whether a model card offers Print: the storage must support printing stored files, the file must
+// be printable, and a stored-path project needs file metadata to read its plates.
+static bool model_print_allowed(const PrinterFileSystem &fs, const PrinterFileSystem::File &file, bool show_print)
+{
+    if (!show_print || !fs.IsPrintable(file))
+        return false;
+    return !boost::algorithm::iends_with(file.path, ".gcode.3mf") || fs.GetCapabilities().metadata;
+}
 
 ImageGrid::ImageGrid(wxWindow * parent)
     : wxWindow(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
@@ -157,6 +167,14 @@ void Slic3r::GUI::ImageGrid::ShowDownload(bool show)
     Refresh();
 }
 
+void Slic3r::GUI::ImageGrid::ShowPrint(bool show)
+{
+    if (m_show_print == show)
+        return;
+    m_show_print = show;
+    Refresh();
+}
+
 void Slic3r::GUI::ImageGrid::ShowStorageActions(bool move, bool delete_folder)
 {
     if (m_show_move == move && m_show_delete_folder == delete_folder)
@@ -196,6 +214,8 @@ void Slic3r::GUI::ImageGrid::Select(size_t index)
     };
     if (m_file_sys->GetGroupMode() == PrinterFileSystem::G_NONE) {
         if (m_file_sys->GetFile(index).is_dir) {
+            if (!m_file_sys->GetCapabilities().directories)
+                return;
             forget_hover();
             DoAction(index, ITEM_ACTION_OPEN_FOLDER);
         }
@@ -227,49 +247,59 @@ std::vector<Slic3r::GUI::ImageGrid::CardButton> Slic3r::GUI::ImageGrid::CardButt
         idle_text->clear();
     if (states)
         *states = 0;
+    const PrinterFileCapabilities &caps = m_file_sys->GetCapabilities();
     // A folder opens; an empty one can be removed.
     if (file.is_dir) {
-        buttons.push_back({_L("Open"), ITEM_ACTION_OPEN_FOLDER});
-        if (m_show_delete_folder)
+        if (caps.directories)
+            buttons.push_back({_L("Open"), ITEM_ACTION_OPEN_FOLDER});
+        if (m_show_delete_folder && caps.rmdir)
             buttons.push_back({_L("Delete folder"), ITEM_ACTION_DELETE_FOLDER});
         return buttons;
     }
     wxString nonHoverText;
-    wxString secondAction = m_show_download ? _L("Download") : "";
+    const bool model = m_file_sys->GetFileType() == PrinterFileSystem::F_MODEL;
+    const bool download_allowed = m_show_download && caps.read;
+    wxString secondAction = download_allowed ? _L("Download") : "";
     wxString thirdAction;
     int      state        = 0;
     // The download's progress
     if (file.IsDownload()) {
         int progress = file.DownloadProgress();
         if (progress == -1) {
-            secondAction = _L("Cancel");
+            if (download_allowed)
+                secondAction = _L("Cancel");
             nonHoverText = _L("Download waiting...");
         } else if (progress < 0) {
-            secondAction = _L("Retry");
+            if (download_allowed)
+                secondAction = _L("Retry");
             nonHoverText = _L("Download failed");
             state        = StateColor::Checked;
         } else if (progress >= 100) {
-            secondAction = _L("Play");
-            thirdAction  = _L("Open Folder");
+            if (download_allowed) {
+                secondAction = _L("Play");
+                thirdAction  = _L("Open Folder");
+            }
             nonHoverText = _L("Download finished");
         } else {
-            secondAction = _L("Cancel");
+            if (download_allowed) {
+                secondAction = _L("Cancel");
+                thirdAction  = wxString::Format(L"%d%%...", progress);
+            }
             nonHoverText = wxString::Format(_L("Downloading %d%%..."), progress);
-            thirdAction  = wxString::Format(L"%d%%...", progress);
         }
     }
-    const bool model = m_file_sys->GetFileType() == PrinterFileSystem::F_MODEL;
     if (model) {
         if (secondAction != _L("Play"))
             thirdAction = secondAction;
-        secondAction = m_file_sys->IsPrintable(file) ? _L_CONTEXT("Print", "Verb") : wxString();
+        secondAction = model_print_allowed(*m_file_sys, file, m_show_print) ? _L_CONTEXT("Print", "Verb") : wxString();
     }
-    buttons.push_back({_L("Delete"), ITEM_ACTION_DELETE});
+    if (caps.remove)
+        buttons.push_back({_L("Delete"), ITEM_ACTION_DELETE});
     if (!secondAction.IsEmpty())
         buttons.push_back({secondAction, ITEM_ACTION_SECOND});
     if (!thirdAction.IsEmpty())
         buttons.push_back({thirdAction, ITEM_ACTION_THIRD});
-    if (model && m_show_move)
+    if (model && m_show_move && caps.move)
         // TRN A button on a file stored on the printer: moves or renames the file.
         buttons.push_back({_L_CONTEXT("Move", "PrinterFile"), ITEM_ACTION_MOVE});
     if (idle_text)
@@ -330,6 +360,47 @@ void Slic3r::GUI::ImageGrid::ClickItem(size_t index)
 
 void Slic3r::GUI::ImageGrid::DoAction(size_t index, int action)
 {
+    // The card hides actions the current storage does not offer; refuse them here as well so a
+    // programmatic or automation press cannot reach the panel's dispatcher.
+    if (m_file_sys) {
+        const PrinterFileCapabilities &caps  = m_file_sys->GetCapabilities();
+        const bool                     model = m_file_sys->GetFileType() == PrinterFileSystem::F_MODEL;
+        switch (action) {
+        case ITEM_ACTION_DELETE: {
+            const bool folder = index != size_t(-1) && index < m_file_sys->GetCount() && m_file_sys->GetFile(index).is_dir;
+            if (folder ? !caps.rmdir : !caps.remove)
+                return;
+            break;
+        }
+        case ITEM_ACTION_SECOND:
+            if (model && index != size_t(-1)) {
+                if (index >= m_file_sys->GetCount() ||
+                    !model_print_allowed(*m_file_sys, m_file_sys->GetFile(index), m_show_print))
+                    return;
+            } else if (!caps.read) {
+                return;
+            }
+            break;
+        case ITEM_ACTION_THIRD:
+            if (!caps.read)
+                return;
+            break;
+        case ITEM_ACTION_MOVE:
+            if (!caps.move)
+                return;
+            break;
+        case ITEM_ACTION_OPEN_FOLDER:
+            if (!caps.directories)
+                return;
+            break;
+        case ITEM_ACTION_DELETE_FOLDER:
+            if (!caps.rmdir)
+                return;
+            break;
+        default:
+            break;
+        }
+    }
     wxCommandEvent event(EVT_ITEM_ACTION);
     event.SetEventObject(this);
     event.SetInt(action);

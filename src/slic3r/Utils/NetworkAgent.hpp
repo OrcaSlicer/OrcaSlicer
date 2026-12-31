@@ -9,6 +9,8 @@
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "IPrinterFileOperations.hpp"
+#include "IPrinterUploadSession.hpp"
+#include "PrinterTransport.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -198,13 +200,15 @@ public:
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
     std::string access_code(const std::string& expected_agent_id, const std::string& dev_id) const;
     void clear_access_code(const std::string& expected_agent_id, const std::string& dev_id);
+    PrinterStorageActions storage_actions(const std::string& dev_id) const;
+    // Optional transport operations, forwarded to the live agent; defaults without one.
+    PrinterEndpointPlan plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use);
+    std::shared_ptr<IPrinterUploadSession> create_upload_session(const PrinterTransportContext& context);
+    bool probe_internal_upload(const PrinterTransportContext& context);
+    bool uses_status_tunnel() const;
     // Seeds the owning printer agent's trusted model identity from a known/discovered model.
     bool set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
                              const std::string& reported_model);
-    // Private vendor camera/file transport selection for the active printer agent. Never enters
-    // canonical status, replies or logs.
-    bool get_private_transport_state(const std::string& expected_agent_id, const std::string& dev_id,
-                                     PrinterPrivateTransportState& out) const;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
     int command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode);
     int command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr);
@@ -260,13 +264,41 @@ public:
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);
     int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback);
+    PrinterFileCapabilities file_capabilities(const std::string& dev_id) const;
+    PrinterFileConnectionInfo printer_file_connection_info(const std::string& dev_id) const;
+    void prepare_printer_file_connection(const std::string& dev_id, bool enabled,
+                                         PrinterFileConnectionInfoFn done,
+                                         PrinterFileConnectionErrorFn on_failure);
+    void retry_printer_file_connection(const std::string& dev_id);
+    void reset_printer_file_connection(const std::string& dev_id);
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset, PrinterFileListFn callback);
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& storage,
+                           const std::string& path, std::size_t offset, PrinterFileListFn callback);
     int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileThumbnailFn callback);
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                                   const std::string& thumbnail, PrinterFileThumbnailFn callback);
     int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
                           PrinterFileChunkFn chunk, PrinterFileReadFn done);
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                          std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done);
     int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                            PrinterFileDeleteFn callback);
+    bool supports_files_batch(const std::string& dev_id) const;
+    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                             PrinterFileDeleteBatchFn callback);
+    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<PrinterFileIdentifier>& files,
+                             PrinterFileDeleteBatchFn callback);
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
+    int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                        PrinterFileMetadataBatchFn callback);
+    int fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
+                                    const std::vector<std::string>& plate_thumbnails,
+                                    PrinterFileModelArchiveFn callback);
     int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
+    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback);
+    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback);
+    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback);
     // The picture of the running job, whose status names the file `gcode_file` and the plate `plate`. A
     // project's is that of the plate that runs, from the project the job was started from: the picture of the
     // stored file shows the first plate it has G-code for, and the file may have been replaced since.

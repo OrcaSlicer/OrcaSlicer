@@ -61,7 +61,8 @@
 #include <slic3r/GUI/Mcp/McpTools.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
-#include <slic3r/GUI/MediaFilePanel.h>
+#include <slic3r/GUI/Printer/StoredPrintWorkflow.hpp>
+#include <slic3r/GUI/Printer/PrintHistoryView.hpp>
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/Widgets/AMSItem.hpp>
 #include <slic3r/Utils/CalibUtils.hpp>

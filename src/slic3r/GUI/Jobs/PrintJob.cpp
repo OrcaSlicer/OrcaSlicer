@@ -15,12 +15,11 @@
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
 
-#include "slic3r/Utils/FileTransferUtils.hpp"
-#include "slic3r/Utils/BBLNetworkPlugin.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "NetworkAgent.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/PrinterTransport.hpp"
 #include <optional>
 #include <string>
 #include "libslic3r/Utils.hpp"
@@ -352,16 +351,18 @@ void PrintJob::process(Ctl &ctl)
         bool emmc_ok = false;
         bool ftp_ok = false;
         if (could_emmc_print) {
-            std::string devIP = m_dev_ip;
-            std::string accessCode = m_access_code;
-            std::string url = "bambu:///local/" + devIP + "?port=6000&user=" + "bblp" + "&passwd=" + accessCode;
-            try {
-                std::unique_ptr<FileTransferTunnel> tunnel = std::make_unique<FileTransferTunnel>(module(), url);
-                emmc_ok = tunnel->sync_start_connect();
-            } catch (const std::exception &e) {
-                BOOST_LOG_TRIVIAL(warning) << "eMMC tunnel unavailable, falling back to FTP: " << e.what();
-                emmc_ok = false;
+            PrinterTransportContext context;
+            if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
+                if (MachineObject* obj = dev->get_my_machine(m_dev_id))
+                    context = obj->make_transport_context();
             }
+            if (context.dev_id != m_dev_id)
+                context = PrinterTransportContext{};
+            context.dev_id   = m_dev_id;
+            context.lan_ip   = context.lan_ip.empty() ? m_dev_ip : context.lan_ip;
+            context.lan_mode = this->connection_type == "lan";
+            if (context.agent)
+                emmc_ok = context.agent->probe_internal_upload(context);
         }
         {
             params.dev_id = m_dev_id;
@@ -374,15 +375,11 @@ void PrintJob::process(Ctl &ctl)
             ftp_ok = result == 0;
         }
         if (!emmc_ok && !ftp_ok) {
-            bool legacy_mode = BBLNetworkPlugin::instance().use_legacy_network();
             BOOST_LOG_TRIVIAL(error) << "LAN connection verification failed:"
                 << " emmc_ok=" << emmc_ok
                 << ", ftp_ok=" << ftp_ok
                 << ", ftp_result=" << result
-                << ", dev_ip=" << m_dev_ip
-                << ", dev_id=" << m_dev_id
-                << ", password_length=" << m_access_code.size()
-                << ", legacy_mode=" << (legacy_mode ? "true" : "false");
+                << ", dev_id=" << m_dev_id;
             m_enter_ip_address_fun_fail();
             m_job_finished = true;
             return;
@@ -417,10 +414,9 @@ void PrintJob::process(Ctl &ctl)
     params.auto_offset_cali     = this->auto_offset_cali;
     params.extruder_cali_manual_mode = this->extruder_cali_manual_mode;
     params.task_ext_change_assist = this->task_ext_change_assist;
-    // Allow disabling the eMMC print path via AppConfig. Plugin 02.03.00.62's
-    // eMMC tunnel code hangs indefinitely at the upload phase with some
-    // printers (e.g., Bambu H2D), so we default to disabled. Users with
-    // working eMMC support can opt-in by setting disable_emmc_print = 0.
+    // Allow disabling the eMMC print path via AppConfig. Some printers hang at the
+    // upload phase of the eMMC path (e.g., Bambu H2D), so it defaults to disabled.
+    // Users with working eMMC support can opt-in by setting disable_emmc_print = 0.
     bool disable_emmc = true;
     if (wxGetApp().app_config) {
         auto v = wxGetApp().app_config->get("disable_emmc_print");

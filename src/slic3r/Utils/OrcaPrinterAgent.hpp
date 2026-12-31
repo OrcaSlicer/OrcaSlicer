@@ -54,6 +54,7 @@ public:
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
     std::string get_printer_web_url(const std::string& dev_id) const override;
+    PrinterFileCapabilities file_capabilities(const std::string& dev_id) const override;
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
                            PrinterFileListFn callback) override;
     int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
@@ -76,6 +77,7 @@ public:
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     bool supports_command(const std::string& dev_id, const std::string& command) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
+    PrinterStorageActions storage_actions(const std::string& dev_id) const override;
     int connect_printer(const PrinterConnectionParams& params) override;
     int disconnect_printer() override;
     int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;

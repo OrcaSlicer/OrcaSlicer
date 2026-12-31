@@ -912,6 +912,26 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
     CHECK_FALSE(agent->supports_feature("dev-1", "printer_files"));
     CHECK_FALSE(agent->supports_feature("dev-1", "unknown"));
 
+    const PrinterFileCapabilities caps = agent->file_capabilities("dev-1");
+    CHECK_FALSE(caps.list);
+    CHECK_FALSE(caps.thumbnail);
+    CHECK_FALSE(caps.read);
+    CHECK_FALSE(caps.remove);
+    CHECK_FALSE(caps.metadata);
+    CHECK_FALSE(caps.read_project);
+    CHECK_FALSE(caps.move);
+    CHECK_FALSE(caps.mkdir);
+    CHECK_FALSE(caps.rmdir);
+    CHECK_FALSE(caps.directories);
+
+    const PrinterStorageActions actions = agent->storage_actions("dev-1");
+    CHECK(actions.start_stored_file);
+    CHECK(actions.stored_print == StoredPrintMode::StoredPath);
+    CHECK(actions.effective_stored_print() == StoredPrintMode::StoredPath);
+    CHECK_FALSE(actions.model_download);
+    CHECK_FALSE(actions.print_history);
+    CHECK_FALSE(actions.timelapse_space);
+
     int list_result = 0;
     int list_calls  = 0;
     const int list_sent = agent->list_printer_files(
@@ -1105,6 +1125,23 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
 
     auto agent = make_file_agent(FILE_AGENT_BODY);
     REQUIRE(agent.agent);
+    const PrinterFileCapabilities caps = agent->file_capabilities("dev-1");
+    CHECK(caps.list);
+    CHECK(caps.thumbnail);
+    CHECK(caps.read);
+    CHECK(caps.remove);
+    CHECK(caps.metadata);
+    CHECK(caps.read_project);
+    CHECK(caps.move);
+    CHECK(caps.mkdir);
+    CHECK(caps.rmdir);
+    CHECK(caps.directories);
+    const PrinterStorageActions actions = agent->storage_actions("dev-1");
+    CHECK(actions.start_stored_file);
+    CHECK(actions.stored_print == StoredPrintMode::StoredPath);
+    CHECK(actions.model_download == false);
+    CHECK(actions.print_history);
+    CHECK(actions.timelapse_space);
     Dispatcher dispatcher;
     set_main_dispatcher(*agent.agent, dispatcher);
 

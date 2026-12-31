@@ -211,6 +211,26 @@ PrinterFileChange unsupported_change()
 
 } // namespace
 
+PrinterStorageActions PrinterAgentPluginCapability::storage_actions(const std::string& dev_id) const
+{
+    PrinterStorageActions actions;
+    if (!is_enabled() || is_unloading())
+        return actions;
+
+    // start_sdcard_print() is a required plugin operation, so stored-file printing is available.
+    actions.start_stored_file = true;
+    actions.stored_print      = StoredPrintMode::StoredPath;
+    actions.model_download    = false;
+    // The plugin API has no hook or supports_command() override for print history or timelapse
+    // storage commands, and supports_command() inherits the always-true default. Preserve the
+    // legacy Storage-tab behavior: offer these actions only when the plugin opts into
+    // "printer_files" for this device.
+    const bool printer_files = supports_feature(dev_id, "printer_files");
+    actions.print_history   = printer_files;
+    actions.timelapse_space = printer_files;
+    return actions;
+}
+
 void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
 {
     auto printer_agent_module = module.def_submodule("printer_agent", "Printer Agent API");
@@ -554,10 +574,11 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "HMS key when they differ.")
         .def("supports_feature", &PrinterAgentPluginCapability::supports_feature, py::arg("dev_id"), py::arg("feature"),
              "Optional. Return True when this agent supports the per-printer feature named feature for dev_id.\n"
-             "The feature \"printer_files\" selects the Storage tab's agent file backend (see files_list() and the\n"
-             "other files_* hooks). The host may call this on the GUI thread whenever the Storage tab refreshes,\n"
-             "so it must be fast and answer from memory without network I/O, blocking or locks. The default returns\n"
-             "False; existing agents keep the native Bambu route.")
+             "The feature \"printer_files\" does not select a file route: the Storage tab attaches this agent's\n"
+             "IPrinterFileOperations implementation directly, and files_list() and the other files_* hooks provide\n"
+             "the typed operations. The feature enables print-history and timelapse-space storage actions in\n"
+             "storage_actions(). The host may call this on the GUI thread whenever the Storage tab refreshes, so\n"
+             "it must be fast and answer from memory without network I/O, blocking or locks. The default returns False.")
         .def("files_list",
              [](const PrinterAgentPluginCapability&, const std::string&, PrinterFileRoot, const std::string&, std::size_t) {
                  return py::make_tuple(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, py::list(), false);

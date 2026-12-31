@@ -5739,7 +5739,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // H2-series firmware gate: block Send when TPU is mapped to the left (deputy) extruder on firmware
     // that can't print it. Inert unless the printer JSON opts in via support_print_check_firmware_for_tpu_left.
     // Fail-closed on purpose: a mapping entry missing from the tray list blocks as
-    // AmsMappingInvalid, and value_or(false) blocks TPU-left until the first fun2 push arrives;
+    // AmsMappingInvalid, and the agent reports no support until the printer reports the capability;
     // both self-clear on the next status refresh.
     if (DevPrinterConfigUtil::support_print_check_firmware_for_tpu_left(obj_->printer_type)) {
         // Read the raw string members fila.ams_id/fila.slot_id — an int round-trip would throw on
@@ -5760,7 +5760,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             }
         }
 
-        if (has_tpu_left && !obj_->m_firmware_support_print_tpu_left.value_or(false)) {
+        if (has_tpu_left && !obj_->printer_supports_feature("firmware_support_print_tpu_left")) {
             show_status(PrintDialogStatus::PrintStatusFirmwareNotSupportTpuAtLeft,
                         {_L("Your current firmware version cannot start this print job. Please update to the latest version and try again.")});
             return;
