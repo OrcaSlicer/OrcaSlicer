@@ -32,6 +32,7 @@
 #include <utility>
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
+#include "libslic3r/GCode/WipeTowerEstimate.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include <set>
@@ -478,6 +479,86 @@ TEST_CASE("A Type 1 tower reserves the full PVA layer between fine PLA passes", 
         }
     }
     CHECK(consecutive);
+}
+
+TEST_CASE("Independent tower placement reserves the tool bands without purging on empty grid steps", "[ExtruderLayerHeight][WipeTower][Regression]")
+{
+    const bool cyclic = GENERATE(false, true);
+    const int shell = GENERATE(0, 3);
+    CAPTURE(cyclic, shell);
+    auto config = layer_config(3);
+    config.set_deserialize_strict({
+        {"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}, {"wipe_tower_wall_type", "rectangle"},
+        {"prime_tower_width", "30"}, {"prime_volume", "40"}, {"wipe_tower_extra_spacing", "150%"},
+        {"wipe_tower_extra_flow", "100%"}, {"single_extruder_multi_material", "0"}, {"filament_multitool_ramming", "0,0,0"},
+        {"nozzle_diameter", "0.4,0.4,0.4"}, {"filament_map", "1,2,3"}, {"initial_layer_print_height", "0.2"},
+        {"extruder_layer_height", "0.15,0.20,0.30"}, {"toolchange_ordering", cyclic ? "cyclic" : "default"},
+        {"toolchange_cyclic_order", "1,2,3"}, {"toolchange_cyclic_first_layer", "1"},
+        {"wipe_tower_filament", shell}, {"wipe_tower_x", "60"}, {"wipe_tower_y", "60"}
+    });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "1"}}, {{"extruder", "2"}}, {{"extruder", "3"}}};
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.4), make_cube(8., 8., 1.4), make_cube(8., 8., 1.4)}, print, model, config, &overrides);
+    print.set_status_silent();
+    const double placement = estimate_wipe_tower_footprint(config, WipeTowerType::Type2, {0, 1, 2}, 0.2, 1.4).depth;
+    const float estimate = print.wipe_tower_data(3).depth;
+    CHECK_THAT(placement, WithinAbs(estimate, 1e-4));
+    print.process();
+    const auto &tower = print.wipe_tower_data();
+    REQUIRE(tower.depth > 0.f);
+    CHECK(estimate + 1e-4 >= tower.depth);
+    if (cyclic && shell == 3) {
+        // The first shell band sees the 0.15 and 0.20 mm grids at these three Zs.
+        // The empty 0.45 mm grid step must not add a fourth change.
+        std::set<int> returns;
+        for (const auto &layer : tower.tool_changes)
+            for (const auto &change : layer)
+                for (const auto &part : change.segments)
+                    if (part.new_tool == 2 && std::abs(part.print_z - 0.5) < 1e-5)
+                        returns.insert(int(std::lround(change.print_z * 1000.)));
+        CHECK(returns == std::set<int>{350, 400, 500});
+        CHECK_THAT(estimate, WithinAbs(tower.depth, 1e-4));
+    }
+}
+
+TEST_CASE("A cyclic Type 2 tower reserves the outgoing ram in each nozzle's own height band", "[ExtruderLayerHeight][WipeTower][Regression]")
+{
+    // The first filament owns the shell on nozzle 2. Each return to it can add another
+    // purge and ram in a single thick band, independently of nozzle 1's finer rows.
+    const bool automatic = GENERATE(false, true);
+    const bool expanded = GENERATE(false, true);
+    CAPTURE(automatic, expanded);
+    auto config = layer_config();
+    config.set_deserialize_strict({
+        {"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}, {"wipe_tower_wall_type", "rectangle"},
+        {"prime_tower_width", "30"}, {"prime_volume", "40"}, {"wipe_tower_extra_spacing", "150%"},
+        {"single_extruder_multi_material", "0"}, {"filament_multitool_ramming", expanded ? "1,1,1" : "1,1"},
+        // The extra high-flow row belongs to filament 1. Neither standard nozzle uses it.
+        {"extruder_type", "Direct Drive,Direct Drive"}, {"nozzle_volume_type", "Standard,Standard"},
+        {"filament_self_index", expanded ? "1,1,2" : "1,2"},
+        {"filament_extruder_variant", expanded ? "Direct Drive Standard;Direct Drive High Flow;Direct Drive Standard"
+                                               : "Direct Drive Standard;Direct Drive Standard"},
+        {"filament_multitool_ramming_volume", expanded ? "8,12,24" : "8,24"},
+        {"filament_multitool_ramming_flow", expanded ? "10,10,10" : "10,10"},
+        {"nozzle_diameter", "0.4,0.6"}, {"filament_map", "2,1"}, {"initial_layer_print_height", "0.2"},
+        {"extruder_layer_height", automatic ? "0.15,0" : "0.15,0.25"},
+        {"toolchange_ordering", "cyclic"}, {"toolchange_cyclic_order", "2,1"}, {"toolchange_cyclic_first_layer", "1"},
+        {"wipe_tower_filament", "1"}, {"wipe_tower_x", "60"}, {"wipe_tower_y", "60"}
+    });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "1"}}, {{"extruder", "2"}}};
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.7), make_cube(8., 8., 1.7)}, print, model, config, &overrides);
+    print.set_status_silent();
+    const double placement = estimate_wipe_tower_footprint(config, WipeTowerType::Type2, {0, 1}, 0.2, 1.7).depth;
+    REQUIRE(print.config().filament_multitool_ramming_volume.values == std::vector<double>{8., 24.});
+    const float estimate = print.wipe_tower_data(2).depth;
+    CHECK_THAT(placement, WithinAbs(estimate, 1e-4));
+    print.process();
+    const auto &tower = print.wipe_tower_data();
+    REQUIRE(tower.depth > 0.f);
+    CHECK_THAT(estimate, WithinAbs(tower.depth, 1e-4));
 }
 
 TEST_CASE("One prime tower uses per-tool heights on a fine object grid", "[ExtruderLayerHeight][WipeTower]")
