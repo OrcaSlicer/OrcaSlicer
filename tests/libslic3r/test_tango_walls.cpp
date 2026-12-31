@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -338,6 +339,32 @@ TEST_CASE("Tango widens the outer walls only where that avoids gap fill", "[Tang
         CHECK_THAT(unscaled(junction.w), WithinAbs(outer_width, 0.006));
     const bool filled = thickness < 2.2;
     CHECK((area_mm2(walls.inner_area) + area_mm2(walls.gaps) < 0.01 * 30. * thickness) == filled);
+}
+
+TEST_CASE("Tango outer walls keep their width past the ribs of a thin part", "[TangoWalls]")
+{
+    // Two wide outer walls fill the plate, and an inner loop fits in the ribs. The width at the ends of the plate may differ.
+    TangoWallsParams params = default_params();
+    params.wall_count       = 2;
+    const double thickness  = 2.7 * unscaled(double(params.outer.nominal));
+    const auto   plate_with = [thickness](double spacing) {
+        Polygons parts{ box(0., 0., 40., thickness) };
+        for (double x = 20. - spacing; x < 21. + spacing; x += spacing)
+            parts.push_back(box(x - 0.95, 0.5 * thickness, x + 0.95, thickness + 2.));
+        return union_ex(parts); };
+    const auto widths = [&params](const ExPolygons &part) {
+        std::pair<coord_t, coord_t> out{ std::numeric_limits<coord_t>::max(), 0 };
+        const TangoWalls walls = generate_tango_walls(part, params);
+        for (const Arachne::ExtrusionLine &wall : walls.walls.front())
+            for (const Arachne::ExtrusionJunction &junction : wall.junctions)
+                if (std::abs(unscaled(double(junction.p.x())) - 20.) < 5.)
+                    out = { std::min(out.first, junction.w), std::max(out.second, junction.w) };
+        return out; };
+    const ExPolygons ribbed = plate_with(4.);
+    CHECK(generate_tango_walls(ribbed, params).walls.size() == 2);
+    const auto [least, most] = widths(ribbed);
+    CHECK(least > coord_t(1.2 * double(params.outer.nominal)));
+    CHECK(double(most - least) < 0.05 * double(params.outer.nominal));
 }
 
 TEST_CASE("Tango widens an outer wall generated on its own as it does with its inner walls", "[TangoWalls]")

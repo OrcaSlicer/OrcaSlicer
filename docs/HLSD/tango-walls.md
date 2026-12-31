@@ -51,6 +51,12 @@ walls to make a difference. The outer walls of a part with no room for others fi
   that gets gap infill, the outer wall takes the rest, up to its own maximum. It stays nominal where the strip goes
   to infill instead, as its width can show on the surface. It also stays nominal in a taper sharper than 18 degrees,
   where the strip is so short that the wall would widen and narrow again at once.
+- **The outer wall keeps its width past ribs.** Where a thin part is filled by outer walls wider than nominal and has ribs
+  or knobs with room for inner walls, the outer wall would go back to nominal at each of them, which shows as bands on the
+  surface. For up to 20 spacings from one thin stretch to the next it keeps its width instead (`hold_widths()`), and the
+  inner walls take what is left. They may miss their minimum by up to 30% in places, as at the mouth of a rib, where the
+  loop then ends a little earlier. The outer wall changes as usual where the inner walls would not fit otherwise, or where
+  the space for infill would shrink to a gap.
 - **A separate outer wall.** The options for one wall on top or bottom surfaces generate the outer wall on its own and
   the inner ones inside it afterwards. The outer wall is then told how many follow (`later_walls`), so it leaves them
   the same room, or widens as much, as when all are generated together.

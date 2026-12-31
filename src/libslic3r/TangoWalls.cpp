@@ -68,6 +68,10 @@ constexpr double step_share = 0.6;
 constexpr double slant_share = 0.5;
 // Corners are rounded on their own only with infill behind them that is at least this many line widths deep.
 constexpr double auto_room = 6.;
+// An outer wall keeps its width between two thin parts for at most so many line widths.
+constexpr double max_hold = 20.;
+// It does so where the inner walls get at least this share of their minimum. Where it is less than that, they end a little earlier.
+constexpr double hold_share = 0.7;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 coord_t          width_step() { return scaled<coord_t>(0.005); }
 
@@ -663,6 +667,52 @@ void bridge_corners(Samples &samples, double room_from, double min_step)
     }
 }
 
+// Lets an outer wall keep its width on a short way from one thin part to the next, if the inner walls there can adapt to it.
+void hold_widths(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
+{
+    const std::vector<Stretch> stretches = find_stretches(samples);
+    if (stretches.size() < 2)
+        return;
+    const size_t n       = samples.size();
+    const double nominal = sharing.width.nominal;
+    // What the inner walls of one side take at least and at most.
+    const double least = hold_share * (0.5 * sharing.nominal_from - nominal), most = 0.5 * sharing.widen_from - nominal;
+    const auto   is_thin = [&sharing](const Sample &sample) { return sample.level <= sharing.loops; };
+    for (const Stretch &stretch : stretches) {
+        if (is_thin(samples[stretch.begin]) || stretch.length > max_hold * nominal)
+            continue;
+        // The corners beside it belong to it.
+        size_t before = (stretch.begin + n - 1) % n, after = (stretch.begin + stretch.count) % n;
+        while (samples[before].thickness == unknown && is_thin(samples[before]))
+            before = (before + n - 1) % n;
+        while (samples[after].thickness == unknown && is_thin(samples[after]))
+            after = (after + 1) % n;
+        const double from = samples[before].width, to = samples[after].width;
+        if (! is_thin(samples[before]) || ! is_thin(samples[after]) || std::min(from, to) < nominal)
+            continue;
+        std::vector<std::pair<size_t, double>> places;
+        double                                 length = step_length(samples, before);
+        for (size_t i = (before + 1) % n; i != after; i = (i + 1) % n) {
+            places.emplace_back(i, length);
+            length += step_length(samples, i);
+        }
+        const auto held = [from, to, &length](double place) { return from + (to - from) * place / length; };
+        const bool fits = std::all_of(places.begin(), places.end(), [&](const std::pair<size_t, double> &place) {
+            Sample       sample = samples[place.first];
+            const double width  = held(place.second);
+            // Room for infill has to be as much wider as the walls are.
+            const double room   = sharing.room_from() + 2. * (width - nominal);
+            if (sample.thickness >= sharing.room_from())
+                measure_thickness(sample, contours, room);
+            return sample.thickness == unknown || sample.thickness >= room || (sample.thickness >= 2. * (width + least) && sample.thickness <= 2. * (width + most)); });
+        if (fits)
+            for (const auto &[i, place] : places) {
+                samples[i].width = held(place);
+                samples[i].step  = false;
+            }
+    }
+}
+
 // The middles of the joints too wide for the widest walls, for each wall count.
 using WideJoints = std::vector<std::optional<AABBTreeLines::LinesDistancer<Line>>>;
 
@@ -988,6 +1038,8 @@ public:
                     if (sample.thickness != unknown)
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
                 bridge_corners(samples, sharing.room_from(), 0.1 * nominal);
+                if (sharing.widen_from > 0.)
+                    hold_widths(samples, sharing, contours);
                 append_thin_ends(samples, thin_ends);
             }
         }
