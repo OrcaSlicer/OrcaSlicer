@@ -206,6 +206,10 @@ public:
     bool get_private_transport_state(const std::string& expected_agent_id, const std::string& dev_id,
                                      PrinterPrivateTransportState& out) const;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
+    int command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode);
+    int command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr);
+    int command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode);
+    int command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode);
     bool supports_ams_slot_refresh() const;
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
     int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);

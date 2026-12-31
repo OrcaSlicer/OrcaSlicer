@@ -1048,6 +1048,34 @@ int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int s
     return -1;
 }
 
+int NetworkAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_get_auto_nozzle_mapping(dev_id, request, sequence_id, lan_mode);
+    return -1;
+}
+
+int NetworkAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_ams_switch_firmware(dev_id, firmware_idx, sequence_id, lan_mode, out_request);
+    return -1;
+}
+
+int NetworkAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_ack_proceed(dev_id, proceed, lan_mode);
+    return -1;
+}
+
+int NetworkAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_dont_remind_next_time(dev_id, mqtt_guard_json, lan_mode);
+    return -1;
+}
+
 bool NetworkAgent::supports_ams_slot_refresh() const
 {
     if (m_printer_agent)

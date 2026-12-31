@@ -1002,17 +1002,16 @@ public:
     int command_set_printer_nozzle(std::string nozzle_type, float diameter);
     int command_set_printer_nozzle2(int id, std::string nozzle_type, float diameter);
     int command_start_camera();
-    int command_ack_proceed(nlohmann::json& proceed);
+    int command_ack_proceed(const nlohmann::json& proceed);
     // Whether the user may stop the chamber-air purification an OPCP printer runs after a print: it
     // reports stage 66 and lists print.close_air_filt (OPCP 05, print.close_air_filt).
     bool can_skip_air_purification() const;
     int command_purification_disable();
-    int command_dont_remind_next_time(nlohmann::json& mqtt_guard_json);
+    int command_dont_remind_next_time(const nlohmann::json& mqtt_guard_json);
 
     /* command upgrade */
     int command_upgrade_confirm();
     int command_consistency_upgrade_confirm();
-    int command_upgrade_module(std::string url, std::string module_type, std::string version);
 
     /* control apis */
     int command_xyz_abs();
@@ -1160,6 +1159,8 @@ public:
     int command_ams_calibrate(int ams_id);
     int command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max, const std::vector<std::string>& tray_colors = {}, int tray_ctype = 2);
     int command_ams_refresh_rfid(int ams_id, int slot_id);
+    int command_get_auto_nozzle_mapping(const nlohmann::json& request, int sequence_id);
+    int command_ams_switch_firmware(int firmware_idx, int sequence_id, nlohmann::json* out_request = nullptr);
     int command_ams_control(std::string action);
     int command_ams_drying_stop();
 

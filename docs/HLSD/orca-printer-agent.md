@@ -267,6 +267,7 @@ follows their effect in the status reports
 | `command_ams_select_tray()` | `print.ams_change_filament` with `target` alone; no control calls it |
 | `command_xyz_abs()`, `command_auto_leveling()` | `print.gcode_line` `G90` and `G29`; no control calls them |
 | `command_ams_calibrate()`, `command_start_camera()` | Refused locally, never sent |
+| `command_get_auto_nozzle_mapping()`, `command_ams_switch_firmware()`, `command_ack_proceed()`, `command_dont_remind_next_time()` | Refused locally, never sent: Bambu-only commands owned by the BBL agent |
 
 The device layer reads every report and builds every command the same way, whatever the agent. It still asks
 which agent a printer has where the connection or the print start differs. When the printer-connected callback
@@ -332,7 +333,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `camera.ipcam_timelapse` | Gated | The camera settings' *Timelapse* switch, shown for an OPCP Printer whose manifest or status offers `support_timelapse` and that reports a camera; a print also says whether it records a timelapse with its own `timelapse` option ([A LAN print](#a-lan-print)) |
 | `camera.ipcam_get_media_info`, `camera.ipcam_delete_oldest_timelapse` | Gated | `support_timelapse`, from the manifest or status: before a print that records a timelapse, from the print dialog while its *Timelapse* option is on, or from the *Storage* tab while status `ipcam.timelapse` is `"enable"`, and the deletion on the user's yes ([A LAN print](#a-lan-print)) |
 | `xcam.xcam_control_set` | Gated | `support_ai_monitoring`, `support_first_layer_inspect`, `support_build_plate_marker_detect`, and the manifest's flag for each other detector: `support_xcam_pileup_detector`, `support_xcam_clump_detector`, `support_xcam_airprint_detector`, `support_xcam_plate_offset_switch`, `support_xcam_fod_check`, `support_xcam_model_movement_check`; `spaghetti_detector` follows the Bambu translation's `support_xcam_spaghetti_detector` |
-| `upgrade.start`, `system.get_access_code` | No | — |
+| `system.get_access_code` | No | — |
 | `pushing.hibernate`, `pushing.awake`, `system.set_update_policy`, `system.get_settings`, `info.get_macros` | No | Cloud-only commands |
 | `print.skip_objects` | Gated | The manifest's `support_skip_objects`, while a sliced project prints: the job panel's *Skip* ([Skipping objects](#skipping-objects)) |
 | `print.back_to_center` | No | Not in OPCP: Home sends `print.home` |
@@ -362,8 +363,9 @@ An OPCP Printer meets these of them:
   gates on the same flag; a translated Bambu manifest also reports `support_nozzle_auto_mapping` for a
   Printer with a rack, so the send dialog's printer-side auto nozzle mapping is skipped for an OPCP Printer
   that does not offer it.
-- The remaining device-layer commands outside the protocol reach a Printer unchanged when their control
-  is shown, and a Printer answers them `-19` ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
+- The remaining device-layer commands outside the protocol are Bambu-only. The device layer asks the
+  owning agent for them, and the Orca agent refuses them locally instead of sending a command a Printer
+  would answer `-19` ([Commands outside the protocol](../OPCP/opcp/05-commands.md#commands-outside-the-protocol)).
 
 ### The device page's own controls
 

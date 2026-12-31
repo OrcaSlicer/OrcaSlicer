@@ -288,6 +288,14 @@ public:
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_get_auto_nozzle_mapping(std::string, const nlohmann::json&, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ams_switch_firmware(std::string, int, int, bool, nlohmann::json* = nullptr)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ack_proceed(std::string, const nlohmann::json&, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_dont_remind_next_time(std::string, const nlohmann::json&, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_start_camera(std::string)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
 

@@ -44,8 +44,6 @@ json delete_print_history_all(int sequence_id);
 
 namespace pushing {
 json pushall(int sequence_id);
-// `command` is "start" or "stop".
-json pushing(int sequence_id, const std::string& command);
 } // namespace pushing
 
 namespace system {
@@ -64,7 +62,6 @@ json ext_cmd(int sequence_id, const std::string& name, const std::string& action
 namespace upgrade {
 json upgrade_confirm(int sequence_id);
 json consistency_confirm(int sequence_id);
-json start(int sequence_id, const std::string& url, const std::string& module, const std::string& version);
 } // namespace upgrade
 
 namespace print {
@@ -102,7 +99,6 @@ json ams_user_setting(int sequence_id, bool startup_read_option, bool tray_read_
 // `action` is one of "resume", "reset", "pause", "done", "abort".
 json ams_control(int sequence_id, const std::string& action);
 json auto_stop_ams_dry(int sequence_id);
-json ams_reset(int sequence_id);
 json ams_filament_drying(int sequence_id,
                          int ams_id,
                          int mode,

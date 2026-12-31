@@ -42,8 +42,6 @@ public:
     // ctrls
     int CtrlUpgradeConfirm();
     int CtrlUpgradeConsistencyConfirm();
-    int CtrlUpgradeFirmware(FirmwareInfo info);
-    int CtrlUpgradeModule(std::string url, std::string module_type, std::string version);
 
 protected:
     DevUpgrade(MachineObject *owner) : m_owner(owner) {}

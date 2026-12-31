@@ -1059,7 +1059,6 @@ TEST_CASE("Each command becomes the printer's own", "[MoonrakerOpcp]")
                 s.light_on = true;
             }},
         Row{{{"pushing", {{"command", "pushall"}}}}, Kind::report, ""},
-        Row{{{"pushing", {{"command", "start"}}}}, Kind::done, ""},
         Row{{{"info", {{"command", "get_version"}}}}, Kind::version, ""},
         Row{{{"info", {{"command", "get_capabilities"}}}}, Kind::capabilities, ""},
         Row{print_command("home"), Kind::unsupported, ""},
@@ -1202,8 +1201,8 @@ TEST_CASE("What the agent offers and what it does agree", "[MoonrakerOpcp]")
         "print.set_fan", "print.print_speed", "print.set_ctt", "print.set_extrusion_length", "print.motors_off",
         "print.set_bed_temp", "print.set_nozzle_temp", "print.select_extruder", "print.gcode_line", "print.pause",
         "print.resume", "print.stop", "print.emergency_stop", "print.clean_print_error", "system.uiop", "system.ledctrl",
-        "pushing.pushall", "pushing.start", "info.get_version", "info.get_capabilities"};
-    const std::set<std::string> others = {"print.home", "print.ams_change_filament", "camera.ipcam_timelapse", "pushing.stop",
+        "pushing.pushall", "info.get_version", "info.get_capabilities"};
+    const std::set<std::string> others = {"print.home", "print.ams_change_filament", "camera.ipcam_timelapse", "pushing.start", "pushing.stop",
                                           "system.set_fan", "system.get_access_code", "set_fan", ""};
     std::set<std::string> names = listed;
     names.insert(others.begin(), others.end());

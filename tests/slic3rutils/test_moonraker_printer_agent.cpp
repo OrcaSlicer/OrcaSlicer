@@ -3484,8 +3484,7 @@ TEST_CASE("Pushall, version and capabilities are answered", "[MoonrakerPrinterAg
     CommandFixture f;
     const std::size_t before = f.inbox.size();
 
-    // A stream that reports by itself has nothing to start, and the manifest had not changed.
-    REQUIRE(f.send("pushing", {{"command", "start"}}) == BAMBU_NETWORK_SUCCESS);
+    // A stream that reports by itself, and the manifest had not changed.
     REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
     const std::size_t manifest = f.wait_for(is_manifest, before);
     const std::size_t status   = f.wait_for(is_status, manifest);

@@ -86,8 +86,6 @@ json pushall(int sequence_id)
     j["pushing"]["push_target"] = 1;
     return j;
 }
-
-json pushing(int sequence_id, const std::string& command) { return Slic3r::OPCP::command("pushing", command, sequence_id); }
 } // namespace pushing
 
 namespace system {
@@ -153,15 +151,6 @@ json from_slicer(const char* name, int sequence_id)
 
 json upgrade_confirm(int sequence_id) { return from_slicer("upgrade_confirm", sequence_id); }
 json consistency_confirm(int sequence_id) { return from_slicer("consistency_confirm", sequence_id); }
-
-json start(int sequence_id, const std::string& url, const std::string& module, const std::string& version)
-{
-    json j                  = from_slicer("start", sequence_id);
-    j["upgrade"]["url"]     = url;
-    j["upgrade"]["module"]  = module;
-    j["upgrade"]["version"] = version;
-    return j;
-}
 } // namespace upgrade
 
 namespace print {
@@ -323,7 +312,6 @@ json ams_user_setting(int sequence_id, bool startup_read_option, bool tray_read_
 
 json ams_control(int sequence_id, const std::string& action) { return with_param("ams_control", sequence_id, action); }
 json auto_stop_ams_dry(int sequence_id) { return command("print", "auto_stop_ams_dry", sequence_id); }
-json ams_reset(int sequence_id) { return command("print", "ams_reset", sequence_id); }
 
 json ams_filament_drying(int sequence_id,
                          int ams_id,

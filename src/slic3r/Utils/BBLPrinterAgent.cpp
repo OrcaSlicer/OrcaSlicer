@@ -8237,6 +8237,82 @@ int BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, in
     return publish(dev_id, j, lan_mode);
 }
 
+int BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
+{
+    nlohmann::json j;
+    j["print"]                = request;
+    j["print"]["command"]     = "get_auto_nozzle_mapping";
+    j["print"]["sequence_id"] = std::to_string(sequence_id);
+    return publish(dev_id, j, lan_mode);
+}
+
+int BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode,
+                                                 nlohmann::json* out_request)
+{
+    nlohmann::json j;
+    j["upgrade"]["command"]     = "mc_for_ams_firmware_upgrade";
+    j["upgrade"]["sequence_id"] = std::to_string(sequence_id);
+    j["upgrade"]["src_id"]      = 1;
+    j["upgrade"]["id"]          = firmware_idx;
+    if (out_request)
+        *out_request = j;
+    return publish(dev_id, j, lan_mode);
+}
+
+int BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
+{
+    if (!proceed.is_object() || !proceed.contains("command") || proceed["command"].empty())
+        return -1;
+    nlohmann::json print = proceed;
+    print["err_code"]    = 0;
+    if (print.contains("err_ignored"))
+        print["err_ignored"].push_back(print["err_index"]);
+    else
+        print["err_ignored"] = std::vector<int>{print["err_index"]};
+    for (auto& item : print["err_ignored"]) {
+        nlohmann::json error_item;
+        error_item["idx"]  = item.get<int>();
+        error_item["mode"] = 0;
+        print["rm_idx"].push_back(error_item);
+    }
+    print["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+    nlohmann::json j;
+    j["print"] = std::move(print);
+    return publish(dev_id, j, lan_mode);
+}
+
+int BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
+{
+    if (!mqtt_guard_json.contains("command") || !mqtt_guard_json.contains("err_index") || mqtt_guard_json["err_index"].empty())
+        return -1;
+    try {
+        nlohmann::json print;
+        print["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
+        print["command"]     = mqtt_guard_json["command"].get<std::string>();
+        const int err_index  = mqtt_guard_json["err_index"].get<int>();
+        if (mqtt_guard_json.contains("err_ignored") && mqtt_guard_json["err_ignored"].is_array()) {
+            print["err_ignored"] = mqtt_guard_json["err_ignored"];
+            print["err_ignored"].push_back(err_index);
+        } else {
+            print["err_ignored"] = std::vector<int>{err_index};
+        }
+        for (auto& item : print["err_ignored"]) {
+            if (!item.is_number_integer())
+                continue;
+            nlohmann::json item_json;
+            item_json["idx"]  = item.get<int>();
+            item_json["mode"] = 1;
+            print["rm_idx"].push_back(item_json);
+        }
+        nlohmann::json j;
+        j["print"] = std::move(print);
+        return publish(dev_id, j, lan_mode, 1);
+    } catch (const nlohmann::json::exception& e) {
+        BOOST_LOG_TRIVIAL(error) << "JSON parsing error in command_dont_remind_next_time: " << e.what();
+        return -1;
+    }
+}
+
 int BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     const std::string gcode = (boost::format("M620 C%1% \n") % ams_id).str();
@@ -8300,9 +8376,9 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode)
+int BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos)
 {
-    const int rtn = lan_mode ? send_message_to_printer(dev_id, j.dump(), 0, 0) : send_message(dev_id, j.dump(), 0, 0);
+    const int rtn = lan_mode ? send_message_to_printer(dev_id, j.dump(), qos, 0) : send_message(dev_id, j.dump(), qos, 0);
     if (rtn == 0) {
         BOOST_LOG_TRIVIAL(info) << "publish_json: " << j.dump() << " code: " << rtn;
     } else {

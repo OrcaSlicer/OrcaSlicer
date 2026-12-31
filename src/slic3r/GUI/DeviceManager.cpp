@@ -1817,13 +1817,6 @@ int MachineObject::command_consistency_upgrade_confirm()
     return this->publish_json(j);
 }
 
-int MachineObject::command_upgrade_module(std::string url, std::string module_type, std::string version)
-{
-    json j = OPCP::upgrade::start(MachineObject::m_sequence_id++, url, module_type, version);
-
-    return this->publish_json(j);
-}
-
 int MachineObject::command_xyz_abs()
 {
     if (!m_agent) return -1;
@@ -2428,6 +2421,22 @@ int MachineObject::command_ams_refresh_rfid(int ams_id, int slot_id)
     return command_with_dialog(m_agent->command_ams_refresh_rfid(get_dev_id(), ams_id, slot_id, MachineObject::m_sequence_id++, is_lan_mode_printer()));
 }
 
+int MachineObject::command_get_auto_nozzle_mapping(const json& request, int sequence_id)
+{
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_get_auto_nozzle_mapping(get_dev_id(), request, sequence_id, is_lan_mode_printer()));
+}
+
+int MachineObject::command_ams_switch_firmware(int firmware_idx, int sequence_id, nlohmann::json* out_request)
+{
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_ams_switch_firmware(get_dev_id(), firmware_idx, sequence_id, is_lan_mode_printer(), out_request));
+}
+
 int MachineObject::command_start_camera()
 {
     if (!m_agent) return -1;
@@ -2881,28 +2890,11 @@ int MachineObject::command_xcam_control(std::string module_name, bool on_off, st
     return this->publish_json(j);
 }
 
-int MachineObject::command_ack_proceed(json& proceed) {
-    if (proceed["command"].empty()) return -1;
-
-    proceed["err_code"] = 0;
-    if (proceed.contains("err_ignored")) {
-        proceed["err_ignored"].push_back(proceed["err_index"]);
-    } else {
-        proceed["err_ignored"] = std::vector<int>{proceed["err_index"]};
-    }
-
-    for (auto& item : proceed["err_ignored"]) {
-        json error_item;
-        error_item["idx"] = item.get<int>();
-        error_item["mode"] = 0;
-        proceed["rm_idx"].push_back(error_item);
-    }
-
-    proceed["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-
-    json j;
-    j["print"] = proceed;
-    return this->publish_json(j);
+int MachineObject::command_ack_proceed(const json& proceed) {
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_ack_proceed(get_dev_id(), proceed, is_lan_mode_printer()));
 }
 
 bool MachineObject::is_timelapse_storage_low(const std::string& storage) const
@@ -2937,41 +2929,12 @@ int MachineObject::command_purification_disable()
     return this->publish_json(j, 1);
 }
 
-int MachineObject::command_dont_remind_next_time(json& mqtt_guard_json)
+int MachineObject::command_dont_remind_next_time(const json& mqtt_guard_json)
 {
-    if (!mqtt_guard_json.contains("command") ||
-        !mqtt_guard_json.contains("err_index") ||
-        mqtt_guard_json["err_index"].empty()) return -1;
-
-    json j;
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-
-    try {
-        j["print"]["command"] = mqtt_guard_json["command"].get<std::string>();
-        int err_index = mqtt_guard_json["err_index"].get<int>();
-
-        if (mqtt_guard_json.contains("err_ignored") &&
-            mqtt_guard_json["err_ignored"].is_array()) {
-            j["print"]["err_ignored"] = mqtt_guard_json["err_ignored"];
-            j["print"]["err_ignored"].push_back(err_index);
-        } else {
-            j["print"]["err_ignored"] = std::vector<int>{err_index};
-        }
-
-        for (auto& item : j["print"]["err_ignored"]) {
-            if (!item.is_number_integer()) continue;
-
-            json item_json;
-            item_json["idx"] = item.get<int>();
-            item_json["mode"] = 1; // 1-next time ignore, 2-always ignore
-            j["print"]["rm_idx"].push_back(item_json);
-        }
-    } catch (const json::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "JSON parsing error in command_dont_remind_next_time: " << e.what();
-        return -1;
-    }
-
-    return this->publish_json(j, 1);
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_dont_remind_next_time(get_dev_id(), mqtt_guard_json, is_lan_mode_printer()));
 }
 
 int MachineObject::command_xcam_control_ai_monitoring(bool on_off, std::string lvl)

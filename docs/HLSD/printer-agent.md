@@ -459,9 +459,15 @@ existing behavior is vendor-specific or has no portable implementation:
 - AMS RFID refresh;
 - AMS calibration;
 - AMS tray selection;
-- camera start.
+- camera start;
+- printer-side auto nozzle mapping;
+- AMS firmware switching;
+- error-dialog proceed and next-time suppression.
 
 The methods remain on the common interface so an agent that supports them can override them explicitly.
+Only the Bambu agent implements printer-side auto nozzle mapping, AMS firmware switching, and the
+error-dialog proceed and next-time suppression; the other agents refuse them. The four AMS and camera
+commands above are exposed to Python plugins; these four Bambu-only methods are C++-only.
 
 An agent refuses a request it cannot carry with one of two codes in the Orca range:
 `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` (−7010) when it has no translation for the command, and
@@ -824,8 +830,8 @@ including agent metadata, printer connection, discovery callbacks, and the two m
 Methods that are meaningful only to a particular printer are optional overrides where the C++ base
 class provides a default.
 
-All ten `command_*` methods are available in the Python binding and in the trampoline. Their override
-status is intentionally optional:
+The ten `command_*` methods exposed to plugins are available in the Python binding and in the trampoline.
+Their override status is intentionally optional:
 
 - the six generic commands use the C++ default when Python does not override them;
 - the four vendor-specific commands return `NOT_SUPPORTED` unless Python supplies an implementation;

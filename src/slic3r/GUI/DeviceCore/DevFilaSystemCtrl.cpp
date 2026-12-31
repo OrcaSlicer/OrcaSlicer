@@ -12,8 +12,7 @@ namespace Slic3r
 
 int DevFilaSystem::CtrlAmsReset() const
 {
-    json jj_command = OPCP::print::ams_reset(MachineObject::m_sequence_id++);
-    return m_owner->publish_json(jj_command);
+    return m_owner->command_ams_control("reset");
 }
 
 int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,

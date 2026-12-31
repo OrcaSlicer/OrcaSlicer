@@ -79,12 +79,11 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         return -1;// the ams mapping is empty
     }
 
-    json command_jj;
-    command_jj["print"]["command"] = "get_auto_nozzle_mapping";
-    m_sequence_id = std::to_string(MachineObject::m_sequence_id++);
-    command_jj["print"]["sequence_id"] = m_sequence_id;
-    command_jj["print"]["calibration"] = flow_cali_opt;
-    command_jj["print"]["extrude_cali_manual_mode"] = pa_value;
+    json request;
+    const int sequence_id = MachineObject::m_sequence_id++;
+    m_sequence_id = std::to_string(sequence_id);
+    request["calibration"] = flow_cali_opt;
+    request["extrude_cali_manual_mode"] = pa_value;
 
     // filament seq
     json filament_seq_jj;
@@ -105,7 +104,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         }
     }
 
-    command_jj["print"]["filament_seq"] = filament_seq_jj;
+    request["filament_seq"] = filament_seq_jj;
 
     // ams mapping
     std::vector<int> ams_mapping_vec(33, 0xFFFF);/* AP ask to fill them*/
@@ -120,7 +119,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
             ams_mapping_vec[item.id + 1] = item.tray_id;
         }
     }
-    command_jj["print"]["ams_mapping"] = ams_mapping_vec;
+    request["ams_mapping"] = ams_mapping_vec;
 
     // filament info
     json filament_info_jj;
@@ -148,7 +147,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         }
     }
 
-    command_jj["print"]["fila_info"] = filament_info_jj;
+    request["fila_info"] = filament_info_jj;
 
     // nozzle info
     json nozzle_info_jj;
@@ -189,9 +188,9 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         }
     }
 
-    command_jj["print"]["nozzle_info"] = nozzle_info_jj;
+    request["nozzle_info"] = nozzle_info_jj;
     m_req_version = NozzleMappingVersion::Version_V0;
-    return m_obj->publish_json(command_jj);
+    return m_obj->command_get_auto_nozzle_mapping(request, sequence_id);
 }
 
 int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater)
@@ -210,10 +209,9 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
         return -1;
     }
 
-    json command_jj;
-    command_jj["print"]["command"] = "get_auto_nozzle_mapping";
-    m_sequence_id = std::to_string(MachineObject::m_sequence_id++);
-    command_jj["print"]["sequence_id"] = m_sequence_id;
+    json request;
+    const int sequence_id = MachineObject::m_sequence_id++;
+    m_sequence_id = std::to_string(sequence_id);
 
     json nozzle_group_info_jj;
     std::unordered_set<int> used_logic_groups;
@@ -250,12 +248,12 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
 
         nozzle_group_info_jj.push_back(nozzle_info);
     }
-    command_jj["print"]["group_info"] = nozzle_group_info_jj;
+    request["group_info"] = nozzle_group_info_jj;
 
 
     m_req_version = NozzleMappingVersion::Version_V1;
-    command_jj["print"]["version"] = (int)m_req_version;
-    return m_obj->publish_json(command_jj);
+    request["version"] = (int)m_req_version;
+    return m_obj->command_get_auto_nozzle_mapping(request, sequence_id);
 }
 
 
