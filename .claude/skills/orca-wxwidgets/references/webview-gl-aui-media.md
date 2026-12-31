@@ -1034,7 +1034,7 @@ returns a `wxAuiFloatingFrame` that applies `UpdateFrameDarkUI`. `init(window)` 
 `SetManagedWindow(window)` and `SetDockSizeConstraint(1, 1)`, clears `wxAUI_MGR_ALLOW_FLOATING` on
 Wayland and sets the dock-art metrics and colours; `apply_color_mode()` re-colours captions, sashes and
 borders and is called from the owner's theme-switch handler. `Plater::priv::m_aui_mgr` manages the
-Plater (Prepare and Preview); `DesignPanel::m_aui` manages the Design tab's body below its toolbar.
+Plater (Prepare and Preview).
 - Panes: `"sidebar"` (left, no close button, not top/bottom dockable, `BestSize` in em units),
   `"uv_editor"` (right, hidden; forced hidden again after a layout load), `"main"`
   (`CenterPane().PaneBorder(false)`, holding `panel_3d` with View3D, Preview and AssembleView in one

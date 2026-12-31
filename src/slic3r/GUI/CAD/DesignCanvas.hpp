@@ -85,8 +85,7 @@ public:
                      const SketchPlane& plane);
     void set_sketch_tool(DesignSketchTool::Mode mode);
     void set_sketch_construction(bool c);
-    // The feature tree drawn on the canvas with ImGui (see DesignImGuiUi.hpp). Off = the wx tree.
-    // Open the right-click offer as an ImGui popup at a SCREEN position.
+    // The left panel drawn with ImGui at the canvas's left edge (see DesignImGuiUi.hpp).
     DesignSidebarOverlay& sidebar_overlay() { return m_sidebar; }
     void set_sidebar_overlay(bool on) { m_sidebar_on = on; request_repaint(); }
     bool sidebar_overlay_on() const { return m_sidebar_on; }

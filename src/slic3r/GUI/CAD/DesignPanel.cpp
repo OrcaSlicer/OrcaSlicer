@@ -538,11 +538,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
             set_status(StatusKind::Info, _L("Normal to the sketch plane"));
         }
     };
-    m_keys_sketch['I'] = [this] {   // the grid magnet: points snap to the grid, or move freely
-        m_grid_magnet = !m_grid_magnet;
-        push_grid_snap();
-        set_status(StatusKind::Info, m_grid_magnet ? _L("Snap to grid: on (Shift bypasses it for one click)") : _L("Snap to grid: off"));
-    };
+    m_keys_sketch['I'] = [this] { toggle_grid_magnet(); };
     m_keys_sketch['J'] = [this] {   // dimensions: number <-> the variable behind it
         if (!m_viewport) return;
         DesignSketchTool* t = &m_viewport->mcp_sketch_tool();
@@ -552,21 +548,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                                                         : _L("Dimensions show their variables — none in this sketch is bound to one yet"));
         m_viewport->request_repaint();
     };
-    m_keys_sketch['Q'] = [this] {
-        // With geometry selected, Q converts THAT geometry (6zic) — the reading
-        // everyone arrives with from other sketchers. With nothing selected it keeps its
-        // old meaning: arm construction for whatever you draw next.
-        if (m_viewport && m_viewport->is_sketching() && m_viewport->sketch_is_selecting() &&
-            m_viewport->toggle_sketch_construction_selection() > 0) {
-            set_status(_L("Converted the selection between construction and real geometry"));
-            return;
-        }
-        if (m_construction) {
-            m_construction->SetValue(!m_construction->GetValue());
-            if (m_viewport && m_viewport->is_sketching())
-                m_viewport->set_sketch_construction(m_construction->GetValue());
-        }
-    };
+    m_keys_sketch['Q'] = [this] { toggle_construction(); };
 
     // Shift+letter encoder for the feature-tool shortcuts (registered via FeatVar::key below,
     // and explicitly for the standalone feature buttons).
@@ -5315,7 +5297,6 @@ void DesignPanel::on_import_mesh()
             Model model = Model::read_from_file(path);
             for (const ModelObject* o : model.objects) {
                 TriangleMesh m = o->mesh();
-                if (!o->instances.empty()) m.transform(o->instances.front()->get_transformation().get_matrix());
                 for (TriangleMesh& piece : m.split()) parts.push_back(std::move(piece));
             }
         } catch (const std::exception& e) {
@@ -13151,13 +13132,10 @@ void DesignPanel::wire_topbar()
     b.docs.push_back({"design_undo", _u8L("Undo (Ctrl+Z)"), later([this] { do_undo_redo(false); }), [this] { return menu_can_undo_redo(false); }});
     b.docs.push_back({"design_redo", _u8L("Redo (Ctrl+Y)"), later([this] { do_undo_redo(true); }),  [this] { return menu_can_undo_redo(true); }});
     b.docs.push_back({"fc_sk_grid_magnet", _u8L("Snap to grid — points land on the grid (I; Shift bypasses it for one click)"),
-                      later([this] {
-                          m_grid_magnet = !m_grid_magnet;
-                          if (m_grid_magnet && m_grid_snap) m_grid_snap->SetValue(true);   // show the grid it snaps to
-                          push_grid_snap();
-                          set_status(StatusKind::Info, m_grid_magnet ? _L("Snap to grid: on (Shift bypasses it for one click)") : _L("Snap to grid: off"));
-                      }),
-                      nullptr, [this] { return m_grid_magnet; }});
+                      later([this] { toggle_grid_magnet(); }), nullptr, [this] { return m_grid_magnet; }});
+    b.docs.push_back({"fc_sketch_toggle_construction", _u8L("Construction — draw construction geometry, or convert the selection (Q)"),
+                      later([this] { toggle_construction(); }), [this] { return sketch_map_applies(); },
+                      [this] { return m_construction && m_construction->GetValue(); }});
     // The view actions of the wx row. In a sketch they are greyed, as the row hid them.
     auto modelling = [this] { return !sketch_map_applies(); };
     b.docs.push_back({"toolbar_flatten", _u8L("Place on Face (F) — lay the picked face on the bed"),
@@ -13214,7 +13192,6 @@ void DesignPanel::wire_sidebar()
         const std::string w = cfg->get("design_sidebar_width");
         if (!w.empty()) sb.width_px = float(std::clamp(std::atof(w.c_str()), 240.0, 900.0));
         sb.on_width = [cfg](float px) { cfg->set("design_sidebar_width", wxString::Format("%.0f", px).ToStdString()); };
-        if (m_imgui_tree) set_imgui_tree(false);   // the floating tree is this panel's tree: one of them
         for (DesignRowList* l : {m_tree, m_parts}) {     // a rename opens in ImGui, not in the hidden wx list
             if (l == nullptr) continue;
             l->on_begin_rename = [this, l](int row, const wxString& text) {
@@ -13241,6 +13218,30 @@ void DesignPanel::set_imgui_tree(bool on)
     };
     m_viewport->set_tree_overlay(on);
     if (m_tree_box) m_tree_box->Show(!on);
+}
+
+void DesignPanel::toggle_grid_magnet()
+{
+    m_grid_magnet = !m_grid_magnet;
+    if (m_grid_magnet && m_grid_snap) m_grid_snap->SetValue(true);   // show the grid it snaps to
+    push_grid_snap();
+    set_status(StatusKind::Info, m_grid_magnet ? _L("Snap to grid: on (Shift bypasses it for one click)") : _L("Snap to grid: off"));
+}
+
+// With geometry selected, convert THAT geometry (6zic) — the reading everyone arrives with from other sketchers. With nothing
+// selected, arm or disarm construction for whatever is drawn next.
+void DesignPanel::toggle_construction()
+{
+    if (m_viewport && m_viewport->is_sketching() && m_viewport->sketch_is_selecting() &&
+        m_viewport->toggle_sketch_construction_selection() > 0) {
+        set_status(_L("Converted the selection between construction and real geometry"));
+        return;
+    }
+    if (m_construction) {
+        m_construction->SetValue(!m_construction->GetValue());
+        if (m_viewport && m_viewport->is_sketching())
+            m_viewport->set_sketch_construction(m_construction->GetValue());
+    }
 }
 
 void DesignPanel::push_grid_snap()

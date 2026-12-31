@@ -883,9 +883,8 @@ private:
     wxScrolledWindow* m_form{nullptr};
     DesignCanvas*     m_viewport{nullptr};
 
-    // Below the toolbar, m_form docks beside the viewport column like Prepare's sidebar: it can
-    // move to the other side, float, be resized and be collapsed, and the layout is kept between
-    // sessions.
+    // m_form is never shown: the left panel is drawn on the canvas from the card models (DesignSidebarMirror.cpp). It can be
+    // resized and collapsed, and both are kept between sessions.
     bool     m_sidebar_collapsed{false};
     bool     m_laid_out{false};   // the tab has been shown, so the panel has its size
     void collapse_sidebar(bool collapse);
@@ -928,6 +927,8 @@ private:
     wxSpinCtrlDouble* m_grid_step{nullptr};      // snap step, mm (persisted)
     bool              m_grid_magnet{false};      // points snap to the grid, shown or not (persisted; the I key)
     void              push_grid_snap();          // spin/check -> viewport + config
+    void              toggle_grid_magnet();      // the I key and the magnet button
+    void              toggle_construction();     // the Q key and the Construction button
     // Feature tree on the canvas (ImGui) instead of the side panel's wx list. The wx list stays alive,
     // hidden, as the selection model: the overlay emits events that call the same handlers.
     void              set_imgui_tree(bool on);
@@ -937,8 +938,8 @@ private:
     // The row above the viewport (document actions, toolbox, Commit, Confirm / Cancel), drawn on the canvas with ImGui in
     // place of the wx row, which stays hidden and holds the grid and construction values.
     void              wire_topbar();
-    // The left panel drawn with ImGui at the canvas's left edge: a view over this panel's wx form, which stays alive (hidden)
-    // as the model, so every handler runs as before (DesignSidebarMirror.cpp).
+    // The left panel drawn with ImGui at the canvas's left edge, from the panel's card models and row lists
+    // (DesignSidebarMirror.cpp). m_form is hidden and only receives the events a changed field sends.
     void              wire_sidebar();
     void              draw_sidebar_imgui();
     void              mirror_card(CardModel& card, SidebarCtx& cx);
@@ -951,8 +952,6 @@ private:
     // Is this verb usable right now, and if not why: ONE rule for the top bar, the palette and the offer.
     DesignTopBar::VerbState verb_state(const struct DesignTool& v) const;
     void              wire_palette();   // the Ctrl+K command box: items, runner, recents
-    // The right-click offer as an ImGui popup instead of a wx menu (item 3). False = not handled:
-    // the caller falls back to the wx menu (the Mate palette's hover ghosts live there).
     void              start_sketch3d();          // free 3D curve: click points, Tab cycles the working plane
     NumField* m_move_dx{nullptr};        // Move/Rotate card: world translation
     NumField* m_move_dy{nullptr};

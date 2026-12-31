@@ -143,12 +143,15 @@ under its file's name, since `Plater::load_project()` counts a loaded recipe as 
 
 The tab's interface is drawn with ImGui on the 3D canvas (`DesignImGuiUi.*`):
 
-- **Top bar.** The document actions, undo and redo, the grid switches and step, the view actions (Place on Face,
+- **Top bar.** The document actions, undo and redo, the grid switches and step, Construction, the view actions (Place on Face,
   Section View, Flip Section), one split button per tool group of `DesignRibbonTable.hpp`, Commit to Plate, and the
   open tool's Confirm / Cancel. The table is derived from the offer, so a new verb reaches the bar without being
   listed again.
 - **Left panel.** Full height under the top bar, resizable and collapsible: the tool cards, the Feature tree with its
   Origin and Bed rows, the Bodies list and the Variables table (`DesignSidebarMirror.cpp`).
+- **Floating Feature tree.** "Draw the tree on the canvas" in a row's menu moves the tree out of the left panel into its
+  own window on the canvas. It has the history (rollback) bar, rows that drag to reorder, and Ctrl / Shift selection of
+  several rows. Docking it back returns it to the panel. The choice is kept between sessions.
 - **Command palette** (`Ctrl+K`), and the pick list for overlapping candidates.
 
 A card's values are held in its `CardModel` (`DesignCardModel.hpp`): a title and rows of label and field, with the

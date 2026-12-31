@@ -1154,10 +1154,12 @@ void MenuFactory::append_menu_item_edit_in_design(wxMenu* menu)
             for (const auto& [obj_idx, inst_idxs] : sel.get_content()) {
                 if (model == nullptr || obj_idx < 0 || size_t(obj_idx) >= model->objects.size()) continue;
                 const ModelObject* o = model->objects[size_t(obj_idx)];
-                if (o->instances.empty()) continue;
-                TriangleMesh m = o->mesh();
-                m.transform(o->instances.front()->get_transformation().get_matrix());
-                for (TriangleMesh& piece : m.split()) parts.push_back(std::move(piece));
+                for (const int inst_idx : inst_idxs) {   // the selected copies only: mesh() has every copy in it
+                    if (inst_idx < 0 || size_t(inst_idx) >= o->instances.size()) continue;
+                    TriangleMesh m = o->raw_mesh();
+                    o->instances[size_t(inst_idx)]->transform_mesh(&m);
+                    for (TriangleMesh& piece : m.split()) parts.push_back(std::move(piece));
+                }
             }
             if (parts.empty()) return;
             wxGetApp().mainframe->select_tab(wxString(TAB_ID_DESIGN));
