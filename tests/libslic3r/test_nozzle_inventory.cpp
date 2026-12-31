@@ -83,6 +83,44 @@ TEST_CASE("P3C system presets seed seven normal Standard slots of their variant"
     check_same_slots(bundle.nozzle_inventory.slots(0), ExtruderSlots(7, {diameter, nvtStandard, NozzleSlotStatus::Normal}));
 }
 
+TEST_CASE("A custom H3C rack survives a printer switch and a fresh session", "[NozzleInventory][H3C]")
+{
+    AppConfig history;
+    const std::string name = "Bambu Lab H3C 0.4 nozzle";
+    const auto select_h3c = [&](PresetBundle &bundle) {
+        const std::string path = std::string(PROFILES_DIR) + "/BBL/machine/" + name + ".json";
+        DynamicPrintConfig config;
+        std::string error;
+        REQUIRE(bundle.resolve_preset_config(config, Preset::TYPE_PRINTER, path,
+                                             ForwardCompatibilitySubstitutionRule::Enable, error));
+        REQUIRE(error.empty());
+        bundle.printers.load_preset("", name, config, true);
+        bundle.load_remembered_nozzle_volume_types(history);
+    };
+    PresetBundle bundle;
+    bundle.nozzle_inventory.set_history(&history);
+    select_h3c(bundle);
+    auto slots = bundle.nozzle_inventory.slots(0);
+    REQUIRE(slots.size() == 9);
+    REQUIRE(slots[7].volume_type == nvtTPU285);
+    std::swap(slots[2], slots[7]);
+    slots[4] = {};
+    bundle.nozzle_inventory.user_set_slots(0, slots);
+    bundle.remember_nozzle_volume_types(history);
+    select_rack(bundle);
+    bundle.load_remembered_nozzle_volume_types(history);
+    REQUIRE(bundle.nozzle_inventory.slots(0).size() == 7);
+    REQUIRE(bundle.printers.select_preset_by_name(name, true));
+    bundle.load_remembered_nozzle_volume_types(history);
+    check_same_slots(bundle.nozzle_inventory.slots(0), slots);
+    bundle.remember_nozzle_volume_types(history);
+
+    PresetBundle restarted;
+    restarted.nozzle_inventory.set_history(&history);
+    select_h3c(restarted);
+    check_same_slots(restarted.nozzle_inventory.slots(0), slots);
+}
+
 TEST_CASE("Reloading a rack keeps ordered defaults until a manual or synced inventory replaces them", "[NozzleInventory]")
 {
     AppConfig history;
