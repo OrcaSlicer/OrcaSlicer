@@ -561,6 +561,35 @@ TEST_CASE("A cyclic Type 2 tower reserves the outgoing ram in each nozzle's own 
     CHECK_THAT(estimate, WithinAbs(tower.depth, 1e-4));
 }
 
+TEST_CASE("A stepped tower waits for the interface boost on the incoming heater with tower waiting off",
+          "[ExtruderLayerHeight][WipeTower][Regression]")
+{
+    const bool early_cooldown = GENERATE(false, true);
+    const bool template_wait = GENERATE(false, true);
+    CAPTURE(early_cooldown, template_wait);
+    auto config = layer_config(3);
+    config.set_deserialize_strict({
+        {"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}, {"prime_tower_width", "30"},
+        {"wipe_tower_x", "60"}, {"wipe_tower_y", "60"}, {"single_extruder_multi_material", "0"},
+        {"filament_map", "1,2,3"}, {"extruder_layer_height", "0.1,0.2,0.2"},
+        {"wait_for_temp_on_wipe_tower", "0"}, {"enable_tower_interface_features", "1"},
+        {"enable_tower_interface_cooldown_during_tower", early_cooldown ? "1" : "0"},
+        {"filament_tower_interface_print_temp", "0,0,240"}, {"nozzle_temperature", "215,215,215"},
+        {"nozzle_temperature_initial_layer", "215,215,215"},
+        {"change_filament_gcode", template_wait ? "T[next_extruder]\nM109 S[new_filament_temp] T[next_extruder]\n" : "T[next_extruder]\n"},
+        {"gcode_comments", "1"}
+    });
+    const std::string output = slice_with_object_overrides(
+        {make_cube(8., 8., 1.3), make_cube(8., 8., 1.3)}, config, {{{"extruder", 1}}, {{"extruder", 3}}});
+    REQUIRE(output.find("Clear stepped tower surface") != std::string::npos);
+    const size_t boost = output.find("M109 S240 T2");
+    REQUIRE(boost != std::string::npos);
+    const size_t end = output.find("; CP TOOLCHANGE END", boost);
+    REQUIRE(end != std::string::npos);
+    CHECK(output.find("M104 S215 T2", boost) < end);
+    CHECK(output.find("M109 S240 T2", boost + 1) > end);
+}
+
 TEST_CASE("One prime tower uses per-tool heights on a fine object grid", "[ExtruderLayerHeight][WipeTower]")
 {
     const bool mixed_nozzles = GENERATE(false, true);

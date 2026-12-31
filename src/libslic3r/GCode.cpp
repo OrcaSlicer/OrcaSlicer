@@ -2033,8 +2033,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             // wrote -- physical, translated by GCodeWriter::set_temperature -- not the logical
             // id the temperature lookups above use. Matching on the logical id would leave the
             // blocking M109 in place and silently defeat the tower interface temperature.
-            // (The sibling scan further down reads WipeTower2 output, whose set_extruder_temp
-            // emits no T at all, so it is deliberately left alone.)
+            // The sibling scan below also uses physical heater ids for WipeTower2 output.
             const int heater_id = imex_physical_heater_for(
                 gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
             const std::string t_token = " T" + std::to_string(heater_id);
@@ -2090,8 +2089,24 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             toolchange_gcode_str.swap(out);
         }
 
-        if (toolchange_temp_override > 0 && interface_temp > 0) {
-            const std::string t_token = " T" + std::to_string(new_extruder_id);
+        // On a stepped tower the toolchange template may only select the incoming tool.
+        // Keep the tower's own interface wait unless the template already waited for that heater.
+        bool strip_interface_wait = !tcr.independent_column;
+        if (tcr.independent_column && interface_temp > 0 && !WipeTower2::wait_for_temp_enabled(gcodegen.m_config)) {
+            const int heater = imex_physical_heater_for(
+                gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
+            GCodeReader reader;
+            reader.parse_buffer(toolchange_gcode_str, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+                float target, tool;
+                if (line.cmd_is("M109") && (line.has_value('S', target) || line.has_value('R', target)) &&
+                    target == interface_temp && (!line.has_value('T', tool) || tool == heater))
+                    strip_interface_wait = true;
+            });
+        }
+        if (toolchange_temp_override > 0 && interface_temp > 0 && strip_interface_wait) {
+            const int heater_id = imex_physical_heater_for(
+                gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
+            const std::string t_token = " T" + std::to_string(heater_id);
             std::string out;
             out.reserve(tcr_rotated_gcode.size());
             size_t pos = 0;

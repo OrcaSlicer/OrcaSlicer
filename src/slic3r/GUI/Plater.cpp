@@ -617,7 +617,7 @@ static wxColour extruder_group_chip_bg()
 
 // Interactive title row for the sidebar extruder cards: "<title> ( <count> ) [edit]". The count shows the
 // extruder's physical nozzle count on multi-nozzle printers (hidden elsewhere, SetCount(-1)), and the
-// trailing button opens the manual nozzle-count editor when enabled (a plain dot otherwise).
+// trailing button opens the manual nozzle-count editor and is hidden when there is no count or it can't be edited.
 class HoverLabel : public wxPanel
 {
 public:
@@ -649,6 +649,7 @@ public:
 
         m_hover_btn = new ScalableButton(this, wxID_ANY, "edit_12px", wxEmptyString, FromDIP(wxSize(12,12)), wxDefaultPosition, wxBU_EXACTFIT | wxNO_BORDER, false, 12);
         m_hover_btn->SetBackgroundColour(extruder_group_chip_bg());
+        m_hover_btn->Hide();
         m_hover_btn->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](auto &evt) {
             if (m_enabled && m_hover_on_click)
                 m_hover_on_click();
@@ -670,7 +671,8 @@ public:
     void EnableEdit(bool enable)
     {
         m_enabled = enable;
-        //m_hover_btn->SetBitmap_(enable ? "edit_12px" : "dot"); // it causes crash if icon sizes not matches
+        UpdateEditButton();
+        UpdateSizing();
     }
 
     void SetOnHoverClick(std::function<void()> on_click) { m_hover_on_click = std::move(on_click); }
@@ -681,14 +683,13 @@ public:
             m_count->Hide();
             m_brace_left->Hide();
             m_brace_right->Hide();
-            m_hover_btn->Hide();
         } else {
             m_count->SetLabel(wxString::Format("%d", count));
             m_count->Show();
             m_brace_left->Show();
             m_brace_right->Show();
-            m_hover_btn->Show();
         }
+        UpdateEditButton();
         UpdateSizing();
     }
 
@@ -716,6 +717,8 @@ public:
     }
 
 private:
+    void UpdateEditButton() { m_hover_btn->Show(m_enabled && m_count->IsShown()); }
+
     // Content changed: the cached best size (ours and, transitively, our ancestors') is stale,
     // and the parent must re-lay this row or the sizer keeps allocating the old width.
     void UpdateSizing()
