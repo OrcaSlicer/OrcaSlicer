@@ -1198,6 +1198,8 @@ void AuxiliaryPanel::update_all_cover()
      int selected = evt.GetInt();
      if (selected >= 0 && selected < license_list.size()) {
          ensure_model_info()->license = license_list[selected];
+         // Metadata edits are outside the undo stack; notify the save/close tracker too.
+         Slic3r::put_other_changes();
          wxGetApp().plater()->set_plater_dirty(true);
      }
  }
@@ -1212,6 +1214,7 @@ void DesignerPanel::on_input_enter_designer(wxCommandEvent &evt)
 { 
     auto text  = evt.GetString();
     wxGetApp().plater()->model().SetDesigner(std::string(text.ToUTF8().data()), "");
+    Slic3r::put_other_changes();
     wxGetApp().plater()->set_plater_dirty(true);
 }
 
@@ -1219,6 +1222,7 @@ void DesignerPanel::on_input_enter_model(wxCommandEvent &evt)
 {
     auto text   = evt.GetString();
     ensure_model_info()->model_name = std::string(text.ToUTF8().data());
+    Slic3r::put_other_changes();
     wxGetApp().plater()->set_plater_dirty(true);
 }
 
@@ -1226,6 +1230,7 @@ void DesignerPanel::on_input_enter_description(wxCommandEvent &evt)
 {
     auto text   = evt.GetString();
     ensure_model_info()->description = std::string(text.ToUTF8().data());
+    Slic3r::put_other_changes();
     wxGetApp().plater()->set_plater_dirty(true);
 }
 
