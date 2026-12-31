@@ -399,7 +399,7 @@ std::vector<Preference> build_table()
     t.number("preview_dim_previous_layers_brightness", L("Dimmed layer brightness"), 0, 99,
              {L("How brightly the dimmed layers are rendered when \"Dim lower layers\" is enabled.\n"
                 "99% is barely darkened, 0% renders them black. Capped at 99% because 100% would be the same as disabling the option.")})
-        .unit = L("%");
+        .unit = "%";
 
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));
@@ -471,6 +471,16 @@ std::vector<Preference> build_table()
              {L("Set the action that dragging the middle mouse button should perform.")});
     t.choice("right_mouse_drag_action", L("Right Mouse Drag"), drag_actions,
              {L("Set the action that dragging the right mouse button should perform.")});
+
+    //// CONTROL > Infill rotation template
+    t.section(kControl, L("Infill rotation template"));
+    t.checkbox("decimal_separator_corrector", L("Decimal separator corrector"),
+               {L("Enable decimal separator corrector. Replaces the comma with a mandatory period in number separators. It is used in "
+                  "the infill rotation template to ensure correct input before making a destructive change. To reduce input errors, it "
+                  "is recommended to use a comma + space as a number separator in the list. ")});
+    t.checkbox("keyboard_layout_corrector", L("Keyboard layout corrector"),
+               {L("Enable the keyboard layout corrector. It is used in the infill rotation template to ensure correct input before "
+                  "making a destructive change. This is not required for users who use a keyboard with a Latin layout.")});
 
     //// GRAPHICS > General
     t.section(kGraphics, L("General"));

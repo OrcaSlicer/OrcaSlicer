@@ -15,6 +15,8 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCode/SpareBlocks.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -796,7 +798,7 @@ std::string feature(ExtrusionRole role) { return "; FEATURE: " + ExtrusionEntity
 std::string inner_wall_end() { return feature(erPerimeter) + "G1 X12 Y12 E0.1\nG1 X30 Y12 E1\n"; }
 
 // Streams G-code through the processor as an export does and returns its moves.
-std::vector<GCodeProcessorResult::MoveVertex> process_stream(const std::string &gcode)
+GCodeProcessorResult::Moves process_stream(const std::string &gcode)
 {
     FullPrintConfig config;
     config.gcode_flavor.value = gcfMarlinFirmware;
@@ -812,15 +814,15 @@ std::vector<GCodeProcessorResult::MoveVertex> process_stream(const std::string &
     return std::move(processor.result().moves);
 }
 
-std::vector<GCodeProcessorResult::MoveVertex> seams_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+GCodeProcessorResult::Moves seams_of(const GCodeProcessorResult::Moves &moves)
 {
-    std::vector<GCodeProcessorResult::MoveVertex> seams;
+    GCodeProcessorResult::Moves seams;
     std::copy_if(moves.begin(), moves.end(), std::back_inserter(seams),
                  [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Seam; });
     return seams;
 }
 
-void check_same_seams(const std::vector<GCodeProcessorResult::MoveVertex> &actual, const std::vector<GCodeProcessorResult::MoveVertex> &expected,
+void check_same_seams(const GCodeProcessorResult::Moves &actual, const GCodeProcessorResult::Moves &expected,
                       float tolerance)
 {
     REQUIRE_FALSE(expected.empty());
@@ -966,13 +968,13 @@ TEST_CASE("A reset processor does not keep the previous G-code's pressure advanc
     const auto is_extrusion = [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; };
     const std::string square = "M83\nG90\nG1 X10 Y10 Z0.2 F12000\nG1 X50 Y10 E2 F3000\nG1 X50 Y50 E2\nG1 X10 Y50 E2\nG1 X10 Y10 E2\n";
 
-    const std::vector<GCodeProcessorResult::MoveVertex> with_pa = process("M900 K0.05\n" + square);
+    const GCodeProcessorResult::Moves with_pa = process("M900 K0.05\n" + square);
     REQUIRE(std::any_of(with_pa.begin(), with_pa.end(), is_extrusion));
     for (const GCodeProcessorResult::MoveVertex &move : with_pa)
         if (is_extrusion(move))
             CHECK_THAT(move.pressure_advance, Catch::Matchers::WithinAbs(0.05, 1e-6));
 
-    const std::vector<GCodeProcessorResult::MoveVertex> without_pa = process(square);
+    const GCodeProcessorResult::Moves without_pa = process(square);
     REQUIRE(std::any_of(without_pa.begin(), without_pa.end(), is_extrusion));
     for (const GCodeProcessorResult::MoveVertex &move : without_pa)
         CHECK(move.pressure_advance == 0.0f);
@@ -1231,7 +1233,7 @@ TEST_CASE("A cube on the 64th nozzle of a 64-nozzle printer slices, and fails th
 namespace {
 
 // Streams G-code through the processor for a Klipper printer and returns its moves.
-std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::string &gcode)
+GCodeProcessorResult::Moves process_klipper_stream(const std::string &gcode)
 {
     FullPrintConfig config;
     config.gcode_flavor.value = gcfKlipper;
@@ -1245,9 +1247,9 @@ std::vector<GCodeProcessorResult::MoveVertex> process_klipper_stream(const std::
     return std::move(processor.result().moves);
 }
 
-std::vector<GCodeProcessorResult::MoveVertex> extrusions_of(const std::vector<GCodeProcessorResult::MoveVertex> &moves)
+GCodeProcessorResult::Moves extrusions_of(const GCodeProcessorResult::Moves &moves)
 {
-    std::vector<GCodeProcessorResult::MoveVertex> extrusions;
+    GCodeProcessorResult::Moves extrusions;
     std::copy_if(moves.begin(), moves.end(), std::back_inserter(extrusions),
                  [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; });
     return extrusions;
@@ -1599,6 +1601,47 @@ TEST_CASE("Two processors with different machines write their own time lines", "
     CHECK(bambu_out.find("; estimated printing time (normal mode) = ") == std::string::npos);
     CHECK(generic_out.find("; estimated printing time (normal mode) = ") != std::string::npos);
     CHECK(generic_out.find("; model printing time: ") == std::string::npos);
+}
+
+TEST_CASE("Remaining time runs down to the end when arcs follow a move that is not a G1 line", "[GCodeProcessor][ArcFitting][Regression]")
+{
+    // The M73 lines are placed by counting moves, and an arc counts once per chord. A move the estimate makes
+    // up for another command has no G1 line, so counting it would shift every arc after it.
+    const auto [flavor, not_g1] = GENERATE(table<GCodeFlavor, std::string>({
+        { gcfMarlinLegacy, "" },
+        { gcfMarlinLegacy, ";VG1 E4 F200\n" },
+        { gcfMarlinLegacy, "G10\nG11\n" },
+        { gcfKlipper, "SAVE_GCODE_STATE NAME=park\nG1 X50 Y50 F3000\nRESTORE_GCODE_STATE NAME=park MOVE=1\n" },
+    }));
+    CAPTURE(not_g1);
+
+    // Half circles with a varying number of straight moves between them, ending with an arc.
+    const std::string arc   = "G2 X20 Y0 I10 J0 E1 F1200\n";
+    std::string       gcode = "G90\nM83\nG1 X10 Y10 Z0.2 F3000\n" + not_g1 + "G91\n";
+    for (int i = 0; i < 60; ++i) {
+        gcode += arc;
+        for (int line = 0; line < i % 7; ++line)
+            gcode += "G1 X-10 E0.5\n";
+    }
+    gcode += arc;
+
+    ScopedTemporaryFile file(".gcode");
+    std::ofstream(file.string(), std::ios::binary) << gcode;
+    FullPrintConfig config;
+    config.gcode_flavor.value = flavor;
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(flavor != gcfKlipper));
+    processor.apply_config(config);
+    processor.initialize(file.string());
+    processor.initialize_result_moves();
+    processor.process_buffer(gcode);
+    processor.finalize(true);
+
+    const std::string out  = read_text_file(file.string());
+    const size_t      last = out.rfind("M73 P");
+    REQUIRE(last != std::string::npos);
+    // The last arc ends the print. The percentage is rounded down.
+    CHECK(std::stoi(out.substr(last + 5)) >= 99);
 }
 
 TEST_CASE("A processor nobody configured answers as a Bambu printer", "[GCodeProcessor][Machine]")
@@ -2315,4 +2358,36 @@ TEST_CASE("Line overhang profiles stop at the first move that does not continue 
     REQUIRE(result.moves.back().type == EMoveType::Extrude);
     CHECK(result.moves.back().overhang_profile_id == 0);
     CHECK_THAT(result.moves.back().overhang_percentage, Catch::Matchers::WithinAbs(100.0, 1e-6));
+}
+
+TEST_CASE("Parsed G-code gives the same moves with and without prepared memory", "[GCodeProcessor]")
+{
+    std::string gcode = "G90\nM83\nG1 X0 Y0 Z0.2 F6000\n";
+    for (int i = 0; i < 10000; ++i)
+        gcode += "G1 X" + std::to_string(i % 2 * 20) + " Y" + std::to_string(i % 100) + " E1\n";
+
+    GCodeProcessor plain;
+    plain.apply_config(FullPrintConfig());
+    plain.initialize_result_moves();
+    plain.process_buffer(gcode);
+
+    // Fewer blocks than the moves need, so some are allocated the usual way.
+    SpareBlocks spare(GCodeProcessorResult::MOVES_PER_BLOCK * sizeof(GCodeProcessorResult::MoveVertex));
+    spare.prepare(2);
+    REQUIRE(spare.size() == 2);
+    GCodeProcessor prepared;
+    prepared.apply_config(FullPrintConfig());
+    prepared.initialize_result_moves();
+    std::vector<GCodeProcessor::ExtrusionMass> masses;
+    prepared.process_buffer(GCodeReader::ParsedBuffer(gcode), masses, &spare);
+    CHECK(spare.size() == 0);
+    CHECK(SpareBlocks::current == nullptr);
+
+    const GCodeProcessorResult::Moves &expected = plain.get_result().moves;
+    const GCodeProcessorResult::Moves &moves    = prepared.get_result().moves;
+    REQUIRE(expected.size() > 2 * GCodeProcessorResult::MOVES_PER_BLOCK);
+    REQUIRE(moves.size() == expected.size());
+    CHECK(std::equal(moves.begin(), moves.end(), expected.begin(), [](const auto &l, const auto &r) {
+        return l.type == r.type && l.position == r.position && l.actual_feedrate == r.actual_feedrate && l.time == r.time;
+    }));
 }

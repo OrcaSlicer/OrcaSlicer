@@ -35,6 +35,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_adapters.hpp>
+#include <Eigen/Geometry>
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
@@ -47,12 +48,14 @@
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/IntersectionPoints.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SVG.hpp"
 #include "libslic3r/libslic3r.h"
 
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 
@@ -763,6 +766,7 @@ TEST_CASE("Infill rotation template without operators cycles through its angles"
 {
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
         {"0,90", {0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90}},
+        {" 0, 90", {0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90}},
         {"0,45,90", {0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45, 90, 0, 45}},
     }));
     check_rotate_template(rotate_template, expected);
@@ -880,11 +884,12 @@ TEST_CASE("Infill rotation template range can be a height in mm, cm, m, feet, in
         {"+90/0.2cm", turn_9_per_layer},
         {"+90/0.002m", turn_9_per_layer},
         {"+90/50%", turn_9_per_layer},
-        // 0.01' is 3.048mm and 0.1" is 2.54mm, which do not end on a layer.
+        // 0.01' is 3.048mm and 0.1" is 2.54mm, which do not end on a layer. The layer that crosses the end
+        // of a range stops at 90, and the next range starts at the exact height.
         {"+90/0.01'", {5.91, 11.81, 17.72, 23.62, 29.53, 35.43, 41.34, 47.24, 53.15, 59.06,
-                       64.96, 70.87, 76.77, 82.68, 88.58, 95.91, 101.81, 107.72, 113.62, 119.53}},
+                       64.96, 70.87, 76.77, 82.68, 88.58, 90, 100.39, 106.30, 112.20, 118.11}},
         {"+90/0.1\"", {7.09, 14.17, 21.26, 28.35, 35.43, 42.52, 49.61, 56.69, 63.78, 70.87,
-                       77.95, 85.04, 92.13, 97.09, 104.17, 111.26, 118.35, 125.43, 132.52, 139.61}},
+                       77.95, 85.04, 90, 99.21, 106.30, 113.39, 120.47, 127.56, 134.65, 141.73}},
     }));
     check_rotate_template(rotate_template, expected);
 }
@@ -917,10 +922,10 @@ TEST_CASE("Infill rotation template B and T counts take the bottom and top shell
     check_rotate_template(rotate_template, expected);
 }
 
-TEST_CASE("Infill rotation template range that would end above the object is squeezed into the layers left", "[Fill][RotateTemplate]")
+TEST_CASE("Infill rotation template range that would end above the object keeps its step in the layers left", "[Fill][RotateTemplate]")
 {
-    // Turns 30 degrees over every 3 layers, and the full 30 over the 2 layers left at the top.
-    check_rotate_template("+10B", {10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 195, 210});
+    // Turns 30 degrees over every 3 layers, and 10 degrees per layer over the 2 layers left at the top.
+    check_rotate_template("+10B", {10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200});
 }
 
 TEST_CASE("Infill rotation template star count repeats an instruction", "[Fill][RotateTemplate]")
@@ -945,6 +950,368 @@ TEST_CASE("Infill rotation template exclamation mark runs an instruction once", 
         {"0!, +10, +20", {0, 10, 30, 40, 60, 70, 90, 100, 120, 130, 150, 160, 180, 190, 210, 220, 240, 250, 270, 280}},
     }));
     check_rotate_template(rotate_template, expected);
+}
+
+TEST_CASE("Infill rotation template sets an absolute angle", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
+        {"_45", std::vector<double>(20, -45.)},
+        {"A_45", std::vector<double>(20, -45.)},
+        {"A.5", std::vector<double>(20, 0.5)},
+        // The zero before X is an angle, not the start of a hexadecimal number.
+        {"0X5,90X_5", {0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90, 0, 90}},
+        {"_45!, +10", {-45, -35, -25, -15, -5, 5, 15, 25, 35, 45, 55, 65, 75, 85, 95, 105, 115, 125, 135, 145}},
+    }));
+    check_rotate_template(rotate_template, expected);
+}
+
+TEST_CASE("Infill rotation template fraction is a share of a half turn or of a full turn with a percent", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
+        {"A1:2", std::vector<double>(20, 90.)},
+        {"1:2", std::vector<double>(20, 90.)},
+        {"1:2%", std::vector<double>(20, 180.)},
+        {"A1:8%", std::vector<double>(20, 45.)},
+        {"+1:1", {180, 360, 540, 720, 900, 1080, 1260, 1440, 1620, 1800, 1980, 2160, 2340, 2520, 2700, 2880, 3060, 3240, 3420, 3600}},
+        {"+1:2", {90, 180, 270, 360, 450, 540, 630, 720, 810, 900, 990, 1080, 1170, 1260, 1350, 1440, 1530, 1620, 1710, 1800}},
+        {"+1:5%", {72, 144, 216, 288, 360, 432, 504, 576, 648, 720, 792, 864, 936, 1008, 1080, 1152, 1224, 1296, 1368, 1440}},
+        {"_3:5%", std::vector<double>(20, -216.)},
+        {"+:2", {90, 180, 270, 360, 450, 540, 630, 720, 810, 900, 990, 1080, 1170, 1260, 1350, 1440, 1530, 1620, 1710, 1800}},    }));
+    check_rotate_template(rotate_template, expected);
+}
+
+TEST_CASE("Infill rotation template M, C, O and o joints shape the turn over the range", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
+        // // \ turns the angle like /, it only rounds the multiline count differently.
+        // {"+90\\10", turn_9_per_layer},
+        // M holds the middle angle of each range, and | is the same.
+        {"+90M5", {45, 45, 45, 45, 45, 135, 135, 135, 135, 135, 225, 225, 225, 225, 225, 315, 315, 315, 315, 315}},
+        {"+90|5", {45, 45, 45, 45, 45, 135, 135, 135, 135, 135, 225, 225, 225, 225, 225, 315, 315, 315, 315, 315}},
+        // Half of a circle: sqrt(1 - (2x - 1)^2).
+        {"+90C10", {54, 72, 82.49, 88.18, 90, 88.18, 82.49, 72, 54, 0,
+                    144, 162, 172.49, 178.18, 180, 178.18, 172.49, 162, 144, 90}},
+        {"+90C-10", {36, 18, 7.51, 1.82, 0, 1.82, 7.51, 18, 36, 90,
+                     126, 108, 97.51, 91.82, 90, 91.82, 97.51, 108, 126, 180}},
+        // Vertical cosine wave: (cos(2 pi x) + 1) / 2.
+        {"+90O10", {81.40, 58.90, 31.10, 8.60, 0, 8.60, 31.10, 58.90, 81.40, 90,
+                    171.40, 148.90, 121.10, 98.60, 90, 98.60, 121.10, 148.90, 171.40, 180}},
+        // Vertical sine wave: (sin(2 pi x) + 1) / 2.
+        {"+90o10", {71.45, 87.80, 87.80, 71.45, 45, 18.55, 2.20, 2.20, 18.55, 45,
+                    161.45, 177.80, 177.80, 161.45, 135, 108.55, 92.20, 92.20, 108.55, 135}},
+    }));
+    check_rotate_template(rotate_template, expected);
+}
+
+// The infill parameters that a template gives the 20 layers of slice_for_rotate_templates(),
+// for 15% sparse infill of one 0.45mm line.
+// The model is turned by model_angle degrees with its infill aligned to it.
+static std::vector<InfillParams> rotate_template_params(const std::string &rotate_template, double model_angle = 0.)
+{
+    Print print;
+    slice_for_rotate_templates(print, rotate_template_first_layer_height);
+    const PrintObject &object = *print.objects().front();
+    std::vector<InfillParams> params;
+    for (const Layer *layer : object.layers())
+        params.push_back(calculate_infill_position_rad(&object, layer->id(), Geometry::deg2rad(model_angle), rotate_template, 15., 1, 0.45));
+    return params;
+}
+
+TEST_CASE("Infill rotation template XY zone places the infill center", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, x, y] = GENERATE(table<std::string, double, double>({
+        {"0X10Y_5", 10., -5.},
+        // Without a height, the infill goes straight to the last value.
+        {"X10X20", 20., 0.},
+        {"0XY3", 3., 3.},
+        {"0X_Y3", 3., -3.},
+        {"0X1:4", 0.25, 0.},
+        {"0X1cm", 10., 0.},
+        {"0X1\"", 25.4, 0.},
+        // 2 line widths.
+        {"0X2&", 0.9, 0.},
+        // 10% of the 4mm object.
+        {"0X10%", 0.4, 0.},
+        // A unit does not end the command, and a value may start with its decimal point.
+        {"0X10mmY5", 10., 5.},
+        {"0X1mY5", 1000., 5.},
+        {"0X.5", 0.5, 0.},
+    }));
+    CAPTURE(rotate_template);
+    for (const InfillParams &params : rotate_template_params(rotate_template)) {
+        CHECK_THAT(params.shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(x, 0.001));
+        CHECK_THAT(params.shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(y, 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template relative XY shift moves the infill center over the range", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, x_per_layer, y_per_layer] = GENERATE(table<std::string, double, double>({
+        {"0X+1", 1., 0.},
+        {"0Y-2/10", 0., -0.2},
+        {"0X+10mm/10", 1., 0.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(x_per_layer * double(i + 1), 0.001));
+        CHECK_THAT(params[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(y_per_layer * double(i + 1), 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template x and y shifts follow the infill direction", "[Fill][RotateTemplate]")
+{
+    // The direction of the shift in degrees, and its length on every layer.
+    const auto [rotate_template, direction, per_layer] = GENERATE(table<std::string, double, double>({
+        {"30x+1", 30., 1.},
+        {"30y+1", 120., 1.},
+        {"30x-1", 210., 1.},
+        {"30x+2/10", 30., 0.2},
+        {"_30x+1", -30., 1.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        const double length = per_layer * double(i + 1);
+        const double angle  = Geometry::deg2rad(direction);
+        CHECK_THAT(params[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(length * std::cos(angle), 0.001));
+        CHECK_THAT(params[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(length * std::sin(angle), 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template shifts turn with the model when aligned to it", "[Fill][RotateTemplate]")
+{
+    const std::string rotate_template = GENERATE("0X10Y_5", "0x10y_5", "30x10", "30X2y3", "0X+1", "0y+2/10", "30X5x+1Y-2");
+    CAPTURE(rotate_template);
+    const double                    turn    = 30.;
+    const std::vector<InfillParams> plain   = rotate_template_params(rotate_template);
+    const std::vector<InfillParams> aligned = rotate_template_params(rotate_template, turn);
+    for (size_t i = 0; i < plain.size(); ++i) {
+        CAPTURE(i);
+        const Vec2d expected = Eigen::Rotation2Dd(Geometry::deg2rad(turn)) * plain[i].shift;
+        CHECK(plain[i].shift.norm() > 0.);
+        CHECK_THAT(aligned[i].shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(expected.x() * SCALING_FACTOR, 0.001));
+        CHECK_THAT(aligned[i].shift.y() * SCALING_FACTOR, Catch::Matchers::WithinAbs(expected.y() * SCALING_FACTOR, 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template spacing unit is the distance between infill lines", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, density] = GENERATE(table<std::string, double>({
+        {"0X2@", 0.15},
+        // D3: triples the lines of each group at the same distance between groups, d3: keeps the total density instead.
+        {"D3:X2@", 0.15},
+        {"d3:X2@", 0.05},
+    }));
+    CAPTURE(rotate_template);
+    // Lines of 0.45mm x 0.2mm.
+    const double distance = Flow::rounded_rectangle_extrusion_spacing(0.45f, 0.2f) / density;
+    for (const InfillParams &params : rotate_template_params(rotate_template))
+        CHECK_THAT(params.shift.x() * SCALING_FACTOR, Catch::Matchers::WithinAbs(2. * distance, 0.001));
+}
+
+TEST_CASE("Infill rotation template spacing unit sets the height of a range", "[Fill][RotateTemplate]")
+{
+    // A range as high as the distance between lines of 0.45mm x 0.2mm at 15%.
+    const std::vector<InfillParams> in_spacings = rotate_template_params("+90/1@");
+    const std::vector<InfillParams> in_mm       = rotate_template_params(
+        "+90/" + std::to_string(Flow::rounded_rectangle_extrusion_spacing(0.45f, 0.2f) / 0.15) + "mm");
+    for (size_t i = 0; i < in_mm.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(in_spacings[i].angle, Catch::Matchers::WithinAbs(in_mm[i].angle, 0.001));
+    }
+}
+
+TEST_CASE("Infill rotation template reads decimals under a decimal comma locale", "[Fill][RotateTemplate][Regression]")
+{
+    const std::string rotate_template = GENERATE("+22.5/50%", "0X1.5Y_.5", "D2.5:12.5%", "+1.5:2.5/1.5:2.5mm", "_7.5D+.5%/2.5mm");
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> expected = rotate_template_params(rotate_template);
+
+    CommaNumericLocale comma;
+    CNumericLocalesSetter restore;
+    if (!comma.apply())
+        SKIP("No locale with a decimal comma is installed");
+    REQUIRE_FALSE(is_decimal_separator_point());
+
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].angle, Catch::Matchers::WithinAbs(expected[i].angle, 0.0001));
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i].density, 0.0001));
+        CHECK(params[i].multiline == expected[i].multiline);
+        CHECK_THAT((params[i].shift - expected[i].shift).norm() * SCALING_FACTOR, Catch::Matchers::WithinAbs(0., 0.0001));
+    }
+}
+
+TEST_CASE("Infill rotation template skips a decimal point without digits", "[Fill][RotateTemplate][Regression]")
+{
+    const std::string rotate_template = GENERATE("+9.", ".+9", "+9..", "+2.5%.");
+    check_rotate_template(rotate_template, turn_9_per_layer);
+}
+
+TEST_CASE("Infill rotation template D zone sets the sparse infill density", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
+        {"D25%", std::vector<double>(20, 25.)},
+        {"D0.2", std::vector<double>(20, 20.)},
+        {"D1", std::vector<double>(20, 100.)},
+        {"d25%", std::vector<double>(20, 25.)},
+        // The / joint changes the density linearly over the range.
+        {"D20%D+40%/10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
+        {"d20%d+40%/10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
+        // The \ joint changes the line spacing linearly, so the density follows 1/x.
+        {"D20%D+40%\\10", {21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60,
+                          21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60}},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i], 0.01));
+    }
+}
+
+TEST_CASE("Infill rotation template D zone sets the multiline count", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, multiline, density] = GENERATE(table<std::string, int, double>({
+        // D keeps the density of one line, so the density grows with the count.
+        {"D2:", 2, 30.},
+        {"D3:20%", 3, 60.},
+        // d keeps the density of all lines.
+        {"d2:", 2, 15.},
+        {"d3:20%", 3, 20.},
+    }));
+    CAPTURE(rotate_template);
+    for (const InfillParams &params : rotate_template_params(rotate_template)) {
+        CHECK(params.multiline == multiline);
+        CHECK_THAT(params.density, Catch::Matchers::WithinAbs(density, 0.01));
+    }
+}
+
+TEST_CASE("Infill rotation template rounds a changing multiline count by its joint", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<int>>({
+        // Without a rounding mark the count rounds to the nearest whole number, > rounds up and < rounds down.
+        {"D+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3}},
+        {"D+1>:/10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}},
+        {"D+1<:/10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3}},
+        // D1: sets the count to 1 again at the start of each range.
+        {"D1:D+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2}},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK(params[i].multiline == expected[i]);
+    }
+}
+
+TEST_CASE("Infill rotation template D zone changes the multiline count over the range", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, multiline, density] = GENERATE(table<std::string, std::vector<int>, std::vector<double>>({
+        // D keeps the density of one line, so the density grows with the count.
+        {"D+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+                     {15, 15, 15, 30, 30, 30, 30, 30, 30, 45, 45, 45, 45, 45, 45, 45, 60, 60, 60, 60}},
+        // d keeps the density of all lines.
+        {"d+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4}, std::vector<double>(20, 15.)},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    REQUIRE(params.size() == multiline.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK(params[i].multiline == multiline[i]);
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(density[i], 0.01));
+    }
+}
+
+TEST_CASE("Infill rotation template d keeps the density when a range starts with several lines", "[Fill][RotateTemplate][Regression]")
+{
+    // d+1: ends at 3 lines, and the next range starts from them.
+    const auto [rotate_template, last_density] = GENERATE(table<std::string, double>({
+        {"d2:20%d+1:/10", 20.},
+        {"d2:20%!, d+1:/10", 20.},
+        {"d2:20%*!, d+1:/10!, D+0%/10", 20.},
+        {"d2:20%d+1=/10", 20.},
+        {"d2:20%d+1:+20%/10", 40.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    CHECK_THAT(params.back().density, Catch::Matchers::WithinAbs(last_density, 0.01));
+    if (last_density == 20. && rotate_template.find('=') == std::string::npos)
+        for (const InfillParams &p : params)
+            CHECK_THAT(p.density, Catch::Matchers::WithinAbs(20., 0.01));
+}
+
+TEST_CASE("Infill rotation template second absolute value is the end of the range", "[Fill][RotateTemplate]")
+{
+    // Each template gives the same infill as the one that writes the difference.
+    const auto [with_end, with_difference] = GENERATE(table<std::string, std::string>({
+        {"90A220/50%", "90A+130/50%"},
+        {"220A90/50%", "220A-130/50%"},
+        {"_45A45L-10", "_45A+90L-10"},
+        {"25%A1:1/10*2, +5", "90A+90/10*2, +5"},
+        // The range goes from the first value to the last one. A step written after it is added.
+        {"0A300A90/10", "0A+90/10"},
+        {"45A+90A300/10", "45A+255/10"},
+        {"0A90+10/10", "0A+100/10"},
+        // Without a height, the infill goes straight to the end, also when it repeats.
+        {"90A220", "220"},
+        {"90A220*, +10", "220*, +10"},
+        {"90A220B, +10", "220, 220, 220, +10"},
+        // Each axis has its own start and end.
+        {"0X5X10/50%", "0X5X+5/50%"},
+        {"0X5Y2X_5Y4/50%", "0X5Y2X-10Y+2/50%"},
+        {"0XY2XY6/50%", "0XY2XY+4/50%"},
+        {"0X-Y2XY6/50%", "0X2Y_2X+4Y+8/50%"},
+        {"30x2x6y1y5/50%", "30x2x+4y1y+4/50%"},
+        {"30xy2xy6/50%", "30xy2xy+4/50%"},
+        {"30X5x2/50%", "30X5x2/50%"},
+        {"0A90X5X10D10%D30%/50%", "0A+90X5X+5D10%D+20%/50%"},
+        // The density and the number of lines.
+        {"D10%D50%/50%", "D10%D+40%/50%"},
+        {"D50%D10%\\100%", "D50%D-40%\\100%"},
+        {"d10%d50%/50%", "d10%d+40%/50%"},
+        {"D1:D3:/50%", "D1:D+2:/50%"},
+        {"D3:D1<:/50%", "D3:D-2<:/50%"},
+        {"D1=D3=/50%", "D1=D+2=/50%"},
+        {"d1:d3:/50%", "d1:d+2:/50%"},
+        {"d2=d4=/50%", "d2=d+2=/50%"},
+        {"D1:10%D3:20%/50%", "D1:10%D+2:+10%/50%"},
+        {"d2:20%d3:30%/50%", "d2:20%d+1:+10%/50%"},
+    }));
+    CAPTURE(with_end, with_difference);
+    const std::vector<InfillParams> params   = rotate_template_params(with_end);
+    const std::vector<InfillParams> expected = rotate_template_params(with_difference);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].angle, Catch::Matchers::WithinAbs(expected[i].angle, 0.0001));
+        CHECK_THAT((params[i].shift - expected[i].shift).norm() * SCALING_FACTOR, Catch::Matchers::WithinAbs(0., 0.0001));
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i].density, 0.0001));
+        CHECK(params[i].multiline == expected[i].multiline);
+    }
+}
+
+TEST_CASE("Infill rotation template turns from the first absolute angle to the second one", "[Fill][RotateTemplate]")
+{
+    check_rotate_template("90A220/50%", {103, 116, 129, 142, 155, 168, 181, 194, 207, 220,
+                                         103, 116, 129, 142, 155, 168, 181, 194, 207, 220});
+}
+
+TEST_CASE("Infill rotation template d keeps the density between two numbers of lines", "[Fill][RotateTemplate]")
+{
+    const std::vector<InfillParams> params = rotate_template_params("d2:20%d4:20%/100%");
+    CHECK(params.front().multiline == 2);
+    CHECK(params.back().multiline == 4);
+    for (const InfillParams &p : params)
+        CHECK_THAT(p.density, Catch::Matchers::WithinAbs(20., 0.01));
 }
 
 TEST_CASE("Printed infill follows the rotation template and ignores the infill direction", "[Fill][RotateTemplate]")
@@ -2574,6 +2941,25 @@ TEST_CASE("Smoothing multiline lightning infill keeps its outlines connected", "
     REQUIRE(smooth.sharp_turns < sharp.sharp_turns);
 }
 
+// The farthest point, in mm, of the sparse infill that layer 4 hands to internal bridges as anchors from the printed sparse infill.
+static double max_anchor_distance_from_printed_infill(const Print &print)
+{
+    const Layer &layer = *print.objects().front()->get_layer(4);
+    const Polylines printed = layer_paths(layer, erInternalInfill);
+    REQUIRE_FALSE(printed.empty());
+    const AABBTreeLines::LinesDistancer<Line> printed_tree(to_lines(printed));
+
+    // Orca: Exclude perimeter connections: anchoring and extrusion can trim those differently.
+    const Polylines anchors = intersection_pl(layer.generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr),
+                                              shrink(to_polygons(layer.lslices), scale_(3.)));
+    REQUIRE_FALSE(anchors.empty());
+    double max_distance = 0.;
+    for (const Polyline &path : anchors)
+        for (const Point &point : path.equally_spaced_points(scale_(0.25)))
+            max_distance = std::max(max_distance, printed_tree.distance_from_lines<false>(point));
+    return unscale<double>(max_distance);
+}
+
 TEST_CASE("Sparse plane-path anchors match the printed infill", "[Fill][InternalBridge][Regression]")
 {
     // Orca: Compare generated anchors with actual extrusion across plane-path patterns,
@@ -2617,27 +3003,175 @@ TEST_CASE("Sparse plane-path anchors match the printed infill", "[Fill][Internal
     }
     print.process();
 
-    const Layer &layer = *print.objects().front()->get_layer(4);
-    const Polylines printed = layer_paths(layer, erInternalInfill);
-    REQUIRE_FALSE(printed.empty());
-    const AABBTreeLines::LinesDistancer<Line> printed_tree(to_lines(printed));
-
-    // Orca: Exclude perimeter connections: anchoring and extrusion can trim those differently.
-    const Polylines anchors = intersection_pl(layer.generate_sparse_infill_polylines_for_anchoring(nullptr, nullptr),
-                                              shrink(to_polygons(layer.lslices), scale_(3.)));
-    REQUIRE_FALSE(anchors.empty());
-    double max_distance = 0.;
-    for (const Polyline &path : anchors)
-        for (const Point &point : path.equally_spaced_points(scale_(0.25)))
-            max_distance = std::max(max_distance, printed_tree.distance_from_lines<false>(point));
     // Orca: Allow only the configured simplification tolerance; infill-scale offsets
     // would hide anchors that no longer coincide with printed lines.
-    CHECK(unscale<double>(max_distance) <= config.opt_float("resolution"));
+    CHECK(max_anchor_distance_from_printed_infill(print) <= config.opt_float("resolution"));
+}
+
+TEST_CASE("Sparse infill anchors follow the XY shift of the rotation template", "[Fill][InternalBridge][Regression]")
+{
+    // The shift moves the printed infill of every pattern, not only the plane-path ones.
+    const std::string pattern = GENERATE("rectilinear", "hilbertcurve", "archimedeanchords");
+    CAPTURE(pattern);
+
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"sparse_infill_pattern", pattern},
+                                   {"sparse_infill_density", "15%"},
+                                   {"sparse_infill_rotate_template", "0X1.3Y0.7"},
+                                   {"top_shell_layers", 0},
+                                   {"bottom_shell_layers", 0},
+                                   {"top_shell_thickness", 0},
+                                   {"bottom_shell_thickness", 0},
+                                   {"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"resolution", 0.012}});
+    Print print;
+    Model model;
+    Slic3r::Test::init_print({make_cube(30, 24, 1)}, print, model, config, nullptr, false);
+    print.process();
+
+    CHECK(max_anchor_distance_from_printed_infill(print) <= config.opt_float("resolution"));
+}
+
+TEST_CASE("Printed sparse infill moves by the XY shift of the rotation template", "[Fill][RotateTemplate]")
+{
+    const std::string pattern = GENERATE("rectilinear", "archimedeanchords");
+    CAPTURE(pattern);
+    const Point shift = Point::new_scale(1.3, 0.7);
+
+    // The sparse infill of layer 4, at least margin mm away from the walls.
+    auto interior_infill = [&pattern](const std::string &rotate_template, double margin) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"sparse_infill_pattern", pattern},
+                                       {"sparse_infill_density", "15%"},
+                                       {"sparse_infill_rotate_template", rotate_template},
+                                       {"top_shell_layers", 0},
+                                       {"bottom_shell_layers", 0},
+                                       {"top_shell_thickness", 0},
+                                       {"bottom_shell_thickness", 0},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        Print print;
+        Model model;
+        Slic3r::Test::init_print({make_cube(30, 24, 1)}, print, model, config, nullptr, false);
+        print.process();
+        const Layer &layer = *print.objects().front()->get_layer(4);
+        return intersection_pl(layer_paths(layer, erInternalInfill), shrink(to_polygons(layer.lslices), scale_(margin)));
+    };
+    // The unshifted infill reaches further, so the shifted infill still lands on it after moving back.
+    const Polylines plain   = interior_infill("0", 1.);
+    const Polylines shifted = interior_infill("0X1.3Y0.7", 3.);
+    REQUIRE_FALSE(plain.empty());
+    REQUIRE_FALSE(shifted.empty());
+
+    const AABBTreeLines::LinesDistancer<Line> plain_tree(to_lines(plain));
+    double off_plain = 0.;
+    double off_moved = 0.;
+    for (const Polyline &path : shifted)
+        for (const Point &point : path.equally_spaced_points(scale_(0.25))) {
+            off_plain = std::max(off_plain, plain_tree.distance_from_lines<false>(point));
+            off_moved = std::max(off_moved, plain_tree.distance_from_lines<false>(Point(point - shift)));
+        }
+    // The shift moves the lines, and moving them back puts them on the unshifted infill.
+    CHECK(unscale<double>(off_plain) > 0.3);
+    CHECK(unscale<double>(off_moved) <= 0.025);
+}
+
+TEST_CASE("Rotation template spacing unit moves the infill by whole lines", "[Fill][RotateTemplate]")
+{
+    const std::string multiline = GENERATE("1", "2");
+    CAPTURE(multiline);
+    // The Y of the sparse infill lines along X on layer 2.
+    auto line_positions = [&](const std::string &rotate_template) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"sparse_infill_pattern", "alignedrectilinear"},
+                                       {"sparse_infill_density", "15%"},
+                                       {"sparse_infill_line_width", "0.45"},
+                                       {"fill_multiline", multiline},
+                                       {"sparse_infill_rotate_template", rotate_template},
+                                       {"top_shell_layers", 0},
+                                       {"bottom_shell_layers", 0},
+                                       {"top_shell_thickness", 0},
+                                       {"bottom_shell_thickness", 0},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        Print print;
+        Model model;
+        Slic3r::Test::init_print({make_cube(40, 40, 1)}, print, model, config, nullptr, false);
+        print.process();
+        std::vector<double> positions;
+        for (const Polyline &path : layer_paths(*print.objects().front()->get_layer(2), erInternalInfill))
+            for (const Line &line : path.lines())
+                if (std::abs(line.a.y() - line.b.y()) < SCALED_EPSILON && line.length() > scale_(5.))
+                    positions.push_back(unscale<double>(line.a.y()));
+        return positions;
+    };
+    const std::vector<double> plain   = line_positions("0");
+    const std::vector<double> shifted = line_positions("0Y1@");
+    REQUIRE_FALSE(plain.empty());
+    REQUIRE_FALSE(shifted.empty());
+    size_t compared = 0;
+    for (double y : shifted) {
+        // The lines next to the walls may be clipped in only one of the two.
+        if (std::abs(y) > 15.)
+            continue;
+        double distance = std::numeric_limits<double>::max();
+        for (double plain_y : plain)
+            distance = std::min(distance, std::abs(y - plain_y));
+        CAPTURE(y);
+        CHECK_THAT(distance, Catch::Matchers::WithinAbs(0., 0.01));
+        ++compared;
+    }
+    CHECK(compared > 3);
+}
+
+TEST_CASE("Rotation template line width units follow a percent or automatic line width", "[Fill][RotateTemplate]")
+{
+    // The sparse infill lines of layer 2, all along X, sorted by Y.
+    auto line_positions = [](const std::string &line_width, const std::string &rotate_template) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"sparse_infill_pattern", "alignedrectilinear"},
+                                       {"sparse_infill_density", "15%"},
+                                       {"sparse_infill_line_width", line_width},
+                                       {"line_width", "0.45"},
+                                       {"nozzle_diameter", "0.4"},
+                                       {"sparse_infill_rotate_template", rotate_template},
+                                       {"top_shell_layers", 0},
+                                       {"bottom_shell_layers", 0},
+                                       {"top_shell_thickness", 0},
+                                       {"bottom_shell_thickness", 0},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        Print print;
+        Model model;
+        Slic3r::Test::init_print({make_cube(30, 30, 1)}, print, model, config, nullptr, false);
+        print.process();
+        std::vector<double> positions;
+        for (const Polyline &path : layer_paths(*print.objects().front()->get_layer(2), erInternalInfill))
+            for (const Line &line : path.lines())
+                if (std::abs(line.a.y() - line.b.y()) < SCALED_EPSILON && line.length() > scale_(15.))
+                    positions.push_back(unscale<double>(line.a.y()));
+        std::sort(positions.begin(), positions.end());
+        return positions;
+    };
+    // 0 takes the 0.45mm of line_width.
+    const auto [line_width, width_mm] = GENERATE(table<std::string, double>({{"0.45", 0.45}, {"112.5%", 0.45}, {"0", 0.45}}));
+    CAPTURE(line_width);
+    const std::vector<double> in_widths = line_positions(line_width, "0Y1.3&");
+    const std::vector<double> in_mm     = line_positions(line_width, "0Y" + std::to_string(1.3 * width_mm));
+    const std::vector<double> unshifted = line_positions(line_width, "0");
+    REQUIRE_FALSE(in_widths.empty());
+    REQUIRE(in_widths.size() == in_mm.size());
+    for (size_t i = 0; i < in_widths.size(); ++i)
+        CHECK_THAT(in_widths[i], Catch::Matchers::WithinAbs(in_mm[i], 0.001));
+    REQUIRE_FALSE(unshifted.empty());
+    CHECK(std::abs(in_widths.front() - unshifted.front()) > 0.3);
 }
 
 // Orca: Slices the meshes as the parts of one object, where they are, with modifiers of their own config.
 static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::vector<TriangleMesh> &parts,
-                          const std::vector<std::pair<TriangleMesh, DynamicPrintConfig>> &modifiers = {})
+                          const std::vector<std::pair<TriangleMesh, DynamicPrintConfig>> &modifiers = {},
+                          const std::function<void(ModelObject &)> &configure_object = {})
 {
     config.set_deserialize_strict({{"layer_height", 0.2},
                                    {"initial_layer_print_height", 0.2},
@@ -2650,6 +3184,8 @@ static Print &slice_parts(Print &print, DynamicPrintConfig config, const std::ve
         model.objects.front()->add_volume(TriangleMesh(parts[i]), ModelVolumeType::MODEL_PART, false);
     for (const auto &[mesh, modifier_config] : modifiers)
         model.objects.front()->add_volume(TriangleMesh(mesh), ModelVolumeType::PARAMETER_MODIFIER, false)->config.apply(modifier_config);
+    if (configure_object)
+        configure_object(*model.objects.front());
     print.apply(model, config);
     print.process();
     return print;
@@ -2923,6 +3459,216 @@ TEST_CASE("Adaptive infill fills each body like the body sliced alone", "[Fill][
     const std::pair<double, double> unmatched = frame_and_pillar_unmatched(config);
     CHECK(unmatched.first < 0.02);
     CHECK(unmatched.second < 0.02);
+}
+
+static const Layer &layer_at_print_z(const Print &print, double z)
+{
+    const Layer *layer = print.objects().front()->get_layer_at_printz(z, EPSILON);
+    REQUIRE(layer != nullptr);
+    return *layer;
+}
+
+static ExPolygons top_mask(const Layer &layer, bool from_slices = false)
+{
+    ExPolygons top;
+    for (const LayerRegion *region : layer.regions())
+        append(top, to_expolygons((from_slices ? region->slices : region->fill_surfaces).filter_by_type(stTop)));
+    translate(top, layer.object()->instances().front().shift);
+    return union_ex(top);
+}
+
+static double mask_difference_area(const ExPolygons &a, const ExPolygons &b)
+{
+    return (area(diff_ex(a, b)) + area(diff_ex(b, a))) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+TEST_CASE("Top surface settings stay within their modifier region", "[Fill][Regression]")
+{
+    const std::string setting = GENERATE("top_surface_expansion", "top_surface_expansion_margin", "top_surface_expansion_direction");
+    CAPTURE(setting);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"top_surface_expansion", 2.}, {"top_shell_layers", 3},
+                                   {"bottom_shell_layers", 3}, {"wall_loops", 2},
+                                   {"top_surface_pattern", "monotonicline"}});
+    TriangleMesh body = make_cube(40, 40, 3);
+    // Put the same feature in each half, away from the modifier boundary.
+    // The direction case needs enclosed holes; the margin case needs features
+    // reaching the physical walls.
+    const bool margin = setting == "top_surface_expansion_margin";
+    TriangleMesh feature = make_cube(8, margin ? 40 : 16, 3);
+    feature.translate(8, margin ? 0 : 12, 3);
+    body.merge(feature);
+    feature.translate(16, 0, 0);
+    body.merge(feature);
+    TriangleMesh modifier = make_cube(20, 40, 6);
+    DynamicPrintConfig override_config;
+    if (setting == "top_surface_expansion")
+        override_config.set_deserialize_strict({{setting, 0.}});
+    else if (setting == "top_surface_expansion_margin")
+        override_config.set_deserialize_strict({{setting, 2.}});
+    else
+        override_config.set_deserialize_strict(setting, "outward");
+    Print baseline, modified, control;
+    slice_parts(baseline, config, {body});
+    slice_parts(modified, config, {body}, {{modifier, override_config}});
+    DynamicPrintConfig control_config = config;
+    control_config.apply(override_config);
+    slice_parts(control, control_config, {body});
+    // Sample the covered features and include the wall-adjacent band.
+    const Polygon left = rectangle(7, 0, 10, 40).contour;
+    const Polygon right = rectangle(23, 0, 10, 40).contour;
+    auto top = [](const Print &print, const Polygon &clip) {
+        return intersection_ex(top_mask(layer_at_print_z(print, 3.)), Polygons{clip});
+    };
+    // Verify that both samples respond to the setting before checking isolation.
+    const ExPolygons baseline_left = top(baseline, left), control_left = top(control, left);
+    const ExPolygons baseline_right = top(baseline, right), control_right = top(control, right);
+    REQUIRE(mask_difference_area(baseline_left, control_left) > 0.1);
+    REQUIRE(mask_difference_area(baseline_right, control_right) > 0.1);
+    CHECK(mask_difference_area(top(modified, left), control_left) < 0.01);
+    CHECK(mask_difference_area(top(modified, right), baseline_right) < 0.01);
+}
+
+TEST_CASE("Top fill stays out of a thin modifier with no top shells", "[Fill][Regression]")
+{
+    const std::string walls = GENERATE("classic", "arachne");
+    const bool raised_feature = GENERATE(false, true);
+    CAPTURE(walls, raised_feature);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"wall_generator", walls}, {"wall_loops", 2},
+                                   {"top_shell_layers", 3}, {"top_surface_density", "100%"},
+                                   {"bottom_shell_layers", 3}, {"minimum_sparse_infill_area", 0.},
+                                   {"sparse_infill_density", "15%"}, {"top_surface_expansion", 0.},
+                                   {"top_surface_pattern", "monotonicline"}});
+    constexpr double width = 0.15;
+    TriangleMesh modifier = make_cube(width, 32, 4);
+    modifier.translate(15 - width / 2, -1, -0.5);
+    DynamicPrintConfig no_top;
+    no_top.set_deserialize_strict({{"top_shell_layers", 0}, {"top_shell_thickness", 0.}});
+    TriangleMesh body = make_cube(30, 30, 3);
+    if (raised_feature) {
+        TriangleMesh feature = make_cube(4, 4, 2);
+        feature.translate(4, 4, 3);
+        body.merge(feature);
+    }
+    Print print;
+    slice_parts(print, config, {body}, {{modifier, no_top}});
+    const Layer &layer = layer_at_print_z(print, 3.);
+    const Polygon strip = rectangle(15 - width / 2 + EPSILON, 3, width - 2 * EPSILON, 24).contour;
+    const ExPolygons top = top_mask(layer);
+    REQUIRE_FALSE(top.empty());
+    CHECK(intersection_ex(top, Polygons{strip}).empty());
+    Polylines paths = layer_paths(layer, erTopSolidInfill);
+    REQUIRE_FALSE(paths.empty());
+    for (Polyline &path : paths)
+        path.translate(layer.object()->instances().front().shift);
+    CHECK(intersection_pl(paths, Polygons{strip}).empty());
+}
+
+TEST_CASE("Disjoint top surfaces use their own narrow feature filtering width", "[Fill][Regression]")
+{
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"outer_wall_line_width", 0.4}, {"top_surface_expansion", 0.}});
+    // The raised feature leaves a 0.1 mm exposed strip, wider than twice the
+    // narrow region's filtering radius but narrower than twice the wide one's.
+    TriangleMesh narrow = make_cube(20, 20, 3);
+    TriangleMesh feature = make_cube(19.9, 16, 3);
+    feature.translate(0.1, 2, 3);
+    narrow.merge(feature);
+    TriangleMesh wide = narrow;
+    wide.translate(25, 0, 0);
+    TriangleMesh modifier = make_cube(22, 22, 7);
+    modifier.translate(24, -1, -0.5);
+    DynamicPrintConfig wide_config;
+    wide_config.set_deserialize_strict({{"outer_wall_line_width", 0.6}});
+    Print print;
+    slice_parts(print, config, {narrow, wide}, {{modifier, wide_config}});
+
+    const ExPolygons top = top_mask(layer_at_print_z(print, 3.), true);
+    Polygon strip = rectangle(0.03, 4, 0.04, 12).contour;
+    CHECK(area(intersection_ex(top, Polygons{strip})) * SCALING_FACTOR * SCALING_FACTOR > 0.4);
+    strip.translate(Point::new_scale(25, 0));
+    CHECK(intersection_ex(top, Polygons{strip}).empty());
+}
+
+TEST_CASE("An inactive modifier leaves the top fill of active regions unchanged", "[Fill][Regression]")
+{
+    const bool change_solid_speed = GENERATE(false, true);
+    const bool spiral_band = GENERATE(false, true);
+    CAPTURE(change_solid_speed, spiral_band);
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"top_shell_layers", 3}, {"bottom_shell_layers", 3},
+                                   {"top_surface_expansion", 0.}, {"top_surface_pattern", "monotonicline"},
+                                   {"top_layer_direction", 0.}, {"top_surface_density", "100%"},
+                                   {"top_surface_line_width", 0.4},
+                                   {"sparse_infill_density", "20%"}});
+    TriangleMesh body = make_cube(40, 40, 3);
+    TriangleMesh feature = make_cylinder(3.25, 3);
+    feature.translate(20, 20, 3);
+    body.merge(feature);
+    // A curved shared boundary exposes the independent-offset rounding defect.
+    TriangleMesh active = make_cylinder(7, 4);
+    active.translate(20, 20, 0);
+    TriangleMesh second_active = make_cylinder(4, 4);
+    second_active.translate(30, 10, 0);
+    TriangleMesh inactive = make_cube(10, 10, 1);
+    inactive.translate(25, 25, 0);
+    DynamicPrintConfig dense, lower;
+    dense.set_deserialize_strict({{"sparse_infill_density", "60%"}});
+    if (change_solid_speed)
+        dense.set_deserialize_strict({{"internal_solid_infill_speed", 42.}});
+    lower.set_deserialize_strict({{"top_surface_expansion", 1.}});
+    // A spiral band farther up the feature must not affect the ordinary top below it.
+    auto configure = [spiral_band](ModelObject &object) {
+        if (spiral_band) {
+            DynamicPrintConfig range;
+            range.set_deserialize_strict({{"range_spiral_mode", true}, {"layer_height", 0.2}});
+            object.layer_config_ranges[{4.2, 5.4}].assign_config(range);
+        }
+    };
+    Print unmodified, baseline, modified;
+    slice_parts(unmodified, config, {body}, {}, configure);
+    slice_parts(baseline, config, {body}, {{active, dense}, {second_active, dense}}, configure);
+    slice_parts(modified, config, {body}, {{active, dense}, {second_active, dense}, {inactive, lower}}, configure);
+    std::vector<ExPolygons> masks;
+    std::array<size_t, 2> reference_line_counts{};
+    for (const Print *print : {&unmodified, &baseline, &modified}) {
+        CHECK(print->has_spiral_mode() == spiral_band);
+        const Layer &layer = layer_at_print_z(*print, 3.);
+        ExPolygons top = top_mask(layer);
+        REQUIRE(top.size() == 1);
+        // Physical classification has only the raised feature's hole. Fill grouping
+        // uses the standard safety offset to join independently rounded region edges.
+        const ExPolygons classified = top_mask(layer, true);
+        REQUIRE(classified.size() == 1);
+        CHECK(classified.front().holes.size() == 1);
+        const ExPolygons grouped = union_safety_offset_ex(top);
+        REQUIRE(grouped.size() == 1);
+        CHECK(grouped.front().holes.size() == 1);
+
+        // Horizontal top lines cross the circular modifier edge in this window,
+        // clear of the raised feature and all physical walls.
+        Polylines paths = layer_paths(layer, erTopSolidInfill);
+        for (Polyline &path : paths)
+            path.translate(layer.object()->instances().front().shift);
+        size_t window_id = 0;
+        for (const Polygon &window : {rectangle(10, 24, 8, 2).contour, rectangle(24, 4, 12, 12).contour}) {
+            const Polylines clipped = intersection_pl(paths, Polygons{window});
+            REQUIRE(clipped.size() >= 3);
+            if (print == &unmodified)
+                reference_line_counts[window_id] = clipped.size();
+            CHECK(clipped.size() == reference_line_counts[window_id++]);
+            const double width = unscale<double>(get_extents(window).size().x());
+            for (const Polyline &path : clipped)
+                CHECK(std::abs(path.points.front().x() - path.points.back().x()) >= scale_(width - 0.02));
+        }
+        masks.push_back(std::move(top));
+    }
+    // Both modifier configurations must retain the physical top of the original.
+    for (size_t i = 1; i < masks.size(); ++i)
+        CHECK(mask_difference_area(masks.front(), masks[i]) < 0.01);
+    CHECK(diff_ex(masks[1], masks[2], ApplySafetyOffset::Yes).empty());
+    CHECK(diff_ex(masks[2], masks[1], ApplySafetyOffset::Yes).empty());
 }
 
 TEST_CASE("Adaptive infill of a modifier leaves the density of the other regions", "[Fill][Regression]")
@@ -3375,6 +4121,7 @@ TEST_CASE("Infill lines do not end where the rings of the pattern start", "[Fill
         std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
         filler->spacing  = spacing;
         filler->angle    = float(M_PI / 4.);
+        filler->set_bounding_box(get_extents(box));
         filler->z        = z;
         filler->layer_id = size_t(std::lround(z / 0.2));
         filler->adaptive_infill_field = field;
