@@ -1002,6 +1002,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/SnapmakerPrinterAgent.hpp
     Utils/MoonrakerPrinterAgent.cpp
     Utils/MoonrakerPrinterAgent.hpp
+    Utils/MoonrakerWebsocket.cpp
+    Utils/MoonrakerWebsocket.hpp
     Utils/Moonraker.cpp
     Utils/Moonraker.hpp
     Utils/MoonrakerOpcp.cpp

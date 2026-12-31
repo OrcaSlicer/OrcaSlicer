@@ -1,21 +1,21 @@
 #pragma once
 
-#include <boost/asio/buffer.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/ssl/context.hpp>
-#include <boost/asio/ssl/stream_base.hpp>
 #include <boost/beast/core/error.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/stream_traits.hpp>
+#include <boost/beast/core/string_type.hpp>
 #include <boost/beast/core/tcp_stream.hpp>
-#include <boost/beast/http/field.hpp>
 #include <boost/beast/ssl/ssl_stream.hpp>
 #include <boost/beast/websocket/rfc6455.hpp>
 #include <boost/beast/websocket/stream.hpp>
 #include <boost/beast/websocket/stream_base.hpp>
 
 #include <chrono>
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -47,7 +47,8 @@ void prepare_tls_stream(boost::beast::ssl_stream<boost::beast::tcp_stream>& stre
 
 // Asynchronous websocket over either plain TCP or TLS, decided once from the endpoint. Every
 // operation is asynchronous, so a deadline set with expires_after(), or close_socket(), ends it at
-// any step.
+// any step. Handlers are std::functions so that the operations are compiled once, in the .cpp:
+// a template would compile Beast's websocket code again for every handler.
 class AsyncWebsocket
 {
 public:
@@ -55,6 +56,10 @@ public:
     using SecureWebsocket = boost::beast::websocket::stream<boost::beast::ssl_stream<boost::beast::tcp_stream>>;
     using PlainPtr        = std::unique_ptr<PlainWebsocket>;
     using SecurePtr       = std::unique_ptr<SecureWebsocket>;
+
+    using DoneFn     = std::function<void(boost::beast::error_code)>;
+    using TransferFn = std::function<void(boost::beast::error_code, std::size_t)>;
+    using ControlFn  = std::function<void(boost::beast::websocket::frame_type, boost::beast::string_view)>;
 
     // api_key, when set, goes in the upgrade request's X-Api-Key header.
     AsyncWebsocket(boost::asio::io_context& ioc, bool secure, std::string api_key, TlsTrust trust);
@@ -75,51 +80,18 @@ public:
         lowest_layer().socket().close(ignored);
     }
 
-    template<class Handler>
-    void async_connect(const boost::asio::ip::tcp::endpoint& endpoint, Handler&& handler)
-    {
-        lowest_layer().async_connect(endpoint, std::forward<Handler>(handler));
-    }
+    void async_connect(const boost::asio::ip::tcp::endpoint& endpoint, DoneFn handler);
 
-    template<class Handler>
-    void async_tls_handshake(const std::string& host, Handler&& handler)
-    {
-        if (!m_secure) {
-            handler(boost::beast::error_code{});
-            return;
-        }
-        auto& stream = std::get<SecurePtr>(m_websocket)->next_layer();
-        prepare_tls_stream(stream, host, m_verify);
-        stream.async_handshake(boost::asio::ssl::stream_base::client, std::forward<Handler>(handler));
-    }
+    void async_tls_handshake(const std::string& host, DoneFn handler);
 
     void set_timeout(const boost::beast::websocket::stream_base::timeout& timeouts)
     {
         std::visit([&](auto& ws) { ws->set_option(timeouts); }, m_websocket);
     }
 
-    template<class Fn>
-    void control_callback(Fn&& fn)
-    {
-        std::visit([&](auto& ws) { ws->control_callback(std::forward<Fn>(fn)); }, m_websocket);
-    }
+    void control_callback(ControlFn fn);
 
-    template<class Handler>
-    void async_handshake(const std::string& host, const std::string& target, Handler&& handler)
-    {
-        std::visit(
-            [&](auto& ws) {
-                ws->set_option(boost::beast::websocket::stream_base::decorator(
-                    [api_key = m_api_key](boost::beast::websocket::request_type& req) {
-                        req.set(boost::beast::http::field::user_agent, "OrcaSlicer");
-                        if (!api_key.empty()) {
-                            req.set("X-Api-Key", api_key);
-                        }
-                    }));
-                ws->async_handshake(host, target, std::forward<Handler>(handler));
-            },
-            m_websocket);
-    }
+    void async_handshake(const std::string& host, const std::string& target, DoneFn handler);
 
     void text(bool enabled)
     {
@@ -127,23 +99,11 @@ public:
     }
 
     // body must stay alive until the handler runs.
-    template<class Handler>
-    void async_write(const std::string& body, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { ws->async_write(boost::asio::buffer(body), std::forward<Handler>(handler)); }, m_websocket);
-    }
+    void async_write(const std::string& body, TransferFn handler);
 
-    template<class Handler>
-    void async_read(boost::beast::flat_buffer& buffer, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { ws->async_read(buffer, std::forward<Handler>(handler)); }, m_websocket);
-    }
+    void async_read(boost::beast::flat_buffer& buffer, TransferFn handler);
 
-    template<class Handler>
-    void async_close(boost::beast::websocket::close_code code, Handler&& handler)
-    {
-        std::visit([&](auto& ws) { ws->async_close(code, std::forward<Handler>(handler)); }, m_websocket);
-    }
+    void async_close(boost::beast::websocket::close_code code, DoneFn handler);
 
 private:
     bool                                       m_secure;
