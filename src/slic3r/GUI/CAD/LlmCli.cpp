@@ -120,6 +120,9 @@ public:
                     // No other built-in tool exists, whatever Claude Code adds later or the user's settings allow (PowerShell and Monitor run
                     // commands), and the user's default permission mode (bypassPermissions, say) does not apply to this run.
                     "--tools", "Read", "--permission-mode", "dontAsk",
+                    // An allow rule for Read in the user's own settings would approve any path, whatever --permission-mode says. Those settings
+                    // are not loaded; the project and local ones are the start folder's, which is empty.
+                    "--setting-sources", "project,local",
                     // --allowedTools only pre-approves: an allow rule in the user's own settings still applies to a -p run. A deny on the command
                     // line wins over any allow.
                     "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",

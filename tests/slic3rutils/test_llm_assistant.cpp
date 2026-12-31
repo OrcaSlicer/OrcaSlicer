@@ -603,6 +603,8 @@ const std::map<std::string, std::function<void(const PreparedRun&)>>& limits()
          [](const PreparedRun& r) {
              CHECK(value_of(r.launch.args, "--tools") == "Read");                // no other built-in exists, whatever is added later
              CHECK(value_of(r.launch.args, "--permission-mode") == "dontAsk");   // the user's default mode does not apply
+             // An allow rule for Read in the user's own settings would approve any path, dontAsk or not: those settings are not loaded.
+             CHECK(value_of(r.launch.args, "--setting-sources") == "project,local");
              const std::set<std::string> allowed = split(value_of(r.launch.args, "--allowedTools"));
              CHECK(allowed.size() == 3);                                         // a bare Read would approve any path
              for (const std::string& t : allowed) CHECK(t.rfind("mcp__", 0) == 0);

@@ -34,10 +34,15 @@ What each CLI may do, on every turn:
 
 | Agent | Tools | Files it may read |
 |---|---|---|
-| Claude Code | `--tools Read`, the app's three tools pre-approved, `--permission-mode dontAsk` | `files/` (`--add-dir`) and the start folder |
+| Claude Code | `--tools Read`, the app's three tools pre-approved, `--permission-mode dontAsk`, `--setting-sources project,local` | `files/` (`--add-dir`) and the start folder |
 | opencode | `"*": "deny"`, then `read`, `glob`, `grep`, `execute` (its sandboxed way to MCP tools) and `orcaslicer_*` | `files/`, the start folder, its own parked tool results |
 | agy | `mcp(orcaslicer/*)` only | `files/` |
 | Codex | no shell, no file edits, no web, read-only sandbox | none: images go with `--image`, text in the message |
+
+Claude Code is run without the user's own settings (`--setting-sources project,local`, in a start folder that is empty):
+an allow rule such as `"Read"` there would approve a read of any file, which `dontAsk` does not stop. Whatever else is set
+there does not apply to these runs either. If your API provider is set in the `env` of those settings (or by
+`apiKeyHelper`), set it in the environment the app is started from.
 
 Settings that differ from one agent to the next (executable, model, API URL, extra arguments) are kept for each agent
 (`llm_model.opencode`, ...). Values written before that are moved once to the agent that was selected.
