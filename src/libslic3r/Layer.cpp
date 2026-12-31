@@ -456,7 +456,8 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
     collection.entities = std::move(kept);
 }
 
-// Orca: Which parts each region is clipped from, and whether only modifiers make it, by print_object_region_id.
+// Orca: Which parts each region is clipped from, and whether only modifiers make it, by print_object_region_id. A region
+// made by a color or a fuzzy skin painting takes the origin of the VolumeRegion it is painted on.
 struct RegionOrigin
 {
     std::vector<int> parts;
@@ -467,18 +468,31 @@ struct RegionOrigin
 static std::vector<RegionOrigin> region_origins(const PrintObjectRegions &shared)
 {
     std::vector<RegionOrigin> origins(shared.all_regions.size());
-    for (const PrintObjectRegions::LayerRangeRegions &range : shared.layer_ranges)
-        for (const PrintObjectRegions::VolumeRegion &volume_region : range.volume_regions) {
-            if (volume_region.region == nullptr)
-                continue;
-            RegionOrigin &origin = origins[volume_region.region->print_object_region_id()];
-            (volume_region.model_volume->is_modifier() ? origin.modifier : origin.part) = true;
-            const PrintObjectRegions::VolumeRegion *top = &volume_region;
+    for (const PrintObjectRegions::LayerRangeRegions &range : shared.layer_ranges) {
+        // Adds the parts `parent` is clipped from to the origins of `region`.
+        const auto from_parent = [&range, &origins](PrintRegion &region, const PrintObjectRegions::VolumeRegion &parent) {
+            RegionOrigin &origin = origins[region.print_object_region_id()];
+            (parent.model_volume->is_modifier() ? origin.modifier : origin.part) = true;
+            const PrintObjectRegions::VolumeRegion *top = &parent;
             while (top->parent >= 0)
                 top = &range.volume_regions[top->parent];
             if (const int id = top->region->print_object_region_id(); std::find(origin.parts.begin(), origin.parts.end(), id) == origin.parts.end())
                 origin.parts.emplace_back(id);
-        }
+        };
+        for (const PrintObjectRegions::VolumeRegion &volume_region : range.volume_regions)
+            if (volume_region.region != nullptr)
+                from_parent(*volume_region.region, volume_region);
+        for (const PrintObjectRegions::PaintedRegion &painted : range.painted_regions)
+            if (painted.region != nullptr)
+                from_parent(*painted.region, range.volume_regions[painted.parent]);
+        // A fuzzy skin is painted either on a VolumeRegion or on a PaintedRegion, whose own parent is a VolumeRegion.
+        for (const PrintObjectRegions::FuzzySkinPaintedRegion &fuzzy : range.fuzzy_skin_painted_regions)
+            if (fuzzy.region != nullptr) {
+                const int parent = fuzzy.parent_type == PrintObjectRegions::FuzzySkinPaintedRegion::ParentType::VolumeRegion ?
+                    fuzzy.parent : range.painted_regions[fuzzy.parent].parent;
+                from_parent(*fuzzy.region, range.volume_regions[parent]);
+            }
+    }
     return origins;
 }
 
