@@ -551,7 +551,7 @@ void wgtDeviceNozzleRackDirect::OnBtnReadAll(wxCommandEvent& evt)
 static const int RACK_FILA_W        = 566; // DIP; sits in the 586-wide AMS box with 10 px margins
 static const int RACK_FILA_H        = 424;
 static const int RACK_FILA_PITCH    = 58;  // centre-to-centre between neighbouring positions, narrower when more fit
-static const int RACK_FILA_CARD_W   = 76;
+static const int RACK_FILA_CARD_W   = 86;
 static const int RACK_FILA_CARD_H   = 108;
 static const int RACK_FILA_TOP_Y    = 48;  // even positions (2, 4, 6, 8)
 static const int RACK_FILA_BOTTOM_Y = 186; // odd positions (1, 3, 5, 7, 9)
@@ -952,7 +952,7 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
             const wxSize          is   = icon.GetBmpSize();
             name_r -= is.x;
             dc.DrawBitmap(icon.bmp(), name_r, strip_y + (strip_h - is.y) / 2);
-            name_r -= FromDIP(4);
+            name_r -= FromDIP(2);
             m_edit_rects[idx] = wxRect(rc.GetRight() - strip_h, strip_y, strip_h, strip_h);
         }
         dc.SetFont(Label::Body_12);
