@@ -1,7 +1,7 @@
 # Distributed under the OSI-approved BSD 3-Clause License.  See accompanying
 # file Copyright.txt or https://cmake.org/licensing for details.
 
-# Backported from Catch2 v3.16.1, up to add_command().
+# Backported from Catch2 v3.16.1, up to add_command(), plus the check for leftovers.
 #
 # Because natively using CMake's JSON processing for arrays leads to quadratic
 # running times, we do terrible hack and split JSON array by object boundary
@@ -108,6 +108,11 @@ function(split_json_array json_array_var out_var)
       set(accumulator "")
     endif()
   endforeach()
+
+  # Leftovers mean an element could not be parsed. Fail instead of dropping tests.
+  if(accumulator)
+    message(FATAL_ERROR "Could not split the test listing into single tests")
+  endif()
 
   set(${out_var} "${array_elements}" PARENT_SCOPE)
 endfunction()
