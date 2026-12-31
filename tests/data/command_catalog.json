@@ -4565,7 +4565,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Generate a Calibration menu test as its dialog's OK does: a new project named after the test, with the test model and the process, filament and printer presets changed as the test needs. It prints with `filament_slot` on the extruder the filament map gives it, so the filament tab points at that slot's preset. Omitted parameters take the dialog's defaults (pressure advance's by the printer's extruder type), but `filament_slot` defaults to 1, not the filament tab's; temperatures are clamped to 155-500 °C and rounded down to 5 °C. Fails, changing nothing, while the project has unsaved changes (pass `discard_changes`) or the presets do (pass `preset_changes`). With test alone it opens that test's dialog (`blocked_by_dialog`), whose OK runs it, unless `silent: true`, which runs it with the dialog's defaults. Reply: test, project, params (the values used, as the journal records them), objects, names, plates, `presets_changed` (its filament names the `filament_slot`, and with several extruders the 1-based extruder where the filament map decides it), `result_keys` (where the measured value belongs), warnings, adjusted (vfa), and discarded and modified as `project_new`. Then `plate_slice` and `project_export`. To save a measured value: `project_new {discard_changes, preset_changes: \"discard\"}`, `settings_set` the value, `preset_save`.",
+   "description": "Generate a Calibration menu test as its dialog's OK does: a new project named after the test, with the test model and the process, filament and printer presets changed as the test needs. It prints with `filament_slot` on the extruder the filament map gives it, so the filament tab points at that slot's preset. Omitted parameters take the dialog's defaults (pressure advance's by the printer's extruder type), but `filament_slot` defaults to 1, not the filament tab's; temperatures are clamped to 155-500 °C (and rounded down to 5 °C on belt printers). Fails, changing nothing, while the project has unsaved changes (pass `discard_changes`) or the presets do (pass `preset_changes`). With test alone it opens that test's dialog (`blocked_by_dialog`), whose OK runs it, unless `silent: true`, which runs it with the dialog's defaults. Reply: test, project, params (the values used, as the journal records them), objects, names, plates, `presets_changed` (its filament names the `filament_slot`, and with several extruders the 1-based extruder where the filament map decides it), `result_keys` (where the measured value belongs), warnings, adjusted (vfa), and discarded and modified as `project_new`. Then `plate_slice` and `project_export`. To save a measured value: `project_new {discard_changes, preset_changes: \"discard\"}`, `settings_set` the value, `preset_save`.",
    "destructive": false,
    "group": "Plates",
    "guard": "mutate",
@@ -4705,7 +4705,7 @@
       "type": "number"
      },
      "step": {
-      "description": "Step: `max_volumetric`, `pressure_advance`, retraction, vfa.",
+      "description": "Step: temperature (non-belt), `max_volumetric`, `pressure_advance`, retraction, vfa.",
       "type": "number"
      },
      "test": {

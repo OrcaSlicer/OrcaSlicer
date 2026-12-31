@@ -1866,7 +1866,7 @@ TEST_CASE("calibration_generate_test records the parameters a test ran with, def
     const DynamicPrintConfig rrf = calib_printer(gcfRepRapFirmware);
     CHECK_FALSE(calib_params_json(rrf_damp, calib_args(rrf_damp, rrf), rrf).contains("freq_y"));
     const json temp = {{"test", "temperature"}, {"start", 252}};
-    CHECK(calib_params_json(temp, calib_args(temp), printer) == json{{"start", 250.}, {"end", 190.}, {"auto_scale", true}});
+    CHECK(calib_params_json(temp, calib_args(temp), printer) == json{{"start", 252.}, {"end", 190.}, {"step", 5.}, {"auto_scale", true}});
     const json vfa = {{"test", "vfa"}, {"auto_adjust", false}};
     CHECK(calib_params_json(vfa, calib_args(vfa), printer)["auto_adjust"] == false);
 }
