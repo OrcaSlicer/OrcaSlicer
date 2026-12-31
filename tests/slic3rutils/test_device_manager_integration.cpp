@@ -102,6 +102,7 @@
 #include <memory>
 #include <limits>
 #include <cstdint>
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -3112,6 +3113,60 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
     CHECK(units.at("0")->GetTrays().at("3")->m_fila_type == "PETG");
     CHECK(units.at("128")->GetTrays().size() == 1);
     CHECK(units.at("128")->GetBindedExtruderSet() == std::set<int>{1});
+}
+
+namespace {
+// The unit slots under the keys the filament sync lists them by with a Bambu preset.
+std::map<int, DynamicPrintConfig> synced_unit_slots(const MachineObject& object)
+{
+    std::map<int, DynamicPrintConfig> list;
+    for (const auto& [ams_id, unit] : object.GetFilaSystem()->GetAmsList())
+        for (const auto& [slot_id, tray] : unit->GetTrays()) {
+            const int  ams  = std::stoi(ams_id);
+            const int  slot = std::stoi(slot_id);
+            const auto tool = object.opcp_sync_tool(ams, slot);
+            REQUIRE(tool);
+            DynamicPrintConfig config;
+            config.set_key_value("filament_colour", new ConfigOptionStrings{tray->color});
+            list.emplace(filament_list_key(ams, slot, *tool, true), std::move(config));
+        }
+    return list;
+}
+} // namespace
+
+TEST_CASE("A two-extruder Bambu printer's AMS filaments are grouped with the extruder their unit feeds", "[DeviceManager][AMS]")
+{
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    ingest_bambu_status(rig, bbl, h2c_report()); // the AMS feeds tool 0, on the right, and the AMS HT tool 1, on the left
+
+    PresetBundle bundle;
+    bundle.printers.get_edited_preset().config.opt<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4};
+    bundle.filament_ams_list = synced_unit_slots(*rig.object);
+    REQUIRE(bundle.filament_ams_list.size() == 5);
+
+    const auto by_extruder = bundle.get_extruder_filament_info();
+    REQUIRE(by_extruder.size() == 2);
+    REQUIRE(by_extruder[0].size() == 1);
+    CHECK(by_extruder[0][0].opt_string("filament_colour", 0u) == "7C4B00FF");
+    CHECK(by_extruder[1].size() == 4);
+}
+
+TEST_CASE("A Bambu preset lists each side's spool holder after that side's units", "[DeviceManager][AMS]")
+{
+    const int left  = DEPUTY_EXTRUDER_ID;
+    const int right = MAIN_EXTRUDER_ID;
+    const std::vector<int> keys{
+        filament_list_key(1, 0, left, true),
+        filament_list_key(128, 0, left, true),
+        filament_list_key(VIRTUAL_TRAY_DEPUTY_ID, 0, left, true),
+        filament_list_key(0, 3, right, true),
+        filament_list_key(2, 0, right, true),
+        filament_list_key(VIRTUAL_TRAY_MAIN_ID, 0, right, true),
+    };
+    CHECK(std::is_sorted(keys.begin(), keys.end()));
+    CHECK(std::set<int>(keys.begin(), keys.end()).size() == keys.size());
 }
 
 TEST_CASE("A Bambu A2L's report is read in Bambu's format as before", "[DeviceManager][OPCP]")

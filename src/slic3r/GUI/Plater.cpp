@@ -7285,8 +7285,8 @@ void Sidebar::on_bed_type_change(BedType bed_type)
  *
  * Return Value:
  * - Map key encoding:
- *   - Virtual trays: their id plus 0x10000 when assigned to the main/right extruder.
- *   - AMS trays: opcp_slot_key(ams_id, slot_id)
+ *   - With a Bambu preset, filament_list_key(): the slot key, plus 0x10000 for the main/right extruder.
+ *   - Otherwise AMS trays: opcp_slot_key(); virtual trays: their id, plus 0x10000 for the main/right extruder.
  * - Map value: DynamicPrintConfig with filament properties and, when available,
  *   device_tray_extruder_id identifying the device tool.
  *
@@ -7393,7 +7393,10 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
                 ? into_u8(wxGetApp().transition_tridid(vt_id, obj))
                 : "Ext";
             const int tool = obj->get_extruder_id_by_ams_id(vt_tray.id);
-            const int key = (index == 0 || !multi ? 0x10000 : 0) + vt_id;
+            const bool main_side = index == 0 || !multi;
+            // Bambu's holders sort after the units of their side.
+            const int key = is_bbl_vendor ? filament_list_key(vt_id, 0, main_side ? MAIN_EXTRUDER_ID : DEPUTY_EXTRUDER_ID, true) :
+                                            (main_side ? 0x10000 : 0) + vt_id;
             const auto inserted = filament_ams_list.emplace(
                 key, build_tray_config(vt_tray, name, vt_tray.id, "0", tool));
             virtual_slot_keys.insert(key);
@@ -7423,9 +7426,9 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             const auto tool = obj->opcp_sync_tool(ams_id, slot_id);
             if (!tool)
                 continue;
-            const int key = opcp_slot_key(ams_id, slot_id);
+            const int key = filament_list_key(ams_id, slot_id, *tool, is_bbl_vendor);
             const std::string name = ams.second->IsRackConnected()
-                ? into_u8(wxGetApp().transition_tridid(key, obj))
+                ? into_u8(wxGetApp().transition_tridid(opcp_slot_key(ams_id, slot_id), obj))
                 : obj->GetFilaSystem()->GetSlotLabelByPosition(ams_id, slot_id).ToStdString();
             filament_ams_list.emplace(key, build_tray_config(*tray.second, name,
                                                              std::to_string(ams_id), std::to_string(slot_id), *tool));
