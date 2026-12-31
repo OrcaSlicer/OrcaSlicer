@@ -31,7 +31,6 @@
 #include <cstdio>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "libslic3r/calib.hpp"
-#include "libslic3r/libslic3r.h"
 #include "libslic3r/Config.hpp"
 #include <vector>
 #include <unordered_map>
@@ -1689,16 +1688,21 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
     m_pa_profile_items.clear();
     m_comboBox_cali_result->SetValue(wxEmptyString);
 
-    auto get_cali_index = [this](const std::string& str) -> int{
+    int extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
+    const std::optional<DevNozzle> hotend = slot_nozzle();
+
+    auto get_cali_index = [this, &hotend](const std::string& str) -> int{
         for (int i = 0; i < int(m_pa_profile_items.size()); ++i) {
+            // a profile saved for another rack hotend is never picked by its name
+            const int pos_id = m_pa_profile_items[i].nozzle_pos_id;
+            if (hotend && is_rack_nozzle_pos(pos_id) && hotend->GetAddrId() != pos_id - RACK_NOZZLE_POS_BASE)
+                continue;
             if (m_pa_profile_items[i].name == str)
                 return i;
         }
         return 0;
     };
 
-    int extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
-    const std::optional<DevNozzle> hotend = slot_nozzle();
     NozzleFlowType nozzle_flow_type = hotend ? hotend->GetNozzleFlowType() : obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
     if (obj->is_nozzle_flow_type_supported() && nozzle_flow_type == NozzleFlowType::NONE_FLOWTYPE)
     {
@@ -1729,15 +1733,19 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
 
         m_input_k_val->GetTextCtrl()->SetValue(wxEmptyString);
         // pa_calib_tab holds the rows of a single nozzle diameter, which can differ from this slot's hotend
-        std::vector<PACalibResult> cali_history = hotend ? obj->pa_calib_tab_unfiltered : obj->pa_calib_tab;
+        std::vector<PACalibResult> cali_history = obj->pa_calib_tab;
+        if (hotend) {
+            const DevAmsTray* tray = is_virtual_tray() ? obj->get_vt_slot(std::to_string(ams_id)) :
+                                                         obj->GetFilaSystem()->GetAmsTray(std::to_string(ams_id), std::to_string(slot_id));
+            cali_history = CalibUtils::get_pa_calib_results_for_hotend(obj->pa_calib_tab_unfiltered, *hotend, tray ? tray->cali_idx : -1);
+        }
         for (auto cali_item : cali_history) {
             if (cali_item.filament_id == ams_filament_id) {
-                if (hotend && hotend->GetNozzleDiameter() > 0.0f && !is_approx(cali_item.nozzle_diameter, hotend->GetNozzleDiameter()))
-                    continue;
                 if (obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
                     continue;
                 }
-                items.push_back(from_u8(cali_item.name));
+                const bool on_rack = hotend && is_rack_nozzle_pos(cali_item.nozzle_pos_id);
+                items.push_back(on_rack ? wxString::Format("%d | %s", rack_hotend_number(cali_item.nozzle_pos_id), from_u8(cali_item.name)) : from_u8(cali_item.name));
                 m_pa_profile_items.push_back(cali_item);
             }
         }
