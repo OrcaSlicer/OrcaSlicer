@@ -14,7 +14,7 @@ namespace Slic3r {
 class RaycastTree
 {
 public:
-    // The mesh and the source tree built over it have to outlive this tree.
+    // The source tree, built over the mesh, has to outlive this tree.
     RaycastTree(const indexed_triangle_set& its, const AABBTreeIndirect::Tree3f& source);
 
     // Index of the first face hit, or -1.
@@ -35,10 +35,9 @@ private:
         size_t source_node;
     };
 
-    void build(std::vector<size_t>& source_nodes, size_t node_idx, size_t begin, size_t end, int depth);
+    void build(const indexed_triangle_set& its, std::vector<size_t>& source_nodes, size_t node_idx, size_t begin, size_t end, int depth);
     template<typename OnHit> void traverse(const Vec3f& origin, const Vec3f& dir, const OnHit& on_hit) const;
 
-    const indexed_triangle_set& m_its;
     const AABBTreeIndirect::Tree3f& m_source;
     std::vector<Node> m_nodes;
     std::vector<Triangle> m_triangles;

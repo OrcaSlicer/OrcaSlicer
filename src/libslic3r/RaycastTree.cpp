@@ -42,7 +42,7 @@ uint64_t depth_first_order(size_t leaf)
 
 } // namespace
 
-RaycastTree::RaycastTree(const indexed_triangle_set& its, const AABBTreeIndirect::Tree3f& source) : m_its(its), m_source(source)
+RaycastTree::RaycastTree(const indexed_triangle_set& its, const AABBTreeIndirect::Tree3f& source) : m_source(source)
 {
     if (source.empty())
         return;
@@ -54,10 +54,11 @@ RaycastTree::RaycastTree(const indexed_triangle_set& its, const AABBTreeIndirect
     m_nodes.reserve(source_nodes.size());
     m_triangles.reserve(source_nodes.size());
     m_nodes.emplace_back();
-    this->build(source_nodes, 0, 0, source_nodes.size(), 0);
+    this->build(its, source_nodes, 0, 0, source_nodes.size(), 0);
 }
 
-void RaycastTree::build(std::vector<size_t>& source_nodes, size_t node_idx, size_t begin, size_t end, int depth)
+void RaycastTree::build(
+    const indexed_triangle_set& its, std::vector<size_t>& source_nodes, size_t node_idx, size_t begin, size_t end, int depth)
 {
     const auto center = [this](size_t source_node) -> Vec3f { return m_source.node(source_node).bbox.center(); };
 
@@ -124,8 +125,8 @@ void RaycastTree::build(std::vector<size_t>& source_nodes, size_t node_idx, size
         m_nodes[node_idx].first = int(m_triangles.size());
         m_nodes[node_idx].count = int(count);
         for (size_t i = begin; i < end; ++i) {
-            const stl_triangle_vertex_indices& face = m_its.indices[m_source.node(source_nodes[i]).idx];
-            m_triangles.push_back({m_its.vertices[face(0)], m_its.vertices[face(1)], m_its.vertices[face(2)], source_nodes[i]});
+            const stl_triangle_vertex_indices& face = its.indices[m_source.node(source_nodes[i]).idx];
+            m_triangles.push_back({its.vertices[face(0)], its.vertices[face(1)], its.vertices[face(2)], source_nodes[i]});
         }
         return;
     }
@@ -134,8 +135,8 @@ void RaycastTree::build(std::vector<size_t>& source_nodes, size_t node_idx, size
     m_nodes.resize(first + 2);
     m_nodes[node_idx].first = int(first);
     m_nodes[node_idx].count = 0;
-    this->build(source_nodes, first, begin, middle, depth + 1);
-    this->build(source_nodes, first + 1, middle, end, depth + 1);
+    this->build(its, source_nodes, first, begin, middle, depth + 1);
+    this->build(its, source_nodes, first + 1, middle, end, depth + 1);
 }
 
 // Calls on_hit(triangle, distance, limit) for the triangles hit no further than limit, which on_hit may lower.
