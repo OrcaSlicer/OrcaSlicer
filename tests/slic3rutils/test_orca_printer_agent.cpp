@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <libslic3r/ProjectTask.hpp>
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
+#include <slic3r/Utils/CameraStream.hpp>
 #include <slic3r/Utils/CloudPrinterConnection.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>

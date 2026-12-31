@@ -4,9 +4,11 @@
 #include "BBLNetworkPlugin.hpp"
 #include "CameraStream.hpp"
 #include "IPrinterAgent.hpp"
+#include "PrinterCommLogger.hpp"
 #include "PrinterNetworkTypes.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/log/trivial.hpp>
 #include <cstddef>
 #include <cstdlib>
 #include <string>
@@ -22,19 +24,34 @@ LiveviewRemote bbl_effective_remote(const CameraDeviceSnapshot& snapshot)
     return snapshot.remote;
 }
 
-std::string bbl_lan_url(const CameraDeviceSnapshot& snapshot, const std::string& username, const std::string& access_code,
-                        const CameraOpenOptions& options, const std::string& agent_version, bool virtual_camera)
+void log_camera_play_diagnostics(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options, LiveviewRemote remote)
 {
+    const int remote_proto = static_cast<int>(remote);
+    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play: " << int(snapshot.local) << remote_proto << false;
+    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "play",
+                                           {{"lan_mode", snapshot.lan_only},
+                                            {"lan_proto", int(snapshot.local)},
+                                            {"remote_proto", remote_proto},
+                                            {"disable_lan", false},
+                                            {"has_lan_ip", !snapshot.address.empty()},
+                                            {"tutk_state", snapshot.tutk_state},
+                                            {"camera_exists", options.exists},
+                                            {"device_busy", snapshot.busy}}));
+}
+
+std::string bbl_lan_url(const CameraDeviceSnapshot& snapshot, const std::string& username, const CameraOpenOptions& options)
+{
+    const bool virtual_camera = options.purpose == CameraPurpose::VirtualCamera;
     std::string url;
     if (snapshot.local == LVL_Local)
-        url = "bambu:///local/" + snapshot.address + ".?port=6000&user=" + username + "&passwd=" + access_code;
+        url = "bambu:///local/" + snapshot.address + ".?port=6000&user=" + username + "&passwd=" + snapshot.access_code;
     else if (snapshot.local == LVL_Rtsps)
-        url = "bambu:///rtsps___" + username + ":" + access_code + "@" + snapshot.address + "/streaming/live/1?proto=rtsps";
+        url = "bambu:///rtsps___" + username + ":" + snapshot.access_code + "@" + snapshot.address + "/streaming/live/1?proto=rtsps";
     else if (snapshot.local == LVL_Rtsp)
-        url = "bambu:///rtsp___" + username + ":" + access_code + "@" + snapshot.address + "/streaming/live/1?proto=rtsp";
+        url = "bambu:///rtsp___" + username + ":" + snapshot.access_code + "@" + snapshot.address + "/streaming/live/1?proto=rtsp";
     url += "&device=" + snapshot.dev_id;
     if (!virtual_camera)
-        url += "&net_ver=" + agent_version;
+        url += "&net_ver=" + BBLNetworkPlugin::instance().get_version();
     url += "&dev_ver=" + snapshot.firmware;
     if (!virtual_camera) {
         url += "&cli_id=" + options.client_id;
@@ -52,24 +69,22 @@ CameraCloudLookup bbl_cloud_lookup(const CameraDeviceSnapshot& snapshot, const C
     lookup.complete = [dev_id = snapshot.dev_id, net_ver = agent_version, firmware = snapshot.firmware,
                        refresh_url = options.refresh_url, cli_id = options.client_id, cli_ver = options.client_version]
                       (std::string url) -> CameraResult {
-        if (boost::algorithm::starts_with(url, "bambu:///")) {
+        if (!url.empty() && boost::algorithm::starts_with(url, "bambu:///")) {
             url += "&device=" + dev_id;
             url += "&net_ver=" + net_ver;
             url += "&dev_ver=" + firmware;
             url += "&refresh_url=" + refresh_url;
             url += "&cli_id=" + cli_id;
             url += "&cli_ver=" + cli_ver;
+            return CameraTarget{url};
         }
-        if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
-            int failed_code = 3;
-            if (boost::algorithm::ends_with(url, "]")) {
-                size_t n = url.find_last_of('[');
-                if (n != std::string::npos)
-                    failed_code = std::atoi(url.substr(n + 1, url.length() - n - 2).c_str());
-            }
-            return CameraFailure{CameraProblem::ConnectionFailed, failed_code, url, {}};
+        int failed_code = 3;
+        if (boost::algorithm::ends_with(url, "]")) {
+            size_t n = url.find_last_of('[');
+            if (n != std::string::npos)
+                failed_code = std::atoi(url.substr(n + 1, url.length() - n - 2).c_str());
         }
-        return CameraTarget{url};
+        return CameraFailure{CameraProblem::ConnectionFailed, failed_code, url, {}};
     };
     return lookup;
 }
@@ -83,81 +98,44 @@ CameraAcquisition BBLPrinterAgent::camera_acquisition() const
 
 CameraDescriptor BBLPrinterAgent::describe_camera(CameraStreamMode reported, const CameraDeviceSnapshot& snapshot) const
 {
-    GUI::prepare_bambu_camera_playback_backend();
     if (reported != CameraStreamMode::none)
         return IPrinterAgent::describe_camera(reported, snapshot);
     CameraDescriptor descriptor;
-    descriptor.mode        = reported;
     descriptor.orientation = get_camera_orientation();
     descriptor.exists      = snapshot.attached && snapshot.has_camera;
     descriptor.enabled     = snapshot.attached && snapshot.info_ready && snapshot.has_push;
-    descriptor.backend_id  = GUI::bambu_camera_playback_backend_id();
+    descriptor.backend_id  = BBL_CAMERA_BACKEND_ID;
     return descriptor;
 }
 
 CameraPlan BBLPrinterAgent::plan_camera_stream(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options) const
 {
-    GUI::prepare_bambu_camera_playback_backend();
-    CameraPlan plan;
-    plan.skip_local_next = options.skip_local;
     const LiveviewRemote remote = bbl_effective_remote(snapshot);
+    const bool use_lan = snapshot.local > LVL_Disable && (snapshot.lan_only || remote == LVR_None) && !snapshot.address.empty();
 
     if (options.purpose == CameraPurpose::Playback) {
-        if (snapshot.dev_id.empty() || !options.enabled) {
-            plan.action = CameraFailure{CameraProblem::NotConnected};
-            return plan;
-        }
-        if (snapshot.busy) {
-            plan.action = CameraFailure{CameraProblem::Busy};
-            return plan;
-        }
-        if (!options.exists) {
-            plan.action = CameraFailure{CameraProblem::Missing};
-            return plan;
-        }
+        if (snapshot.dev_id.empty() || !options.enabled)
+            return CameraFailure{CameraProblem::NotConnected};
+        if (snapshot.busy)
+            return CameraFailure{CameraProblem::Busy};
+        if (!options.exists)
+            return CameraFailure{CameraProblem::Missing};
 
-        GUI::log_camera_play_diagnostics(snapshot, options, static_cast<int>(remote));
-        const std::string agent_version = BBLNetworkPlugin::instance().get_version();
-        if (snapshot.local > LVL_Disable && (snapshot.lan_only || remote == LVR_None) && !options.skip_local &&
-            !snapshot.address.empty()) {
-            plan.skip_local_next = remote != LVR_None && !snapshot.lan_only; // try remote next time
-            plan.action = CameraTarget{bbl_lan_url(snapshot, default_lan_username(), snapshot.access_code, options,
-                                                   agent_version, false)};
-            return plan;
-        }
+        log_camera_play_diagnostics(snapshot, options, remote);
+        if (use_lan)
+            return CameraTarget{bbl_lan_url(snapshot, default_lan_username(), options)};
 
-        // m_lan_mode && m_lan_proto > LVL_Disable (use local tunnel)
-        // m_lan_mode && m_lan_proto == LVL_Disable (*)
-        // m_lan_mode && m_lan_proto == LVL_None (x)
-        // !m_lan_mode && m_remote_proto (go on)
-        // !m_lan_mode && !m_remote_proto && m_lan_proto > LVL_None (use local tunnel)
-        // !m_lan_mode && !m_remote_proto && m_lan_proto == LVL_Disable (*)
-        // !m_lan_mode && !m_remote_proto && m_lan_proto == LVL_None (x)
+        if (snapshot.local <= LVL_Disable && (snapshot.lan_only || remote == LVR_None))
+            return CameraFailure{snapshot.local == LVL_None ? CameraProblem::Firmware : CameraProblem::LanDisabled};
 
-        if (snapshot.local <= LVL_Disable && (snapshot.lan_only || remote == LVR_None)) {
-            plan.action = CameraFailure{snapshot.local == LVL_None ? CameraProblem::Firmware : CameraProblem::LanDisabled};
-            return plan;
-        }
-
-        plan.skip_local_next = false;
-        if (remote == LVR_None) { // not support tutk
-            plan.action = CameraFailure{CameraProblem::AddressRequired, -1, {}, "bambu:///local/"};
-            return plan;
-        }
-        plan.action = bbl_cloud_lookup(snapshot, options, remote, agent_version);
-        return plan;
+        if (remote == LVR_None) // not support tutk
+            return CameraFailure{CameraProblem::AddressRequired, -1, {}, "bambu:///local/"};
     }
 
-    if (snapshot.local > LVL_Disable && (snapshot.lan_only || remote == LVR_None) && !options.skip_local &&
-        !snapshot.address.empty()) {
-        plan.action = CameraTarget{bbl_lan_url(snapshot, default_lan_username(), snapshot.access_code, options,
-                                               std::string(), true)};
-        return plan;
-    }
+    if (use_lan)
+        return CameraTarget{bbl_lan_url(snapshot, default_lan_username(), options)};
 
-    const std::string agent_version = BBLNetworkPlugin::instance().get_version();
-    plan.action = bbl_cloud_lookup(snapshot, options, remote, agent_version);
-    return plan;
+    return bbl_cloud_lookup(snapshot, options, remote, BBLNetworkPlugin::instance().get_version());
 }
 
 } // namespace Slic3r

@@ -704,15 +704,17 @@ public:
     virtual bool select_camera(int /*index*/) { return false; }
 
     // Whether this agent reports a ready stream URL or plans the camera stream from the
-    // device snapshot it was given. Only requested agents implement plan_camera_stream().
+    // device snapshot it was given. A concrete reported mode takes precedence; requested
+    // acquisition is the fallback when no mode is reported. Only requested agents implement
+    // plan_camera_stream().
     virtual CameraAcquisition camera_acquisition() const { return CameraAcquisition::Reported; }
 
-    // Describes the camera chosen for one reported mode. The default keeps the reported
-    // URL, WebRTC and no-camera behavior of the single-camera getters.
+    // Describes the camera chosen for one reported mode. A concrete reported mode takes
+    // precedence over requested acquisition. The default keeps the reported URL, WebRTC and
+    // no-camera behavior of the single-camera getters.
     virtual CameraDescriptor describe_camera(CameraStreamMode reported, const CameraDeviceSnapshot& snapshot) const
     {
         CameraDescriptor descriptor;
-        descriptor.mode = reported;
         if (reported == CameraStreamMode::none)
             return descriptor;
         if (reported == CameraStreamMode::webrtc) {
@@ -727,14 +729,12 @@ public:
         return descriptor;
     }
 
-    // Plans how to open the camera from a device snapshot. Only requested agents use this;
-    // reported agents keep their get_camera_stream_mode()/get_camera_url() contract.
-    virtual CameraPlan plan_camera_stream(const CameraDeviceSnapshot&, const CameraOpenOptions& options) const
+    // Plans how to open the camera from a device snapshot. Requested acquisition is the
+    // fallback used when no concrete mode is reported; reported agents keep their
+    // get_camera_stream_mode()/get_camera_url() contract.
+    virtual CameraPlan plan_camera_stream(const CameraDeviceSnapshot&, const CameraOpenOptions&) const
     {
-        CameraPlan plan;
-        plan.action = CameraFailure{CameraProblem::NotConnected};
-        plan.skip_local_next = options.skip_local;
-        return plan;
+        return CameraFailure{CameraProblem::NotConnected};
     }
 
     /**

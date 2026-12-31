@@ -1,4 +1,5 @@
 #include "WebMediaController.hpp"
+#include "CameraStream.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/WebView.hpp"
 

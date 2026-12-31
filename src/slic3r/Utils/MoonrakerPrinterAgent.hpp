@@ -1,6 +1,7 @@
 #ifndef __MOONRAKER_PRINTER_AGENT_HPP__
 #define __MOONRAKER_PRINTER_AGENT_HPP__
 
+#include "CameraStream.hpp"
 #include "IPrinterAgent.hpp"
 #include "MoonrakerOpcp.hpp"
 #include "bambu_networking.hpp"

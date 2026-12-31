@@ -29,7 +29,6 @@ bool        camera_should_prompt_lan_address(int failed_code, int last_state, in
 std::string log_camera_stop_diagnostics(const wxString& url, int last_state, int failed_code, int failed_retry);
 
 // Diagnostic logs, with the same redaction and fields as the camera player used.
-void log_camera_play_diagnostics(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options, int remote_proto);
 void log_camera_play_lan_url(const CameraDeviceSnapshot& snapshot, const std::string& url);
 void log_camera_play_remote_url(const std::string& url);
 void log_camera_toggle_stream_lan_url(const CameraDeviceSnapshot& snapshot, const std::string& url);

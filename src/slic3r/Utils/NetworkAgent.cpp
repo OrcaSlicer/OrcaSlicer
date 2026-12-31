@@ -728,6 +728,10 @@ int NetworkAgent::get_camera_url(std::string dev_id, std::function<void(std::str
     const auto cloud_agent = get_cloud_agent(provider);
     if (cloud_agent)
         return cloud_agent->get_camera_url(std::move(dev_id), std::move(callback));
+    // Dispatch failed without a provider. Complete the caller's callback with an empty URL
+    // once, so a cloud lookup cannot stay initializing forever.
+    if (callback)
+        callback(std::string());
     return -1;
 }
 
@@ -1387,19 +1391,14 @@ CameraDescriptor NetworkAgent::describe_camera(CameraStreamMode reported, const 
 {
     if (m_printer_agent)
         return m_printer_agent->describe_camera(reported, snapshot);
-    CameraDescriptor descriptor;
-    descriptor.mode = reported;
-    return descriptor;
+    return CameraDescriptor{};
 }
 
 CameraPlan NetworkAgent::plan_camera_stream(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options) const
 {
     if (m_printer_agent)
         return m_printer_agent->plan_camera_stream(snapshot, options);
-    CameraPlan plan;
-    plan.action = CameraFailure{CameraProblem::NotConnected};
-    plan.skip_local_next = options.skip_local;
-    return plan;
+    return CameraFailure{CameraProblem::NotConnected};
 }
 
 int NetworkAgent::request_bind_ticket(std::string* ticket)

@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
+#include <cstring>
 #include <thread>
 #include <vector>
 #include <wx/app.h>
@@ -17,6 +18,10 @@
 #include <wx/image.h>
 #include <wx/init.h>
 #include <wx/mstream.h>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+}
 
 TEST_CASE("JPEG texture decoding coexists with thumbnails and video frames", "[TimelapseCodecs][Regression]")
 {
@@ -93,4 +98,32 @@ TEST_CASE("JPEG texture decoding coexists with thumbnails and video frames", "[T
         REQUIRE(bitmap.GetHeight() == height);
 #endif
     }
+
+    // Exercise the delegated overloads: open from codec parameters and decode an AVPacket.
+    AVVideoDecoder parameter_decoder;
+    AVCodecParameters* parameters = avcodec_parameters_alloc();
+    REQUIRE(parameters != nullptr);
+    parameters->codec_type = AVMEDIA_TYPE_VIDEO;
+    parameters->codec_id   = AV_CODEC_ID_MJPEG;
+    parameters->width      = width;
+    parameters->height     = height;
+    const int open_result = parameter_decoder.open(*parameters);
+    avcodec_parameters_free(&parameters);
+    REQUIRE(open_result == 0);
+
+    AVPacket* packet = av_packet_alloc();
+    REQUIRE(packet != nullptr);
+    REQUIRE(av_new_packet(packet, static_cast<int>(jpeg->size)) == 0);
+    std::memcpy(packet->data, bytes, jpeg->size);
+    const int decode_result = parameter_decoder.decode(*packet);
+    av_packet_unref(packet);
+    av_packet_free(&packet);
+    REQUIRE(decode_result == 0);
+    CHECK(parameter_decoder.decoded_frame_size() == wxSize(width, height));
+
+    wxImage parameter_image;
+    REQUIRE(parameter_decoder.toWxImage(parameter_image, wxSize(width, height)));
+    REQUIRE(parameter_image.IsOk());
+    CHECK(parameter_image.GetWidth() == width);
+    CHECK(parameter_image.GetHeight() == height);
 }

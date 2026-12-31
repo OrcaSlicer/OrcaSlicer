@@ -1,9 +1,7 @@
 #include "BambuCameraUrl.hpp"
 
-#include "BambuCameraBackend.hpp"
-#include "ICameraPlaybackBackend.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
-#include "slic3r/Utils/BBLCameraBackend.hpp"
+#include "slic3r/GUI/Printer/CameraSource.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/PrinterCommLogger.hpp"
 
@@ -12,28 +10,8 @@
 #include <vector>
 
 #include <wx/string.h>
-#include <wx/uri.h>
 
 namespace Slic3r { namespace GUI {
-
-namespace {
-
-struct BambuCameraPlaybackBackendRegistration
-{
-    BambuCameraPlaybackBackendRegistration()
-    {
-        ::register_camera_playback_backend(
-            bambu_camera_playback_backend_id(),
-            [] { return make_bambu_tunnel_playback_backend(); },
-            [](const wxURI& url) {
-                return url.HasScheme() && url.GetScheme().CmpNoCase("bambu") == 0;
-            });
-    }
-};
-
-BambuCameraPlaybackBackendRegistration bambu_camera_playback_backend_registration;
-
-} // namespace
 
 wxString hide_id_middle_string(wxString const &str, size_t offset, size_t length)
 {
@@ -80,7 +58,7 @@ void refresh_agora_url(char const *device, char const *dev_ver, char const *chan
     PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "agora_refresh", {{"request", device2}}));
     wxGetApp().getAgent()->get_camera_url(device2, [context, callback](std::string url) {
         callback(context, url.c_str());
-    }, wxGetApp().get_printer_cloud_provider());
+    }, camera_cloud_provider());
 }
 
 }} // namespace Slic3r::GUI

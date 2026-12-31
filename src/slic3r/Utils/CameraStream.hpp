@@ -1,12 +1,10 @@
-#ifndef slic3r_Utils_CameraStream_hpp_
-#define slic3r_Utils_CameraStream_hpp_
+#pragma once
 
 #include "PrinterNetworkTypes.hpp"
 
 #include <functional>
 #include <string>
 #include <variant>
-#include <vector>
 
 namespace Slic3r {
 
@@ -74,7 +72,6 @@ struct CameraDeviceSnapshot {
 };
 
 struct CameraDescriptor {
-    CameraStreamMode  mode = CameraStreamMode::none;
     CameraOrientation orientation;
     std::string       url;
     bool              exists = false;
@@ -84,7 +81,6 @@ struct CameraDescriptor {
 
 struct CameraOpenOptions {
     CameraPurpose purpose = CameraPurpose::Playback;
-    bool          skip_local = false;
     bool          enabled = false;
     bool          exists = false;
     std::string   client_id;
@@ -113,18 +109,18 @@ struct CameraFailure {
     std::string   attempted_url;
 };
 
-using CameraResult = std::variant<CameraTarget, CameraFailure>;
+using CameraResult = std::variant<CameraFailure, CameraTarget>;
 
 struct CameraCloudLookup {
-    std::string                         request;
+    std::string request;
     std::function<CameraResult(std::string)> complete;
 };
 
-struct CameraPlan {
-    std::variant<CameraTarget, CameraFailure, CameraCloudLookup> action;
-    bool skip_local_next = false;
-};
+using CameraPlan = std::variant<CameraFailure, CameraTarget, CameraCloudLookup>;
+
+constexpr bool uses_requested_playback(CameraAcquisition acquisition, CameraStreamMode mode)
+{
+    return acquisition == CameraAcquisition::Requested && mode == CameraStreamMode::none;
+}
 
 } // namespace Slic3r
-
-#endif // slic3r_Utils_CameraStream_hpp_

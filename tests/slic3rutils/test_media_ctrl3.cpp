@@ -1,11 +1,13 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <slic3r/GUI/MediaPlayCtrl.h>
+#include <slic3r/GUI/Printer/CameraPlaybackPolicy.hpp>
 #include <slic3r/GUI/wxMediaCtrl3.h>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 
 #include <wx/gdicmn.h>
 #include <wx/image.h>
+#include <wx/string.h>
 
 using Slic3r::CameraOrientation;
 using Slic3r::CameraStreamMode;
@@ -65,6 +67,25 @@ TEST_CASE("An agent's RTSP camera stops as the URL stream it is, not as a Bambu 
     CHECK(plays_agent_camera_url(CameraStreamMode::http_snapshot));
     CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::webrtc));
     CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::none));
+}
+
+TEST_CASE("A stream without a URL path has no name", "[MediaCtrl3][Camera][Regression]")
+{
+    using Slic3r::GUI::camera_stream_path_name;
+    CHECK(camera_stream_path_name(wxString()).empty());
+    // An empty URI path used to be substr'd past its beginning and threw.
+    CHECK_NOTHROW(camera_stream_path_name(wxString("rtsp://host:8554")));
+    CHECK(camera_stream_path_name(wxString("rtsp://host:8554")).empty());
+}
+
+TEST_CASE("A stream is named after the first segment of its URL path", "[MediaCtrl3][Camera]")
+{
+    using Slic3r::GUI::camera_stream_path_name;
+    CHECK(camera_stream_path_name(wxString("bambu:///local/192.0.2.10.?port=6000&user=bblp&passwd=secret")) == "local");
+    CHECK(camera_stream_path_name(wxString("bambu:///rtsp___bblp:secret@192.0.2.10/streaming/live/1?proto=rtsp")) == "rtsp");
+    CHECK(camera_stream_path_name(wxString("bambu:///rtsps___bblp:secret@192.0.2.10/streaming/live/1?proto=rtsps")) == "rtsps");
+    CHECK(camera_stream_path_name(wxString("rtsp://host/live/stream")) == "live");
+    CHECK(camera_stream_path_name(wxString("bambu:///camera/my_video.mp4")) == "camera");
 }
 
 TEST_CASE("A stream replaced by the next camera's Load() ends without resetting the size or reporting a stop", "[MediaCtrl3][Camera]")

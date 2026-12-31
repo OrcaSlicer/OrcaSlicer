@@ -7,6 +7,7 @@
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
+#include <slic3r/Utils/CameraStream.hpp>
 #include <string>
 #include <utility>
 #include <vector>

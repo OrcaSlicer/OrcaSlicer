@@ -1,5 +1,6 @@
 #include "OrcaPrinterAgent.hpp"
 
+#include "CameraStream.hpp"
 #include "CloudPrinterConnection.hpp"
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"

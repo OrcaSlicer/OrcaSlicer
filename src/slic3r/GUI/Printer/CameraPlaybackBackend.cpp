@@ -8,68 +8,46 @@
 
 #include <wx/uri.h>
 
-std::unique_ptr<ICameraPlaybackBackend> make_ffmpeg_playback_backend();
-
-namespace {
-
-struct RegisteredCameraPlaybackBackend
+CameraPlaybackRegistry& camera_playback_registry()
 {
-    std::string                    id;
-    CameraPlaybackBackendFactory   factory;
-    CameraPlaybackBackendMatcher   matcher;
-};
-
-std::mutex& registry_mutex()
-{
-    static std::mutex mutex;
-    return mutex;
+    static CameraPlaybackRegistry registry;
+    return registry;
 }
 
-std::vector<RegisteredCameraPlaybackBackend>& registered_camera_playback_backends()
+void CameraPlaybackRegistry::add(const std::string& id, CameraPlaybackBackendFactory factory,
+                                 CameraPlaybackBackendMatcher matcher)
 {
-    static std::vector<RegisteredCameraPlaybackBackend> backends;
-    return backends;
-}
-
-} // namespace
-
-void register_camera_playback_backend(const std::string& backend_id, CameraPlaybackBackendFactory factory,
-                                      CameraPlaybackBackendMatcher matcher)
-{
-    if (backend_id.empty() || !factory)
+    if (id.empty() || !factory)
         return;
-    std::lock_guard<std::mutex> lock(registry_mutex());
-    auto&                        backends = registered_camera_playback_backends();
-    for (auto& backend : backends) {
-        if (backend.id == backend_id) {
-            backend.factory = std::move(factory);
-            backend.matcher = std::move(matcher);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (auto& entry : m_entries) {
+        if (entry.id == id) {
+            entry.factory = std::move(factory);
+            entry.matcher = std::move(matcher);
             return;
         }
     }
-    backends.push_back(RegisteredCameraPlaybackBackend{backend_id, std::move(factory), std::move(matcher)});
+    m_entries.push_back(Entry{id, std::move(factory), std::move(matcher)});
 }
 
-std::unique_ptr<ICameraPlaybackBackend> make_camera_playback_backend(const wxURI& url, const std::string& backend_id)
+std::unique_ptr<ICameraPlaybackBackend> CameraPlaybackRegistry::make(const wxURI& url, const std::string& id) const
 {
     CameraPlaybackBackendFactory factory;
 
     {
-        std::lock_guard<std::mutex> lock(registry_mutex());
-        auto&                        backends = registered_camera_playback_backends();
-
-        if (!backend_id.empty()) {
-            for (const auto& backend : backends) {
-                if (backend.id == backend_id && backend.factory) {
-                    factory = backend.factory;
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (!id.empty()) {
+            for (const auto& entry : m_entries) {
+                if (entry.id == id && entry.factory) {
+                    factory = entry.factory;
                     break;
                 }
             }
         }
         if (!factory) {
-            for (const auto& backend : backends) {
-                if (backend.factory && backend.matcher && backend.matcher(url)) {
-                    factory = backend.factory;
+            for (const auto& entry : m_entries) {
+                if (entry.factory && entry.matcher && entry.matcher(url)) {
+                    factory = entry.factory;
                     break;
                 }
             }
@@ -79,4 +57,15 @@ std::unique_ptr<ICameraPlaybackBackend> make_camera_playback_backend(const wxURI
     if (factory)
         return factory();
     return make_ffmpeg_playback_backend();
+}
+
+void register_camera_playback_backend(const std::string& backend_id, CameraPlaybackBackendFactory factory,
+                                      CameraPlaybackBackendMatcher matcher)
+{
+    camera_playback_registry().add(backend_id, std::move(factory), std::move(matcher));
+}
+
+std::unique_ptr<ICameraPlaybackBackend> make_camera_playback_backend(const wxURI& url, const std::string& backend_id)
+{
+    return camera_playback_registry().make(url, backend_id);
 }

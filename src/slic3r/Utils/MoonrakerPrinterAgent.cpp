@@ -1,4 +1,5 @@
 #include "MoonrakerPrinterAgent.hpp"
+#include "CameraStream.hpp"
 #include "MoonrakerOpcp.hpp"
 #include "MoonrakerFilamentSources.hpp"
 #include "AsioUtils.hpp"

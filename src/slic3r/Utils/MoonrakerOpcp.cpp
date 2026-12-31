@@ -1,4 +1,5 @@
 #include "MoonrakerOpcp.hpp"
+#include "CameraStream.hpp"
 #include "IPrinterAgent.hpp" // CameraStreamMode
 
 #include <algorithm>

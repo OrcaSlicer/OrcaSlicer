@@ -55,41 +55,23 @@ int AVVideoDecoder::open(AVCodecParameters const &parameters)
 {
     if (avcodec_parameters_to_context(codec_ctx_, &parameters) < 0)
         return -1;
-
-    auto codec = avcodec_find_decoder(codec_ctx_->codec_id);
-    if (codec == nullptr) {
-        fprintf(stderr, "AVVideoDecoder: unsupported codec!\n");
-        return -1;
-    }
-    if (avcodec_open2(codec_ctx_, codec, nullptr) < 0) {
-        fprintf(stderr, "AVVideoDecoder: could not open codec\n");
-        return -1;
-    }
-
-    frame_ = av_frame_alloc();
-    return frame_ == nullptr ? -1 : 0;
+    return open(codec_ctx_->codec_id);
 }
 
 int AVVideoDecoder::decode(const uint8_t *buffer, int size)
 {
-    int ret = -1;
     AVPacket *pkt = av_packet_alloc();
-    if (!pkt) {
-        return ret;
-    }
+    if (!pkt)
+        return -1;
 
-    ret = av_new_packet(pkt, size);
+    int ret = av_new_packet(pkt, size);
     if (ret != 0) {
         av_packet_free(&pkt);
         return ret;
     }
 
     memcpy(pkt->data, buffer, size_t(size));
-
-    ret = avcodec_send_packet(codec_ctx_, pkt);
-    if (ret == 0) {
-        got_frame_ = avcodec_receive_frame(codec_ctx_, frame_) == 0;
-    }
+    ret = decode(*pkt);
 
     av_packet_unref(pkt);
     av_packet_free(&pkt);

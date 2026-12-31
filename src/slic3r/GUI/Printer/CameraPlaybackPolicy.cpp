@@ -126,7 +126,12 @@ std::string camera_refresh_callback_string()
 
 std::string camera_stream_path_name(const wxString& url)
 {
-    auto path = url.empty() ? "" : into_u8(wxURI(url).GetPath()).substr(1);
+    std::string path;
+    if (!url.empty()) {
+        path = into_u8(wxURI(url).GetPath());
+        if (!path.empty() && path.front() == '/')
+            path.erase(0, 1);
+    }
     if (auto n = path.find_first_of("/_"); n != std::string::npos)
         path = path.substr(0, n);
     return path;
@@ -151,20 +156,6 @@ std::string log_camera_stop_diagnostics(const wxString& url, int last_state, int
                                             {"failed_code", failed_code},
                                             {"failed_retry", failed_retry}}));
     return tunnel;
-}
-
-void log_camera_play_diagnostics(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options, int remote_proto)
-{
-    BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play: " << int(snapshot.local) << remote_proto << options.skip_local;
-    PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "play",
-                                           {{"lan_mode", snapshot.lan_only},
-                                            {"lan_proto", int(snapshot.local)},
-                                            {"remote_proto", remote_proto},
-                                            {"disable_lan", options.skip_local},
-                                            {"has_lan_ip", !snapshot.address.empty()},
-                                            {"tutk_state", snapshot.tutk_state},
-                                            {"camera_exists", options.exists},
-                                            {"device_busy", snapshot.busy}}));
 }
 
 void log_camera_play_lan_url(const CameraDeviceSnapshot& snapshot, const std::string& url)
