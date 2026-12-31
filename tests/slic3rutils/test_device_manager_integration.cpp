@@ -4715,8 +4715,10 @@ TEST_CASE("An OPCP pressure-advance table too large for one reply is read once p
 
     // The whole table does not fit a reply: one request for each distinct diameter follows.
     rig.agent->sent.clear();
+    object.last_command_refusal.clear();
     pa_table_reply(object, whole, "", R"("result":-1,"reason":"the table is too large for one reply")");
     CHECK_FALSE(object.has_get_pa_calib_tab);
+    CHECK(object.last_command_refusal.empty());
     REQUIRE(rig.agent->sent.size() == 2);
     std::vector<std::string> sequence_ids;
     std::vector<std::string> diameters;

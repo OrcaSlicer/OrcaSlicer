@@ -5050,6 +5050,10 @@ void MachineObject::parse_opcp_command_notices(json& jj, const std::string& comm
     // The console logs the refusal of its script itself; a successful reply needs no notice.
     if (command == "gcode_line" && m_console_requests.count(sequence_id) != 0)
         told = true;
+    // A whole-table pressure-advance read answers -1 when the table does not fit one reply;
+    // the by-diameter reads that follow are the answer, not this probe's failure.
+    if (command == "extrusion_cali_get" && failure == -1 && sequence_id == pa_tab_whole_read)
+        told = true;
 
     // print.home refuses while a job runs, for Z while one is paused, and during another homing;
     // the refusal's reason says which.

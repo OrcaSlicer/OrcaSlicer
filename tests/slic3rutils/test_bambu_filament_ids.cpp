@@ -376,6 +376,56 @@ TEST_CASE("Outgoing calibration rows resolve tray ids from the reported Bambu pr
     CHECK(json::parse(p1s_payload).at("print").at("filaments").at(0).at("tray_id") == 3);
 }
 
+TEST_CASE("An outgoing whole-table pressure-advance read names the nozzle where Bambu needs it",
+          "[BambuFilamentIds][BambuOutbound]")
+{
+    const ScopedRepoResourcesDir repo_resources;
+    const auto prepare = [](BBLPrinterAgent& bbl, const std::string& dev_id, json print) {
+        print["command"]     = "extrusion_cali_get";
+        print["sequence_id"] = "20";
+        print["filament_id"] = "";
+        std::string payload  = json{{"print", print}}.dump();
+        REQUIRE(bbl.prepare_outgoing_payload(dev_id, payload) == 0);
+        return json::parse(payload).at("print");
+    };
+
+    // The A2L reports its nozzle in device.nozzle and has one tool: it needs the diameter.
+    BBLPrinterAgent a2l;
+    json            a2l_report = test::bambu_report("bambu-a2l-ams-lite-and-ht");
+    a2l_report["print"]["device"]["nozzle"] =
+        json{{"info", json::array({{{"id", 0}, {"diameter", 0.4}, {"type", "HA00"}}})}};
+    a2l.set_device_identity("dev-a2l", a2l_report.at("printer_type").get<std::string>());
+    const auto a2l_result = a2l.ingest_opcp("dev-a2l", "lan", json{{"print", a2l_report.at("print")}}.dump());
+    REQUIRE(a2l_result.status == 0);
+    REQUIRE(a2l_result.accepted);
+    CHECK(prepare(a2l, "dev-a2l", json::object()).at("nozzle_diameter") == "0.4");
+
+    // The P1S reports its nozzle as a flat field: the same translation.
+    BBLPrinterAgent p1s;
+    ingest_report(p1s, "dev-p1s", "bambu-p1s-ams");
+    CHECK(prepare(p1s, "dev-p1s", json::object()).at("nozzle_diameter") == "0.4");
+
+    // A two-tool printer takes the whole table, so no diameter is added.
+    BBLPrinterAgent h2d;
+    ingest_report(h2d, "dev-h2d", "bambu-h2d-ams-and-ht");
+    CHECK_FALSE(prepare(h2d, "dev-h2d", json::object()).contains("nozzle_diameter"));
+
+    // A nozzle-rack printer also takes the whole table.
+    BBLPrinterAgent rack;
+    ingest_status_projection(rack, "dev-rack", json{
+        {"printer_type", "O1C2"},
+        {"device", {
+            {"extruder", {{"state", 1}, {"info", json::array({{{"id", 0}}})}}},
+            {"holder", {{"info", 1}, {"pos", 3}, {"stat", 0}}},
+            {"nozzle", {{"info", json::array({{{"id", 0}, {"diameter", 0.4}, {"type", "HA00"}}})}}},
+        }},
+    });
+    CHECK_FALSE(prepare(rack, "dev-rack", json::object()).contains("nozzle_diameter"));
+
+    // A read that already names a diameter keeps it.
+    CHECK(prepare(a2l, "dev-a2l", json{{"nozzle_diameter", "0.6"}}).at("nozzle_diameter") == "0.6");
+}
+
 TEST_CASE("Outgoing calibration virtual trays follow per-tool capability",
           "[BambuFilamentIds][BambuOutbound]")
 {
