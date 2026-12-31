@@ -18,6 +18,7 @@
 #include "Widgets/StaticBox.hpp"
 #include "Widgets/TextInput.hpp"
 #include "Printer/BambuCameraUrl.hpp"
+#include "Printer/CameraSource.hpp"
 #include "Printer/PrinterFileSystem.h"
 #include "format.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -63,6 +64,7 @@
 #include <wx/wrapsizer.h>
 #include <cctype>
 #include <charconv>
+#include <chrono>
 #include <cstdio>
 #include <system_error>
 #include <memory>
@@ -410,8 +412,10 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
         if (m_history_shown) {
             m_history_delete_message.clear();
             requestHistory();
-        } else if (auto fs = m_image_grid->GetFileSystem())
-            fs->ListAllFiles();
+        } else if (!m_storage_suspended) {
+            if (auto fs = m_image_grid->GetFileSystem())
+                fs->ListAllFiles();
+        }
     });
     m_button_download->Bind(wxEVT_COMMAND_BUTTON_CLICKED, [this](auto &e) {
         m_image_grid->DoActionOnSelection(1);
@@ -468,6 +472,34 @@ MediaFilePanel::~MediaFilePanel()
     UpdateByObj(nullptr);
 }
 
+bool MediaFilePanel::SuspendStorageForReload(std::chrono::steady_clock::time_point deadline)
+{
+    m_storage_suspended = true;
+    // Drop URL answers requested before the reload so they do not queue a target while stopped.
+    m_url_request_token.reset();
+    if (m_image_grid) {
+        if (auto fs = m_image_grid->GetFileSystem()) {
+            // Stop the receive thread's reconnect loop and gate internal Retry() calls;
+            // its active native session is closed asynchronously by Reconnect() and drained
+            // by the lease barrier.
+            fs->Suspend();
+        }
+    }
+    return std::chrono::steady_clock::now() < deadline;
+}
+
+void MediaFilePanel::ResumeStorageAfterReload()
+{
+    if (!m_storage_suspended)
+        return;
+    m_storage_suspended = false;
+    if (auto fs = m_image_grid ? m_image_grid->GetFileSystem() : nullptr) {
+        fs->Resume();
+        if (IsShownOnScreen())
+            fs->Start();
+    }
+}
+
 void MediaFilePanel::on_show_hide(wxShowEvent& e)
 {
     e.Skip();
@@ -475,9 +507,17 @@ void MediaFilePanel::on_show_hide(wxShowEvent& e)
         return;
     CallAfter([this] {
         auto fs = m_image_grid ? m_image_grid->GetFileSystem() : nullptr;
-        if (fs) IsShownOnScreen() ? fs->Start() : fs->Stop();
+        const bool suspended = m_storage_suspended;
+        if (fs) {
+            if (suspended)
+                fs->Suspend();
+            else if (IsShownOnScreen())
+                fs->Start();
+            else
+                fs->Stop();
+        }
         // The history is read again each time its view comes on screen, unless a read is under way.
-        if (m_history_shown && IsShownOnScreen()) {
+        if (m_history_shown && IsShownOnScreen() && !suspended) {
             DeviceManager* devices = wxGetApp().getDeviceManager();
             MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
             if (obj && obj->get_dev_id() == m_machine && obj->print_history_state() != MachineObject::PrintHistoryState::Waiting)
@@ -532,7 +572,8 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
         showHistory(false);
     updateStorageControls();
     if (machine == m_machine && !sdcard_state_changed) {
-        if ((m_waiting_enable && IsEnabled()) || (m_waiting_support && (m_local_proto || m_remote_proto || m_opcp))) {
+        if (!m_storage_suspended &&
+            ((m_waiting_enable && IsEnabled()) || (m_waiting_support && (m_local_proto || m_remote_proto || m_opcp)))) {
             auto fs = m_image_grid->GetFileSystem();
             if (fs) fs->Retry();
         }
@@ -591,7 +632,7 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
             }
             // A delete drops its cards whatever the printer answered, so the list is read again to bring
             // back a file the printer refused to delete.
-            if (e.GetInt() > 0)
+            if (e.GetInt() > 0 && !m_storage_suspended)
                 fs->ListAllFiles();
         });
         fs->Bind(EVT_SELECT_CHANGED, [this, wfs = boost::weak_ptr(fs)](auto &e) {
@@ -619,7 +660,8 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
             case PrinterFileSystem::ListSyncing: {
                 icon = m_bmp_loading;
                 msg  = _L("Loading file list...");
-                fs->ListAllFiles();
+                if (!m_storage_suspended)
+                    fs->ListAllFiles();
                 break;
             }
             case PrinterFileSystem::ListReady: icon = extra == 0 ? m_bmp_empty : m_bmp_failed; msg = extra == 0 ? _L("No files") : _L("Load failed"); break;
@@ -667,7 +709,10 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
             }
             return;
         });
-        if (IsShown()) fs->Start();
+        if (m_storage_suspended)
+            fs->Suspend();
+        else if (IsShown())
+            fs->Start();
     }
     wxCommandEvent e(EVT_MODE_CHANGED);
     modeChanged(e);
@@ -773,6 +818,13 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
 {
     boost::shared_ptr fs(wfs.lock());
     if (!fs || fs != m_image_grid->GetFileSystem()) return;
+    if (m_storage_suspended) {
+        m_url_request_token.reset();
+        fs->Suspend();
+        return;
+    }
+    // A newer fetch supersedes any URL request still in flight.
+    m_url_request_token.reset();
     if (!IsEnabled()) {
         m_waiting_enable = true;
         m_image_grid->SetStatus(m_bmp_failed, _L("Please confirm if the printer is connected."));
@@ -819,7 +871,7 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
         fs->SetUrl("0");
         fs.reset();
         if (wxGetApp().show_modal_ip_address_enter_dialog(false, _L("LAN Connection Failed (Failed to view sdcard)"))) {
-            if (auto fs = wfs.lock())
+            if (auto fs = wfs.lock(); fs && !m_storage_suspended)
                 fs->Retry();
         }
         return;
@@ -830,9 +882,15 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
         return;
     }
     if (agent) {
+        const std::weak_ptr<int> panel_token(m_token);
+        const std::shared_ptr<int> request_token = std::make_shared<int>(0);
+        m_url_request_token = request_token;
+        const std::weak_ptr<int> url_token(request_token);
         std::string protocols[] = {"", "\"tutk\"", "\"agora\"", "\"tutk\",\"agora\""};
         agent->get_camera_url(m_machine + "|" + m_dev_ver + "|" + protocols[m_remote_proto],
-            [this, wfs, m = m_machine, v = agent->get_version(), dv = m_dev_ver](std::string url) {
+            [this, wfs, panel_token, url_token, m = m_machine, v = agent->get_version(), dv = m_dev_ver](std::string url) {
+            if (panel_token.expired() || url_token.expired())
+                return;
             if (boost::algorithm::starts_with(url, "bambu:///")) {
                 url += "&device=" + m;
                 url += "&net_ver=" + v;
@@ -843,6 +901,8 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
             }
             BOOST_LOG_TRIVIAL(info) << "MediaFilePanel::fetchUrl: camera_url: " << hide_passwd(url, {"?uid=", "authkey=", "passwd="});
             CallAfter([=] {
+                if (panel_token.expired() || url_token.expired() || m_storage_suspended)
+                    return;
                 boost::shared_ptr fs(wfs.lock());
                 if (!fs || fs != m_image_grid->GetFileSystem()) return;
                 if (boost::algorithm::starts_with(url, "bambu:///")) {
@@ -858,7 +918,7 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
                     fs->SetUrl(res);
                 }
             });
-        }, wxGetApp().get_printer_cloud_provider());
+        }, camera_cloud_provider());
     }
 }
 
@@ -1795,7 +1855,7 @@ void MediaFilePanel::changeStorage(const std::string& command, const std::functi
 void MediaFilePanel::storageChanged(const std::string& command, const std::string& machine, const PrinterFileChange& change)
 {
     if (change.answered && change.result == 0) {
-        if (auto fs = m_image_grid->GetFileSystem(); fs && machine == m_machine)
+        if (auto fs = m_image_grid->GetFileSystem(); fs && machine == m_machine && !m_storage_suspended)
             fs->ListAllFiles();
         return;
     }

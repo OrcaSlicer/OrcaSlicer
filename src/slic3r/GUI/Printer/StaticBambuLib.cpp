@@ -2,12 +2,13 @@
 
 #include "../../Utils/NetworkAgent.hpp"
 
-#include <algorithm>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
+#include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <mutex>
 #include <slic3r/GUI/Printer/BambuTunnel.h>
-#include <stdlib.h>
 
 #if defined(_MSC_VER) || defined(_WIN32)
 #include <Windows.h>
@@ -17,30 +18,18 @@
 
 namespace {
 
-std::mutex &library_mutex()
-{
-    static std::mutex mutex;
-    return mutex;
-}
-
-StaticBambuLib &library_instance()
-{
-    static StaticBambuLib lib;
-    return lib;
-}
-
 #if defined(_MSC_VER) || defined(_WIN32)
-HMODULE module = NULL;
+using ModuleHandle = HMODULE;
 #else
-void* module = NULL;
+using ModuleHandle = void*;
 #endif
 
-void* get_function(const char* name)
+void* get_function(ModuleHandle module, const char* name)
 {
-    void* function = nullptr;
-
     if (!module)
-        return function;
+        return nullptr;
+
+    void* function = nullptr;
 
 #if defined(_MSC_VER) || defined(_WIN32)
     function = reinterpret_cast<void*>(GetProcAddress(module, name));
@@ -54,26 +43,9 @@ void* get_function(const char* name)
     return function;
 }
 
-} // namespace
-
-#define GET_FUNC(x) lib.x = reinterpret_cast<decltype(lib.x)>(get_function(#x))
-
-StaticBambuLib &StaticBambuLib::get(BambuLib *copy)
+void resolve_symbols(ModuleHandle module, BambuLib& table)
 {
-    StaticBambuLib &lib = library_instance();
-    // first load the library
-
-    if (lib.Bambu_Create)
-        return lib;
-
-    if (!module) {
-        module = Slic3r::NetworkAgent::get_bambu_source_entry();
-    }
-
-    if (!module) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", can not Load Library";
-    }
-
+#define GET_FUNC(x) table.x = reinterpret_cast<decltype(table.x)>(get_function(module, #x))
     GET_FUNC(Bambu_Create);
     GET_FUNC(Bambu_Open);
     GET_FUNC(Bambu_StartStream);
@@ -87,40 +59,208 @@ StaticBambuLib &StaticBambuLib::get(BambuLib *copy)
     GET_FUNC(Bambu_SetLogger);
     GET_FUNC(Bambu_FreeLogMsg);
     GET_FUNC(Bambu_Deinit);
+#undef GET_FUNC
+}
 
-    if (!lib.Bambu_Create) {
-        lib.Bambu_Create = Fake_Bambu_Create;
-        if (copy) {
-            std::lock_guard<std::mutex> lock(library_mutex());
-            lib.copies_.push_back(copy);
+bool has_required_symbols(const BambuLib& table)
+{
+    // Bambu_StartStreamEx and Bambu_Deinit stay optional: file operations fall back
+    // to Bambu_StartStream, and release skips Deinit when the plugin does not export it.
+    return table.Bambu_Create && table.Bambu_Open && table.Bambu_StartStream &&
+           table.Bambu_GetStreamInfo && table.Bambu_SendMessage && table.Bambu_ReadSample &&
+           table.Bambu_Close && table.Bambu_Destroy && table.Bambu_SetLogger &&
+           table.Bambu_FreeLogMsg;
+}
+
+} // namespace
+
+struct StaticBambuLib::State {
+    std::mutex              mutex;
+    std::condition_variable cv;
+    BambuLib                table{};
+    bool                    has_table       = false;
+    bool                    ready           = false;
+    bool                    accepting       = true;
+    bool                    shutting_down   = false;
+    std::size_t             active_leases   = 0;
+    std::size_t             release_callers = 0;
+};
+
+StaticBambuLib::State& StaticBambuLib::state()
+{
+    // Intentionally leaked: leases may be destroyed during static teardown after a
+    // function-local State would already have been destroyed.
+    static State* const instance = new State();
+    return *instance;
+}
+
+bool StaticBambuLib::initialize()
+{
+    // Resolve from the plugin's current source handle outside the state lock; the
+    // plugin owns that handle, so nothing here caches a module across reloads.
+    ModuleHandle module    = Slic3r::NetworkAgent::get_bambu_source_entry();
+    BambuLib     table{};
+    bool         available = false;
+
+    if (!module) {
+        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", can not Load Library";
+    } else {
+        resolve_symbols(module, table);
+        available = has_required_symbols(table);
+        if (!available)
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ", missing required BambuSource symbols";
+    }
+
+    if (!available) {
+        table               = BambuLib{};
+        table.Bambu_Create  = Fake_Bambu_Create;
+    }
+
+    State& st = state();
+    {
+        std::lock_guard<std::mutex> lock(st.mutex);
+        if (st.shutting_down) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ", terminal shutdown in progress, not publishing table";
+            return false;
+        }
+        st.table      = table;
+        st.has_table  = true;
+        st.ready      = available;
+        st.accepting  = true;
+    }
+    return available;
+}
+
+bool StaticBambuLib::is_ready()
+{
+    State& st = state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    return st.has_table && st.ready;
+}
+
+StaticBambuLib::Lease StaticBambuLib::get()
+{
+    State& st = state();
+    std::lock_guard<std::mutex> lock(st.mutex);
+    if (!st.accepting || !st.has_table || !st.table.Bambu_Create)
+        return Lease();
+    ++st.active_leases;
+    return Lease(&st, st.table);
+}
+
+bool StaticBambuLib::release_until(std::chrono::steady_clock::time_point deadline)
+{
+    State&     st           = state();
+    BambuLib   saved{};
+    bool       call_deinit  = false;
+
+    {
+        std::unique_lock<std::mutex> lock(st.mutex);
+        st.accepting = false;
+        ++st.release_callers;
+
+        if (st.has_table) {
+            if (!st.cv.wait_until(lock, deadline, [&st] { return st.active_leases == 0; })) {
+                --st.release_callers;
+                if (st.release_callers == 0 && !st.shutting_down)
+                    st.accepting = true;
+                lock.unlock();
+                st.cv.notify_all();
+                return false;
+            }
+
+            saved       = st.table;
+            call_deinit = saved.Bambu_Deinit != nullptr;
+            st.table    = BambuLib{};
+            st.has_table = false;
+            st.ready     = false;
+        }
+
+        --st.release_callers;
+    }
+
+    // Deinit can call back into plugin code, so never hold the state mutex here.
+    if (call_deinit)
+        saved.Bambu_Deinit();
+    return true;
+}
+
+bool StaticBambuLib::close_and_wait(std::chrono::steady_clock::time_point deadline)
+{
+    State&   st          = state();
+    BambuLib saved{};
+    bool     call_deinit = false;
+
+    {
+        std::unique_lock<std::mutex> lock(st.mutex);
+        st.shutting_down = true;
+        st.accepting     = false;
+
+        if (!st.cv.wait_until(lock, deadline, [&st] { return st.active_leases == 0; })) {
+            // Keep admission closed and the table intact: the module must stay loaded
+            // while a session can still call through it.
+            lock.unlock();
+            st.cv.notify_all();
+            return false;
+        }
+
+        if (st.has_table) {
+            saved       = st.table;
+            call_deinit = saved.Bambu_Deinit != nullptr;
+            st.table    = BambuLib{};
+            st.has_table = false;
+            st.ready     = false;
         }
     }
-    return lib;
+
+    // Deinit can call back into plugin code, so never hold the state mutex here.
+    if (call_deinit)
+        saved.Bambu_Deinit();
+    return true;
 }
 
-void StaticBambuLib::reset()
+StaticBambuLib::Lease::Lease(State* state, const BambuLib& table) noexcept
+    : state_(state), table_(table)
 {
-    get().Bambu_Create = nullptr;
-    auto &lib = get();
-    std::lock_guard<std::mutex> lock(library_mutex());
-    for (auto c : lib.copies_)
-        *c = lib;
 }
 
-void StaticBambuLib::release()
+StaticBambuLib::Lease::Lease(Lease&& other) noexcept
+    : state_(other.state_), table_(other.table_)
 {
-    if (auto f = get().Bambu_Deinit)
-        f();
+    other.state_ = nullptr;
+    other.table_ = BambuLib{};
 }
 
-void StaticBambuLib::forget(BambuLib *copy)
+StaticBambuLib::Lease& StaticBambuLib::Lease::operator=(Lease&& other) noexcept
 {
-    if (!copy)
+    if (this != &other) {
+        reset();
+        state_       = other.state_;
+        table_       = other.table_;
+        other.state_ = nullptr;
+        other.table_ = BambuLib{};
+    }
+    return *this;
+}
+
+StaticBambuLib::Lease::~Lease()
+{
+    reset();
+}
+
+void StaticBambuLib::Lease::reset() noexcept
+{
+    if (!state_)
         return;
-    std::lock_guard<std::mutex> lock(library_mutex());
-    StaticBambuLib &lib = library_instance();
-    lib.copies_.erase(std::remove(lib.copies_.begin(), lib.copies_.end(), copy), lib.copies_.end());
-}
 
-extern "C" BambuLib *bambulib_get() {
-    return &StaticBambuLib::get(); }
+    State* st = state_;
+    state_    = nullptr;
+    table_    = BambuLib{};
+
+    {
+        std::lock_guard<std::mutex> lock(st->mutex);
+        if (st->active_leases > 0)
+            --st->active_leases;
+    }
+    st->cv.notify_all();
+}

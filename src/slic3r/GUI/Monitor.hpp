@@ -3,6 +3,7 @@
 
 #include "Tabbook.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
+#include <chrono>
 #include <wx/event.h>
 #include <wx/bookctrl.h>
 #include "slic3r/GUI/StagedBuild.hpp"
@@ -138,7 +139,8 @@ public:
     void msw_rescale();
 
     StatusPanel* get_status_panel() {return m_status_info_panel;};
-	void select_machine(std::string machine_sn);
+	void select_machine(std::string machine_sn, bool play_after_select = false);
+    void invalidate_camera_selection();
     // Resets the selected printer's calibration results and syncs the sidebar, without the Device tab.
     static void on_machine_selected(MachineObject* obj);
     void on_timer(wxTimerEvent& event);
@@ -172,6 +174,13 @@ public:
     void update_web_tab();
     PrinterWebView* web_view() const;
     PrinterWebView* admin_web_view() const;
+
+    // Stops the status camera player and the storage file panel for a network plugin reload,
+    // draining their media work and native renderer sessions until `deadline`. Panels that have
+    // not been created are skipped. Returns false if a drain times out.
+    bool SuspendMediaForReload(std::chrono::steady_clock::time_point deadline);
+    // Restores the panels after a reload or after aborting one; does not restart playback.
+    void ResumeMediaAfterReload();
 };
 
 

@@ -601,7 +601,7 @@ void PrinterFileSystem::SetFocusRange(size_t start, size_t count)
 {
     m_lock_start = start;
     m_lock_end = start + count;
-    if (!m_stopped && (m_task_flags & FF_THUMNAIL) == 0)
+    if (!m_stopped.load(std::memory_order_acquire) && (m_task_flags & FF_THUMNAIL) == 0)
         UpdateFocusThumbnail();
 }
 
@@ -637,7 +637,7 @@ void PrinterFileSystem::Attached()
 void PrinterFileSystem::Start()
 {
     boost::unique_lock l(m_mutex);
-    if (!m_stopped) return;
+    if (m_suspended || !m_stopped) return;
     m_stopped = false;
     m_cond.notify_all();
 }
@@ -645,7 +645,23 @@ void PrinterFileSystem::Start()
 void PrinterFileSystem::Retry()
 {
     boost::unique_lock l(m_mutex);
+    if (m_suspended) return;
     m_stopped = false;
+    m_cond.notify_all();
+}
+
+void PrinterFileSystem::Suspend()
+{
+    boost::unique_lock l(m_mutex);
+    m_suspended = true;
+    m_stopped = true;
+    m_cond.notify_all();
+}
+
+void PrinterFileSystem::Resume()
+{
+    boost::unique_lock l(m_mutex);
+    m_suspended = false;
     m_cond.notify_all();
 }
 
@@ -913,6 +929,8 @@ enum ThumbnailType
 void PrinterFileSystem::UpdateFocusThumbnail()
 {
     m_task_flags &= ~FF_THUMNAIL;
+    if (m_suspended.load(std::memory_order_acquire))
+        return;
     if (m_lock_start >= m_file_list.size() || m_lock_start >= m_lock_end)
         return;
     size_t start = m_lock_start;
@@ -1065,8 +1083,15 @@ void PrinterFileSystem::UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>>
         }
         if (iter2 != files->end())
             iter2->flags |= FF_THUMNAIL; // have received response
-        if (result != CONTINUE)
+        if (result != CONTINUE) {
+            if (result == ERROR_PIPE || m_suspended.load(std::memory_order_acquire)) {
+                // Reconnecting or suspended: do not chain another thumbnail request, which
+                // would spin queued callbacks and keep the GUI from draining its events.
+                m_task_flags &= ~FF_THUMNAIL;
+                return;
+            }
             UpdateFocusThumbnail2(files, type == ModelMetadata ? ModelThumbnail : FinishThumbnail);
+        }
     };
     if (type == OldThumbnail) {
         Slic3r::GUI::files::Pictures request;
@@ -1090,15 +1115,17 @@ void PrinterFileSystem::UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>>
         return;
     }
     // ModelThumbnail, FinishThumbnail
-    std::vector<std::string> fails;
+    std::vector<File> fails;
     for (auto &file : *files) {
         if ((file.flags & FF_THUMNAIL) == 0) {
-            fails.push_back(file.path);
+            fails.push_back(file);
             file.flags |= FF_THUMNAIL;
         }
     }
-    for (auto &path : fails) {
-        auto iter = std::find_if(m_file_list.begin(), m_file_list.end(), [&path](auto &f) { return f.path == path; });
+    for (auto &file : fails) {
+        auto iter = file.path.empty()
+            ? std::find_if(m_file_list.begin(), m_file_list.end(), [&file](auto &f) { return f.path.empty() && f.name == file.name; })
+            : std::find_if(m_file_list.begin(), m_file_list.end(), [&file](auto &f) { return f.path == file.path; });
         if (iter != m_file_list.end()) {
             if (type == ModelThumbnail) iter->metadata.clear();
             iter->flags |= fails.size() == 1 ? FF_THUMNAIL : FF_THUMNAIL_RETRY;
@@ -1422,6 +1449,11 @@ boost::uint32_t PrinterFileSystem::SendRequest(Slic3r::GUI::files::Request reque
     boost::uint32_t seq = m_sequence + m_callbacks.size();
     Slic3r::GUI::files::Prepared prepared = backend->prepare(seq, std::move(request));
     boost::unique_lock l(m_mutex);
+    if (m_suspended) {
+        l.unlock();
+        callback(ERROR_PIPE, empty_body_source());
+        return 0;
+    }
     if (!m_connected || active_backend() != backend) {
         l.unlock();
         Retry();
@@ -1489,6 +1521,12 @@ void PrinterFileSystem::RecvMessageThread()
     boost::unique_lock l(m_mutex);
     Reconnect(l, 0);
     while (true) {
+        if (m_suspended && !m_quit) {
+            // Close promptly and fail pending work; Start()/Retry() stay gated until Resume().
+            m_produce_message_cb_map.clear();
+            Reconnect(l, ERROR_PIPE);
+            continue;
+        }
         if (m_stopped && (m_quit || (m_messages.empty() && m_callbacks.empty()))) {
             Reconnect(l, 0); // Close and wait start again
             if (m_quit) {
@@ -1639,7 +1677,7 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
         if (c) c->handler(result, empty_body_source());
     }
     m_messages.clear();
-    if (result)
+    if (result && !m_suspended)
         m_cond.timed_wait(l, boost::posix_time::seconds(10));
 
 
@@ -1693,7 +1731,8 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
                         break;
                     }
 
-                } while (ret == Slic3r::GUI::IPrinterFileBackend::would_block && !m_stopped);
+                } while (ret == Slic3r::GUI::IPrinterFileBackend::would_block &&
+                         !m_stopped.load(std::memory_order_acquire));
             }
             l.lock();
             if (ret == 0) {
@@ -1704,15 +1743,20 @@ void PrinterFileSystem::Reconnect(boost::unique_lock<boost::mutex> &l, int resul
                 m_stopped = true;
                 ret = ERROR_RES_BUSY;
             }
-            backend->close();
+            // Detach before unlocking so no request can prepare against a closing backend,
+            // and close outside m_mutex so a stalled native close cannot block Suspend/Resume.
             m_active_backend.store(nullptr, std::memory_order_release);
+            l.unlock();
+            backend->close();
+            l.lock();
             m_last_error = ret;
         }
         wxLogMessage("PrinterFileSystem::Reconnect Failed");
         m_status = Status::Failed;
 
         SendChangedEvent(EVT_STATUS_CHANGED, m_status, "", target.backend == nullptr ? 1 : m_last_error);
-        m_cond.timed_wait(l, boost::posix_time::seconds(10));
+        if (!m_suspended.load(std::memory_order_acquire))
+            m_cond.timed_wait(l, boost::posix_time::seconds(10));
     }
 
 #ifdef PRINTER_FILE_SYSTEM_TEST

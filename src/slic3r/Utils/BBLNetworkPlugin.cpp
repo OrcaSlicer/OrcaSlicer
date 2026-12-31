@@ -225,6 +225,11 @@ int BBLNetworkPlugin::unload()
 
     UnloadFTModule();
 
+    // m_source_module and m_networking_module are owned here and freed below. StaticBambuLib
+    // resolves native functions from m_source_module and lends them to camera/file sessions;
+    // callers must drain those leases (StaticBambuLib::release_until for a reload,
+    // StaticBambuLib::close_and_wait for terminal shutdown) before calling unload(), or a
+    // live session's function pointers into this module become dangling.
 #if defined(_MSC_VER) || defined(_WIN32)
     if (m_networking_module) {
         FreeLibrary(m_networking_module);

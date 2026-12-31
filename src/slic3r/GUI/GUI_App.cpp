@@ -76,6 +76,8 @@
 #include <memory>
 #include "slic3r/GUI/Jobs/UpgradeNetworkJob.hpp"
 #include "slic3r/GUI/Jobs/SendJob.hpp"
+#include "slic3r/GUI/Printer/BambuCameraBackend.hpp"
+#include "slic3r/GUI/Printer/ICameraPlaybackBackend.hpp"
 #include "slic3r/GUI/Printer/StaticBambuLib.hpp"
 #include <miniz.h>
 #include "slic3r/GUI/Monitor.hpp"
@@ -1269,6 +1271,38 @@ GLShaderProgram* GUI_App::get_current_shader() { return m_opengl_mgr->get_curren
 bool GUI_App::is_gl_version_greater_or_equal_to(unsigned int major, unsigned int minor) const { return m_opengl_mgr->get_gl_info().is_version_greater_or_equal_to(major, minor); }
 bool GUI_App::is_glsl_version_greater_or_equal_to(unsigned int major, unsigned int minor) const { return m_opengl_mgr->get_gl_info().is_glsl_version_greater_or_equal_to(major, minor); }
 
+namespace {
+constexpr int MEDIA_SUSPEND_TIMEOUT_MS         = 3000;
+constexpr int NATIVE_LEASE_RELEASE_TIMEOUT_MS  = 3000;
+
+// MonitorPanel::if_built() only reports an already constructed panel; it never builds one.
+// LazyInstance clears the pointer when the old mainframe destroys its pages, so this is safe
+// across GUI recreation and after the frame is gone (then it is simply null).
+bool suspend_monitor_media(std::chrono::steady_clock::time_point deadline)
+{
+    MonitorPanel* monitor = MonitorPanel::if_built();
+    return !monitor || monitor->SuspendMediaForReload(deadline);
+}
+
+void resume_monitor_media()
+{
+    if (MonitorPanel* monitor = MonitorPanel::if_built())
+        monitor->ResumeMediaAfterReload();
+}
+
+// Terminal shutdown drain. close_and_wait permanently closes admission and only returns
+// true once active native sessions have drained and Deinit has run. On failure the agent
+// and plug-in must stay loaded; the exit watchdog/OS handles a genuinely stuck session.
+bool drain_native_sessions_for_shutdown(const char* where)
+{
+    const auto native_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NATIVE_LEASE_RELEASE_TIMEOUT_MS);
+    if (StaticBambuLib::close_and_wait(native_deadline))
+        return true;
+    BOOST_LOG_TRIVIAL(error) << where << ": native Bambu sessions still active; leaving network agent and plug-in loaded";
+    return false;
+}
+} // namespace
+
 void GUI_App::shutdown()
 {
     BOOST_LOG_TRIVIAL(info) << "GUI_App::shutdown enter";
@@ -1284,7 +1318,17 @@ void GUI_App::shutdown()
         login_dlg = nullptr;
     }
 
+    // On GUI recreation the agent and plugin stay loaded, so the old frame's panels stop
+    // their own media while they are destroyed; only the real shutdown drains native leases.
     if (m_is_recreating_gui) return;
+
+    {
+        const auto media_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MEDIA_SUSPEND_TIMEOUT_MS);
+        if (!suspend_monitor_media(media_deadline))
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": media did not stop before shutdown";
+    }
+    const bool native_drained = drain_native_sessions_for_shutdown("GUI_App::shutdown");
+
     if (m_idle_memory_trim_timer) {
         m_idle_memory_trim_timer->Stop();
         delete m_idle_memory_trim_timer;
@@ -1294,11 +1338,13 @@ void GUI_App::shutdown()
     set_closing(true);
     Slic3r::PluginManager::instance().set_shutting_down();
 
-    if (m_agent) {
-        m_agent->set_printer_agent(nullptr);
-        m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+    if (native_drained) {
+        if (m_agent) {
+            m_agent->set_printer_agent(nullptr);
+            m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+        }
+        NetworkAgentFactory::clear_printer_agent_cache();
     }
-    NetworkAgentFactory::clear_printer_agent_cache();
 
     BOOST_LOG_TRIVIAL(info) << "GUI_App::shutdown exit";
 }
@@ -1863,8 +1909,9 @@ void GUI_App::restart_networking()
         if (MachineObject* sel = m_device_manager->get_selected_machine(); sel && sel->printer_agent_id != preset_printer_agent_id())
             m_device_manager->disconnect_machine(*sel);
     }
-    on_init_network(true);
-    StaticBambuLib::reset();
+    const bool init_ok = on_init_network(true);
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": on_init_network returned " << init_ok;
+    // on_init_network() resolves the fresh BambuSource table after the plugin loads.
     if(m_agent) {
         init_networking_callbacks();
         m_agent->set_on_discovery_fn(
@@ -2069,6 +2116,23 @@ bool GUI_App::hot_reload_network_plugin()
         }
     }
 
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": suspending camera and storage media before unload";
+    {
+        const auto media_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MEDIA_SUSPEND_TIMEOUT_MS);
+        if (!suspend_monitor_media(media_deadline)) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": media did not stop in time, aborting hot reload";
+            resume_monitor_media();
+            return false;
+        }
+        // Drain native BambuSource leases before the agent is deleted and the plugin unloaded.
+        const auto native_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NATIVE_LEASE_RELEASE_TIMEOUT_MS);
+        if (!StaticBambuLib::release_until(native_deadline)) {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": native Bambu sessions did not close in time, aborting hot reload";
+            resume_monitor_media();
+            return false;
+        }
+    }
+
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": stopping sync thread before unload";
     if (m_user_sync_token) {
         m_user_sync_token.reset();
@@ -2136,13 +2200,23 @@ bool GUI_App::hot_reload_network_plugin()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": calling restart_networking";
     restart_networking();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": restart_networking returned";
+    // The new plugin has published its BambuSource table; resume the panels without auto-playing.
+    resume_monitor_media();
 
     std::string loaded_version = Slic3r::NetworkAgent::get_version();
-    bool success = m_agent != nullptr && !loaded_version.empty() && loaded_version != "00.00.00.00";
+    const bool native_ready = StaticBambuLib::is_ready();
+    auto& plugin = BBLNetworkPlugin::instance();
+    const bool native_agent_ready = !plugin.is_loaded() || plugin.has_agent();
+    bool success = m_agent != nullptr && !loaded_version.empty() && loaded_version != "00.00.00.00" &&
+                   m_networking_compatible && !m_networking_need_update && native_ready && native_agent_ready;
     bool user_logged_in = m_agent && m_agent->is_user_login();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": after restart_networking, is_user_login = " << user_logged_in
                             << ", m_agent = " << (m_agent ? "valid" : "null")
-                            << ", version = " << loaded_version;
+                            << ", version = " << loaded_version
+                            << ", native_ready = " << native_ready
+                            << ", native_agent_ready = " << native_agent_ready
+                            << ", compatible = " << m_networking_compatible
+                            << ", need_update = " << m_networking_need_update;
 
     if (success && m_agent && m_device_manager && !app_config->get_stealth_mode()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": connecting to cloud server";
@@ -2681,38 +2755,46 @@ GUI_App::~GUI_App()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": enter");
 
+    // Native sessions borrow the BambuSource table, so drain before any agent or plug-in
+    // teardown can unload the module. Idempotent after an earlier successful drain.
+    const bool native_drained = drain_native_sessions_for_shutdown("~GUI_App");
+
     if (m_update_ready_timer != nullptr) {
         delete m_update_ready_timer;
         m_update_ready_timer = nullptr;
     }
 
-    if (m_agent) {
-        m_agent->set_printer_agent(nullptr);
-        m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+    if (native_drained) {
+        if (m_agent) {
+            m_agent->set_printer_agent(nullptr);
+            m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+        }
+        NetworkAgentFactory::clear_printer_agent_cache();
     }
-    NetworkAgentFactory::clear_printer_agent_cache();
 
+    // PluginManager's static destructor locks hook state that is already gone once the
+    // process is exiting, so its shutdown must not wait for the native drain.
     Slic3r::PluginManager::instance().shutdown();
     Slic3r::PythonInterpreter::instance().shutdown();
 
-    if (app_config != nullptr) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": destroy app_config");
-        delete app_config;
+    if (native_drained) {
+        if (app_config != nullptr) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": destroy app_config");
+            delete app_config;
+        }
+
+        if (preset_bundle != nullptr) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": destroy preset_bundle");
+            delete preset_bundle;
+        }
+
+        if (preset_updater != nullptr) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": destroy preset updater");
+            delete preset_updater;
+        }
+
+        BBLNetworkPlugin::shutdown();
     }
-
-    if (preset_bundle != nullptr) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": destroy preset_bundle");
-        delete preset_bundle;
-    }
-
-    if (preset_updater != nullptr) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": destroy preset updater");
-        delete preset_updater;
-    }
-
-    StaticBambuLib::release();
-    BBLNetworkPlugin::shutdown();
-
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<< boost::format(": exit");
     shutdown_console_logging();
@@ -3056,34 +3138,44 @@ int GUI_App::OnExit()
     if (m_startup_cloud_plugin_fetch_thread.joinable())
         m_startup_cloud_plugin_fetch_thread.join();
 
-    if (m_device_manager) {
-        delete m_device_manager;
-        m_device_manager = nullptr;
+    {
+        const auto media_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MEDIA_SUSPEND_TIMEOUT_MS);
+        if (!suspend_monitor_media(media_deadline))
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": media did not stop before exit";
     }
-
-    if (m_user_manager) {
-        delete m_user_manager;
-        m_user_manager = nullptr;
-    }
-
-    // Stop the scanning agents' threads before the cache is cleared, so they do not outlive it.
-    // The Bambu plug-in scan is left to the Windows-only stop below.
+    const bool native_drained = drain_native_sessions_for_shutdown("GUI_App::OnExit");
     if (m_agent)
-        m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
-
-    // Clear the printer agent cache before destroying the NetworkAgent.
-    // This disconnects all cached agents and releases their shared_ptrs,
-    // ensuring clean thread shutdown before the agent is deleted.
-    NetworkAgentFactory::clear_printer_agent_cache();
-
-    if (m_agent) {
         stop_orca_health_check(m_agent);
-        // BBS avoid a crash on mac platform: only Windows stops the Bambu plug-in scan here
+
+    if (native_drained) {
+        if (m_device_manager) {
+            delete m_device_manager;
+            m_device_manager = nullptr;
+        }
+
+        if (m_user_manager) {
+            delete m_user_manager;
+            m_user_manager = nullptr;
+        }
+
+        // Stop the scanning agents' threads before the cache is cleared, so they do not outlive it.
+        // The Bambu plug-in scan is left to the Windows-only stop below.
+        if (m_agent)
+            m_agent->stop_all_discovery(BBL_PRINTER_AGENT_ID);
+
+        // Clear the printer agent cache before destroying the NetworkAgent.
+        // This disconnects all cached agents and releases their shared_ptrs,
+        // ensuring clean thread shutdown before the agent is deleted.
+        NetworkAgentFactory::clear_printer_agent_cache();
+
+        if (m_agent) {
+            // BBS avoid a crash on mac platform: only Windows stops the Bambu plug-in scan here
 #ifdef __WINDOWS__
-        m_agent->stop_all_discovery();
+            m_agent->stop_all_discovery();
 #endif
-        delete m_agent;
-        m_agent = nullptr;
+            delete m_agent;
+            m_agent = nullptr;
+        }
     }
 
     // Orca: clean up encrypted bbl network log file if plugin is used
@@ -3477,7 +3569,14 @@ bool GUI_App::on_init_inner()
         // Before the plugin manager and network module go away.
         if (m_startup_cloud_plugin_fetch_thread.joinable())
             m_startup_cloud_plugin_fetch_thread.join();
-        Slic3r::NetworkAgent::unload_network_module();
+        {
+            const auto media_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(MEDIA_SUSPEND_TIMEOUT_MS);
+            if (!suspend_monitor_media(media_deadline))
+                BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << "media did not stop before end session";
+        }
+        const bool native_drained = drain_native_sessions_for_shutdown("GUI_App::end_session");
+        if (native_drained)
+            Slic3r::NetworkAgent::unload_network_module();
         Slic3r::PluginManager::instance().shutdown();
         Slic3r::PythonInterpreter::instance().shutdown();
         e.Skip();
@@ -4332,6 +4431,10 @@ bool GUI_App::on_init_network(bool try_backup)
     }
 
     auto should_load_networking_plugin = app_config->get_bool("installed_networking");
+    // Reset per-attempt state so a previous failed init or hot reload cannot make this
+    // attempt report success or skip creating the plug-in agent.
+    m_networking_compatible = false;
+    m_networking_need_update = false;
 
     // Normalize an older full-version identity to the AA.BB.CC series before it drives loading.
     migrate_network_plugin_config();
@@ -4383,8 +4486,8 @@ bool GUI_App::on_init_network(bool try_backup)
 
                 if (check_networking_version()) {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": on_init_network, compatibility version";
-                    auto bambu_source = Slic3r::NetworkAgent::get_bambu_source_entry();
-                    if (!bambu_source) {
+                    // Resolve the current plugin's BambuSource handle into a fresh function table.
+                    if (!StaticBambuLib::initialize()) {
                         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": can not get bambu source module!";
                         m_networking_compatible = false;
                         if (should_load_networking_plugin) {
@@ -4393,11 +4496,15 @@ bool GUI_App::on_init_network(bool try_backup)
                     }
                 } else {
                     if (try_backup) {
-                        int result = Slic3r::NetworkAgent::unload_network_module();
-                        BOOST_LOG_TRIVIAL(info) << "on_init_network, version mismatch, unload_network_module, result = " << result;
-                        load_agent_dll = Slic3r::NetworkAgent::initialize_network_module(true, config_version);
-                        try_backup     = false;
-                        goto __retry;
+                        const auto native_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NATIVE_LEASE_RELEASE_TIMEOUT_MS);
+                        if (StaticBambuLib::release_until(native_deadline)) {
+                            int result = Slic3r::NetworkAgent::unload_network_module();
+                            BOOST_LOG_TRIVIAL(info) << "on_init_network, version mismatch, unload_network_module, result = " << result;
+                            load_agent_dll = Slic3r::NetworkAgent::initialize_network_module(true, config_version);
+                            try_backup     = false;
+                            goto __retry;
+                        }
+                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": native Bambu sessions did not close; skipping backup retry";
                     }
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": on_init_network, version dismatch, need upload network module";
                     if (should_load_networking_plugin) {
@@ -4431,6 +4538,9 @@ bool GUI_App::on_init_network(bool try_backup)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", create network agent...");
     //std::string data_dir = wxStandardPaths::Get().GetUserDataDir().ToUTF8().data();
     std::string data_directory = data_dir();
+
+    // Register the built-in camera playback backends before any stream can open.
+    register_bambu_camera_playback_backend(camera_playback_registry());
 
     // Register all printer agents before creating the network agent
     Slic3r::NetworkAgentFactory::register_all_agents();
@@ -4507,40 +4617,65 @@ bool GUI_App::on_init_network(bool try_backup)
         init_networking_callbacks();
         std::string country_code = app_config->get_country_code();
         m_agent->set_country_code(country_code);
-        m_agent->start();
+        // Orca: disable Bambu telemetry before starting the agents (and any login) so it never starts.
+        check_track_enable();
+        const int start_result = m_agent->start();
+        if (start_result != 0) {
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": network agent start failed: " << start_result;
+            if (m_agent->get_cloud_agent(BBL_CLOUD_PROVIDER)) {
+                // Do not leave a half-started BBL native agent that readiness checks would count as ready.
+                BBLNetworkPlugin::instance().destroy_agent();
+            }
+        }
         // Seed the flag for a restored session, so post_init() can queue its login event.
         app_config->set_cloud_logged_in(m_agent->is_user_login(ORCA_CLOUD_PROVIDER));
-        // Orca: disable Bambu telemetry up-front (before any login) so it never starts.
-        check_track_enable();
     }
 
     // When using Orca cloud alongside the BBL network plugin, the BBL DLL agent still
     // needs to be created and configured (config dir, certs, country, start) so that
-    // BBLPrinterAgent can use it for LAN discovery and printer communication.
+    // BBLPrinterAgent can use it for LAN discovery and printer communication. When
+    // BBL_CLOUD_PROVIDER is registered, m_agent above has already configured and started
+    // that same native agent once.
     if (should_load_networking_plugin && !m_networking_need_update) {
         auto& plugin = BBLNetworkPlugin::instance();
-        if (plugin.is_loaded() && !plugin.has_agent()) {
-            plugin.create_agent(data_directory);
-        }
-        if (plugin.has_agent()) {
-            BBLCloudServiceAgent bbl;
-            bbl.set_config_dir(data_directory);
-            bbl.init_log();
-            bbl.set_cert_file(resources_dir() + "/cert", "slicer_base64.cer");
-            bbl.set_country_code(app_config->get_country_code());
-            // Orca: disable Bambu telemetry before start() so the DLL never spins up tracking
-            // workers. This covers the case where the BBL plugin is loaded for LAN discovery
-            // but the user has not registered BBL_CLOUD_PROVIDER (so m_agent->track_enable
-            // would not reach this DLL instance).
-            bbl.track_enable(false);
-            bbl.track_remove_files();
-            bbl.start();
+        const bool started_through_cloud = m_agent && m_agent->get_cloud_agent(BBL_CLOUD_PROVIDER) != nullptr;
+        if (!started_through_cloud) {
+            if (plugin.is_loaded() && !plugin.has_agent()) {
+                if (!plugin.create_agent(data_directory))
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": BBL network agent creation failed";
+            }
+            if (plugin.has_agent()) {
+                BBLCloudServiceAgent bbl;
+                bbl.set_config_dir(data_directory);
+                bbl.init_log();
+                bbl.set_cert_file(resources_dir() + "/cert", "slicer_base64.cer");
+                bbl.set_country_code(app_config->get_country_code());
+                // Orca: disable Bambu telemetry before start() so the DLL never spins up tracking
+                // workers. This covers the case where the BBL plugin is loaded for LAN discovery
+                // but the user has not registered BBL_CLOUD_PROVIDER (so m_agent->track_enable
+                // would not reach this DLL instance).
+                bbl.track_enable(false);
+                bbl.track_remove_files();
+                const int start_result = bbl.start();
+                if (start_result != 0) {
+                    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": BBL network agent start failed: " << start_result;
+                    // Do not leave a half-started agent that readiness checks would count as ready.
+                    plugin.destroy_agent();
+                }
+            } else {
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": BBL network agent unavailable";
+            }
         }
     }
 
     if (!should_load_networking_plugin) {
-        int result = Slic3r::NetworkAgent::unload_network_module();
-        BOOST_LOG_TRIVIAL(info) << "on_init_network, unload_network_module, result = " << result;
+        const auto native_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(NATIVE_LEASE_RELEASE_TIMEOUT_MS);
+        if (StaticBambuLib::release_until(native_deadline)) {
+            int result = Slic3r::NetworkAgent::unload_network_module();
+            BOOST_LOG_TRIVIAL(info) << "on_init_network, unload_network_module, result = " << result;
+        } else {
+            BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": native Bambu sessions did not close; leaving network module loaded";
+        }
 
         if (!m_device_manager) {
             m_device_manager = new Slic3r::DeviceManager();
@@ -4576,7 +4711,16 @@ bool GUI_App::on_init_network(bool try_backup)
         }
     }
 
-    return true;
+    const bool native_ready = StaticBambuLib::is_ready();
+    const bool native_agent_ready = !should_load_networking_plugin || BBLNetworkPlugin::instance().has_agent();
+    const bool init_ok = !should_load_networking_plugin ||
+                         (m_networking_compatible && !m_networking_need_update && native_ready && native_agent_ready);
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": native_ready=" << native_ready
+                            << ", native_agent_ready=" << native_agent_ready
+                            << ", compatible=" << m_networking_compatible
+                            << ", need_update=" << m_networking_need_update
+                            << ", init_ok=" << init_ok;
+    return init_ok;
 }
 
 unsigned GUI_App::get_colour_approx_luma(const wxColour &colour)

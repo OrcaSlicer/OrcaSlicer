@@ -86,9 +86,8 @@ void wxMediaCtrl3::Play()
     }
 }
 
-void wxMediaCtrl3::Stop()
+void wxMediaCtrl3::stop_locked()
 {
-    std::unique_lock<std::mutex> lk(m_mutex);
     m_url.reset();
     m_url_backend_id.clear();
     m_generation.next();
@@ -98,6 +97,19 @@ void wxMediaCtrl3::Stop()
     NotifyStopped();
     m_cond.notify_all();
     Refresh();
+}
+
+void wxMediaCtrl3::Stop()
+{
+    std::unique_lock<std::mutex> lk(m_mutex);
+    stop_locked();
+}
+
+bool wxMediaCtrl3::StopAndWait(std::chrono::steady_clock::time_point deadline)
+{
+    std::unique_lock<std::mutex> lk(m_mutex);
+    stop_locked();
+    return m_cond.wait_until(lk, deadline, [this] { return !m_backend_active; });
 }
 
 void wxMediaCtrl3::apply_frame_geometry(wxSize videoSize)
@@ -294,7 +306,7 @@ void wxMediaCtrl3::DoSetSize(int x, int y, int width, int height, int sizeFlags)
     Refresh();
 }
 
-CameraPlaybackSink wxMediaCtrl3::make_playback_sink(std::shared_ptr<wxURI> const &url)
+CameraPlaybackSink wxMediaCtrl3::make_playback_sink(std::shared_ptr<wxURI> const &url, int generation)
 {
     CameraPlaybackSink sink;
     sink.cancelled = [this, url] {
@@ -334,8 +346,10 @@ CameraPlaybackSink wxMediaCtrl3::make_playback_sink(std::shared_ptr<wxURI> const
         RequestRefresh();
         return true;
     };
-    sink.error = [this](int error) {
+    sink.error = [this, url, generation](int error) {
         std::lock_guard<std::mutex> lk(m_mutex);
+        if (m_url != url || !m_generation.is_current(generation))
+            return;
         m_error = error;
     };
     sink.statistics = [this](const wxString& stats) {
@@ -378,17 +392,21 @@ void wxMediaCtrl3::PlayThread()
             NotifyStopped();
             continue;
         }
+        m_backend_active = true;
+        lk.unlock();
         int error = 0;
         std::unique_ptr<ICameraPlaybackBackend> backend = make_camera_playback_backend(*url, backend_id);
         if (backend) {
-            CameraPlaybackSink sink = make_playback_sink(url);
-            lk.unlock();
-            error = backend->run(*url, sink);
+            CameraPlaybackSink sink = make_playback_sink(url, generation);
+            if (!sink.cancelled())
+                error = backend->run(*url, sink);
             backend.reset();
-            lk.lock();
         } else {
             error = 2;
         }
+        lk.lock();
+        m_backend_active = false;
+        m_cond.notify_all();
         if (finish_stream(m_generation, generation, error, m_error, m_frame_size, m_video_size))
             NotifyStopped();
     }

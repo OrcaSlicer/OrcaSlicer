@@ -251,6 +251,12 @@ public:
 
     void Retry();
 
+    // Stops storage for a network plugin reload and ignores Start()/Retry() until Resume(),
+    // so pending callbacks cannot reopen the backend before the reload completes.
+    void Suspend();
+
+    void Resume();
+
     void SetUrl(std::string const &url);
 
     void SetAgentTarget(std::string const &dev_id, Slic3r::GUI::files::ResolveFiles resolve);
@@ -395,7 +401,8 @@ private:
     boost::uint32_t m_upload_seq = 0;
     std::deque<QueuedMessage> m_messages;
     std::deque<std::optional<Pending>> m_callbacks;
-    bool m_stopped = true;
+    std::atomic_bool m_stopped{true};
+    std::atomic_bool m_suspended{false};
     boost::mutex m_mutex;
     boost::condition_variable m_cond;
     boost::thread m_recv_thread;

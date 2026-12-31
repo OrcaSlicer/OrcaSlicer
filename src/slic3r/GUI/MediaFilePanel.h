@@ -9,6 +9,7 @@
 #define MediaFilePanel_h
 
 #include <boost/smart_ptr/shared_ptr.hpp>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -69,6 +70,14 @@ public:
     void UpdateByObj(MachineObject * obj);
 
     void SwitchStorage(bool external);
+
+    // Stops the storage file system for a network plugin reload and keeps it stopped until
+    // ResumeStorageAfterReload(); late URL answers from before the reload are dropped.
+    // Returns false if `deadline` has passed.
+    bool SuspendStorageForReload(std::chrono::steady_clock::time_point deadline);
+    // Clears the reload suspension and restarts storage only while the panel is shown.
+    // Idempotent.
+    void ResumeStorageAfterReload();
 
 public:
     void Rescale();
@@ -184,6 +193,10 @@ private:
     bool m_offers_move    = false;
     // Ends with the panel, so a storage change answered later finds it gone.
     std::shared_ptr<int> m_token = std::make_shared<int>(0);
+    // Identifies the latest asynchronous URL request; invalidated when suspended or superseded.
+    std::shared_ptr<int> m_url_request_token;
+    // Set while storage is stopped for a network plugin reload.
+    bool                 m_storage_suspended = false;
 
     // A print from storage waiting for the timelapse storage check, or for the deletion of the oldest videos,
     // as the print dialog waits for them.

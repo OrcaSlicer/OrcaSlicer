@@ -11,6 +11,7 @@
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/string.h>
+#include <chrono>
 #include <cstddef>
 #include <limits>
 #include <memory>
@@ -74,6 +75,11 @@ public:
 
     void Stop() override;
 
+    // Stops the stream like Stop() and waits until the play thread has left its
+    // backend or `deadline` has passed; returns false on timeout. Callable from
+    // the GUI thread (the play thread never calls it).
+    bool StopAndWait(std::chrono::steady_clock::time_point deadline);
+
     // Render frames supplied by a controller which owns its own transport.
     // The frame is copied while m_mutex is held; callers may release it after
     // this method returns.
@@ -111,7 +117,7 @@ protected:
     void DoSetSize(int x, int y, int width, int height, int sizeFlags) override;
 
     void PlayThread();
-    CameraPlaybackSink make_playback_sink(std::shared_ptr<wxURI> const &url);
+    CameraPlaybackSink make_playback_sink(std::shared_ptr<wxURI> const &url, int generation);
     void RequestRefresh();
 
     void NotifyStopped();
@@ -119,6 +125,9 @@ protected:
 private:
     // Fits a frame that was just stored, from the size reported before the turn. Caller holds m_mutex.
     void apply_frame_geometry(wxSize videoSize);
+
+    // The body of Stop(); caller holds m_mutex.
+    void stop_locked();
 
     wxString m_idle_image;
     wxMediaState m_state  = wxMEDIASTATE_STOPPED;
@@ -132,6 +141,7 @@ private:
     MediaStreamGeneration m_generation;
     bool m_external = false;
     bool m_thread_exit = false;
+    bool m_backend_active = false;
     Slic3r::CameraOrientation m_orientation;
     mutable std::mutex m_mutex;
     std::condition_variable m_cond;

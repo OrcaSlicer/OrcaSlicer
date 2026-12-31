@@ -8,6 +8,7 @@
 
 #include "slic3r/GUI/Monitor.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <chrono>
 #include <utility>
 #include <string>
 #include "slic3r/GUI/Field.hpp"
@@ -330,6 +331,28 @@ PrinterWebView* MonitorPanel::admin_web_view() const
     return m_admin_page ? m_admin_page->get() : nullptr;
 }
 
+bool MonitorPanel::SuspendMediaForReload(std::chrono::steady_clock::time_point deadline)
+{
+    bool suspended = true;
+    if (m_status_info_panel) {
+        if (MediaPlayCtrl* player = m_status_info_panel->get_media_play_ctrl())
+            suspended = player->SuspendPlaybackForReload(deadline) && suspended;
+    }
+    if (m_media_file_panel)
+        suspended = m_media_file_panel->SuspendStorageForReload(deadline) && suspended;
+    return suspended;
+}
+
+void MonitorPanel::ResumeMediaAfterReload()
+{
+    if (m_status_info_panel) {
+        if (MediaPlayCtrl* player = m_status_info_panel->get_media_play_ctrl())
+            player->ResumePlaybackAfterReload();
+    }
+    if (m_media_file_panel)
+        m_media_file_panel->ResumeStorageAfterReload();
+}
+
 void MonitorPanel::set_default()
 {
     obj = nullptr;
@@ -380,12 +403,22 @@ void MonitorPanel::msw_rescale()
     Refresh();
 }
 
-void MonitorPanel::select_machine(std::string machine_sn)
+void MonitorPanel::select_machine(std::string machine_sn, bool play_after_select)
 {
     BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: MonitorPanel::select_machine queueing machine_sn=" << machine_sn;
     wxCommandEvent *event = new wxCommandEvent(wxEVT_COMMAND_CHOICE_SELECTED);
     event->SetString(machine_sn);
+    event->SetExtraLong(play_after_select ? 1L : 0L);
+    event->SetEventObject(this);
     wxQueueEvent(this, event);
+}
+
+void MonitorPanel::invalidate_camera_selection()
+{
+    if (m_status_info_panel) {
+        if (MediaPlayCtrl* player = m_status_info_panel->get_media_play_ctrl())
+            player->InvalidateSelection();
+    }
 }
 
 
@@ -408,7 +441,7 @@ void MonitorPanel::on_select_printer(wxCommandEvent& event)
                             << requested_dev_id << " device_manager=" << (dev ? "set" : "null");
     if (!dev) return;
 
-    if ( dev->get_selected_machine() && (dev->get_selected_machine()->get_dev_id() != event.GetString().ToStdString()) && m_hms_panel) {
+    if ( dev->get_selected_machine() && (dev->get_selected_machine()->get_dev_id() != requested_dev_id) && m_hms_panel) {
         m_hms_panel->clear_hms_tag();
     }
 
@@ -425,6 +458,18 @@ void MonitorPanel::on_select_printer(wxCommandEvent& event)
     on_machine_selected(dev->get_selected_machine());
 
     Layout();
+
+    if (event.GetEventObject() == this && event.GetExtraLong() != 0 && !requested_dev_id.empty()) {
+        MachineObject* selected_machine = dev->get_selected_machine();
+        if (selected_machine && selected_machine->get_dev_id() == requested_dev_id) {
+            if (m_tabpanel)
+                m_tabpanel->SetSelection(PT_STATUS);
+            if (m_status_info_panel) {
+                if (MediaPlayCtrl* player = m_status_info_panel->get_media_play_ctrl())
+                    player->jump_to_play(requested_dev_id);
+            }
+        }
+    }
 }
 
 void MonitorPanel::on_machine_selected(MachineObject* obj)
@@ -713,7 +758,11 @@ void MonitorPanel::jump_to_LiveView()
         m_tabpanel->SetSelection(PT_STATUS);
     }
 
-    m_status_info_panel->get_media_play_ctrl()->jump_to_play();
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* selected = dev ? dev->get_selected_machine() : nullptr;
+    const std::string expected_id = selected ? selected->get_dev_id() : std::string();
+    if (MediaPlayCtrl* player = m_status_info_panel ? m_status_info_panel->get_media_play_ctrl() : nullptr)
+        player->jump_to_play(expected_id);
 }
 
 void MonitorPanel::jump_to_Rack()

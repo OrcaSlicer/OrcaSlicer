@@ -77,11 +77,14 @@ int BambuTunnelBackend::run(const wxURI& url, const CameraPlaybackSink& sink)
     using namespace std::chrono_literals;
     LoggerContext logger_context{&sink};
     Bambu_Tunnel tunnel = nullptr;
-    BambuLib lib = StaticBambuLib::get();
-    int error = lib.Bambu_Create(&tunnel, url.BuildURI().ToUTF8());
+    // Hold the lease from Create through Close/Destroy and the display thread's join.
+    StaticBambuLib::Lease lib = StaticBambuLib::get();
+    if (!lib)
+        return -2;
+    int error = lib->Bambu_Create(&tunnel, url.BuildURI().ToUTF8());
     if (error == 0) {
-        lib.Bambu_SetLogger(tunnel, &bambu_log, &logger_context);
-        error = lib.Bambu_Open(tunnel);
+        lib->Bambu_SetLogger(tunnel, &bambu_log, &logger_context);
+        error = lib->Bambu_Open(tunnel);
         if (error == 0)
             error = Bambu_would_block;
     }
@@ -90,14 +93,14 @@ int BambuTunnelBackend::run(const wxURI& url, const CameraPlaybackSink& sink)
             error = 1;
             break;
         }
-        error = lib.Bambu_StartStream(tunnel, true);
+        error = lib->Bambu_StartStream(tunnel, true);
     }
     // Moved on while the last start ran unlocked: the next stream reports its own size
     if (error == 0 && sink.cancelled())
         error = 1;
     Bambu_StreamInfo info;
     if (error == 0)
-        error = lib.Bambu_GetStreamInfo(tunnel, 0, &info);
+        error = lib->Bambu_GetStreamInfo(tunnel, 0, &info);
     AVVideoDecoder decoder;
     size_t         capacity = 1;
     const bool     opened   = error == 0;
@@ -116,7 +119,7 @@ int BambuTunnelBackend::run(const wxURI& url, const CameraPlaybackSink& sink)
     }
     Bambu_Sample sample;
     if (error == 0)
-        error = lib.Bambu_ReadSample(tunnel, &sample);
+        error = lib->Bambu_ReadSample(tunnel, &sample);
     // Bound for how long a backlog may hold the picture still while it is decoded.
     const auto max_hold = 300ms;
     auto       last_shown = std::chrono::steady_clock::now();
@@ -128,7 +131,7 @@ int BambuTunnelBackend::run(const wxURI& url, const CameraPlaybackSink& sink)
                 error = 1;
                 break;
             }
-            error = lib.Bambu_ReadSample(tunnel, &sample);
+            error = lib->Bambu_ReadSample(tunnel, &sample);
             continue;
         }
         const CameraRenderTarget target = sink.render_target();
@@ -140,7 +143,7 @@ int BambuTunnelBackend::run(const wxURI& url, const CameraPlaybackSink& sink)
         // stall or while the app was in the background, not a burst the pacer can smooth:
         // every frame must still be decoded, but only the newest is converted and shown,
         // so the picture jumps back to live instead of playing the backlog fast.
-        error          = lib.Bambu_ReadSample(tunnel, &sample);
+        error          = lib->Bambu_ReadSample(tunnel, &sample);
         ready_in_a_row = error == 0 ? ready_in_a_row + 1 : 0;
         std::unique_ptr<Frame> frame;
         const auto now = std::chrono::steady_clock::now();
@@ -166,8 +169,8 @@ int BambuTunnelBackend::run(const wxURI& url, const CameraPlaybackSink& sink)
         m_frame_queue.clear();
     }
     if (tunnel) {
-        lib.Bambu_Close(tunnel);
-        lib.Bambu_Destroy(tunnel);
+        lib->Bambu_Close(tunnel);
+        lib->Bambu_Destroy(tunnel);
         tunnel = nullptr;
     }
     return error;
@@ -194,21 +197,18 @@ void BambuTunnelBackend::DisplayThread(int frame_rate, size_t queue_capacity, co
 
 } // namespace
 
-const std::string& bambu_camera_playback_backend_id()
-{
-    static const std::string id = "bambu.tunnel";
-    return id;
-}
-
-void prepare_bambu_camera_playback_backend()
-{
-    (void) StaticBambuLib::get();
-}
-
 std::unique_ptr<ICameraPlaybackBackend> make_bambu_tunnel_playback_backend()
 {
-    prepare_bambu_camera_playback_backend();
     return std::make_unique<BambuTunnelBackend>();
+}
+
+void register_bambu_camera_playback_backend(CameraPlaybackRegistry& registry)
+{
+    registry.add(BBL_CAMERA_BACKEND_ID,
+                 [] { return make_bambu_tunnel_playback_backend(); },
+                 [](const wxURI& url) {
+                     return url.HasScheme() && url.GetScheme().CmpNoCase("bambu") == 0;
+                 });
 }
 
 }} // namespace Slic3r::GUI
