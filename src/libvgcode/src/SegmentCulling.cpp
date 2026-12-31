@@ -24,13 +24,12 @@ static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, flo
     const PathVertex& b = vertices[std::min(id + 1, vertices.size() - 1)];
     float width = std::max(a.width, b.width);
     float height = std::max(a.height, b.height);
-    // the bias of the wipes, see extract_pos_and_or_hwa()
     float bias = 0.0f;
     if (a.is_travel())
         width = height = travels_radius;
     else if (a.is_wipe()) {
         width = height = wipes_radius;
-        bias = 0.05f;
+        bias = WIPES_BIAS;
     }
 
     // extrusions are drawn half their height below their vertices

@@ -1146,7 +1146,7 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
             // ORCA: Set bias for wipes and options to avoid z-fighting
             float bias = 0.0f;
             if (v.is_wipe())
-                bias = 0.05f;
+                bias = WIPES_BIAS;
             else if (v.is_option())
                 bias = 0.1f;
 

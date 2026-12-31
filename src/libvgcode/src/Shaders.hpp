@@ -10,6 +10,7 @@
 
 namespace libvgcode {
 
+// ORCA: segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Vertex_Shader =
 "#version 150\n"
 "#define POINTY_CAPS\n"
@@ -246,6 +247,7 @@ static const char* Segments_Vertex_Shader =
 "}\n";
 
 // ORCA: realistic view - shadow caster, one light facing ribbon per segment, not instanced as tiny instances are slow.
+// segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Shadow_Caster_Vertex_Shader =
 "#version 150\n"
 "const vec3 UP = vec3(0, 0, 1);\n"
