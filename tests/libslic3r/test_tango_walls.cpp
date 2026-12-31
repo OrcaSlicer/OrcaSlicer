@@ -1868,6 +1868,20 @@ TEST_CASE("Tango rounds the corners with infill behind them if it may choose", "
     CHECK(bends_near(round, 0, Point::new_scale(20., 5.), 2.).size() > bends_near(sharp, 0, Point::new_scale(20., 5.), 2.).size());
 }
 
+TEST_CASE("Tango keeps the corners at narrow strips of infill sharp if it may choose", "[TangoWalls]")
+{
+    // Three bars that meet, with room for two or three lines of infill inside.
+    const ExPolygons part = union_ex(Polygons{ box(0., 0., 30., 4.), box(13., 0., 17., 20.) });
+    TangoWalls       walls = generate_tango_walls(part, tango_params(3)), round = walls;
+    const TangoWalls sharp = walls;
+    REQUIRE(area_mm2(sharp.inner_area) > 20.);
+    shape_corners(walls, part, TangoCornerType::Auto, false);
+    shape_corners(round, part, TangoCornerType::Round, false);
+    const Point corner = Point::new_scale(13., 4.);
+    CHECK(bends_near(walls, 2, corner, 2.) == bends_near(sharp, 2, corner, 2.));
+    CHECK(bends_near(round, 2, corner, 2.).size() > bends_near(sharp, 2, corner, 2.).size());
+}
+
 TEST_CASE("Tango curves leave no hole for a line of gap fill beside a thin arm", "[TangoWalls]")
 {
     const ExPolygons part   = union_ex(Polygons{ box(0., 0., 20., 10.), box(19., 4.05, 30., 5.95) });

@@ -189,13 +189,14 @@ widths or on the count of the walls. With `tango_corner_type` at `sharp` it does
 - **Gaps under a curve.** A gap at the tip of a sharp corner is cut where a curve takes its place, and becomes infill if
   the curve leaves it there.
 
-`automatic` rounds the corners with infill behind them and leaves those between thin parts sharp:
+`automatic` rounds the corners with at least six line widths of infill behind them and leaves the others sharp:
 
-- With infill behind the walls an arc costs nothing. It is faster than a sharp corner at usual speeds and leaves no gaps
+- With a wide area of infill behind the walls an arc costs nothing. It is faster than a sharp corner at usual speeds and leaves no gaps
   between the walls. At high speed and acceleration with a low jerk another shape can win, but by too little to be worth
   an estimate, which would also make the walls depend on the speed.
 - Between thin parts a curve leaves a hole that needs a small loop or gap infill, which takes longer than what the curve
-  saves.
+  saves. The same goes for a narrow strip of infill between the walls: where such strips meet, a curve makes the space in
+  the middle wide enough for a tiny loop.
 
 It works on the walls of an island once they are complete, so walls that were generated apart, as with one wall on top
 surfaces, share their centers too.

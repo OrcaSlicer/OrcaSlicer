@@ -66,6 +66,8 @@ constexpr double beside_share = 0.7;
 constexpr double step_share = 0.6;
 // A slant in place of a step begins and ends this share of the line width away from it.
 constexpr double slant_share = 0.5;
+// Corners are rounded on their own only with infill behind them that is at least this many line widths deep.
+constexpr double auto_room = 6.;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 coord_t          width_step() { return scaled<coord_t>(0.005); }
 
@@ -2635,8 +2637,8 @@ private:
         for (size_t i = first; i < bends.size(); ++i)
             if ((bends[i].depth - inner_radius) * std::tan(half) > std::min(bends[i].in_length, bends[i].on_length) + SCALED_EPSILON)
                 return false;
-        // Between thin parts there would be a hole.
-        const double room  = reach + last.width;
+        // Between thin parts there would be a hole, and where narrow strips of infill meet a tiny loop.
+        const double room  = reach + (m_corners.type == TangoCornerType::Auto ? auto_room : 1.) * last.width;
         const double side  = cross2(last.in, last.on) > 0. ? 1. : -1.;
         const auto   point = [&](const Vec2d &direction, double length) { return Point((corner.cast<double>() + direction * length).cast<coord_t>()); };
         for (const Point &behind : { point(Vec2d(last.in.y(), -last.in.x()) * side, room), point(inwards, room / std::cos(half)), point(Vec2d(last.on.y(), -last.on.x()) * side, room) })
