@@ -11,7 +11,6 @@
 #include <TopAbs_ShapeEnum.hxx>
 #include <TopAbs_State.hxx>
 #include <Standard_Failure.hxx>
-#include <BRepAlgoAPI_Common.hxx>
 #include <exception>
 #include <BRepAdaptor_Surface.hxx>
 #include <BRep_Tool.hxx>
@@ -27,8 +26,6 @@
 #include <STEPControl_Writer.hxx>
 #include <STEPControl_StepModelType.hxx>
 #include <IFSelect_ReturnStatus.hxx>
-#include <BRepGProp.hxx>
-#include <GProp_GProps.hxx>
 #include <cmath>
 #include <gp_XY.hxx>
 #include <memory>
@@ -337,39 +334,6 @@ GeometryEngine::MassProps CadDocument::body_mass_properties(int body_index) cons
 {
     if (body_index < 0 || body_index >= int(bodies.size())) return {};
     return GeometryEngine::mass_properties(bodies[body_index].shape);
-}
-
-std::vector<CadDocument::Interference> CadDocument::check_interference(double min_volume) const
-{
-    std::vector<Interference> out;
-    const int n = int(bodies.size());
-
-    for (int i = 0; i < n; ++i) {
-        if (bodies[i].shape.IsNull() || is_sheet_shape(bodies[i].shape)) continue;
-        for (int j = i + 1; j < n; ++j) {
-            if (bodies[j].shape.IsNull() || is_sheet_shape(bodies[j].shape)) continue;
-
-            double v = 0;
-            // A boolean that fails on one pair must not lose the report for the others.
-            try {
-                BRepAlgoAPI_Common common(bodies[i].shape, bodies[j].shape);
-                common.Build();
-                if (!common.IsDone()) continue;
-                const TopoDS_Shape s = common.Shape();
-                if (s.IsNull()) continue;
-                GProp_GProps props;
-                BRepGProp::VolumeProperties(s, props);
-                v = std::abs(props.Mass());
-            } catch (const Standard_Failure&) {
-                continue;
-            }
-
-            // Bodies that merely touch share a face and enclose no volume, so the
-            // threshold is what separates contact from interference.
-            if (v > min_volume) out.push_back({i, j, v});
-        }
-    }
-    return out;
 }
 
 // ponytail: derived from the OCCT shape type; no stored flag, bodies aren't serialized anyway.

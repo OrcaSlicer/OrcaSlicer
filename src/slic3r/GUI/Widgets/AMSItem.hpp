@@ -8,6 +8,7 @@
 #include "../DeviceManager.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include "slic3r/GUI/AmsMappingPopup.hpp"
+#include <array>
 #include <string>
 #include <wx/anybutton.h>
 #include <wx/colour.h>
@@ -59,8 +60,13 @@ enum AMSModel {
     GENERIC_AMS         = 1,
     AMS_LITE            = 2,    //ams-lite
     N3F_AMS             = 3,
-    N3S_AMS             = 4     //n3s  single_ams
+    N3S_AMS             = 4,    //n3s  single_ams
+    ZMULTI_A_AMS        = 6,    //rack AMS-3H (H3C), mirrors DevAmsType::ZMULTI_A
+    ZMULTI_B_AMS        = 7     //rack AMS-3P, mirrors DevAmsType::ZMULTI_B
 };
+
+// Orca: rack AMS (H3C AMS-3H / AMS-3P), 9 slots drawn in two staggered rows
+inline bool is_rack_ams_model(AMSModel model) { return model == ZMULTI_A_AMS || model == ZMULTI_B_AMS; }
 
 enum AMSModelOriginType {
     GENERIC_EXT,
@@ -207,6 +213,7 @@ struct Caninfo
     float           k = 0.0f;
     float           n = 0.0f;
     std::vector<wxColour> material_cols;
+    bool            can_refresh = true; // Orca: the printer can re-read this slot on request
 
 public:
     bool operator==(const Caninfo& other) const
@@ -221,7 +228,8 @@ public:
             filament_id == other.filament_id &&
             k == other.k &&
             n == other.n &&
-            material_cols == other.material_cols)
+            material_cols == other.material_cols &&
+            can_refresh == other.can_refresh)
         {
             return true;
         }
@@ -373,8 +381,6 @@ protected:
     wxString         m_refresh_id;
     wxBoxSizer *     m_size_body;
     virtual void     DoSetSize(int x, int y, int width, int height, int sizeFlags = wxSIZE_AUTO);
-
-    bool m_disable_mode{ false };
 };
 
 /*************************************************
@@ -505,6 +511,7 @@ public:
     std::string  m_slot_id;
 
     int          m_can_index = 0;
+    bool         m_lite_top_row = true; // AMS Lite: in the top row of the grid, so its tube runs down to the road
     AMSModel     m_ams_model;
     AMSModelOriginType m_ext_type = { AMSModelOriginType::GENERIC_EXT };
 
@@ -751,6 +758,7 @@ protected:
     void         paintEvent(wxPaintEvent &evt);
     void         render(wxDC &dc);
     void         doRender(wxDC &dc);
+    void         renderMultiRowGrid(wxDC &dc, const wxSize &size); // rack AMS (ZMULTI) preview
 };
 
 
@@ -805,7 +813,7 @@ public:
     void     UpdateInfo(AMSinfo info);
     void     create(wxWindow *parent);
     void     AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* sizer);
-    void     AddLiteCan(Caninfo caninfo, int canindex, wxGridSizer* sizer);
+    void     AddLiteCan(Caninfo caninfo, int canindex, bool top_row, wxGridSizer* sizer);
     void     SetDefSelectCan();
     void     SelectCan(std::string canid);
     void     PlayRridLoading(wxString canid);
@@ -867,6 +875,8 @@ private:
     AMSinfo         m_info;
     wxBoxSizer *    sizer_can = {nullptr};
     wxGridSizer*    sizer_can_extra = { nullptr };
+    // AMS Lite grid: can index at top-left, top-right, bottom-left, bottom-right
+    std::array<int, 4> m_lite_can_order{ { 0, 3, 1, 2 } };
     wxBoxSizer *    sizer_item = { nullptr };
     AMSExtImage*    m_ext_image = { nullptr };      //the ext image upon the ext ams
     AMSExtText* m_ext_text = { nullptr };       //the ext text upon the ext ams

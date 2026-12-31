@@ -1,13 +1,16 @@
 #include <algorithm>
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "test_utils.hpp"
 
 #include "libslic3r/Geometry/Voronoi.hpp"
+#include "libslic3r/Geometry/VoronoiInt.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include "libslic3r/BoundingBox.hpp"
 #include <libslic3r/Polygon.hpp>
 #include <libslic3r/Polyline.hpp>
@@ -2170,4 +2173,75 @@ TEST_CASE("Intersecting Voronoi edges", "[Voronoi]")
     };
 
 //    REQUIRE(!has_intersecting_edges(poly, vd));
+}
+
+TEST_CASE("The Voronoi integer computes and rounds like Boost's", "[Voronoi]")
+{
+    using Geometry::VoronoiInt;
+    using BoostInt = boost::polygon::detail::extended_int<VoronoiInt::max_chunks>;
+
+    struct Pair
+    {
+        BoostInt   boost;
+        VoronoiInt ours;
+
+        bool same() const
+        {
+            return boost.count() == ours.count() && std::equal(boost.chunks(), boost.chunks() + boost.size(), ours.chunks()) &&
+                   boost.p() == ours.p();
+        }
+    };
+
+    std::mt19937_64 generator(1);
+    size_t          different = 0;
+    size_t          longest   = 0;
+    for (int round = 0; round < 5000; ++round) {
+        // Numbers of all lengths, and numbers next to a power of two, whose differences leave empty high chunks.
+        std::vector<Pair> numbers;
+        for (int i = 0; i < 6; ++i) {
+            const uint64_t bits  = generator();
+            const int64_t  value = i < 4 ? int64_t(bits) >> (bits % 64) : (int64_t(1) << (bits % 63)) - int64_t(generator() % 3);
+            numbers.push_back({ BoostInt(boost::polygon::detail::int64(value)), VoronoiInt(value) });
+        }
+        // Enough products to run past the last chunk now and then.
+        for (int step = 0; step < 16; ++step) {
+            const Pair a = numbers[generator() % numbers.size()];
+            const Pair b = numbers[generator() % numbers.size()];
+            Pair       out;
+            switch (generator() % 4) {
+            case 0: out = { a.boost + b.boost, a.ours + b.ours }; break;
+            case 1: out = { a.boost - b.boost, a.ours - b.ours }; break;
+            default: out = { a.boost * b.boost, a.ours * b.ours }; break;
+            }
+            different += !out.same();
+            longest = std::max(longest, out.ours.size());
+            numbers[generator() % numbers.size()] = out;
+        }
+    }
+    CHECK(different == 0);
+    CHECK(longest == VoronoiInt::max_chunks);
+}
+
+TEST_CASE("The Voronoi diagram of a rough outline is the one Boost builds", "[Voronoi]")
+{
+    // Fine steps on a large outline are what doubles are not exact enough for.
+    const double                          radius = GENERATE(3e6, 1e8);
+    std::mt19937                          generator(1);
+    std::uniform_real_distribution<double> roughness(0.95, 1.);
+    Points                                points;
+    for (size_t i = 0; i < 1000; ++i)
+        points.emplace_back(Point(radius * roughness(generator), 0.).rotated(2. * PI * double(i) / 1000.));
+    Lines lines = to_lines(Polygon(points));
+
+    VD vd;
+    vd.construct_voronoi(lines.begin(), lines.end(), false);
+    BoostVD expected;
+    boost::polygon::construct_voronoi(lines.begin(), lines.end(), &expected);
+
+    REQUIRE(vd.vertices().size() == expected.vertices().size());
+    REQUIRE(vd.edges().size() == expected.edges().size());
+    size_t different = 0;
+    for (size_t i = 0; i < expected.vertices().size(); ++i)
+        different += vd.vertices()[i].x() != expected.vertices()[i].x() || vd.vertices()[i].y() != expected.vertices()[i].y();
+    CHECK(different == 0);
 }

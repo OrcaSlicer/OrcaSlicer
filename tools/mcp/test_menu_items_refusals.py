@@ -128,11 +128,9 @@ def main():
         list (NotificationManager::activate_existing()). Then checks that app_state.notifications holds no notice with
         that text, waiting up to 30 s.
 
-        widget_list lists each notification as the ImGui window "!!Ntfctn<id>" with its lines as text nodes. Its close
-        glyph and the large invisible button over it, " ", have labels the listing cleans to nothing and no ## name, so
-        neither has a ref; the locator {imgui: "", window: ...} matches the window's unlabelled items in the order they
-        are recorded, and render_close_button() submits the invisible button last. A notice that has already faded (a
-        regular notice fades about 10 s after it shows) leaves nothing to close."""
+        widget_list lists each notification as the ImGui window "!!Ntfctn<id>" with its lines as text nodes, and the
+        large invisible button over its close glyph as the item named Close. A notice that has already faded (a regular
+        notice fades about 10 s after it shows) leaves nothing to close."""
         _, texts = client.call_with_text("widget_list", include_menus=False, include_web=False)
         lines, window = {}, None
         for line in "\n".join(texts).splitlines():
@@ -147,19 +145,11 @@ def main():
                 window = None
         clicked = []
         for window in [w for w, held in lines.items() if words in " ".join(held)]:
-            locator = {"imgui": "", "window": window}
             try:
-                client.call("widget_click", target=locator)
-                clicked.append((window, "the one unlabelled item"))
-            except orca_mcp.McpError as e:
-                count = re.match(r"(\d+) ImGui items match", str(e))
-                try:
-                    if count is None:
-                        raise e
-                    client.call("widget_click", target=dict(locator, index=int(count.group(1)) - 1))
-                    clicked.append((window, f"item {count.group(1)} of {count.group(1)}"))
-                except orca_mcp.McpError as failed:
-                    clicked.append((window, str(failed)))
+                client.call("widget_click", target={"imgui_name": "Close", "window": window})
+                clicked.append((window, "Close"))
+            except orca_mcp.McpError as failed:
+                clicked.append((window, str(failed)))
         try:
             shared.until(lambda: not any(words in text for text in notices(client.call("app_state"))),
                          f"no notice holds {words!r}")

@@ -28,7 +28,8 @@ wxDECLARE_EVENT(wxCUSTOMEVT_SET_TEMP_FINISH, wxCommandEvent);
 enum TempInputType {
     TEMP_OF_MAIN_NOZZLE_TYPE,
     TEMP_OF_DEPUTY_NOZZLE_TYPE,
-    TEMP_OF_NORMAL_TYPE
+    TEMP_OF_NORMAL_TYPE,
+    TEMP_OF_TOOLHEAD_NOZZLE_TYPE // one toolhead of several, with a badge naming it (SetBadgeText)
 };
 
 class TempInput : public wxNavigationEnabled<StaticBox>
@@ -54,6 +55,10 @@ class TempInput : public wxNavigationEnabled<StaticBox>
     std::unordered_set<int> additional_temps;
     bool warning_mode = false;
     TempInputType m_input_type;
+    wxString      m_badge_text;        // TEMP_OF_TOOLHEAD_NOZZLE_TYPE only
+    bool          m_badge_active{false};
+    int           m_extruder_id{0};
+    wxString      m_settled_text; // the target last shown or sent; the text differs while the user is typing another
 
     int              padding_left    = 0;
     static const int TempInputWidth  = 200;
@@ -105,8 +110,16 @@ public:
     void SetCurrType(TempInputType type);
     TempInputType GetCurrType(){return m_input_type;};
 
+    // TEMP_OF_TOOLHEAD_NOZZLE_TYPE: the badge text ("T1"), and the toolhead's id, which wxCUSTOMEVT_SET_TEMP_FINISH carries
+    void SetBadgeText(const wxString& text);
+    void SetBadgeActive(bool active); // the active toolhead's badge is highlighted
+    void SetExtruderId(int id) { m_extruder_id = id; }
+    int  GetExtruderId() const { return m_extruder_id; }
+
     bool AllisNum(std::string str);
     void SetFinish();
+    // Whether the user has typed a target that is not sent yet, which a status update must not overwrite
+    bool IsEditing() const { return text_ctrl->HasFocus() && text_ctrl->GetValue() != m_settled_text; }
     void Warning(bool warn, WarningType type = WARNING_UNKNOWN);
     void SetIconActive();
     void SetIconNormal();
@@ -122,6 +135,7 @@ public:
     wxString GetTagTemp() { return text_ctrl->GetValue(); }
     wxString GetCurrTemp() { return GetLabel(); }
     int get_max_temp() { return max_temp; }
+    int get_min_temp() const { return min_temp; }
     void SetLabel(const wxString &label) override;
 
     void SetTextColor(StateColor const &color);
@@ -157,6 +171,8 @@ private:
 
 	void messureMiniSize();
     void messureSize();
+    // The width the badge or round icon takes before the current temperature, without the gap after it
+    int  badge_width(wxDC& dc) const;
 
     // some useful events
     void mouseMoved(wxMouseEvent &event);

@@ -669,6 +669,9 @@ struct CadBody {
     // created this body". Stamped in one place, the recompute loop; see the note there for
     // why a single "still unset?" test is sufficient and stays correct for new feature types.
     int          source_feature{-1};
+    // Indices into `features` of every feature whose geometry is in this body: its maker, what changed it since and, for
+    // a copy or a union, what had built the bodies it came from. Stamped by the recompute loop, like source_feature.
+    std::vector<int> built_by;
 };
 
 // A count of the undos a caller has run in a row on a document: `checkpoints` and `depth` are the document's
@@ -685,6 +688,8 @@ struct CadUndoRun
 // OCCT-only feature tree backing the Design tab. No GUI dependencies (lives in libslic3r).
 class CadDocument {
 public:
+    CadDocument();   // sets the process-wide OCCT options, once
+
     std::vector<CadFeature> features;
     // Named document variables: name -> expression. Evaluated topologically each recompute();
     // an expression may reference other variables. Feature `expr` bindings resolve against these.

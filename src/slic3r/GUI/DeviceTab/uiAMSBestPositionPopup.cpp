@@ -976,7 +976,7 @@ int ReselectMachineDialog::CaculateSwitcherDistribution(MachineObject* obj, cons
                 {
                     if (can.material_name.empty())
                     {
-                        material = L("?");
+                        material = "?";
                     }
                 }
                 if (can.material_state == AMSCanType::AMS_CAN_TYPE_EMPTY)
@@ -1047,7 +1047,7 @@ wxString ReselectMachineDialog::getTrayID(MachineObject* obj, const std::string&
                 } else if (ams->GetAmsType() == DevAmsType::EXT_SPOOL) {
                     tray_id = slot_id_int;
                 }
-                return wxGetApp().transition_tridid(tray_id);
+                return wxGetApp().transition_tridid(tray_id, obj);
             }
         }
     }
