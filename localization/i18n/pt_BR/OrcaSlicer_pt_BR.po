@@ -5065,548 +5065,412 @@ msgstr ""
 "Sim - Habilitar Gerador de Parede Arachne\n"
 "Não - Desabilitar Gerador de Parede Arachne e setar o modo [Deslocamento] da Textura Difusa"
 
-# AI Translated
 msgid "Set the maximum volumetric extrusion rate slope above zero to use extrusion rate smoothing."
 msgstr "Defina a inclinação máxima da taxa de extrusão volumétrica acima de zero para usar a suavização da extrusão."
 
-# AI Translated
 msgid "Arc fitting is unavailable for belt printers and when extrusion rate smoothing is enabled."
 msgstr "O ajuste de arco não está disponível em impressoras de esteira nem quando a suavização da extrusão está ativada."
 
-# AI Translated
 msgid "Set wall loops above zero to use this setting."
 msgstr "Defina o número de voltas da parede acima de zero para usar esta configuração."
 
-# AI Translated
 msgid "This setting is hidden because sparse infill density is zero."
 msgstr "Esta configuração está oculta porque a densidade do preenchimento esparso é zero."
 
-# AI Translated
 msgid "Infill anchors require nonzero sparse infill density and a pattern other than Concentric or Spiral Inset."
 msgstr "As âncoras de preenchimento requerem uma densidade do preenchimento esparso diferente de zero e um padrão que não seja \"Concêntrico\" nem \"Espiral interna\"."
 
-# AI Translated
 msgid "Enable infill combination and use nonzero sparse infill density to show this setting."
 msgstr "Ative a combinação de preenchimento e use uma densidade do preenchimento esparso diferente de zero para exibir esta configuração."
 
-# AI Translated
 msgid "Select Gyroid, TPMS-D or TPMS-FK infill with sparse infill density greater than zero and less than 100%."
 msgstr "Selecione o preenchimento \"Giroide\", \"TPMS-D\" ou \"TPMS-FK\" com densidade do preenchimento esparso maior que zero e menor que 100%."
 
-# AI Translated
 msgid "Enable adaptive density for Gyroid, TPMS-D or TPMS-FK infill with sparse infill density greater than zero and less than 100%."
 msgstr "Ative a densidade adaptativa no preenchimento \"Giroide\", \"TPMS-D\" ou \"TPMS-FK\" com densidade do preenchimento esparso maior que zero e menor que 100%."
 
-# AI Translated
 msgid "Select Gyroid infill with nonzero sparse infill density and disable adaptive density to use this setting."
 msgstr "Selecione o preenchimento \"Giroide\" com densidade do preenchimento esparso diferente de zero e desative a densidade adaptativa para usar esta configuração."
 
-# AI Translated
 msgid "The selected sparse infill pattern does not support multiline infill."
 msgstr "O padrão de preenchimento esparso selecionado não suporta multilinhas de preenchimento."
 
-# AI Translated
 msgid "The Line infill pattern does not support infill anchors."
 msgstr "O padrão de preenchimento \"Linha\" não suporta âncoras de preenchimento."
 
-# AI Translated
 msgid "Select an infill pattern other than Line and set the maximum infill anchor length above zero."
 msgstr "Selecione um padrão de preenchimento diferente de \"Linha\" e defina o comprimento máximo da âncora de preenchimento acima de zero."
 
-# AI Translated
 msgid "Select the Cross Zag or Locked Zag sparse infill pattern to use this setting."
 msgstr "Selecione o padrão de preenchimento esparso \"Zague Cruzado\" ou \"Zague Travado\" para usar esta configuração."
 
-# AI Translated
 msgid "Select the Locked Zag sparse infill pattern to use this setting."
 msgstr "Selecione o padrão de preenchimento esparso \"Zague Travado\" para usar esta configuração."
 
-# AI Translated
 msgid "Select the Zig Zag, Cross Zag or Locked Zag sparse infill pattern to use this setting."
 msgstr "Selecione o padrão de preenchimento esparso \"Zigue-Zague\", \"Zague Cruzado\" ou \"Zague Travado\" para usar esta configuração."
 
-# AI Translated
 msgid "Select 3D Honeycomb infill with nonzero sparse infill density to use this setting."
 msgstr "Selecione o preenchimento \"Favo de Mel 3D\" com densidade do preenchimento esparso diferente de zero para usar esta configuração."
 
-# AI Translated
 msgid "Enable spiral vase mode to use this setting."
 msgstr "Ative o modo vaso espiral para usar esta configuração."
 
-# AI Translated
 msgid "Enable spiral vase mode and spiral smoothing to use this setting."
 msgstr "Ative o modo vaso espiral e a espiral suave para usar esta configuração."
 
-# AI Translated
 msgid "This setting requires top shell layers, or more than one bottom shell layer in spiral vase mode."
 msgstr "Esta configuração requer camadas de topo da casca ou, no modo vaso espiral, mais de uma camada da casca de base."
 
-# AI Translated
 msgid "This setting requires a top shell with nonzero top surface density."
 msgstr "Esta configuração requer uma casca superior com densidade da superfície superior diferente de zero."
 
-# AI Translated
 msgid "Set bottom shell layers above zero to use this setting."
 msgstr "Defina o número de camadas da casca de base acima de zero para usar esta configuração."
 
-# AI Translated
 msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
 msgstr "Use uma densidade do preenchimento esparso diferente de zero, com um padrão de preenchimento e uma configuração de multilinhas que suportem a suavização do preenchimento."
 
-# AI Translated
 msgid "Set top surface expansion above zero to use this setting."
 msgstr "Defina a expansão da superfície superior acima de zero para usar esta configuração."
 
-# AI Translated
 msgid "Use a top or bottom shell with the Archimedean Chords or Octagram Spiral surface pattern."
 msgstr "Use uma casca superior ou inferior com o padrão de superfície \"Cordas Arquimedeanas\" ou \"Espiral de Octagrama\"."
 
-# AI Translated
 msgid "The selected sparse infill pattern does not support separated infills."
 msgstr "O padrão de preenchimento esparso selecionado não suporta preenchimentos separados."
 
-# AI Translated
 msgid "Use a top shell with nonzero surface density and the Concentric, Spiral Inset, Archimedean Chords or Octagram Spiral surface pattern."
 msgstr "Use uma casca superior com densidade de superfície diferente de zero e o padrão de superfície \"Concêntrico\", \"Espiral interna\", \"Cordas Arquimedeanas\" ou \"Espiral de Octagrama\"."
 
-# AI Translated
 msgid "Use bottom shell layers and the Concentric, Spiral Inset, Archimedean Chords or Octagram Spiral surface pattern."
 msgstr "Use camadas da casca de base e o padrão de superfície \"Concêntrico\", \"Espiral interna\", \"Cordas Arquimedeanas\" ou \"Espiral de Octagrama\"."
 
-# AI Translated
 msgid "Use nonzero sparse infill density or top or bottom shell layers to edit this setting."
 msgstr "Use uma densidade do preenchimento esparso diferente de zero ou camadas superiores ou inferiores da casca para editar esta configuração."
 
-# AI Translated
 msgid "Disable spiral vase mode and set top shell layers above zero to edit top shell thickness."
 msgstr "Desative o modo vaso espiral e defina o número de camadas de topo da casca acima de zero para editar a espessura da casca do topo."
 
-# AI Translated
 msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
 msgstr "Desative o modo vaso espiral e defina o número de camadas da casca de base acima de zero para editar a espessura da casca de base."
 
-# AI Translated
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
 msgstr "Defina a aceleração padrão acima de zero para editar a aceleração de cada tipo de extrusão."
 
-# AI Translated
 msgid "This setting requires the Marlin firmware G-code flavor."
 msgstr "Esta configuração requer o tipo de G-code do firmware Marlin."
 
-# AI Translated
 msgid "Jerk settings are unavailable while the printer uses junction deviation."
 msgstr "As configurações de jerk não estão disponíveis enquanto a impressora usa o desvio de junção."
 
-# AI Translated
 msgid "Set the printer junction deviation limit above zero with the Marlin firmware G-code flavor to edit this setting."
 msgstr "Com o tipo de G-code do firmware Marlin, defina o limite de desvio de junção da impressora acima de zero para editar esta configuração."
 
-# AI Translated
 msgid "Set default jerk above zero to edit jerk for individual extrusion roles."
 msgstr "Defina o jerk padrão acima de zero para editar o jerk de cada tipo de extrusão."
 
-# AI Translated
 msgid "Use a non-belt printer with skirt loops above zero to use this setting."
 msgstr "Use uma impressora que não seja de esteira, com o número de voltas da saia acima de zero, para usar esta configuração."
 
-# AI Translated
 msgid "Use a non-belt printer with skirt loops above zero and disable the full-height draft shield to edit skirt height."
 msgstr "Use uma impressora que não seja de esteira, com o número de voltas da saia acima de zero, e desative o escudo de ar de altura total para editar a altura da saia."
 
-# AI Translated
 msgid "Skirts are unavailable for belt printers."
 msgstr "As saias não estão disponíveis em impressoras de esteira."
 
-# AI Translated
 msgid "Select a brim type other than No brim to use this setting."
 msgstr "Selecione um tipo de borda diferente de \"Sem borda\" para usar esta configuração."
 
-# AI Translated
 msgid "Enable a brim on a printer without a tilted belt to use this setting."
 msgstr "Ative uma borda em uma impressora sem esteira inclinada para usar esta configuração."
 
-# AI Translated
 msgid "Select a brim type with an editable width, or enable a brim on a tilted belt printer."
 msgstr "Selecione um tipo de borda com largura editável ou ative uma borda em uma impressora de esteira inclinada."
 
-# AI Translated
 msgid "This setting requires a belt printer with a tilted slicing plane."
 msgstr "Esta configuração requer uma impressora de esteira com plano de fatiamento inclinado."
 
-# AI Translated
 msgid "Enable a brim on a belt printer with a tilted slicing plane to use this setting."
 msgstr "Ative uma borda em uma impressora de esteira com plano de fatiamento inclinado para usar esta configuração."
 
-# AI Translated
 msgid "Enable walls or a brim to select the wall filament."
 msgstr "Ative as paredes ou uma borda para selecionar o filamento da parede."
 
-# AI Translated
 msgid "Brim ear radius"
 msgstr "Raio da orelha da borda"
 
 msgid "Brim width"
 msgstr "Largura da borda"
 
-# AI Translated
 msgid "Set brim width above zero to edit brim ear detection."
 msgstr "Defina a largura da borda acima de zero para editar a detecção de orelhas da borda."
 
-# AI Translated
 msgid "Use painted brim ears or set brim width above zero to edit this setting."
 msgstr "Use orelhas da borda pintadas ou defina a largura da borda acima de zero para editar esta configuração."
 
-# AI Translated
 msgid "Select automatic brim ears on a printer without a tilted belt to use this setting."
 msgstr "Selecione orelhas da borda automáticas em uma impressora sem esteira inclinada para usar esta configuração."
 
-# AI Translated
 msgid "Select automatic or painted brim ears on a printer without a tilted belt to use this setting."
 msgstr "Selecione orelhas da borda automáticas ou pintadas em uma impressora sem esteira inclinada para usar esta configuração."
 
-# AI Translated
 #, no-c-format, no-boost-format
 msgid "Enable elephant foot compensation or set elephant foot layer density below 100% to use this setting."
 msgstr "Ative a compensação de pé de elefante ou defina a densidade das camadas do pé de elefante abaixo de 100% para usar esta configuração."
 
-# AI Translated
 msgid "Rafts are unavailable for belt printers."
 msgstr "As jangadas não estão disponíveis em impressoras de esteira."
 
-# AI Translated
 msgid "Enable support to edit this setting."
 msgstr "Ative o suporte para editar esta configuração."
 
-# AI Translated
 msgid "Enable support or add raft layers to edit this setting."
 msgstr "Ative o suporte ou adicione camadas de jangada para editar esta configuração."
 
-# AI Translated
 msgid "Select an automatic support type to edit the threshold angle."
 msgstr "Selecione um tipo de suporte automático para editar o ângulo limiar."
 
-# AI Translated
 msgid "Select an automatic support type and set the threshold angle to zero to edit threshold overlap."
 msgstr "Selecione um tipo de suporte automático e defina o ângulo limiar como zero para editar a sobreposição de limiar."
 
-# AI Translated
 msgid "Threshold overlap is unavailable for tree supports."
 msgstr "A sobreposição de limiar não está disponível para suportes de árvore."
 
-# AI Translated
 msgid "Enable tree supports and select a style other than Organic or Default to show this setting."
 msgstr "Ative os suportes de árvore e selecione um estilo que não seja \"Orgânico\" nem \"Padrão\" para exibir esta configuração."
 
-# AI Translated
 msgid "Enable tree supports with the Organic or Default style to show this setting."
 msgstr "Ative os suportes de árvore com o estilo \"Orgânico\" ou \"Padrão\" para exibir esta configuração."
 
-# AI Translated
 msgid "Independent support layer height is unavailable for organic tree supports."
 msgstr "A altura independente da camada de suporte não está disponível para suportes de árvore orgânicos."
 
-# AI Translated
 msgid "Enable tree supports and turn off automatic brim width to edit the tree support brim width."
 msgstr "Ative os suportes de árvore e desative a largura de borda automática para editar a largura da borda de suporte de árvore."
 
-# AI Translated
 msgid "Enable tree supports to show the maximum bridge length."
 msgstr "Ative os suportes de árvore para exibir o comprimento máximo de ponte."
 
-# AI Translated
 msgid "Tree supports use maximum bridge length instead of the bridge support setting."
 msgstr "Os suportes de árvore usam o comprimento máximo de ponte em vez da configuração de suporte de pontes."
 
-# AI Translated
 msgid "Enable automatic tree supports to show this setting."
 msgstr "Ative os suportes de árvore automáticos para exibir esta configuração."
 
-# AI Translated
 msgid "Set top or bottom support interface layers above zero to edit this setting."
 msgstr "Defina o número de camadas de interface superior ou inferior do suporte acima de zero para editar esta configuração."
 
-# AI Translated
 msgid "Enable a raft, or enable supports with top interface layers, to use support ironing."
 msgstr "Ative uma jangada, ou ative os suportes com camadas de interface superior, para usar o alisamento da interface de suporte."
 
-# AI Translated
 msgid "Enable support ironing with a raft or top support interface layers to show this setting."
 msgstr "Ative o alisamento da interface de suporte com uma jangada ou com camadas de interface superior do suporte para exibir esta configuração."
 
-# AI Translated
 msgid "Set top or bottom support interface layers above zero to edit interface spacing."
 msgstr "Defina o número de camadas de interface superior ou inferior do suporte acima de zero para editar o espaçamento da interface."
 
-# AI Translated
 msgid "Support ironing requires a solid interface, so interface spacing cannot be edited."
 msgstr "O alisamento da interface de suporte requer uma interface sólida, por isso o espaçamento da interface não pode ser editado."
 
-# AI Translated
 msgid "Enable walls, a skirt or a brim to edit inner wall line width."
 msgstr "Ative as paredes, uma saia ou uma borda para editar a largura da linha da parede interna."
 
-# AI Translated
 msgid "Enable support, a raft, or a skirt to select the support filament."
 msgstr "Ative o suporte, uma jangada ou uma saia para selecionar o filamento de suporte."
 
-# AI Translated
 msgid "Add raft layers to show raft contact distance."
 msgstr "Adicione camadas de jangada para exibir a distância de contato da jangada."
 
-# AI Translated
 msgid "Raft contact distance is unavailable when the top support Z distance is zero."
 msgstr "A distância de contato da jangada não está disponível quando a distância Z superior do suporte é zero."
 
-# AI Translated
 msgid "Add raft layers to show raft expansion."
 msgstr "Adicione camadas de jangada para exibir a expansão da jangada."
 
-# AI Translated
 msgid "Slim, Strong and Hybrid tree supports use first layer expansion instead of raft expansion."
 msgstr "Os suportes de árvore com estilo \"Árvore Estreita\", \"Árvore Forte\" ou \"Árvore Híbrida\" usam a expansão da primeira camada em vez da expansão da jangada."
 
-# AI Translated
 msgid "Add a raft or choose a tree support style other than Slim or Strong to edit first layer expansion."
 msgstr "Adicione uma jangada ou escolha um estilo de suporte de árvore que não seja \"Árvore Estreita\" nem \"Árvore Forte\" para editar a expansão da primeira camada."
 
-# AI Translated
 msgid "Enable ironing to use this setting."
 msgstr "Ative o alisamento para usar esta configuração."
 
-# AI Translated
 msgid "Enable ironing with the Rectilinear pattern to edit ironing angles."
 msgstr "Ative o alisamento com o padrão \"Retilíneo\" para editar os ângulos de alisamento."
 
-# AI Translated
 msgid "Enable ironing or support ironing to edit ironing speed."
 msgstr "Ative o alisamento ou o alisamento da interface de suporte para editar a velocidade do alisamento."
 
-# AI Translated
 msgid "Enable Z contouring to use this setting."
 msgstr "Ative o contorno em Z para usar esta configuração."
 
-# AI Translated
 msgid "Print order cannot be edited when the print sequence is By object."
 msgstr "A ordem de impressão não pode ser editada quando a sequência de impressão é \"Por objeto\"."
 
-# AI Translated
 msgid "This setting is unavailable for Bambu Lab printers."
 msgstr "Esta configuração não está disponível em impressoras Bambu Lab."
 
-# AI Translated
 msgid "This setting is unavailable in single extruder multimaterial mode."
 msgstr "Esta configuração não está disponível no modo multimaterial com extrusora única."
 
-# AI Translated
 msgid "Enable ooze prevention to use this setting."
 msgstr "Ative a prevenção de vazamento para usar esta configuração."
 
-# AI Translated
 msgid "Enable ooze prevention and use a positive number of preheat steps to show this setting."
 msgstr "Ative a prevenção de vazamento e use um número positivo de passos de pré-aquecimento para exibir esta configuração."
 
-# AI Translated
 msgid "Enable the belt purge tower in the belt printer settings to use this setting."
 msgstr "Ative a torre de purga da esteira nas configurações da impressora de esteira para usar esta configuração."
 
-# AI Translated
 msgid "Enable the prime tower on a non-belt printer to use this setting."
 msgstr "Ative a torre de purga em uma impressora que não seja de esteira para usar esta configuração."
 
-# AI Translated
 msgid "Enable the prime tower and tower interface features on a non-belt printer to use this setting."
 msgstr "Ative a torre de purga e os recursos da interface da torre em uma impressora que não seja de esteira para usar esta configuração."
 
-# AI Translated
 msgid "Enable the prime tower and select wipe tower Type 2 on a non-Bambu, non-belt printer."
 msgstr "Ative a torre de purga e selecione a torre de purga \"Tipo 2\" em uma impressora que não seja Bambu Lab nem de esteira."
 
-# AI Translated
 msgid "Enable the prime tower on a non-belt printer and turn off skipping sparse tower layers to use layer combination."
 msgstr "Ative a torre de purga em uma impressora que não seja de esteira e desative \"Sem camadas esparsas\" para usar a combinação de camadas."
 
-# AI Translated
 msgid "Enable the prime tower with Rib walls on a non-belt printer to use this setting."
 msgstr "Ative a torre de purga com paredes do tipo \"Nervura\" em uma impressora que não seja de esteira para usar esta configuração."
 
-# AI Translated
 msgid "Enable a Type 2 prime tower with Cone walls on a non-Bambu, non-belt printer."
 msgstr "Ative uma torre de purga \"Tipo 2\" com paredes do tipo \"Cone\" em uma impressora que não seja Bambu Lab nem de esteira."
 
-# AI Translated
 msgid "Enable the prime tower on a non-belt printer and choose a wall type other than Rib to edit tower width."
 msgstr "Ative a torre de purga em uma impressora que não seja de esteira e escolha um tipo de parede diferente de \"Nervura\" para editar a largura da torre."
 
-# AI Translated
 msgid "Enable a Type 2 prime tower on a non-Bambu, non-belt printer and disable single extruder multimaterial mode."
 msgstr "Ative uma torre de purga \"Tipo 2\" em uma impressora que não seja Bambu Lab nem de esteira e desative o modo multimaterial com extrusora única."
 
-# AI Translated
 msgid "Select Cyclic tool change ordering to use this setting."
 msgstr "Selecione \"Cíclico\" na ordenação de troca de ferramenta para usar esta configuração."
 
-# AI Translated
 msgid "Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."
 msgstr "Ative a torre de purga e desative a purga na torre de purga ou o modo multimaterial com extrusora única."
 
-# AI Translated
 msgid "Enable the prime tower to use this setting."
 msgstr "Ative a torre de purga para usar esta configuração."
 
-# AI Translated
 msgid "Enable avoiding crossing walls to edit the maximum travel detour distance."
 msgstr "Ative \"Evitar atravessar paredes\" para editar a distância máxima do desvio."
 
-# AI Translated
-# Needs human review: Quotes the existing label of set_other_flow_ratios ('Definir outros fluxos'), which does not use the glossary's 'taxa de fluxo'; if that label is corrected, update this quote.
 msgid "Enable setting other flow ratios to use this setting."
-msgstr "Ative \"Definir outros fluxos\" para usar esta configuração."
+msgstr "Ative \"Definir outras taxas de fluxo\" para usar esta configuração."
 
-# AI Translated
 msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Ative \"Reduzir velocidade em saliências\" para usar esta configuração."
 
-# AI Translated
 msgid "This setting is available in object settings rather than global print settings."
 msgstr "Esta configuração está disponível nas configurações do objeto, e não nas configurações globais de impressão."
 
-# AI Translated
 msgid "Select a specific support interface filament and use the default support filament to show this setting."
 msgstr "Selecione um filamento específico para a interface de suporte e use o filamento de suporte padrão para exibir esta configuração."
 
-# AI Translated
 msgid "Enable fuzzy skin to use this setting."
 msgstr "Ative a textura difusa para usar esta configuração."
 
-# AI Translated
 msgid "Enable fuzzy skin with Ripple noise to use this setting."
 msgstr "Ative a textura difusa com o ruído \"Ondulação\" para usar esta configuração."
 
-# AI Translated
 msgid "Enable fuzzy skin and select a noise type other than Classic or Ripple to edit noise scale."
 msgstr "Ative a textura difusa e selecione um tipo de ruído que não seja \"Clássico\" nem \"Ondulação\" para editar a escala do ruído."
 
-# AI Translated
 msgid "Enable fuzzy skin and select a noise type other than Classic, Voronoi or Ripple to edit noise octaves."
 msgstr "Ative a textura difusa e selecione um tipo de ruído que não seja \"Clássico\", \"Voronoi\" nem \"Ondulação\" para editar as oitavas de ruído."
 
-# AI Translated
 msgid "Enable fuzzy skin with Perlin or Billow noise to edit persistence."
 msgstr "Ative a textura difusa com o ruído \"Perlin\" ou \"Billow\" para editar a persistência do ruído."
 
-# AI Translated
 msgid "Select the Arachne wall generator to use this setting."
 msgstr "Selecione o gerador de paredes \"Arachne\" para usar esta configuração."
 
-# AI Translated
 msgid "Thin wall detection is unavailable with the Arachne wall generator."
 msgstr "A detecção de paredes finas não está disponível com o gerador de paredes \"Arachne\"."
 
-# AI Translated
 msgid "Disable role-based wipe speed to edit wipe speed manually."
 msgstr "Desative a velocidade de limpeza baseada na função para editar a velocidade de limpeza manualmente."
 
-# AI Translated
 msgid "Enable inward wiping to edit inward wipe distance."
 msgstr "Ative a limpeza para dentro para editar a distância de limpeza para dentro."
 
-# AI Translated
 msgid "This setting requires the Klipper G-code flavor."
 msgstr "Esta configuração requer o tipo de G-code Klipper."
 
-# AI Translated
 msgid "Enable acceleration to deceleration to edit its factor."
 msgstr "Ative accel_to_decel para editar o seu fator."
 
-# AI Translated
 msgid "Enable excluding objects with the Klipper G-code flavor to edit the outline tolerance."
 msgstr "Ative a exclusão de objetos com o tipo de G-code Klipper para editar a tolerância do contorno."
 
-# AI Translated
 msgid "Enable making overhangs printable to use this setting."
 msgstr "Ative \"Tornar saliências imprimíveis\" para usar esta configuração."
 
-# AI Translated
 msgid "Enable only one wall on top surfaces with top shell layers, or use Arachne with a minimum wall length factor above 0.5."
 msgstr "Ative \"Parede única em superfícies superiores\" com camadas de topo da casca, ou use o gerador de paredes \"Arachne\" com um comprimento mínimo da parede acima de 0,5."
 
-# AI Translated
 msgid "Enable converting holes to polyholes to use this setting."
 msgstr "Ative \"Converter furos em polifuros\" para usar esta configuração."
 
-# AI Translated
 msgid "Enable overhang wall detection to use this setting."
 msgstr "Ative a detecção de paredes salientes para usar esta configuração."
 
-# AI Translated
 msgid "Reverse overhang direction is unavailable in spiral vase mode."
 msgstr "A reversão de saliência não está disponível no modo vaso espiral."
 
-# AI Translated
 msgid "Disable spiral vase mode and enable reverse overhang direction to use this setting."
 msgstr "Desative o modo vaso espiral e ative a reversão de saliência para usar esta configuração."
 
-# AI Translated
 msgid "Enable overhang wall detection and reverse overhang direction, disable spiral vase mode, and turn off reversing internal perimeters only."
 msgstr "Ative a detecção de paredes salientes e a reversão de saliência, desative o modo vaso espiral e desmarque \"Reverter apenas os perímetros internos\"."
 
-# AI Translated
 msgid "This setting requires a Bambu Lab printer."
 msgstr "Esta configuração requer uma impressora Bambu Lab."
 
-# AI Translated
 msgid "Enable small area infill flow compensation to edit its model."
 msgstr "Ative a compensação de fluxo de preenchimento de área pequena para editar o seu modelo."
 
-# AI Translated
 msgid "Scarf seams are unavailable in spiral vase mode and for belt printers."
 msgstr "As costuras em bisel não estão disponíveis no modo vaso espiral nem em impressoras de esteira."
 
-# AI Translated
 msgid "Enable scarf seams on a non-belt printer with spiral vase mode disabled to use this setting."
-msgstr "Ative as costuras em bisel em uma impressora que não seja de esteira, com o modo vaso espiral desativado, para usar esta configuração."
+msgstr "Ative as costuras em bisel em uma impressora que não seja de esteira com o modo vaso espiral desativado para usar esta configuração."
 
-# AI Translated
 msgid "Disable scarfing the entire loop to edit the minimum scarf length."
 msgstr "Desative \"Bisel em torno de toda a parede\" para editar o comprimento mínimo do bisel."
 
-# AI Translated
 msgid "Enable conditional scarf seams on a non-belt printer with spiral vase mode disabled to use this setting."
-msgstr "Ative as costuras em bisel condicionais em uma impressora que não seja de esteira, com o modo vaso espiral desativado, para usar esta configuração."
+msgstr "Ative as costuras em bisel condicionais em uma impressora que não seja de esteira com o modo vaso espiral desativado para usar esta configuração."
 
-# AI Translated
 msgid "Enable beam interlocking to use this setting."
 msgstr "Ative o intertravamento de viga para usar esta configuração."
 
-# AI Translated
 msgid "Disable beam interlocking to edit segmented region interlocking depth."
 msgstr "Desative o intertravamento de viga para editar a profundidade de intertravamento da região segmentada."
 
-# AI Translated
 msgid "Select the Lateral Lattice sparse infill pattern to use this setting."
 msgstr "Selecione o padrão de preenchimento esparso \"Treliça Lateral\" para usar esta configuração."
 
-# AI Translated
 msgid "Select the Lightning sparse infill pattern to use this setting."
 msgstr "Selecione o padrão de preenchimento esparso \"Relâmpago\" para usar esta configuração."
 
-# AI Translated
 msgid "Infill rotation templates are unavailable for Adaptive Cubic and Support Cubic infill."
 msgstr "Os gabaritos de rotação do preenchimento não estão disponíveis para os preenchimentos \"Cúbico Adaptativo\" e \"Cúbico de Suporte\"."
 
-# AI Translated
 msgid "Clear the sparse infill rotation template and choose a pattern other than Adaptive Cubic or Support Cubic to edit infill direction."
 msgstr "Limpe o gabarito de rotação de preenchimento esparso e escolha um padrão que não seja \"Cúbico Adaptativo\" nem \"Cúbico de Suporte\" para editar a direção do preenchimento."
 
-# AI Translated
 msgid "Clear the solid infill rotation template to edit solid infill direction."
 msgstr "Limpe o gabarito de rotação de preenchimento sólido para editar a direção do preenchimento sólido."
 
-# AI Translated
 msgid "Select the Lateral Honeycomb sparse infill pattern to use this setting."
 msgstr "Selecione o padrão de preenchimento esparso \"Favo de Mel Lateral\" para usar esta configuração."
 
-# AI Translated
 msgid "The selected printer does not support wrapping detection."
 msgstr "A impressora selecionada não suporta a detecção de aglomeração."
 
@@ -6127,6 +5991,10 @@ msgstr "Altura da Camada"
 msgid "Line Width"
 msgstr "Largura da Linha"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Saliência"
+
 msgid "Actual Speed"
 msgstr "Velocidade Real"
 
@@ -6457,7 +6325,7 @@ msgid "Total Filament"
 msgstr "Filamento Total"
 
 msgid "Model Filament"
-msgstr "Modelo do Filamento"
+msgstr "Filamento do Modelo"
 
 msgid "Prepare time"
 msgstr "Tempo de preparo"
@@ -6948,11 +6816,9 @@ msgstr "Resolução"
 msgid "Custom camera source"
 msgstr "Fonte de câmera personalizada"
 
-# AI Translated
 msgid "Camera stream URL"
 msgstr "URL do stream da câmera"
 
-# AI Translated
 msgid "URL of an MJPEG stream or of a web page that shows the camera, for example http://192.168.1.10:8080/?action=stream"
 msgstr "URL de um stream MJPEG ou de uma página da web que mostra a câmera, por exemplo http://192.168.1.10:8080/?action=stream"
 
@@ -8160,7 +8026,6 @@ msgstr "Falha no envio\n"
 msgid "Obtaining instance_id failed\n"
 msgstr "Falha ao obter o instance_id\n"
 
-# AI Translated
 #, c-format, boost-format
 msgid ""
 "Your comment result cannot be uploaded due to the following reasons:\n"
@@ -8542,7 +8407,6 @@ msgstr "Novo plug-in de rede disponível."
 msgid "Details"
 msgstr "Detalhes"
 
-# AI Translated
 msgid "Updates are available for your OrcaCloud plugins."
 msgstr "Há atualizações disponíveis para seus plugins do OrcaCloud."
 
@@ -8768,7 +8632,7 @@ msgid "Detect whether the nozzle is wrapped by filament or other foreign matter.
 msgstr "Detecte se o bico está envolto por filamento ou outro material estranho."
 
 msgid "After disabling, nozzle wrapping cannot be detected, which may lead to print failure or nozzle damage."
-msgstr "Após a desativação, o acúmulo de material no bico não poderá ser detectado, o que pode levar a falhas de impressão ou danos ao bico."
+msgstr "Após a desativação, a aglomeração de material no bico não poderá ser detectado, o que pode levar a falhas de impressão ou danos ao bico."
 
 msgid "AI Detections"
 msgstr "Detecções de AI"
@@ -8923,11 +8787,9 @@ msgstr "Ver todas as configurações do objeto"
 msgid "Material settings"
 msgstr "Configurações de material"
 
-# AI Translated
 msgid "The process flow ratio cannot be edited in this panel."
 msgstr "A taxa de fluxo do processo não pode ser editada neste painel."
 
-# AI Translated
 msgid "Each mode names the tool heads that take part and the role each one plays. Click a tool button to cycle its role — hover a color below for what each role does."
 msgstr "Cada modo indica os cabeçotes que participam e a função de cada um. Clique no botão de uma ferramenta para alternar sua função — passe o mouse sobre uma cor abaixo para ver o que cada função faz."
 
@@ -8941,15 +8803,12 @@ msgstr "Ferramentas"
 msgid "G-code"
 msgstr "G-code"
 
-# AI Translated
 msgid "How the mode is labeled in the plate's IDEX/IQEX mode selector. Required — a mode with no name cannot be selected."
 msgstr "Como o modo é identificado no seletor de modo IDEX/IQEX da placa. Obrigatório — um modo sem nome não pode ser selecionado."
 
-# AI Translated
 msgid "Which tool heads take part in the mode and what role each one plays. Click a tile to cycle its role."
-msgstr "Quais cabeçotes de impressão participam do modo e qual função cada um desempenha. Clique em um bloco para alternar sua função."
+msgstr "Quais cabeçotes de impressão participam do modo e qual função cada um desempenha. Clique em um ladrilho para alternar sua função."
 
-# AI Translated
 msgid ""
 "G-code run at print start to put the printer into this mode (for example a Klipper SET_PRINT_MODE call).\n"
 "\n"
@@ -8957,7 +8816,7 @@ msgid ""
 msgstr ""
 "G-code executado no início da impressão para colocar a impressora neste modo (por exemplo, uma chamada SET_PRINT_MODE do Klipper).\n"
 "\n"
-"O fatiador emite apenas os percursos da ferramenta Principal (Primary); o firmware controla as demais."
+"O fatiador emite apenas os percursos da ferramenta Principal; o firmware controla as demais."
 
 #. TRN IDEX/IQEX role of a tool head that takes no part in the mode.
 msgctxt "IDEX/IQEX role"
@@ -8985,19 +8844,15 @@ msgctxt "IDEX/IQEX role"
 msgid "Span"
 msgstr "Span"
 
-# AI Translated
 msgid "Drives every sliced path. Always tool 0 — use Tool 0 Position above to choose which corner of the bed it occupies. It cannot be moved from the grid."
-msgstr "Conduz todos os percursos fatiados. Sempre a ferramenta 0 — use Posição da ferramenta 0 acima para escolher qual canto da mesa ela ocupa. Não pode ser movida na grade."
+msgstr "Conduz todos os percursos fatiados. Sempre a ferramenta 0 — use Posição da ferramenta 0 acima para escolher qual canto da mesa ela ocupa. Não pode ser movida da grade."
 
-# AI Translated
 msgid "Follows the Primary at the firmware level, printing the same paths offset into its own zone."
 msgstr "Segue a ferramenta Principal no nível do firmware, imprimindo os mesmos percursos deslocados para a sua própria zona."
 
-# AI Translated
 msgid "Follows the Primary at the firmware level, printing the same paths reflected across the boundary between the two zones."
 msgstr "Segue a ferramenta Principal no nível do firmware, imprimindo os mesmos percursos espelhados em relação ao limite entre as duas zonas."
 
-# AI Translated
 msgid "Marks a tool on the Primary's gantry as its multicolor partner. Required to allow multi-color printing in paired-gantry modes."
 msgstr "Marca uma ferramenta na ponte da ferramenta Principal como sua parceira multicolor. Necessário para permitir a impressão multicolor em modos de pontes pareadas."
 
@@ -9007,17 +8862,15 @@ msgstr "Principal"
 msgid "Mode name (required)"
 msgstr "Nome do modo (obrigatório)"
 
-# AI Translated
 msgid "Name of this parallel mode, as it appears in the plate's IDEX/IQEX mode selector. Stored in the project by name, so renaming a mode that plates already use makes them fall back to Primary. Cannot be empty — a blank name is replaced with a generated one."
 msgstr "Nome deste modo paralelo, como aparece no seletor de modo IDEX/IQEX da placa. É armazenado no projeto pelo nome, então renomear um modo que as placas já usam faz com que elas voltem ao modo Principal. Não pode ficar vazio — um nome em branco é substituído por um nome gerado."
 
-# AI Translated
 msgid ""
 "G-code emitted once at the start of a print that uses this mode, before the machine start G-code. This is where the printer is put into the matching firmware mode — for example a Klipper SET_PRINT_MODE call or a RepRapFirmware M567 — since the slicer only emits the Primary tool's paths and the firmware drives the Copy / Mirror tools.\n"
 "\n"
 "Placeholders are supported; use the edit button to browse them. Leave empty if the mode needs no firmware setup."
 msgstr ""
-"G-code emitido uma vez no início de uma impressão que usa este modo, antes do G-code de início da máquina. É aqui que a impressora é colocada no modo de firmware correspondente — por exemplo, uma chamada SET_PRINT_MODE do Klipper ou um M567 do RepRapFirmware —, já que o fatiador emite apenas os percursos da ferramenta Principal (Primary) e o firmware controla as ferramentas Cópia / Espelho (Copy / Mirror).\n"
+"G-code emitido uma vez no início de uma impressão que usa este modo, antes do G-code de início da máquina. É aqui que a impressora é colocada no modo de firmware correspondente — por exemplo, uma chamada SET_PRINT_MODE do Klipper ou um M567 do RepRapFirmware — já que o fatiador emite apenas os percursos da ferramenta Principal e o firmware controla as ferramentas Cópia / Espelho.\n"
 "\n"
 "Marcadores de posição são suportados; use o botão de edição para navegar por eles. Deixe vazio se o modo não precisar de configuração no firmware."
 
@@ -9307,7 +9160,6 @@ msgstr "Recolher barra lateral"
 msgid "Loading file: %s"
 msgstr "Carregando arquivo: %s"
 
-# AI Translated
 msgid "Some imported objects contain modifiers or parts with individual settings. They are shown as assemblies so that these settings remain visible."
 msgstr "Alguns objetos importados contêm modificadores ou peças com configurações individuais. Eles são mostrados como montagens para que essas configurações permaneçam visíveis."
 
@@ -9333,7 +9185,6 @@ msgstr "O arquivo 3MF foi gerado por uma versão antiga, carregando apenas dados
 msgid "The 3MF file was generated by BambuStudio, loading geometry data only."
 msgstr "O arquivo 3MF foi gerado pelo Bambu Studio, carregando apenas dados de geometria."
 
-# AI Translated
 msgid "The 3MF file has no project settings that OrcaSlicer can import."
 msgstr "O arquivo 3MF não tem configurações de projeto que o OrcaSlicer possa importar."
 
@@ -10069,7 +9920,6 @@ msgstr "Não disponível"
 msgid "T%1% -> (no plate)"
 msgstr "T%1% -> (sem placa)"
 
-# AI Translated
 #. TRN IDEX/IQEX ghost tooltip. %1% is the number of the physical print head.
 #, boost-format
 msgid ""
@@ -10314,7 +10164,6 @@ msgstr "Sincronizando predefinição da impressora"
 msgid "Clear my choice for synchronizing printer preset after loading the file."
 msgstr "Limpar minha opção de sincronização da predefinição da impressora após carregar o arquivo."
 
-# AI Translated
 msgid "Files"
 msgstr "Arquivos"
 
@@ -13166,36 +13015,26 @@ msgstr "Continuar"
 msgid "Don't warn again for this preset"
 msgstr "Não avisar novamente para essa predifinição"
 
-# AI Translated
-# Needs human review: Short tag for the Standard nozzle flow type; the English abbreviation is kept as on the nozzle products. Check whether a localized tag (e.g. FP for Fluxo Padrão) is preferred.
 #. TRN Short tag for the Standard nozzle flow type.
 msgctxt "Nozzle flow type"
 msgid "SF"
 msgstr "SF"
 
-# AI Translated
-# Needs human review: Short tag for the High Flow nozzle flow type; the English abbreviation is kept as on the nozzle products. Check whether a localized tag (e.g. AF for Alto Fluxo) is preferred.
 #. TRN Short tag for the High Flow nozzle flow type.
 msgctxt "Nozzle flow type"
 msgid "HF"
 msgstr "HF"
 
-# AI Translated
-# Needs human review: Short tag for the TPU High Flow nozzle; English abbreviation kept. Check against the localized tag chosen for HF.
 #. TRN Short tag for the TPU High Flow nozzle flow type.
 msgctxt "Nozzle flow type"
 msgid "TPU HF"
 msgstr "TPU HF"
 
-# AI Translated
-# Needs human review: Short tag for the E3D High Flow nozzle; brand and English abbreviation kept. Check against the localized tag chosen for HF.
 #. TRN Short tag for the E3D High Flow nozzle flow type.
 msgctxt "Nozzle flow type"
 msgid "E3D HF"
 msgstr "E3D HF"
 
-# AI Translated
-# Needs human review: Short tag for the Extra High Flow nozzle; English abbreviation kept. Check against the localized tag chosen for HF.
 #. TRN Short tag for the Extra High Flow nozzle flow type.
 msgctxt "Nozzle flow type"
 msgid "XHF"
@@ -15507,7 +15346,7 @@ msgstr ""
 "O real fluxo de preenchimento sólido do fundo usado é calculado multiplicando este valor pela taxa de fluxo do filamento e, se definido, pela taxa de fluxo do objeto."
 
 msgid "Set other flow ratios"
-msgstr "Definir outros fluxos"
+msgstr "Definir outras taxas de fluxo"
 
 msgid "Change flow ratios for other extrusion path types."
 msgstr "Alterar o fluxo para outros tipos de trajetória de extrusão."
@@ -15848,8 +15687,16 @@ msgstr ""
 "\n"
 "Além disso, se 'Reduzir vel. para perímetros encurvados' estiver desabilitado, será a velocidade de impressão de paredes de saliência que são suportadas por menos de 13%, sejam elas parte de uma ponte ou de uma saliência."
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "Velocidade de pontes internas. Se o valor for expresso como uma porcentagem, ele será calculado com base na bridge_speed. O valor padrão é 150%."
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Velocidade de pontes internas. Se o valor for expresso como uma porcentagem, ele será calculado com base na bridge_speed.\n"
+"\n"
+"A velocidade resultante é limitada pela \"Velocidade volumétrica máxima\" do filamento."
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "Essa é a distância do modelo até a linha da borda mais externa."
@@ -16395,21 +16242,29 @@ msgstr "Essa configuração separada afetará a velocidade dos perímetros com r
 msgid "Small perimeters threshold"
 msgstr "Limiar de pequenos perímetros"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Isso define o limiar para o comprimento do perímetro pequeno. O limiar padrão é 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Define quais paredes contam como pequenos perímetros. Uma volta de parede fechada é impressa na velocidade \"Pequenos perímetros\" quando não é mais longa que a circunferência de um círculo com esse raio (2π × esse valor). Por exemplo, 1 mm abrange voltas redondas de até 2 mm de diâmetro. Defina como 0 para desativar."
 
 msgid "Small support perimeters"
 msgstr "Pequenos perímetros de suporte"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Igual a \"Pequenos perímetros\", mas para suportes. Esta configuração separada afetará a velocidade do suporte para áreas <= `small_support_perimeter_threshold`. Se expressa como uma porcentagem (por exemplo: 80%), será calculada com base na configuração de velocidade de suporte ou de interface de suporte acima."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Igual a \"Pequenos perímetros\", mas para suportes. Esta configuração separada se aplica às extrusões de suporte e de interface de suporte que o \"Limiar de pequenos perímetros de suporte\" considera pequenas; por isso, com esse limiar em 0, o padrão, ela não tem efeito. Se expressa como uma porcentagem (por exemplo: 80%), será calculada com base na configuração de velocidade de suporte ou de interface de suporte acima.\n"
+"\n"
+"A velocidade resultante é limitada pela \"Velocidade volumétrica máxima\" do filamento."
 
 msgid "Small support perimeters threshold"
 msgstr "Limiar de pequenos perímetros de suporte"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Isto define o limite para o comprimento de pequenos perímetros de suporte. O limite padrão é 0mm."
+# AI Translated
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Define quais linhas de suporte contam como pequenas. Uma linha ou volta de suporte é impressa na velocidade \"Pequenos perímetros de suporte\" quando não é mais longa que a circunferência de um círculo com esse raio (2π × esse valor). Por exemplo, 1 mm abrange linhas de até 6,28 mm de comprimento. Defina como 0 para desativar."
 
 msgid "Walls printing order"
 msgstr "Ordem de impressão das paredes"
@@ -18627,18 +18482,16 @@ msgstr "mm³/s²"
 msgid "Smoothing segment length"
 msgstr "Comprimento do segmento de suavização"
 
+# AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "Um valor menor resulta em transições de faixa extrusão mais suaves. No entanto, isso resulta em um arquivo G-code significativamente maior e mais instruções para a impressora processar.\n"
 "\n"
-"O valor padrão de 3 funciona bem para a maioria dos casos. Se sua impressora estiver engasgando, aumente este valor para reduzir o número de ajustes feitos.\n"
-"\n"
-"Valores permitidos: 0.5-5"
+"O valor de 3 funciona bem para a maioria dos casos. Se sua impressora estiver engasgando, aumente este valor para reduzir o número de ajustes feitos."
 
 msgid "Apply only on external features"
 msgstr "Aplicar somente em recursos externos"
@@ -19140,10 +18993,10 @@ msgstr "Vão entre costuras"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "Para reduzir a visibilidade da costura em uma extrusão de volta fechada, a volta é interrompida e encurtada por uma quantidade especificada.\n"
-"Esta quantidade pode ser especificada em milímetros ou como uma porcentagem do diâmetro do bico. O valor padrão para este parâmetro é 10%."
+"Esta quantidade pode ser especificada em milímetros ou como uma porcentagem do diâmetro do bico."
 
 msgid "Scarf joint seam (beta)"
 msgstr "Costura em bisel (beta)"
@@ -19162,17 +19015,19 @@ msgstr "Limiar de ângulo condicional"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "Esta opção define o ângulo limiar para aplicar uma costura em bisel condicional.\n"
-"Se o ângulo máximo dentro da volta do perímetro exceder esse valor (indicando a ausência de cantos afiados), será usada uma costura em bisel. O valor padrão é 155°."
+"Se o ângulo máximo dentro da volta do perímetro exceder esse valor (indicando a ausência de cantos afiados), será usada uma costura em bisel."
 
 msgid "Conditional overhang threshold"
 msgstr "Limiar de saliência condicional"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "Esta opção determina o limiar de saliência para a aplicação de costuras em bisel. Se a parte sem suporte do perímetro for inferior a esse limiar, as costuras costura em bisel serão aplicadas. O limiar padrão é definido em 40% da largura da parede externa. Devido a considerações de desempenho, o grau de saliência é estimado."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "Esta opção determina o limiar de saliência para a aplicação de costuras em bisel. Se a parte sem suporte do perímetro for inferior a esse limiar, as costuras costura em bisel serão aplicadas. O limiar é uma porcentagem da largura da parede externa. Devido a considerações de desempenho, o grau de saliência é estimado."
 
 msgid "Scarf joint speed"
 msgstr "Velocidade da costura em bisel"
@@ -19180,11 +19035,11 @@ msgstr "Velocidade da costura em bisel"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "Esta opção define a velocidade de impressão para as costuras em bisel. É recomendável imprimir as costuras em bisel em uma velocidade baixa (menor que 100 mm/s). Também é aconselhável habilitar 'Suavização da taxa de extrusão' se a velocidade definida variar significativamente da velocidade das paredes externas ou internas.\n"
 "\n"
-"Se a velocidade especificada aqui for maior que a velocidade das paredes externas ou internas, a impressora utilizará a mais lenta das duas velocidades. Quando especificado como uma porcentagem (ex.: 80%), a velocidade é calculada com base na velocidade do perímetro externo ou interna respectiva. O valor padrão é definido como 100%."
+"Se a velocidade especificada aqui for maior que a velocidade das paredes externas ou internas, a impressora utilizará a mais lenta das duas velocidades. Quando especificado como uma porcentagem (ex.: 80%), a velocidade é calculada com base na velocidade do perímetro externo ou interna respectiva."
 
 msgid "Scarf joint flow ratio"
 msgstr "Taxa de fluxo da costura em bisel"
@@ -19197,10 +19052,10 @@ msgstr "Altura inicial do bisel"
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "Altura inicial do bisel.\n"
-"Esta quantidade pode ser especificada em milímetros ou como uma porcentagem da altura atual da camada. O valor padrão para este parâmetro é 0."
+"Esta quantidade pode ser especificada em milímetros ou como uma porcentagem da altura atual da camada."
 
 msgid "Scarf around entire wall"
 msgstr "Bisel em torno de toda a parede"
@@ -19289,8 +19144,8 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Velocidade de limpeza"
 
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "A velocidade de limpeza é determinada pela velocidade especificada nesta configuração. Se o valor for expresso como uma porcentagem (ex.: 80%), será calculado com base na configuração de velocidade de deslocamento acima. O valor padrão para este parâmetro é 80%."
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "A velocidade de limpeza é determinada pela velocidade especificada nesta configuração. Se o valor for expresso como uma porcentagem (ex.: 80%), será calculado com base na configuração de velocidade de deslocamento acima."
 
 msgid "Skirt distance"
 msgstr "Distância da saia"
@@ -19848,8 +19703,8 @@ msgstr "Largura da linha de suporte. Se expresso como %, será calculado sobre o
 msgid "Loop pattern interface"
 msgstr "Interface do padrão de volta"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "Isso cobre a camada de contato superior dos suportes com voltas. É desativado por padrão."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "Isso cobre a camada de contato superior dos suportes com voltas."
 
 msgid "Support/raft interface"
 msgstr "Interface de suporte/jangada"
@@ -20191,8 +20046,8 @@ msgstr "O ângulo das ramificações à medida que elas gradualmente se tornam m
 msgid "Support wall loops"
 msgstr "Voltas de parede de suporte"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Esta configuração especifica a contagem de paredes de suporte no intervalo de [0,2]. 0 significa automático."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Esta configuração especifica a contagem de paredes de suporte. 0 significa automático."
 
 msgid "Tree support with infill"
 msgstr "Suporte de árvore com preenchimento"
@@ -20696,14 +20551,15 @@ msgid "Minimum wall length"
 msgstr "Comprimento mínimo da parede"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "Ajuste este valor para evitar que paredes curtas e não fechadas sejam impressas, o que poderia aumentar o tempo de impressão. O valor é um múltiplo da largura da parede. Valores mais altos removem mais paredes e paredes mais longas.\n"
 "\n"
-"NOTA: As superfícies inferior e superior não serão afetadas por este valor para evitar lacunas visuais no exterior do modelo. Ajuste o 'Limiar de parede única' nas configurações de 'Paredes e superfícies' abaixo para ajustar a sensibilidade do que é considerado uma superfície superior. 'Limiar de parede única' só é visível se esta configuração estiver acima do valor padrão de 0,5, ou se superfícies superiores de parede única estiverem habilitadas."
+"NOTA: As superfícies inferior e superior não serão afetadas por este valor para evitar lacunas visuais no exterior do modelo. Ajuste o 'Limiar de parede única' nas configurações de 'Paredes e superfícies' abaixo para ajustar a sensibilidade do que é considerado uma superfície superior. 'Limiar de parede única' só é visível se esta configuração estiver acima de 0,5, ou se superfícies superiores de parede única estiverem habilitadas."
 
 msgid "Maximum wall resolution"
 msgstr "Resolução máxima de parede"
@@ -21255,15 +21111,13 @@ msgstr "Extrusora inicial sem suporte"
 msgid "Zero-based index of the first extruder used for printing without support. Same as initial_no_support_tool."
 msgstr "Índice base zero da primeira extrusora utilizada na impressão sem suporte. Mesmo que initial_no_support_tool."
 
-# AI Translated
-# Needs human review: Label of a G-code placeholder (in_head_wrap_detect_zone); check 'head wrap' means the nozzle/filament wrapping detection zone.
 msgid "In head wrap detect zone"
-msgstr "Na zona de detecção de enrolamento do cabeçote"
+msgstr "Na zona de detecção de aglomeração do cabeçote"
 
 # AI Translated
 # Needs human review: Description of in_head_wrap_detect_zone; check 'head wrap zone' wording against the nozzle wrapping detection feature.
 msgid "Indicates if the first layer overlaps with the head wrap zone."
-msgstr "Indica se a primeira camada se sobrepõe à zona de enrolamento do cabeçote."
+msgstr "Indica se a primeira camada se sobrepõe à zona de aglomeração do cabeçote."
 
 # Glossary says Bed = Mesa, but the catalog's established label 'Bed type' is 'Tipo de placa'; kept that wording so the placeholder matches the setting name.
 msgid "Current bed type"
@@ -31961,18 +31815,15 @@ msgstr "Amarelo melão"
 msgid "Broom yellow"
 msgstr "Amarelo giesta"
 
-# AI Translated
 msgid "Dahlia yellow"
 msgstr "Amarelo dália"
 
 msgid "Pastel yellow"
 msgstr "Amarelo pastel"
 
-# AI Translated
 msgid "Pearl beige"
 msgstr "Bege perolado"
 
-# AI Translated
 msgid "Pearl gold"
 msgstr "Ouro perolado"
 
@@ -31991,7 +31842,6 @@ msgstr "Laranja profundo"
 msgid "Vermilion"
 msgstr "Vermelhão"
 
-# AI Translated
 msgid "Pearl orange"
 msgstr "Laranja perolado"
 
@@ -32016,11 +31866,9 @@ msgstr "Laranja trânsito"
 msgid "Signal orange"
 msgstr "Laranja sinal"
 
-# AI Translated
 msgid "Salmon orange"
 msgstr "Laranja salmão"
 
-# AI Translated
 msgid "Pearl pink"
 msgstr "Rosa perolado"
 
@@ -32047,7 +31895,6 @@ msgstr "Vermelho luminoso"
 msgid "Carmine red"
 msgstr "Vermelho carmim"
 
-# AI Translated
 msgid "Pearl carmine red"
 msgstr "Vermelho carmim perolado"
 
@@ -32061,7 +31908,6 @@ msgstr "Vermelho profundo luminoso"
 msgid "Currant red"
 msgstr "Vermelho groselha"
 
-# AI Translated
 msgid "Pearl ruby red"
 msgstr "Vermelho rubi perolado"
 
@@ -32131,7 +31977,6 @@ msgstr "Vermelho framboesa"
 msgid "Orient red"
 msgstr "Vermelho oriental"
 
-# AI Translated
 msgid "Pearl ruby"
 msgstr "Rubi perolado"
 
@@ -32170,12 +32015,9 @@ msgstr "Verde abeto"
 msgid "Sabine grey"
 msgstr "Cinza sabino"
 
-# AI Translated
 msgid "Pearl violet"
 msgstr "Violeta perolado"
 
-# AI Translated
-# Needs human review: Color name of uncertain Portuguese rendering; check the shade it names
 msgid "Pearl blackberry"
 msgstr "Amora perolado"
 
@@ -32330,7 +32172,6 @@ msgstr "Verde samambaia"
 msgid "Opal green"
 msgstr "Verde opala"
 
-# AI Translated
 msgid "Mint green"
 msgstr "Verde menta"
 
@@ -32338,7 +32179,6 @@ msgstr "Verde menta"
 msgid "Bronze green"
 msgstr "Verde bronze"
 
-# AI Translated
 msgid "Pearl green"
 msgstr "Verde perolado"
 
@@ -32347,11 +32187,9 @@ msgstr "Verde perolado"
 msgid "Sax turquoise"
 msgstr "Turquesa sax"
 
-# AI Translated
 msgid "Pearl turquoise"
 msgstr "Turquesa perolado"
 
-# AI Translated
 msgid "Pearl jade"
 msgstr "Jade perolado"
 
@@ -32539,7 +32377,6 @@ msgstr "Marrom mogno"
 msgid "Grey brown"
 msgstr "Marrom cinza"
 
-# AI Translated
 msgid "Pearl copper"
 msgstr "Cobre perolado"
 
@@ -32555,7 +32392,6 @@ msgstr "Marrom moca perolado"
 msgid "Earth brown"
 msgstr "Marrom terra"
 
-# AI Translated
 msgid "Pearl brown"
 msgstr "Marrom perolado"
 
@@ -32604,7 +32440,6 @@ msgstr "Preto trânsito"
 msgid "Papyrus white"
 msgstr "Branco papiro"
 
-# AI Translated
 msgid "Pearl light grey"
 msgstr "Cinza claro perolado"
 
@@ -36196,7 +36031,6 @@ msgstr "Somente plugins da nuvem podem ter a inscrição cancelada."
 msgid "Failed to unsubscribe plugin, see logs for more info."
 msgstr "Falha ao desinscrever do plugin; consulte os logs para mais informações."
 
-# AI Translated
 #. TRN %1% is the numeric result code returned by the cloud service.
 #, boost-format
 msgid "Failed to fetch the plugin download URL (result %1%)."
@@ -36211,103 +36045,81 @@ msgstr "Nenhum pacote de plugin está disponível para este sistema operacional.
 msgid "The selected plugin version was not found."
 msgstr "A versão do plugin selecionada não foi encontrada."
 
-#, boost-format
 msgid "Plugin version %1% was not found."
 msgstr "A versão %1% do plugin não foi encontrada."
 
-# AI Translated
 msgid "Cloud plugin was not found."
 msgstr "O plugin da nuvem não foi encontrado."
 
-# AI Translated
 #. TRN %1% is the reason reported by the cloud service, in English.
 #, boost-format
 msgid "Cloud plugin download was not found: %1%."
 msgstr "O download do plugin da nuvem não foi encontrado: %1%."
 
-# AI Translated
 msgid "Cloud plugin download was not found."
 msgstr "O download do plugin da nuvem não foi encontrado."
 
-# AI Translated
 msgid "No download URL is available for this plugin. Please check the logs for errors."
 msgstr "Nenhuma URL de download está disponível para este plugin. Verifique os logs em busca de erros."
 
-# AI Translated
 #, boost-format
 msgid "Failed to download plugin: %1%"
 msgstr "Falha ao baixar o plugin: %1%"
 
-# AI Translated
 #, boost-format
 msgid "Plugin download failed with HTTP status %1%."
 msgstr "O download do plugin falhou com status HTTP %1%."
 
-# AI Translated
 msgid "Plugin download returned empty data."
 msgstr "O download do plugin retornou dados vazios."
 
-# AI Translated
 msgid "Failed to create temporary file for plugin download."
 msgstr "Falha ao criar o arquivo temporário para o download do plugin."
 
-# AI Translated
 msgid "Failed to write plugin data to temporary file."
 msgstr "Falha ao gravar os dados do plugin no arquivo temporário."
 
-# AI Translated
 #, boost-format
 msgid "Failed to resolve plugin folder: %1%"
 msgstr "Falha ao resolver a pasta do plugin: %1%"
 
-# AI Translated
 #. TRN %1% is a folder path, %2% the system error message.
 #, boost-format
 msgid "Failed to delete plugin folder %1%: %2%"
 msgstr "Falha ao excluir a pasta do plugin %1%: %2%"
 
-# AI Translated
 #, boost-format
 msgid "Plugin directory does not exist: %1%"
 msgstr "O diretório do plugin não existe: %1%"
 
-# AI Translated
 #. TRN %1% and %2% are file names.
 #, boost-format
 msgid "Plugin directory contains multiple .py files: %1% and %2%"
 msgstr "O diretório do plugin contém vários arquivos .py: %1% e %2%"
 
-# AI Translated
 #. TRN %1% and %2% are file names.
 #, boost-format
 msgid "Plugin directory contains multiple .whl files: %1% and %2%"
 msgstr "O diretório do plugin contém vários arquivos .whl: %1% e %2%"
 
-# AI Translated
 msgid "Plugin directory contains both .py and .whl entry files"
 msgstr "O diretório do plugin contém arquivos de entrada .py e .whl"
 
-# AI Translated
 msgid "Plugin directory does not contain a .py or .whl entry file"
 msgstr "O diretório do plugin não contém um arquivo de entrada .py ou .whl"
 
-# AI Translated
 msgid "Resource texture directory is not set"
 msgstr "O diretório de textura de recurso não está definido"
 
-# AI Translated
 msgid "Resource texture directory could not be resolved"
 msgstr "Não foi possível resolver o diretório de textura de recurso"
 
-# AI Translated
 msgid "Resource texture path is not a directory"
 msgstr "O caminho da textura de recurso não é um diretório"
 
-# AI Translated
 msgid "Plugin folder could not be resolved"
 msgstr "Não foi possível resolver a pasta do plugin"
 
-# AI Translated
 msgid "Resource texture directory is outside the plugin folder"
 msgstr "O diretório de textura de recurso está fora da pasta do plugin"
 
@@ -36467,7 +36279,6 @@ msgstr "Recusando atualizar um plugin fora dos diretórios de plugins conhecidos
 msgid "Cannot keep plugin local: local plugin key already exists: %1%"
 msgstr "Não é possível manter o plugin local: a chave de plugin local já existe: %1%"
 
-# AI Translated
 #, boost-format
 msgid "Failed to read plugin install state: %1%"
 msgstr "Falha ao ler o estado de instalação do plugin: %1%"
@@ -36497,7 +36308,6 @@ msgstr "Solicitação de permissão do plugin negada"
 msgid "Profile has fewer than 2 points"
 msgstr "O perfil tem menos de 2 pontos"
 
-# AI Translated
 msgid "Failed to build wire from profile"
 msgstr "Falha ao construir o contorno a partir do perfil"
 
@@ -36510,7 +36320,6 @@ msgstr "falha na extrusão"
 msgid "Fuse failed"
 msgstr "Falha na fusão"
 
-# AI Translated
 msgid "Failed to make face from wire"
 msgstr "Falha ao criar a face a partir do contorno"
 
@@ -36702,11 +36511,9 @@ msgstr ""
 "Falha ao carregar o arquivo STEP.\n"
 "Não foi possível abrir o arquivo para leitura.\n"
 
-# AI Translated
 msgid "import SVG failed: could not open SVG."
 msgstr "falha ao importar o SVG: não foi possível abrir o SVG."
 
-# AI Translated
 msgid "import SVG failed: could not parse imported SVG data."
 msgstr "falha ao importar o SVG: não foi possível analisar os dados do SVG importado."
 
@@ -37373,16 +37180,6 @@ msgstr ""
 #~ msgid "STEP importing: Split into multiple objects"
 #~ msgstr "Importação STEP: Dividir em vários objetos"
 
-# AI Translated
-#~ msgid ""
-#~ "If enabled, compound and compsolid shapes in imported STEP files are split into multiple objects.\n"
-#~ "Used as the default in the import dialog, or directly when the import dialog is disabled.\n"
-#~ "Default: disabled."
-#~ msgstr ""
-#~ "Se ativado, formas compound e compsolid em arquivos STEP importados são divididas em vários objetos.\n"
-#~ "Usado como padrão na caixa de diálogo de importação, ou diretamente quando a caixa de diálogo de importação está desativada.\n"
-#~ "Padrão: desativado."
-
 #~ msgid "Behavior"
 #~ msgstr "Comportamento"
 
@@ -37395,38 +37192,82 @@ msgstr ""
 #~ msgid "Remove from favorites"
 #~ msgstr "Remover dos favoritos"
 
-# AI Translated
-#, c-format, boost-format
-#~ msgid ""
-#~ "Plugin \"%s\" is requesting to create the following file:\n"
-#~ "%s"
-#~ msgid_plural ""
-#~ "Plugin \"%s\" is requesting to create the following files:\n"
-#~ "%s"
-#~ msgstr[0] ""
-#~ "O plugin \"%s\" está solicitando a criação do seguinte arquivo:\n"
-#~ "%s"
-#~ msgstr[1] ""
-#~ "O plugin \"%s\" está solicitando a criação dos seguintes arquivos:\n"
-#~ "%s"
-
-# AI Translated
-#, c-format, boost-format
-#~ msgid ""
-#~ "Plugin \"%s\" is requesting to delete the following file:\n"
-#~ "%s"
-#~ msgid_plural ""
-#~ "Plugin \"%s\" is requesting to delete the following files:\n"
-#~ "%s"
-#~ msgstr[0] ""
-#~ "O plugin \"%s\" está solicitando a exclusão do seguinte arquivo:\n"
-#~ "%s"
-#~ msgstr[1] ""
-#~ "O plugin \"%s\" está solicitando a exclusão dos seguintes arquivos:\n"
-#~ "%s"
-
 #~ msgid "import SVG failed: could not open svg."
 #~ msgstr "falha ao importar o SVG: não foi possível abrir o SVG."
 
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "falha ao importar o SVG: não foi possível analisar os dados do SVG importado."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Metadados de saliências"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Grava no G-code os dados de saliências apenas para paredes, superfícies superiores e inferiores e pontes externas. Isso permite exibir a vista Saliência na pré-visualização. Os comandos da impressora permanecem inalterados, mas o fatiamento pode demorar mais e o G-code pode ficar maior."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Saliência: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Saliência: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Saliência: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Saliência (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Saliência (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Apenas paredes, superfícies superiores e inferiores e pontes externas têm dados de saliências."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Exibir como porcentagem"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Exibir em escala logarítmica"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ocultar suportes"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Ligado: a fração da largura de cada linha que não tem material abaixo dela. Paredes que se projetam além de uma largura de linha completa exibem a fração máxima.\n"
+"Desligado: um ângulo. As paredes externas exibem o ângulo de sua superfície e as paredes internas, o ângulo da própria borda externa. As superfícies superiores e inferiores e as pontes externas exibem um ângulo equivalente, que salta para 90° assim que ficam completamente sem material abaixo."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Distribui as cores pelos valores baixos para destacar saliências leves, enquanto as mais acentuadas compartilham as últimas cores."

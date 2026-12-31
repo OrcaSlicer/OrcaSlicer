@@ -175,7 +175,7 @@ json printer_status_reply(const std::optional<Ops::PrinterStatus>& status)
             {"state", status->state},
             {"stage", status->stage},
             {"percent", status->percent},
-            {"remaining_seconds", status->remaining_seconds},
+            {"remaining_seconds", status->remaining_seconds ? json(*status->remaining_seconds) : json()},
             {"layer", status->layer},
             {"total_layers", status->total_layers},
             {"file", status->file},
@@ -406,9 +406,9 @@ void register_printer_tools(CommandCatalog& catalog)
         "printer_status", L("Printer status"),
         "Read what the Device tab shows of the printer it is connected to, without sending it anything. Reply: connected; "
         "with a printer, name, model (null where the tab would say Unknown), `printer_type` (the model's id), online, state "
-        "(IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a number), percent, `remaining_seconds`, layer, "
-        "`total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one `{current, target}` each), bed and "
-        "chamber, null where the tab shows none. With no printer connected the reply is `{\"connected\": false}`, which is no "
+        "(IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a number), percent, `remaining_seconds` (null "
+        "while unknown), layer, `total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one "
+        "`{current, target}` each), bed and chamber, null where the tab shows none. With no printer connected the reply is `{\"connected\": false}`, which is no "
         "error. The values are what the printer last reported.",
         object_schema({}), [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] { return printer_status_reply(Ops::printer_status(Ops::connected_printer())); }));

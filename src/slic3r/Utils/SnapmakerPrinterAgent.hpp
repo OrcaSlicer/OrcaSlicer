@@ -3,6 +3,10 @@
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
+#include <atomic>
+#include <chrono>
+#include <functional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,6 +45,41 @@ public:
 
     // Combine filament_type + filament_sub_type into a unified type string
     static std::string combine_filament_type(const std::string& type, const std::string& sub_type);
+
+    // Records that the Device tab is showing the camera, which keeps the stock firmware's picture current
+    std::string get_camera_url() const override;
+
+    // The stock firmware's camera picture, which it renews only while asked to
+    static constexpr const char* STOCK_CAMERA_PATH = "/server/files/camera/monitor.jpg";
+    // The uid the stock camera is remembered by in the camera picker
+    static constexpr const char* STOCK_CAMERA_UID = "snapmaker-stock-camera";
+    // The Klipper LED the Device tab switches as the chamber light
+    static constexpr const char* CHAMBER_LIGHT = "led cavity_led";
+    // `listed` (the webcams Moonraker lists, such as the Extended firmware's USB cameras), or the stock firmware's
+    // camera picture at `stock_url` when it lists none. Static so the choice can be checked without a printer.
+    static std::vector<CameraInfo> with_stock_camera(std::vector<CameraInfo> listed, const std::string& stock_url);
+    // Whether camera.start_monitor is due: the Device tab showed the camera within the last 10 s and the last request
+    // is at least 50 s old. Static so the schedule can be checked without a printer.
+    static bool camera_request_due(std::chrono::steady_clock::time_point now,
+                                   std::chrono::steady_clock::time_point last_watched,
+                                   std::chrono::steady_clock::time_point last_request);
+
+protected:
+    std::string                 chamber_light() const override { return CHAMBER_LIGHT; }
+    std::string                 chamber_sensor() const override { return "temperature_sensor cavity"; }
+    std::set<std::string>       filament_objects() const override { return {"print_task_config", "filament_detect"}; }
+    std::vector<CameraInfo>     fetch_cameras(const std::string& base_url, const std::string& api_key,
+                                              const std::function<bool()>& cancelled) const override;
+    std::vector<nlohmann::json> take_ws_requests() override;
+    void                        refresh_filament_info(const nlohmann::json& lane_data) override;
+    void                        on_status_stream_connected() override;
+
+private:
+    // Shows the trays of a print_task_config + filament_detect status; false when it has no usable print_task_config
+    bool apply_filament_status(const nlohmann::json& status);
+
+    mutable std::atomic<std::chrono::steady_clock::rep> m_camera_watched{0};
+    std::chrono::steady_clock::time_point               m_camera_requested{}; // the status stream's thread only
 };
 
 } // namespace Slic3r

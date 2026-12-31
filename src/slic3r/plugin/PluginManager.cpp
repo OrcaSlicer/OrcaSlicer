@@ -116,7 +116,11 @@ PluginManager& PluginManager::instance()
     return inst;
 }
 
-PluginManager::~PluginManager() { shutdown(); }
+PluginManager::~PluginManager()
+{
+    if (!PythonInterpreter::process_exiting())
+        shutdown();
+}
 
 bool PluginManager::initialize()
 {
@@ -2946,7 +2950,11 @@ ScriptAsyncRuntime& ScriptAsyncRuntime::instance()
 
 ScriptAsyncRuntime::ScriptAsyncRuntime() : m_impl(std::make_unique<Impl>()) {}
 
-ScriptAsyncRuntime::~ScriptAsyncRuntime() { shutdown(); }
+ScriptAsyncRuntime::~ScriptAsyncRuntime()
+{
+    if (!PythonInterpreter::process_exiting())
+        shutdown();
+}
 
 bool ScriptAsyncRuntime::start(const std::string& plugin_key,
                                const std::string& capability_name,

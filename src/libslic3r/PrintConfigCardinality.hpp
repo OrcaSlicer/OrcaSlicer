@@ -38,11 +38,16 @@ ConfigCardinality cardinality_of(const std::string &opt_key);
 struct AxisCounts {
     size_t extruders = 1, filaments = 1;
     size_t extruder_variant = 1, filament_variant = 1, process_variant = 1;
+    size_t rack_slots = 1; // hotend rack slots: each extruder's extruder_max_nozzle_count (at least 1), summed
 };
 
 // Read the counts from a config; resolve a cardinality plus counts to a length (0 for Scalar/Custom, "do not size").
 AxisCounts axis_counts(const ConfigBase &config);
 size_t     expected_size(ConfigCardinality cardinality, const AxisCounts &n);
+
+// Whether `size` is one value per hotend rack slot for an option a rack printer (H3C) may author that way. The
+// sizer keeps such a list whole. False on a printer without a rack, where the rack slots are the extruders.
+bool is_rack_slot_length(const std::string &opt_key, size_t size, const AxisCounts &n);
 
 // Values per axis slot: 2 for the machine_max_* normal + silent-mode pair (PerExtruderVariantDual), 1 otherwise.
 size_t cardinality_stride(ConfigCardinality cardinality);

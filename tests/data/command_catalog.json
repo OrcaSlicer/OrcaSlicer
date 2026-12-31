@@ -2,7 +2,7 @@
  "commands": [
   {
    "completion": "immediate",
-   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Changing a Design part: edit, do not recreate. To change something that exists, read it (`design_describe`, then `feature_describe {feature}`) and edit that feature in place: a field a variable drives with `design_set_variable`, another field or a sketch dimension (`\"dim:<n>\"`) with `feature_edit` (`feature_set_expression` is for binding one to a variable), and sketch geometry that has no dimension (an undimensioned hole's circle, say) with `sketch_edit`, which `sketch_finish` makes one undo step. Never call `design_new`, or `feature_delete` and draw the part again, to change a value or a position: everything after the feature recomputes by itself and the change is one undo step. Delete and recreate only when the user asks for a different part, or when `feature_edit` says that feature cannot be changed (then delete that one feature, not the part). After an edit read the bodies again before you use a face or edge id. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`, `construct_curve_3d`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
+   "description": "The commands the tool list does not show, each with what it does: the Design tab's (group Design, with the CAD feature on, each under its heading), the menu items that take no arguments (in their places' groups), and the operations plugins offer (group Plugins, `plugin.<plugin>.<name>`). The reply says how to read a command's manual and how to run one. `group` keeps one group's; one whose commands the tool list all shows gives none and a note. The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's manual. One whose schema has `silent` does what its menu item does when called with no arguments, unless `silent` is true. Changing a Design part: edit, do not recreate. To change something that exists, read it (`design_describe`, then `feature_describe {feature}`) and edit that feature in place: a field a variable drives with `design_set_variable`, another field or a sketch dimension (`\"dim:<n>\"`) with `feature_edit` (`feature_set_expression` is for binding one to a variable), and sketch geometry that has no dimension (an undimensioned hole's circle, say) with `sketch_edit`, which `sketch_finish` makes one undo step. Never call `design_new`, or `feature_delete` and draw the part again, to change a value or a position: everything after the feature recomputes by itself and the change is one undo step. Delete and recreate only when the user asks for a different part, or when `feature_edit` says that feature cannot be changed (then delete that one feature, not the part). After an edit read the bodies again before you use a face or edge id. Document: `design_describe`, `design_import_step`, `design_import_mesh`, `design_set_variable`, `design_commit_to_plate`, `design_new`, `design_export_step`, `design_select`, `design_confirm_tool`, `design_cancel_tool`, `design_sheet_rule`. Sketch: `sketch_create`, `sketch_project`, `sketch_text`, `sketch_insert_svg`, `sketch_offset`, `sketch_trim`, `sketch_fillet`, `sketch_chamfer`, `sketch_mirror`, `sketch_dimension`, `sketch_constrain`, `sketch_toggle_construction`, `sketch_extend`, `sketch_delete`, `sketch_describe`, `sketch_validate`, `sketch_list_constraints`, `sketch_blend_curve`, `sketch_finish`, `sketch_cancel`, `sketch_edit`, `sketch_draw`, `sketch_select`, `sketch_repair`, `sketch_set_value`, `sketch_transform`, `sketch_pattern`, `sketch_delete_constraint`, `sketch_name_dimension`, `sketch_split`, `sketch_set_grid_snap`, `sketch_show_dimension_names`. Solid: `solid_extrude`, `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_thicken`, `solid_rib`, `solid_boolean`, `solid_hole`, `solid_thread`, `solid_shell`, `solid_split`, `solid_fillet`, `solid_chamfer`, `solid_draft`, `solid_pattern`, `solid_mirror`, `solid_align`, `solid_delete_face`, `solid_list_align_types`, `solid_sheet_base`, `solid_sheet_flange`, `solid_sheet_contour`, `solid_sheet_hem`, `solid_sheet_unfold`, `solid_sheet_refold`. Surface: `surface_extrude`, `surface_revolve`, `surface_loft`, `surface_patch`, `surface_offset`. Construct: `construct_plane`, `construct_axis`, `construct_coordinate_system`, `construct_helix`, `construct_curve_3d`. Inspect: `design_measure`, `body_mass_properties`, `design_interference`, `body_describe`, `body_section`, `body_compare`, `body_print_check`, `design_show_dimensions`, `design_show_print_check`. Bodies: `body_transform`, `body_delete`, `body_set`, `body_place`. History: `feature_edit`, `feature_delete`, `feature_describe`, `feature_set_expression`, `feature_move`, `feature_suppress`, `feature_rename`. Menu items, which take no arguments and do what their item of the right-click menu does: `design_rename_selected`, `design_zoom_to_selection`, `sketch_polygon_inscribed`, `sketch_polygon_circumscribed`, `sketch_constrain_selected`.",
    "destructive": false,
    "group": "Tools and actions",
    "guard": "inspect",
@@ -87,7 +87,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Snapshot of OrcaSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, platform and display backend, whether it is ready, the main window, the displays (each one's work area x, y, width and height, as `window_set` takes positions, its scale and whether it is primary), the MCP endpoint (mcp), python (available: Python runs in this build; `scripts_unrestricted`: a script's own file, network, process and thread access is not held to OrcaSlicer's folders, which only a person turns on, in Preferences > AI features > Python scripts or for one run with --unrestricted-scripts), `design_tab` (the Design tab is on, and `tool_call` runs its commands, `tool_list`'s group Design) and, when they do not run, `cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and `config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, `sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). The project: current tab and mode, printer technology, name, path and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D view it belongs to), slicing state, the Preview's view type, time mode and layer range (1-based, with their Z), and the camera of the 3D view shown (camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What is going on: open modal dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running recording.",
+   "description": "Snapshot of OrcaSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, platform and display backend, whether it is ready, the main window, the displays (each one's work area x, y, width and height, as `window_set` takes positions, its scale and whether it is primary), the MCP endpoint (mcp), python (available: Python runs in this build; `scripts_unrestricted`: a script's own file, network, process and thread access is not held to OrcaSlicer's folders, which only a person turns on, in Preferences > AI features > Python scripts or for one run with --unrestricted-scripts), `design_tab` (the Design tab is on, and `tool_call` runs its commands, `tool_list`'s group Design) and, when they do not run, `cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and `config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, `sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section, the Preview's `one_layer` mode and, for a belt printer's G-code, `belt_raw_gcode`, and the display switches labels, overhangs, outline, wireframe, gridlines, axes, navigator and `idex_toolhead`, under the names `view_set` takes them). The project: current tab and mode, printer technology, name, path and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D view it belongs to), slicing state, the Preview's view type, time mode, layer range (1-based, with their Z) and moves slider (moves: the top layer's last move drawn, as the slider's label shows it, and the layer's count), and the camera of the 3D view shown (camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). The frames each 3D view has drawn since it was made (frames, by view: `presented` to the screen; `scene`, which drew the 3D scene; `reused`, which took the scene drawn last instead; `unchanged`, reused frames identical to the one on screen, so not presented; `pending`: the view is shown and has a frame asked for that it has yet to draw); reading them asks for none. What is going on: open modal dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running recording.",
    "destructive": false,
    "group": "The app",
    "guard": "inspect",
@@ -725,6 +725,43 @@
    ],
    "read_only": false,
    "title": "Change preferences"
+  },
+  {
+   "completion": "immediate",
+   "description": "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until closed, by the `Close` button `widget_list` lists in the notification's window. The same text again, spaces aside, moves the open notification to the end of the list instead of adding one; it keeps its level, and `app_state.notifications` its first text. Reply: shown and level, as `app_state.notifications` lists them.",
+   "destructive": false,
+   "group": "The app",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "level": {
+      "description": "How it looks and whether it fades (default info).",
+      "enum": [
+       "info",
+       "warning",
+       "error"
+      ],
+      "type": "string"
+     },
+     "text": {
+      "description": "What the notification says.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "type": "object"
+   },
+   "key": "app_notify",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Show a notification"
   },
   {
    "completion": "immediate",
@@ -4792,7 +4829,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Plates with name, locked, current, objects (how many are on it; `object_list` lists them), and the settings they print with: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence` (null: Auto), with several extruders `filament_map_mode` and `filament_map`; overrides lists those the plate sets itself (`plate_set_settings`). Also origin and size, the plate's place on the bed in mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date.",
+   "description": "Plates with name, locked, current, objects (how many are on it; `object_list` lists them), and the settings they print with: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence` (null: Auto), with several extruders `filament_map_mode` and `filament_map`; overrides lists those the plate sets itself (`plate_set_settings`). Also origin and size, the plate's place on the bed in mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date, and `inside_layer` is true for a code placed on the Preview's moves slider, which runs in the middle of its layer.",
    "destructive": false,
    "group": "Plates",
    "guard": "inspect",
@@ -5152,7 +5189,7 @@
       "type": "array"
      },
      "clear": {
-      "description": "Remove every code on the plate first.",
+      "description": "Remove every code on the plate first, those inside layers too.",
       "type": "boolean"
      },
      "plate": {
@@ -6880,7 +6917,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Read what the Device tab shows of the printer it is connected to, without sending it anything. Reply: connected; with a printer, name, model (null where the tab would say Unknown), `printer_type` (the model's id), online, state (IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a number), percent, `remaining_seconds`, layer, `total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one `{current, target}` each), bed and chamber, null where the tab shows none. With no printer connected the reply is `{\"connected\": false}`, which is no error. The values are what the printer last reported.",
+   "description": "Read what the Device tab shows of the printer it is connected to, without sending it anything. Reply: connected; with a printer, name, model (null where the tab would say Unknown), `printer_type` (the model's id), online, state (IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a number), percent, `remaining_seconds` (null while unknown), layer, `total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one `{current, target}` each), bed and chamber, null where the tab shows none. With no printer connected the reply is `{\"connected\": false}`, which is no error. The values are what the printer last reported.",
    "destructive": false,
    "examples": [
     {
@@ -7490,6 +7527,10 @@
       "description": "Design tab: the Bed row's eye.",
       "type": "boolean"
      },
+     "belt_raw_gcode": {
+      "description": "Preview of a belt printer's G-code: the raw machine-frame G-code (true) or the designed, upright view (false), as the Preview menu's Show raw G-code.",
+      "type": "boolean"
+     },
      "camera": {
       "description": "Direction or fit; `sketch_normal` (Design tab) looks along the open sketch's normal.",
       "enum": [
@@ -7523,6 +7564,10 @@
      },
      "gridlines": {
       "description": "The plate's gridlines (View > Show Gridlines).",
+      "type": "boolean"
+     },
+     "idex_toolhead": {
+      "description": "An IDEX or IQEX printer's Preview: the toolhead boxes around each active nozzle (View > Show IDEX/IQEX Toolhead, the Preview menu's Toolhead).",
       "type": "boolean"
      },
      "labels": {
@@ -7577,8 +7622,17 @@
       },
       "type": "array"
      },
+     "moves": {
+      "description": "Preview: the moves slider, the last move of the top layer drawn, as the slider's label shows it (0 is the layer's first move; `app_state.preview.moves` gives [this, count]). In a call of its own among the Preview fields: a change of the layers puts it back at the layer's last move.",
+      "minimum": 0,
+      "type": "integer"
+     },
      "navigator": {
       "description": "The 3D navigator of Prepare and the Preview (View > Show 3D Navigator).",
+      "type": "boolean"
+     },
+     "one_layer": {
+      "description": "Preview: one layer mode, which shows the top layer of the range alone (the One layer mode button). Before the layers.",
       "type": "boolean"
      },
      "orbit": {
@@ -7681,7 +7735,8 @@
        "temperature",
        "pressure_advance",
        "acceleration",
-       "jerk"
+       "jerk",
+       "overhang"
       ],
       "type": "string"
      },
@@ -7871,7 +7926,7 @@
   },
   {
    "completion": "immediate",
-   "description": "List OrcaSlicer's open windows: the main window, then the windows that don't block the app (Plugins, an object's settings, a dock panel floating on its own), then the modal dialogs in the order they opened, the topmost last. A window's ref goes to `window_screenshot` as target to capture that window, to `widget_list` as target to list it alone, and to `keyboard_press` as target; its title is the within of locators for its widgets.\nReply: each window's title, kind (main, window, dialog, or panel: a dock panel floating on its own), modal, ref, web (it shows a web page), x and y on screen (not on Wayland, which doesn't say), width and height, state (normal, maximized or minimized) and resizable (it has a resize border); `window_set` changes them.\nA native dialog (a message box, a file picker) has `native: true` and no ref: `dialog_answer` answers it. `hidden: true` marks the person's own windows (the Run Script panel floating, its prompts and Action Replay's, the Python scripts setting), which no tool reaches and screenshots leave out.",
+   "description": "List OrcaSlicer's open windows: the main window, then the windows that don't block the app (Plugins, an object's settings, a dock panel floating on its own), then the modal dialogs in the order they opened, the topmost last. Under X11 the window manager shows a window a moment after it opens, and the reply waits up to 2 s for every open window that isn't minimized to be on screen. A window's ref goes to `window_screenshot` as target to capture that window, to `widget_list` as target to list it alone, and to `keyboard_press` as target; its title is the within of locators for its widgets.\nReply: each window's title, kind (main, window, dialog, or panel: a dock panel floating on its own), modal, ref, web (it shows a web page), x and y on screen (not on Wayland, which doesn't say), width and height, state (normal, maximized or minimized) and resizable (it has a resize border); `window_set` changes them.\nA native dialog (a message box, a file picker) has `native: true` and no ref: `dialog_answer` answers it. `hidden: true` marks the person's own windows (the Run Script panel floating, its prompts and Action Replay's, the Python scripts setting), which no tool reaches and screenshots leave out.",
    "destructive": false,
    "group": "View and windows",
    "guard": "inspect",
@@ -8606,7 +8661,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Convert a triangle mesh (STL/OBJ) into an editable B-rep body. Reports whether the result is a real solid or an open shell, and why. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
+   "description": "Convert a triangle mesh (STL/OBJ) into an editable B-rep body. Reports whether the result is a real solid or an open shell, and why. A mesh of more than 200000 triangles is refused: reduce it first. A rejected rebuild is reported in the reply: ok is false or error is not empty.",
    "destructive": false,
    "examples": [
     {
@@ -19239,7 +19294,7 @@
   },
   {
    "completion": "immediate",
-   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, warnings.",
+   "description": "How a body would print: height, footprint, bed contact, overhang area and the largest overhang levels. Measured on the display mesh where the body is placed (body_place), with Z up; the model is not changed. A face leaning more than overhang_angle from vertical overhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x, y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_angle, overhang_levels, solids, notes. notes lists what would print badly, each {kind, severity (warning or suggestion), text}, at (a point on the body) where it has a place and, where something was measured, value and limit: in mm, unless the kind says otherwise. Kinds, warnings: long_bridge (span, bridge limit), horizontal_hole (diameter), warp_risk (footprint, limit), mesh_integrity, disconnected_solids (solid count, and 1), knife_edge (wedge and limit in degrees), floating_part (gap), bed_adhesion (narrowest side or, in mm2, contact area), steep_chamfer (lean from vertical and limit, degrees), thin_wall (thickness, two line widths), thin_text (glyph area lost and limit, %), tight_pair (gap, clearance), exceeds_bed (the side that does not fit, the bed's). Suggestions: sacrificial_layer (span, bridge limit), small_overhang (span, limit), orientation, elephant_foot, shelf_underside, vertical_edge, inside_vertical_edge, base_corner, slender_peg (diameter), curve_axis (degrees from Z), fillet_from_below. They are judged with the line width, bridge length, support threshold angle, elephant foot compensation and build volume of the presets in force. design_show_print_check pins them on the body.",
    "destructive": false,
    "examples": [
     {
@@ -19280,11 +19335,14 @@
       "type": "integer"
      },
      "overhang_angle": {
-      "default": 45,
-      "description": "from vertical (deg)",
+      "default": null,
+      "description": "from vertical, for the overhang figures and the notes; without it, the print preset's support threshold angle (deg)",
       "exclusiveMinimum": 0,
       "maximum": 90,
-      "type": "number"
+      "type": [
+       "number",
+       "null"
+      ]
      },
      "rotate": {
       "default": null,
@@ -19362,6 +19420,71 @@
    "operations": [],
    "read_only": false,
    "title": "Show dimensions"
+  },
+  {
+   "completion": "immediate",
+   "description": "Pin the print check's notes on a body in the Design tab, or close them. The notes body_print_check gives for the body as it lies, judged with the presets in force, drawn on it with the faces concerned tinted, and listed in a corner of the view. They follow the design's edits and close when the body is deleted or hidden. It changes no document and no history. Showing them where there is no such body on show is refused (precondition). `show` left out is true. Reply: shown, body.",
+   "destructive": false,
+   "examples": [
+    {
+     "calls": [
+      {
+       "args": {
+        "distance": 5,
+        "height": 20,
+        "width": 20
+       },
+       "tool": "solid_extrude"
+      },
+      {
+       "args": {
+        "show": true
+       },
+       "tool": "design_show_print_check"
+      },
+      {
+       "args": {
+        "show": false
+       },
+       "tool": "design_show_print_check"
+      }
+     ],
+     "title": "A plate's notes shown, then closed"
+    }
+   ],
+   "group": "Design",
+   "guard": "mutate",
+   "has_own_action": false,
+   "heading": "Inspect",
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "body": {
+      "default": 0,
+      "description": "body index (design_describe)",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "generation": {
+      "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",
+      "minimum": 0,
+      "type": "integer"
+     },
+     "show": {
+      "default": true,
+      "description": "pin the notes, or close them",
+      "type": "boolean"
+     }
+    },
+    "type": "object"
+   },
+   "key": "design_show_print_check",
+   "listed": false,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Show print check"
   },
   {
    "completion": "immediate",
@@ -20865,7 +20988,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Make a mouse gesture on a 3D canvas as a person would: move, down, up, click, drag or wheel. It starts at `at`, a model point projected through the camera and by default checked to land on that part, or at x/y, logical pixels from the canvas's top left. A drag goes through `waypoints` to `to`: on an object it moves the object; in a painting gizmo, from a press on the object being painted, it paints (a zigzag over an area paints all of it); elsewhere it turns or pans the camera as this install's mouse settings say, so turn the camera with `view_set` instead. A wheel turns delta notches: positive zooms in (out with the Reverse mouse zoom preference) or scrolls a panel up. Modifiers are held as keys for the gesture (shift picks points in Measure and erases in a painting gizmo). A down keeps its button and modifiers held, so moves drag, until an up or another gesture. Grabbers are set through the gizmo's panel fields or `object_transform`, not dragged. A menu a right click opens is listed as `popup_menu`, or `popup_item` (with click or up) runs one of its items. `camera_moved` in the reply says the camera moved, so earlier screenshots and pixels no longer match.\nWith target, the gesture is on a web page's element instead (a canvas such as the colour picker's spectrum, a slider, a sortable or scrolled list): x/y, to and waypoints are logical pixels from its top left, a drag keeps the pointer captured where the page asks, and a wheel scrolls what is under the pointer unless the page takes it; page says what changed, as for `widget_click`.",
+   "description": "Make a mouse gesture on a 3D canvas as a person would: move, down, up, click, drag or wheel. It starts at `at`, a model point projected through the camera and by default checked to land on that part, or at x/y, logical pixels from the canvas's top left. A drag goes through `waypoints` to `to`: on an object it moves the object; in a painting gizmo, from a press on the object being painted, it paints (a zigzag over an area paints all of it); elsewhere it turns or pans the camera as this install's mouse settings say, so turn the camera with `view_set` instead. A wheel turns delta notches: positive zooms in (out with the Reverse mouse zoom preference) or scrolls a panel up. Modifiers are held as keys for the gesture (shift picks points in Measure and erases in a painting gizmo). A down keeps its button and modifiers held, so moves drag, until an up or another gesture. Grabbers are set through the gizmo's panel fields or `object_transform`, not dragged. A menu a right click opens is listed as `popup_menu`, or `popup_item` (with click or up) runs one of its items. `camera_moved` in the reply says the camera moved, so earlier screenshots and pixels no longer match.\nBy default the canvas draws a frame after each event of the gesture, so its handlers see a settled view. With `natural_frames`, it draws only what its own handlers and idle loop ask for, as for a person's input: each event is sent once the canvas owes no frame, a wheel turned where the pointer already is sends no move first, and the reply comes once the last event's frames are drawn, with `settled` false when the canvas still owed a frame after 10 s, after which the rest go without waiting. An event the gesture could not have started with (a dialog open, the view hidden) stops it, with its buttons and keys let go. Until it returns, other input, except in a dialog, is refused and the canvas ignores the real mouse, touchpad and keyboard; while a person holds a mouse button in the view, the gesture is refused. Read `app_state.frames` before and after to measure what the input cost.\nWith target, the gesture is on a web page's element instead (a canvas such as the colour picker's spectrum, a slider, a sortable or scrolled list): x/y, to and waypoints are logical pixels from its top left, a drag keeps the pointer captured where the page asks, and a wheel scrolls what is under the pointer unless the page takes it; page says what changed, as for `widget_click`.",
    "destructive": false,
    "group": "Driving the GUI",
    "guard": "recover",
@@ -20984,6 +21107,10 @@
        "type": "string"
       },
       "type": "array"
+     },
+     "natural_frames": {
+      "description": "On a canvas: draw only the frames the canvas asks for, not one after each event (default false).",
+      "type": "boolean"
      },
      "popup_item": {
       "description": "The item to run of a menu the input opens (a context menu, a button's menu), by label path (\"Add Modifier>Cylinder\"; \"#2\": a repeated label's second). Without it the reply lists the menu (`popup_menu`) instead of showing it.",
