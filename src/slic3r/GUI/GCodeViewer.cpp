@@ -74,6 +74,7 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "libslic3r/Color.hpp"
 #include <map>
+#include <numeric>
 #include <wx/event.h>
 #include <wx/string.h>
 #include <wx/slider.h>
@@ -4659,7 +4660,7 @@ void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_lay
 
 //BBS
 void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessorResult*>& gcode_result_list, bool show /*= true*/) const {
-    if (!show)
+    if (!show || gcode_result_list.empty())
         return;
     for (auto gcode_result : gcode_result_list) {
         if (gcode_result->moves.size() == 0)
@@ -4718,6 +4719,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         };
     };
     int displayed_columns = 0;
+    std::vector<std::pair<std::string, std::string>> total_cells;
     auto max_width = [](const std::vector<std::string>& items, const std::string& title, float extra_size = 0.0f) {
         float ret = ImGui::CalcTextSize(title.c_str()).x;
         for (const std::string& item : items) {
@@ -4725,23 +4727,15 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         }
         return ret;
     };
-    auto calculate_offsets = [max_width, window_padding](const std::vector<std::pair<std::string, std::vector<std::string>>>& title_columns, float extra_size = 0.0f) {
+    auto calculate_offsets = [max_width](const std::vector<std::pair<std::string, std::vector<std::string>>>& title_columns, float extra_size = 0.0f) {
         const ImGuiStyle& style = ImGui::GetStyle();
-        std::vector<float> offsets;
-        offsets.push_back(max_width(title_columns[0].second, title_columns[0].first, extra_size) + 3.0f * style.ItemSpacing.x + style.WindowPadding.x);
-        for (size_t i = 1; i < title_columns.size() - 1; i++)
-            offsets.push_back(offsets.back() + max_width(title_columns[i].second, title_columns[i].first) + style.ItemSpacing.x);
-        if (title_columns.back().first == _u8L("Display"))
-            offsets.back() = ImGui::GetWindowWidth() - ImGui::CalcTextSize(_u8L("Display").c_str()).x - ImGui::GetFrameHeight() / 2 - 2 * window_padding;
-
-        float average_col_width = ImGui::GetWindowWidth() / static_cast<float>(title_columns.size());
-        std::vector<float> ret;
-        ret.push_back(0);
-        for (size_t i = 1; i < title_columns.size(); i++) {
-            ret.push_back(std::max(offsets[i - 1], i * average_col_width));
+        std::vector<float> offsets{0.0f};
+        for (size_t i = 0; i + 1 < title_columns.size(); ++i) {
+            const auto& [title, cells] = title_columns[i];
+            const float padding = i == 0 ? extra_size + 3.0f * style.ItemSpacing.x : style.ItemSpacing.x;
+            offsets.push_back(offsets.back() + max_width(cells, title) + padding);
         }
-
-        return ret;
+        return offsets;
     };
     auto append_item = [icon_size, &imgui, &window_padding, &draw_list, this](const ColorRGBA& color, const std::vector<std::pair<std::string, float>>& columns_offsets)
     {
@@ -4799,7 +4793,8 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                 // Skip stale/overflow extruder indices (e.g. from object assignments that outlived a
                 // filament-count change) so downstream per-extruder lookups stay in range. Ported
                 // from BambuStudio (STUDIO-15763).
-                if (extruder_id >= max_extruders_colors)
+                if (extruder_id >= max_extruders_colors || extruder_id >= filament_colors.size() ||
+                    extruder_id >= filament_diameters.size() || extruder_id >= filament_densities.size())
                     continue;
                 if (plate_print_statistics.model_volumes_per_extruder.find(extruder_id) == plate_print_statistics.model_volumes_per_extruder.end())
                     model_volume_of_extruders_all_plates[extruder_id] += 0;
@@ -4863,30 +4858,37 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
             support_used_filaments_g_all_plates.push_back(support_filament_g);
         }
 
-        char buff[64];
-        double longest_str = 0.0;
-        for (auto i : model_used_filaments_g_all_plates) {
-            if (i > longest_str)
-                longest_str = i;
-        }
-        ::sprintf(buff, "%.2f", longest_str);
-
         std::vector<std::pair<std::string, std::vector<std::string>>> title_columns;
-        if (displayed_columns & ColumnData::Model) {
-            title_columns.push_back({ _u8L("Filament"), {""} });
-            title_columns.push_back({ _u8L("Model"), {buff} });
-        }
-        if (displayed_columns & ColumnData::Support) {
-            title_columns.push_back({ _u8L("Support"), {buff} });
-        }
-        if (displayed_columns & ColumnData::Flushed) {
-            title_columns.push_back({ _u8L("Flushed"), {buff} });
-        }
-        if (displayed_columns & ColumnData::WipeTower) {
-            title_columns.push_back({ _u8L("Tower"), {buff} });
-        }
-        if ((displayed_columns & ~ColumnData::Model) > 0) {
-            title_columns.push_back({ _u8L("Total"), {buff} });
+        title_columns.push_back({ _u8L("Filament"), {_u8L("Total")} });
+        const bool multiline = (displayed_columns & ~ColumnData::Model) != 0;
+        double total_length = 0.0;
+        double total_weight = 0.0;
+        auto format_cell = [imperial_units, multiline](double length, double weight) {
+            char length_text[64];
+            std::snprintf(length_text, sizeof(length_text), imperial_units ? "%.2f in" : "%.2f m", length);
+            return std::string(length_text) + (multiline ? "\n" : "    ") + format_compact_weight(weight, imperial_units);
+        };
+        auto add_column = [&](const std::string& title, const auto& lengths, const auto& weights) {
+            const double length = std::accumulate(lengths.begin(), lengths.end(), 0.0);
+            const double weight = std::accumulate(weights.begin(), weights.end(), 0.0);
+            total_length += length;
+            total_weight += weight;
+            total_cells.emplace_back(title, format_cell(length, weight));
+            auto& cells = title_columns.emplace_back(title, std::vector<std::string>{total_cells.back().second}).second;
+            for (size_t i = 0; i < lengths.size(); ++i)
+                cells.push_back(format_cell(lengths[i], weights[i]));
+        };
+        if (displayed_columns & ColumnData::Model)
+            add_column(_u8L("Model"), model_used_filaments_m_all_plates, model_used_filaments_g_all_plates);
+        if (displayed_columns & ColumnData::Support)
+            add_column(_u8L("Support"), support_used_filaments_m_all_plates, support_used_filaments_g_all_plates);
+        if (displayed_columns & ColumnData::Flushed)
+            add_column(_u8L("Flushed"), flushed_filaments_m_all_plates, flushed_filaments_g_all_plates);
+        if (displayed_columns & ColumnData::WipeTower)
+            add_column(_u8L("Tower"), wipe_tower_used_filaments_m_all_plates, wipe_tower_used_filaments_g_all_plates);
+        if (multiline) {
+            total_cells.emplace_back(_u8L("Total"), format_cell(total_length, total_weight));
+            title_columns.push_back({ _u8L("Total"), {total_cells.back().second} });
         }
         auto offsets_ = calculate_offsets(title_columns, icon_size);
         std::vector<std::pair<std::string, float>> title_offsets;
@@ -4948,6 +4950,17 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                 append_item(filament_colors[it->first], columns_offsets);
             }
             i++;
+        }
+
+        if (!total_cells.empty()) {
+            ImGui::Separator();
+            ImGui::Dummy(ImVec2(window_padding, 0.0f));
+            ImGui::SameLine();
+            imgui.text(_u8L("Total"));
+            for (const auto& [title, cell] : total_cells) {
+                ImGui::SameLine(offsets.at(title));
+                imgui.text(cell);
+            }
         }
 
         ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
