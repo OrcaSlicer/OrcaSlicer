@@ -333,6 +333,7 @@
 #include "Operations/ObjectOps.hpp"
 #include "Operations/Outcome.hpp"
 #include "Operations/PresetOps.hpp"
+#include "Operations/PrinterOps.hpp"
 
 #include "DeviceCore/DevFilaSystem.h"
 #include "DeviceCore/DevManager.h"
@@ -4914,52 +4915,64 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
     const bool use_native_device_tab = preset_bundle.use_bbl_device_tab() || use_printer_agents;
 
-    if (preset_bundle.use_bbl_network()) {
-        //only show connection button for not-BBL printer
-        //p->btn_connect_printer->Hide();
+    if (use_printer_agents) {
         p->m_printer_connect->Hide();
-        //only show sync-ams button for BBL printer
-        p->m_bpButton_ams_filament->Show();
-        //update print button default value for bbl or third-party printer
-        p_mainframe->set_print_button_to_default(MainFrame::PrintSelectType::ePrintPlate);
-    } else {
-        //p->btn_connect_printer->Show();
-        // ORCA: hide the physical-printer connection button when printer agents are enabled
-        p->m_printer_connect->Show(!use_printer_agents);
-
-        // ORCA: show/hide sync-ams button based on filament sync mode
         auto agent = wxGetApp().getAgent();
         if (agent && agent->get_filament_sync_mode() != FilamentSyncMode::none)
             p->m_bpButton_ams_filament->Show();
         else
             p->m_bpButton_ams_filament->Hide();
-
-        // Orca: with "Support 3MF as gcode" (use_3mf) the local export is a .gcode.3mf bundle, so when no
-        // printer host/IP is configured the default action is "Export plate sliced file" (mirrors the
-        // print dropdown) instead of "Export G-code file".
-        auto print_btn_type = cfg.opt_bool("use_3mf") ? MainFrame::PrintSelectType::eExportSlicedFile
-                                                      : MainFrame::PrintSelectType::eExportGcode;
-        wxString url = from_u8(PrintHost::get_print_host_webui(&cfg));
-        wxString apikey;
-        if(url.empty())
-            url = file_url_from_path(boost::filesystem::path(resources_dir()) / "web/orca/missing_connection.html");
-        else {
-            const auto host_type = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
-            if (cfg.has("printhost_apikey") && (host_type != htSimplyPrint))
-                apikey = cfg.opt_string("printhost_apikey");
-            print_btn_type = (preset_bundle.is_bbl_vendor() || wxGetApp().app_config->get_bool("use_printer_agents"))
-                                 ? MainFrame::PrintSelectType::ePrintPlate
-                                 : MainFrame::PrintSelectType::eSendGcode;
+        p_mainframe->load_printer_url();
+        if (Ops::connected_printer() != nullptr) {
+            p_mainframe->set_print_button_to_default(MainFrame::PrintSelectType::ePrintPlate);
+        } else {
+            auto print_btn_type = cfg.opt_bool("use_3mf") ? MainFrame::PrintSelectType::eExportSlicedFile :
+                                                            MainFrame::PrintSelectType::eExportGcode;
+            p_mainframe->set_print_button_to_default(print_btn_type);
         }
+    } else {
+        // original print host behavior.
+        if (preset_bundle.use_bbl_network()) {
+            //only show connection button for not-BBL printer
+            //p->btn_connect_printer->Hide();
+            p->m_printer_connect->Hide();
+            //only show sync-ams button for BBL printer
+            p->m_bpButton_ams_filament->Show();
+            //update print button default value for bbl or third-party printer
+            p_mainframe->set_print_button_to_default(MainFrame::PrintSelectType::ePrintPlate);
+        } else {
+            //p->btn_connect_printer->Show();
+            p->m_printer_connect->Show();
 
-        if (use_printer_agents)
-            p_mainframe->load_printer_url();
-        else if (!use_native_device_tab)
-            p_mainframe->load_printer_url(url, apikey);
+            // ORCA: show/hide sync-ams button based on filament sync mode
+            auto agent = wxGetApp().getAgent();
+            if (agent && agent->get_filament_sync_mode() != FilamentSyncMode::none)
+                p->m_bpButton_ams_filament->Show();
+            else
+                p->m_bpButton_ams_filament->Hide();
 
+            // Orca: with "Support 3MF as gcode" (use_3mf) the local export is a .gcode.3mf bundle, so when no
+            // printer host/IP is configured the default action is "Export plate sliced file" (mirrors the
+            // print dropdown) instead of "Export G-code file".
+            auto print_btn_type = cfg.opt_bool("use_3mf") ? MainFrame::PrintSelectType::eExportSlicedFile
+                                                          : MainFrame::PrintSelectType::eExportGcode;
+            wxString url = from_u8(PrintHost::get_print_host_webui(&cfg));
+            wxString apikey;
+            if (url.empty())
+                url = file_url_from_path(boost::filesystem::path(resources_dir()) / "web/orca/missing_connection.html");
+            else {
+                const auto host_type = cfg.option<ConfigOptionEnum<PrintHostType>>("host_type")->value;
+                if (cfg.has("printhost_apikey") && (host_type != htSimplyPrint))
+                    apikey = cfg.opt_string("printhost_apikey");
+                print_btn_type = is_bbl_vendor ? MainFrame::PrintSelectType::ePrintPlate
+                                               : MainFrame::PrintSelectType::eSendGcode;
+            }
 
-        p_mainframe->set_print_button_to_default(print_btn_type);
+            if (!use_native_device_tab)
+                p_mainframe->load_printer_url(url, apikey);
 
+            p_mainframe->set_print_button_to_default(print_btn_type);
+        }
     }
 
     if (cfg.opt_bool("pellet_modded_printer")) {
