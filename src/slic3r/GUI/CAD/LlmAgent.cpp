@@ -66,40 +66,49 @@ std::vector<std::string> split_args(const std::string& s)
     return out;
 }
 
-class Run final : public LlmAgentRun {
-public:
-    void cancel() override
-    {
-        std::lock_guard<std::mutex> lk(m_mutex);
-        m_cancelled = true;
-        if (m_child && m_child->running()) m_child->terminate();
-        if (m_canceller) m_canceller();
-    }
-    void set_canceller(std::function<void()> f) { std::lock_guard<std::mutex> lk(m_mutex); m_canceller = std::move(f); }
-    void set_child(bp::child* c) { std::lock_guard<std::mutex> lk(m_mutex); m_child = c; }
-    bool cancelled() { std::lock_guard<std::mutex> lk(m_mutex); return m_cancelled; }
-private:
-    std::mutex m_mutex;
-    bp::child* m_child     = nullptr;
-    std::function<void()> m_canceller;   // API backends: aborts the request in flight
-    bool       m_cancelled = false;
-};
-
 std::atomic<bool> g_busy{false};
 
 std::string home_dir() { return std::string(wxGetHomeDir().ToUTF8()); }
 
-// The files design_import_step is for: the app reads them itself, so they are not copied for the agent to read.
-bool is_cad_file(const fs::path& file)
+} // namespace
+
+LlmFileKind llm_file_kind(const std::string& path)
 {
-    std::string ext = file.extension().string();
+    const size_t name = path.find_last_of("/\\") + 1;   // either separator: a path may come from another system
+    const size_t dot  = path.find_last_of('.');
+    std::string  ext  = dot == std::string::npos || dot < name ? std::string() : path.substr(dot);
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    static const char* const cad[] = {".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".sldprt", ".sldasm", ".f3d", ".ipt", ".iam",
-                                      ".fcstd", ".3dm", ".x_t", ".x_b", ".sat", ".stl", ".obj", ".3mf", ".amf"};
-    return std::find(std::begin(cad), std::end(cad), ext) != std::end(cad);
+    static const std::pair<LlmFileKind, std::vector<std::string>> kinds[] = {
+        {LlmFileKind::Image, {".png", ".jpg", ".jpeg", ".gif", ".webp"}},
+        {LlmFileKind::Text, {".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".py", ".xml", ".log"}},
+        {LlmFileKind::Pdf, {".pdf"}},
+        {LlmFileKind::Cad, {".step", ".stp", ".iges", ".igs", ".brep", ".brp", ".sldprt", ".sldasm", ".f3d", ".ipt", ".iam", ".fcstd", ".3dm",
+                            ".x_t", ".x_b", ".sat", ".stl", ".obj", ".3mf", ".amf"}},
+    };
+    for (const auto& k : kinds)
+        if (std::find(k.second.begin(), k.second.end(), ext) != k.second.end()) return k.first;
+    return LlmFileKind::Other;
 }
 
-} // namespace
+void LlmRun::cancel()
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_cancelled = true;
+    if (m_stop) m_stop();
+}
+
+void LlmRun::set_stopper(std::function<void()> stop)
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    m_stop = std::move(stop);
+    if (m_cancelled && m_stop) m_stop();
+}
+
+bool LlmRun::cancelled()
+{
+    std::lock_guard<std::mutex> lk(m_mutex);
+    return m_cancelled;
+}
 
 std::vector<LlmAgentChoice> llm_agents()
 {
@@ -144,7 +153,7 @@ bool LlmConversation::holds(const std::string& file) const
 std::string LlmConversation::take(const std::string& file)
 {
     const fs::path from(file);
-    if (holds(file) || is_cad_file(from)) return file;
+    if (holds(file) || llm_file_kind(file) == LlmFileKind::Cad) return file;
     boost::system::error_code ec;
     boost::nowide::ifstream   in(file, std::ios::binary);
     if (!fs::is_regular_file(from, ec) || !in) throw std::runtime_error("the attachment cannot be read: " + file);
@@ -230,7 +239,7 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, std::sha
     if (problem.empty() && settings.endpoint.url.empty()) problem = why_off;
     if (!problem.empty()) { g_busy = false; done(false, problem); return nullptr; }
 
-    auto run = std::make_shared<Run>();
+    auto run = std::make_shared<LlmRun>();
     std::thread([=]() {
         bool        ok = false;
         std::string err;
@@ -252,7 +261,7 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, std::sha
             rq.input      = input;
             rq.session_id = session_id;
             rq.system     = kLlmSystemPrompt;
-            err = llm_api_run(rq, emit, [run]() { return run->cancelled(); }, [run](std::function<void()> f) { run->set_canceller(std::move(f)); });
+            err = llm_api_run(rq, emit, [run]() { return run->cancelled(); }, [run](std::function<void()> f) { run->set_stopper(std::move(f)); });
             ok = err.empty();
             g_busy = false;
             post([done, ok, err]() { done(ok, err); });
@@ -284,11 +293,11 @@ std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, std::sha
             else
                 c = std::make_unique<bp::child>(exe, bp::args(args), bp::env = env, bp::start_dir = start, bp::std_out > out,
                                                 bp::std_err > errf.string(), bp::std_in < launch.stdin_file.string());
-            run->set_child(c.get());
+            run->set_stopper([child = c.get()]() { if (child->running()) child->terminate(); });
             std::string line;
             while (std::getline(out, line)) cli->line(line, emit);
             c->wait();
-            run->set_child(nullptr);
+            run->set_stopper({});
             cli->finish(run->cancelled(), emit);
             ok = cli->replied() && c->exit_code() == 0;
             if (run->cancelled()) err = "stopped";

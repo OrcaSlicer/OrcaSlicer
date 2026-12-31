@@ -327,6 +327,46 @@ TEST_CASE("an API agent is given the attachments as data, whatever system the pa
     CHECK(llm_cli_prompt({"x", {}, false}).find("window_screenshot") == std::string::npos);
 }
 
+// One rule says what a file is, for the copy the conversation takes, the images Codex is given and what an API agent is sent.
+TEST_CASE("an attached file is an image, text, a PDF, CAD or something else, by its name", "[Assistant]")
+{
+    for (const char* p : {"a.png", "A.JPG", "a.jpeg", "a.gif", "C:\\x.y\\a.WebP"}) CHECK(llm_file_kind(p) == LlmFileKind::Image);
+    for (const char* p : {"notes.txt", "a.csv", "x.log"}) CHECK(llm_file_kind(p) == LlmFileKind::Text);
+    CHECK(llm_file_kind("drawing.PDF") == LlmFileKind::Pdf);
+    for (const char* p : {"C:\\parts\\bracket.STEP", "a.stl", "a.3mf", "a.fcstd"}) CHECK(llm_file_kind(p) == LlmFileKind::Cad);
+    for (const char* p : {"a.zip", "noextension", "v1.2/noextension", "C:\\v1.png\\noextension"}) CHECK(llm_file_kind(p) == LlmFileKind::Other);
+
+    // A file of another kind is not handed to the app to import as CAD.
+    LlmTurnInput input;
+    input.files = {"/tmp/parts.zip"};
+    LlmApiAttachments att;
+    const std::string text = llm_api_prompt(input, att);
+    CHECK(att.cad.empty());
+    CHECK(text.find("parts.zip") != std::string::npos);
+    CHECK(text.find("cannot read") != std::string::npos);
+}
+
+// The CLI may still be starting (opencode is asked for its version first) when Stop is pressed.
+TEST_CASE("Stop pressed before there is something to stop, stops it as soon as there is", "[Assistant]")
+{
+    int stopped = 0;
+    {
+        LlmRun run;
+        run.cancel();
+        CHECK(run.cancelled());
+        run.set_stopper([&stopped]() { ++stopped; });
+        CHECK(stopped == 1);
+    }
+    LlmRun run;
+    run.set_stopper([&stopped]() { ++stopped; });
+    CHECK(stopped == 1);   // not stopped by being registered
+    run.cancel();
+    CHECK(stopped == 2);
+    run.set_stopper({});   // it has ended
+    run.cancel();
+    CHECK(stopped == 2);
+}
+
 // What each CLI says is read by its own agent object, without the CLI.
 TEST_CASE("each CLI agent reads its own output", "[Assistant]")
 {

@@ -40,13 +40,6 @@ const std::string      kPrefix = std::string("mcp__") + kServer + "__";   // how
 
 constexpr const char* kLookAtViewport = "First look at the current viewport with window_screenshot {target: \"canvas\"}.";
 
-bool is_image(const std::string& path)
-{
-    std::string ext = fs::path(path).extension().string();
-    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".webp";
-}
-
 std::string clip(std::string s, size_t n)
 {
     if (s.size() > n) { s.resize(n); s += "..."; }
@@ -364,7 +357,7 @@ public:
         for (const char* a : {"--skip-git-repo-check", "--json", "-c", "sandbox_mode=\"read-only\""}) out.args.push_back(a);
         if (!s.model.empty()) { out.args.push_back("-m"); out.args.push_back(s.model); }
         for (const std::string& f : input.files)
-            if (is_image(f)) out.args.push_back("--image=" + f);
+            if (llm_file_kind(f) == LlmFileKind::Image) out.args.push_back("--image=" + f);
         LlmApiAttachments att;
         std::string       prompt = std::string(kLlmSystemPrompt) + "\n\n" + llm_api_prompt(input, att);
         if (input.look_at_viewport) prompt += std::string("\n\n") + kLookAtViewport;

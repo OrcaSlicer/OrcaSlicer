@@ -270,14 +270,15 @@ bool llm_api_forget(const std::string& session_id)
 // (the app reads those itself). Files are told apart by their name, and only the ones that are read are opened.
 std::string llm_api_prompt(const LlmTurnInput& input, LlmApiAttachments& att)
 {
-    static const char* const image_ext[] = {".png", ".jpg", ".jpeg", ".gif", ".webp"};
-    static const char* const text_ext[]  = {".txt", ".md", ".csv", ".json", ".yaml", ".yml", ".py", ".xml", ".log"};
-    const auto               in          = [](const char* const* first, size_t n, const std::string& ext) { return std::find(first, first + n, ext) != first + n; };
     for (const std::string& path : input.files) {
-        const std::string ext = lower_extension(path);
-        const bool        img = in(image_ext, std::size(image_ext), ext);
-        if (ext == ".pdf") { att.text += "\n\n--- " + base_name(path) + " ---\n(a PDF, which this agent cannot read)"; continue; }
-        if (!img && !in(text_ext, std::size(text_ext), ext)) { att.cad.push_back(path); continue; }
+        const LlmFileKind kind = llm_file_kind(path);
+        if (kind == LlmFileKind::Cad) { att.cad.push_back(path); continue; }
+        if (kind == LlmFileKind::Pdf || kind == LlmFileKind::Other) {
+            att.text += "\n\n--- " + base_name(path) + " ---\n(" + (kind == LlmFileKind::Pdf ? "a PDF," : "a file of a kind") + " which this agent cannot read)";
+            continue;
+        }
+        const std::string ext = lower_extension(path);   // the image's media type
+        const bool        img = kind == LlmFileKind::Image;
         std::ifstream f(path, std::ios::binary);
         if (!f) continue;
         const std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());

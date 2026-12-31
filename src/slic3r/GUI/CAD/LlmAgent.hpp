@@ -27,6 +27,16 @@ struct LlmTurnInput {
 };
 
 // An agent the user can choose.
+// What an attached file is, told by its name alone.
+enum class LlmFileKind {
+    Image,
+    Text,
+    Pdf,
+    Cad,     // design_import_step is for these: the app reads them itself
+    Other,
+};
+LlmFileKind llm_file_kind(const std::string& path);
+
 struct LlmAgentChoice {
     std::string id;      // the value of the llm_agent setting
     std::string label;   // "Claude Code"
@@ -94,6 +104,20 @@ public:
 // (ok=false carries the reason). `conversation` is continued, and kept alive until the run is over; its agent must be the selected one.
 // A CLI may read inside the conversation's files folder (and only there) besides driving the MCP. Only one run at a time: a second call while one is in flight is refused
 // through `done` and returns null.
+// A run that Stop can reach at any moment: whoever starts something that can be stopped says how, and if Stop was pressed before that,
+// it is stopped there and then.
+class LlmRun final : public LlmAgentRun {
+public:
+    void cancel() override;
+    void set_stopper(std::function<void()> stop);   // empty when what it stops has ended
+    bool cancelled();
+
+private:
+    std::mutex            m_mutex;
+    std::function<void()> m_stop;
+    bool                  m_cancelled = false;
+};
+
 std::shared_ptr<LlmAgentRun> llm_agent_start(const LlmTurnInput& input, std::shared_ptr<LlmConversation> conversation,
                                              std::function<void(const LlmEvent&)> on_event,
                                              std::function<void(bool ok, const std::string& err)> done);
