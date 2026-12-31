@@ -82,8 +82,6 @@
 #include "Plater.hpp"
 
 #define NAME_OPTION_COMBOBOX_SIZE wxSize(FromDIP(250), FromDIP(24))
-#define PRINTER_LIST_SIZE wxSize(-1, FromDIP(100))
-#define PRESET_TEMPLATE_SIZE wxSize(FromDIP(-1), FromDIP(100))
 #define PRINTER_SPACE_SIZE wxSize(FromDIP(120), FromDIP(24)) // ORCA Match size with other components
 #define STATIC_TEXT_COLOUR wxColour("#363636")
 #define DIMMED_TEXT_COLOUR wxColour("#6B6B6B")
@@ -857,7 +855,6 @@ CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
     content_sizer->Add(m_filament_preset_text, 0, wxEXPAND | wxBOTTOM, FromDIP(10));
 
     m_scrolled_preset_panel = new wxScrolledWindow(this, wxID_ANY);
-    m_scrolled_preset_panel->SetMaxSize(wxSize(-1, FromDIP(350)));
     m_scrolled_preset_panel->SetBackgroundColour(*wxWHITE);
     m_scrolled_preset_panel->SetScrollRate(5, FromDIP(20));
     m_scrolled_sizer = new wxBoxSizer(wxVERTICAL);
@@ -1179,7 +1176,6 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_for_printer_item(
     wxBoxSizer *vertical_sizer = new wxBoxSizer(wxVERTICAL);
     m_filament_preset_panel = new wxPanel(m_scrolled_preset_panel, wxID_ANY);
     m_filament_preset_panel->SetBackgroundColour(*wxWHITE);
-    m_filament_preset_panel->SetSize(PRINTER_LIST_SIZE);
     m_filament_presets_sizer = create_grid_sizer(m_filament_preset_panel);
     m_filament_preset_panel->SetSizer(m_filament_presets_sizer);
     vertical_sizer->Add(m_filament_preset_panel, 0, wxEXPAND);
@@ -2681,13 +2677,9 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_scrolled_preset_window = new wxScrolledWindow(parent);
     m_scrolled_preset_window->SetScrollRate(5, FromDIP(20));
     m_scrolled_preset_window->SetBackgroundColour(*wxWHITE);
-    //m_scrolled_preset_window->SetMinSize(wxSize(FromDIP(1500), FromDIP(-1)));
-    m_scrolled_preset_window->SetMaxSize(wxSize(FromDIP(1500), FromDIP(-1)));
-    m_scrolled_preset_window->SetSize(wxSize(FromDIP(1500), FromDIP(-1)));
     m_scrooled_preset_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_preset_template_panel = new wxPanel(m_scrolled_preset_window);
-    m_preset_template_panel->SetSize(wxSize(-1, -1));
     m_preset_template_panel->SetBackgroundColour(*wxWHITE);
     m_filament_sizer              = new wxBoxSizer(wxVERTICAL);
     m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1)); // at least 660, wider if the lists need it
@@ -2719,7 +2711,6 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
 
     m_filament_preset_panel          = new wxPanel(m_preset_template_panel);
     m_filament_preset_template_sizer = create_grid_sizer(m_preset_template_panel);
-    m_filament_preset_panel->SetSize(PRESET_TEMPLATE_SIZE);
     m_filament_preset_panel->SetSizer(m_filament_preset_template_sizer);
     m_filament_sizer->Add(m_filament_preset_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
 
@@ -2730,7 +2721,6 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_filament_sizer->Add(create_title(_L("Process Preset Template"), m_process_preset), 0, wxEXPAND | wxBOTTOM, FromDIP(10));
 
     m_process_preset_panel = new wxPanel(m_preset_template_panel);
-    m_process_preset_panel->SetSize(PRESET_TEMPLATE_SIZE);
     m_process_preset_template_sizer = create_grid_sizer(m_preset_template_panel);
     m_process_preset_panel->SetSizer(m_process_preset_template_sizer);
     m_filament_sizer->Add(m_process_preset_panel, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
@@ -4311,8 +4301,6 @@ wxBoxSizer *ExportConfigsDialog::create_select_printer(wxWindow *parent)
     m_scrolled_preset_window = new wxScrolledWindow(parent);
     m_scrolled_preset_window->SetScrollRate(5, FromDIP(20));
     m_scrolled_preset_window->SetBackgroundColour(*wxWHITE);
-    m_scrolled_preset_window->SetMaxSize(wxSize(FromDIP(660), FromDIP(400)));
-    m_scrolled_preset_window->SetSize(wxSize(FromDIP(660), FromDIP(400)));
     wxBoxSizer *scrolled_window = new wxBoxSizer(wxHORIZONTAL);
 
     m_presets_window = new wxPanel(m_scrolled_preset_window, wxID_ANY);
@@ -4698,13 +4686,9 @@ wxBoxSizer *EditFilamentPresetDialog::create_preset_tree_sizer()
     m_preset_tree_window = new wxScrolledWindow(this);
     m_preset_tree_window->SetScrollRate(5, FromDIP(20));
     m_preset_tree_window->SetBackgroundColour(*wxWHITE);
-    m_preset_tree_window->SetMinSize(wxSize(-1, FromDIP(400)));
-    m_preset_tree_window->SetMaxSize(wxSize(-1, FromDIP(300)));
-    m_preset_tree_window->SetSize(wxSize(-1, FromDIP(300)));
     m_preset_tree_panel = new wxPanel(m_preset_tree_window);
     m_preset_tree_sizer = new wxBoxSizer(wxVERTICAL);
     m_preset_tree_panel->SetSizer(m_preset_tree_sizer);
-    m_preset_tree_panel->SetMinSize(wxSize(FromDIP(580), -1));
     m_preset_tree_panel->SetBackgroundColour(*wxWHITE);
     wxBoxSizer* m_preset_tree_window_sizer = new wxBoxSizer(wxVERTICAL);
     m_preset_tree_window_sizer->Add(m_preset_tree_panel, 0, wxEXPAND);
