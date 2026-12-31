@@ -1033,8 +1033,6 @@ wxBoxSizer *CreateFilamentPresetDialog::create_type_item()
         } else if (curr_create_type == m_create_type.base_filament_preset) {
             get_filament_presets_by_machine();
         }
-        m_scrolled_preset_panel->SetSizerAndFit(m_scrolled_sizer);
-
         update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
         e.Skip();
     });
@@ -1152,7 +1150,6 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         sort_printer_by_nozzle(printer_name_to_filament_preset);
         for (std::pair<std::string, Preset *> printer_to_preset : printer_name_to_filament_preset)
             m_filament_presets_sizer->Add(create_checkbox(m_filament_preset_panel, printer_to_preset.first, printer_to_preset.second, m_filament_preset), 0, wxEXPAND);
-        m_scrolled_preset_panel->SetSizerAndFit(m_scrolled_sizer);
         m_scrolled_preset_panel->Thaw();
 
         update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
@@ -1466,7 +1463,6 @@ void CreateFilamentPresetDialog::select_curr_radiobox(std::vector<std::pair<Radi
 
                 }
             }
-            m_scrolled_preset_panel->SetSizerAndFit(m_scrolled_sizer);
             this->Thaw();
         } else {
             radiobox_list[i].first->SetValue(false);
@@ -2544,7 +2540,6 @@ void CreatePrinterPresetDialog::select_curr_radiobox(std::vector<std::pair<Radio
                 } else {
                     update_presets_list(true);
                 }
-                m_page2->SetSizerAndFit(m_page2_sizer);
             } else if (curr_selected_type == m_create_type.base_curr_printer) {
                 if (m_printer_model->GetValue() == _L("Select Model")) {
                     m_filament_preset_template_sizer->Clear(true);
@@ -2554,7 +2549,6 @@ void CreatePrinterPresetDialog::select_curr_radiobox(std::vector<std::pair<Radio
                 } else {
                     update_presets_list();
                 }
-                m_page2->SetSizerAndFit(m_page2_sizer);
             } else if (curr_selected_type == m_create_type.create_printer) {
                 m_select_printer->Hide();
                 m_can_not_find_vendor_combox->Show();
@@ -3022,7 +3016,6 @@ bool CreatePrinterPresetDialog::data_init()
         }
     }
 
-    m_page2->SetSizerAndFit(m_page2_sizer);
     return true;
 }
 
@@ -3064,7 +3057,6 @@ void CreatePrinterPresetDialog::on_select_printer_model(wxCommandEvent &e)
         m_printer_model->SetSelection(0);
         wxCommandEvent e;
         on_preset_model_value_change(e);
-        update_preset_list_size();
     }
     rewritten = false;
     e.Skip();
