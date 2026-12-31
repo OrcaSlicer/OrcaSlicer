@@ -334,6 +334,8 @@ calm:
   it. If the wider walls would split a loop in the narrowest part of a joint, the area keeps the walls it has without
   this rule. The largest circle anywhere in the joint decides whether the pocket is small enough, by up to 0.4 of a
   widest wall, as its sides must all widen or none: one side alone would leave a hole with a small loop in it.
+  An outer wall also keeps its width if the walls would leave less than a fifth of a square line width open there, as
+  where a rib joins a thin ring: the bulge shows on the surface and the gap does not.
 - Around a sharp corner between thin parts, the centerline runs out to a point that the round line does not reach, which
   leaves a small gap before the next wall. Such a corner is cut flat, by two corners 4 um apart in its place. The walls
   on the other side then have more to fill, so only corners with inner walls that have width to spare are tried, and

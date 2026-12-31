@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -79,6 +80,8 @@ constexpr double early_share = 0.07;
 constexpr double about_as_thick = 0.05;
 // A loop runs on through a short strip where its two sides are at least this share of the minimum width apart, as a loop of its own would fill it.
 constexpr double narrow_share = 0.6;
+// An outer wall keeps its width in a joint where the gap is smaller than this share of a square line width.
+constexpr double open_joint = 0.2;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 coord_t          width_step() { return scaled<coord_t>(0.005); }
 
@@ -107,6 +110,8 @@ struct Sharing
     // The widest walls close a pocket up to this thickness, if it is smaller than the area.
     double pocket_to       = 0.;
     double max_pocket_area = 0.;
+    // The walls do not widen in a joint for a gap smaller than this.
+    double max_open_joint  = 0.;
     // A shorter side with room for infill between thin parts is the view along another part, as at a bend or a junction.
     double view_length   = 0.;
     TangoWallCount wall_count_preference = TangoWallCount::Fewest;
@@ -759,7 +764,8 @@ void hold_widths(Samples &samples, const Sharing &sharing, const AABBTreeLines::
 using WideJoints = std::vector<std::optional<AABBTreeLines::LinesDistancer<Line>>>;
 
 // Widens the walls in the joints of thin parts if that closes the pocket between them. Returns whether it did.
-bool fill_joints(Samples &samples, const Sharing &sharing, const ExPolygon &area, const AABBTreeLines::LinesDistancer<Line> &contours, WideJoints &wide_joints)
+bool fill_joints(Samples &samples, const Sharing &sharing, const ExPolygon &area, const AABBTreeLines::LinesDistancer<Line> &contours, WideJoints &wide_joints,
+                 const std::function<double(const Point &)> &open_near)
 {
     bool         filled = false;
     const size_t n      = samples.size();
@@ -777,11 +783,15 @@ bool fill_joints(Samples &samples, const Sharing &sharing, const ExPolygon &area
         const double        limit = most + 0.4 * sharing.width.max;
         std::vector<double> circles(count, 0.);
         double              widest = 0.;
+        Point               middle;
         for (size_t k = 1; k < count; ++k)
             // At a corner a wider wall would close the thin part beside it.
             if (const Sample &sample = samples[(i + k) % n]; sample.normal != Vec2d::Zero()) {
                 circles[k] = inscribed_circle(sample.point, sample.normal, contours, limit);
-                widest     = std::max(widest, circles[k]);
+                if (circles[k] > widest) {
+                    widest = circles[k];
+                    middle = sample.point + (sample.normal * (0.5 * widest)).cast<coord_t>();
+                }
             }
         // Otherwise there is no pocket.
         if (widest < 1.15 * 2. * from.level * std::max(from.width, to.width))
@@ -794,7 +804,7 @@ bool fill_joints(Samples &samples, const Sharing &sharing, const ExPolygon &area
         bool too_wide = false;
         for (size_t k = 1; k < count && ! too_wide && ! wide->get_lines().empty(); ++k)
             too_wide = wide->distance_from_lines<false>(samples[(i + k) % n].point) < 0.5 * limit + 0.1 * sharing.width.nominal;
-        if (too_wide)
+        if (too_wide || (sharing.max_open_joint > 0. && open_near(middle) < sharing.max_open_joint))
             continue;
         for (size_t k = 1; k < count; ++k)
             samples[(i + k) % n].width = std::max(samples[(i + k) % n].width, std::min(circles[k], most) / (2. * from.level));
@@ -960,6 +970,24 @@ struct Widths
     }
 };
 
+// What the walls with these widths leave open, but for slits.
+ExPolygons open_places(const std::vector<Samples> &all, double nominal)
+{
+    ExPolygon area;
+    Widths    widths;
+    area.holes.resize(all.size() - 1);
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Samples &samples = all[i];
+        widths.add_contour();
+        for (size_t j = 0; j < samples.size(); ++j) {
+            area.contour_or_hole(i).points.push_back(samples[j].point);
+            widths.push_back(samples[j].width, samples[j].step ? samples[(j + 1) % samples.size()].width : samples[j].width);
+        }
+    }
+    const Widths offsets = widths.scaled(-1.f);
+    return opening_ex(variable_offset_inner_ex(area, offsets.arriving, DefaultMiterLimit, &offsets.leaving), 0.025f * float(nominal));
+}
+
 // Drops points that nearly coincide and spikes without a width, as neither has a direction to go by.
 void clean_contour(Points &points)
 {
@@ -1091,12 +1119,25 @@ public:
 
         out.area.holes.resize(area.holes.size());
         WideJoints wide_joints(sharing.loops + 1);
-        for (size_t i = 0; i < all.size(); ++i) {
-            Samples &samples = all[i];
+        for (Samples &samples : all) {
             extend_thin_ends(samples, thin_ends, sharing);
             smooth_widths(samples, nominal);
+        }
+        // Found at the first joint, before any is filled.
+        std::optional<ExPolygons> places;
+        const auto open_near = [&places, &all, nominal](const Point &middle) {
+            if (! places)
+                places = open_places(all, nominal);
+            double open = 0.;
+            for (const ExPolygon &place : *places)
+                if ((place.contour.centroid() - middle).cast<double>().norm() < nominal || place.contains(middle))
+                    open += place.area();
+            return open;
+        };
+        for (size_t i = 0; i < all.size(); ++i) {
+            Samples &samples = all[i];
             if (allow_filling_joints)
-                out.joints_filled |= fill_joints(samples, sharing, area, contours, wide_joints);
+                out.joints_filled |= fill_joints(samples, sharing, area, contours, wide_joints, open_near);
             Points      &points = out.area.contour_or_hole(i).points;
             const size_t n      = samples.size();
             std::vector<size_t> kept;
@@ -1991,6 +2032,8 @@ TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &par
             sharing.open_from     = sharing.nominal_from = std::min(2. * sharing.nominal_depth + double(std::max(params.narrow_infill, params.max_gap)), sharing.pocket_to);
         }
         sharing.max_pocket_area = params.close_pockets ? params.min_infill_area : 0.;
+        if (outer)
+            sharing.max_open_joint = open_joint * Slic3r::sqr(double(width.nominal));
 
         if (outer)
             view_length = 1.5 * sharing.room_from();

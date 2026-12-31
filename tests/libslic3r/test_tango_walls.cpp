@@ -381,6 +381,23 @@ TEST_CASE("Tango outer walls keep their width past a wider place with inner wall
     CHECK(double(most - least) < 0.05 * double(params.outer.nominal));
 }
 
+TEST_CASE("Tango outer walls keep their width at a rib that would leave a tiny gap", "[TangoWalls]")
+{
+    // The outer walls close the plate and the ribs, but for a small triangle where they join.
+    const TangoWallsParams params = wide_nozzle_params();
+    Polygons               parts{ box(0., 0., 40., 1.5) };
+    for (const double x : { 15., 20., 25. })
+        parts.push_back(box(x - 0.8, 0.75, x + 0.8, 4.5));
+    const ExPolygons part  = union_ex(parts);
+    const TangoWalls walls = generate_tango_walls(part, params);
+    const auto [least, most] = outer_widths(walls, 10., 30.);
+    CHECK(least >= scaled<coord_t>(0.74));
+    CHECK(most <= scaled<coord_t>(0.81));
+    // At the ribs only, as the round lines leave the outer corners open too.
+    const ExPolygons gaps = opening_ex(diff_ex(to_polygons(part), printed(walls)), scaled<float>(0.025));
+    CHECK(area_mm2(intersection_ex(gaps, ExPolygons{ ExPolygon(box(10., 0.3, 30., 2.)) })) < 3. * 0.2 * 0.556 * 0.556);
+}
+
 TEST_CASE("Tango fills a rib a little too narrow at its base with one inner loop", "[TangoWalls]")
 {
     // The outer walls of the plate stay wide around the ribs, which leaves just less than two inner walls of the minimum width there.
