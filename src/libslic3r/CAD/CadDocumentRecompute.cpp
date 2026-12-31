@@ -21,6 +21,9 @@
 #include <TopoDS_Compound.hxx>
 #include <BRep_Builder.hxx>
 #include <mutex>
+#include <BOPAlgo_Options.hxx>
+#include <OSD_Parallel.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <list>
 #include <unordered_map>
 #include <chrono>
@@ -217,6 +220,21 @@ size_t CadDocument::retained_replay_states() const
     return (m_replay_cache ? m_replay_cache->map.size() : 0) + m_seen_by_feature.size() + m_whole_bodies.size() + m_pre_states.size()
          + m_rigid_log.size();
 }
+
+// OCCT runs its booleans (BRepAlgoAPI_*) and defeaturing in parallel when BOPAlgo_Options' global default says so; every
+// algorithm built afterwards inherits it, so one call covers all of them. The bundled OCCT is built with USE_TBB=OFF, so the
+// work goes to OCCT's own OSD_ThreadPool. Process-wide OCCT settings belong here: a constructor runs before any modelling.
+static void configure_occt()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        BOPAlgo_Options::SetParallelMode(true);
+        BOOST_LOG_TRIVIAL(info) << "CAD: OCCT parallel mode ON, " << (OSD_Parallel::ToUseOcctThreads() ? "OCCT thread pool" : "TBB")
+                                << ", " << OSD_ThreadPool::DefaultPool()->NbDefaultThreadsToLaunch() << " threads";
+    });
+}
+
+CadDocument::CadDocument() { configure_occt(); }
 
 bool CadDocument::recompute()
 {

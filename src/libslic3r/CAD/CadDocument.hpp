@@ -684,6 +684,8 @@ struct CadUndoRun
 // OCCT-only feature tree backing the Design tab. No GUI dependencies (lives in libslic3r).
 class CadDocument {
 public:
+    CadDocument();   // sets the process-wide OCCT options, once
+
     std::vector<CadFeature> features;
     // Named document variables: name -> expression. Evaluated topologically each recompute();
     // an expression may reference other variables. Feature `expr` bindings resolve against these.
