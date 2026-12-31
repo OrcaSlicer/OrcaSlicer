@@ -1,6 +1,9 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <libnoise/noisegen.h>
 
 #include <algorithm>
 #include <cmath>
@@ -89,6 +92,44 @@ size_t points_differing(const Points &a, const Points &b)
 }
 
 } // namespace
+
+TEST_CASE("Voronoi value noise preserves the low 31 bits for signed lattice coordinates", "[FuzzySkin]")
+{
+    // Evaluated with arbitrary-precision integers, reducing modulo 2^31 before the XOR and after the polynomial.
+    // The last input also overflows signed int in the initial coordinate mix.
+    struct Sample { int x, y, z, seed, expected; };
+    constexpr Sample samples[] = {
+        {0, 0, 0, 0, 1376312589},
+        {-12, 0, 0, 0, 1547908025},
+        {1, 2, 3, 4, 1991767149},
+        {-1, 2, -3, 4, 106441681},
+        {-2000000, 3000000, 4000000, -5000000, 1331853139},
+    };
+    for (const auto &[x, y, z, seed, expected] : samples) {
+        CAPTURE(x, y, z, seed);
+        CHECK(noise::IntValueNoise3D(x, y, z, seed) == expected);
+        CHECK_THAT(noise::ValueNoise3D(x, y, z, seed), Catch::Matchers::WithinAbs(1. - std::ldexp(expected, -30), 1e-12));
+    }
+}
+
+TEST_CASE("Combined Voronoi skin varies the width and moves the centreline within the configured thickness", "[Arachne][FuzzySkin]")
+{
+    const coord_t width = scaled<coord_t>(0.8);
+    const coord_t span  = scaled<coord_t>(10.);
+    Arachne::ExtrusionJunctions line{{Point(-span, 0), width, 0}, {Point(span, 0), width, 0}};
+    auto cfg = thick_fuzzy_config(FuzzySkinMode::Combined, NoiseType::Voronoi, 0.3);
+    cfg.noise_scale = 2.;
+    fuzzy_extrusion_line(line, /*slice_z*/ 0.375, /*layer_height*/ 0.25, cfg, /*closed*/ false);
+
+    REQUIRE(line.size() > 2);
+    // On a horizontal wall, Combined moves Y by half the width change, rounded to scaled coordinates.
+    const auto [lo, hi] = std::minmax_element(line.begin(), line.end(), [](const auto &a, const auto &b) { return a.w < b.w; });
+    REQUIRE(lo->w < width);
+    REQUIRE(hi->w > width);
+    CHECK(hi->w - lo->w <= 2 * cfg.thickness);
+    for (const auto &junction : line)
+        CHECK(std::abs(2 * junction.p.y() - (junction.w - width)) <= 2);
+}
 
 // Extrusion and Combined mode add noise to each junction's width. A junction narrower than
 // height * (1 - PI/4) makes Flow::rounded_rectangle_extrusion_spacing() throw and fails the slice.

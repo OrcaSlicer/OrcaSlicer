@@ -1,0 +1,35 @@
+diff --git a/src/noisegen.cpp b/src/noisegen.cpp
+--- a/src/noisegen.cpp
++++ b/src/noisegen.cpp
+@@ -20,6 +20,7 @@
+ // off every 'zig'.)
+ //
+
++#include <cstdint>
+ #include "noisegen.h"
+ #include "interp.h"
+ #include "vectortable.h"
+@@ -148,14 +149,16 @@
+ {
+   // All constants are primes and must remain prime in order for this noise
+   // function to work correctly.
+-  int n = (
+-      X_NOISE_GEN    * x
+-    + Y_NOISE_GEN    * y
+-    + Z_NOISE_GEN    * z
+-    + SEED_NOISE_GEN * seed)
+-    & 0x7fffffff;
++  // Signed overflow can let the optimizer discard the final mask.
++  // Wrap in 32 bits starting with the coordinate multiplications.
++  std::uint32_t n = (
++      X_NOISE_GEN    * static_cast<std::uint32_t>(x)
++    + Y_NOISE_GEN    * static_cast<std::uint32_t>(y)
++    + Z_NOISE_GEN    * static_cast<std::uint32_t>(z)
++    + SEED_NOISE_GEN * static_cast<std::uint32_t>(seed))
++    & 0x7fffffffu;
+   n = (n >> 13) ^ n;
+-  return (n * (n * n * 60493 + 19990303) + 1376312589) & 0x7fffffff;
++  return static_cast<int> ((n * (n * n * 60493u + 19990303u) + 1376312589u) & 0x7fffffffu);
+ }
+
+ double noise::ValueCoherentNoise3D (double x, double y, double z, int seed,
