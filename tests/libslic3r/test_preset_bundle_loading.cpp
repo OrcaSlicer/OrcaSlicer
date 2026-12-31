@@ -1735,30 +1735,49 @@ TEST_CASE("An unreadable user preset is counted and preserved while the rest sti
         CHECK(coll.find_preset("Good " + std::to_string(i)) != nullptr);
 }
 
-TEST_CASE("A user filament naming no compatible printer gets the one after its @, in memory and on disk", "[Preset][Bundle]")
+TEST_CASE("A user filament's compatible printers come from its file, and from its name only when the key is missing", "[Preset][Bundle]")
 {
+    using Printers = std::vector<std::string>;
+    struct Case
+    {
+        std::string             name;
+        std::optional<Printers> in_file; // nullopt leaves the key out
+        Printers                expected;
+    };
+    const Case c = GENERATE(
+        Case{ "My PLA @Test Printer", Printers{}, {} },
+        Case{ "My PLA @System", Printers{}, {} },
+        Case{ "My PLA @Test Printer", Printers{ "Test Printer" }, { "Test Printer" } },
+        Case{ "My PLA @Test Printer", std::nullopt, { "Test Printer" } },
+        Case{ "My PLA @System", std::nullopt, {} },
+        Case{ "My PLA @System", Printers{ "System" }, {} });
+    CAPTURE(c.name, c.in_file.has_value(), c.in_file.value_or(Printers{}));
+
     ScopedTemporaryDir temp_dir;
     PresetBundle       bundle;
-    const fs::path     file = temp_dir.path() / PRESET_FILAMENT_NAME / "My PLA @Test Printer.json";
-    REQUIRE(bundle.filaments.default_preset().config.option<ConfigOptionStrings>("compatible_printers")->values.empty());
-    write_preset_with_inherits(bundle.filaments.default_preset().config, file, "My PLA @Test Printer", std::string());
+    const fs::path     file   = temp_dir.path() / PRESET_FILAMENT_NAME / (c.name + ".json");
+    DynamicPrintConfig config = bundle.filaments.default_preset().config;
+    if (c.in_file)
+        config.option<ConfigOptionStrings>("compatible_printers", true)->values = *c.in_file;
+    else
+        config.erase("compatible_printers");
+    write_preset_with_inherits(config, file, c.name, std::string());
 
     PresetsConfigSubstitutions substitutions;
     bundle.filaments.load_presets(temp_dir.path().string(), PRESET_FILAMENT_NAME, substitutions,
                                   ForwardCompatibilitySubstitutionRule::EnableSilent);
 
-    const std::vector<std::string> expected { "Test Printer" };
-    const Preset *preset = bundle.filaments.find_preset("My PLA @Test Printer");
+    const Preset *preset = bundle.filaments.find_preset(c.name);
     REQUIRE(preset != nullptr);
-    CHECK(preset->config.option<ConfigOptionStrings>("compatible_printers")->values == expected);
+    CHECK(preset->config.option<ConfigOptionStrings>("compatible_printers")->values == c.expected);
 
     DynamicPrintConfig                 saved;
     std::map<std::string, std::string> key_values;
     std::string                        reason;
     saved.load_from_json(file.string(), ForwardCompatibilitySubstitutionRule::EnableSilent, key_values, reason);
     REQUIRE(reason.empty());
-    REQUIRE(saved.option<ConfigOptionStrings>("compatible_printers") != nullptr);
-    CHECK(saved.option<ConfigOptionStrings>("compatible_printers")->values == expected);
+    const auto *saved_printers = saved.option<ConfigOptionStrings>("compatible_printers");
+    CHECK((saved_printers ? saved_printers->values : Printers{}) == c.expected);
 }
 
 TEST_CASE("A user preset's setting id equal to its base id is dropped in memory, not in the .info written back", "[Preset][Bundle]")
@@ -3132,6 +3151,81 @@ struct MachineFilaments
 
 } // namespace
 
+TEST_CASE("A filament lookup by id prefers a preset that lists the printer over one that fits every printer", "[Preset][Bundle]")
+{
+    const std::string printer = "Printer A 0.4 nozzle";
+    MachineFilaments  f;
+    auto add = [&f](const std::string &name, std::vector<std::string> compatible_printers, int printable) {
+        Preset &preset = add_inmemory_preset(f.bundle.filaments, name);
+        preset.filament_id = "Ptest001";
+        preset.config.option<ConfigOptionStrings>("compatible_printers", true)->values = std::move(compatible_printers);
+        preset.config.option<ConfigOptionInts>("filament_printable", true)->values     = { printable };
+    };
+
+    SECTION("a filament for every printer is found") {
+        add("My TPU @All", {}, 1);
+        const auto info = f.bundle.get_filament_by_filament_id("Ptest001", printer);
+        REQUIRE(info.has_value());
+        CHECK(info->filament_printable == 1);
+    }
+
+    SECTION("a filament that lists the printer goes first") {
+        add("My TPU @All", {}, 1);
+        add("My TPU @Printer A", { printer }, 2);
+        const auto info = f.bundle.get_filament_by_filament_id("Ptest001", printer);
+        REQUIRE(info.has_value());
+        CHECK(info->filament_printable == 2);
+    }
+
+    SECTION("a filament for another printer is not found") {
+        add("My TPU @Printer B", { "Printer B 0.4 nozzle" }, 1);
+        CHECK_FALSE(f.bundle.get_filament_by_filament_id("Ptest001", printer).has_value());
+    }
+}
+
+TEST_CASE("A tray is checked against the user filament that lists the printer, else one that fits every printer", "[Preset][Bundle]")
+{
+    struct Filament
+    {
+        std::string              name;
+        std::vector<std::string> compatible_printers;
+        int                      temp_low;
+    };
+    struct Case
+    {
+        std::vector<Filament>    filaments;
+        std::vector<std::string> expected;
+        std::string              expected_low;
+    };
+    const std::string printer = "Printer A 0.4 nozzle";
+    const Case c = GENERATE_COPY(
+        Case{ { { "My PLA @All", {}, 200 } }, { "My PLA @All" }, "200" },
+        Case{ { { "My PLA @Printer B", { "Printer B 0.4 nozzle" }, 200 } }, {}, "190" },
+        Case{ { { "My PLA @All", {}, 200 }, { "My PLA @Printer A", { printer }, 210 } }, { "My PLA @Printer A" }, "210" },
+        Case{ { { "My PLA @Printer A", { printer }, 210 }, { "My PLA @Voron", {}, 200 } }, { "My PLA @Printer A" }, "210" });
+    CAPTURE(c.filaments.front().name, c.filaments.size());
+
+    MachineFilaments f;
+    for (const Filament &filament : c.filaments) {
+        Preset &preset     = add_inmemory_preset(f.bundle.filaments, filament.name);
+        preset.filament_id = "Ptest001";
+        preset.config.option<ConfigOptionStrings>("compatible_printers", true)->values        = filament.compatible_printers;
+        preset.config.option<ConfigOptionInts>("nozzle_temperature_range_low", true)->values  = { filament.temp_low };
+        preset.config.option<ConfigOptionInts>("nozzle_temperature_range_high", true)->values = { 240 };
+    }
+
+    std::vector<std::string> names;
+    for (const Preset *preset : f.bundle.get_user_filaments_for_printer(printer))
+        names.push_back(preset->name);
+    CHECK(names == c.expected);
+
+    std::string nozzle_diameter = "0.4", filament_id = "Ptest001", tag_uid, temp_min = "190", temp_max = "240", preset_setting_id;
+    const bool  same = f.bundle.check_filament_temp_equation_by_printer_type_and_nozzle_for_mas_tray(
+        "Printer A", nozzle_diameter, filament_id, tag_uid, temp_min, temp_max, preset_setting_id, 0, NozzleVolumeType::nvtStandard);
+    CHECK(same == c.expected.empty());
+    CHECK(temp_min == c.expected_low);
+}
+
 TEST_CASE("Filaments offered for a machine follow the app's compatibility rule", "[Preset][Bundle]")
 {
     MachineFilaments f;
@@ -3154,6 +3248,49 @@ TEST_CASE("Filaments offered for a machine follow the app's compatibility rule",
 
         CHECK_FALSE(f.offers("My PLA", /*include_user_presets=*/false));
         CHECK(f.offers("My PLA", /*include_user_presets=*/true));
+    }
+
+    SECTION("a user filament for every printer is left out when one with its id and name lists the printer") {
+        auto add = [&f](const std::string &name, const std::string &filament_id, std::vector<std::string> printers) {
+            add_inmemory_preset(f.bundle.filaments, name).filament_id = filament_id;
+            compatible_list(f.bundle.filaments, name, "compatible_printers") = std::move(printers);
+        };
+        add("My PLA @All", "Ptest001", {});
+        add("My PLA @Printer A", "Ptest001", { "Printer A 0.4 nozzle" });
+        add("My PETG @All", "Ptest002", {});
+        add("My PETG @Printer B", "Ptest002", { "Printer B 0.4 nozzle" });
+
+        CHECK_FALSE(f.offers("My PLA @All", /*include_user_presets=*/true));
+        CHECK(f.offers("My PLA @Printer A", /*include_user_presets=*/true));
+        CHECK(f.offers("My PETG @All", /*include_user_presets=*/true));
+    }
+
+    SECTION("a user filament for every printer stays when one with its id and another name lists the printer") {
+        add_inmemory_preset(f.bundle.filaments, "Cheap PLA").filament_id = "OFtest01";
+        add_inmemory_preset(f.bundle.filaments, "My PLA").filament_id    = "OFtest01";
+        compatible_list(f.bundle.filaments, "Cheap PLA", "compatible_printers").clear();
+        compatible_list(f.bundle.filaments, "My PLA", "compatible_printers") = { "Printer A 0.4 nozzle" };
+
+        CHECK(f.offers("Cheap PLA", /*include_user_presets=*/true));
+        CHECK(f.offers("My PLA", /*include_user_presets=*/true));
+    }
+
+    SECTION("a user filament for every printer stays when a system one with its id lists the printer") {
+        f.bundle.filaments.find_preset("Generic ABS @Printer A")->filament_id = "OFtest01";
+        add_inmemory_preset(f.bundle.filaments, "Cheap ABS").filament_id      = "OFtest01";
+        compatible_list(f.bundle.filaments, "Cheap ABS", "compatible_printers").clear();
+
+        CHECK(f.offers("Cheap ABS", /*include_user_presets=*/true));
+        CHECK(f.offers("Generic ABS @Printer A", /*include_user_presets=*/true));
+    }
+
+    SECTION("a library filament stays when a user filament with its id lists the printer") {
+        f.bundle.filaments.find_preset("FilAr ABS @System")->filament_id  = "OFtest01";
+        add_inmemory_preset(f.bundle.filaments, "Cheap ABS").filament_id = "OFtest01";
+        compatible_list(f.bundle.filaments, "Cheap ABS", "compatible_printers") = { "Printer A 0.4 nozzle" };
+
+        CHECK(f.offers("FilAr ABS @System", /*include_user_presets=*/true));
+        CHECK(f.offers("Cheap ABS", /*include_user_presets=*/true));
     }
 }
 
@@ -9468,7 +9605,9 @@ TEST_CASE("Without the instance lock a user preset loads but its file is not wri
     fs::create_directories(fs::path(user_presets_lock_path()));
     PresetBundle       bundle;
     const fs::path     file = temp_dir.path() / PRESET_FILAMENT_NAME / "My PLA @Test Printer.json";
-    write_preset_with_inherits(bundle.filaments.default_preset().config, file, "My PLA @Test Printer", std::string());
+    DynamicPrintConfig config = bundle.filaments.default_preset().config;
+    config.erase("compatible_printers");
+    write_preset_with_inherits(config, file, "My PLA @Test Printer", std::string());
     const std::string before = read_file(file);
 
     PresetsConfigSubstitutions substitutions;
@@ -9570,7 +9709,9 @@ TEST_CASE("A user filament whose derived compatible printer cannot be written ba
     PresetBundle       bundle;
     const fs::path     dir  = temp_dir.path() / PRESET_FILAMENT_NAME;
     const fs::path     file = dir / "My PLA @Test Printer.json";
-    write_preset_with_inherits(bundle.filaments.default_preset().config, file, "My PLA @Test Printer", std::string());
+    DynamicPrintConfig config = bundle.filaments.default_preset().config;
+    config.erase("compatible_printers");
+    write_preset_with_inherits(config, file, "My PLA @Test Printer", std::string());
     const std::string before = read_file(file);
 
     fs::permissions(file, fs::owner_read);

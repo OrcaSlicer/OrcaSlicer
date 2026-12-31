@@ -372,7 +372,11 @@ public:
     //BBS: get vendor's current version
     Semver get_vendor_profile_version(std::string vendor_name);
 
+    // With a printer name, prefers a preset that lists the printer over one that only fits it.
     std::optional<FilamentBaseInfo> get_filament_by_filament_id(const std::string& filament_id, const std::string& printer_name = std::string()) const;
+    // Orca: the user's root filament presets that fit a printer preset. One that only fits the printer is left out
+    // when another with the same filament id lists it.
+    std::vector<const Preset *> get_user_filaments_for_printer(const std::string &printer_name) const;
 
     // Orca: get vendor type
     VendorType get_current_vendor_type();
@@ -483,7 +487,8 @@ public:
     // Orca: the root filament presets a connected machine can use, resolved with the rule the rest
     // of the app applies (is_compatible_with_printer): an empty compatible_printers means every
     // printer, minus the alias shadowing exclusions the Orca Filament Library records in
-    // Preset::m_excluded_from.
+    // Preset::m_excluded_from. A user filament that only fits the printer is left out when another
+    // with the same filament id and name (alias) lists it.
     std::vector<Preset *> get_filament_presets_for_machine(const std::string &printer_type,
                                                            const std::string &nozzle_diameter_str,
                                                            bool               include_user_presets);

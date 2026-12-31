@@ -999,8 +999,7 @@ private:
         bool        install { false };
         // The whole of the load ran, so the preset is ready to be aliased.
         bool        complete { false };
-        // A filament preset that named no compatible printer and was given one from
-        // its name, which commit writes back to its file.
+        // The preset's compatible printers were repaired, so commit writes it back to its file.
         bool        save_compatible_printers { false };
         // The .info file read beside the preset, which commit logs.
         std::string info_file;
