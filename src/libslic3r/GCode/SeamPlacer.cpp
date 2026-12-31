@@ -12,6 +12,7 @@
 #include "PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/ParallelForFirstError.hpp"
+#include "libslic3r/RaycastTree.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "tbb/parallel_for.h"
@@ -25,7 +26,6 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstddef>
-#include <igl/Hit.h>
 #include <optional>
 #include <cassert>
 #include <functional>
@@ -162,7 +162,7 @@ Vec3f sample_power_cosine_hemisphere(const Vec2f &samples, float power) {
   return Vec3f(cos(term1) * term3, sin(term1) * term3, term2);
 }
 
-std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &raycasting_tree,
+std::vector<float> raycast_visibility(const RaycastTree &raycasting_tree,
                                       const indexed_triangle_set &triangles,
                                       const TriangleSetSamples &samples,
                                       size_t negative_volumes_start_index,
@@ -191,7 +191,7 @@ std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &ra
                     [&triangles, &precomputed_sample_directions, model_contains_negative_parts, negative_volumes_start_index,
                      &raycasting_tree, &result, &samples, seam_position](tbb::blocked_range<size_t> r) {
                       // Maintaining hits memory outside of the loop, so it does not have to be reallocated for each query.
-                      std::vector<igl::Hit<float>> hits;
+                      std::vector<int> hits;
                       for (size_t s_idx = r.begin(); s_idx < r.end(); ++s_idx) {
                         result[s_idx] = 1.0f;
                         constexpr float decrease_step = 1.0f
@@ -211,36 +211,27 @@ std::vector<float> raycast_visibility(const AABBTreeIndirect::Tree<3, float> &ra
                         for (const auto &dir : precomputed_sample_directions) {
                           Vec3f final_ray_dir = (f.to_world(dir));
                           if (!model_contains_negative_parts) {
-                            igl::Hit<float> hitpoint;
-                            // FIXME: This AABBTTreeIndirect query will not compile for float ray origin and
-                            // direction.
-                            Vec3d final_ray_dir_d = final_ray_dir.cast<double>();
-                            Vec3d ray_origin_d = (center + normal * 0.01f).cast<double>(); // start above surface.
-                            bool hit = AABBTreeIndirect::intersect_ray_first_hit(triangles.vertices,
-                                                                                 triangles.indices, raycasting_tree, ray_origin_d, final_ray_dir_d, hitpoint);
-                            if (hit && its_face_normal(triangles, hitpoint.id).dot(final_ray_dir) <= 0) {
+                            const Vec3f ray_origin = center + normal * 0.01f; // start above surface.
+                            const int hit = raycasting_tree.first_hit(ray_origin, final_ray_dir);
+                            if (hit >= 0 && its_face_normal(triangles, hit).dot(final_ray_dir) <= 0) {
                               result[s_idx] -= decrease_step;
                             }
                           } else { //TODO improve logic for order based boolean operations - consider order of volumes
                             bool casting_from_negative_volume = samples.triangle_indices[s_idx]
                                                                 >= negative_volumes_start_index;
 
-                            Vec3d ray_origin_d = (center + normal * 0.01f).cast<double>(); // start above surface.
+                            Vec3f ray_origin = center + normal * 0.01f; // start above surface.
                             if (casting_from_negative_volume) { // if casting from negative volume face, invert direction, change start pos
                               final_ray_dir = -1.0 * final_ray_dir;
-                              ray_origin_d = (center - normal * 0.01f).cast<double>();
+                              ray_origin = center - normal * 0.01f;
                             }
-                            Vec3d final_ray_dir_d = final_ray_dir.cast<double>();
-                            bool some_hit = AABBTreeIndirect::intersect_ray_all_hits(triangles.vertices,
-                                                                                     triangles.indices, raycasting_tree,
-                                                                                     ray_origin_d, final_ray_dir_d, hits);
-                            if (some_hit) {
+                            raycasting_tree.all_hits(ray_origin, final_ray_dir, hits);
+                            if (!hits.empty()) {
                               int counter = 0;
-                              // NOTE: iterating in reverse, from the last hit for one simple reason: We know the state of the ray at that point;
-                              //  It cannot be inside model, and it cannot be inside negative volume
-                              for (int hit_index = int(hits.size()) - 1; hit_index >= 0; --hit_index) {
-                                Vec3f face_normal = its_face_normal(triangles, hits[hit_index].id);
-                                if (hits[hit_index].id >= int(negative_volumes_start_index)) { //negative volume hit
+                              // NOTE: the hits are summed as seen from the end of the ray, which is outside the model and the negative volumes.
+                              for (int hit : hits) {
+                                Vec3f face_normal = its_face_normal(triangles, hit);
+                                if (hit >= int(negative_volumes_start_index)) { //negative volume hit
                                   counter -= sgn(face_normal.dot(final_ray_dir)); // if volume face aligns with ray dir, we are leaving negative space
                                                                                                // which in reverse hit analysis means, that we are entering negative space :) and vice versa
                                 } else {
@@ -1244,8 +1235,10 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
 
   BOOST_LOG_TRIVIAL(debug)
       << "SeamPlacer: build AABB tree: start";
-  auto raycasting_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(triangle_set.vertices,
+  const auto aabb_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(triangle_set.vertices,
                                                                                      triangle_set.indices);
+  // ORCA: RaycastTree returns the same hits as the AABB tree and casts rays faster on long thin triangles.
+  const RaycastTree raycasting_tree(triangle_set, aabb_tree);
 
   throw_if_canceled();
   BOOST_LOG_TRIVIAL(debug)
