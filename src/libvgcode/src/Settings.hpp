@@ -52,6 +52,8 @@ struct Settings
 		//
 		bool update_view_full_range{ true };
 		bool update_enabled_entities{ true };
+		// ORCA: only which of the enabled entities are in the visible range
+		bool update_enabled_range{ true };
 		bool update_colors{ true };
 
 		//

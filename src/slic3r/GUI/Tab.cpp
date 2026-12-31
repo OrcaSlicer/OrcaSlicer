@@ -368,7 +368,7 @@ void Tab::create_variant_switch()
         m_extruder_sync_box->SetToolTip(_L("Synchronization of different extruder drives or nozzle volume types is not supported."));
         m_extruder_sync = nullptr;
         add_scaled_button(m_extruder_sync_box, &m_extruder_sync, "extruder_sync");
-        m_extruder_sync->SetToolTip(_L("Synchronize the modification of parameters to the corresponding parameters of another extruder."));
+        m_extruder_sync->SetToolTip(_L("Copy the modified or differing parameters to the corresponding parameters of another extruder."));
         m_extruder_sync->Bind(wxEVT_BUTTON, [this](auto &evt) {
             evt.Skip();
             sync_excluder();
@@ -3548,6 +3548,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("min_length_factor", "quality_settings_wall_generator#minimum-wall-length");
         optgroup->append_single_option_line("wall_maximum_resolution", "quality_settings_wall_generator#maximum-wall-resolution");
         optgroup->append_single_option_line("wall_maximum_deviation", "quality_settings_wall_generator#maximum-wall-deviation");
+        optgroup->append_single_option_line("wall_sharp_inner_corners", "quality_settings_wall_generator#sharp-inner-corners");
 
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
@@ -7049,19 +7050,12 @@ void TabPrinter::on_preset_loaded()
 
     m_extruder_variant_list = m_config->option<ConfigOptionStrings>("printer_extruder_variant")->values;
 
+    // A project opened on the same base printer keeps the flow types it was saved with.
+    if (std::exchange(m_printer_switched, false) || base_name != m_base_preset_name)
+        m_preset_bundle->load_remembered_nozzle_volume_types(*wxGetApp().app_config);
+
     if (base_name != m_base_preset_name) {
-        bool use_default_nozzle_volume_type = true;
         m_base_preset_name = base_name;
-        std::string prev_nozzle_volume_type = wxGetApp().app_config->get_nozzle_volume_types_from_config(base_name);
-        if (!prev_nozzle_volume_type.empty()) {
-            ConfigOptionEnumsGeneric* nozzle_volume_type_option = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-            if (nozzle_volume_type_option->deserialize(prev_nozzle_volume_type)) {
-                use_default_nozzle_volume_type = false;
-            }
-        }
-        if (use_default_nozzle_volume_type) {
-            m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
-        }
 
         // Changing printer model drops any Filament Track Switch context from the previous
         // printer; clear both device-derived flags so a switch-less printer never inherits a
@@ -8151,6 +8145,9 @@ bool Tab::select_preset(
     bool print_tab     = m_presets->type() == Preset::TYPE_PRINT || m_presets->type() == Preset::TYPE_SLA_PRINT;
     bool printer_tab   = m_presets->type() == Preset::TYPE_PRINTER;
     bool canceled      = false;
+    const std::string      previous_preset_name  = m_presets->get_selected_preset_name();
+    const std::vector<int> previous_volume_types = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    std::vector<int>       flushing_types        = m_preset_bundle->flushing_volume_types();
     bool no_transfer = !can_transfer_changes_to(preset_name);
     bool technology_changed = false;
     m_dependent_tabs.clear();
@@ -8313,9 +8310,12 @@ bool Tab::select_preset(
             m_preset_bundle->update_compatible(
             	update_compatible_type(technology_changed, print_tab,   (print_tab ? this : wxGetApp().get_tab(Preset::TYPE_PRINT))->m_show_incompatible_presets),
             	update_compatible_type(technology_changed, false, 		wxGetApp().get_tab(Preset::TYPE_FILAMENT)->m_show_incompatible_presets));
+        const bool printer_switched = printer_tab && m_presets->get_selected_preset_name() != previous_preset_name;
         // Initialize the UI from the current preset.
-        if (printer_tab)
+        if (printer_tab) {
             static_cast<TabPrinter*>(this)->update_pages();
+            static_cast<TabPrinter*>(this)->m_printer_switched = printer_switched;
+        }
 
         if (! is_selected && printer_tab)
         {
@@ -8335,13 +8335,18 @@ bool Tab::select_preset(
         }
 
         // check if there is something in the cache to move to the new selected preset
-        apply_config_from_cache();
+        {
+            // The project still has the previous printer's flushing volumes, which must not be remembered for the new one.
+            PresetBundle::SelectionExportBlocker no_selection_export(*m_preset_bundle);
+            apply_config_from_cache();
+        }
 
         // The plater's config still has the lanes of the previous printer. Comes before update_selections(), so that the
         // flush multipliers remembered for the new printer are used as they are.
         if (printer_tab)
             m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
 
+        bool flushing_volumes_loaded = false;
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {
             // A saved project keeps its filaments, and so does an unsaved one using any filament but the first.
@@ -8349,6 +8354,11 @@ bool Tab::select_preset(
             const std::set<int> used   = plater->get_partplate_list().get_extruders();
             const bool keep_project_filaments = !plater->get_project_filename().IsEmpty() || (!used.empty() && used != std::set<int>{1});
             m_preset_bundle->update_selections(*wxGetApp().app_config, keep_project_filaments);
+            const std::string &printer_name = m_presets->get_selected_preset_name();
+            flushing_volumes_loaded = !keep_project_filaments &&
+                wxGetApp().app_config->has_printer_setting(printer_name, "flush_volumes_matrix");
+            if (flushing_volumes_loaded)
+                flushing_types = m_preset_bundle->remembered_flushing_volume_types(*wxGetApp().app_config, printer_name);
             const size_t filament_count = m_preset_bundle->filament_presets.size();
             wxGetApp().plater()->sidebar().on_filament_count_change(filament_count);
             // Model paint and filament assignments past the new count must survive, so switching back restores them.
@@ -8358,6 +8368,13 @@ bool Tab::select_preset(
                 plate_list.get_plate(i)->update_first_layer_print_sequence(filament_count);
         }
         load_current_preset();
+
+        if (printer_switched) {
+            // Loaded volumes saved without flow types are kept, since the user can have typed them in.
+            if (flushing_volumes_loaded && flushing_types.empty())
+                flushing_types = m_preset_bundle->flushing_volume_types();
+            static_cast<TabPrinter*>(this)->on_volume_types_replaced(previous_volume_types, flushing_types);
+        }
 
         // Wait for the settings dialog to close; its edits are still provisional.
         if (printer_tab && is_selected) {
@@ -8502,7 +8519,7 @@ bool Tab::may_discard_current_dirty_preset(PresetCollection *presets /*= nullptr
         else
         {
             //BBS: add project embedded preset relate logic
-            m_preset_bundle->save_changes_for_preset(name, presets->type(), unselected_options, save_to_project);
+            m_preset_bundle->save_changes_for_preset(*wxGetApp().app_config, name, presets->type(), unselected_options, save_to_project);
             //m_preset_bundle->save_changes_for_preset(name, presets->type(), unselected_options);
 
             // If filament preset is saved for multi-material printer preset,
@@ -8982,6 +8999,10 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     }
     new_preset->save_info();
 
+    // Comes before update_tab_ui(), which loads the remembered flow types when detaching gave the preset another base.
+    if (m_type == Preset::TYPE_PRINTER && (made_afresh || detach))
+        m_preset_bundle->remember_nozzle_volume_types(*wxGetApp().app_config);
+
     // Mark the print & filament enabled if they are compatible with the currently selected preset.
     // If saving the preset changes compatibility with other presets, keep the now incompatible dependent presets selected, however with a "red flag" icon showing that they are no more compatible.
     m_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
@@ -9375,21 +9396,25 @@ void TabPrinter::set_extruder_volume_type(int extruder_id, NozzleVolumeType type
     onNozzleVolumeTypeSwitch(m_preset_bundle, extruder_id, type);
     updateNozzleCountDisplay(m_preset_bundle, extruder_id, type);
 
+    m_preset_bundle->remember_nozzle_volume_types(*wxGetApp().app_config);
+
     on_value_change((boost::format("nozzle_volume_type#%1%") % extruder_id).str(), int(type));
+}
 
-    //save to app config
-    if (!m_base_preset_name.empty()) {
-        // do not save hybrid flow status to config: it depends on the nozzles currently installed
-        // on the connected printer, so it must not be restored in a later session
-        ConfigOptionEnumsGeneric nozzle_volume_type_option = *m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
-        for (size_t i = 0; i < nozzle_volume_type_option.values.size(); i++) {
-            if (nozzle_volume_type_option.values[i] == (int) nvtHybrid)
-                nozzle_volume_type_option.values[i] = (int) nvtStandard;
-        }
-        std::string nozzle_volume_type_str = nozzle_volume_type_option.serialize();
-        wxGetApp().app_config->save_nozzle_volume_types_to_config(m_base_preset_name, nozzle_volume_type_str);
+void TabPrinter::on_volume_types_replaced(const std::vector<int> &previous, const std::vector<int> &flushing_types)
+{
+    const std::vector<int> types       = m_preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    const size_t           count       = std::min<size_t>(types.size(), m_preset_bundle->get_printer_extruder_count());
+    const std::vector<int> calculated  = m_preset_bundle->flushing_volume_types();
+    const bool             recalculate = wxGetApp().app_config->get("auto_calculate_flush") == "all";
+    for (size_t idx = 0; idx < count; ++idx) {
+        // Each plate stores a flow type per filament, which slicing with manual filament grouping reads. With another
+        // number of extruders, a filament can also be fed by another extruder.
+        if (types.size() != previous.size() || types[idx] != previous[idx])
+            wxGetApp().plater()->update_filament_volume_map(int(idx), types[idx]);
+        if (recalculate && (idx >= flushing_types.size() || calculated[idx] != flushing_types[idx]))
+            wxGetApp().plater()->sidebar().auto_calc_flushing_volumes(-1, int(idx));
     }
-
 }
 
 wxSizer* TabPrinter::create_lane_feeds_widget(wxWindow* parent, std::weak_ptr<ConfigOptionsGroup> optgroup)
@@ -10066,19 +10091,27 @@ void Tab::switch_excluder(int extruder_id, bool reload)
 
 void Tab::sync_excluder()
 {
-    // Orca: copies the modified values of the switch's selection to the extruders that can take them, or, on the
-    // filament tab, to the filament's other nozzle variants. Each option keeps its values at its own position in every
-    // column: the variant column of the active nozzle, the extruder for per-extruder options of the printer's Extruder
-    // page, the variant for a filament.
+    // Orca: copies the values of the switch's selection that differ to the extruders that can take them, or, on the
+    // filament tab, to the filament's other nozzle variants. The dialog lists the options of every page with the open
+    // page's column rules, except those describing an extruder's hardware: the modified ones, ticked where the open
+    // page shows them unless on the filament tab, and those that only differ, which the dialog can hide. Each option
+    // keeps its values at its own position in every column: the variant column of the active nozzle, the extruder for
+    // per-extruder options of the printer's Extruder page, the variant for a filament.
     const bool extruder_page = is_printer_extruder_page(m_active_page);
     // Motion ability options hold a (normal, silent) pair per variant, so switch_excluder indexes that page with stride 2.
-    const int          stride    = m_active_page->title().StartsWith("Motion ability") ? 2 : 1;
+    auto page_stride = [](const Page *page) { return page->title().StartsWith("Motion ability") ? 2 : 1; };
+    const int          stride    = page_stride(m_active_page);
     const Preset::Type base_type = m_type >= Preset::TYPE_COUNT ? Preset::TYPE_PRINT : m_type;
     const auto        *extruders = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionEnumsGeneric>("extruder_type");
     const int          source    = m_variant_combo ? std::max(0, m_variant_combo->GetSelection()) : get_current_active_extruder();
     const NozzleVolumeType active_nozzle = m_variant_combo ? NozzleVolumeType::nvtStandard : get_actual_nozzle_volume_type(source);
     const std::vector<int> targets       = m_variant_combo ? std::vector<int>() : get_extruder_sync_targets(source);
+    // The options describing an extruder's hardware, which no other extruder takes.
+    static const std::set<std::string> hardware_options = {"nozzle_diameter", "nozzle_type", "nozzle_volume", "extruder_printable_height",
+                                                           "extruder_printable_area", "extruder_bed_exclude_volumes", "extruder_offset"};
     auto position = [&](const std::string &key, int column) -> int {
+        if (hardware_options.count(key) > 0)
+            return -1;
         if (m_variant_combo)
             return filament_options_with_variant.count(key) > 0 ? column : -1;
         if (extruder_page && printer_options_with_variant_1.count(key) == 0)
@@ -10112,38 +10145,52 @@ void Tab::sync_excluder()
     if (columns.size() < 2)
         return;
 
-    UnsavedChangesDialog::SyncExtruderParams params{nullptr, {}, 0, {}};
-    auto dirty_options = m_presets->current_dirty_options(true);
-    DynamicConfig config_origin;
-    for (int i = 0; i < dirty_options.size(); ++i) {
-        auto &opt = dirty_options[i];
-        auto n= opt.find('#');
-        if (n == std::string::npos)
-            continue;
-        const std::string key  = opt.substr(0, n);
-        const int         from = position(key, source);
-        auto field = from < 0 ? nullptr : m_active_page->get_field(key, from + 256);
-        auto line  = from < 0 ? nullptr : m_active_page->get_line(key, from + 256);
-        ++n;
-        auto is_from_slot = [&](const std::string &dirty_opt) {
-            int slot = std::atoi(dirty_opt.c_str() + n);
+    UnsavedChangesDialog::SyncExtruderParams params{nullptr, {}, 0, {}, {}, {}};
+    const std::vector<std::string> dirty_options = m_presets->current_dirty_options(true);
+    // Every page with the open page's column rules offers all its per-column options.
+    std::vector<Page *> pages;
+    for (const PageShp &page : m_pages)
+        if (page_stride(page.get()) == stride && is_printer_extruder_page(page.get()) == extruder_page)
+            pages.push_back(page.get());
+    std::set<std::string> keys;
+    for (const Page *page : pages)
+        for (const auto &[opt_id, page_opt_id] : page->m_opt_id_map)
+            if (const size_t n = opt_id.find('#'); n != std::string::npos)
+                keys.insert(opt_id.substr(0, n));
+    // Whether the source holds one of the option's modified values.
+    auto source_modified = [&](const std::string &key, int from) {
+        const std::string prefix = key + '#';
+        return std::any_of(dirty_options.begin(), dirty_options.end(), [&](const std::string &opt) {
+            if (opt.compare(0, prefix.size(), prefix) != 0)
+                return false;
+            const int slot = std::atoi(opt.c_str() + prefix.size());
             return slot >= from && slot < from + stride;
-        };
-        bool dirty = is_from_slot(opt);
-        while (i + 1 < dirty_options.size() && dirty_options[i + 1].compare(0, n, opt, 0, n) == 0) {
-            dirty |= is_from_slot(dirty_options[i + 1]);
-            ++i;
-        }
-        if (field == nullptr || line == nullptr || !dirty)
+        });
+    };
+    // Whether the page shows the option at the source. Lines outlive a page's controls, which only the open page has built.
+    auto shown = [&](Page *page, const std::string &key, int from) {
+        return page->get_line(key, from + 256) != nullptr && (page != m_active_page || page->get_field(key, from + 256) != nullptr);
+    };
+    DynamicConfig config_origin;
+    for (const std::string &key : keys) {
+        const int from = position(key, source);
+        if (from < 0 || std::none_of(pages.begin(), pages.end(), [&](Page *page) { return shown(page, key, from); }))
             continue;
         UnsavedChangesDialog::SyncExtruderParams::Positions positions{stride, {}};
         size_t width = 0; // values the option needs to hold one for every column
         for (int column : columns) {
             positions.index.push_back(position(key, column));
+            // A publish host takes a copy only where it can write it to the real preset.
+            if (column != source && positions.index.back() >= 0 && m_publish_copy_writable &&
+                !m_publish_copy_writable(key, positions.index.back()))
+                positions.index.back() = -1;
             if (positions.index.back() >= 0)
                 width = std::max(width, size_t(positions.index.back() + stride));
         }
         std::unique_ptr<ConfigOptionVectorBase> origin(dynamic_cast<ConfigOptionVectorBase*>(m_config->option(key)->clone()));
+        // An empty vector has no value to copy, nor one to pad with.
+        if (origin->empty())
+            continue;
         // A vector shorter than the columns gives the missing ones its first value; pad it with that, so the
         // dialog can read every column.
         if (origin->size() < width)
@@ -10156,10 +10203,16 @@ void Tab::sync_excluder()
         if (changes) {
             config_origin.set_key_value(key, origin.release());
             params.positions.emplace(key, std::move(positions));
+            if (source_modified(key, from)) {
+                params.modified.insert(key);
+                // A filament's nozzle variants hold different values on purpose, so none of their copies starts ticked.
+                if (!m_variant_combo && shown(m_active_page, key, from))
+                    params.ticked.insert(key);
+            }
         }
     }
     if (config_origin.empty()) {
-        MessageDialog md(wxGetApp().plater(), _L("No modifications need to be copied."), _L("Copy parameters"), wxICON_INFORMATION | wxOK);
+        MessageDialog md(wxGetApp().plater(), _L("No parameters need to be copied."), _L("Copy parameters"), wxICON_INFORMATION | wxOK);
         md.ShowModal();
         return;
     }

@@ -10107,6 +10107,15 @@ void PrintConfigDef::init_fff_params()
     def->max = 0.05f;
     def->set_default_value(new ConfigOptionFloat(0.025f));
 
+    def = this->add("wall_sharp_inner_corners", coBool);
+    def->label = L("Sharp inner corners");
+    def->category = L("Quality");
+    def->tooltip = L("Walls turn sharply at inner corners instead of rounding them. This avoids tiny loops where thin walls meet. "
+        "Corners stay round in shallow notches and at very acute angles.\n"
+        "Leave it off for models without thin walls that meet: rounded corners give smoother motion there. Very small parts can take longer to print.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("initial_layer_min_bead_width", coPercent);
     def->label = L("First layer minimum wall width");
     def->category = L("Quality");

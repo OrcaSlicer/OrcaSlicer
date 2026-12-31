@@ -796,8 +796,10 @@ Outcome<Done> apply_install_set(const InstallSet& set, PresetChanges changes)
     // is replaced by a vendor's own only where the vendor's profile lists default filaments, which an INI bundle does
     // and the shipped JSON profiles do not.
     BOOST_LOG_TRIVIAL(info) << "apply_install_set: calling apply_vendor_config";
+    const GUI_App::SelectedPrinter previous_printer = app.selected_printer_before_reload();
     if (!preset_bundle->apply_vendor_config(enabled_vendors, enabled_filaments, app_config, true, preferred_model, preferred_variant))
         return Refusal{RefusalKind::Failed, "vendors_not_installed", L("The printer profiles could not be installed.")};
+    app.on_printer_preset_replaced(previous_printer);
 
     if (keep_changes)
         app.apply_keeped_preset_modifications();

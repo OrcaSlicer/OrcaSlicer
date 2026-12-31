@@ -6,6 +6,7 @@
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Platform.hpp"
 #include <future>
+#include "libslic3r/Memory.hpp"
 #include "GUI_App.hpp"
 #ifdef __APPLE__
 #include "MacUpdater.hpp"
@@ -1281,6 +1282,11 @@ void GUI_App::shutdown()
     }
 
     if (m_is_recreating_gui) return;
+    if (m_idle_memory_trim_timer) {
+        m_idle_memory_trim_timer->Stop();
+        delete m_idle_memory_trim_timer;
+        m_idle_memory_trim_timer = nullptr;
+    }
     stop_http_server();
     set_closing(true);
     Slic3r::PluginManager::instance().set_shutting_down();
@@ -4023,6 +4029,16 @@ bool GUI_App::on_init_inner()
             app_config->save();
 
     });
+
+    m_idle_memory_trim_timer = new wxTimer();
+    m_idle_memory_trim_timer->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        if (m_post_initialized && this->input_idle_ms() >= 10000) {
+            if (!plater_ || !plater_->is_slicing_any()) {
+                Slic3r::trim_process_memory();
+            }
+        }
+    });
+    m_idle_memory_trim_timer->Start(30000);
 
     m_initialized = true;
 
@@ -7950,6 +7966,8 @@ bool GUI_App::reload_settings()
                 if (!check_preset_parent_available(data))
                     add_pending_vendor_preset(data);
             }
+            const bool            reloads          = !need_add_vendors.empty() || !need_add_filaments.empty();
+            const SelectedPrinter previous_printer = reloads ? selected_printer_before_reload() : selected_printer();
             load_pending_vendors();
 
             preset_bundle->load_user_presets(*app_config, user_presets, ForwardCompatibilitySubstitutionRule::Enable);
@@ -7984,13 +8002,10 @@ bool GUI_App::reload_settings()
             restore_snapshot(preset_bundle->prints, print_snap, "print");
             restore_snapshot(preset_bundle->filaments, filament_snap, "filament");
             restore_snapshot(preset_bundle->printers, printer_snap, "printer");
+            on_printer_preset_replaced(previous_printer);
 
             // Orca: settings changed, refresh ui to reflect the new preset values
-            mainframe->update_side_preset_ui();
-            for (auto tab : tabs_list) {
-                tab->reload_config();
-                tab->update_changed_ui();
-            }
+            refresh_preset_ui();
             if (plater_) {
                 plater_->sidebar().update_all_preset_comboboxes();
                 plater_->normalize_bed_types(false);
@@ -8092,7 +8107,9 @@ void GUI_App::check_legacy_user_filament_presets(bool by_user)
 void GUI_App::remove_user_presets()
 {
     if (preset_bundle && m_agent) {
+        const SelectedPrinter previous_printer = selected_printer();
         preset_bundle->remove_users_preset(*app_config);
+        on_printer_preset_replaced(previous_printer);
 
         // Not remove user preset cache
         //std::string user_id = m_agent->get_user_id();
@@ -8543,7 +8560,9 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
                     add_pending_vendor_preset(data);
                 }
             }
+            const SelectedPrinter previous_printer = selected_printer_before_reload();
             load_pending_vendors();
+            on_printer_preset_replaced(previous_printer);
 
             preset_bundle->bundles.ReadLock();
             std::string initial_version = preset_bundle->bundles.m_bundles[bundle_id].version;
@@ -8551,11 +8570,13 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
 
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : CallAfter from update_single_bundle function actually updating subscribed presets";
             
+            const SelectedPrinter printer_before_update = selected_printer();
             preset_bundle->bundles.WriteLock();
             
             preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable);
 
             preset_bundle->bundles.WriteUnlock();
+            on_printer_preset_replaced(printer_before_update);
             
             std::string text = format(_L("%s updated from %s to %s"), remote_metadata.name, initial_version, remote_metadata.version);
             wxGetApp().plater()->get_notification_manager()->push_notification(NotificationType::CustomNotification,NotificationManager::NotificationLevel::RegularNotificationLevel,text);
@@ -8569,7 +8590,7 @@ void GUI_App::update_single_bundle(wxCommandEvent& evt)
             // wxQueueEvent(&wxGetApp(), evt); //  GUI_App -> dialog
         
             if (mainframe)
-                mainframe->update_side_preset_ui();
+                refresh_preset_ui();
             BOOST_LOG_TRIVIAL(info) << "sync_bundle: successfully updated bundle " << bundle_id;
             
         }
@@ -8665,17 +8686,21 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
                             add_pending_vendor_preset(data);
                         }
                     }
+                    const SelectedPrinter previous_printer = selected_printer_before_reload();
                     load_pending_vendors();
+                    on_printer_preset_replaced(previous_printer);
 
                     // if(!preset_bundle->bundles.pauseReads.load()) // check again if we can actually update so as to not block the main thread
                     // {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "ORCA : CallAfter from sync_bundle function actually updating subscribed presets";
                     
+                    const SelectedPrinter printer_before_update = selected_printer();
                     preset_bundle->bundles.WriteLock();
                     
                     preset_bundle->update_subscribed_presets(*app_config, bundle_presets, remote_metadata, ForwardCompatibilitySubstitutionRule::Enable);
 
                     preset_bundle->bundles.WriteUnlock();
+                    on_printer_preset_replaced(printer_before_update);
 
                     if(is_new)
                     {
@@ -8696,7 +8721,7 @@ int GUI_App::sync_bundle(std::string bundle_id, std::string version)
                         delete evt;
                 
                     if (mainframe)
-                        mainframe->update_side_preset_ui();
+                        refresh_preset_ui();
                     BOOST_LOG_TRIVIAL(info) << "sync_bundle: successfully updated bundle " << bundle_id;
                     // }
                 }
@@ -9107,50 +9132,44 @@ void GUI_App::start_sync_user_preset(bool with_progress_dlg)
                         }
                         preset_bundle->bundles.ReadUnlock();  
 
-                        bool has_deletion = false;
-                        for (const auto& bundle : to_delete) {
+                        // On the main thread, since a deleted preset can be the selected one.
+                        if (!to_delete.empty())
+                            CallAfter([this, t, notify, to_delete]() {
+                                if (t.expired() || is_closing() || !preset_bundle || !mainframe)
+                                    return;
+                                const SelectedPrinter previous_printer = selected_printer();
+                                for (const auto& bundle : to_delete) {
+                                    // delete_preset() refuses a bundle's preset without force.
+                                    for (const auto& printer : bundle.printer_presets)
+                                        preset_bundle->printers.delete_preset(printer, true);
+                                    for (const auto& filament : bundle.filament_presets)
+                                        preset_bundle->filaments.delete_preset(filament, true);
+                                    for (const auto& print : bundle.print_presets)
+                                        preset_bundle->prints.delete_preset(print, true);
 
-                            // Delete the presets first (force=true: bundle presets have is_from_bundle=true)
-                            for (auto printer : bundle.printer_presets)
-                                preset_bundle->printers.delete_preset(printer, true);
-                            for (auto filament : bundle.filament_presets)
-                                preset_bundle->filaments.delete_preset(filament, true);
-                            for (auto print : bundle.print_presets)
-                                preset_bundle->prints.delete_preset(print, true);
+                                    fs::path bundle_folder = fs::path(bundle.path.c_str()).parent_path();
+                                    {
+                                        boost::system::error_code ec;
+                                        InstanceLock instance_lock(user_presets_lock_path());
+                                        boost::filesystem::remove_all(bundle_folder, ec);
+                                    }
 
-                            // Delete the bundle folder and bundle
-                            fs::path bundle_folder = fs::path(bundle.path.c_str()).parent_path();
-                            {
-                                boost::system::error_code ec;
-                                InstanceLock instance_lock(user_presets_lock_path());
-                                boost::filesystem::remove_all(bundle_folder, ec);
-                            }
+                                    preset_bundle->bundles.WriteLock();
+                                    preset_bundle->bundles.m_bundles.erase(bundle.id);
+                                    preset_bundle->bundles.WriteUnlock();
 
-                            preset_bundle->bundles.WriteLock();
-                            preset_bundle->bundles.m_bundles.erase(bundle.id);
-                            preset_bundle->bundles.WriteUnlock();
-
-                            notify(format(_L("%s has been removed."), bundle.name));
-                            has_deletion = true;
-                        }
-
-                        // Update UI on main thread after deletion
-                        if (has_deletion)
-                            CallAfter([this]() {
-                                if (!is_closing() && preset_bundle && mainframe) {
-                                    // update_compatible() ensures proper selection state after deletion
-                                    preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
-                                    preset_bundle->update_multi_material_filament_presets();
-                                    mainframe->update_side_preset_ui();
-
-                                    auto* evt = new wxCommandEvent(EVT_UPDATE_BUNDLE_COMPLETE);                                                                                                                                                       
-                                    // evt->SetString(wxString::FromUTF8(bundle_id));               
-                                    if (m_preset_bundle_dlg)                                                                                                                                                                                                                                                          
-                                        wxQueueEvent(m_preset_bundle_dlg, evt);                                                                                                                                                                                                                                       
-                                    else                                                                                                                                                                                                                                                                                 
-                                        delete evt;
+                                    notify(format(_L("%s has been removed."), bundle.name));
                                 }
-                        });
+
+                                preset_bundle->replace_deleted_selections();
+                                preset_bundle->update_multi_material_filament_presets();
+                                preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
+                                on_printer_preset_replaced(previous_printer);
+                                refresh_preset_ui();
+
+                                if (m_preset_bundle_dlg)
+                                    wxQueueEvent(m_preset_bundle_dlg, new wxCommandEvent(EVT_UPDATE_BUNDLE_COMPLETE));
+                            });
                     }
                 } else {
                     boost::this_thread::sleep_for(boost::chrono::milliseconds(500));
@@ -9820,6 +9839,21 @@ int GUI_App::FilterEvent(wxEvent& event)
     if ((!event.IsCommandEvent() && (event.GetEventCategory() & wxEVT_CATEGORY_USER_INPUT)) ||
         (event.GetEventType() == wxEVT_SIZE && event.GetEventObject() == mainframe))
         m_last_input = std::chrono::steady_clock::now();
+#ifdef __APPLE__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries an open dialog; AppKit keeps
+    // a child window above its parent. Every wxDialog, not only DPIDialog, sends this event once Show(true)
+    // has put it on screen. wx detaches the window in Show(false) and on destroy.
+    if (event.GetEventType() == wxEVT_INIT_DIALOG) {
+        auto* dialog = dynamic_cast<wxDialog*>(event.GetEventObject());
+        if (dialog && dialog->IsShown()) {
+            wxWindow* owner = wxGetTopLevelParent(dialog->GetParent());
+            if (!owner && dialog->IsModal())
+                owner = GetTopWindow();
+            if (owner && owner != dialog && owner->IsShown())
+                keep_window_above(dialog->GetHandle(), owner->GetHandle(), true);
+        }
+    }
+#endif
     return Event_Skip;
 }
 
@@ -10309,7 +10343,7 @@ bool GUI_App::check_and_save_current_preset_changes(const wxString& caption, con
         {
             //BBS: add project embedded preset relate logic
             for (const UnsavedChangesDialog::PresetData& nt : dlg.get_names_and_types())
-                preset_bundle->save_changes_for_preset(nt.name, nt.type, dlg.get_unselected_options(nt.type), nt.save_to_project);
+                preset_bundle->save_changes_for_preset(*app_config, nt.name, nt.type, dlg.get_unselected_options(nt.type), nt.save_to_project);
             //for (const std::pair<std::string, Preset::Type>& nt : dlg.get_names_and_types())
             //    preset_bundle->save_changes_for_preset(nt.first, nt.second, dlg.get_unselected_options(nt.second));
 
@@ -10372,7 +10406,7 @@ bool GUI_App::check_and_keep_current_preset_changes(const wxString& caption, con
             const auto& preset_names_and_types = dlg.get_names_and_types();
             if (dlg.save_preset()) {
                 for (const UnsavedChangesDialog::PresetData& nt : preset_names_and_types)
-                    preset_bundle->save_changes_for_preset(nt.name, nt.type, dlg.get_unselected_options(nt.type), nt.save_to_project);
+                    preset_bundle->save_changes_for_preset(*app_config, nt.name, nt.type, dlg.get_unselected_options(nt.type), nt.save_to_project);
 
                 // if we saved changes to the new presets, we should to
                 // synchronize config.ini with the current selections.
@@ -10504,6 +10538,44 @@ void GUI_App::load_current_presets(bool active_preset_combox/*= false*/, bool ch
 		if (tab->supports_printer_technology(printer_technology)) {
             tab->rebuild_page_tree();
         }
+}
+
+GUI_App::SelectedPrinter GUI_App::selected_printer() const
+{
+    return {preset_bundle->printers.get_selected_preset_name(),
+            preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values,
+            preset_bundle->flushing_volume_types()};
+}
+
+GUI_App::SelectedPrinter GUI_App::selected_printer_before_reload() const
+{
+    SelectedPrinter        printer = selected_printer();
+    const std::vector<int> saved   = preset_bundle->remembered_flushing_volume_types(*app_config, app_config->get("presets", PRESET_PRINTER_NAME));
+    if (!saved.empty())
+        printer.flushing_types = saved;
+    return printer;
+}
+
+void GUI_App::on_printer_preset_replaced(const SelectedPrinter& previous)
+{
+    if (preset_bundle->printers.get_selected_preset_name() == previous.preset_name)
+        return;
+    preset_bundle->load_remembered_nozzle_volume_types(*app_config);
+    auto* printer_tab = dynamic_cast<TabPrinter*>(get_tab(Preset::TYPE_PRINTER));
+    if (printer_tab)
+        printer_tab->m_printer_switched = true;
+    load_current_presets(false, false);
+    if (printer_tab)
+        printer_tab->on_volume_types_replaced(previous.volume_types, previous.flushing_types);
+}
+
+void GUI_App::refresh_preset_ui()
+{
+    mainframe->update_side_preset_ui();
+    for (Tab* tab : tabs_list) {
+        tab->reload_config();
+        tab->update_changed_ui();
+    }
 }
 
 // Sends the due cloud deletes of the signed-in account. Runs on the preset sync thread.

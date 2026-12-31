@@ -388,10 +388,10 @@ one would be unreachable, and a table in which an entry's name is not marked for
 the mark compiles to the bare string, so nothing at run time could tell it is missing.
 
 The same table is the Design tab's Speed Dial actions and its automation commands, so the three cannot drift
-apart. The header's `kDesignTools` holds 141 entries: the 92 verbs with a menu item, and 49 commands with no
+apart. The header's `kDesignTools` holds 142 entries: the 92 verbs with a menu item, and 50 commands with no
 menu item (`row` -1), such as `design_describe`, `sketch_draw` or `design_commit_to_plate`. An entry with a handler
 (`action`, the code its menu item runs) or a `tool` block is a command of the catalog, whose key is the entry's
-id and whose title is its name, unless it is a folded item: 102 commands. An entry with a handler does what its
+id and whose title is its name, unless it is a folded item: 103 commands. An entry with a handler does what its
 menu item does when it is called with no arguments, and has an action of its own in the Speed Dial. An entry
 with a `tool` block also runs silently, with arguments: the block is that form's access, params, examples and
 whether it reports a rejected rebuild in its reply, which the header carries as JSON text (`doc`) beside the
@@ -480,7 +480,8 @@ piece keeps the index, the halves are joined and keep the line's own direction, 
 `sketch_set_grid_snap` turns the grid snap of the sketch's clicks on or off and sets its step, which scripted drawing
 never uses; `sketch_show_dimension_names` shows a dimension's name, or the expression bound to it, in place of its value,
 on the sketch being edited; `design_show_dimensions` draws the overall dimensions of the selected body over the
-viewport (`DesignQuotes`). The last three are view settings: no undo step, no change to the document.
+viewport (`DesignQuotes`); `design_show_print_check` pins the print check's notes on a body (`DesignPrintCheck`). The
+last four are view settings: no undo step, no change to the document.
 
 A body's placement, where Commit to Plate and Export STEP send it, is view state the panel keeps per body
 (`m_body_xform`), keyed by the transient `uid` of the feature that made the body (`CadFeature::uid`), so that it

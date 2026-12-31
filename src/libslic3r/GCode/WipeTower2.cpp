@@ -24,6 +24,7 @@
 #include "libslic3r/ArcFitter.hpp"
 #include "ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
@@ -646,11 +647,13 @@ public:
 	}
 
 	// Set extruder temperature, don't wait by default.
-	WipeTowerWriter2& set_extruder_temp(int temperature, bool wait = false, const std::string& comment = std::string(), bool sync = true)
+	WipeTowerWriter2& set_extruder_temp(int temperature, size_t tool, bool wait = false, const std::string& comment = std::string(), bool sync = true)
 	{
         if (sync) // sync the temperature change with motion
             m_gcode += flush_planner_queue_command(m_gcode_flavor);
         m_gcode += "M" + std::to_string(wait ? 109 : 104) + " S" + std::to_string(temperature);
+        if (m_filpar[tool].heater_id != -1)
+            m_gcode += " T" + std::to_string(m_filpar[tool].heater_id);
         if (!comment.empty())
             m_gcode += " " + comment;
         m_gcode += "\n";
@@ -1153,6 +1156,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     else
         m_filpar[idx].is_soluble = config.filament_soluble.get_at(idx);
     m_filpar[idx].is_support = config.filament_is_support.get_at(idx);
+    // Like GCodeWriter, address independent heaters by tool (physical head on IMEX).
+    if (!m_semm && config.nozzle_diameter.values.size() > 1)
+        m_filpar[idx].heater_id = imex_physical_heater_for(config.is_imex.value, config.physical_extruder_map, int(idx));
     m_filpar[idx].temperature = config.nozzle_temperature.get_at(idx);
     m_filpar[idx].first_layer_temperature = config.nozzle_temperature_initial_layer.get_at(idx);
     m_filpar[idx].filament_minimal_purge_on_wipe_tower = config.filament_minimal_purge_on_wipe_tower.get_at(idx);
@@ -1429,9 +1435,9 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
             int interface_temp = m_filpar[tool].interface_print_temperature;
             // With wait-for-temp-on-wipe-tower the toolchange already blocked for the interface temp.
             if (interface_temp > 0 && interface_temp != base_temp && !m_wait_for_temp_on_wipe_tower)
-                writer.set_extruder_temp(interface_temp, true);
+                writer.set_extruder_temp(interface_temp, tool, true);
             if (m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
+                writer.set_extruder_temp(base_temp, tool, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
             float pre_dist = m_filpar[tool].tower_interface_pre_extrusion_dist;
             float pre_len = m_filpar[tool].tower_interface_pre_extrusion_length;
             if (pre_dist > 0.f && pre_len > 0.f) {
@@ -1444,7 +1450,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
         if (interface_layer) {
             int interface_temp = m_filpar[tool].interface_print_temperature;
             if (!m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
+                writer.set_extruder_temp(base_temp, tool, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
         }
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, m_bbl_tags) + "\n");
         ++ m_num_tool_changes;
@@ -1515,7 +1521,7 @@ void WipeTower2::toolchange_Unload(
         if (! m_is_mk4mmu3)
             writer.disable_linear_advance();
         if (cold_ramming)
-            writer.set_extruder_temp(old_temperature - 20);
+            writer.set_extruder_temp(old_temperature - 20, m_current_tool);
     }
     else
         writer.set_position(ramming_start_pos);
@@ -1637,7 +1643,7 @@ void WipeTower2::toolchange_Unload(
             if (cold_ramming && cooling_will_happen)
                 change_temp_later = true;
             else
-                writer.set_extruder_temp(new_temperature, false);
+                writer.set_extruder_temp(new_temperature, m_current_tool, false);
             m_old_temperature = new_temperature;
         }
     }
@@ -1683,7 +1689,7 @@ void WipeTower2::toolchange_Unload(
 
             if (i == number_of_cooling_moves - 1 && change_temp_later) {
                 // If cold_ramming, the temperature change should be done before the last cooling move.
-                    writer.set_extruder_temp(new_temperature, false);
+                    writer.set_extruder_temp(new_temperature, m_current_tool, false);
             }
 
             float speed = initial_speed + speed_inc * 2*i;
@@ -1840,7 +1846,7 @@ void WipeTower2::toolchange_Change(
                                      +  " Y"  + Slic3r::float_to_string_decimal_point(stop.y())
                                      + never_skip_tag() + "\n");
         }
-        writer.set_extruder_temp(wait_for_temp, true, wait_for_temp_tag());
+        writer.set_extruder_temp(wait_for_temp, new_tool, true, wait_for_temp_tag());
     }
 
     // Travel to where we assume we are. Custom toolchange or some special T code handling (parking extruder etc)
@@ -1855,7 +1861,7 @@ void WipeTower2::toolchange_Change(
 
     // Priming has no tower to park beside — wait right at the priming line instead.
     if (wait_for_temp_here && !wait_beside_tower)
-        writer.set_extruder_temp(wait_for_temp, true, wait_for_temp_tag());
+        writer.set_extruder_temp(wait_for_temp, new_tool, true, wait_for_temp_tag());
 
     writer.append("[deretraction_from_wipe_tower_generator]\n");
 

@@ -1139,10 +1139,11 @@ PublishSettingsDialog::~PublishSettingsDialog()
     for (Category& category : m_categories) {
         if (category.publish_tab == nullptr)
             continue;
-        category.publish_tab->m_on_variant_changed = nullptr;
-        category.publish_tab->m_on_rules_applied   = nullptr;
-        category.publish_tab->m_on_publish_edit    = nullptr;
-        category.publish_tab->m_on_publish_copy    = nullptr;
+        category.publish_tab->m_on_variant_changed    = nullptr;
+        category.publish_tab->m_on_rules_applied      = nullptr;
+        category.publish_tab->m_on_publish_edit       = nullptr;
+        category.publish_tab->m_on_publish_copy       = nullptr;
+        category.publish_tab->m_publish_copy_writable = nullptr;
     }
     // The hosted lines' toggles capture this dialog too; every row of one line shares it.
     for (Row& row : m_rows)
@@ -2024,10 +2025,11 @@ void PublishSettingsDialog::on_filament_picked(size_t slot, const std::string& p
 
     // Swap the slot's tab for one built from the picked preset, on the same host.
     if (Tab* old_tab = category->publish_tab) {
-        old_tab->m_on_variant_changed = nullptr;
-        old_tab->m_on_rules_applied   = nullptr;
-        old_tab->m_on_publish_edit    = nullptr;
-        old_tab->m_on_publish_copy    = nullptr;
+        old_tab->m_on_variant_changed    = nullptr;
+        old_tab->m_on_rules_applied      = nullptr;
+        old_tab->m_on_publish_edit       = nullptr;
+        old_tab->m_on_publish_copy       = nullptr;
+        old_tab->m_publish_copy_writable = nullptr;
         category->publish_host->set_publish_tab(nullptr);
         old_tab->Destroy();
         category->publish_tab = nullptr;
@@ -2971,6 +2973,11 @@ void PublishSettingsDialog::bind_publish_tab(size_t category_index)
     // The extruder sync button copies whole values the same way a field edit writes one.
     tab->m_on_publish_copy = [this, category_index](const std::vector<PublishCopiedValue>& copies) {
         on_publish_copy(category_index, copies);
+    };
+    // The button offers only the copies on_publish_copy can write: a read-only slot's preset takes none.
+    tab->m_publish_copy_writable = [this, category_index](const std::string& option, int index) {
+        const size_t row_index = row_for_copy(category_index, option, index);
+        return row_index != size_t(-1) && row_writable(row_index);
     };
 }
 
