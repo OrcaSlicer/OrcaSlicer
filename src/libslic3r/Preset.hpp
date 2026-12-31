@@ -738,6 +738,9 @@ public:
     // returns true if the preset was deleted successfully.
     // When force=true, bypasses the can_overwrite() check (used for bundle preset cleanup).
     bool            delete_preset(const std::string& name, bool force = false);
+    // If delete_preset() deleted the selected preset, selects the one it inherits from, else the first visible one.
+    // Returns whether it did.
+    bool            replace_deleted_selection();
 
     // Verify and correct the sync metadata for the preset to ensure proper cloud synchronization.
     void check_and_fix_syncinfo(Preset& preset, const std::string& user_id);

@@ -22,6 +22,9 @@
 
 namespace libvgcode {
 
+// ORCA: how far the wipes are drawn towards the camera, in mm, so that they do not z-fight with what they lie on
+inline constexpr float WIPES_BIAS = 0.05f;
+
 inline bool is_support(EGCodeExtrusionRole role)
 {
     return role == EGCodeExtrusionRole::SupportMaterial ||

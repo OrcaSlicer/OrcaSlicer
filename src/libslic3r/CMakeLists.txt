@@ -632,6 +632,7 @@ if (SLIC3R_CAD)
             CAD/Quotes.cpp
             CAD/Quotes.hpp
             CAD/PrintCheck.cpp
+            CAD/PrintNotes.cpp
             CAD/PrintCheck.hpp
             CAD/SketchEngine.cpp
             CAD/SketchEngine.hpp
@@ -646,6 +647,7 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.cpp
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
+            CAD/CadDocumentInterference.cpp
             CAD/CadDocument.hpp
             CAD/CadDocumentInternal.hpp
             CAD/CadDocumentVariables.cpp
