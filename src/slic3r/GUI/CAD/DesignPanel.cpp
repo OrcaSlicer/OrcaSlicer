@@ -13284,6 +13284,8 @@ void DesignPanel::toggle_construction()
         m_construction->SetValue(!m_construction->GetValue());
         if (m_viewport && m_viewport->is_sketching())
             m_viewport->set_sketch_construction(m_construction->GetValue());
+        if (m_viewport)
+            m_viewport->request_repaint();   // the top bar button shows the mode: Q alone draws no frame
     }
 }
 
