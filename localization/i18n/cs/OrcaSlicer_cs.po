@@ -4871,12 +4871,12 @@ msgstr "Tisk s aktuální tryskou může vyprodukovat navíc %0.2f g odpadu."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Tip: typ filamentu (%s) neodpovídá typu filamentu (%s) v souboru slicování. Pokud chcete tento slot použít, můžete místo %s nainstalovat %s a změnit informace o slotu na stránce „Zařízení“."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Nelze vybrat: typ filamentu (%s) neodpovídá typu filamentu (%s) v souboru slicování. Pokud chcete tento slot použít, můžete místo %s nainstalovat %s a změnit informace o slotu na stránce „Zařízení“."
 
 # AI Translated
@@ -25635,19 +25635,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Nastavení tiskárny"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Balíček nastavení tiskárny (.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Balíček filamentů (.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Předvolby tiskárny (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Filamentové profily (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Předvolby procesu (.zip)"
 
 msgid "initialization failed"

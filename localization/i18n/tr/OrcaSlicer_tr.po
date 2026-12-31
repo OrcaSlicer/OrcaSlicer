@@ -4864,12 +4864,12 @@ msgstr "Geçerli nozulla yazdırmak fazladan %0.2f g atık üretebilir."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "İpucu: filament tipi(%s), dilimleme dosyasındaki filament tipiyle(%s) eşleşmiyor. Bu yuvayı kullanmak istiyorsanız %s takabilir (%s yerine) ve 'Cihaz' sayfasındaki yuva bilgilerini değiştirebilirsiniz."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Seçilemiyor: filament tipi(%s), dilimleme dosyasındaki filament tipiyle(%s) eşleşmiyor. Bu yuvayı kullanmak istiyorsanız %s takabilir (%s yerine) ve 'Cihaz' sayfasındaki yuva bilgilerini değiştirebilirsiniz."
 
 # AI Translated
@@ -25398,19 +25398,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Yazıcı Ayarı"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Yazıcı yapılandırma paketi(.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Filament demeti(.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Yazıcı ön ayarları (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Filament ön ayarları (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "İşlem ön ayarları (.zip)"
 
 msgid "initialization failed"

@@ -4695,11 +4695,11 @@ msgid "Printing with the current nozzle may produce an extra %0.2f g of waste."
 msgstr "Печать текущим соплом может привести к дополнительным затратам %0.2f г материала."
 
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Совет: тип материала (%s) не совпадает с типом материала (%s) в файле нарезки. Если вы хотите использовать этот слот, установите %s вместо %s и измените информацию о слоте на странице «Принтер»."
 
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Невозможно выбрать: тип материала (%s) не совпадает с типом материала (%s) в файле нарезки. Если вы хотите использовать этот слот, установите %s вместо %s и измените информацию о слоте на странице «Принтер»."
 
 #, c-format, boost-format
@@ -25015,19 +25015,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Настроить принтер"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Пакет профилей принтера (.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Пакет профилей материалов (.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Профили принтеров (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Профили материалов (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Профили настроек печати (.zip)"
 
 msgid "initialization failed"

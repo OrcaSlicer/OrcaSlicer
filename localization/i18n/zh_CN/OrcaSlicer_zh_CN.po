@@ -4859,12 +4859,12 @@ msgstr "使用当前喷嘴打印可能会产生额外 %0.2f 克废料。"
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "提示：耗材丝类型(%s)与切片文件中的耗材丝类型(%s)不匹配。如果您想使用此槽位，可以安装 %s 代替 %s，并在“设备”页面上更改槽位信息。"
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "无法选择：耗材丝类型(%s)与切片文件中的耗材丝类型(%s)不匹配。如果您想使用此槽位，可以安装 %s 代替 %s，并在“设备”页面上更改槽位信息。"
 
 # AI Translated
@@ -26221,21 +26221,21 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "打印机设置"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "打印机预设包(.orca_printer)"
 
 # AI Translated
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "耗材丝预设包(.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "打印机预设(.zip)"
 
 # AI Translated
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "耗材丝预设(.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "工艺预设(.zip)"
 
 msgid "initialization failed"

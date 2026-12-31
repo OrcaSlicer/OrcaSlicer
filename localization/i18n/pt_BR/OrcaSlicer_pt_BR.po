@@ -4536,11 +4536,11 @@ msgid "Printing with the current nozzle may produce an extra %0.2f g of waste."
 msgstr "Impressão com o bico atual pode produzir um desperdício extra de %0.2f g."
 
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Dicas: o tipo de filamento(%s) não corresponde ao tipo de filamento(%s) no arquivo de fatiamento. Se você quiser usar este slot, pode instalar %s em vez de %s e alterar as informações do slot na página 'Dispositivo'."
 
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Não é possível selecionar: o tipo de filamento(%s) não corresponde ao tipo de filamento(%s) no arquivo de fatiamento. Se você quiser usar este slot, pode instalar %s em vez de %s e alterar as informações do slot na página 'Dispositivo'."
 
 #, c-format, boost-format
@@ -23973,19 +23973,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Configuração da Impressora"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Pacote de configuração da impressora (.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Pacote de filamento (.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Predefinições de impressora (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Predefinições de filamento (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Predefinições de processo (.zip)"
 
 msgid "initialization failed"

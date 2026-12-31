@@ -4704,12 +4704,12 @@ msgstr "Uneko pitarekin inprimatzeak %0.2f g hondakin gehiago sor ditzake."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Aholkua: filamentu mota(%s) ez dator bat xerratze-fitxategiko filamentu motarekin(%s). Arteka hau erabili nahi baduzu, %s instala dezakezu %s-(r)en ordez eta artekaren informazioa alda dezakezu 'Gailua' orrian."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Ezin da hautatu: filamentu mota(%s) ez dator bat xerratze-fitxategiko filamentu motarekin(%s). Arteka hau erabili nahi baduzu, %s instala dezakezu %s-(r)en ordez eta artekaren informazioa alda dezakezu 'Gailua' orrian."
 
 # AI Translated
@@ -25013,19 +25013,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Inprimagailuaren ezarpena"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Inprimagailuaren konfigurazio-sorta (.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Filamentu-sorta (.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Inprimagailu-aurrezarpenak (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Filamentu-aurrezarpenak (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Prozesu-aurrezarpenak (.zip)"
 
 msgid "initialization failed"

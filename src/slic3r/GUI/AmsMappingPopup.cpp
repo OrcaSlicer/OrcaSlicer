@@ -1528,11 +1528,11 @@ void MappingItem::set_data(const wxString &tag_name, wxColour colour, wxString n
             if (!m_name.IsEmpty() && (m_name != "-")) {
                 wxString msg;
                 if (is_external_spool) {
-                    msg = wxString::Format(_L("Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. "
+                    msg = wxString::Format(_L("Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. "
                                               "If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."),
                                                m_name, tag_name, tag_name, m_name);
                 } else {
-                    msg = wxString::Format(_L("Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. "
+                    msg = wxString::Format(_L("Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. "
                                               "If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."),
                                                m_name, tag_name, tag_name, m_name);
                 }

@@ -5007,12 +5007,12 @@ msgstr "現在のノズルで造形すると、約%0.2fgのフィラメントが
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "ヒント: フィラメントタイプ(%s)がスライスファイル内のフィラメントタイプ(%s)と一致しません。このスロットを使用する場合は、%sを%sの代わりに装填し、「デバイス」ページでスロット情報を変更してください。"
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "選択できません: フィラメントタイプ(%s)がスライスファイル内のフィラメントタイプ(%s)と一致しません。このスロットを使用する場合は、%sを%sの代わりに装填し、「デバイス」ページでスロット情報を変更してください。"
 
 # AI Translated
@@ -26741,19 +26741,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "プリンター設定"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "プリンター設定バンドル(.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "フィラメントバンドル(.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "プリンタープリセット(.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "フィラメントプリセット(.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "プロセスプリセット(.zip)"
 
 msgid "initialization failed"

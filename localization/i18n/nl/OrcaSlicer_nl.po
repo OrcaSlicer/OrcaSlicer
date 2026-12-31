@@ -5203,12 +5203,12 @@ msgstr "Printen met de huidige nozzle kan een extra %0.2f g afval opleveren."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Tip: het filamenttype(%s) komt niet overeen met het filamenttype(%s) in het slicebestand. Als u dit slot wilt gebruiken, kunt u %s installeren in plaats van %s en de slotinformatie op de pagina 'Apparaat' wijzigen."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Kan niet selecteren: het filamenttype(%s) komt niet overeen met het filamenttype(%s) in het slicebestand. Als u dit slot wilt gebruiken, kunt u %s installeren in plaats van %s en de slotinformatie op de pagina 'Apparaat' wijzigen."
 
 # AI Translated
@@ -27372,22 +27372,22 @@ msgid "Printer Setting"
 msgstr "Printerinstelling"
 
 # AI Translated
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Printerconfiguratiebundel(.orca_printer)"
 
 # AI Translated
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Filamentbundel(.orca_filament)"
 
 # AI Translated
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Printervoorinstellingen(.zip)"
 
 # AI Translated
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Filamentvoorinstellingen(.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Proces presets(.zip)"
 
 msgid "initialization failed"

@@ -4840,12 +4840,12 @@ msgstr "A jelenlegi fúvókával történő nyomtatás %0.2f g többlethulladék
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Tipp: a filament típusa (%s) nem egyezik a szeletelt fájlban szereplő filamenttípussal (%s). Ha ezt a helyet szeretnéd használni, %s filamentet tehetsz be a(z) %s helyett, és módosíthatod a hely adatait az 'Eszköz' oldalon."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Nem választható ki: a filament típusa (%s) nem egyezik a szeletelt fájlban szereplő filamenttípussal (%s). Ha ezt a helyet szeretnéd használni, %s filamentet tehetsz be a(z) %s helyett, és módosíthatod a hely adatait az 'Eszköz' oldalon."
 
 # AI Translated
@@ -25495,19 +25495,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Nyomtatóbeállítás"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Nyomtatóbeállítás-csomag (.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Filamentcsomag (.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Nyomtatóbeállítások (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Filamentbeállítások (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Folyamatbeállítások (.zip)"
 
 msgid "initialization failed"

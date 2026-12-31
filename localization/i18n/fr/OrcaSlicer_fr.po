@@ -4726,12 +4726,12 @@ msgstr "Imprimer avec la buse actuelle peut générer %0.2f g de déchets suppl�
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Conseil : le type de filament (%s) ne correspond pas au type de filament (%s) du fichier de découpe. Si vous souhaitez utiliser cet emplacement, vous pouvez installer %s au lieu de %s et modifier les informations de l'emplacement sur la page « Périphérique »."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Sélection impossible : le type de filament (%s) ne correspond pas au type de filament (%s) du fichier de découpe. Si vous souhaitez utiliser cet emplacement, vous pouvez installer %s au lieu de %s et modifier les informations de l'emplacement sur la page « Périphérique »."
 
 # AI Translated
@@ -24998,19 +24998,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Réglage de l’imprimante"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Paquet de configuration de l’imprimante (.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Paquet de filaments (.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Préréglages d’imprimante(.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Préréglages de filaments(.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Préréglages de traitement(.zip)"
 
 msgid "initialization failed"

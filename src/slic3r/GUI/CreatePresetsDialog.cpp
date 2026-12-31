@@ -3520,11 +3520,11 @@ ExportConfigsDialog::ExportConfigsDialog(wxWindow *parent, const wxString &expor
     : DPIDialog(parent ? parent : nullptr, wxID_ANY, _L("Export Preset Bundle"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX)
     , m_export_dir(export_dir)
 {
-    m_exprot_type.preset_bundle   = _L("Printer config bundle(.orca_printer)");
-    m_exprot_type.filament_bundle = _L("Filament bundle(.orca_filament)");
-    m_exprot_type.printer_preset  = _L("Printer presets(.zip)");
-    m_exprot_type.filament_preset = _L("Filament presets(.zip)");
-    m_exprot_type.process_preset  = _L("Process presets(.zip)");
+    m_exprot_type.preset_bundle   = _L("Printer config bundle (.orca_printer)");
+    m_exprot_type.filament_bundle = _L("Filament bundle (.orca_filament)");
+    m_exprot_type.printer_preset  = _L("Printer presets (.zip)");
+    m_exprot_type.filament_preset = _L("Filament presets (.zip)");
+    m_exprot_type.process_preset  = _L("Process presets (.zip)");
 
     this->SetBackgroundColour(*wxWHITE);
     this->SetSize(wxSize(FromDIP(600), FromDIP(600)));

@@ -4831,12 +4831,12 @@ msgstr "Spausdinant su dabartiniu purkštuku gali susidaryti papildomai %0.2f g 
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Patarimas: gijos tipas (%s) neatitinka gijos tipo (%s) pjaustymo faile. Jei norite naudoti šį lizdą, vietoj %s galite įdiegti %s ir pakeisti lizdo informaciją puslapyje „Įrenginys“."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Negalima pasirinkti: gijos tipas (%s) neatitinka gijos tipo (%s) pjaustymo faile. Jei norite naudoti šį lizdą, vietoj %s galite įdiegti %s ir pakeisti lizdo informaciją puslapyje „Įrenginys“."
 
 # AI Translated
@@ -25393,19 +25393,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Spausdintuvo profilis"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Spausdintuvo konfigūracijos paketas(.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Gijų paketas(.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Spausdintuvo profiliai (.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Gijos profiliai (.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Proceso profiliai (.zip)"
 
 msgid "initialization failed"

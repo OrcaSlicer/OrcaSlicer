@@ -5892,12 +5892,12 @@ msgstr "Imprimir coa boquilla actual pode xerar %0.2f g adicionais de residuos."
 
 # AI Translated
 #, possible-c-format, possible-boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Consello: o tipo de filamento (%s) non coincide co tipo de filamento (%s) do ficheiro laminado. Se quere usar esta rañura, pode instalar %s en lugar de %s e cambiar a información da rañura na páxina 'Dispositivo'."
 
 # AI Translated
 #, possible-c-format, possible-boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Non se pode seleccionar: o tipo de filamento (%s) non coincide co tipo de filamento (%s) do ficheiro laminado. Se quere usar esta rañura, pode instalar %s en lugar de %s e cambiar a información da rañura na páxina 'Dispositivo'."
 
 # AI Translated
@@ -30022,23 +30022,23 @@ msgid "Printer Setting"
 msgstr "Configuración da impresora"
 
 # AI Translated
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Paquete de configuración de impresora(.orca_printer)"
 
 # AI Translated
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Paquete de filamento(.orca_filament)"
 
 # AI Translated
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Perfís de impresora(.zip)"
 
 # AI Translated
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Perfís de filamento(.zip)"
 
 # AI Translated
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Perfís de proceso(.zip)"
 
 # AI Translated

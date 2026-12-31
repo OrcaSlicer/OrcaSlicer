@@ -5038,12 +5038,12 @@ msgstr "In với đầu phun hiện tại có thể tạo thêm %0.2f g phế li
 
 # AI Translated
 #, c-format, boost-format
-msgid "Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Mẹo: loại filament(%s) không khớp với loại filament(%s) trong file slice. Nếu bạn muốn dùng khe này, bạn có thể lắp %s thay cho %s và thay đổi thông tin khe trên trang 'Thiết bị'."
 
 # AI Translated
 #, c-format, boost-format
-msgid "Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
+msgid "Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."
 msgstr "Không thể chọn: loại filament(%s) không khớp với loại filament(%s) trong file slice. Nếu bạn muốn dùng khe này, bạn có thể lắp %s thay cho %s và thay đổi thông tin khe trên trang 'Thiết bị'."
 
 # AI Translated
@@ -26280,19 +26280,19 @@ msgstr ""
 msgid "Printer Setting"
 msgstr "Cài đặt máy in"
 
-msgid "Printer config bundle(.orca_printer)"
+msgid "Printer config bundle (.orca_printer)"
 msgstr "Gói cấu hình máy in(.orca_printer)"
 
-msgid "Filament bundle(.orca_filament)"
+msgid "Filament bundle (.orca_filament)"
 msgstr "Gói filament(.orca_filament)"
 
-msgid "Printer presets(.zip)"
+msgid "Printer presets (.zip)"
 msgstr "Cài đặt sẵn máy in(.zip)"
 
-msgid "Filament presets(.zip)"
+msgid "Filament presets (.zip)"
 msgstr "Cài đặt sẵn filament(.zip)"
 
-msgid "Process presets(.zip)"
+msgid "Process presets (.zip)"
 msgstr "Cài đặt sẵn quy trình(.zip)"
 
 msgid "initialization failed"
