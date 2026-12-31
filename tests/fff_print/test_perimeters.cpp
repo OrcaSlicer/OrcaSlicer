@@ -3257,7 +3257,7 @@ TEST_CASE("Tango removes short inner walls", "[Perimeters]")
         }
         const int    layer    = GENERATE(0, 5, -1);
         CAPTURE(layer);
-        const Inside combined = inside(comb, "20", "combine", layer), removed = inside(comb, "20", "remove", layer);
+        const Inside combined = inside(comb, "20", "combine", layer), removed = inside(comb, "20", "remove_walls", layer);
         CHECK(combined.walls == 1);
         CHECK(removed.walls == 1);
         if (layer == 5)
@@ -3268,23 +3268,23 @@ TEST_CASE("Tango removes short inner walls", "[Perimeters]")
     SECTION("and infill takes the place of those around it") {
         // The inner walls are 19mm and 15.5mm long.
         const TriangleMesh block    = make_cube(6., 6., 2.);
-        const Inside       combined = inside(block, "17", "combine", 5), removed = inside(block, "17", "remove", 5);
+        const Inside       combined = inside(block, "17", "combine", 5), removed = inside(block, "17", "remove_walls", 5);
         CHECK(removed.walls == 1);
         CHECK_THAT(removed.infill - combined.infill, Catch::Matchers::WithinAbs(15.5 * 0.41, 0.8));
     }
     SECTION("and infill takes all of their space in a round part") {
         const TriangleMesh pin = make_cylinder(2.5, 2., PI / 32.);
         config.set_deserialize_strict({ { "wall_loops", 1 } });
-        const Inside one_wall = inside(pin, "20", "remove", 5);
+        const Inside one_wall = inside(pin, "20", "remove_walls", 5);
         config.set_deserialize_strict({ { "wall_loops", 2 } });
-        const Inside removed = inside(pin, "20", "remove", 5);
+        const Inside removed = inside(pin, "20", "remove_walls", 5);
         CHECK(removed.walls == 0);
         CHECK_THAT(removed.infill, Catch::Matchers::WithinRel(one_wall.infill, 0.03));
     }
     SECTION("but not around a hole") {
         // The inner walls around the hole are under 50mm long, and those along the outside over 70mm.
         const TriangleMesh ring     = mesh(TestMesh::cube_with_hole);
-        const Inside       combined = inside(ring, "60", "combine", 5), removed = inside(ring, "60", "remove", 5);
+        const Inside       combined = inside(ring, "60", "combine", 5), removed = inside(ring, "60", "remove_walls", 5);
         CHECK(removed.walls == combined.walls);
         CHECK(removed.volume == combined.volume);
     }

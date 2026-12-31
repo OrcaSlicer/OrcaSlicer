@@ -233,7 +233,7 @@ prints on its own.
 - **The outer wall** takes no part. A joined wall counts as deep as its outermost piece, which decides when it prints.
 - **What stays short.** A loop in a pin or a spike has only the outer wall beside it.
 
-With `tango_short_inner_walls = remove` the short walls are taken out instead, open lines as well as loops, also where no
+With `tango_short_inner_walls = remove_walls` the short walls are taken out instead, open lines as well as loops, also where no
 longer wall is beside them. `PerimeterGenerator` does this before the joining, as it depends on the other layers.
 
 - **The space.** Where infill is behind the removed walls it takes their place, so it still reaches the walls that are

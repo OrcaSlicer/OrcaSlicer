@@ -848,7 +848,7 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoSmallAreas)
 
 static t_config_enum_values s_keys_map_TangoShortWalls{
     { "combine", int(TangoShortWalls::Combine) },
-    { "remove",  int(TangoShortWalls::Remove) }
+    { "remove_walls", int(TangoShortWalls::Remove) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoShortWalls)
 
@@ -10216,7 +10216,8 @@ void PrintConfigDef::init_fff_params()
                      "Walls around holes and on top and bottom surfaces are combined instead.");
     def->enum_keys_map = &ConfigOptionEnum<TangoShortWalls>::get_enum_values();
     def->enum_values.push_back("combine");
-    def->enum_values.push_back("remove");
+    // Not "remove", or the list would show the icon param_remove.svg.
+    def->enum_values.push_back("remove_walls");
     // TRN What happens to short walls: see "Short inner walls".
     def->enum_labels.push_back(L("Combine"));
     // TRN What happens to short walls: see "Short inner walls".
