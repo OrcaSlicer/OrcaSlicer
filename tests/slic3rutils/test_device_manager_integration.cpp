@@ -153,7 +153,11 @@ public:
 
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override
     {
-        return feature == "printer_identity" ? identity_read : OrcaPrinterAgent::supports_feature(dev_id, feature);
+        if (feature == "printer_identity")
+            return identity_read;
+        if (feature == "agent_sends_cloud_connect" || feature == "whole_capability_manifest")
+            return m_info.id == ORCA_PRINTER_AGENT_ID;
+        return OrcaPrinterAgent::supports_feature(dev_id, feature);
     }
     bool identity_read{false};
 
@@ -2077,14 +2081,12 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
     using LIGHT = DevLamp::LIGHT_EFFECT;
     const std::vector<PublishedCommand> commands = {
         {"get_version", [](MachineObject& m) { return m.command_get_version(false); }, R"(1 {"info":{"command":"get_version","sequence_id":"#"}})"},
-        {"get_access_code", [](MachineObject& m) { return m.command_get_access_code(); }, R"(0 {"system":{"command":"get_access_code","sequence_id":"#"}})"},
         {"pushall", [](MachineObject& m) { return m.command_request_push_all(true); }, R"(0 {"pushing":{"command":"pushall","push_target":1,"sequence_id":"#","version":1}})"},
         {"clean_print_error", [](MachineObject& m) { return m.command_clean_print_error("subtask-7", 50348038); }, R"(0 {"print":{"command":"clean_print_error","print_error":50348038,"sequence_id":"#","subtask_id":"subtask-7"}})", [](MachineObject& m) { report_fault(m, 50348038); }},
         {"uiop", [](MachineObject& m) { return m.command_clean_print_error_uiop(50348038); }, R"(0 {"system":{"action":"close","command":"uiop","err":"03004006","name":"print_error","sequence_id":"#","source":1,"type":"dialog"}})", [](MachineObject& m) { report_fault(m, 50348038); }},
         {"upgrade_confirm", [](MachineObject& m) { return m.command_upgrade_confirm(); }, R"(0 {"upgrade":{"command":"upgrade_confirm","sequence_id":"#","src_id":1}})"},
         {"consistency_confirm", [](MachineObject& m) { return m.command_consistency_upgrade_confirm(); }, R"(0 {"upgrade":{"command":"consistency_confirm","sequence_id":"#","src_id":1}})",
          [](MachineObject& m) { m.upgrade_consistency_request = true; }},
-        {"upgrade module", [](MachineObject& m) { return m.command_upgrade_module("https://example.com/f.bin", "ams", "01.02.03"); }, R"(0 {"upgrade":{"command":"start","module":"ams","sequence_id":"#","src_id":1,"url":"https://example.com/f.bin","version":"01.02.03"}})"},
         {"skip_objects", [](MachineObject& m) { return m.command_task_partskip({3, 9}); }, R"(1 {"print":{"command":"skip_objects","obj_list":[3,9],"sequence_id":"#"}})"},
         {"stop", [](MachineObject& m) { return m.command_task_abort(); }, R"(1 {"print":{"command":"stop","param":"","sequence_id":"#"}})"},
         {"stop job", [](MachineObject& m) { return m.command_task_cancel("job-42"); }, R"(1 {"print":{"command":"stop","job_id":"job-42","param":"","sequence_id":"#"}})"},
@@ -2098,6 +2100,7 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"set_nozzle_temp", [](MachineObject& m) { return m.command_set_nozzle_new(1, 215); }, R"(1 {"print":{"command":"set_nozzle_temp","extruder_index":1,"sequence_id":"#","target_temp":215}})"},
         {"refresh_nozzle", [](MachineObject& m) { return m.command_refresh_nozzle(); }, R"(1 {"print":{"command":"refresh_nozzle","sequence_id":"#"}})", [](MachineObject& m) { report_capabilities(m, R"({"flags":{"support_refresh_nozzle":true}})"); }},
         {"set_ctt", [](MachineObject& m) { return m.command_set_chamber(45); }, R"(1 {"print":{"command":"set_ctt","ctt_val":45,"sequence_id":"#"}})"},
+        {"set_filament_box_temp", [](MachineObject& m) { return m.command_set_filament_box(0, 50); }, R"(1 {"print":{"command":"set_filament_box_temp","id":0,"sequence_id":"#","temp":50}})"},
         {"set_airflow cooling filter", [](MachineObject& m) {
              REQUIRE(m.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_airflow_control":true,"support_cooling_filter":true}}}})") == 0);
              REQUIRE(m.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"sequence_id":"1","device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]},{"mode":"heating","manual_parts":[],"off_parts":[]}]}}}})") == 0);
@@ -2139,7 +2142,7 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"ledctrl", [](MachineObject& m) { m.GetLamp()->CtrlSetChamberLight(LIGHT::LIGHT_EFFECT_ON); return 0; }, R"(0 {"system":{"command":"ledctrl","interval_time":1000,"led_mode":"on","led_node":"chamber_light","led_off_time":500,"led_on_time":500,"loop_times":1,"sequence_id":"#"}})" "\n" R"(0 {"system":{"command":"ledctrl","interval_time":1000,"led_mode":"on","led_node":"chamber_light2","led_off_time":500,"led_on_time":500,"loop_times":1,"sequence_id":"#"}})", [](MachineObject& m) { REQUIRE(m.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"sequence_id":"31000","lights_report":[{"node":"chamber_light","mode":"off"},{"node":"chamber_light2","mode":"off"}]}})") == 0); }},
         {"select_extruder", [](MachineObject& m) { return m.GetCtrl()->command_select_extruder(1); }, R"(1 {"print":{"command":"select_extruder","extruder_index":1,"sequence_id":"#"}})"},
         {"chamber set_ctt", [](MachineObject& m) { return m.GetChamber()->CtrlSetChamberTemp(40); }, R"(1 {"print":{"command":"set_ctt","ctt_val":40,"sequence_id":"#"}})"},
-        {"ams_reset", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsReset(); }, R"(0 {"print":{"command":"ams_reset","sequence_id":"#"}})"},
+        {"ams_reset", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsReset(); }, R"(0 {"print":{"command":"ams_control","param":"reset","sequence_id":"#"}})"},
         {"ams_filament_drying start", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsStartDryingHour(1, "PETG", 65, 8, true, 40, false); }, R"(0 {"print":{"ams_id":1,"close_power_conflict":false,"command":"ams_filament_drying","cooling_temp":40,"duration":8,"filament":"PETG","humidity":0,"mode":1,"rotate_tray":true,"sequence_id":"#","temp":65}})", report_dryer_unit},
         {"ams_filament_drying stop", [](MachineObject& m) { return m.GetFilaSystem()->CtrlAmsStopDrying(1); }, R"(0 {"print":{"ams_id":1,"close_power_conflict":false,"command":"ams_filament_drying","cooling_temp":0,"duration":0,"filament":"","humidity":0,"mode":0,"rotate_tray":false,"sequence_id":"#","temp":0}})"},
         {"heating protect", [](MachineObject& m) { return m.GetPrintOptions()->command_xcam_control_idelheatingprotect_detector(true); }, R"(0 {"print":{"command":"print_option","idle_heating_protection":1,"sequence_id":"#"}})"},
@@ -3087,7 +3090,7 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
     ingest_bambu_status(rig, bbl, h2c_report());
     ingest_bambu_status(rig, bbl, h2c_report());
 
-    CHECK_FALSE(object.is_opcp());
+    CHECK(object.effective_printer_agent_id() == BBL_PRINTER_AGENT_ID);
 
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
@@ -3155,7 +3158,7 @@ TEST_CASE("The Moonraker agent's tool block translates Klipper's gapped extruder
     MachineObject& object = *rig.object;
     REQUIRE(object.parse_json("lan", MoonrakerOpcp::status(state).dump()) == 0);
 
-    CHECK_FALSE(object.is_opcp());
+    CHECK(object.effective_printer_agent_id() == MOONRAKER_PRINTER_AGENT_ID);
     const DevExtderSystem& tools = *object.GetExtderSystem();
     REQUIRE(tools.GetTotalExtderCount() == 2);
     CHECK(tools.GetExtderById(0)->GetExtId() == 0);

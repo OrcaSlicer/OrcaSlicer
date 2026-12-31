@@ -766,10 +766,21 @@ void MachineObject::revoke_access()
     // UI panels retain this object; revoke its binding without invalidating their pointers.
     access_code.clear();
     m_access_revoked = true;
+    if (m_agent)
+        m_agent->clear_access_code(effective_printer_agent_id(), get_dev_id());
 }
 
 std::string MachineObject::get_access_code() const
 {
+    if (m_access_revoked)
+        return {};
+    if (is_lan_mode_printer())
+        return access_code;
+    if (m_agent) {
+        const std::string code = m_agent->access_code(effective_printer_agent_id(), get_dev_id());
+        if (!code.empty())
+            return code;
+    }
     return access_code;
 }
 
@@ -777,6 +788,8 @@ void MachineObject::set_access_code(std::string code, bool only_refresh)
 {
     this->access_code = code;
     m_access_revoked = false;
+    if (m_agent)
+        m_agent->clear_access_code(effective_printer_agent_id(), get_dev_id());
     if (only_refresh) {
         AppConfig* config = m_manager ? m_manager->get_app_config() : GUI::wxGetApp().app_config;
         if (config) {
@@ -1734,17 +1747,6 @@ int MachineObject::command_get_version(bool with_retry)
     return this->publish_json(j, 1);
 }
 
-int MachineObject::command_get_access_code() {
-    BOOST_LOG_TRIVIAL(info) << "command_get_access_code";
-    const int sequence_id = MachineObject::m_sequence_id++;
-    json j = OPCP::system::get_access_code(sequence_id);
-    m_access_code_requests.insert(sequence_id);
-    const int rc = this->publish_json(j);
-    if (rc != 0)
-        m_access_code_requests.erase(sequence_id);
-    return rc;
-}
-
 void MachineObject::start_status_session()
 {
     m_opcp_unsupported_commands.clear();
@@ -1752,7 +1754,6 @@ void MachineObject::start_status_session()
     // Every agent's report stream is canonical now (including the translated BBL stream), so a
     // new connection starts from an empty merged base for all of them.
     m_opcp_manifest_received = false;
-    m_access_code_requests.clear();
     last_opcp_print_status.clear();
     json none = json::object();
     print_json.diff2all_base_reset(none);
@@ -1819,13 +1820,6 @@ int MachineObject::command_consistency_upgrade_confirm()
         return -1;
     BOOST_LOG_TRIVIAL(info) << "command_consistency_upgrade_confirm";
     json j = OPCP::upgrade::consistency_confirm(MachineObject::m_sequence_id++);
-    return this->publish_json(j);
-}
-
-int MachineObject::command_upgrade_module(std::string url, std::string module_type, std::string version)
-{
-    json j = OPCP::upgrade::start(MachineObject::m_sequence_id++, url, module_type, version);
-
     return this->publish_json(j);
 }
 
@@ -2163,12 +2157,7 @@ int MachineObject::command_set_chamber(int temp)
 
 int MachineObject::command_set_filament_box(int id, int temp)
 {
-    json j;
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["command"]     = "set_filament_box_temp";
-    j["print"]["id"]          = id;
-    j["print"]["temp"]        = temp;
-
+    json j = OPCP::print::set_filament_box_temp(MachineObject::m_sequence_id++, id, temp);
     return this->publish_json(j, 1);
 }
 
@@ -2436,6 +2425,22 @@ int MachineObject::command_ams_refresh_rfid(int ams_id, int slot_id)
         return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
     return command_with_dialog(m_agent->command_ams_refresh_rfid(get_dev_id(), ams_id, slot_id, MachineObject::m_sequence_id++, is_lan_mode_printer()));
+}
+
+int MachineObject::command_get_auto_nozzle_mapping(const json& request, int sequence_id)
+{
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_get_auto_nozzle_mapping(get_dev_id(), request, sequence_id, is_lan_mode_printer()));
+}
+
+int MachineObject::command_ams_switch_firmware(int firmware_idx, int sequence_id, nlohmann::json* out_request)
+{
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_ams_switch_firmware(get_dev_id(), firmware_idx, sequence_id, is_lan_mode_printer(), out_request));
 }
 
 int MachineObject::command_start_camera()
@@ -2891,28 +2896,11 @@ int MachineObject::command_xcam_control(std::string module_name, bool on_off, st
     return this->publish_json(j);
 }
 
-int MachineObject::command_ack_proceed(json& proceed) {
-    if (proceed["command"].empty()) return -1;
-
-    proceed["err_code"] = 0;
-    if (proceed.contains("err_ignored")) {
-        proceed["err_ignored"].push_back(proceed["err_index"]);
-    } else {
-        proceed["err_ignored"] = std::vector<int>{proceed["err_index"]};
-    }
-
-    for (auto& item : proceed["err_ignored"]) {
-        json error_item;
-        error_item["idx"] = item.get<int>();
-        error_item["mode"] = 0;
-        proceed["rm_idx"].push_back(error_item);
-    }
-
-    proceed["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-
-    json j;
-    j["print"] = proceed;
-    return this->publish_json(j);
+int MachineObject::command_ack_proceed(const json& proceed) {
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_ack_proceed(get_dev_id(), proceed, is_lan_mode_printer()));
 }
 
 bool MachineObject::is_timelapse_storage_low(const std::string& storage) const
@@ -2947,41 +2935,12 @@ int MachineObject::command_purification_disable()
     return this->publish_json(j, 1);
 }
 
-int MachineObject::command_dont_remind_next_time(json& mqtt_guard_json)
+int MachineObject::command_dont_remind_next_time(const json& mqtt_guard_json)
 {
-    if (!mqtt_guard_json.contains("command") ||
-        !mqtt_guard_json.contains("err_index") ||
-        mqtt_guard_json["err_index"].empty()) return -1;
-
-    json j;
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-
-    try {
-        j["print"]["command"] = mqtt_guard_json["command"].get<std::string>();
-        int err_index = mqtt_guard_json["err_index"].get<int>();
-
-        if (mqtt_guard_json.contains("err_ignored") &&
-            mqtt_guard_json["err_ignored"].is_array()) {
-            j["print"]["err_ignored"] = mqtt_guard_json["err_ignored"];
-            j["print"]["err_ignored"].push_back(err_index);
-        } else {
-            j["print"]["err_ignored"] = std::vector<int>{err_index};
-        }
-
-        for (auto& item : j["print"]["err_ignored"]) {
-            if (!item.is_number_integer()) continue;
-
-            json item_json;
-            item_json["idx"] = item.get<int>();
-            item_json["mode"] = 1; // 1-next time ignore, 2-always ignore
-            j["print"]["rm_idx"].push_back(item_json);
-        }
-    } catch (const json::exception& e) {
-        BOOST_LOG_TRIVIAL(error) << "JSON parsing error in command_dont_remind_next_time: " << e.what();
-        return -1;
-    }
-
-    return this->publish_json(j, 1);
+    if (!m_agent) return -1;
+    if (!m_agent->owns_agent(printer_agent_id))
+        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    return command_with_dialog(m_agent->command_dont_remind_next_time(get_dev_id(), mqtt_guard_json, is_lan_mode_printer()));
 }
 
 int MachineObject::command_xcam_control_ai_monitoring(bool on_off, std::string lvl)
@@ -3172,7 +3131,6 @@ void MachineObject::reset()
 {
     BOOST_LOG_TRIVIAL(trace) << "reset dev_id=" << dev_id;
     m_opcp_notices = {};
-    m_access_code_requests.clear();
     last_update_time = std::chrono::system_clock::now();
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
     m_push_count = 0;
@@ -4166,30 +4124,11 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
         raw = json::parse(payload, nullptr, false);
     }
 
-    // Preserve a get_access_code reply's credential privately before stripping the field from the
-    // payload, so it can never enter stored status state or logs. Only a successful reply is used.
+    // A credential an agent's own command reply carried must never enter stored status state or logs.
     if (!raw.is_discarded() && raw.is_object()) {
         if (const auto system_it = raw.find("system");
-            system_it != raw.end() && system_it->is_object()) {
-            const auto command_it = system_it->find("command");
-            if (command_it != system_it->end() && command_it->is_string() &&
-                command_it->get_ref<const std::string&>() == "get_access_code") {
-                const int sequence_id = opcp_reply_sequence_id(*system_it);
-                // Only a reply correlated with a request this app sent may supply credentials;
-                // unsolicited replies on the report topic (including compatible pass-through) are ignored.
-                const bool pending = sequence_id >= 0 && m_access_code_requests.erase(sequence_id) != 0;
-                const auto result_it = system_it->find("result");
-                const bool failed = result_it != system_it->end() &&
-                                    (!result_it->is_number_integer() || !OPCP::reply_succeeded(*system_it));
-                const auto code_it = system_it->find("access_code");
-                if (pending && !failed && code_it != system_it->end() && code_it->is_string()) {
-                    const std::string code = code_it->get<std::string>();
-                    if (!code.empty())
-                        set_access_code(code);
-                }
-            }
+            system_it != raw.end() && system_it->is_object())
             system_it->erase("access_code");
-        }
     }
 #ifdef ORCA_NETWORK_DEBUG
     BOOST_LOG_TRIVIAL(info) << "parse_json: payload = "
@@ -6678,11 +6617,6 @@ std::string MachineObject::effective_printer_agent_id() const
     return !printer_agent_id.empty() ? printer_agent_id : m_manager ? m_manager->get_current_printer_agent_id() : std::string();
 }
 
-bool MachineObject::is_opcp() const
-{
-    return effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID;
-}
-
 bool MachineObject::print_error_is_fault() const
 {
     constexpr uint32_t opcp_cancel_code = 0x0300400C;
@@ -6795,7 +6729,7 @@ void MachineObject::apply_capability_manifest(const json& info)
     // An OPCP manifest is sent whole, so each one replaces every flag read here: one it leaves out or
     // sends as null is unknown, which opens no gate and reads as off (OPCP 04, Capability flags).
     // Another agent's report changes only the flags it carries.
-    const bool        replace          = is_opcp();
+    const bool        replace          = printer_supports_feature("whole_capability_manifest");
     m_opcp_manifest_received           = true;
     static const json none             = json::object();
     const auto        capabilities_it  = info.find("capabilities");

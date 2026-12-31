@@ -894,9 +894,6 @@ const std::map<std::string, Handler>& commands()
         {"print.set_nozzle_temp", set_nozzle_temp},
         {"print.stop", [](const PrinterState&, const json&) { return act(Kind::print_action, "cancel"); }},
         {"pushing.pushall", [](const PrinterState&, const json&) { return act(Kind::report); }},
-        // The status stream pushes by itself.
-        {"pushing.start", [](const PrinterState&, const json&) { return act(Kind::done); }},
-        {"system.get_access_code", [](const PrinterState&, const json&) { return act(Kind::access_code); }},
         {"system.ledctrl", ledctrl},
         {"system.uiop", close_dialog},
     };

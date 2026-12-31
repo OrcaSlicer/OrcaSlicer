@@ -164,9 +164,6 @@ private:
     std::string dev_name;
     std::string dev_ip;
     std::string access_code;
-    // Sequence ids of outstanding system.get_access_code requests; only a reply matching one may
-    // supply a credential, so unsolicited replies on the report topic are ignored.
-    std::set<int> m_access_code_requests;
     std::string ca_file;
     bool m_access_revoked = false;
 
@@ -439,9 +436,6 @@ public:
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent. Every agent reports in OPCP, so
-    // this tells connections apart, never what a report means.
-    [[nodiscard]] bool is_opcp() const;
     // The agent this printer belongs to: its own, or for a machine saved before agent ids existed, the
     // agent that connects it now. Empty when neither is known.
     [[nodiscard]] std::string effective_printer_agent_id() const;
@@ -1007,19 +1001,17 @@ public:
     [[nodiscard]] bool error_dialog_command_allowed(uint32_t error_code) const;
     int command_set_printer_nozzle(std::string nozzle_type, float diameter);
     int command_set_printer_nozzle2(int id, std::string nozzle_type, float diameter);
-    int command_get_access_code();
     int command_start_camera();
-    int command_ack_proceed(nlohmann::json& proceed);
+    int command_ack_proceed(const nlohmann::json& proceed);
     // Whether the user may stop the chamber-air purification an OPCP printer runs after a print: it
     // reports stage 66 and lists print.close_air_filt (OPCP 05, print.close_air_filt).
     bool can_skip_air_purification() const;
     int command_purification_disable();
-    int command_dont_remind_next_time(nlohmann::json& mqtt_guard_json);
+    int command_dont_remind_next_time(const nlohmann::json& mqtt_guard_json);
 
     /* command upgrade */
     int command_upgrade_confirm();
     int command_consistency_upgrade_confirm();
-    int command_upgrade_module(std::string url, std::string module_type, std::string version);
 
     /* control apis */
     int command_xyz_abs();
@@ -1167,6 +1159,8 @@ public:
     int command_ams_calibrate(int ams_id);
     int command_ams_filament_settings(int ams_id, int slot_id, std::string filament_id, std::string setting_id, std::string tray_color, std::string tray_type, int nozzle_temp_min, int nozzle_temp_max, const std::vector<std::string>& tray_colors = {}, int tray_ctype = 2);
     int command_ams_refresh_rfid(int ams_id, int slot_id);
+    int command_get_auto_nozzle_mapping(const nlohmann::json& request, int sequence_id);
+    int command_ams_switch_firmware(int firmware_idx, int sequence_id, nlohmann::json* out_request = nullptr);
     int command_ams_control(std::string action);
     int command_ams_drying_stop();
 

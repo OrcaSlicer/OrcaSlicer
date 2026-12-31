@@ -1011,6 +1011,19 @@ bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const 
     return m_printer_agent->supports_feature(dev_id, feature);
 }
 
+std::string NetworkAgent::access_code(const std::string& expected_agent_id, const std::string& dev_id) const
+{
+    if (!owns_agent(expected_agent_id) || !m_printer_agent)
+        return {};
+    return m_printer_agent->access_code(dev_id);
+}
+
+void NetworkAgent::clear_access_code(const std::string& expected_agent_id, const std::string& dev_id)
+{
+    if (owns_agent(expected_agent_id) && m_printer_agent)
+        m_printer_agent->clear_access_code(dev_id);
+}
+
 bool NetworkAgent::set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
                                        const std::string& reported_model)
 {
@@ -1032,6 +1045,34 @@ int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int s
 {
     if (m_printer_agent)
         return m_printer_agent->command_ams_refresh_rfid(dev_id, ams_id, slot_id, sequence_id, lan_mode);
+    return -1;
+}
+
+int NetworkAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_get_auto_nozzle_mapping(dev_id, request, sequence_id, lan_mode);
+    return -1;
+}
+
+int NetworkAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_ams_switch_firmware(dev_id, firmware_idx, sequence_id, lan_mode, out_request);
+    return -1;
+}
+
+int NetworkAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_ack_proceed(dev_id, proceed, lan_mode);
+    return -1;
+}
+
+int NetworkAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
+{
+    if (m_printer_agent)
+        return m_printer_agent->command_dont_remind_next_time(dev_id, mqtt_guard_json, lan_mode);
     return -1;
 }
 

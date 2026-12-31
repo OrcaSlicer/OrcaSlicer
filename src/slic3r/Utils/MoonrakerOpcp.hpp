@@ -134,7 +134,7 @@ struct Action {
         print_action,    // POST /printer/print/<script>: pause, resume, cancel
         emergency_stop,
         dismiss_error,
-        report, version, capabilities, access_code
+        report, version, capabilities
     } kind = Kind::unsupported;
     std::string         script;
     std::string         recover;

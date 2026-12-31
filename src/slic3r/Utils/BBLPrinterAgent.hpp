@@ -104,6 +104,10 @@ public:
     // Communication
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode) override;
+    int command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode) override;
+    int command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr) override;
+    int command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode) override;
+    int command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode) override;
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
     int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
     int command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
@@ -195,6 +199,8 @@ public:
         return command != "print.emergency_stop" && command != "print.motors_off";
     }
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
+    std::string access_code(const std::string& dev_id) const override;
+    void clear_access_code(const std::string& dev_id) override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
     FilamentSyncMode get_filament_sync_mode() const override;
 
@@ -255,7 +261,7 @@ public:
 
 private:
     // why: the lan/cloud DECISION stays machine-side; keep this mechanical branch in sync with publish_json.
-    int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode);
+    int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos = 0);
 
     struct BblErrorLookupState;
     void install_cloud_message_callback();

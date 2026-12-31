@@ -2781,12 +2781,6 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
             return std::vector<std::string>{answer.dump()};
         });
         break;
-    case Kind::access_code: {
-        nlohmann::json answer           = MoonrakerOpcp::reply(request, 0);
-        answer["system"]["access_code"] = snapshot_device_info().api_key;
-        router.deliver(answer.dump());
-        break;
-    }
     }
     return BAMBU_NETWORK_SUCCESS;
 }

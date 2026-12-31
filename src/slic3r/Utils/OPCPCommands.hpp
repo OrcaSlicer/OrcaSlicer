@@ -44,12 +44,9 @@ json delete_print_history_all(int sequence_id);
 
 namespace pushing {
 json pushall(int sequence_id);
-// `command` is "start" or "stop".
-json pushing(int sequence_id, const std::string& command);
 } // namespace pushing
 
 namespace system {
-json get_access_code(int sequence_id);
 // Closes the print-error dialog for `print_error` on the printer's screen.
 json close_print_error_dialog(int sequence_id, uint32_t print_error);
 json ledctrl(int sequence_id, const std::string& led_node, const std::string& led_mode, int on_time, int off_time, int loops, int interval);
@@ -65,7 +62,6 @@ json ext_cmd(int sequence_id, const std::string& name, const std::string& action
 namespace upgrade {
 json upgrade_confirm(int sequence_id);
 json consistency_confirm(int sequence_id);
-json start(int sequence_id, const std::string& url, const std::string& module, const std::string& version);
 } // namespace upgrade
 
 namespace print {
@@ -91,6 +87,7 @@ json nozzle_rack_move(int sequence_id, const std::string& rack_id, const std::st
 json nozzle_rack_read(int sequence_id, const std::string& rack_id, std::optional<int> position_id = std::nullopt);
 json nozzle_rack_confirm(int sequence_id, const std::string& rack_id, std::optional<int> position_id = std::nullopt);
 json set_chamber_temp(int sequence_id, int temp);
+json set_filament_box_temp(int sequence_id, int id, int temp);
 json select_extruder(int sequence_id, int extruder_index);
 json set_extrusion_length(int sequence_id, int extruder_index, int length);
 json print_speed(int sequence_id, int level);
@@ -102,7 +99,6 @@ json ams_user_setting(int sequence_id, bool startup_read_option, bool tray_read_
 // `action` is one of "resume", "reset", "pause", "done", "abort".
 json ams_control(int sequence_id, const std::string& action);
 json auto_stop_ams_dry(int sequence_id);
-json ams_reset(int sequence_id);
 json ams_filament_drying(int sequence_id,
                          int ams_id,
                          int mode,

@@ -428,7 +428,7 @@ download behavior and error actions.
 
 When an agent reports a connection, the device layer sends requests of its own through the same funnel:
 a full status push and the firmware versions when the local-connect callback reports a LAN connection
-up, and the access code as well when the printer-connected callback reports a cloud subscription. The
+up. The Bambu agent requests the printer's access code itself when its cloud connection comes up. The
 Orca agent reports only the LAN event, so a printer it reaches through the Cloud receives none of these.
 
 The typed `command_*` methods are the application-facing convenience layer. The six generic defaults
@@ -459,9 +459,15 @@ existing behavior is vendor-specific or has no portable implementation:
 - AMS RFID refresh;
 - AMS calibration;
 - AMS tray selection;
-- camera start.
+- camera start;
+- printer-side auto nozzle mapping;
+- AMS firmware switching;
+- error-dialog proceed and next-time suppression.
 
 The methods remain on the common interface so an agent that supports them can override them explicitly.
+Only the Bambu agent implements printer-side auto nozzle mapping, AMS firmware switching, and the
+error-dialog proceed and next-time suppression; the other agents refuse them. The four AMS and camera
+commands above are exposed to Python plugins; these four Bambu-only methods are C++-only.
 
 An agent refuses a request it cannot carry with one of two codes in the Orca range:
 `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` (−7010) when it has no translation for the command, and
@@ -824,8 +830,8 @@ including agent metadata, printer connection, discovery callbacks, and the two m
 Methods that are meaningful only to a particular printer are optional overrides where the C++ base
 class provides a default.
 
-All ten `command_*` methods are available in the Python binding and in the trampoline. Their override
-status is intentionally optional:
+The ten `command_*` methods exposed to plugins are available in the Python binding and in the trampoline.
+Their override status is intentionally optional:
 
 - the six generic commands use the C++ default when Python does not override them;
 - the four vendor-specific commands return `NOT_SUPPORTED` unless Python supplies an implementation;
@@ -912,12 +918,12 @@ is higher. The agent reports the boolean as false once the printer no longer has
 `MoonrakerPrinterAgent` reads `min` from the heater's section of Klipper's configuration on connecting,
 since Klipper refuses a lower target.
 
-An agent for a printer with heated filament boxes whose target temperature is set directly, such as the
-Qidi Box, can report them in the optional `print.filament_box_heaters` array of
-`{ "id", "temp", "target", "max" }` objects, one per box, with integer values. The Device tab shows a
-temperature control for the first one below the chamber's while it is reported, and sends
-`{ "print": { "command": "set_filament_box_temp", "id": <id>, "temp": <target> } }`, where 0 turns the
-heater off. `QidiPrinterAgent` reports only the first Qidi Box.
+A Printer with heated filament boxes whose target temperature is set directly, such as the Qidi Box,
+reports them in the OPCP status field `print.filament_box_heaters` as `{ "id", "temp", "target", "max" }`
+objects, one per box, with integer values, and the Device tab sets a target with OPCP
+`print.set_filament_box_temp`. The Device tab shows a temperature control for the first one below the
+chamber's while it is reported; a target of 0 turns the heater off. `QidiPrinterAgent` reports only the
+first Qidi Box.
 
 An agent for a printer with several toolheads that are not a Bambu `DevExtderSystem`, such as a Klipper
 toolchanger, can report them in the optional `print.toolheads` object, which `DevAgentToolheads` parses

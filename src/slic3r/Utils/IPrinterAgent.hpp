@@ -245,6 +245,9 @@ public:
     // Legacy agents keep their existing behavior unless they override these.
     virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
     virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
+    // A credential the agent fetched through its own protocol for a printer, empty when it has none.
+    virtual std::string access_code(const std::string& /*dev_id*/) const { return {}; }
+    virtual void clear_access_code(const std::string& /*dev_id*/) {}
     // Seeds the trusted model identity from discovery/connection setup so the agent can load the
     // matching printer profile (camera/file transport, model-specific gates).
     virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}
@@ -284,6 +287,14 @@ public:
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_get_auto_nozzle_mapping(std::string, const nlohmann::json&, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ams_switch_firmware(std::string, int, int, bool, nlohmann::json* = nullptr)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ack_proceed(std::string, const nlohmann::json&, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_dont_remind_next_time(std::string, const nlohmann::json&, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_start_camera(std::string)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }

@@ -3487,11 +3487,9 @@ TEST_CASE("A dismissed error does not come back", "[MoonrakerPrinterAgent][Comma
 TEST_CASE("Pushall, version and capabilities are answered", "[MoonrakerPrinterAgent][Command]")
 {
     CommandFixture f;
-    f.agent->set_access_code("access-code");
     const std::size_t before = f.inbox.size();
 
-    // A stream that reports by itself has nothing to start, and the manifest had not changed.
-    REQUIRE(f.send("pushing", {{"command", "start"}}) == BAMBU_NETWORK_SUCCESS);
+    // A stream that reports by itself, and the manifest had not changed.
     REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
     const std::size_t manifest = f.wait_for(is_manifest, before);
     const std::size_t status   = f.wait_for(is_status, manifest);
@@ -3507,10 +3505,6 @@ TEST_CASE("Pushall, version and capabilities are answered", "[MoonrakerPrinterAg
     const nlohmann::json capabilities = f.ask("info", {{"command", "get_capabilities"}});
     CHECK(manifest_with_tools({"T0"})(capabilities));
     CHECK(capabilities.at("info").at("result") == 0);
-
-    nlohmann::json access_code              = reply_to(5, "system", "get_access_code", 0);
-    access_code.at("system")["access_code"] = "access-code";
-    CHECK(f.ask("system", {{"command", "get_access_code"}}) == access_code);
 
     const auto unasked = std::count_if(f.inbox.begin() + static_cast<std::ptrdiff_t>(before), f.inbox.end(), [](const auto& message) {
         const nlohmann::json parsed = nlohmann::json::parse(message.second);
