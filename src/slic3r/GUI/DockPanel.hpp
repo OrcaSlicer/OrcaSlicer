@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WebPanel.hpp"
+#include "Widgets/WebHosting.hpp"
 
 #include <functional>
 #include <optional>
@@ -30,12 +31,14 @@ public:
               CloseHandler       on_destroyed);
     ~DockPanel() override;
 
+    // Postponed until a running hook has returned.
+    bool Destroy() override;
+
     // Main thread only.
     void push_message(const nlohmann::json& data);
     // Fires on_close, then removes the pane.
     void request_close();
-    // Removes the pane without on_close, for plugin unload. Destroys at once: unload always comes from
-    // the host, never from this panel's own callbacks.
+    // Removes the pane without on_close, for plugin unload.
     void destroy_silently();
     // Fires on_close at most once; also run by the pane's own close button.
     void fire_close();
@@ -47,11 +50,12 @@ protected:
 private:
     void remove_pane();
 
-    std::string    m_html;
-    bool           m_closing{false};
-    MessageHandler m_on_message;
-    CloseHandler   m_on_close;
-    CloseHandler   m_on_destroyed;
+    std::string             m_html;
+    bool                    m_closing{false};
+    MessageHandler          m_on_message;
+    CloseHandler            m_on_close;
+    CloseHandler            m_on_destroyed;
+    web_hosting::HookRunner m_hooks{*this};
 };
 
 }} // namespace Slic3r::GUI

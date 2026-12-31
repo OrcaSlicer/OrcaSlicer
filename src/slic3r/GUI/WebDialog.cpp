@@ -86,6 +86,20 @@ WebDialog::~WebDialog()
         m_on_destroyed();
 }
 
+bool WebDialog::Destroy()
+{
+    if (m_hooks.postpone_destroy()) {
+        // EndModal() does not end the loop of a dialog that is already hidden.
+        if (!IsModal())
+            Hide();
+        return true;
+    }
+    // Destroying the window does not end ShowModal().
+    if (IsModal())
+        EndModal(wxID_CANCEL);
+    return WebViewHostDialog::Destroy();
+}
+
 void WebDialog::post_message(WebDialog* dialog, const nlohmann::json& data)
 {
     if (dialog != nullptr && dialog->is_open())
@@ -103,12 +117,8 @@ void WebDialog::destroy_silently(WebDialog* dialog)
     if (dialog == nullptr)
         return;
 
-    // Forced plugin teardown must not invoke Python close callbacks. End a modal
-    // loop first, otherwise destroying the window can leave ShowModal() running.
-    if (dialog->IsModal()) {
-        dialog->m_open = false;
-        dialog->EndModal(wxID_CANCEL);
-    }
+    // Forced plugin teardown must not invoke Python close callbacks.
+    dialog->m_open = false;
     dialog->Destroy();
 }
 
@@ -154,7 +164,7 @@ void WebDialog::on_script_message(const nlohmann::json& payload)
         const nlohmann::json data = payload.contains("data") ? payload["data"] : nlohmann::json();
         if (kind == "message") {
             if (m_on_message)
-                m_on_message(data);
+                m_hooks.run(m_on_message, data);
         } else if (kind == "submit") {
             finish(true, data);
         } else if (kind == "close") {
@@ -219,7 +229,7 @@ void WebDialog::fire_submit(const nlohmann::json& data)
 {
     if (m_on_submit) {
         SubmitHandler cb = std::move(m_on_submit);
-        cb(data);
+        m_hooks.run(cb, data);
     }
 }
 
@@ -231,7 +241,7 @@ void WebDialog::fire_close()
     if (m_on_close) {
         CloseHandler cb = m_on_close;
         m_on_close      = nullptr;
-        cb();
+        m_hooks.run(cb);
     }
 }
 

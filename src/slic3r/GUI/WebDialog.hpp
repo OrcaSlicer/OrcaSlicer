@@ -1,6 +1,7 @@
 #ifndef slic3r_GUI_WebDialog_hpp_
 #define slic3r_GUI_WebDialog_hpp_
 
+#include "Widgets/WebHosting.hpp"
 #include "Widgets/WebViewHostDialog.hpp"
 
 #include <functional>
@@ -52,6 +53,9 @@ public:
               long               wx_style = wxSYSTEM_MENU | wxCAPTION | wxCLOSE_BOX | wxMAXIMIZE_BOX | wxRESIZE_BORDER);
     ~WebDialog() override;
 
+    // Postponed until a running hook has returned.
+    bool Destroy() override;
+
     static void post_message(WebDialog* dialog, const nlohmann::json& data);
     static void request_close(WebDialog* dialog);
     static void destroy_silently(WebDialog* dialog);
@@ -95,6 +99,7 @@ private:
     SubmitHandler                 m_on_submit;
     CloseHandler                  m_on_close;
     CloseHandler                  m_on_destroyed;
+    web_hosting::HookRunner       m_hooks{*this};
 };
 
 }} // namespace Slic3r::GUI
