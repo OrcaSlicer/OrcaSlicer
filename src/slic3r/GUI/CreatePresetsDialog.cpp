@@ -397,17 +397,6 @@ static wxGridSizer* create_grid_sizer(wxWindow *parent, int cols = 3)
     return grid;
 }
 
-static void fit_scrolled_list(wxScrolledWindow *list, const wxSize &limit)
-{
-    wxSize size = list->GetSizer()->GetMinSize();
-    if (size.y > limit.y) size.x += std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, list));
-    if (size.x > limit.x) size.y += std::max(0, wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, list));
-    size.DecTo(limit);
-    list->SetMinSize(size);
-    list->SetMaxSize(size);
-    list->SetSize(size);
-}
-
 static StaticLine* create_section_title(wxWindow *parent, const wxString &label)
 {
     StaticLine *title = new StaticLine(parent, false, label);
@@ -787,6 +776,42 @@ static void adjust_dialog_in_screen(DPIDialog* dialog) {
     if (pos_x != dialog_x || pos_y != dialog_y) { dialog->SetPosition(wxPoint(dialog_x, dialog_y)); }
 }
 
+// Resizes the list to fit its content (up to `limit`), then refits the dialog. limit.y = -1 uses the available screen height.
+static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize limit)
+{
+    dialog->Freeze();
+
+    // Panels inside the list keep the minimum size of their previous content until they are fitted again
+    for (wxWindow *child : list->GetChildren())
+        if (wxSizer *sizer = child->GetSizer())
+            sizer->SetSizeHints(child);
+
+    if (limit.y < 0) {
+        const int rest_of_dialog = dialog->GetSize().GetHeight() - list->GetSize().GetHeight() + dialog->FromDIP(12);
+        limit.y = wxGetDisplaySize().GetHeight() - dialog->FromDIP(100) - rest_of_dialog;
+    }
+
+    // Room for a scrollbar is added only when that scrollbar will show
+    wxSize size = list->GetSizer()->GetMinSize();
+    if (size.y > limit.y) size.x += std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, list));
+    if (size.x > limit.x) size.y += std::max(0, wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, list));
+    size.DecTo(limit);
+    list->SetMinSize(size);
+    list->SetMaxSize(size);
+    list->SetSize(size);
+
+    // The same goes for a page between the list and the dialog
+    for (wxWindow *page = list->GetParent(); page && page != dialog; page = page->GetParent())
+        if (wxSizer *sizer = page->GetSizer())
+            sizer->SetSizeHints(page);
+
+    dialog->Layout();
+    dialog->Fit();
+    dialog->Refresh();
+    adjust_dialog_in_screen(dialog);
+    dialog->Thaw();
+}
+
 CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
 	: DPIDialog(parent ? parent : nullptr, wxID_ANY, _L("Create Filament"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX | wxCENTRE | wxRESIZE_BORDER)
 {
@@ -999,7 +1024,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_type_item()
         }
         m_scrolled_preset_panel->SetSizerAndFit(m_scrolled_sizer);
 
-        update_dialog_size();
+        update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
         e.Skip();
     });
 
@@ -1119,7 +1144,7 @@ wxBoxSizer *CreateFilamentPresetDialog::create_filament_preset_item()
         m_scrolled_preset_panel->SetSizerAndFit(m_scrolled_sizer);
         m_scrolled_preset_panel->Thaw();
 
-        update_dialog_size();
+        update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
         e.Skip();
     });
 
@@ -1437,7 +1462,7 @@ void CreateFilamentPresetDialog::select_curr_radiobox(std::vector<std::pair<Radi
             radiobox_list[i].first->SetValue(false);
         }
     }
-    update_dialog_size();
+    update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
 }
 
 wxString CreateFilamentPresetDialog::curr_create_filament_type()
@@ -1602,26 +1627,6 @@ void CreateFilamentPresetDialog::get_all_visible_printer_name()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " entry, and visible printer is: " << printer_preset.name;
     }
 
-}
-
-void CreateFilamentPresetDialog::update_dialog_size()
-{
-    this->Freeze();
-
-    m_filament_preset_panel->SetSizerAndFit(m_filament_presets_sizer);
-
-    // The list may use the screen height left over by the rest of the dialog
-    int max_available_height   = wxGetDisplaySize().GetHeight() - FromDIP(100);
-    int other_parts_height     = GetSize().GetHeight() - m_scrolled_preset_panel->GetSize().GetHeight() + FromDIP(12);
-    int max_safe_scroll_height = max_available_height - other_parts_height;
-
-    fit_scrolled_list(m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), max_safe_scroll_height));
-
-    Layout();
-    Fit();
-    Refresh();
-    adjust_dialog_in_screen(this);
-    this->Thaw();
 }
 
 template<typename T>
@@ -2403,16 +2408,7 @@ void CreatePrinterPresetDialog::generate_process_presets_data(std::vector<Preset
 
 void CreatePrinterPresetDialog::update_preset_list_size()
 {
-    m_scrolled_preset_window->Freeze();
-    m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1));
-    m_preset_template_panel->SetSizerAndFit(m_filament_sizer);
-    fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
-    m_page2->SetSizerAndFit(m_page2_sizer);
-    Layout();
-    Fit();
-    Refresh();
-    adjust_dialog_in_screen(this);
-    m_scrolled_preset_window->Thaw();
+    update_dialog_size(this, m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
 }
 
 std::string CreatePrinterPresetDialog::get_printer_vendor() const
@@ -2679,8 +2675,8 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_preset_template_panel = new wxPanel(m_scrolled_preset_window);
     m_preset_template_panel->SetSize(wxSize(-1, -1));
     m_preset_template_panel->SetBackgroundColour(*wxWHITE);
-    m_preset_template_panel->SetMinSize(wxSize(FromDIP(660), -1));
     m_filament_sizer              = new wxBoxSizer(wxVERTICAL);
+    m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1)); // at least 660, wider if the lists need it
 
     auto create_title = [this](const wxString title, std::vector<std::pair<LabeledCheckBox*, Preset*>>& profile_pair){
         auto* list = &profile_pair;
@@ -3902,14 +3898,7 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
                 m_serial_text->SetLabel(_L("Only printer names with changed process presets will be displayed,\nand all user process presets in each printer name you select will be exported as a ZIP archive."));
             }
             
-            m_presets_window->Layout();
-            m_presets_window->Fit();
-            fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
-            this->SetSizerAndFit(m_main_sizer);
-            Layout();
-            Fit();
-            Refresh();
-            adjust_dialog_in_screen(this);
+            update_dialog_size(this, m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
             this->Thaw();
         } else {
             radiobox_list[i].first->SetValue(false);
@@ -4517,19 +4506,10 @@ void EditFilamentPresetDialog::update_preset_tree()
         m_note_text->Hide();
     }
 
-    m_preset_tree_panel->SetSizerAndFit(m_preset_tree_sizer);
     // A short tree is widened to the note shown under it
-    const int note_width = m_note_text->GetSize().GetWidth();
-    if (m_preset_tree_panel->GetSize().GetWidth() < note_width)
-        m_preset_tree_panel->SetMinSize(wxSize(note_width, -1));
-    fit_scrolled_list(m_preset_tree_window, FromDIP(wxSize(1000, 400)));
-    this->SetSizerAndFit(m_main_sizer);
-
-    this->Layout();
-    this->Fit();
-    this->Refresh();
+    m_preset_tree_sizer->SetMinSize(wxSize(m_note_text->GetSize().GetWidth(), -1));
     wxGetApp().UpdateDlgDarkUI(this);
-    adjust_dialog_in_screen(this);
+    update_dialog_size(this, m_preset_tree_window, FromDIP(wxSize(1000, 400)));
     this->Thaw();
 }
 

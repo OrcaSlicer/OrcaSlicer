@@ -67,7 +67,6 @@ private:
     void          get_filament_presets_by_machine();
     void          get_all_filament_presets();
     void          get_all_visible_printer_name();
-    void          update_dialog_size();
     template<typename T>
     void          sort_printer_by_nozzle(std::vector<std::pair<std::string, T>> &printer_name_to_filament_preset);
 
