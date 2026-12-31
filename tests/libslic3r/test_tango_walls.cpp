@@ -370,6 +370,17 @@ TEST_CASE("Tango outer walls keep their width past the ribs of a thin part", "[T
     CHECK(double(most - least) < 0.05 * double(plate.params.outer.nominal));
 }
 
+TEST_CASE("Tango outer walls change their width at the ribs of a thin part unless they are to be steady", "[TangoWalls]")
+{
+    TangoWallsParams params = default_params();
+    params.steady_outer_wall = false;
+    Polygons parts{ box(0., 0., 40., 1.018) };
+    for (const double x : { 16., 20., 24. })
+        parts.push_back(box(x - 0.95, 0.5, x + 0.95, 3.));
+    const auto [least, most] = outer_widths(generate_tango_walls(union_ex(parts), params), 15., 25.);
+    CHECK(double(most - least) > 0.2 * double(params.outer.nominal));
+}
+
 TEST_CASE("Tango outer walls keep their width past a wider place with inner walls", "[TangoWalls]")
 {
     // The outer walls leave room for the inner ones on both sides of it.
@@ -1202,6 +1213,18 @@ TEST_CASE("Tango leaves out a step shallower than the thinnest part", "[TangoWal
     CHECK(open == lines);
 }
 
+// A long tip gets a line of its own.
+TEST_CASE("Tango prints no stub at a sharp tip, however thin a part it prints", "[TangoWalls]")
+{
+    const double min_feature = GENERATE(0.03, 0.09, 0.157);
+    const double half_tip    = GENERATE(1., 1.5, 2., 3.);
+    CAPTURE(min_feature, half_tip);
+    TangoWallsParams params = default_params();
+    params.min_feature = scaled<coord_t>(min_feature);
+    const ExPolygons part{ ExPolygon({ Point::new_scale(0., -half_tip), Point::new_scale(12., 0.), Point::new_scale(0., half_tip) }) };
+    for_each_wall(generate_tango_walls(part, params), [](const Arachne::ExtrusionLine &line) { CHECK((line.is_closed || unscaled(double(line.getLength())) > 1.2)); });
+}
+
 TEST_CASE("Tango prints a stub that leaves a stem at an angle", "[TangoWalls]")
 {
     const double stem = GENERATE(0.6, 0.8, 1.);
@@ -1783,11 +1806,13 @@ double covered_area(const TangoWalls &walls)
     return area_mm2(union_ex(out));
 }
 
-void shape_corners(TangoWalls &walls, const ExPolygons &part, TangoCornerType type, bool outer_walls, const TangoWallsParams &params = tango_params(4))
+void shape_corners(TangoWalls &walls, const ExPolygons &part, TangoCornerType type, bool outer_walls, const TangoWallsParams &params = tango_params(4),
+                   double infill_depth = 2.4)
 {
     TangoCorners corners;
-    corners.type        = type;
-    corners.outer_walls = outer_walls;
+    corners.type         = type;
+    corners.outer_walls  = outer_walls;
+    corners.infill_depth = scaled<double>(infill_depth);
     shape_inner_corners(walls.walls, walls.inner_area, walls.gaps, part, corners, params);
 }
 
@@ -1954,6 +1979,11 @@ TEST_CASE("Tango keeps the corners at narrow strips of infill sharp if it may ch
     const Point corner = Point::new_scale(13., 4.);
     CHECK(bends_near(walls, 2, corner, 2.) == bends_near(sharp, 2, corner, 2.));
     CHECK(bends_near(round, 2, corner, 2.).size() > bends_near(sharp, 2, corner, 2.).size());
+
+    // With less infill asked for, they are round too.
+    TangoWalls shallow = sharp;
+    shape_corners(shallow, part, TangoCornerType::Auto, false, tango_params(4), 0.4);
+    CHECK(bends_near(shallow, 2, corner, 2.) == bends_near(round, 2, corner, 2.));
 }
 
 TEST_CASE("Tango curves leave no hole for a line of gap fill beside a thin arm", "[TangoWalls]")

@@ -10,9 +10,12 @@ extrusions. Its settings:
 | Setting | Meaning |
 |---|---|
 | `tango_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
+| `initial_layer_min_bead_width` | The narrowest line on the first layer, shared with Arachne. A line that holds on to the bed has to be wider |
 | `tango_max_line_width` | The widest line, as a percentage of the nozzle diameter |
+| `tango_min_feature_size` | The thinnest part that is printed, as a percentage of the nozzle diameter |
 | `tango_corner_type` | Whether walls turn around inner corners at a point, along an arc or along a chamfer, or along an arc only where infill is behind them |
 | `tango_corner_walls` | Whether that applies to the inner walls only, or also to the outer wall |
+| `tango_corner_infill_depth` | How deep the infill behind a corner has to be for `automatic` to round it, as a percentage of the nozzle diameter |
 | `tango_fill_narrow_spaces` | Whether wider walls and gap infill close the narrow space inside the walls, or infill gets it |
 | `tango_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 | `tango_max_surface_gap_fill_width` | The same limit where the strip is on a top or bottom surface |
@@ -20,6 +23,7 @@ extrusions. Its settings:
 | `tango_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `tango_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 | `tango_short_inner_walls` | Whether the shorter ones are combined with a longer one or removed |
+| `tango_steady_outer_wall` | Whether the outer wall keeps its width where the thickness of a part changes for a short way |
 
 `TangoWalls.cpp` holds the geometry: `generate_tango_walls()` takes an outline and returns the walls, the area
 inside them and the gaps that are left. `shape_inner_corners()` can round their corners, `join_short_walls()` makes
@@ -62,6 +66,8 @@ walls to make a difference. The outer walls of a part with no room for others fi
   again and again, with the outer wall wide in between. If both the thinner and the thicker side make up a good share of
   what is within 5% of that thickness, they start at 7% less, but not below the minimum width of all walls
   (`start_inner_walls()`).
+- **Closing every gap instead.** With `tango_steady_outer_wall` off neither of these two rules applies, and the outer wall
+  also widens in a joint of thin parts where that closes a gap smaller than a fifth of a square line width.
 - **A loop runs on through a short narrow strip.** Where the strip left for two inner walls is up to 20% narrower than
   their minimum for a short way, as at the base of a rib, they overlap a little there. Otherwise the loop would end before
   it, and the strip would get a small loop of its own.
@@ -93,8 +99,11 @@ walls to make a difference. The outer walls of a part with no room for others fi
   breaks where the sides turn from each other. A short thin stretch of a part with walls keeps its walls, if two of the
   minimum width fit. Where the part goes on with a wall on each side, the axis forks around the end of their loop. The
   line is cut back to the fork and led to the middle of that end. The setting for thin walls does not apply.
-- **The thinnest part.** A part thinner than a third of the nozzle is not printed, as with the classic generator, and
-  one just above it gets a line of the minimum width. That line is wider than the part, so its axis is cut back at each
+- **The thinnest part.** A part thinner than `tango_min_feature_size` is not printed. Its default is a third of the
+  nozzle, the limit of the classic generator. It can't be less than 20%, where slivers beside the walls would get dabs, nor
+  more than the lowest minimum line width, as wider parts would get gap infill instead of a wall. Whether a part is only
+  the end of a sharp tip is decided before a high limit cuts its point off. Overhang detection ignores thinner parts of the layer below (`printable_slices()`). A part
+  just above the limit gets a line of the minimum width. That line is wider than the part, so its axis is cut back at each
   end until the round end touches the outline. An end that is not at the end of the part, but where a stroke gets too
   thin to print, stays where it is. Neither end moves by more than a quarter of the line, as a very short line would
   otherwise lose the plastic that the part needs. The outline that the walls start from is smaller by the rounded sides
@@ -203,7 +212,8 @@ widths or on the count of the walls. With `tango_corner_type` at `sharp` it does
 - **Gaps under a curve.** A gap at the tip of a sharp corner is cut where a curve takes its place, and becomes infill if
   the curve leaves it there.
 
-`automatic` rounds the corners with at least six line widths of infill behind them and leaves the others sharp:
+`automatic` rounds the corners with infill behind them that is at least `tango_corner_infill_depth` deep, about six
+lines by default, and leaves the others sharp:
 
 - With a wide area of infill behind the walls an arc costs nothing. It is faster than a sharp corner at usual speeds and leaves no gaps
   between the walls. At high speed and acceleration with a low jerk another shape can win, but by too little to be worth

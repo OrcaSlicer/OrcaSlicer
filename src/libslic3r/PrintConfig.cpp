@@ -10080,6 +10080,19 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
+    def = this->add("tango_min_feature_size", coPercent);
+    def->label = L("Minimum feature size");
+    def->category = L("Quality");
+    def->tooltip = L("The thinnest part of the model that the Tango wall generator prints. Thinner ones are left out, and those above it get a line of at least the minimum line width. "
+                     "It's expressed as a percentage of the nozzle diameter.\n\n"
+                     "Lower values keep finer details, which come out thicker than in the model. Higher values leave out details that would print poorly.");
+    def->sidetext = "%";
+    def->mode = comExpert;
+    // Below it, slivers beside the walls get dabs. Above the lowest minimum line width, parts would get gap infill.
+    def->min = 20;
+    def->max = 50;
+    def->set_default_value(new ConfigOptionPercent(33));
+
     def = this->add("tango_corner_type", coEnum);
     def->label = L("Corner type");
     def->category = L("Quality");
@@ -10117,6 +10130,18 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("All walls"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TangoCornerWalls>(TangoCornerWalls::Inner));
+
+    def = this->add("tango_corner_infill_depth", coPercent);
+    def->label = L("Corner infill depth");
+    def->category = L("Quality");
+    def->tooltip = L("With the corner type set to Auto, a corner is round if the area of infill behind its walls is at least this deep. Other corners stay sharp. "
+                     "It's expressed as a percentage of the nozzle diameter.\n\n"
+                     "Lower values round more corners, but can leave tiny loops where narrow strips of infill meet.");
+    def->sidetext = "%";
+    def->mode = comExpert;
+    def->min = 100;
+    def->max = 5000;
+    def->set_default_value(new ConfigOptionPercent(600));
 
     def = this->add("tango_fill_narrow_spaces", coEnum);
     def->label = L("Fill narrow spaces");
@@ -10224,6 +10249,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Remove"));
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TangoShortWalls>(TangoShortWalls::Combine));
+
+    def = this->add("tango_steady_outer_wall", coBool);
+    def->label = L("Steady outer wall");
+    def->category = L("Quality");
+    def->tooltip = L("Where a thin part changes for a short way, as at a rib, the outer wall keeps its width and the inner walls adapt. This avoids bands on the surface, but can leave tiny gaps inside the part.\n\n"
+                     "Turn it off to let the outer wall change its width wherever that closes a gap.");
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

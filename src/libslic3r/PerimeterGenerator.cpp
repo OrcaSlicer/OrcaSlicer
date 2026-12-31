@@ -2808,9 +2808,11 @@ struct VariableWidthWalls
 
 static TangoWallsParams make_tango_params(const PerimeterGenerator &generator)
 {
-    const auto width = [&generator](const Flow &flow) {
+    const ConfigOptionPercent &min_line_width = generator.layer_id == 0 ? generator.object_config->initial_layer_min_bead_width :
+                                                                          generator.object_config->tango_min_line_width;
+    const auto width = [&generator, &min_line_width](const Flow &flow) {
         const double nozzle    = flow.nozzle_diameter();
-        const float  min_width = float(generator.object_config->tango_min_line_width.get_abs_value(nozzle));
+        const float  min_width = float(min_line_width.get_abs_value(nozzle));
         const float  max_width = float(generator.object_config->tango_max_line_width.get_abs_value(nozzle));
         // A line narrower than the layer is high does not hold its shape.
         const float  narrowest = std::min(flow.width(), std::max(flow.height(), min_width));
@@ -2824,7 +2826,9 @@ static TangoWallsParams make_tango_params(const PerimeterGenerator &generator)
         params.outer_wall_clearance = (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing()) / 2;
     params.min_step      = scaled<coord_t>(generator.ext_perimeter_flow.nozzle_diameter() / 3.);
     // The outline is already smaller by the rounded sides of the lines.
-    params.min_feature   = params.min_step - (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing());
+    // Thinner slivers beside the walls are noise.
+    params.min_feature   = std::max(scaled<coord_t>(generator.object_config->tango_min_feature_size.get_abs_value(generator.ext_perimeter_flow.nozzle_diameter())) -
+                                    (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing()), scaled<coord_t>(0.03));
     // Arachne leaves room for infill from one more line on.
     const bool for_infill = generator.object_config->tango_fill_narrow_spaces == TangoNarrowSpaces::Infill;
     params.narrow_infill = for_infill ? params.inner.nominal : 2 * generator.solid_infill_flow.scaled_spacing();
@@ -2832,6 +2836,7 @@ static TangoWallsParams make_tango_params(const PerimeterGenerator &generator)
     params.wall_count    = size_t(std::max(generator.config->wall_loops.value, 0));
     params.wall_count_preference = generator.object_config->tango_wall_count_preference;
     params.close_pockets = ! for_infill;
+    params.steady_outer_wall = generator.object_config->tango_steady_outer_wall;
     if (generator.config->sparse_infill_density > 0)
         params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
     return params;
@@ -3242,7 +3247,8 @@ void PerimeterGenerator::process_arachne()
 
             if (tango)
                 shape_inner_corners(perimeters, infill_contour, gaps, last,
-                                    { this->object_config->tango_corner_type, this->object_config->tango_corner_walls == TangoCornerWalls::All, print_config->resolution },
+                                    { this->object_config->tango_corner_type, this->object_config->tango_corner_walls == TangoCornerWalls::All, print_config->resolution,
+                                      scaled<double>(this->object_config->tango_corner_infill_depth.get_abs_value(this->perimeter_flow.nozzle_diameter())) },
                                     tango_params);
 
             if (tango)
@@ -3614,16 +3620,18 @@ bool PerimeterGeneratorLoop::is_internal_contour() const
     return true;
 }
 
-// ORCA: Arachne drops features below min_feature_size, classic builds nothing thinner than a third of the
-// nozzle. Both describe the layer below, a union of regions sharing neither nozzle nor generator, so every
+// ORCA: Arachne and Tango drop features below a size of their own, classic builds nothing thinner than a third of the
+// nozzle. All describe the layer below, a union of regions sharing neither nozzle nor generator, so every
 // ambiguity resolves low: it may keep a sliver that was never printed, but it never drops one that was.
 ExPolygons PerimeterGenerator::printable_slices(const ExPolygons &slices) const
 {
-    double min_width = *std::min_element(print_config->nozzle_diameter.values.begin(),
-                                         print_config->nozzle_diameter.values.end()) / 3.;
-    if (object_config->wall_generator.value == PerimeterGeneratorType::Arachne) {
-        const double min_feature_size = Arachne::make_paths_params(layer_id, *object_config, *print_config).min_feature_size;
-        // Spiral vase can put a classic layer under an Arachne one, so there both limits apply.
+    const double min_nozzle = *std::min_element(print_config->nozzle_diameter.values.begin(), print_config->nozzle_diameter.values.end());
+    double       min_width  = min_nozzle / 3.;
+    if (has_variable_width_walls(object_config->wall_generator.value)) {
+        const double min_feature_size = object_config->wall_generator.value == PerimeterGeneratorType::Tango ?
+                                            object_config->tango_min_feature_size.get_abs_value(min_nozzle) :
+                                            Arachne::make_paths_params(layer_id, *object_config, *print_config).min_feature_size;
+        // Spiral vase can put a classic layer under one of these, so there both limits apply.
         min_width = print_config->spiral_mode ? std::min(min_width, min_feature_size) : min_feature_size;
     }
     return min_width > EPSILON ? opening_ex(slices, float(scale_(min_width / 2.))) : slices;

@@ -72,6 +72,10 @@ void set_tango_limits(DynamicPrintConfig &config)
         { "tango_short_inner_walls",     "combine" },
         { "tango_corner_type",           "sharp" },
         { "tango_corner_walls",          "inner_walls" },
+        { "tango_corner_infill_depth",   "600%" },
+        { "tango_min_feature_size",      "33%" },
+        { "tango_steady_outer_wall",     true },
+        { "initial_layer_min_bead_width", "85%" },
     });
 }
 
@@ -1817,6 +1821,23 @@ TEST_CASE("A lower layer sliver too thin to print does not support the wall abov
     CHECK(printable < no_rib - scale_(15.));
 }
 
+TEST_CASE("A rib holds up a wall if it is over the minimum feature size of Tango", "[Perimeters]")
+{
+    // The rib is 0.11mm wide. Of a 0.4mm nozzle, 33% is 0.132mm and 20% is 0.08mm.
+    const auto [min_size, printed] = GENERATE(table<const char*, bool>({ { "33%", false }, { "20%", true } }));
+    CAPTURE(min_size);
+    DynamicPrintConfig config = printable_rib_config("tango", false);
+    config.set_deserialize_strict({ { "tango_min_feature_size", min_size } });
+    const auto overhang_for = [&config](double rib_width) {
+        Print print;
+        Model model;
+        slab_over_rib(print, model, rib_width, config);
+        print.process();
+        return overhang_length_at(print, slab_first_layer_z);
+    };
+    CHECK((overhang_for(0.11) < overhang_for(0.) - scale_(15.)) == printed);
+}
+
 namespace {
 
 // Every setting the fuzzy skin assertions below depend on.
@@ -3319,6 +3340,56 @@ TEST_CASE("Tango corner type changes the walls it applies to", "[Perimeters]")
     CHECK((inner > 24) == (type != "sharp"));
 }
 
+TEST_CASE("Tango rounds corners on its own by the depth of the infill behind them", "[Perimeters]")
+{
+    const auto [depth, round] = GENERATE(table<const char*, bool>({ { "600%", true }, { "5000%", false } }));
+    CAPTURE(depth);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",           "0.4" },
+        { "tango_corner_type",         "automatic" },
+        { "tango_corner_infill_depth", depth },
+    });
+    Print print;
+    init_and_process_print({ mesh(TestMesh::cube_with_hole) }, print, config);
+    size_t inner = 0;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (entity->role() == erPerimeter)
+                inner += entity->as_polyline().points.size();
+    CHECK((inner > 24) == round);
+}
+
+TEST_CASE("Tango keeps the outer wall steady at ribs unless turned off", "[Perimeters]")
+{
+    const bool steady = GENERATE(true, false);
+    CAPTURE(steady);
+    TriangleMesh plate = make_cube(40., 1.06, 2.);
+    for (const float x : { 15.05f, 19.05f, 23.05f }) {
+        TriangleMesh rib = make_cube(1.9, 2.5, 2.);
+        rib.translate(x, 0.5f, 0.f);
+        plate.merge(rib);
+    }
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",         "0.4" },
+        { "outer_wall_line_width",   0.42 },
+        { "inner_wall_line_width",   0.45 },
+        { "wall_loops",              2 },
+        { "tango_steady_outer_wall", steady },
+    });
+    Print print;
+    init_and_process_print({ plate }, print, config);
+    // How much the outer wall changes its width in all.
+    double change = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity); loop != nullptr && loop->role() == erExternalPerimeter)
+                for (size_t i = 1; i < loop->paths.size(); ++i)
+                    change += std::abs(loop->paths[i].width - loop->paths[i - 1].width);
+    CHECK((change < 0.3) == steady);
+}
+
 TEST_CASE("Tango closes the hole that round corners leave where bars cross", "[Perimeters]")
 {
     // Two walls from each side fill bars of 2 mm.
@@ -3381,11 +3452,11 @@ TEST_CASE("Tango limits the gap fill width by the nozzle that prints it", "[Peri
     }
 }
 
-// A third of a 0.8mm nozzle is 0.267mm.
-TEST_CASE("Tango prints walls down to a third of the nozzle thick", "[Perimeters]")
+// Of a 0.8mm nozzle, 33% is 0.264mm, 25% is 0.2mm and 45% is 0.36mm.
+TEST_CASE("Tango prints walls down to the minimum feature size", "[Perimeters]")
 {
-    auto [thickness, printed] = GENERATE(table<double, bool>({ { 0.29, true }, { 0.24, false } }));
-    CAPTURE(thickness);
+    auto [thickness, min_size, printed] = GENERATE(table<double, const char*, bool>({ { 0.29, "33%", true }, { 0.24, "33%", false }, { 0.24, "25%", true }, { 0.29, "45%", false } }));
+    CAPTURE(thickness, min_size);
     DynamicPrintConfig config = base_config("tango");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.8" },
@@ -3393,6 +3464,7 @@ TEST_CASE("Tango prints walls down to a third of the nozzle thick", "[Perimeters
         { "outer_wall_line_width", 0.8 },
         { "inner_wall_line_width", 0.8 },
         { "tango_min_line_width",    "75%" },
+        { "tango_min_feature_size",  min_size },
     });
     // The block below makes the first layer.
     TriangleMesh mesh = make_cube(20., 5., 1.);
@@ -3505,6 +3577,30 @@ TEST_CASE("Tango closes a strip under a partly covered top surface without gap f
         CHECK(gap_fill_length(*layer) < 1.);
         CHECK(solid_share(*layer) > 0.95);
     }
+}
+
+TEST_CASE("Tango has a minimum line width of its own on the first layer", "[Perimeters]")
+{
+    const auto [layer, least] = GENERATE(table<size_t, double>({ { 0, 0.36 }, { 5, 0.28 } }));
+    CAPTURE(layer);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",              "0.4" },
+        { "initial_layer_line_width",     0.42 },
+        { "outer_wall_line_width",        0.42 },
+        { "inner_wall_line_width",        0.42 },
+        { "tango_min_line_width",         "70%" },
+        { "initial_layer_min_bead_width", "90%" },
+    });
+    Print print;
+    init_and_process_print({ thickening_wedge() }, print, config);
+    double narrowest = 1.;
+    for (const LayerRegion *region : print.objects().front()->layers()[layer]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+                for (const ExtrusionPath &path : loop->paths)
+                    narrowest = std::min(narrowest, double(path.width));
+    CHECK_THAT(narrowest, Catch::Matchers::WithinAbs(least, 0.02));
 }
 
 TEST_CASE("Tango limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")

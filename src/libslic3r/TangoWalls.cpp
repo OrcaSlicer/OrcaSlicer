@@ -67,8 +67,6 @@ constexpr double beside_share = 0.7;
 constexpr double step_share = 0.6;
 // A slant in place of a step begins and ends this share of the line width away from it.
 constexpr double slant_share = 0.5;
-// Corners are rounded on their own only with infill behind them that is at least this many line widths deep.
-constexpr double auto_room = 6.;
 // An outer wall keeps its width between two thin parts for at most so many line widths.
 constexpr double max_hold = 20.;
 // It does so where the inner walls get at least this share of their minimum. Where it is less than that, they end a little earlier.
@@ -115,6 +113,8 @@ struct Sharing
     // A shorter side with room for infill between thin parts is the view along another part, as at a bend or a junction.
     double view_length   = 0.;
     TangoWallCount wall_count_preference = TangoWallCount::Fewest;
+    // Whether these walls keep their width where the thickness changes for a short way.
+    bool steady = false;
 
     // With a level for the line of gap fill between both.
     int  open_level() const { return loops + (line > 0. ? 2 : 1); }
@@ -1049,7 +1049,7 @@ public:
         }
         if (sharing.pocket_to > sharing.room_from() && measure_pockets(all, sharing, area, contours))
             sharing.close_pockets();
-        if (sharing.widen_from > 0. && sharing.line == 0.)
+        if (sharing.steady && sharing.widen_from > 0. && sharing.line == 0.)
             start_inner_walls(all, sharing);
         find_rooms(all, sharing, area);
         const bool small = area.holes.empty() && area.area() < 6. * Slic3r::sqr(double(sharing.width.max));
@@ -1110,7 +1110,7 @@ public:
                     if (sample.thickness != unknown)
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
                 bridge_corners(samples, sharing.room_from(), 0.1 * nominal);
-                if (sharing.widen_from > 0.)
+                if (sharing.steady && sharing.widen_from > 0.)
                     for (const bool with_inner_walls : { false, true })
                         hold_widths(samples, sharing, contours, with_inner_walls);
                 append_thin_ends(samples, thin_ends);
@@ -1759,9 +1759,19 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
 {
     const AABBTreeLines::LinesDistancer<Line> contours(to_lines(outline));
     const AABBTreeLines::LinesDistancer<Line> wall_contours(to_lines(walls));
-    for (const ExPolygon &gap : opening_ex(gaps, 0.5f * float(params.min_feature))) {
-        const Polylines seams = walls.empty() ? Polylines() : seams_with_walls(gap, wall_contours, contours);
-        if (is_tip_end(gap, seams, params.outer) || is_shallow_step(gap, seams, params.min_step))
+    const auto seams_of = [&](const ExPolygon &gap) { return walls.empty() ? Polylines() : seams_with_walls(gap, wall_contours, contours); };
+    const auto needless = [&params](const ExPolygon &gap, const Polylines &seams) {
+        return is_tip_end(gap, seams, params.outer) || is_shallow_step(gap, seams, params.min_step); };
+    ExPolygons parts    = opening_ex(gaps, 0.5f * float(params.min_feature));
+    // A higher limit cuts off so much of a tip that the rest would not look like one.
+    if (const double tip_width = 0.3 * params.outer.nominal; params.min_feature > tip_width) {
+        parts = opening_ex(gaps, 0.5f * float(tip_width));
+        parts.erase(std::remove_if(parts.begin(), parts.end(), [&](const ExPolygon &gap) { return needless(gap, seams_of(gap)); }), parts.end());
+        parts = opening_ex(parts, 0.5f * float(params.min_feature));
+    }
+    for (const ExPolygon &gap : parts) {
+        const Polylines seams = seams_of(gap);
+        if (needless(gap, seams))
             continue;
         ThickPolylines lines = middle_lines(gap, seams, params);
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ThickPolyline &line) { return line.endpoints.first && line.endpoints.second && is_compact(line); }), lines.end());
@@ -2032,7 +2042,8 @@ TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &par
             sharing.open_from     = sharing.nominal_from = std::min(2. * sharing.nominal_depth + double(std::max(params.narrow_infill, params.max_gap)), sharing.pocket_to);
         }
         sharing.max_pocket_area = params.close_pockets ? params.min_infill_area : 0.;
-        if (outer)
+        sharing.steady = outer && params.steady_outer_wall;
+        if (sharing.steady)
             sharing.max_open_joint = open_joint * Slic3r::sqr(double(width.nominal));
 
         if (outer)
@@ -2781,7 +2792,7 @@ private:
             if ((bends[i].depth - inner_radius) * std::tan(half) > std::min(bends[i].in_length, bends[i].on_length) + SCALED_EPSILON)
                 return false;
         // Between thin parts there would be a hole, and where narrow strips of infill meet a tiny loop.
-        const double room  = reach + (m_corners.type == TangoCornerType::Auto ? auto_room : 1.) * last.width;
+        const double room  = reach + (m_corners.type == TangoCornerType::Auto ? std::max(last.width, m_corners.infill_depth) : last.width);
         const double side  = cross2(last.in, last.on) > 0. ? 1. : -1.;
         const auto   point = [&](const Vec2d &direction, double length) { return Point((corner.cast<double>() + direction * length).cast<coord_t>()); };
         for (const Point &behind : { point(Vec2d(last.in.y(), -last.in.x()) * side, room), point(inwards, room / std::cos(half)), point(Vec2d(last.on.y(), -last.on.x()) * side, room) })

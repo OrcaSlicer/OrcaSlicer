@@ -3540,8 +3540,10 @@ void TabPrint::build()
         optgroup->append_single_option_line("wall_generator", "quality_settings_wall_generator");
         optgroup->append_single_option_line("tango_min_line_width", "quality_settings_wall_generator#tango-minimum-line-width");
         optgroup->append_single_option_line("tango_max_line_width", "quality_settings_wall_generator#tango-maximum-line-width");
+        optgroup->append_single_option_line("tango_min_feature_size", "quality_settings_wall_generator#tango-minimum-feature-size");
         optgroup->append_single_option_line("tango_corner_type", "quality_settings_wall_generator#tango-corner-type");
         optgroup->append_single_option_line("tango_corner_walls", "quality_settings_wall_generator#tango-corner-walls");
+        optgroup->append_single_option_line("tango_corner_infill_depth", "quality_settings_wall_generator#tango-corner-infill-depth");
         optgroup->append_single_option_line("tango_fill_narrow_spaces", "quality_settings_wall_generator#tango-fill-narrow-spaces");
         optgroup->append_single_option_line("tango_max_gap_fill_width", "quality_settings_wall_generator#tango-max-gap-fill");
         optgroup->append_single_option_line("tango_max_surface_gap_fill_width", "quality_settings_wall_generator#tango-max-surface-gap-fill");
@@ -3549,6 +3551,7 @@ void TabPrint::build()
         optgroup->append_single_option_line("tango_wall_count_preference", "quality_settings_wall_generator#tango-wall-count-preference");
         optgroup->append_single_option_line("tango_min_inner_wall_length", "quality_settings_wall_generator#tango-minimum-inner-wall-length");
         optgroup->append_single_option_line("tango_short_inner_walls", "quality_settings_wall_generator#tango-short-inner-walls");
+        optgroup->append_single_option_line("tango_steady_outer_wall", "quality_settings_wall_generator#tango-steady-outer-wall");
         optgroup->append_single_option_line("wall_transition_angle", "quality_settings_wall_generator#wall-transitioning-threshold-angle");
         optgroup->append_single_option_line("wall_transition_filter_deviation", "quality_settings_wall_generator#wall-transitioning-filter-margin");
         optgroup->append_single_option_line("wall_transition_length", "quality_settings_wall_generator#wall-transitioning-length");

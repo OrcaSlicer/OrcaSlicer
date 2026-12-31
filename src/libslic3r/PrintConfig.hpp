@@ -1601,6 +1601,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Orca
     ((ConfigOptionPercent,            tango_min_line_width))
     ((ConfigOptionPercent,            tango_max_line_width))
+    ((ConfigOptionPercent,            tango_min_feature_size))
     ((ConfigOptionEnum<TangoNarrowSpaces>, tango_fill_narrow_spaces))
     ((ConfigOptionPercent,            tango_max_gap_fill_width))
     ((ConfigOptionPercent,            tango_max_surface_gap_fill_width))
@@ -1610,6 +1611,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<TangoShortWalls>, tango_short_inner_walls))
     ((ConfigOptionEnum<TangoCornerType>, tango_corner_type))
     ((ConfigOptionEnum<TangoCornerWalls>, tango_corner_walls))
+    ((ConfigOptionPercent,            tango_corner_infill_depth))
+    ((ConfigOptionBool,               tango_steady_outer_wall))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionBool,               wall_sharp_inner_corners))

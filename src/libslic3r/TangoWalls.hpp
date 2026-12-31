@@ -40,6 +40,8 @@ struct TangoWallsParams
     coord_t infill_overlap = 0;
     // How many walls fill a thin part.
     TangoWallCount wall_count_preference = TangoWallCount::Fewest;
+    // Whether the outer wall keeps its width where the thickness changes for a short way.
+    bool    steady_outer_wall = true;
 };
 
 struct TangoWalls
@@ -68,6 +70,8 @@ struct TangoCorners
     bool               outer_walls = false;
     // Of the G-code, in mm.
     double             resolution  = 0.;
+    // With TangoCornerType::Auto, how deep the infill behind the walls has to be.
+    double             infill_depth = 0.;
 };
 
 // Rounds or cuts the corners of the walls around the inner corners of the outline. What they no longer fill goes to the
