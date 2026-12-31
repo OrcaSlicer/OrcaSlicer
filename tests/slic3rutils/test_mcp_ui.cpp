@@ -218,6 +218,18 @@ TEST_CASE("an ImGui child window is named by its panel", "[Mcp]")
     CHECK(imgui_window_label("Texture displacement##gizmo/##td_body_1A2B3C4D") == "Texture displacement");
 }
 
+TEST_CASE("an item's window is the name the code gave it, else its ImGui name's label", "[Mcp]")
+{
+    ImGuiWrapper::RecordedItem item;
+    item.window = "##Popup_1A2B3C4D";
+    CHECK(imgui_item_window(item) == "");
+    item.window_name = "Canvas menu";
+    CHECK(imgui_item_window(item) == "Canvas menu");
+    item.window      = "Move##gizmo";
+    item.window_name = "";
+    CHECK(imgui_item_window(item) == "Move");
+}
+
 TEST_CASE("snapshot text shows an ImGui item's window and note", "[Mcp]")
 {
     UiNode n;

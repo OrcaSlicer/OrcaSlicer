@@ -24,6 +24,7 @@
 #include "libslic3r/ArcFitter.hpp"
 #include "ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
@@ -646,11 +647,13 @@ public:
 	}
 
 	// Set extruder temperature, don't wait by default.
-	WipeTowerWriter2& set_extruder_temp(int temperature, bool wait = false, const std::string& comment = std::string(), bool sync = true)
+	WipeTowerWriter2& set_extruder_temp(int temperature, size_t tool, bool wait = false, const std::string& comment = std::string(), bool sync = true)
 	{
         if (sync) // sync the temperature change with motion
             m_gcode += flush_planner_queue_command(m_gcode_flavor);
         m_gcode += "M" + std::to_string(wait ? 109 : 104) + " S" + std::to_string(temperature);
+        if (m_filpar[tool].heater_id != -1)
+            m_gcode += " T" + std::to_string(m_filpar[tool].heater_id);
         if (!comment.empty())
             m_gcode += " " + comment;
         m_gcode += "\n";
@@ -1060,6 +1063,7 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
     m_sparse_layers_skipped(wipe_tower_sparse_layers_skipped(config)),
     m_sparse_layers_combined(wipe_tower_sparse_layers_combined(config)),
     m_gcode_flavor(config.gcode_flavor),
+    m_use_firmware_retraction(config.use_firmware_retraction.value),
     m_travel_speed(config.travel_speed.get_at(get_extruder_index(config, (unsigned int)initial_tool))),
     m_infill_speed(default_region_config.sparse_infill_speed.get_at(get_extruder_index(config, (unsigned int)initial_tool))),
     m_perimeter_speed(default_region_config.inner_wall_speed.get_at(get_extruder_index(config, (unsigned int)initial_tool))),
@@ -1152,6 +1156,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     else
         m_filpar[idx].is_soluble = config.filament_soluble.get_at(idx);
     m_filpar[idx].is_support = config.filament_is_support.get_at(idx);
+    // Like GCodeWriter, address independent heaters by tool (physical head on IMEX).
+    if (!m_semm && config.nozzle_diameter.values.size() > 1)
+        m_filpar[idx].heater_id = imex_physical_heater_for(config.is_imex.value, config.physical_extruder_map, int(idx));
     m_filpar[idx].temperature = config.nozzle_temperature.get_at(idx);
     m_filpar[idx].first_layer_temperature = config.nozzle_temperature_initial_layer.get_at(idx);
     m_filpar[idx].filament_minimal_purge_on_wipe_tower = config.filament_minimal_purge_on_wipe_tower.get_at(idx);
@@ -1233,6 +1240,7 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
 
     m_filpar[idx].retract_length = config.retraction_length.get_at(idx);
     m_filpar[idx].retract_speed  = config.retraction_speed.get_at(idx);
+    m_filpar[idx].retract_min_travel = config.retraction_minimum_travel.get_at(idx);
 }
 
 
@@ -1427,9 +1435,9 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
             int interface_temp = m_filpar[tool].interface_print_temperature;
             // With wait-for-temp-on-wipe-tower the toolchange already blocked for the interface temp.
             if (interface_temp > 0 && interface_temp != base_temp && !m_wait_for_temp_on_wipe_tower)
-                writer.set_extruder_temp(interface_temp, true);
+                writer.set_extruder_temp(interface_temp, tool, true);
             if (m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
+                writer.set_extruder_temp(base_temp, tool, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
             float pre_dist = m_filpar[tool].tower_interface_pre_extrusion_dist;
             float pre_len = m_filpar[tool].tower_interface_pre_extrusion_length;
             if (pre_dist > 0.f && pre_len > 0.f) {
@@ -1442,7 +1450,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
         if (interface_layer) {
             int interface_temp = m_filpar[tool].interface_print_temperature;
             if (!m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
+                writer.set_extruder_temp(base_temp, tool, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
         }
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, m_bbl_tags) + "\n");
         ++ m_num_tool_changes;
@@ -1513,7 +1521,7 @@ void WipeTower2::toolchange_Unload(
         if (! m_is_mk4mmu3)
             writer.disable_linear_advance();
         if (cold_ramming)
-            writer.set_extruder_temp(old_temperature - 20);
+            writer.set_extruder_temp(old_temperature - 20, m_current_tool);
     }
     else
         writer.set_position(ramming_start_pos);
@@ -1635,7 +1643,7 @@ void WipeTower2::toolchange_Unload(
             if (cold_ramming && cooling_will_happen)
                 change_temp_later = true;
             else
-                writer.set_extruder_temp(new_temperature, false);
+                writer.set_extruder_temp(new_temperature, m_current_tool, false);
             m_old_temperature = new_temperature;
         }
     }
@@ -1681,7 +1689,7 @@ void WipeTower2::toolchange_Unload(
 
             if (i == number_of_cooling_moves - 1 && change_temp_later) {
                 // If cold_ramming, the temperature change should be done before the last cooling move.
-                    writer.set_extruder_temp(new_temperature, false);
+                    writer.set_extruder_temp(new_temperature, m_current_tool, false);
             }
 
             float speed = initial_speed + speed_inc * 2*i;
@@ -1838,7 +1846,7 @@ void WipeTower2::toolchange_Change(
                                      +  " Y"  + Slic3r::float_to_string_decimal_point(stop.y())
                                      + never_skip_tag() + "\n");
         }
-        writer.set_extruder_temp(wait_for_temp, true, wait_for_temp_tag());
+        writer.set_extruder_temp(wait_for_temp, new_tool, true, wait_for_temp_tag());
     }
 
     // Travel to where we assume we are. Custom toolchange or some special T code handling (parking extruder etc)
@@ -1853,7 +1861,7 @@ void WipeTower2::toolchange_Change(
 
     // Priming has no tower to park beside — wait right at the priming line instead.
     if (wait_for_temp_here && !wait_beside_tower)
-        writer.set_extruder_temp(wait_for_temp, true, wait_for_temp_tag());
+        writer.set_extruder_temp(wait_for_temp, new_tool, true, wait_for_temp_tag());
 
     writer.append("[deretraction_from_wipe_tower_generator]\n");
 
@@ -2444,15 +2452,28 @@ int WipeTower2::first_toolchange_to_nonsoluble_nonsupport(
 }
 
 static WipeTower::ToolChangeResult merge_tcr(WipeTower::ToolChangeResult& first,
-                                             WipeTower::ToolChangeResult& second)
+                                             WipeTower::ToolChangeResult& second,
+                                             const std::vector<WipeTower2::FilamentParameters>& filpar,
+                                             bool use_firmware_retraction)
 {
     assert(first.new_tool == second.initial_tool);
     WipeTower::ToolChangeResult out = first;
     out.is_contact = first.is_contact || second.is_contact;
-    if (first.end_pos != second.start_pos)
-        out.gcode += "G1 X" + Slic3r::float_to_string_decimal_point(second.start_pos.x(), 3)
-                     + " Y" + Slic3r::float_to_string_decimal_point(second.start_pos.y(), 3)
-                     + " F7200\n";
+    if (first.end_pos != second.start_pos) {
+        const std::string travel = "G1 X" + Slic3r::float_to_string_decimal_point(second.start_pos.x(), 3)
+                                   + " Y" + Slic3r::float_to_string_decimal_point(second.start_pos.y(), 3)
+                                   + " F7200\n";
+        // Orca: this travel crosses the tower with the nozzle primed. append_tcr2 fills the placeholders
+        // with the retraction and lift of the crossing filament, as for any other travel; the feedrate
+        // the unretract sets is reset for the tower moves that follow. Firmware retraction retracts
+        // whatever the retraction length, 0 included.
+        const WipeTower2::FilamentParameters& crossing_filament = filpar[first.new_tool];
+        out.crossing_needs_retraction = (crossing_filament.retract_length > 0.f || use_firmware_retraction)
+            && (second.start_pos - first.end_pos).norm() >= crossing_filament.retract_min_travel;
+        out.gcode += out.crossing_needs_retraction
+            ? "[wipe_tower_crossing_retraction]\n" + travel + "[wipe_tower_crossing_deretraction]\nG1 F7200\n"
+            : travel;
+    }
     out.gcode += second.gcode;
     out.extrusions.insert(out.extrusions.end(), second.extrusions.begin(), second.extrusions.end());
     out.end_pos = second.end_pos;
@@ -2491,6 +2512,14 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
     // Before planning: the layer heights this rewrites feed the extrusion flow of every later pass.
     if (m_sparse_layers_combined)
         combine_sparse_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx, m_current_tool);
+    else if (m_sparse_layers_skipped) {
+        const std::vector<char> resized = fold_skipped_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx);
+        for (size_t idx = 0; idx < m_plan.size(); ++idx)
+            if (resized[idx])
+                for (auto &toolchange : m_plan[idx].tool_changes)
+                    toolchange = set_toolchange(toolchange.old_tool, toolchange.new_tool, m_plan[idx].height, toolchange.wipe_volume,
+                                                idx == m_first_layer_idx);
+    }
 
 	plan_tower();
 #if 1
@@ -2583,11 +2612,11 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
         }
         else {
             if (idx == -1) {
-                layer_result[0] = merge_tcr(finish_layer_tcr, layer_result[0]);
+                layer_result[0] = merge_tcr(finish_layer_tcr, layer_result[0], m_filpar, m_use_firmware_retraction);
                 layer_result[0].force_travel = true;
             }
             else
-                layer_result[idx] = merge_tcr(layer_result[idx], finish_layer_tcr);
+                layer_result[idx] = merge_tcr(layer_result[idx], finish_layer_tcr, m_filpar, m_use_firmware_retraction);
         }
 
         if (layer.combined_away)

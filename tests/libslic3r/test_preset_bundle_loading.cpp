@@ -5,6 +5,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <boost/filesystem.hpp>
 #include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -27,6 +28,7 @@
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/ParallelResolve.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
@@ -449,6 +451,27 @@ TEST_CASE("A preset bundle builds its full config before its presets load", "[Pr
 
     REQUIRE(config.has("filament_type"));
     CHECK(config.option<ConfigOptionStrings>("filament_type")->values == std::vector<std::string>{ "PETG" });
+}
+
+TEST_CASE("The full config of a printer with lane_feeds sets the filament map and keeps the project's map mode", "[Preset][Bundle][LaneFeeds]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.filaments, "PLA A");
+    bundle.filament_presets.assign(5, "PLA A");
+    bundle.printers.get_edited_preset().config.set_deserialize_strict(
+        {{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2,3,4"}});
+    bundle.project_config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
+
+    std::vector<Preset> filaments(5, *bundle.filaments.find_preset("PLA A"));
+    const bool calibration = GENERATE(false, true);
+    CAPTURE(calibration);
+    const DynamicPrintConfig config = calibration
+        ? PresetBundle::construct_full_config(bundle.printers.get_edited_preset(), bundle.prints.get_edited_preset(),
+                                              bundle.project_config, filaments, false, std::nullopt)
+        : bundle.full_config_secure();
+
+    CHECK(config.option<ConfigOptionInts>("filament_map")->values == std::vector<int>{1, 1, 2, 3, 4});
+    CHECK(config.option("filament_map_mode")->getInt() == int(fmmAutoForFlush));
 }
 
 // A per-variant key that no profile in the chain sets keeps the length of the one-nozzle root. The
@@ -1061,6 +1084,44 @@ TEST_CASE("A printer's default bed type comes from that printer and not the sele
     CHECK(acme->get_default_bed_type(&bundle) == btPEI);
 }
 
+TEST_CASE("A printer uses its model's default bed type unless its preset names one", "[Preset][Bundle][Regression]")
+{
+    const auto [model_value, model_bed_type] = GENERATE(table<std::string, BedType>({
+        {R"("Textured PEI Plate")", btPTE},
+        {"4", btPTE},
+        {"null", btPEI},
+    }));
+    CAPTURE(model_value);
+
+    ScopedTemporaryDir dir;
+    const fs::path     machine = dir.path() / "Acme" / "machine";
+    fs::create_directories(machine);
+    std::ofstream((dir.path() / "Acme.json").string())
+        << R"({"version":"1.0.0","name":"Acme",)"
+        << R"("machine_model_list":[{"name":"Acme One","sub_path":"machine/model.json"}],"machine_list":[)"
+        << R"({"name":"Acme One 0.4 nozzle","sub_path":"machine/0.4.json"},)"
+        << R"({"name":"Acme One 0.6 nozzle","sub_path":"machine/0.6.json"}]})";
+    std::ofstream((machine / "model.json").string())
+        << R"({"type":"machine_model","name":"Acme One","nozzle_diameter":"0.4;0.6","default_bed_type":)" << model_value << "}";
+    std::ofstream((machine / "0.4.json").string())
+        << R"({"type":"machine","name":"Acme One 0.4 nozzle","from":"system","instantiation":"true",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.4"})";
+    std::ofstream((machine / "0.6.json").string())
+        << R"({"type":"machine","name":"Acme One 0.6 nozzle","from":"system","instantiation":"true",)"
+        << R"("printer_model":"Acme One","printer_variant":"0.6","default_bed_type":"Engineering Plate"})";
+
+    PresetBundle bundle;
+    REQUIRE_NOTHROW(bundle.load_vendor_configs_from_json(dir.path().string(), "Acme", PresetBundle::LoadSystem,
+                                                         ForwardCompatibilitySubstitutionRule::EnableSilent));
+
+    Preset *model_default  = bundle.printers.find_preset("Acme One 0.4 nozzle");
+    Preset *preset_default = bundle.printers.find_preset("Acme One 0.6 nozzle");
+    REQUIRE(model_default != nullptr);
+    REQUIRE(preset_default != nullptr);
+    CHECK(model_default->get_default_bed_type(&bundle) == model_bed_type);
+    CHECK(preset_default->get_default_bed_type(&bundle) == btEP);
+}
+
 TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundle]")
 {
     PresetBundle bundle;
@@ -1644,7 +1705,7 @@ TEST_CASE("Repeated loads of a user preset directory produce the same presets", 
     CHECK(names_per_run[2] == names_per_run[0]);
 }
 
-TEST_CASE("An unreadable user preset is counted and removed while the rest still load", "[Preset][Bundle]")
+TEST_CASE("An unreadable user preset is counted and preserved while the rest still load", "[Preset][Bundle]")
 {
     ScopedTemporaryDir   temp_dir;
     RenameTestCollection coll;
@@ -1654,7 +1715,10 @@ TEST_CASE("An unreadable user preset is counted and removed while the rest still
         write_preset_with_inherits(coll.default_preset().config, dir / ("Good " + std::to_string(i) + ".json"),
                                    "Good " + std::to_string(i), std::string());
     fs::create_directories(dir);
-    std::ofstream((dir / "Broken.json").string()) << "{not-json";
+    const fs::path broken_json = dir / "Broken.json";
+    const fs::path broken_info = dir / "Broken.info";
+    std::ofstream(broken_json.string(), std::ios::binary) << "{not-json";
+    std::ofstream(broken_info.string(), std::ios::binary) << "sync_info = update\n";
 
     PresetsConfigSubstitutions substitutions;
     coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
@@ -1662,7 +1726,12 @@ TEST_CASE("An unreadable user preset is counted and removed while the rest still
 
     CHECK(coll.error_count() == 1);
     CHECK(coll.find_preset("Broken") == nullptr);
-    CHECK_FALSE(fs::exists(dir / "Broken.json"));
+    auto read_bytes = [](const fs::path &path) {
+        std::ifstream in(path.string(), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    };
+    CHECK(read_bytes(broken_json) == "{not-json");
+    CHECK(read_bytes(broken_info) == "sync_info = update\n");
     for (int i = 0; i < 20; ++ i)
         CHECK(coll.find_preset("Good " + std::to_string(i)) != nullptr);
 }
@@ -2341,9 +2410,20 @@ TEST_CASE("Plugin capability override keys are scoped per preset type", "[Preset
         }
 }
 
-TEST_CASE("G-code precision belongs only to print presets", "[Preset]")
+TEST_CASE("G-code precision and reduced cyclic purging belong only to print presets", "[Preset]")
 {
-    const std::string key = "high_precision_gcode";
+    const std::string key = GENERATE(as<std::string>{}, "high_precision_gcode", "toolchange_cyclic_reduce_purge");
+    CAPTURE(key);
+    CHECK(contains(Preset::print_options(), key));
+    CHECK_FALSE(contains(Preset::printer_options(), key));
+    CHECK_FALSE(contains(Preset::filament_options(), key));
+}
+
+// Orca: Overhang preview metadata is a slicing-process choice. Keep it in print presets so the
+// opt-in survives preset changes without leaking into printer or filament preset schemas.
+TEST_CASE("Overhang metadata belongs only to print presets", "[Preset][Overhang]")
+{
+    const std::string key = "gcode_overhangs";
     CHECK(contains(Preset::print_options(), key));
     CHECK_FALSE(contains(Preset::printer_options(), key));
     CHECK_FALSE(contains(Preset::filament_options(), key));
@@ -3260,6 +3340,98 @@ TEST_CASE("A tool changer keeps a shorter filament list", "[Preset][Bundle]")
     CHECK(bundle.filament_presets.size() == 1);
 }
 
+TEST_CASE("A new toolhead gets the first one's flush multiplier only where the lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")
+{
+    const auto [lane_feeds, single_extruder_multi_material, added_multiplier] = GENERATE(table<std::string, bool, double>({
+        { "1,1,2,3,4", false, 0.3 },
+        { "", false, 1. },
+        { "1,1,2,3,4", true, 1. },
+    }));
+    const bool in_project = GENERATE(true, false);
+    CAPTURE(lane_feeds, single_extruder_multi_material, in_project);
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 4, single_extruder_multi_material);
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.set_deserialize_strict("lane_feeds", lane_feeds);
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = {0.3};
+
+    // The project settings do not hold lane_feeds, the full config of a print does.
+    DynamicPrintConfig full_config = printer_config;
+    full_config.apply(bundle.project_config);
+    if (in_project)
+        bundle.update_multi_material_filament_presets();
+    else
+        resize_flush_volumes_matrix(full_config, 1, 4);
+
+    check_double_vector((in_project ? bundle.project_config : full_config).option<ConfigOptionFloats>("flush_multiplier")->values,
+                        {0.3, added_multiplier, added_multiplier, added_multiplier});
+}
+
+TEST_CASE("Toolheads share the first flush multiplier only while the lanes pick them unless another one was set", "[Preset][Bundle][LaneFeeds]")
+{
+    const std::vector<double> added{0.3, 1., 1.};
+    const std::vector<double> shared{0.3, 0.3, 0.3};
+    const auto [previous_lane_feeds, lane_feeds, multipliers, expected] =
+        GENERATE_COPY(table<std::vector<int>, std::string, std::vector<double>, std::vector<double>>({
+            { {}, "1,1,2,3", added, shared },
+            { {}, "1,1,2,3", {0.3, 1., 0.8}, {0.3, 1., 0.8} },
+            // The lanes picked the toolheads before, so the user can have set these multipliers.
+            { {1, 2, 2, 3}, "1,1,2,3", added, added },
+            { {1, 1, 2, 3}, "", shared, added },
+            { {1, 1, 2, 3}, "", {0.3, 0.3, 0.8}, {0.3, 0.3, 0.8} },
+            { {}, "", added, added },
+            { {}, "", shared, shared },
+        }));
+    CAPTURE(previous_lane_feeds, lane_feeds, multipliers);
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 3, false);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("lane_feeds", lane_feeds);
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = multipliers;
+
+    bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
+
+    CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values == expected);
+}
+
+TEST_CASE("A printer without lanes does not take over the flush multiplier the lanes of the previous printer shared", "[Preset][Bundle][LaneFeeds]")
+{
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 4, false);
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = {0.3, 0.3, 0.3, 0.3};
+    const std::vector<int> previous_lane_feeds = configured_lane_feeds(printer_config);
+    REQUIRE(previous_lane_feeds == std::vector<int>{1, 1, 2, 3, 4});
+
+    // The steps of a printer switch in the GUI, to a printer the app config remembers nothing for.
+    select_multi_nozzle_printer(bundle, 2, true);
+    bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
+    AppConfig app_config;
+    bundle.update_selections(app_config);
+
+    check_double_vector(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.3, 1.});
+}
+
+TEST_CASE("A project opens with its own flush multipliers on a printer whose lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")
+{
+    DynamicPrintConfig config = published_pla_file_config();
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4,0.4"},
+                                   {"single_extruder_multi_material", "0"},
+                                   {"lane_feeds", "1,1,2,3"},
+                                   {"flush_multiplier", "0.3,1,1"},
+                                   {"flush_volumes_matrix", "0,0,0"}});
+    // The GUI normalizes the config before load; mirror that so only the production path runs.
+    Preset::normalize(config);
+
+    PresetBundle bundle;
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    REQUIRE(bundle.printers.get_edited_preset().config.opt_string("lane_feeds") == "1,1,2,3");
+    check_double_vector(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.3, 1., 1.});
+}
+
 // Slot count is managed independently of the tools on a non-SEMM multi-tool printer: the same
 // add/delete APIs the sidebar uses must keep every per-slot array aligned whether the list sits
 // below or above the extruder count.
@@ -3347,6 +3519,341 @@ TEST_CASE("A remembered one-filament list comes back with one filament", "[Prese
 
     CHECK(bundle.filament_presets.size() == 1);
     CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values.size() == 1);
+}
+
+static void add_presets_of_one_base(PresetBundle &bundle)
+{
+    add_inmemory_preset(bundle.printers, "Base 0.4 nozzle").config.set_deserialize_strict("default_nozzle_volume_type", "Standard");
+    for (const char *name : {"Modded", "Stock"})
+        add_inmemory_preset(bundle.printers, name, "Base 0.4 nozzle").config.set_deserialize_strict("default_nozzle_volume_type", "Standard");
+}
+
+TEST_CASE("The app starts with the nozzle flow type saved for the selected printer preset, else for its base", "[Preset][Bundle]")
+{
+    const bool has_own_entry = GENERATE(false, true);
+    CAPTURE(has_own_entry);
+
+    AppConfig app_config;
+    app_config.save_nozzle_volume_types_to_config("Base 0.4 nozzle", "High Flow");
+    if (has_own_entry)
+        app_config.save_nozzle_volume_types_to_config("Stock", "Standard");
+    app_config.set("presets", PRESET_PRINTER_NAME, "Stock");
+
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.load_selections(app_config);
+
+    REQUIRE(bundle.printers.get_selected_preset_name() == "Stock");
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{has_own_entry ? nvtStandard : nvtHighFlow});
+}
+
+TEST_CASE("A nozzle flow type is remembered for the selected printer preset only", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    auto      &types      = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    const auto remembered = [&](const char *name) {
+        return bundle.remembered_nozzle_volume_types(app_config, *bundle.printers.find_preset(name));
+    };
+
+    types = {nvtHighFlow};
+    bundle.remember_nozzle_volume_types(app_config);
+    CHECK(remembered("Modded") == std::vector<int>{nvtHighFlow});
+    CHECK(remembered("Stock") == std::vector<int>{nvtStandard});
+    CHECK(remembered("Base 0.4 nozzle") == std::vector<int>{nvtStandard});
+}
+
+TEST_CASE("A Hybrid nozzle flow type is remembered until the app closes, then as the printer's default", "[Preset][Bundle]")
+{
+    AppConfig app_config;
+    const auto remembered = [&app_config](const PresetBundle &bundle) {
+        return bundle.remembered_nozzle_volume_types(app_config, *bundle.printers.find_preset("Modded"));
+    };
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHybrid};
+    bundle.remember_nozzle_volume_types(app_config);
+    CHECK(remembered(bundle) == std::vector<int>{nvtHybrid});
+
+    PresetBundle next_session;
+    add_presets_of_one_base(next_session);
+    CHECK(remembered(next_session) == std::vector<int>{nvtStandard});
+}
+
+TEST_CASE("A rack with different default nozzles is Hybrid again in the next session", "[Preset][Bundle]")
+{
+    AppConfig  app_config;
+    const auto add_rack = [](PresetBundle &bundle) {
+        Preset &rack = add_inmemory_preset(bundle.printers, "Rack 0.4 nozzle");
+        rack.config.set_deserialize_strict("extruder_max_nozzle_count", "3");
+        rack.config.set_deserialize_strict("default_nozzle_volume_type", "Standard,TPU285,Standard");
+        bundle.printers.select_preset_by_name("Rack 0.4 nozzle", true);
+    };
+    const auto flow_types = [](PresetBundle &bundle) {
+        return bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    };
+    PresetBundle bundle;
+    add_rack(bundle);
+    bundle.load_remembered_nozzle_volume_types(app_config);
+    CHECK(flow_types(bundle) == std::vector<int>{nvtHybrid});
+    bundle.remember_nozzle_volume_types(app_config);
+
+    PresetBundle next_session;
+    add_rack(next_session);
+    next_session.load_remembered_nozzle_volume_types(app_config);
+    CHECK(flow_types(next_session) == std::vector<int>{nvtHybrid});
+}
+
+static ConfigOptionStrings *nozzle_counts(Preset &preset) { return preset.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true); }
+
+TEST_CASE("The nozzle counts of a Hybrid extruder come back after a preset switch and after discarding changes", "[Preset][Bundle]")
+{
+    const bool switch_preset = GENERATE(false, true);
+    CAPTURE(switch_preset);
+
+    const std::vector<std::string> mixed_counts{"Standard#3|High Flow#3"};
+    AppConfig                      app_config;
+    PresetBundle                   bundle;
+    add_presets_of_one_base(bundle);
+    nozzle_counts(*bundle.printers.find_preset("Modded"))->values = {"Standard#6"};
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHybrid};
+    nozzle_counts(bundle.printers.get_edited_preset())->values = mixed_counts;
+    bundle.remember_nozzle_volume_types(app_config);
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+
+    if (switch_preset)
+        for (const char *name : {"Stock", "Modded"}) {
+            bundle.printers.select_preset_by_name(name, true);
+            bundle.load_remembered_nozzle_volume_types(app_config);
+        }
+    else
+        bundle.printers.discard_current_changes();
+    CHECK_FALSE(bundle.printers.get_edited_preset().config.has("extruder_nozzle_stats"));
+
+    REQUIRE(bundle.restore_nozzle_counts());
+    CHECK(nozzle_counts(bundle.printers.get_edited_preset())->values == mixed_counts);
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+}
+
+TEST_CASE("Remembering nozzle counts keeps the flow types remembered for the printer preset", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+    bundle.remember_nozzle_volume_types(app_config);
+
+    types = {nvtStandard};
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"Standard#4"};
+    bundle.remember_nozzle_counts();
+    bundle.load_remembered_nozzle_volume_types(app_config);
+
+    CHECK(types == std::vector<int>{nvtHighFlow});
+    CHECK(app_config.get_nozzle_volume_types_from_config("Modded") == "High Flow");
+    CHECK_FALSE(bundle.restore_nozzle_counts());
+}
+
+TEST_CASE("A printer preset takes the nozzle counts of its base only with the base's flow types", "[Preset][Bundle]")
+{
+    const bool has_own_entry = GENERATE(false, true);
+    CAPTURE(has_own_entry);
+
+    AppConfig app_config;
+    if (has_own_entry)
+        app_config.save_nozzle_volume_types_to_config("Modded", "High Flow");
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Base 0.4 nozzle", true);
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"High Flow#4"};
+    bundle.remember_nozzle_volume_types(app_config);
+
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.load_remembered_nozzle_volume_types(app_config);
+
+    CHECK(types == std::vector<int>{nvtHighFlow});
+    CHECK(bundle.restore_nozzle_counts() == !has_own_entry);
+}
+
+TEST_CASE("Selecting a printer preset saved with other nozzle counts does not show it as modified", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    nozzle_counts(*bundle.printers.find_preset("Modded"))->values = {"High Flow#1"};
+    bundle.printers.select_preset_by_name("Modded", true);
+
+    bundle.load_remembered_nozzle_volume_types(app_config);
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"Standard#1"};
+
+    CHECK_FALSE(bundle.printers.current_is_dirty());
+}
+
+TEST_CASE("Nozzle counts leave the saved printer preset only while preset sync is not copying it", "[Preset][Bundle]")
+{
+    const bool load = GENERATE(false, true);
+    CAPTURE(load);
+
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    nozzle_counts(*bundle.printers.find_preset("Modded"))->values = {"Standard#1"};
+    bundle.printers.select_preset_by_name("Modded", true);
+    const DynamicPrintConfig &saved = bundle.printers.get_selected_preset().config;
+
+    bundle.printers.lock();
+    auto change = std::async(std::launch::async, [&] {
+        if (load)
+            bundle.load_remembered_nozzle_volume_types(app_config);
+        else
+            bundle.remember_nozzle_counts();
+    });
+    const bool waited = change.wait_for(std::chrono::milliseconds(100)) == std::future_status::timeout;
+    const bool kept   = saved.has("extruder_nozzle_stats");
+    bundle.printers.unlock();
+    change.get();
+
+    CHECK(waited);
+    CHECK(kept);
+    CHECK_FALSE(saved.has("extruder_nozzle_stats"));
+}
+
+TEST_CASE("The project gets a nozzle flow type for each extruder of the edited printer preset", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("nozzle_diameter", "0.4,0.4,0.4,0.4");
+
+    bundle.load_remembered_nozzle_volume_types(app_config);
+
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>(4, nvtStandard));
+}
+
+TEST_CASE("The flushing volumes saved for a printer preset name the nozzle flow types in use", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.filament_presets = {bundle.filaments.get_selected_preset_name()};
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+
+    bundle.export_selections(app_config);
+    types = {nvtStandard};
+
+    CHECK(bundle.remembered_flushing_volume_types(app_config, "Modded") == std::vector<int>{nvtHighFlow});
+    CHECK(bundle.remembered_flushing_volume_types(app_config, "Stock").empty());
+}
+
+TEST_CASE("A Hybrid extruder's flushing volumes are for the first flow type in its nozzle counts", "[Preset][Bundle]")
+{
+    const auto [counts, type] = GENERATE(table<std::string, NozzleVolumeType>({{"", nvtStandard},
+                                                                               {"High Flow#6", nvtHighFlow},
+                                                                               {"Standard#3|High Flow#3", nvtStandard}}));
+    CAPTURE(counts);
+
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+    nozzle_counts(bundle.printers.get_edited_preset())->values = {"High Flow#1", counts};
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHighFlow, nvtHybrid};
+
+    CHECK(bundle.flushing_volume_types() == std::vector<int>{nvtHighFlow, type});
+}
+
+TEST_CASE("Saving printer changes remembers the project's nozzle flow type for a new preset, not for the selected one", "[Preset][Bundle]")
+{
+    const std::string name = GENERATE("Modded", "Copy");
+    CAPTURE(name);
+
+    ScopedPresetDataDir data_dir;
+    PresetBundle        bundle;
+    fs::create_directories(data_dir.tmp.path() / PRESET_PRINTER_NAME);
+    PresetsConfigSubstitutions substitutions;
+    bundle.printers.load_presets(data_dir.tmp.path().string(), PRESET_PRINTER_NAME, substitutions,
+                                 ForwardCompatibilitySubstitutionRule::EnableSilent);
+    add_presets_of_one_base(bundle);
+    AppConfig app_config;
+    app_config.save_nozzle_volume_types_to_config("Modded", "Standard");
+    bundle.printers.find_preset("Modded")->file = (data_dir.tmp.path() / PRESET_PRINTER_NAME / "Modded.json").string();
+    REQUIRE(bundle.printers.select_preset_by_name("Modded", true));
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHighFlow};
+
+    bundle.save_changes_for_preset(app_config, name, Preset::TYPE_PRINTER, {});
+
+    REQUIRE(bundle.printers.get_selected_preset_name() == name);
+    CHECK(app_config.get_nozzle_volume_types_from_config("Modded") == "Standard");
+    CHECK(app_config.get_nozzle_volume_types_from_config("Copy") == (name == "Copy" ? "High Flow" : ""));
+}
+
+TEST_CASE("Deleting a preset leaves another one selected with its changes", "[Preset][Bundle]")
+{
+    const std::string deleted = GENERATE("Modded", "Stock");
+    const std::string kept    = deleted == "Modded" ? "Stock" : "Modded";
+    CAPTURE(deleted);
+
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name(kept, true);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("printable_height", "123");
+
+    REQUIRE(bundle.printers.delete_preset(deleted, true));
+    bundle.replace_deleted_selections();
+
+    CHECK(bundle.printers.get_selected_preset_name() == kept);
+    CHECK(bundle.printers.get_edited_preset().config.opt_float("printable_height") == 123);
+}
+
+TEST_CASE("A deleted selected preset is replaced by the one it inherits from, else by the first visible one", "[Preset][Bundle]")
+{
+    const std::string base = GENERATE("Base 0.4 nozzle", "");
+    CAPTURE(base);
+
+    PresetBundle bundle;
+    for (PresetCollection *presets : {static_cast<PresetCollection *>(&bundle.printers), &bundle.filaments}) {
+        add_inmemory_preset(*presets, "Base 0.4 nozzle");
+        add_inmemory_preset(*presets, "Another");
+        add_inmemory_preset(*presets, "Zero", base);
+        presets->select_preset_by_name("Zero", true);
+    }
+    bundle.filament_presets = {"Another", "Zero"};
+
+    REQUIRE(bundle.printers.delete_preset("Zero", true));
+    REQUIRE(bundle.filaments.delete_preset("Zero", true));
+    bundle.replace_deleted_selections();
+
+    const std::string replacement = base.empty() ? "Another" : base;
+    CHECK(bundle.printers.get_selected_preset_name() == replacement);
+    CHECK(bundle.printers.get_edited_preset().name == replacement);
+    CHECK(bundle.filament_presets == std::vector<std::string>{"Another", bundle.filaments.get_selected_preset_name()});
+    CHECK(bundle.filaments.get_selected_preset_name() == replacement);
+}
+
+TEST_CASE("Dropping a project's own printer preset brings back the nozzle flow type of the preset that replaces it", "[Preset][Bundle]")
+{
+    AppConfig    app_config;
+    PresetBundle bundle;
+    add_presets_of_one_base(bundle);
+    add_inmemory_preset(bundle.printers, "In Project", "Base 0.4 nozzle").is_project_embedded = true;
+    bundle.printers.select_preset_by_name("In Project", true);
+    auto &types = bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types       = {nvtHighFlow};
+
+    bundle.reset_project_embedded_presets(app_config);
+
+    REQUIRE(bundle.printers.get_selected_preset_name() == "Base 0.4 nozzle");
+    CHECK(types == std::vector<int>{nvtStandard});
 }
 
 // A saved list with more slots than the printer has extruders must come back at its saved size:
@@ -9312,7 +9819,7 @@ TEST_CASE("Without the instance lock a user preset loads but its file is not wri
 
 #ifndef _WIN32
 // File permissions stop reading only on POSIX.
-TEST_CASE("A user preset that cannot be read under the instance lock is counted and removed", "[Preset][Bundle][InstanceLock]")
+TEST_CASE("A user preset that cannot be read under the instance lock is counted and preserved", "[Preset][Bundle][InstanceLock]")
 {
     if (::geteuid() == 0)
         SKIP("file permissions do not stop root");
@@ -9332,13 +9839,13 @@ TEST_CASE("A user preset that cannot be read under the instance lock is counted 
 
     CHECK(coll.error_count() == 1);
     CHECK(coll.find_preset("Unreadable") == nullptr);
-    CHECK_FALSE(fs::exists(file));
+    CHECK(fs::exists(file));
 }
 #endif
 
 #ifndef _WIN32
 // Creating a symlink needs no privilege only on POSIX.
-TEST_CASE("A user preset that is a symlink to itself is counted and removed while the rest still load", "[Preset][Bundle][InstanceLock]")
+TEST_CASE("A user preset that is a symlink to itself is counted and preserved while the rest still load", "[Preset][Bundle][InstanceLock]")
 {
     ScopedTemporaryDir   temp_dir;
     ScopedDataDir        data_dir_scope(temp_dir.path());
@@ -9361,7 +9868,7 @@ TEST_CASE("A user preset that is a symlink to itself is counted and removed whil
     CHECK(coll.find_preset("Good B") != nullptr);
     CHECK(coll.find_preset("Loop") == nullptr);
     boost::system::error_code ec;
-    CHECK(fs::symlink_status(loop, ec).type() == fs::file_not_found);
+    CHECK(fs::symlink_status(loop, ec).type() == fs::symlink_file);
 }
 #endif
 
@@ -9709,7 +10216,8 @@ TEST_CASE("Presets a G-code names but the receiver lacks load as temporary proje
     }
     CHECK(files_under(dir.path()) == 0);
 
-    bundle.reset_project_embedded_presets();
+    AppConfig app_config;
+    bundle.reset_project_embedded_presets(app_config);
     CHECK(project_preset_count(bundle) == 0);
 }
 
@@ -10073,6 +10581,22 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
 
+// Mixed nozzle sizes: filament_diameter_map is a per-filament project array like filament_colour,
+// so adding and deleting filaments must keep each size with its filament.
+TEST_CASE("Filament nozzle sizes follow their filaments when filaments are added or deleted", "[Preset][Bundle][MultiNozzle]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3, std::string("#FF0000"));
+    bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4", "0.8", "0.6"};
+
+    bundle.update_num_filaments(1);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{"0.4", "0.6"});
+
+    bundle.set_num_filaments(4, std::string("#00FF00"));
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values ==
+          std::vector<std::string>{"0.4", "0.6", "", ""});
+}
+
 TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
 {
     // Five filaments on a four-nozzle printer: a fifth filament_settings_id cut here comes back as a
@@ -10182,4 +10706,119 @@ TEST_CASE("A printer switch keeps a project's filaments and gives an empty one t
             CHECK(colours.size() == c.remembered);
         }
     }
+}
+
+TEST_CASE("A user preset inheriting a sibling in the same directory loads", "[Preset][Bundle][Regression]")
+{
+    // Both name orders: a pass resolves against m_presets while its own presets wait in
+    // presets_loaded, so a sibling parent is invisible within a pass whichever way the
+    // directory is enumerated. Each layout fails on a single-pass loader.
+    const std::string parent_name = GENERATE("AAA Parent", "ZZZ Parent");
+    const std::string child_name  = parent_name == "AAA Parent" ? "ZZZ Child" : "AAA Child";
+
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    const fs::path dir = temp_dir.path() / PRESET_PRINT_NAME;
+    DynamicPrintConfig parent_config(coll.default_preset().config);
+    parent_config.option<ConfigOptionInt>("top_shell_layers", true)->value = 7;
+    parent_config.option<ConfigOptionString>("print_settings_id", true)->value = parent_name;
+    parent_config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value.clear();
+    fs::create_directories(dir);
+    parent_config.save_to_json((dir / (parent_name + ".json")).string(), parent_name, "User", "1.0.0");
+    // States nothing but its parent, so a value it has can only have come from resolving it.
+    write_minimal_child(dir / (child_name + ".json"), child_name, parent_name);
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Disable);
+
+    REQUIRE(coll.find_preset(parent_name) != nullptr);
+    const Preset *child = coll.find_preset(child_name);
+    REQUIRE(child != nullptr);
+    CHECK(child->inherits() == parent_name);
+    REQUIRE(coll.get_preset_parent(*child) != nullptr);
+    CHECK(coll.get_preset_parent(*child)->name == parent_name);
+    // The parent's value reached the child, so the preset was resolved and not merely listed.
+    CHECK(child->config.opt_int("top_shell_layers") == 7);
+}
+
+TEST_CASE("A chain of user presets in one directory resolves to any depth", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    // Written in the worst order for a single pass: every child precedes its parent.
+    const fs::path dir = temp_dir.path() / PRESET_PRINT_NAME;
+    write_print_preset(coll.default_preset().config, dir / "A Grandchild.json", "A Grandchild", "B Child");
+    write_print_preset(coll.default_preset().config, dir / "B Child.json", "B Child", "C Root");
+    write_print_preset(coll.default_preset().config, dir / "C Root.json", "C Root");
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Disable);
+
+    for (const char *name : { "C Root", "B Child", "A Grandchild" })
+        REQUIRE(coll.find_preset(name) != nullptr);
+
+    const Preset *grandchild = coll.find_preset("A Grandchild");
+    REQUIRE(coll.get_preset_parent(*grandchild) != nullptr);
+    CHECK(coll.get_preset_parent(*grandchild)->name == "B Child");
+}
+
+TEST_CASE("A user preset whose parent does not exist is still rejected", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    // Deferring must not turn a genuinely dangling parent into a silent success.
+    write_print_preset(coll.default_preset().config,
+                       temp_dir.path() / PRESET_PRINT_NAME / "Orphan.json", "Orphan", "No Such Parent");
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Disable);
+
+    CHECK(coll.find_preset("Orphan") == nullptr);
+}
+
+TEST_CASE("An orphan beside a chain is reported exactly once", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    // A directory that needs three passes to settle, with an orphan that never resolves. The
+    // orphan is re-offered on every pass, so this is what catches it being counted or its
+    // substitutions reported again each time.
+    const fs::path dir = temp_dir.path() / PRESET_PRINT_NAME;
+    write_print_preset(coll.default_preset().config, dir / "C Root.json", "C Root");
+    write_minimal_child(dir / "B Child.json", "B Child", "C Root");
+    write_minimal_child(dir / "A Grandchild.json", "A Grandchild", "B Child");
+    // Carries a value the parser has to substitute, so its substitutions can be counted too.
+    fs::create_directories(dir);
+    std::ofstream((dir / "Z Orphan.json").string())
+        << R"({"type":"process","name":"Z Orphan","from":"User","version":"1.0.0",)"
+        << R"("inherits":"No Such Parent","ironing_type":"every other layer"})";
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Enable);
+
+    for (const char *name : { "C Root", "B Child", "A Grandchild" })
+        CHECK(coll.find_preset(name) != nullptr);
+    CHECK(coll.find_preset("Z Orphan") == nullptr);
+
+    // One for the orphan's missing parent, one for the "incorrect keys" that write_print_preset's
+    // print_settings_id puts in a root preset. Counting twice would mean a pass reported again.
+    CHECK(coll.error_count() == 2);
+
+    size_t orphan_reports = 0;
+    size_t orphan_substitutions = 0;
+    for (const PresetConfigSubstitutions &ps : substitutions)
+        if (ps.preset_name == "Z Orphan") {
+            ++orphan_reports;
+            orphan_substitutions += ps.substitutions.size();
+        }
+    CHECK(orphan_reports == 1);
+    CHECK(orphan_substitutions == 1);
 }

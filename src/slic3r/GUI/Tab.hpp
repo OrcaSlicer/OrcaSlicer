@@ -57,6 +57,7 @@
 #include "Widgets/LabeledCheckBox.hpp" // ORCA
 #include "Widgets/ComboBox.hpp"
 
+class Label;
 class TabCtrl;
 class ModeSwitchButton;
 class SwitchButton;
@@ -402,6 +403,9 @@ public:
     // preset, so the host can write each one to the real preset and mark the row it landed in. The
     // copies are already in that config when this runs; null by default.
     std::function<void(const std::vector<PublishCopiedValue> &copies)> m_on_publish_copy;
+    // Whether the host can write the element `index` of `option` to the real preset, so the extruder
+    // sync button offers a copy there only; null by default.
+    std::function<bool(const std::string &option, int index)> m_publish_copy_writable;
 
 public:
 	// BBS
@@ -890,6 +894,7 @@ private:
     std::vector<PageShp>			m_pages_sla;
 
     IMEXModesCtrl*      m_imex_modes_ctrl               {nullptr};
+    ::Label*            m_lane_feeds_summary            {nullptr};
 public:
 	ScalableButton*	m_reset_to_filament_color = nullptr;
 
@@ -900,6 +905,7 @@ public:
 	size_t		m_cache_extruder_count = 0;
 	std::vector<std::string> m_extruder_variant_list;
 	std::string m_base_preset_name;
+	bool		m_printer_switched = false; // makes the next on_preset_loaded() load the preset's remembered flow types
 
     PrinterTechnology               m_printer_technology = ptFFF;
 
@@ -932,9 +938,14 @@ public:
 	bool 		supports_printer_technology(const PrinterTechnology /* tech */) const override { return true; }
 
 	void		set_extruder_volume_type(int extruder_id, NozzleVolumeType type);
+	// Updates the plates for the extruders whose flow type differs from `previous`, and the flushing volumes for those
+	// whose PresetBundle::flushing_volume_types() differ from `flushing_types`, the types the volumes were calculated for.
+	void		on_volume_types_replaced(const std::vector<int> &previous, const std::vector<int> &flushing_types);
 	void		on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	wxSizer*	create_bed_shape_widget(wxWindow* parent);
+	wxSizer*	create_lane_feeds_widget(wxWindow* parent, std::weak_ptr<ConfigOptionsGroup> optgroup);
+	void		update_lane_feeds_summary();
 	void		cache_extruder_cnt(const DynamicPrintConfig* config = nullptr);
 	bool		apply_extruder_cnt_from_cache();
 	void		refresh_printer_agent_dropdown() const;

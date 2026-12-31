@@ -18,7 +18,8 @@ facets, texture layers, text and SVG parts, brim ears, parts made or removed, po
 undo is read before any redo, and what a person keeps is read again from a saved project, once for each thing the
 project file stores. It also tests the canvas input those gizmos rely on: a press held across gestures and released
 by a gesture that fails, a toolbar item that a selection has just enabled, model points on a negative part and seen
-from below the bed; and that auto-answer rules run the Transfer and Discard buttons of the preset prompt.
+from below the bed, and a drag after the real pointer has left the view; and that auto-answer rules run the Transfer
+and Discard buttons of the preset prompt.
 
 **Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
 filaments: [GENERIC_PLA]}`: nothing the test drives is a Bambu Lab printer's own, and the brim ears' default radius
@@ -303,17 +304,17 @@ the camera at `iso` and fitted to it.
 | # | Step | Parts after | Also checked |
 |---|---|---|---|
 | 0 | start | part 0 `mesh_volume` 8000 · part 1 1000, both type part | the object's `bbox` is x 90–115, y 90–115, z 0–25 |
-| 1 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked | as after 0 | |
+| 1 | Mesh Boolean opened, `{imgui_name: "Union"}` clicked | as after 0 | |
 | 2 | a click at `{object: 0, part: 0, spot: "front"}`, then at `{object: 0, part: 1, spot: "top"}`: Union's one list takes each part clicked | as after 0 | the panel's texts hold "Cube" and "Generic-Cube", the parts' names, in that order |
 | 3 | `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` as after 0, to 0.01 mm since MCUT shifts the cutter by a few micrometres before it cuts: the result is expressed in the source part's frame, so it does not move; `gizmo()` none: with one part left the selection is neither of the gizmo's modes (`GLGizmoMeshBoolean::target_for`), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
 | 4 | `undo` | as after 0 | the operation is one undo step |
 | 5 | `redo` | as after 3 | |
 | 6 | a new project, then the same cube and part again, selected, the camera at `iso` | as after 0 | the `bbox` as after 0 |
-| 7 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::apply_part_result`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
+| 7 | Mesh Boolean opened, `{imgui_name: "Intersection"}` clicked, "Delete input" left off, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::apply_part_result`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
 | 8 | `undo` | as after 0 | the `bbox` as after 0 |
 | 9 | `redo` | as after 7 | |
 | 10 | a new project, the same cube and part, then `object_transform {object: 0, translate: [0, 0, -5], drop_to_bed: false}`, selected, the camera at `iso` | as after 0 | the object's `bbox` is x 90–115, y 90–115, z -5–20: it is sunk 5 mm into the bed |
-| 11 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | as after 3 | the `bbox` as after 10, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
+| 11 | Mesh Boolean opened, `{imgui_name: "Union"}` clicked, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | as after 3 | the `bbox` as after 10, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
 | 12 | as 10 | as after 0 | the `bbox` as after 10 |
 | 13 | as 7: an Intersection with "Delete input" left off | as after 7 | the `bbox` as after 7: the intersection and its tool are left 10 mm above the bed, so the object is no longer sinking, and it is put on the bed |
 
@@ -326,8 +327,8 @@ the camera at `iso` and fitted to them.
 |---|---|---|---|
 | 0 | start | A, B: one part each, `mesh_volume` 8000 | |
 | 1 | `part_boolean {objects: [0, 1]}` | as after 0 | reply `gizmo` "MeshBoolean", `objects` A and B; `gizmo()` MeshBoolean; `selected()` objects [0, 1] |
-| 2 | `{imgui: "Union", index: 0}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
-| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 1 | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
+| 2 | `{imgui_name: "Union"}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
+| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 2, since MCUT shifts B by up to 0.0035 mm on each axis (1e-4 of its bounding box's diagonal), which changes the volume by up to 1.75 mm³ | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
 | 4 | `undo` | as after 0 | the operation is one undo step |
 | 5 | `redo` | as after 3 | |
 
@@ -413,6 +414,8 @@ start reads back, make it.
 | 11 | `mouse_gesture {at: {object: 0, part: 1, spot: "top"}}` | | `selection()` is [0]: a click on the negative part lands on its object |
 | 12 | the camera at `bottom` and fitted, `object_select {none: true}`, `mouse_gesture {at: {object: 0, spot: "bottom"}}` | not refused | `selection()` is [0]: from below the bed hides nothing |
 | 13 | `object_select {none: true}`, `mouse_gesture {action: "move", at: {object: 0, part: 1, spot: "top"}}` | refused, its words "is in front of the point" | `selection()` still empty, the cube and its parts as after 0 and its profile as after 9, and the camera did not move during the step (`app_state.camera` reads as it did after `object_select`): the check runs for a negative part, and from below the cube hides its top |
+| 14 | Windows only: the camera at `top`, then `view_set {look_at: [100, 100, 20], zoom: 8}`; `WM_MOUSEMOVE` and `WM_MOUSELEAVE` sent to the 3D view, as Windows does when the real pointer crosses it, each handled before the next step; then `mouse_gesture {action: "drag", steps: 1, check: "point"}` from the world point [93, 100, 20], on the cube beside the negative part, to [113, 100, 20], off the cube | the cube at (120, 100, 10) within 0.5 mm, a pixel being 0.125 mm | `selection()` is [0]. One step, since a view that has lost the pointer forgets the cube under the press before the first move of the drag, and only a move still over the cube finds it again |
+| 15 | Windows only: the two messages again, then the same drag with `natural_frames` from [113, 100, 20] to [93, 100, 20] | the cube at (100, 100, 10) within 0.5 mm | `selection()` is [0]: the same when the view draws its own frames |
 
 The scenarios from here on call the commands. No step clicks the canvas, reads a panel's text or captures a
 picture, so where on an object a text or an SVG part lands, which follows the camera and the window, is not checked.
@@ -686,3 +689,113 @@ gizmo and the undo log read again, and checks what a person keeps through the pr
 saved file itself; the counts a brush stroke gives, the Measure distance, the reverted font, where a text or SVG part
 lands on the top, the cut pieces' volumes and the tilted piece's height are checked by a tolerance or a property, as
 the app works them out.
+
+## `test_canvas_frames`
+`test_canvas_frames.py` · Python
+
+**Tests:** What a canvas input costs in frames, as `app_state.frames` counts them for each 3D view: frames presented,
+frames that drew the scene, frames that reused the cached scene and, of those, frames that matched the one on screen
+and presented nothing, with whether the view still owes a frame (`pending`). The wheel over the Preview's moves slider
+is the input measured, with `mouse_gesture`'s `natural_frames`, which lets the view's own handlers and idle loop draw
+what a person's input would, and without it, where the gesture draws a frame after each event. It also checks that
+reading the counts draws nothing, and that aiming a `natural_frames` gesture at a point of the model draws no frame to
+judge the point by. Of the gesture itself, it checks that one refused while an earlier call holds the right button opens
+no menu on the screen, and that a drag does what it does undisturbed when the view loses the keyboard focus or the mouse
+capture on the way, as when a person clicks another program, or when a person taps the key it holds. A key a person held
+since before the gesture and lets go during it is let go for the view once the gesture has ended, also when the gesture
+holds a modifier or the view lost the focus on the way.
+
+**Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
+filaments: [GENERIC_PLA]}`, and `app_state.window.size` [1600, 900], where nothing covers the moves slider. It reads
+back the baseline's preferences the counts depend on (`preferences_get`): `opengl_scene_cache` true and
+`opengl_skip_identical_frames` true, without which no frame is reused or skipped as unchanged; `opengl_show_fps_overlay`
+and `opengl_show_render_timings` false, whose frames would land in the counts; `opengl_fps_cap` 0, which would hold
+frames back; and `preview_reduced_detail_mode` `off`, which would redraw the scene while the Preview moves. Beyond the
+baseline it adds the Add Cube action's cube, with the "Uniform scale" auto-answer rule (OK) registered, deselects it
+(`object_select {none: true}`), since a selected object's info notification stays as long as it is selected, slices it
+with `plate_slice`, shows the Preview (`view_set {tab: "preview"}`) and waits for `app_wait {for: "idle"}`. `TOP_ROWS`
+is the legend rows of the top layer's extrusions, `{"Outer wall": true, "Inner wall": true, "Top surface": true}`, which
+`start()` does not reset: with one hidden the moves slider can lack the room the notches need.
+
+**Leaves:** Prepare shown with the cube and the pointer over it, the cube moved and no longer sliced on Windows; in the
+Preview, `TOP_ROWS` and every layer shown; the "Uniform scale" auto-answer rule. The next `start()` puts back the tab
+and the project and clears the rule.
+
+**Reads:**
+- `frames(name)` is `app_state.frames[name]`: `{presented, scene, reused, unchanged, pending}`.
+- `settled(name)`, `preview` unless given, waits with `until()`, every 0.1 s for up to 30 s, until
+  `frames(name).pending` is false, and returns `frames(name)`. A frame the view still owes would otherwise land after
+  the read.
+- `delta(a, b)` gives `b - a` of `presented`, `scene`, `reused` and `unchanged`. While the view is shown, each frame
+  either draws the scene or reuses it, and every one but the unchanged ones is presented, so a delta holds `presented
+  = scene + reused - unchanged`: the identity.
+- `MOVES` is the `Moves` item of the `Moves slider` window `widget_list {target: "main", include_menus: false,
+  include_web: false}` lists, read as `test_canvas_toolbar` reads it; `P` is the center of its rectangle. `L` is the
+  point 28 pixels below the top of the `Layers` item of the `Layers slider` window, at the middle of its width: the
+  handle of the top layer shown.
+- `preview()` is `app_state.preview`.
+- `quiet()` moves the pointer to (300, 400), where the view draws no panel, since an earlier test can leave it on a
+  notification, which then stays, and waits with `until()`, every 0.25 s for up to 15 s, until
+  `app_state.notifications` is empty and `widget_list {query: "Slice complete", include_menus: false}` lists no node,
+  and goes on without failing after that. While the main window is active, the notification a slice leaves, which
+  `app_state` does not list, has the view draw an overlay frame each time the app wakes, a read included; while the
+  window is not active, the notification stays but asks for none.
+- `disturbed(messages, gesture)`, on Windows, makes the gesture and meanwhile reads the app's main thread with
+  `GetGUIThreadInfo` every 10 ms, and posts `messages` to the window that has the mouse capture, which there is only
+  while the drag's button is down, then again every 100 ms while there is one: messages that come faster than a busy app
+  takes them would keep it from going idle, where it draws. It returns the reply and how many times they went.
+  `WM_KILLFOCUS` and `WM_CAPTURECHANGED` are what Windows sends a window that lost the focus or the capture; posting
+  them takes neither from the person at the computer. `WM_KEYDOWN` and `WM_KEYUP` are what a key sends the window with
+  the focus.
+- `offset()` is the cube's `offset` in `object_list {detail: true}`.
+
+**Scenario: the wheel over the moves slider**
+
+| # | Step | Checked after |
+|---|---|---|
+| 0 | start, then `view_set {layer_range: [1, 125], legend: TOP_ROWS}`, the moves slider read (`MOVES`, `P`), `quiet()` and `settled()` | `preview().layers` [1, 125]; `preview().moves` is [n - 1, n] with n above 30: the slider at the top layer's last move, with room for 20 notches; `app_state.frames` has the keys `3d`, `preview` and `assemble`, each with the five fields, the counts whole numbers 0 or above and `pending` a boolean |
+| 1 | `mouse_gesture {action: "move", x: P.x, y: P.y, natural_frames: true}`, then `settled()` | reply `settled` true; the delta from step 0 holds the identity |
+| 2 | `frames("preview")` twice back to back | both reads equal, and `pending` false: reading the counts draws no frame |
+| 3 | ten times `mouse_gesture {action: "wheel", x: P.x, y: P.y, delta: -1, natural_frames: true}`, then `settled()` | each reply `settled` true; `preview().moves` [n - 11, n]: each notch moved the slider one move down. Of the delta from step 2: the identity holds; `scene` at least 10, since each notch changes the toolpaths drawn, and below 30, the least step 4's forced frames draw; `reused` at least 1, the frames ImGui asks for after a notch; `frames("3d")` as at step 2, since that view is hidden and draws nothing. The four counts are printed |
+| 4 | the control: ten times the same wheel without `natural_frames`, then `settled()` | `preview().moves` [n - 21, n]. Of the delta from step 3: the identity holds; `scene` at least 30, the gesture's own frame after its move and after its wheel and the one the wheel handler draws, each a full scene, for every notch. The four counts are printed |
+| 5 | `view_set {tab: "prepare"}`, `mouse_gesture {action: "move", at: {object: 0, spot: "top"}, natural_frames: true}`, `settled("3d")`, then the same move ten times and `settled("3d")` | each reply `settled` true. Of the delta over the ten moves: the identity holds; `scene` below 10, since a move to where the pointer already is changes nothing, and a frame drawn for each gesture to judge its point by would make it 10 or more. The four counts are printed |
+| 6 | Windows only: `object_select {none: true}`, `view_set {camera: "top"}`, then three times a left drag with Shift, `natural_frames` and 20 steps from 170 pixels above and left of the cube's middle to 170 below and right of it, `object_select {none: true}` between them; the second is `disturbed(WM_KILLFOCUS, ...)` and the third is disturbed by Shift's `WM_KEYDOWN` and `WM_KEYUP` | each reply `settled` true; at least 1 message went in the second and in the third; after each, `app_state.selection.objects` is [0]: the rectangle selected the cube every time. A view that lets go of Shift on the way selects nothing |
+| 7 | Windows only: `view_set {tab: "preview"}`, then twice `view_set {layer_range: [1, 125]}` and a left drag with `natural_frames` and 20 steps from `L` to 250 pixels below it; the second is `disturbed(WM_CAPTURECHANGED, ...)`; then `view_set {layer_range: [1, 125]}` | each reply `settled` true; at least 1 message went; after the first, `preview().layers` is [1, n] with n below 125, and after the second the same |
+| 8 | Windows only: `view_set {tab: "prepare"}`, `object_select {objects: [0]}`, then three times `app_wait` until idle, since the update a move of a sliced plate starts would undo a move whose key is still down, `offset()`, the Right key's `WM_KEYDOWN` posted to the view, which has the focus, a wait for the view to draw the scene again, and a right drag with `natural_frames` and 20 steps from 250 pixels right of the cube's middle to 40 further: the first disturbed by the Right key's `WM_KEYUP`, the second the same with Ctrl held, the third by `WM_KILLFOCUS` alone, as when the person lets go of the key in another program and comes back | each reply `settled` true; at least 1 message went each time; within 5 s of each drag `offset()` is 10 mm further along X and the same along Y: the key moved the cube, and the view heard it let go, which is when it keeps such a move |
+| 9 | `view_set {tab: "prepare"}`, `mouse_gesture {action: "down", button: "right", at: {object: 0, spot: "top"}}`, then `mouse_gesture {action: "wheel", at: {object: 99}, natural_frames: true}` | the second call fails, naming object 99; within 5 s `app_state.closed_menus` has an entry of `mouse_gesture` no older than the step: the menu the released button opened was closed unseen. One shown on the screen adds no entry, and holds up the app, so this step is the last |
+
+**Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception. Off Windows, steps 6 to 8 print SKIP and
+fail nothing. Every count is compared from a read taken once the view owes no frame, so a frame drawn after the input
+finished is counted in its own step. The counts are the app's, so they are compared with an earlier read only as deltas
+held to properties, or, in steps 2 and 3, as a delta of zero for a property that nothing should change.
+
+**Not checked:**
+- The exact counts. How many frames a notch draws is the canvas's code (today on Windows, two scene frames per notch
+  and some reused ones; an earlier measurement with real wheel notches gave 20 scene and 15 reused for ten), so steps
+  3 and 4 hold them to the properties above and print them for a person comparing two builds.
+- `pending` true: the test sees it only false. Right after a gesture without `natural_frames` the view owes a frame,
+  but the app's idle pass usually draws it before the next call reads it, so a check would race. A `pending` stuck
+  false would let `settled()` read early, which steps 3 and 4's lower bounds would then likely catch.
+- A `settled` false reply: it needs a view that keeps asking for frames for 10 s.
+- A gesture stopped part way, by a dialog that opens or a view hidden between its events: the wheel has nothing that
+  opens either.
+- Other input refused while a gesture with `natural_frames` is under way, a cancelled one, and the real mouse the view
+  ignores meanwhile: each takes a second client, or the system's pointer, between the gesture's events.
+- `natural_frames` on a click or a held press, and what a drag costs: the wheel is the input this test measures; those
+  take the same path through the gesture, one queued event at a time.
+- A focus lost for real, which the view hears of once the gesture has ended: it takes another program's window in front
+  of the app, which would disturb the person at the computer. After a posted `WM_KILLFOCUS` the view still has the
+  focus, so the loss itself is not passed on.
+- A focus or a capture lost, or a key tapped, on Linux and macOS, where no message can be posted to the app's window:
+  the view keeps the events out the same way there.
+- The Prepare and Assemble views' counts beyond their presence, and the Design view's `frames` entry, which appears
+  once the Design tab is built: `3d` is checked as unchanged while hidden.
+- How long a frame takes: the counts say how many frames, not their cost.
+
+**Strength:** Partial. The slider's position after each step is exact, and the counts are held to the identity and
+to properties that a `natural_frames` ignored (step 3's upper bound), a count that does not move (steps 3 and 4), a
+read that draws (step 2) or a frame drawn to judge a model point (step 5) would fail; how many frames a notch draws is
+the canvas's and is only printed. Steps 6 and 7 compare a disturbed drag with the same one undisturbed, and count only
+messages posted while the drag held its button, so they can't pass without a disturbance on the way. Step 8 fails when
+the view never hears the key let go, but not when it hears it during the drag, nor when it hears it while a person still
+holds the key: a posted key never reads as held.

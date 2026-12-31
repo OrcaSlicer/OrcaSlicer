@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Thread.hpp"
 #include "../slic3rutils/plugin_test_utils.hpp"
 #include "test_utils.hpp"
@@ -12,6 +14,7 @@
 #include <fstream>
 #include <ios>
 #include <string>
+#include <vector>
 
 #include <string>
 
@@ -37,6 +40,54 @@ TEST_CASE("Keeping plugin permissions across updates is opt-in and retains the u
     config.set_bool("plugin_update_keep_permissions", true);
     config.set_defaults();
     CHECK(config.get_bool("plugin_update_keep_permissions"));
+}
+
+TEST_CASE("A false check-stable-only preference leaves the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_bool("check_stable_update_only", false);
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A true check-stable-only preference leaves the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_bool("check_stable_update_only", true);
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A preset update channel keeps its value over the legacy preference", "[AppConfig]")
+{
+    AppConfig config;
+    config.set("update_channel", "stable");
+    config.set_bool("check_stable_update_only", false);
+    config.set_defaults();
+    CHECK(config.update_channel() == "stable");
+}
+
+TEST_CASE("Fresh installs leave the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A saved legacy preference does not seed the prerelease channel on load", "[AppConfig]")
+{
+    ScopedDataDir data_dir("legacy-update-channel");
+    save_main_thread_id();
+    AppConfig config;
+    config.set_bool("check_stable_update_only", false);
+    config.save();
+
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.update_channel().empty());
+
+    reloaded.set_defaults();
+    CHECK(reloaded.update_channel().empty());
 }
 
 TEST_CASE("Persistent outlines are opt-in and use white by default", "[AppConfig][Outline]")
@@ -301,6 +352,18 @@ TEST_CASE("AppConfig Speed Dial recent count defaults, clamps and parses", "[App
         config.set(SETTING_SPEED_DIAL_RECENT_COUNT, "abc");
         REQUIRE(config.get_speed_dial_recent_count() == SPEED_DIAL_RECENT_COUNT_DEFAULT);
     }
+}
+
+TEST_CASE("Favorite sparse infill patterns start with common patterns and keep their order", "[AppConfig]")
+{
+    AppConfig config;
+    CHECK_FALSE(config.get_favorite_sparse_infill_patterns().empty());
+    for (const std::string& pattern : config.get_favorite_sparse_infill_patterns())
+        CHECK(print_config_def.get("sparse_infill_pattern")->has_enum_value(pattern));
+    config.set_favorite_sparse_infill_patterns({"gyroid", "tpmsd", "lightning"});
+    CHECK(config.get_favorite_sparse_infill_patterns() == std::vector<std::string>{"gyroid", "tpmsd", "lightning"});
+    config.set_favorite_sparse_infill_patterns({});
+    CHECK(config.get_favorite_sparse_infill_patterns().empty());
 }
 
 TEST_CASE("peek_bool reads an app boolean from a saved configuration without loading it", "[AppConfig]")

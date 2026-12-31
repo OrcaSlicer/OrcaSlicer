@@ -60,6 +60,8 @@ struct SnapshotData
 	// Bitmap of Flags (see the Flags enum).
 	unsigned int        flags { 0 };
     int                 layer_range_idx { -1 };
+	// The nozzle flow type of each extruder, which the snapshot does not bring back.
+	std::vector<int>    nozzle_volume_types;
 
 	// Bitmask of various binary flags to be stored with the snapshot.
 	enum Flags {
