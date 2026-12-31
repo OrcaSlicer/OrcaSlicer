@@ -1901,3 +1901,57 @@ TEST_CASE("Tango walls have no more points on a curve than it needs", "[TangoWal
         CHECK(wall.size() < 160);
     }
 }
+
+// A closed wall through points, each with the width of the wall from there on.
+Arachne::ExtrusionLine wall_through(const std::vector<Vec3d> &points, size_t inset_idx)
+{
+    Arachne::ExtrusionLine line(inset_idx, false);
+    line.is_closed = true;
+    for (const Vec3d &point : points)
+        line.junctions.emplace_back(Point::new_scale(point.x(), point.y()), scaled<coord_t>(point.z()), coord_t(inset_idx));
+    line.junctions.push_back(line.junctions.front());
+    return line;
+}
+
+TEST_CASE("Tango puts a slant where an inner wall steps aside to change its width", "[TangoWalls]")
+{
+    // The step is at (10, 0), and the wall starts elsewhere or right there.
+    std::vector<Vec3d> points{ { 0., 0., 0.45 }, { 10., 0., 0.45 }, { 10., 0.15, 0.63 }, { 20., 0.15, 0.63 }, { 20., 10., 0.63 }, { 0., 10., 0.45 } };
+    std::rotate(points.begin(), points.begin() + GENERATE(0, 1, 2, 3), points.end());
+    std::vector<Arachne::VariableWidthLines> walls{ {}, {}, { wall_through(points, 2) } };
+    straighten_steps(walls);
+    REQUIRE(walls[2].size() == 1);
+    const Arachne::ExtrusionLine &wall = walls[2].front();
+    CHECK(wall.is_closed);
+    CHECK(wall.junctions.front().p == wall.junctions.back().p);
+    CHECK_THAT(unscaled(double(wall.getLength())), WithinAbs(60., 0.5));
+    // No turn near the step is sharper than the slant, about 20 degrees.
+    for (size_t i = 1; i + 1 < wall.size(); ++i)
+        if (const Point &here = wall.junctions[i].p; (here - Point::new_scale(10., 0.)).cast<double>().norm() < scaled<double>(2.)) {
+            const Vec2d in = (here - wall.junctions[i - 1].p).cast<double>().normalized(), out = (wall.junctions[i + 1].p - here).cast<double>().normalized();
+            CHECK(in.dot(out) > 0.9);
+        }
+}
+
+TEST_CASE("Tango leaves the steps of the part and those of the outer wall", "[TangoWalls]")
+{
+    // Too long for the change in width, without one, and in the outer wall.
+    const auto [step, width, depth] = GENERATE(table<double, double, size_t>({ { 0.25, 0.5, 2 }, { 0.15, 0.45, 2 }, { 0.15, 0.63, 0 } }));
+    CAPTURE(step, width, depth);
+    const std::vector<Vec3d> points{ { 0., 0., 0.45 }, { 10., 0., 0.45 }, { 10., step, width }, { 20., step, width }, { 20., 10., width }, { 0., 10., 0.45 } };
+    std::vector<Arachne::VariableWidthLines> walls(3);
+    walls[depth].push_back(wall_through(points, depth));
+    const auto before = walls[depth].front().junctions;
+    straighten_steps(walls);
+    CHECK(walls[depth].front().junctions == before);
+}
+
+TEST_CASE("Tango removes a spike from an inner wall", "[TangoWalls]")
+{
+    const std::vector<Vec3d> points{ { 0., 0., 0.45 }, { 9.95, 0., 0.45 }, { 10., 0.2, 0.45 }, { 10.05, 0., 0.45 }, { 20., 0., 0.45 }, { 20., 10., 0.45 }, { 0., 10., 0.45 } };
+    std::vector<Arachne::VariableWidthLines> walls{ {}, { wall_through(points, 1) } };
+    straighten_steps(walls);
+    CHECK(get_extents(walls[1].front().toPolygon()).contains(Point::new_scale(10., 5.)));
+    for (const Arachne::ExtrusionJunction &junction : walls[1].front().junctions)
+        CHECK((junction.p.y() < scaled<coord_t>(0.01) || junction.p.y() > scaled<coord_t>(9.)));
+}

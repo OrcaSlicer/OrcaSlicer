@@ -3245,6 +3245,9 @@ void PerimeterGenerator::process_arachne()
                                     { this->object_config->tango_corner_type, this->object_config->tango_corner_walls == TangoCornerWalls::All, print_config->resolution },
                                     tango_params);
 
+            if (tango)
+                straighten_steps(perimeters);
+
             // ORCA: Tango prints no inner wall shorter than this on its own beside a longer one.
             const double min_length = tango ? scaled<double>(this->object_config->tango_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
             if (min_length > 0. && ! perimeters.empty()) {

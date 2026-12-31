@@ -75,6 +75,9 @@ struct TangoCorners
 void shape_inner_corners(std::vector<Arachne::VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ExPolygons &outline,
                          const TangoCorners &corners, const TangoWallsParams &params);
 
+// Puts a slant where a closed inner wall steps to the side as its width changes, or goes out and back within about its own width.
+void straighten_steps(std::vector<Arachne::VariableWidthLines> &walls);
+
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
 void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double min_length);
 

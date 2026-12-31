@@ -62,6 +62,10 @@ constexpr size_t max_sharing_walls = 10;
 constexpr double pinch_share = 0.5;
 // The other ends stop this share of the width beside the joined line, which their round ends reach.
 constexpr double beside_share = 0.7;
+// A step to the side is at most this share of the line width long. A spike is twice that at most, there and back.
+constexpr double step_share = 0.6;
+// A slant in place of a step begins and ends this share of the line width away from it.
+constexpr double slant_share = 0.5;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 coord_t          width_step() { return scaled<coord_t>(0.005); }
 
@@ -2121,6 +2125,54 @@ double length_of(const Junctions &line)
     return out;
 }
 
+// Where a wall steps to the side to change its width, or leaves its way for a spike, and then goes on in the same direction.
+std::vector<Ring::Detour> find_steps(const Ring &ring)
+{
+    std::vector<Ring::Detour> steps;
+    const Junctions          &junctions = ring.wall->junctions;
+    const size_t              edges     = junctions.size() - 1;
+    const auto                direction = [&ring](double from, double to) { return Vec2d((ring.at(to).p - ring.at(from).p).cast<double>().normalized()); };
+    for (size_t i = 0; i < edges; ++i) {
+        const double from = ring.places[i], width = double(junctions[i].w), reach = slant_share * width;
+        if (ring.length() < 8. * width)
+            continue;
+        for (size_t j = i + 1; j < i + edges; ++j) {
+            const double to = ring.places[j % edges] + (j >= edges ? ring.length() : 0.), way = to - from;
+            if (way > 2. * step_share * width)
+                break;
+            const Vec2d before = direction(from - 0.5 * width, from), after = direction(to, to + 0.5 * width);
+            if (way < 1. || before.dot(after) < curve_cos)
+                continue;
+            const double across = (ring.at(to).p - ring.at(from).p).cast<double>().norm();
+            if (across > 0.6 * way) {
+                const Vec2d aside = direction(from, to);
+                // Both turns are sharp and undo each other. A longer step than the widths account for is one of the part.
+                if (way > step_share * width || cross2(before, aside) * cross2(aside, after) >= 0. || before.dot(aside) > curve_cos || aside.dot(after) > curve_cos ||
+                    way > double(ring.wall->inset_idx) * std::abs(double(ring.at(from - reach).w - ring.at(to + reach).w)))
+                    continue;
+            }
+            const Ring::Detour step{ ring.ahead(0., from - reach), ring.ahead(0., to + reach), {} };
+            if (std::all_of(steps.begin(), steps.end(), [&ring, &step](const Ring::Detour &other) {
+                    return ring.ahead(other.from, step.from) >= ring.ahead(other.from, other.to) && ring.ahead(step.from, other.from) >= ring.ahead(step.from, step.to); }))
+                steps.push_back(step);
+            break;
+        }
+    }
+    return steps;
+}
+
+// Gives a wall the way that it takes with its detours.
+void take_way(Ring &ring, double start)
+{
+    Junctions way = ring.way(start, start);
+    // The width may change where a wall starts.
+    if (start == 0.)
+        way.back() = ring.wall->junctions.back();
+    way.erase(std::unique(way.begin(), way.end(), [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w == b.w; }), way.end());
+    separate_steps(way);
+    ring.wall->junctions = std::move(way);
+}
+
 // Ends a line at a distance from its start. Returns the rest of it, which starts there.
 Junctions split(Junctions &line, double distance)
 {
@@ -2284,9 +2336,10 @@ bool join_at(VariableWidthLines &lines, const Pinch &pinch)
             best  = order;
         }
     const End &from = ends[best[0]], &to = ends[best[1]];
-    Points     through(from.way.rbegin(), from.way.rend() - 1);
-    through.push_back(middle);
-    through.insert(through.end(), to.way.begin() + 1, to.way.end());
+    // The joined line slants from one to the other, as a turn in the middle would leave a hook.
+    const long slant = std::lround(slant_share * width / step);
+    Points     through(from.way.rbegin(), from.way.rend() - slant);
+    through.insert(through.end(), to.way.begin() + slant, to.way.end());
     const Lines joined = Polyline(through).lines();
     for (const size_t i : { best[2], best[3] }) {
         const Points &way    = ends[i].way;
@@ -2307,8 +2360,8 @@ bool join_at(VariableWidthLines &lines, const Pinch &pinch)
         std::reverse(line.begin(), line.end());
     if (to.back)
         std::reverse(rest.begin(), rest.end());
-    line.back().p = middle;
-    line.insert(line.end(), rest.begin() + 1, rest.end());
+    split(line, length_of(line) - double(slant) * step);
+    append(line, split(rest, double(slant) * step));
     parts.erase(parts.begin() + to.part);
 
     const size_t depth = std::min(lines[places[0].first].inset_idx, lines[places[1].first].inset_idx);
@@ -2854,6 +2907,19 @@ TangoWalls generate_tango_walls(const ExPolygons &outline, const TangoWallsParam
     return out;
 }
 
+void straighten_steps(std::vector<VariableWidthLines> &walls)
+{
+    for (Ring &ring : closed_inner_walls(walls)) {
+        ring.detours = find_steps(ring);
+        if (ring.detours.empty())
+            continue;
+        // The wall starts where it did, or behind the step that is there.
+        const auto   around = std::find_if(ring.detours.begin(), ring.detours.end(), [](const Ring::Detour &step) { return step.from > step.to; });
+        const double start  = around == ring.detours.end() ? 0. : around->to;
+        take_way(ring, start);
+    }
+}
+
 void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
 {
     std::vector<Ring> rings = closed_inner_walls(walls);
@@ -2884,14 +2950,8 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
                 ring.wall->clear();
                 continue;
             }
-        if (! ring.detours.empty()) {
-            std::vector<ExtrusionJunction> way = ring.way(0., 0.);
-            // The width may change where a wall starts.
-            way.back() = ring.wall->junctions.back();
-            way.erase(std::unique(way.begin(), way.end(), [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w == b.w; }), way.end());
-            separate_steps(way);
-            ring.wall->junctions = std::move(way);
-        }
+        if (! ring.detours.empty())
+            take_way(ring, 0.);
     }
     for (VariableWidthLines &lines : walls)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());

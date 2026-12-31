@@ -200,6 +200,18 @@ widths or on the count of the walls. With `tango_corner_type` at `sharp` it does
 It works on the walls of an island once they are complete, so walls that were generated apart, as with one wall on top
 surfaces, share their centers too.
 
+## Straightening small steps
+
+Where a wall changes its width at a corner of the area inside, its centerline steps to the side, by a fraction of a line
+width with two sharp turns. The printer slows down for both. `straighten_steps()` puts a slant there on the closed inner
+walls, from half a line width before the step to half a width behind it. It does the same with a spike, where a wall
+leaves its way and comes back within about one line width.
+
+- **Steps of the part stay.** The walls around them have the same step, so a slant would open a hole beside it. Each wall
+  further in is moved by the change in width of one more wall. A step longer than those changes add up to is one of the part.
+- **The outer wall** takes no part, as it has the shape of the part.
+- It runs before walls are joined, as the links between joined walls turn aside on purpose.
+
 ## Joining short inner walls
 
 Widening comes first, as it closes a space without any new line. Where it does not reach, loops are left that take
@@ -239,7 +251,7 @@ two of the four ends, so that one line runs through the neck. It is the last ste
 
 - **Which places.** Those where two inner walls are closer than half of their width. The sides of a sharp corner come
   as close, but only towards its point, so it is not such a place.
-- **Which ends.** The two that go straight on are joined in the middle of the neck, if that does not close a part of the
+- **Which ends.** The two that go straight on are joined by a slant through the middle of the neck, if that does not close a part of the
   wall into a loop of its own. The other two stop beside the joined line, where their round ends reach it.
 - **The result.** Two loops become one line, which saves a travel move. A single loop opens. A wall that is open already
   is cut in two at the next pinch.
