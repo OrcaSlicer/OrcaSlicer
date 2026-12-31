@@ -154,6 +154,7 @@ private:
     std::set<int> m_last_failed_codes;
     wxDateTime    m_last_user_play;
     wxDateTime    m_next_retry;
+    bool          m_resume_on_show = false; // hiding the view stopped the stream, not the user
 
     ::Button *m_button_play;
     ::Label * m_label_stat;
