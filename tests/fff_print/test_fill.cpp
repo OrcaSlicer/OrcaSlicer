@@ -1021,7 +1021,8 @@ TEST_CASE("Infill rotation template XY zone places the infill center", "[Fill][R
 {
     const auto [rotate_template, x, y] = GENERATE(table<std::string, double, double>({
         {"0X10Y_5", 10., -5.},
-        {"X10X20", 30., 0.},
+        // Without a height, the infill goes straight to the last value.
+        {"X10X20", 20., 0.},
         {"0XY3", 3., 3.},
         {"0X_Y3", 3., -3.},
         {"0X1:4", 0.25, 0.},
@@ -1228,6 +1229,89 @@ TEST_CASE("Infill rotation template D zone changes the multiline count over the 
         CHECK(params[i].multiline == multiline[i]);
         CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(density[i], 0.01));
     }
+}
+
+TEST_CASE("Infill rotation template d keeps the density when a range starts with several lines", "[Fill][RotateTemplate][Regression]")
+{
+    // d+1: ends at 3 lines, and the next range starts from them.
+    const auto [rotate_template, last_density] = GENERATE(table<std::string, double>({
+        {"d2:20%d+1:/10", 20.},
+        {"d2:20%!, d+1:/10", 20.},
+        {"d2:20%*!, d+1:/10!, D+0%/10", 20.},
+        {"d2:20%d+1=/10", 20.},
+        {"d2:20%d+1:+20%/10", 40.},
+    }));
+    CAPTURE(rotate_template);
+    const std::vector<InfillParams> params = rotate_template_params(rotate_template);
+    CHECK_THAT(params.back().density, Catch::Matchers::WithinAbs(last_density, 0.01));
+    if (last_density == 20. && rotate_template.find('=') == std::string::npos)
+        for (const InfillParams &p : params)
+            CHECK_THAT(p.density, Catch::Matchers::WithinAbs(20., 0.01));
+}
+
+TEST_CASE("Infill rotation template second absolute value is the end of the range", "[Fill][RotateTemplate]")
+{
+    // Each template gives the same infill as the one that writes the difference.
+    const auto [with_end, with_difference] = GENERATE(table<std::string, std::string>({
+        {"90A220/50%", "90A+130/50%"},
+        {"220A90/50%", "220A-130/50%"},
+        {"_45A45L-10", "_45A+90L-10"},
+        {"25%A1:1/10*2, +5", "90A+90/10*2, +5"},
+        // The range goes from the first value to the last one. A step written after it is added.
+        {"0A300A90/10", "0A+90/10"},
+        {"45A+90A300/10", "45A+255/10"},
+        {"0A90+10/10", "0A+100/10"},
+        // Without a height, the infill goes straight to the end, also when it repeats.
+        {"90A220", "220"},
+        {"90A220*, +10", "220*, +10"},
+        {"90A220B, +10", "220, 220, 220, +10"},
+        // Each axis has its own start and end.
+        {"0X5X10/50%", "0X5X+5/50%"},
+        {"0X5Y2X_5Y4/50%", "0X5Y2X-10Y+2/50%"},
+        {"0XY2XY6/50%", "0XY2XY+4/50%"},
+        {"0X-Y2XY6/50%", "0X2Y_2X+4Y+8/50%"},
+        {"30x2x6y1y5/50%", "30x2x+4y1y+4/50%"},
+        {"30xy2xy6/50%", "30xy2xy+4/50%"},
+        {"30X5x2/50%", "30X5x2/50%"},
+        {"0A90X5X10D10%D30%/50%", "0A+90X5X+5D10%D+20%/50%"},
+        // The density and the number of lines.
+        {"D10%D50%/50%", "D10%D+40%/50%"},
+        {"D50%D10%\\100%", "D50%D-40%\\100%"},
+        {"d10%d50%/50%", "d10%d+40%/50%"},
+        {"D1:D3:/50%", "D1:D+2:/50%"},
+        {"D3:D1<:/50%", "D3:D-2<:/50%"},
+        {"D1=D3=/50%", "D1=D+2=/50%"},
+        {"d1:d3:/50%", "d1:d+2:/50%"},
+        {"d2=d4=/50%", "d2=d+2=/50%"},
+        {"D1:10%D3:20%/50%", "D1:10%D+2:+10%/50%"},
+        {"d2:20%d3:30%/50%", "d2:20%d+1:+10%/50%"},
+    }));
+    CAPTURE(with_end, with_difference);
+    const std::vector<InfillParams> params   = rotate_template_params(with_end);
+    const std::vector<InfillParams> expected = rotate_template_params(with_difference);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].angle, Catch::Matchers::WithinAbs(expected[i].angle, 0.0001));
+        CHECK_THAT((params[i].shift - expected[i].shift).norm() * SCALING_FACTOR, Catch::Matchers::WithinAbs(0., 0.0001));
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i].density, 0.0001));
+        CHECK(params[i].multiline == expected[i].multiline);
+    }
+}
+
+TEST_CASE("Infill rotation template turns from the first absolute angle to the second one", "[Fill][RotateTemplate]")
+{
+    check_rotate_template("90A220/50%", {103, 116, 129, 142, 155, 168, 181, 194, 207, 220,
+                                         103, 116, 129, 142, 155, 168, 181, 194, 207, 220});
+}
+
+TEST_CASE("Infill rotation template d keeps the density between two numbers of lines", "[Fill][RotateTemplate]")
+{
+    const std::vector<InfillParams> params = rotate_template_params("d2:20%d4:20%/100%");
+    CHECK(params.front().multiline == 2);
+    CHECK(params.back().multiline == 4);
+    for (const InfillParams &p : params)
+        CHECK_THAT(p.density, Catch::Matchers::WithinAbs(20., 0.01));
 }
 
 TEST_CASE("Printed infill follows the rotation template and ignores the infill direction", "[Fill][RotateTemplate]")

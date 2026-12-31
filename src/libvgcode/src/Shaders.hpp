@@ -10,6 +10,7 @@
 
 namespace libvgcode {
 
+// ORCA: segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Vertex_Shader =
 "#version 150\n"
 "#define POINTY_CAPS\n"
@@ -246,6 +247,7 @@ static const char* Segments_Vertex_Shader =
 "}\n";
 
 // ORCA: realistic view - shadow caster, one light facing ribbon per segment, not instanced as tiny instances are slow.
+// segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Shadow_Caster_Vertex_Shader =
 "#version 150\n"
 "const vec3 UP = vec3(0, 0, 1);\n"
@@ -257,6 +259,7 @@ static const char* Segments_Shadow_Caster_Vertex_Shader =
 "uniform usamplerBuffer segment_index_tex;\n"
 "uniform bool reverse_order;\n"
 "uniform int instances_count;\n"
+"uniform int first_instance;\n"
 "out vec3 world_position;\n"
 "uniform samplerBuffer color_tex;\n"
 "flat out float alpha;\n"
@@ -264,7 +267,7 @@ static const char* Segments_Shadow_Caster_Vertex_Shader =
 "void main() {\n"
 "  int segment = gl_VertexID / 6;\n"
 "  int corner = CORNERS[gl_VertexID - 6 * segment];\n"
-"  int instance = reverse_order ? instances_count - 1 - segment : segment;\n"
+"  int instance = first_instance + (reverse_order ? instances_count - 1 - segment : segment);\n"
 "  int id_a = int(texelFetch(segment_index_tex, instance).r);\n"
 "  alpha = texelFetch(color_tex, id_a).a;\n"
 "  segment_id = id_a;\n"
@@ -510,6 +513,23 @@ static const char* Segments_Fragment_Shader =
 "#endif\n"
 "}\n";
 
+// ORCA: the boxes SegmentCulling tests against the depth buffer, which write nothing.
+static const char* Segments_Box_Vertex_Shader =
+"#version 150\n"
+"uniform mat4 view_matrix;\n"
+"uniform mat4 projection_matrix;\n"
+"in vec3 position;\n"
+"void main() {\n"
+"  gl_Position = projection_matrix * (view_matrix * vec4(position, 1.0));\n"
+"}\n";
+
+static const char* Segments_Box_Fragment_Shader =
+"#version 150\n"
+"out vec4 fragment_color;\n"
+"void main() {\n"
+"  fragment_color = vec4(0.0);\n"
+"}\n";
+
 // ORCA: weighted blended order independent transparency, see ViewerImpl::render_translucent()
 static const char* Translucent_Composite_Vertex_Shader =
 "#version 150\n"
@@ -589,8 +609,9 @@ static const char* Options_Vertex_Shader =
 "  float top_specular = light_top_specular * pow(max(dot(-normalize(eye_position), reflect(-light_top_dir, eye_normal)), 0.0), light_top_shininess);\n"
 "  return ambient + top_diffuse + front_diffuse + top_specular + emission;\n"
 "}\n"
+"uniform int first_instance;\n"
 "void main() {\n"
-"  int id = int(texelFetch(segment_index_tex, gl_InstanceID).r);\n"
+"  int id = int(texelFetch(segment_index_tex, first_instance + gl_InstanceID).r);\n"
 "  vec4 hwa = texelFetch(height_width_angle_tex, id);\n"
 "  vec2 height_width = hwa.xy;\n"
 "  // ORCA: Extract bias from w component\n"

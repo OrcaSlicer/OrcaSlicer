@@ -2,8 +2,9 @@
 
 The sliced preview draws every toolpath segment of the plate as an instanced box. On a large
 plate that is tens of millions of segments, and the frame is GPU-bound: the cost is the number of
-instances drawn, not anything the CPU does per frame. Dragging the camera over such a plate cannot
-keep up. The `preview_reduced_detail_mode` preference (*Graphics > G-code Preview*, off by
+instances drawn, not anything the CPU does per frame. Leaving out what is hidden, see
+[gcode-preview-culling.md](gcode-preview-culling.md), takes most of that cost away, but dragging the camera over
+such a plate may still not keep up. The `preview_reduced_detail_mode` preference (*Graphics > G-code Preview*, off by
 default) lets the preview draw less while the user drags and put the full toolpaths back when they
 let go.
 
@@ -15,12 +16,13 @@ libvgcode (`src/libvgcode`) builds and binds the reduced toolpath set, `GCodeVie
 preference onto it and draws the solid model, and `GLCanvas3D` decides when the user is dragging.
 The OpenGL ES path keeps a single set and ignores the preference.
 
-## Two sets, one walk
+## Two sets
 
-`ViewerImpl::update_enabled_entities()` walks the visible vertex range once and fills two segment
-index buffers side by side: the **full** set and the **reduced** set (segments and options).
-Building them together is what makes switching free: starting or ending a drag is a buffer
-binding, never a rebuild. A change of mode does rebuild. Nothing is built while the mode
+There are two sets of index buffers, for segments and options: the **full** set, which holds the whole print and of
+which the visible range is a part, and the **reduced** set. `ViewerImpl::update_enabled_range()` finds that part
+and fills the reduced set from it, whenever the range changes and not only while dragging. This is what
+makes switching free: starting or ending a drag is a buffer binding, never a rebuild. A change of mode does
+rebuild. Nothing is built while the mode
 is off, and the reduced buffers are then uploaded empty so that the last set does not stay
 allocated.
 

@@ -14,13 +14,15 @@
 #include <atomic>
 #include <exception>
 #include <cstdint>
-#include <cereal/details/helpers.hpp>
 #include <BRepAdaptor_Surface.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Compound.hxx>
 #include <BRep_Builder.hxx>
 #include <mutex>
+#include <BOPAlgo_Options.hxx>
+#include <OSD_Parallel.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <list>
 #include <unordered_map>
 #include <chrono>
@@ -33,8 +35,6 @@
 #include <set>
 #include <stdexcept>
 #include <algorithm>
-#include <sstream>
-#include <cereal/archives/binary.hpp>
 #include <string>
 #include <vector>
 #include <utility>
@@ -42,7 +42,6 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include <cstdlib>
 #include <ratio>
-#include "libslic3r/CAD/CadFeatureFields.hpp"
 
 namespace Slic3r {
 
@@ -113,6 +112,17 @@ void CadDocument::replay_feature(size_t fi, std::vector<CadBody>& built)
     if (f.type == CadFeatureType::CoordSys) return; // datum coordinate system
     settle_body_refs(f, built, true);
     m_pending_warnings.clear();
+    // What this feature hands on to a body it makes or changes: itself and, where it names a body without sketching on
+    // it (union, mirror, copy, split), what built that body.
+    std::vector<int>          built_by{int(fi)};
+    std::vector<TopoDS_Shape> before;
+    for (const CadBody& b : built)
+        before.push_back(b.shape);
+    if (f.sketch_ref < 0 && !built.empty())
+        for (const int ref : {f.target_body, f.bool_tool_body}) {
+            const CadBody& from = built[ref >= 0 && ref < int(built.size()) ? size_t(ref) : built.size() - 1];   // pick_body's rule
+            built_by.insert(built_by.end(), from.built_by.begin(), from.built_by.end());
+        }
     if (f.type == CadFeatureType::Project) { apply_project(built, f, fi); }
     else                                   { route_feature(built, f); }
     for (const std::string& w : m_pending_warnings) feature_warnings.emplace_back(int(fi), w);
@@ -125,9 +135,15 @@ void CadDocument::replay_feature(size_t fi, std::vector<CadBody>& built)
     // the only bodies still at -1 here are the ones THIS feature just pushed. That also
     // means a feature type added later needs no change here, as long as it keeps to the
     // same invariant.
-    for (CadBody& b : built)
+    for (CadBody& b : built) {
         if (b.source_feature < 0)
             b.source_feature = int(fi);
+        if (std::any_of(before.begin(), before.end(), [&b](const TopoDS_Shape& was) { return was.IsSame(b.shape); }))
+            continue;
+        b.built_by.insert(b.built_by.end(), built_by.begin(), built_by.end());
+        std::sort(b.built_by.begin(), b.built_by.end());
+        b.built_by.erase(std::unique(b.built_by.begin(), b.built_by.end()), b.built_by.end());
+    }
 }
 
 // ---- replay cache ------------------------------------------------------------------------------------------------
@@ -217,6 +233,21 @@ size_t CadDocument::retained_replay_states() const
     return (m_replay_cache ? m_replay_cache->map.size() : 0) + m_seen_by_feature.size() + m_whole_bodies.size() + m_pre_states.size()
          + m_rigid_log.size();
 }
+
+// OCCT runs its booleans (BRepAlgoAPI_*) and defeaturing in parallel when BOPAlgo_Options' global default says so; every
+// algorithm built afterwards inherits it, so one call covers all of them. The bundled OCCT is built with USE_TBB=OFF, so the
+// work goes to OCCT's own OSD_ThreadPool. Process-wide OCCT settings belong here: a constructor runs before any modelling.
+static void configure_occt()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        BOPAlgo_Options::SetParallelMode(true);
+        BOOST_LOG_TRIVIAL(info) << "CAD: OCCT parallel mode ON, " << (OSD_Parallel::ToUseOcctThreads() ? "OCCT thread pool" : "TBB")
+                                << ", " << OSD_ThreadPool::DefaultPool()->NbDefaultThreadsToLaunch() << " threads";
+    });
+}
+
+CadDocument::CadDocument() { configure_occt(); }
 
 bool CadDocument::recompute()
 {
@@ -417,12 +448,7 @@ bool CadDocument::recompute()
             auto note = [&]() { if (solid_feature) seen_now[own_hash(features[fi])] = std::move(before); };
             {   // chain: this feature's bytes (fields already bound to the variables) on top of everything before it
                 const auto th = Prof::clock::now();
-                std::ostringstream fos;
-                // cad_save_feature, not fa(features[fi]): that is the frozen legacy list, blind to every field added since v7,
-                // so a changed xf_scale (or any newer field) hit the cache entry of the old value.
-                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi]); }
-                const std::string fb = fos.str();
-                fp = fnv_chain(fp, fb.data(), fb.size());
+                fp = feature_key(features[fi], fp);
                 prof.hash_ms += Prof::since(th);
             }
             if (replay_is_trivial(features[fi])) { replay_feature(fi, built); continue; }

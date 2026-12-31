@@ -48,7 +48,8 @@ struct CombineFailed : std::runtime_error {
 
 // Replay cache keys
 uint64_t fnv_chain(uint64_t h, const void* data, size_t n);
-uint64_t feature_key(const CadFeature& f);
+// The feature's bytes are hashed onto `h`, so a chain of features is one call each.
+uint64_t feature_key(const CadFeature& f, uint64_t h = 1469598103934665603ull);
 
 // Repeat rules, one per kind of feature, behind CadDocument::repeats_of(): `a` is the earlier feature, `b` the later.
 bool same_sketch_plane(const SketchPlane& a, const SketchPlane& b);
