@@ -850,7 +850,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     const bool have_gradual_infill = have_infill && config->option<ConfigOptionPercent>("sparse_infill_density")->value < 100 &&
         gradual_infill_spacing_factor(pattern, config->opt_string("sparse_infill_rotate_template"),
                                       config->opt_enum<AdaptiveInfillMode>("adaptive_infill_mode")) > 0.;
-    const wxString gradual_infill_reason = _L("Requires sparse infill between 0 and 100% in Rectilinear (without a rotation template), Grid, Triangles, Cubic or Gyroid (without adaptive density).");
+    const wxString gradual_infill_reason = _L("Requires sparse infill between 0 and 100% in Rectilinear (without a rotation template), Grid, Triangles, Cubic or Gyroid (without adaptive density). The rotation template must not set a density (D).");
     toggle_line("max_infill_bridge_length", have_gradual_infill, -1, gradual_infill_reason);
     toggle_line("sparse_infill_top_offset", have_gradual_infill && config->opt_float("max_infill_bridge_length") > 0., -1,
         have_gradual_infill ? _L("Set max infill bridge length above zero to use this setting.") : gradual_infill_reason);

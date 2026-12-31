@@ -5492,6 +5492,9 @@ double gradual_infill_spacing_factor(InfillPattern pattern, const std::string &r
     // Adaptive density raises the density only next to the surfaces, the interior keeps its own.
     if (adaptive_mode != AdaptiveInfillMode::Disabled && is_adaptive_infill_pattern(pattern))
         return 0.;
+    // A density set by the rotation template replaces the densified one.
+    if (rotate_template.find_first_of("Dd") != std::string::npos)
+        return 0.;
     switch (pattern) {
     case ipRectilinear:   return rotate_template.empty() ? 1. : 0.; // a template can stack every layer at one angle
     case ipGrid:          return 2.;

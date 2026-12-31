@@ -4789,7 +4789,7 @@ void PrintConfigDef::init_fff_params()
                       "have to bridge more than about this distance. The density is raised in doubling steps, which "
                       "keeps the lines the layer below already prints.\n\n"
                       "Works with Rectilinear (without a rotation template), Grid, Triangles, Cubic and Gyroid "
-                      "(without adaptive density). Set to 0 to disable.");
+                      "(without adaptive density), unless the rotation template sets a density (D). Set to 0 to disable.");
     def->sidetext = L("mm");
     def->min      = 0;
     def->max      = 100;
