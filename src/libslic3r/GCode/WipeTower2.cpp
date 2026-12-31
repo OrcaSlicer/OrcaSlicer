@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 #include <numeric>
+#include <set>
 #include <memory>
 #include <sstream>
 #include <iomanip>
@@ -1188,7 +1189,9 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config, double defa
     }
 
     m_filpar[idx].filament_area = float((M_PI/4.f) * pow(config.filament_diameter.get_at(idx), 2)); // all extruders are assumed to have the same filament diameter at this point
-    float nozzle_diameter = float(config.nozzle_diameter.get_at(idx));
+    const float nozzle_diameter = !m_semm && has_extruder_layer_heights(config)
+        ? float(nozzle_diameter_for_filament(config, int(idx + 1), false))
+        : float(config.nozzle_diameter.get_at(idx));
     m_filpar[idx].nozzle_diameter = nozzle_diameter;
 
     // Orca: max_layer_height is per nozzle, so read it through the filament->nozzle map rather than
@@ -2361,6 +2364,109 @@ static float get_wipe_depth(float volume, float layer_height, float perimeter_wi
 	return (int(length_to_extrude / width) + 1) * perimeter_width * extra_spacing;
 }
 
+static float ram_row_depth(float length, float width, float line_width, float step, float spacing)
+{
+    return (int(length / width) + 1) * (line_width * step) * spacing;
+}
+
+// A dedicated shell can be recalled at each distinct printing Z of the other tools.
+// Count coincident Zs once, on the same micrometre grid as extruder_layer_height_grid.
+static size_t shell_visits(const std::set<long long> &steps, long long band, double height)
+{
+    if (band <= 0 || steps.empty() || *steps.begin() <= 0)
+        return 1;
+    if (steps.size() == 1)
+        return size_t((band + *steps.begin() - 1) / *steps.begin());
+
+    size_t busiest = 1;
+    std::vector<long long> events;
+    for (long long bottom = 0; bottom < height * 1000.; bottom += band) {
+        const long long top = bottom + band;
+        events.clear();
+        bool aligned = true;
+        for (long long step : steps) {
+            for (long long z = (bottom / step + 1) * step; z <= top; z += step)
+                events.push_back(z);
+            aligned &= top % step == 0;
+        }
+        std::sort(events.begin(), events.end());
+        busiest = std::max(busiest, size_t(std::unique(events.begin(), events.end()) - events.begin()));
+        if (aligned)
+            break; // The remaining bands repeat this pattern.
+    }
+    return busiest;
+}
+
+std::pair<float, float> WipeTower2::estimate_tool_regions(const PrintConfig &config, const std::vector<unsigned int> &filaments,
+                                                         double process_height, double object_height)
+{
+    if (filaments.size() < 2 || config.single_extruder_multi_material || !has_extruder_layer_heights(config, filaments))
+        return {};
+
+    const float first = float(config.initial_layer_print_height.value);
+    const float flow = float(config.wipe_tower_extra_flow / 100.);
+    const float spacing = float(config.wipe_tower_extra_spacing / 100.);
+    const float width = float(config.prime_tower_width.value);
+    if (first <= EPSILON || flow <= EPSILON || width <= EPSILON)
+        return {};
+
+    struct Column {
+        float height, perimeter, ram_volume;
+        size_t visits;
+    };
+    std::vector<Column> columns;
+    size_t shell = filaments.size();
+    std::set<long long> steps;
+    float minimum = std::numeric_limits<float>::max(), maximum = 0.f;
+    for (unsigned id : filaments) {
+        const float height = float(extruder_layer_height_for_filament(config, id + 1, process_height));
+        const float perimeter = float(nozzle_diameter_for_filament(config, int(id + 1), false)) * Width_To_Nozzle_Ratio;
+        if (height <= EPSILON || perimeter <= EPSILON)
+            return {};
+        minimum = std::min(minimum, height);
+        maximum = std::max(maximum, height);
+        if (int(id + 1) == config.wipe_tower_filament.value)
+            shell = columns.size();
+        else
+            steps.insert(std::llround(height * 1000.));
+        const float volume = float(config.filament_multitool_ramming_volume.get_at(id));
+        const float speed = float(config.filament_multitool_ramming_flow.get_at(id));
+        const bool ram = config.filament_multitool_ramming.get_at(id) && volume > 0.f && speed > 0.f;
+        columns.push_back({height, perimeter, ram ? (volume / speed) * speed : 0.f, 1});
+    }
+    if (maximum - minimum <= WT_EPSILON)
+        return {};
+    if (shell < columns.size())
+        columns[shell].visits = shell_visits(steps, std::llround(columns[shell].height * 1000.), object_height - first);
+
+    // generate_tool_regions prints the outgoing ram and incoming purge separately.
+    // They cannot share the unfilled end of a row. Each column has its own perimeter.
+    auto depth_at = [&](float body_width) {
+        float total = 0.f;
+        for (const Column &column : columns) {
+            const float pw = column.perimeter;
+            const float usable = body_width - 3.f * pw;
+            if (usable <= EPSILON)
+                return 0.f;
+            auto visit = [&](float height, float pitch) {
+                const float wipe = get_wipe_depth(float(config.prime_volume.value), height, pw, flow, pitch, usable);
+                if (column.ram_volume <= 0.f)
+                    return wipe;
+                const float length = volume_to_length(column.ram_volume, 2.f * pw, height);
+                return wipe + ram_row_depth(length, usable, 2.f * pw, 1.f, spacing);
+            };
+            total += pw + std::max(visit(first, flow), float(column.visits) * visit(column.height, spacing * flow));
+        }
+        return total;
+    };
+    const float depth = depth_at(width);
+    if (config.wipe_tower_wall_type != wtwRib)
+        return {width, depth};
+    // The planner squares the whole tower once, then lays out all columns at that width.
+    const float side = std::sqrt(width * depth);
+    return {side, depth_at(side)};
+}
+
 // Appends a toolchange into m_plan and calculates neccessary depth of the corresponding box
 void WipeTower2::plan_toolchange(float z_par, float layer_height_par, unsigned int old_tool,
                                 unsigned int new_tool, float wipe_volume)
@@ -2399,7 +2505,8 @@ WipeTower2::WipeTowerInfo::ToolChange WipeTower2::set_toolchange(size_t old_tool
     // fresh row below it (BBL parity: the old-tool purge is whole rows and the wipe
     // always starts at the box corner, where the entry scrub runs).
     const bool boundary_wipe_start = do_ramming && !m_semm && m_use_gap_wall;
-    float ramming_depth = do_ramming ? ((int(length_to_extrude / width) + 1) * (old_pw * m_filpar[old_tool].ramming_line_width_multiplicator * m_filpar[old_tool].ramming_step_multiplicator) * m_extra_spacing_ramming) : 0;
+    const float ramming_depth = do_ramming ? ram_row_depth(length_to_extrude, width,
+        old_pw * m_filpar[old_tool].ramming_line_width_multiplicator, m_filpar[old_tool].ramming_step_multiplicator, m_extra_spacing_ramming) : 0.f;
     // first_wipe_line rides for free on the last (partially used) ramming row, which
     // is already covered by ramming_depth. Without ramming that row does not exist
     // (and with a boundary wipe start the ram band is quantized to whole rows), so

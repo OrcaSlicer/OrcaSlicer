@@ -1305,6 +1305,22 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
                 if (first_wt_idx < 0) first_wt_idx = i;
                 last_wt_idx = i;
             }
+        // On the fine grid some layers print no model or support. For independent
+        // columns the shell tool alone can carry these layers. Seeding the previous
+        // model tool as well makes cyclic order purge it again on every empty step.
+        const int shell = config.wipe_tower_filament.value;
+        bool independent_shell = false;
+        if (shell > 0 && size_t(shell) <= config.filament_diameter.size() && config.enable_prime_tower &&
+            !config.single_extruder_multi_material && !belt_no_raft_gap && has_extruder_layer_heights(config) &&
+            m_print && m_print->wipe_tower_type() == WipeTowerType::Type2) {
+            const double fallback = m_print->default_object_config().layer_height.value;
+            const double shell_height = extruder_layer_height_for_filament(config, unsigned(shell), fallback);
+            independent_shell = std::any_of(m_layer_tools.begin(), m_layer_tools.end(), [&](const LayerTools &layer) {
+                return std::any_of(layer.extruders.begin(), layer.extruders.end(), [&](unsigned id) {
+                    return std::abs(extruder_layer_height_for_filament(config, id + 1, fallback) - shell_height) > 1e-3;
+                });
+            });
+        }
         for (int i = first_wt_idx + 1; i < last_wt_idx; ++i) {
             LayerTools &lt = m_layer_tools[i];
             lt.has_wipe_tower = true;
@@ -1312,6 +1328,10 @@ void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_
             // An empty extruders vector here would silently skip wipe tower output, leaving the tower
             // physically floating. Seed from the nearest non-empty neighbor so the loop actually runs.
             if (lt.extruders.empty()) {
+                if (independent_shell && lt.wipe_tower_partitions > 0) {
+                    lt.extruders.push_back(unsigned(shell - 1));
+                    continue;
+                }
                 unsigned int seed_extruder = 0;
                 bool         found_seed    = false;
                 for (int j = i - 1; j >= 0; --j)
