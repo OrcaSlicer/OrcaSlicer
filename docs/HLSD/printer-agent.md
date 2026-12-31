@@ -322,15 +322,21 @@ a stream it plays and reports the turned video size, while `WebMediaController` 
 with CSS. The default is the identity orientation. The minimum stream width check in `MediaPlayCtrl`
 uses the width the camera sends, before rotation, so a camera turned a quarter is not rejected.
 
-Agents select between two camera acquisition paths with `camera_acquisition()`. Reported agents keep
-the contract above: `describe_camera()` turns the reported mode and the agent's camera getters into a
+Agents declare how they acquire the camera with `camera_acquisition()`. Reported agents keep the
+contract above: `describe_camera()` turns the reported mode and the agent's camera getters into a
 `CameraDescriptor`. Requested agents instead receive a `CameraDeviceSnapshot` captured from
-`MachineObject` by `CameraSource` and return a plan from `plan_camera_stream()` with a
-`CameraOpenOptions` (playback or virtual camera, LAN-skip state, and client metadata). A plan is a
-direct `CameraTarget`, a `CameraFailure` problem, or a `CameraCloudLookup` whose completion resolves a
-cloud URL. The shared camera types live in `Utils/CameraStream.hpp`; the Bambu acquisition and URL
-policy live in `Utils/BBLPrinterCamera.cpp`. The descriptor's opaque `backend_id` lets the agent choose
-the playback backend without the core playback code knowing vendor names.
+`MachineObject` by `CameraSource`; they return their `CameraDescriptor` from `describe_camera()` when
+no mode is reported and a plan from `plan_camera_stream()` with a `CameraOpenOptions` (playback or
+virtual camera, and client metadata). A concrete reported mode takes precedence over requested
+acquisition: `uses_requested_playback()` routes to the agent planner only when a requested agent
+reports `none`, and every reported mode uses the reported controller path. `CameraSource` captures the
+full snapshot for a requested agent even when a reported mode uses a direct URL, so the agent
+describes that camera from the same device state. A plan is a direct `CameraTarget`, a `CameraFailure`
+problem, or a `CameraCloudLookup` whose completion resolves a cloud URL; `CameraPlan` and
+`CameraResult` are failure-first variants. The shared camera types live in `Utils/CameraStream.hpp`;
+the Bambu acquisition and URL policy live in `Utils/BBLPrinterCamera.cpp`. The descriptor's opaque
+`backend_id` lets the agent choose the playback backend without the core playback code knowing vendor
+names.
 
 The Device sidebar shows Web interface and Admin tabs independently when the selected printer's
 agent returns the corresponding device-scoped URL. Both pages are loaded on demand and cleared
@@ -956,25 +962,50 @@ the URL for still images. `webrtc` uses `WebRtcMediaController`, which opens the
 connection from the cloud provider and hands decoded frames to the frame renderer, `wxMediaCtrl3`. `http`, `https` and
 `rtsp` give the frame renderer the agent's local camera URL. The renderer is the frame and geometry sink:
 it keeps the play thread, stream identity, events, painting and orientation, and selects an
-`ICameraPlaybackBackend` through the neutral registry in `CameraPlaybackBackend`. Resolution uses
-an explicit non-empty backend id from the descriptor first, then the first registered URL matcher
-that accepts the URL, otherwise `FfmpegBackend`, which handles `http`, `https`, `rtsp` and `rtsps`
-URLs. FFmpeg reads an HTTP stream without read-ahead
+`ICameraPlaybackBackend` through the neutral `CameraPlaybackRegistry` in `CameraPlaybackBackend`.
+The registry is initialized explicitly: `GUI_App` calls `register_bambu_camera_playback_backend()`
+during network initialization, before any stream can open, rather than relying on a static
+initializer in `BambuCameraUrl`. Resolution uses an explicit non-empty backend id from the
+descriptor when it names a registered backend, then the first registered URL matcher that accepts the
+URL, otherwise `FfmpegBackend`. `FfmpegBackend` accepts only `http`, `https`, `rtsp` and `rtsps` URLs
+and rejects other schemes. FFmpeg reads an HTTP stream without read-ahead
 buffering, probes enough of it to see one whole frame, and gives up after 5 s without data on connect or
 read, so a stalled stream fails and is retried; RTSP runs over TCP. A stream whose first frame is
 narrower than 320 px counts as a failure.
 
 The Bambu agent uses requested acquisition. `BBLPrinterAgent::describe_camera()` and
 `plan_camera_stream()` own the Bambu LAN and remote URL construction, LAN/remote choice, preflight
-failure mapping and cloud URL completion; `CameraSource` supplies the device snapshot read from
-`MachineObject`. The Bambu streaming backend is kept in the Bambu-owned `BambuTunnelBackend` module,
-and the virtual-camera tools (pipeline processes, shared-memory URL and installer) are in the
-Bambu-owned `BambuVirtualCamera` module. `CameraPlaybackPolicy` holds the Bambu playback messages and
+failure mapping, cloud URL completion and the playback diagnostic event. They are const and never
+initialize or load the native Bambu library; the Bambu backend id constant is in
+`BBLCameraBackend.hpp`. `CameraSource` supplies the device snapshot read from `MachineObject` and the
+shared asynchronous cloud lookup adapter used by playback and the virtual camera; the controller
+refreshes the snapshot on each status update and routes by the agent's acquisition and reported mode.
+The Bambu streaming backend is kept in the Bambu-owned `BambuTunnelBackend` module, and the
+virtual-camera tools (pipeline processes, shared-memory URL and installer) are in the Bambu-owned
+`BambuVirtualCamera` module. `CameraPlaybackPolicy` holds the camera playback messages and URL/stop
 diagnostic logging, using the redaction helpers in `BambuCameraUrl`. The private transport state read through
 `get_private_transport_state()` remains outside the OPCP report, and other agents have none.
 
+Native Bambu calls are lent through `StaticBambuLib`, which resolves the current plugin's BambuSource
+exports only when `initialize()` runs after a plugin load; `is_ready()` reports whether that table has
+every required export. Playback and storage sessions hold a `Lease` for their native calls. Two drains
+stop admission and wait for active leases to release: `release_until()` is the abortable hot-reload
+drain, which restores admission and leaves the table intact when the deadline expires, so the caller
+can resume media and abort the reload; and `close_and_wait()` is the terminal shutdown drain, which
+closes admission permanently and keeps the table intact on timeout, returning false so the caller
+leaves the agent and native plugin loaded rather than unloading code a live session can still call.
+On success either drain clears the table and calls `Bambu_Deinit` when exported. GUI hot reload
+suspends camera and storage media, drains native leases before the plugin is unloaded, resumes the
+media on timeout, and after a successful reload resumes the panels without restarting camera
+playback; GUI shutdown drains them with `close_and_wait()` and leaves networking loaded if the drain
+fails. `wxMediaCtrl3` creates backends outside its lock and supports stop-and-wait, so the play thread
+can leave a backend before the lease is drained.
+
 Cloud URL and connection requests are routed through `NetworkAgent` to the cloud provider selected for
-the device. Local URL requests are routed to the active printer agent. The distinction keeps cloud
+the device. `camera_cloud_provider()` supplies the provider of the printer the device page currently
+drives: with cross-agent selection it follows the live agent of the selected printer rather than the
+preset's agent, whose cloud account may differ, and otherwise it uses the selected printer's cloud
+provider. Local URL requests are routed to the active printer agent. The distinction keeps cloud
 account services device-scoped while preserving the current one-LAN-agent/one-printer model.
 
 ## Compatibility constraints
@@ -1007,10 +1038,14 @@ and the agent refuses the commands it cannot carry.
   for Klipper
 - [`DeviceManager`](../../src/slic3r/GUI/DeviceCore/DevManager.cpp) — device ownership, filtering, and
   stale-response checks
-- [`CameraSource`](../../src/slic3r/GUI/Printer/CameraSource.cpp) — device camera snapshot adapter
-- [`CameraPlaybackPolicy`](../../src/slic3r/GUI/Printer/CameraPlaybackPolicy.cpp) — Bambu camera playback messages and diagnostics
+- [`CameraSource`](../../src/slic3r/GUI/Printer/CameraSource.cpp) — device camera snapshot and shared cloud lookup adapter
+- [`CameraPlaybackPolicy`](../../src/slic3r/GUI/Printer/CameraPlaybackPolicy.cpp) — camera messages and URL/stop diagnostics
 - [`CameraPlaybackBackend`](../../src/slic3r/GUI/Printer/CameraPlaybackBackend.cpp) — neutral playback backend registry and factory
+- [`ICameraPlaybackBackend`](../../src/slic3r/GUI/Printer/ICameraPlaybackBackend.hpp) — playback backend interface and registry
+- [`FfmpegBackend`](../../src/slic3r/GUI/Printer/FfmpegBackend.cpp) — default HTTP/RTSP playback backend
+- [`BambuTunnelBackend`](../../src/slic3r/GUI/Printer/BambuTunnelBackend.cpp) — Bambu tunnel playback backend and registration
 - [`BambuCameraUrl`](../../src/slic3r/GUI/Printer/BambuCameraUrl.cpp) — Bambu URL redaction and refresh callback helpers
+- [`StaticBambuLib`](../../src/slic3r/GUI/Printer/StaticBambuLib.cpp) — native BambuSource session leases, reload drain and terminal shutdown drain
 - [`BambuVirtualCamera`](../../src/slic3r/GUI/Printer/BambuVirtualCamera.cpp) — Bambu virtual-camera tools and URL delivery
 - [`PrinterAgentPluginCapability`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp)
   — Python bindings and file hook defaults
