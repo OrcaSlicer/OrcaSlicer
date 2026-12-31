@@ -12456,6 +12456,8 @@ void DesignPanel::open_tool(Tool t)
                 m_extrude_auto_body = m_doc.body_touching_sketch(m_extrude_sketch_ref);
                 m_mode->SetSelection(m_extrude_auto_body >= 0 ? 1 : 0);   // Join : New body
             }
+        } else if (m_mode->GetSelection() == static_cast<int>(BooleanMode::Cut)) {
+            m_flip_before_cut = false;   // a saved cut keeps its side on Cut again, and unticks on leaving Cut
         }
     }
 
