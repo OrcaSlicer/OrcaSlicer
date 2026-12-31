@@ -57,6 +57,7 @@
 #include <wx/string.h>
 #include <wx/timer.h>
 #include <wx/utils.h>
+#include <wx/webview.h>
 #include <nlohmann/json.hpp>
 
 namespace Slic3r { namespace GUI {
@@ -645,7 +646,10 @@ bool install_local_plugin_package(const boost::filesystem::path& package_file,
 PluginsDialog::PluginsDialog(wxWindow* parent, wxWindowID id, const wxString&, const wxPoint& pos, const wxSize& size, long style)
     : WebViewHostDialog(parent, id, _L("Plugins"), pos, size, style)
 {
-    create_webview("web/dialog/PluginsDialog/index.html", _L("Plugins"), wxSize(900, 820), wxSize(760, 715));
+    static const char page[] = "web/dialog/PluginsDialog/index.html";
+    m_page                   = wxFileName(from_path(boost::filesystem::path(resources_dir()) / page));
+    if (create_webview(page, _L("Plugins"), wxSize(900, 820), wxSize(760, 715)))
+        browser()->Bind(wxEVT_WEBVIEW_NAVIGATING, &PluginsDialog::on_navigating, this);
 }
 
 nlohmann::json PluginsDialog::localized_strings() const
@@ -845,6 +849,25 @@ void PluginsDialog::resolve_pending_activation()
     else if (manager.is_plugin_loaded(plugin_key))
         show_status(wxString::Format(_L("Activated \"%s\"."), plugin_display_name(plugin_key)), "success");
     // Otherwise it ended up inactive (toggled off or cancelled mid-load): stay silent.
+}
+
+// The page goes nowhere but its own loads (and the sandboxed custom-config iframe).
+// A file dropped on it is a navigation to that file, installed after this event.
+void PluginsDialog::on_navigating(wxWebViewEvent& event)
+{
+    const wxString url = event.GetURL();
+    if (own_page_navigation(url, m_page) || url == "about:srcdoc") {
+        event.Skip();
+        return;
+    }
+    event.Veto();
+    boost::filesystem::path path = dropped_file(url);
+    if (path.empty())
+        return;
+    wxGetApp().CallAfter([this, alive = m_alive, path = std::move(path)] {
+        if (alive->load(std::memory_order_acquire))
+            install_plugin_package(path);
+    });
 }
 
 void PluginsDialog::on_script_message(const nlohmann::json& payload)
@@ -1315,18 +1338,17 @@ void PluginsDialog::install_plugin_from_file()
     if (rc != wxID_OK)
         return;
 
-    if (!install_plugin_package(dialog.GetPath().ToUTF8().data())) {
+    if (!install_plugin_package(into_path(dialog.GetPath()))) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": Failed to install plugin package.";
     }
 }
 
-bool PluginsDialog::install_plugin_package(const std::string& package_path)
+bool PluginsDialog::install_plugin_package(const boost::filesystem::path& package_file)
 {
-    if (package_path.empty())
+    if (package_file.empty())
         return false;
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Installing local plugin package from path: " << package_path;
+    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Installing local plugin package from path: " << package_file;
 
-    const boost::filesystem::path package_file(package_path);
     wxString message;
     const bool installed = install_local_plugin_package(package_file, this, message);
     // The helper's overwrite prompt and progress dialog can push this webview behind; re-raise it

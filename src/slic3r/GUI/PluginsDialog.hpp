@@ -19,6 +19,7 @@
 #include <type_traits>
 #include <utility>
 #include <wx/event.h>
+#include <wx/filename.h>
 #include <wx/chartype.h>
 #include <wx/evtloop.h>
 #include <wx/app.h>
@@ -249,6 +250,7 @@ public:
 private:
     void open_plugin_on_cloud(const std::string& sharing_token);
     void open_plugin_hub();
+    void on_navigating(wxWebViewEvent& event);
     void on_script_message(const nlohmann::json& payload) override;
     nlohmann::json localized_strings() const override;
     // Runs one web command on a clean main-loop stack; see on_script_message.
@@ -271,7 +273,7 @@ private:
     void handle_plugin_menu_action(const std::string& plugin_key, const std::string& action);
 
     void install_plugin_from_file();
-    bool install_plugin_package(const std::string& package_path);
+    bool install_plugin_package(const boost::filesystem::path& package_file);
     bool install_cloud_plugin(const std::string& uuid, const std::string& version, const wxString& name);
     void run_script_plugin_capability(const std::string& plugin_key, const std::string& capability_name);
     // Config tab. Both are scoped to the full capability ID: a request naming a
@@ -323,6 +325,7 @@ private:
     }
 
     std::function<void()> m_open_terminal_dlg_fn;
+    wxFileName            m_page;
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
     PluginSortKey m_plugin_sort_key       = PluginSortKey::None;
     PluginSortOrder m_plugin_sort_order   = PluginSortOrder::Asc;
