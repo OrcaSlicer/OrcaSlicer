@@ -65,11 +65,15 @@ layer, and on the first layer only with `toolchange_cyclic_first_layer`. See
 ## Tool changes
 
 Flushing into objects (`flush_into_objects`, `flush_into_infill`), which is planned with the prime
-tower, moves extrusions to another filament's turn on the layer.
+tower, or at export without one (`prime_into_infill_volume`), moves extrusions to another filament's turn on the layer.
 `WipingExtrusions::mark_wiping_extrusions` marks first the feature that each region prints first,
 then the other. `ensure_perimeters_infills_order` then moves those that could
 have taken a flush but did not to the layer's first or last non-soluble filament, as the region's
 order needs, so the order holds across tool changes.
+
+Priming without a prime tower is the exception: when the infill whose walls are printed holds less than
+`prime_into_infill_volume`, `Print::plan_prime_into_infill` also takes infill ahead of its walls, because
+the new filament would otherwise start on a visible part. It never does so on the first layer.
 
 Both read `is_infill_first` on every layer and do not know the first-layer rule. On a multi-material
 first layer that flushes into an object, an infill-first region's flushed infill can therefore go

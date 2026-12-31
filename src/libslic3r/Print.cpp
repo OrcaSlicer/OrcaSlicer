@@ -78,6 +78,7 @@
 #include "GCode.hpp"
 #include "BeltGCode.hpp"
 #include "BeltTransform.hpp"
+#include "GCode/ToolOrdering.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/PurgeTower.hpp"
@@ -454,7 +455,9 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "bed_exclude_volumes",
         "bed_exclude_volume_mode",
         "extruder_bed_exclude_volumes",
-        "extruder_offset"
+        "extruder_offset",
+        "prime_into_infill_volume",
+        "prime_into_infill_wall_gap"
     };
 
     std::vector<PrintStep> steps;
@@ -5714,6 +5717,64 @@ bool Print::enable_timelapse_print() const
 
 
 const PurgeTower &Print::purge_tower() const { return Slic3r::purge_tower(this->wipe_tower_type()); }
+
+// The purge of the old filament is left to change_filament_gcode (GCode::set_extruder()), as on every
+// print without a prime tower. The overrides marked here only decide what the new filament prints first:
+// GCode::process_layer() prints overridden extrusions ahead of everything else the filament prints.
+Print::PrimeIntoInfillResult Print::plan_prime_into_infill(ToolOrdering &tool_ordering, const PrintObject *object) const
+{
+    PrimeIntoInfillResult result;
+    const float prime_volume = float(m_config.prime_into_infill_volume.value);
+    // The same condition the settings page enables the option on: has_wipe_tower() can be false
+    // with the prime tower enabled, as in spiral vase mode.
+    if (prime_volume <= 0.f || this->has_belt_purge_tower() || (m_config.enable_prime_tower.value && ! m_config.belt_printer.value))
+        return result;
+
+    PrimeIntoInfill prime;
+    prime.wall_gap = m_config.prime_into_infill_wall_gap.value;
+    prime.object   = object;
+    // Printing by object prints each copy of the object on its own, with the same tool changes.
+    const int copies = object ? int(object->instances().size()) : 1;
+
+    unsigned int current_filament_id = tool_ordering.first_extruder();
+    for (LayerTools &layer_tools : tool_ordering.layer_tools()) {
+        // Infill whose walls are not printed yet makes up for a lack of infill that has them, as after a change
+        // at the start of a layer. The first layer keeps its walls first.
+        const bool before_walls = &layer_tools != &tool_ordering.layer_tools().front();
+        for (const unsigned int filament_id : layer_tools.extruders) {
+            if (filament_id == current_filament_id)
+                continue;
+            // mark_wiping_extrusions() never primes after a change from or to these.
+            const auto keeps_out_of_infill = [this](unsigned int id) {
+                return m_config.filament_soluble.get_at(id) || m_config.filament_is_support.get_at(id);
+            };
+            if (keeps_out_of_infill(current_filament_id) || keeps_out_of_infill(filament_id)) {
+                current_filament_id = filament_id;
+                continue;
+            }
+            bool primed = false, short_of_volume = false;
+            for (int copy = 0; copy < copies; ++copy) {
+                prime.copy         = object ? copy : -1;
+                prime.before_walls = false;
+                float left = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, current_filament_id, filament_id, prime_volume, &prime);
+                if (left > 0.f && before_walls) {
+                    prime.before_walls = true;
+                    left = layer_tools.wiping_extrusions().mark_wiping_extrusions(*this, current_filament_id, filament_id, left, &prime);
+                }
+                primed          |= left < prime_volume;
+                short_of_volume |= left > 0.f;
+            }
+            ++result.filament_changes;
+            result.primed          += primed;
+            result.short_of_volume += short_of_volume;
+            current_filament_id = filament_id;
+        }
+        // An overridable extrusion is not in layer_tools.extruders, so one left unmarked needs a filament
+        // unless its own prints on the layer.
+        layer_tools.wiping_extrusions().ensure_perimeters_infills_order(*this, true);
+    }
+    return result;
+}
 
 void Print::_make_wipe_tower()
 {

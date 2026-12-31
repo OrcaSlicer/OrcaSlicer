@@ -1298,8 +1298,18 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // Orca: the Type 1 tower takes the prime volume of each filament instead.
     toggle_field("prime_volume", supports_wipe_tower_2, -1, _L("The Type 1 prime tower takes the prime volume from each filament, on its Multimaterial page."));
 
+    // Mirrors the order Print::process() picks a planner in: the belt purge tower, the prime tower (never on a
+    // belt printer), then priming into infill.
+    const bool can_prime_into_infill = !have_belt_purge_tower && (is_belt_printer || !have_prime_tower);
+    toggle_field("prime_into_infill_volume", can_prime_into_infill, -1,
+                 have_belt_purge_tower ? _L("Disable the belt purge tower in the belt printer settings to use this setting.") :
+                                         _L("Disable the prime tower to use this setting."));
+    const bool prime_into_infill = can_prime_into_infill && config->opt_float("prime_into_infill_volume") > 0;
+    toggle_field("prime_into_infill_wall_gap", prime_into_infill, -1,
+                 _L("Set a volume to prime into infill without a prime tower to use this setting."));
+    const bool have_flush_target = have_prime_tower || prime_into_infill;
     for (auto el : {"flush_into_infill", "flush_into_support", "flush_into_objects"})
-        toggle_field(el, have_prime_tower, -1, _L("Enable the prime tower to use this setting."));
+        toggle_field(el, have_flush_target, -1, _L("Enable the prime tower or priming into infill without a prime tower to use this setting."));
 
     bool have_avoid_crossing_perimeters = config->opt_bool("reduce_crossing_wall");
     toggle_line("max_travel_detour_distance", have_avoid_crossing_perimeters, -1, _L("Enable avoiding crossing walls to edit the maximum travel detour distance."));

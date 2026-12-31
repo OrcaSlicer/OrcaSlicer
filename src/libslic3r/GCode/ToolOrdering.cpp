@@ -7,7 +7,11 @@
 #include "Print.hpp"
 #include "ToolOrdering.hpp"
 #include "Layer.hpp"
+#include "ArcFitter.hpp"
 #include "ClipperUtils.hpp"
+#include "Line.hpp"
+#include "Point.hpp"
+#include "Polyline.hpp"
 #include "ParameterUtils.hpp"
 #include "GCode/ToolOrderUtils.hpp"
 #include "GCode/WipeTower.hpp"
@@ -27,6 +31,7 @@
 #include <string>
 #include <utility>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <functional>
@@ -127,6 +132,16 @@ unsigned int LayerTools::wall_extruder_id(const PrintRegion &region) const
 	assert(region.config().outer_wall_filament_id.value > 0);
 	unsigned int result = ((this->extruder_override == 0) ? region.config().outer_wall_filament_id.value : this->extruder_override) - 1;
 	return resolve_mixed(result);
+}
+
+bool LayerTools::walls_print_before(const PrintRegion &region, unsigned int filament) const
+{
+	if (! this->is_extruder_order(this->wall_extruder_id(region), filament))
+		return false;
+	if (region.config().wall_loops.value <= 1)
+		return true;
+	const unsigned int inner_wall = ((this->extruder_override == 0) ? region.config().inner_wall_filament_id.value : this->extruder_override) - 1;
+	return this->is_extruder_order(resolve_mixed(inner_wall), filament);
 }
 
 unsigned int LayerTools::sparse_infill_filament_id(const PrintRegion &region) const
@@ -3729,6 +3744,171 @@ void WipingExtrusions::set_extruder_override(const ExtrusionEntity* entity, cons
     copies_vector[copy_id] = extruder;
 }
 
+// A volume (mm3) too small to prime with: what rounding leaves of the set volume once an island is split at it.
+static constexpr float PRIME_VOLUME_TOLERANCE = 1e-3f;
+
+// Appends the parts of the entity's paths that lie inside `area` (or outside it) to `clipped`.
+static void clip_to_area(const ExtrusionEntity &entity, const ExPolygons &area, bool inside, ExtrusionEntityCollection &clipped)
+{
+    const auto clip_path = [&area, inside, &clipped](const ExtrusionPath &path) {
+        if (inside)
+            path.intersect_expolygons(area, &clipped);
+        else
+            path.subtract_expolygons(area, &clipped);
+    };
+    if (const auto *collection = dynamic_cast<const ExtrusionEntityCollection*>(&entity)) {
+        for (const ExtrusionEntity *child : collection->entities)
+            clip_to_area(*child, area, inside, clipped);
+    } else if (const auto *multi_path = dynamic_cast<const ExtrusionMultiPath*>(&entity)) {
+        for (const ExtrusionPath &path : multi_path->paths)
+            clip_path(path);
+    } else if (const auto *loop = dynamic_cast<const ExtrusionLoop*>(&entity)) {
+        for (const ExtrusionPath &path : loop->paths)
+            clip_path(path);
+    } else if (const auto *path = dynamic_cast<const ExtrusionPath*>(&entity))
+        clip_path(*path);
+}
+
+// Splits the path `length` (scaled) from its start, keeping the arcs fitted to it.
+// Returns false if one of the parts would be empty.
+static bool split_path(const ExtrusionPath &path, double length, ExtrusionEntityCollection &head, ExtrusionEntityCollection &tail)
+{
+    Polyline3 polyline = path.polyline;
+    size_t    index    = 1;
+    for (const Line3 &line : path.polyline.lines()) {
+        const double line_length = line.length();
+        if (length < line_length) {
+            const Point3 split_point = lerp(line.a, line.b, length / line_length);
+            if (split_point == line.a)
+                --index;
+            else if (split_point != line.b) {
+                polyline.points.insert(polyline.points.begin() + index, split_point);
+                for (PathFittingData &segment : polyline.fitting_result) {
+                    if (segment.start_point_index >= index)
+                        ++segment.start_point_index;
+                    if (segment.end_point_index >= index)
+                        ++segment.end_point_index;
+                }
+            }
+            break;
+        }
+        length -= line_length;
+        ++index;
+    }
+    if (index == 0 || index + 1 >= polyline.points.size())
+        return false;
+
+    // Clones keep the type of the path, such as one that must not be reversed.
+    std::unique_ptr<ExtrusionPath> path_head(static_cast<ExtrusionPath*>(path.clone()));
+    std::unique_ptr<ExtrusionPath> path_tail(static_cast<ExtrusionPath*>(path.clone()));
+    polyline.split_at_index(index, &path_head->polyline, &path_tail->polyline);
+    head.entities.emplace_back(path_head.release());
+    tail.entities.emplace_back(path_tail.release());
+    return true;
+}
+
+float WipingExtrusions::mark_primed_fill(const ExtrusionEntityCollection& fill, const LayerRegion& layerm, const PrintObject* object, size_t copy_id, size_t num_of_copies,
+                                         unsigned int new_extruder, float volume, double wall_gap)
+{
+    // What an earlier filament change of the layer left of the island is still there to prime into.
+    std::vector<PrimedFill> &primed_fills = primed_fill_map[std::make_tuple(&fill, object)];
+    const auto earlier = std::find_if(primed_fills.begin(), primed_fills.end(), [copy_id](const PrimedFill &primed_fill) {
+        return primed_fill.primed_by[copy_id] != PRINTED_AS_PRIMED_FILL && ! primed_fill.rest.empty();
+    });
+    const bool split_before = earlier != primed_fills.end();
+    if (! split_before && is_entity_overridden(&fill, object, copy_id))
+        return 0.f;
+
+    // Without its own filament on the layer nothing would print the rest of the island, nor the ends
+    // the wall gap trims off it: the new filament then prints the whole island.
+    const bool   can_split    = m_layer_tools->has_own_filament(fill, layerm.region());
+    const double gap          = can_split ? wall_gap : 0.;
+    const auto   total_volume = float(fill.total_volume());
+    if (! split_before && gap <= 0. && (! can_split || total_volume <= volume + PRIME_VOLUME_TOLERANCE)) {
+        set_extruder_override(&fill, object, copy_id, int(new_extruder), num_of_copies);
+        return total_volume;
+    }
+
+    // The part of the island printed by new_extruder is kept `gap` away from the walls.
+    const ExPolygons away_from_walls = gap > 0. ? offset_ex(layerm.fill_expolygons, -float(scale_(gap))) : ExPolygons();
+    const auto       primeable       = [gap, &away_from_walls](const ExtrusionEntityCollection &extrusions) {
+        if (gap <= 0.)
+            return extrusions;
+        ExtrusionEntityCollection inside;
+        clip_to_area(extrusions, away_from_walls, true, inside);
+        return inside;
+    };
+
+    // Take extrusions until they hold the volume. The path that crosses it is split, anything else goes whole.
+    ExtrusionEntityCollection primed, rest;
+    double                    left = volume;
+    for (const ExtrusionEntity *entity : (split_before ? earlier->rest : fill).entities) {
+        ExtrusionEntityCollection taken, tail;
+        taken.append(*entity);
+        ExtrusionEntityCollection inside;
+        if (left > PRIME_VOLUME_TOLERANCE)
+            inside = primeable(taken);
+        if (inside.total_volume() <= PRIME_VOLUME_TOLERANCE) {
+            rest.append(std::move(taken.entities));
+            continue;
+        }
+        const auto *path = dynamic_cast<const ExtrusionPath*>(entity);
+        if (path != nullptr && ! path->z_contoured && inside.total_volume() > left + PRIME_VOLUME_TOLERANCE) {
+            double split_at = scale_(left / path->mm3_per_mm);
+            if (gap > 0.) {
+                // The gap trims an unknown share of the path: search for the shortest start that keeps the volume.
+                double too_short = 0.;
+                split_at         = path->length();
+                for (int step = 0; step < 12; ++step) {
+                    const double              middle = 0.5 * (too_short + split_at);
+                    ExtrusionEntityCollection head, unused;
+                    if (split_path(*path, middle, head, unused) && primeable(head).total_volume() >= left)
+                        split_at = middle;
+                    else
+                        too_short = middle;
+                }
+            }
+            ExtrusionEntityCollection head;
+            if (split_path(*path, split_at, head, tail)) {
+                // Swapped, as assigning to a collection does not free what it held.
+                taken.swap(head);
+                ExtrusionEntityCollection inside_head = primeable(taken);
+                inside.swap(inside_head);
+            }
+        }
+        left -= inside.total_volume();
+        primed.append(std::move(inside.entities));
+        // The trimmed ends stay with the island's own filament, so no infill is lost.
+        if (gap > 0.)
+            clip_to_area(taken, away_from_walls, false, rest);
+        rest.append(std::move(tail.entities));
+    }
+    if (primed.empty())
+        return 0.f;
+
+    PrimedFill primed_fill{ new_extruder, std::move(primed), std::move(rest) };
+    primed_fill.primed.no_sort = primed_fill.rest.no_sort = fill.no_sort;
+    // Every other copy prints the island itself, as its own override says.
+    primed_fill.primed_by.assign(num_of_copies, PRINTED_AS_PRIMED_FILL);
+    primed_fill.rest_by.assign(num_of_copies, PRINTED_AS_PRIMED_FILL);
+    primed_fill.primed_by[copy_id] = int32_t(new_extruder);
+    primed_fill.rest_by[copy_id]   = -int32_t(m_layer_tools->extruder(fill, layerm.region())) - 1;
+
+    const auto primed_volume = float(primed_fill.primed.total_volume());
+    if (split_before)
+        earlier->rest.clear();
+    else
+        set_extruder_override(&fill, object, copy_id, PRINTED_AS_PRIMED_FILL, num_of_copies);
+    primed_fills.emplace_back(std::move(primed_fill));
+    return primed_volume;
+}
+
+const std::vector<WipingExtrusions::PrimedFill>* WipingExtrusions::primed_fills(const ExtrusionEntity* entity, const PrintObject* object) const
+{
+    const auto it = primed_fill_map.find(std::make_tuple(entity, object));
+    return it == primed_fill_map.end() ? nullptr : &it->second;
+}
+
 // BBS
 void WipingExtrusions::set_support_extruder_override(const PrintObject* object, size_t copy_id, int extruder, size_t num_of_copies)
 {
@@ -3800,7 +3980,7 @@ bool WipingExtrusions::is_support_overriddable(const ExtrusionRole role, const P
 
 // Following function iterates through all extrusions on the layer, remembers those that could be used for wiping after toolchange
 // and returns volume that is left to be wiped on the wipe tower.
-float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe)
+float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe, const PrimeIntoInfill *prime)
 {
     const LayerTools& lt = *m_layer_tools;
     const float min_infill_volume = 0.f; // ignore infill with smaller volume than this
@@ -3840,6 +4020,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
         }
 
         const PrintObject* object = object_list[i];
+        if (prime && prime->object && prime->object != object)
+            continue;
 
         // Finds this layer:
         const Layer* this_layer = object->get_layer_at_printz(lt.print_z, EPSILON);
@@ -3850,6 +4032,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 
         // iterate through copies (aka PrintObject instances) first, so that we mark neighbouring infills to minimize travel moves
         for (unsigned int copy = 0; copy < num_of_copies; ++copy) {
+            if (prime && prime->copy >= 0 && prime->copy != int(copy))
+                continue;
             for (const LayerRegion *layerm : this_layer->regions()) {
                 const auto &region = layerm->region();
 
@@ -3864,13 +4048,17 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
                         if (!is_overriddable(*fill, print.config(), *object, region))
                             continue;
 
-                        if (wipe_into_infill_only && ! is_infill_first)
+                        if (wipe_into_infill_only && ! is_infill_first && ! (prime && prime->before_walls))
                             // In this case we must check that the original extruder is used on this layer before the one we are overridding
                             // (and the perimeters will be finished before the infill is printed):
-                            if (!lt.is_extruder_order(lt.wall_extruder_id(region), new_extruder))
+                            if (!(prime ? lt.walls_print_before(region, new_extruder) : lt.is_extruder_order(lt.wall_extruder_id(region), new_extruder)))
                                 continue;
 
-                        if ((!is_entity_overridden(fill, object, copy) && fill->total_volume() > min_infill_volume))
+                        if (prime && fill->role() == erInternalInfill) {
+                            volume_to_wipe -= mark_primed_fill(*fill, *layerm, object, copy, num_of_copies, new_extruder, volume_to_wipe, prime->wall_gap);
+                            if (volume_to_wipe <= PRIME_VOLUME_TOLERANCE)
+                                return 0.f;
+                        } else if ((!is_entity_overridden(fill, object, copy) && fill->total_volume() > min_infill_volume))
                         {     // this infill will be used to wipe this extruder
                             set_extruder_override(fill, object, copy, new_extruder, num_of_copies);
                             if ((volume_to_wipe -= float(fill->total_volume())) <= 0.f)
@@ -3896,7 +4084,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
             }
 
             // BBS
-            if (object->config().flush_into_support) {
+            // One override covers the support of every copy, so priming a single copy leaves the support alone.
+            if (object->config().flush_into_support && ! (prime && prime->copy >= 0)) {
                 auto& object_config = object->config();
                 const SupportLayer* this_support_layer = object->get_support_layer_at_printz(lt.print_z, EPSILON);
 
@@ -3946,7 +4135,7 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 // that were not actually overridden. If they are part of a dedicated object, printing them with the extruder
 // they were initially assigned to might mean violating the perimeter-infill order. We will therefore go through
 // them again and make sure we override it.
-void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
+void WipingExtrusions::ensure_perimeters_infills_order(const Print& print, bool keep_own_filament)
 {
     const LayerTools& lt = *m_layer_tools;
 	if (! this->something_overridable || ! lt.in_layer_extruders.empty())
@@ -3976,6 +4165,8 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
                     if (!is_overriddable(*fill, print.config(), *object, region)
                      || is_entity_overridden(fill, object, copy) )
                         continue;
+                    if (keep_own_filament && lt.has_own_filament(*fill, region))
+                        continue;
 
                     // This infill could have been overridden but was not - unless we do something, it could be
                     // printed before its perimeter, or not be printed at all (in case its original extruder has
@@ -3997,7 +4188,8 @@ void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
                 // Now the same for perimeters - see comments above for explanation:
                 for (const ExtrusionEntity* ee : layerm->perimeters.entities) {                      // iterate through all perimeter Collections
                     auto* fill = dynamic_cast<const ExtrusionEntityCollection*>(ee);
-                    if (is_overriddable(*fill, print.config(), *object, region) && ! is_entity_overridden(fill, object, copy))
+                    if (is_overriddable(*fill, print.config(), *object, region) && ! is_entity_overridden(fill, object, copy)
+                        && ! (keep_own_filament && lt.has_own_filament(*fill, region)))
                         set_extruder_override(fill, object, copy, (is_infill_first ? last_nonsoluble_extruder : first_nonsoluble_extruder), num_of_copies);
                 }
             }

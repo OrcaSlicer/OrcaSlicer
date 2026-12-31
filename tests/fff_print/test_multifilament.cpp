@@ -31,11 +31,15 @@
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Line.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <initializer_list>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <regex>
 #include <set>
@@ -1420,11 +1424,13 @@ TEST_CASE("IMEX wipe tower temperatures target physical heaters rather than logi
 // clamp_feature_filament_to_valid rewrites <=0 to 1, which would drag tool 0 into
 // tool_ordering and mask what these tests assert. PrintObject.cpp's call to that
 // function is the source of truth for this key list -- a new one has to be added here.
+static constexpr const char *REGION_FILAMENT_KEYS[] = { "outer_wall_filament_id", "inner_wall_filament_id",
+                                                        "sparse_infill_filament_id", "internal_solid_filament_id",
+                                                        "top_surface_filament_id", "bottom_surface_filament_id" };
+
 static void all_regions_on_filament(DynamicPrintConfig &config, int filament_1based)
 {
-    for (const char *key : { "outer_wall_filament_id", "inner_wall_filament_id",
-                             "sparse_infill_filament_id", "internal_solid_filament_id",
-                             "top_surface_filament_id", "bottom_surface_filament_id" })
+    for (const char *key : REGION_FILAMENT_KEYS)
         config.set_deserialize_strict({ { key, std::to_string(filament_1based) } });
 }
 
@@ -3656,4 +3662,435 @@ TEST_CASE("Filament order follows the flush volumes when the firmware purges", "
     const double diameter      = config.opt_float("filament_diameter", 0);
     const double filament_area = 0.25 * PI * diameter * diameter;
     CHECK_THAT(flush_length, Catch::Matchers::WithinAbs(changes * cycle_flush / filament_area, 1e-3 * changes));
+}
+
+// What a tool prints from its tool change up to the next tool or layer change.
+struct ToolChange
+{
+    int                 tool = 0;
+    size_t              layer = 0;
+    // The layer already printed something when the tool came in.
+    bool                mid_layer = false;
+    // Wall extrusions the layer printed before the tool came in.
+    size_t              walls_before = 0;
+    std::string         first_feature;
+    bool                prints_sparse_infill = false;
+    // Sparse infill printed before any other feature.
+    std::vector<Linef>  primed;
+
+    bool   primes_into_infill() const { return ! primed.empty(); }
+    double primed_length() const
+    {
+        return std::accumulate(primed.begin(), primed.end(), 0., [](double sum, const Linef &line) { return sum + line.length(); });
+    }
+};
+
+struct ToolChanges
+{
+    std::vector<ToolChange>         changes;
+    // Wall extrusions of each layer.
+    std::vector<std::vector<Linef>> walls;
+    // XY length of all sparse infill.
+    double                          sparse_infill_length = 0.;
+
+    std::vector<ToolChange> mid_layer() const
+    {
+        std::vector<ToolChange> out;
+        std::copy_if(changes.begin(), changes.end(), std::back_inserter(out), [](const ToolChange &change) { return change.mid_layer; });
+        return out;
+    }
+};
+
+static ToolChanges tool_changes(const std::string &gcode)
+{
+    ToolChanges out;
+    std::string feature;
+    bool        layer_printed = false, in_change = false, priming = false;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string cmd(line.cmd());
+        if (line.comment() == "LAYER_CHANGE") {
+            layer_printed = in_change = priming = false;
+            out.walls.emplace_back();
+        } else if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit((unsigned char) cmd[1])) {
+            // Tool changes of the start G-code come before the first layer.
+            in_change = priming = ! out.walls.empty();
+            if (in_change) {
+                out.changes.emplace_back();
+                out.changes.back().tool      = std::stoi(cmd.substr(1));
+                out.changes.back().layer     = out.walls.size() - 1;
+                out.changes.back().mid_layer = layer_printed;
+                out.changes.back().walls_before = out.walls.back().size();
+            }
+        } else if (cmd.empty() && line.comment().substr(0, 5) == "TYPE:")
+            feature = std::string(line.comment().substr(5));
+        // Toolchange purges extrude in place under the previous feature's marker.
+        else if (line.extruding(self) && line.dist_XY(self) > 0 && ! out.walls.empty()) {
+            layer_printed = true;
+            const Linef move(Vec2d(self.x(), self.y()), Vec2d(line.new_X(self), line.new_Y(self)));
+            const bool  sparse_infill = feature == "Sparse infill";
+            if (sparse_infill)
+                out.sparse_infill_length += line.dist_XY(self);
+            else if (feature == "Outer wall" || feature == "Inner wall")
+                out.walls.back().emplace_back(move);
+            if (in_change) {
+                ToolChange &change = out.changes.back();
+                if (change.first_feature.empty())
+                    change.first_feature = feature;
+                change.prints_sparse_infill |= sparse_infill;
+                priming &= sparse_infill;
+                if (priming)
+                    change.primed.emplace_back(move);
+            }
+        }
+    });
+    return out;
+}
+
+using ConfigItems = std::vector<ConfigBase::SetDeserializeItem>;
+
+// For 5mm tall cubes without a prime tower, with `settings` on top.
+// 25 layers of 0.2mm with 3 solid ones at each end leave both solid layers and layers with sparse infill.
+static DynamicPrintConfig config_without_tower(const ConfigItems &settings, unsigned int filaments = 2)
+{
+    DynamicPrintConfig config = multifilament_config(filaments, {
+        { "enable_prime_tower",       0 },
+        { "flush_into_infill",        1 },
+        { "flush_into_support",       0 },
+        { "layer_height",             0.2 },
+        { "sparse_infill_density",    "15%" },
+        { "top_shell_layers",         3 },
+        { "bottom_shell_layers",      3 },
+        { "skirt_loops",              0 },
+        { "brim_type",                "no_brim" },
+    });
+    for (const ConfigBase::SetDeserializeItem &item : settings)
+        config.set_deserialize_strict({ item });
+    return config;
+}
+
+static std::string slice_cubes(Print &print, const DynamicPrintConfig &config, const std::vector<ConfigItems> &cubes, size_t copies = 1)
+{
+    Model model;
+    init_print(std::vector<TriangleMesh>(cubes.size(), make_cube(20., 20., 5.)), print, model, config, &cubes, true, copies);
+    return gcode(print);
+}
+
+static std::string slice_cubes_without_tower(const ConfigItems &settings, const std::vector<ConfigItems> &cubes, size_t copies = 1)
+{
+    Print print;
+    return slice_cubes(print, config_without_tower(settings), cubes, copies);
+}
+
+static ConfigItems all_features_on_filament(const char *filament)
+{
+    ConfigItems items;
+    for (const char *key : REGION_FILAMENT_KEYS)
+        items.emplace_back(key, filament);
+    return items;
+}
+
+static ConfigItems all_features_on_filament_2() { return all_features_on_filament("2"); }
+
+TEST_CASE("Without a prime tower a filament starts on its walls unless priming into infill is on", "[MultiFilament]")
+{
+    const auto [prime_volume, flush_into_infill] = GENERATE(table<double, bool>({ { 0., false }, { 0., true }, { 5., false } }));
+    CAPTURE(prime_volume, flush_into_infill);
+
+    const std::vector<ToolChange> changes = tool_changes(slice_cubes_without_tower(
+        { { "prime_into_infill_volume", prime_volume }, { "flush_into_infill", flush_into_infill } }, { {}, all_features_on_filament_2() })).mid_layer();
+    REQUIRE(! changes.empty());
+    CHECK(std::none_of(changes.begin(), changes.end(), [](const ToolChange &change) { return change.primes_into_infill(); }));
+}
+
+TEST_CASE("Priming into infill starts a filament on sparse infill after a mid-layer filament change", "[MultiFilament]")
+{
+    const std::vector<ToolChange> changes =
+        tool_changes(slice_cubes_without_tower({ { "prime_into_infill_volume", 5. } }, { {}, all_features_on_filament_2() })).mid_layer();
+
+    size_t on_layers_with_sparse_infill = 0;
+    for (const ToolChange &change : changes) {
+        // The solid top and bottom layers have no sparse infill to start on.
+        if (! change.prints_sparse_infill)
+            continue;
+        ++on_layers_with_sparse_infill;
+        CHECK(change.first_feature == "Sparse infill");
+    }
+    CHECK(on_layers_with_sparse_infill > 0);
+}
+
+// The second cube prints only its walls with filament 2, so that filament has no infill of its own to start on.
+TEST_CASE("Priming into infill starts a filament without infill of its own on the infill of another", "[MultiFilament]")
+{
+    const std::vector<ConfigItems> cubes = { {}, { { "outer_wall_filament_id", "2" }, { "inner_wall_filament_id", "2" } } };
+    const std::set<int> filament_1{ 0 };
+    const std::set<int> both_filaments{ 0, 1 };
+
+    CHECK(tools_for_feature(slice_cubes_without_tower({ { "prime_into_infill_volume", 0. } }, cubes), "Sparse infill") == filament_1);
+
+    const std::string gcode = slice_cubes_without_tower({ { "prime_into_infill_volume", 5. } }, cubes);
+    CHECK(tools_for_feature(gcode, "Sparse infill") == both_filaments);
+    // Only sparse infill is handed over: everything else keeps its filament.
+    CHECK(tools_for_feature(gcode, "Outer wall") == both_filaments);
+    CHECK(tools_for_feature(gcode, "Internal solid infill") == filament_1);
+    CHECK(tools_for_feature(gcode, "Top surface") == filament_1);
+    CHECK(tools_for_feature(gcode, "Bottom surface") == filament_1);
+}
+
+// Three cubes of filament 1 give the incoming filament 2 three infill islands a layer to choose from.
+TEST_CASE("Priming into infill hands over the set volume and leaves the rest of the infill to its own filament", "[MultiFilament]")
+{
+    const std::vector<ConfigItems> cubes = { {}, {}, {}, all_features_on_filament_2() };
+    const auto slice_with_volume = [&cubes](double volume) {
+        return tool_changes(slice_cubes_without_tower({ { "prime_into_infill_volume", volume } }, cubes));
+    };
+    const ToolChanges unprimed = slice_with_volume(0.);
+    const ToolChanges single   = slice_with_volume(2.);
+    const ToolChanges twice    = slice_with_volume(4.);
+
+    std::vector<ToolChange> single_changes = single.mid_layer();
+    std::vector<ToolChange> twice_changes  = twice.mid_layer();
+    REQUIRE(single_changes.size() == twice_changes.size());
+    size_t primed = 0;
+    for (size_t i = 0; i < single_changes.size(); ++i)
+        if (single_changes[i].primes_into_infill()) {
+            ++primed;
+            CHECK_THAT(twice_changes[i].primed_length(), Catch::Matchers::WithinRel(2. * single_changes[i].primed_length(), 0.02));
+        }
+    CHECK(primed > 0);
+
+    // Nothing of a split island is lost or printed twice.
+    CHECK_THAT(twice.sparse_infill_length, Catch::Matchers::WithinRel(unprimed.sparse_infill_length, 0.001));
+}
+
+// Closest any infill primed into comes to a wall of its layer.
+static double primed_infill_distance_to_walls(const ToolChanges &print)
+{
+    double distance = std::numeric_limits<double>::max();
+    for (const ToolChange &change : print.changes)
+        for (const Linef &primed : change.primed)
+            for (const Linef &wall : print.walls[change.layer])
+                distance = std::min({ distance, line_alg::distance_to(wall, primed.a), line_alg::distance_to(wall, primed.b) });
+    return distance;
+}
+
+TEST_CASE("Infill primed into keeps the wall gap from the walls", "[MultiFilament]")
+{
+    const double wall_gap = 2.;
+    const std::vector<ConfigItems> cubes = { {}, all_features_on_filament_2() };
+    const ToolChanges touching = tool_changes(slice_cubes_without_tower({ { "prime_into_infill_volume", 2. } }, cubes));
+    const ToolChanges gapped   = tool_changes(slice_cubes_without_tower(
+        { { "prime_into_infill_volume", 2. }, { "prime_into_infill_wall_gap", wall_gap } }, cubes));
+
+    const std::vector<ToolChange> gapped_changes = gapped.mid_layer();
+    REQUIRE(std::any_of(gapped_changes.begin(), gapped_changes.end(), [](const ToolChange &change) { return change.primes_into_infill(); }));
+    // Infill lines end on the inner wall.
+    CHECK(primed_infill_distance_to_walls(touching) < 1.);
+    CHECK(primed_infill_distance_to_walls(gapped) > wall_gap);
+    // The island's own filament prints the trimmed ends.
+    CHECK_THAT(gapped.sparse_infill_length, Catch::Matchers::WithinRel(touching.sparse_infill_length, 0.001));
+}
+
+// The infill lines of a corner lie mostly inside a wide gap, and an island can start with them.
+TEST_CASE("The wall gap does not reduce the volume primed into infill", "[MultiFilament]")
+{
+    const std::vector<ConfigItems> cubes = { {}, all_features_on_filament_2() };
+    const auto primed_changes = [&cubes](double wall_gap) {
+        return tool_changes(slice_cubes_without_tower(
+            { { "prime_into_infill_volume", 1. }, { "prime_into_infill_wall_gap", wall_gap } }, cubes)).mid_layer();
+    };
+    const std::vector<ToolChange> touching = primed_changes(0.);
+    const std::vector<ToolChange> gapped   = primed_changes(4.);
+
+    REQUIRE(touching.size() == gapped.size());
+    size_t primed = 0;
+    for (size_t i = 0; i < touching.size(); ++i)
+        if (touching[i].primes_into_infill()) {
+            ++primed;
+            CHECK_THAT(gapped[i].primed_length(), Catch::Matchers::WithinRel(touching[i].primed_length(), 0.05));
+        }
+    CHECK(primed > 0);
+}
+
+// Only the first cube takes other filaments into its infill, so filaments 2 and 3 share its one island on each layer.
+TEST_CASE("Several filament changes of a layer prime into the same infill island", "[MultiFilament]")
+{
+    const double wall_gap = GENERATE(0., 1.);
+    CAPTURE(wall_gap);
+    std::vector<ConfigItems> cubes = { {}, all_features_on_filament("2"), all_features_on_filament("3") };
+    cubes[1].emplace_back("flush_into_infill", "0");
+    cubes[2].emplace_back("flush_into_infill", "0");
+    const auto slice_with_volume = [&cubes, wall_gap](double volume) {
+        Print print;
+        return tool_changes(slice_cubes(print, config_without_tower({ { "prime_into_infill_volume", volume }, { "prime_into_infill_wall_gap", wall_gap },
+                                                                      { "toolchange_ordering", "cyclic" } }, 3), cubes));
+    };
+    const ToolChanges print = slice_with_volume(2.);
+
+    // Changes on the layers with sparse infill, and those of them that prime, by the incoming filament.
+    std::map<int, size_t> changes, primed;
+    for (const ToolChange &change : print.mid_layer())
+        if (change.prints_sparse_infill) {
+            ++changes[change.tool];
+            primed[change.tool] += change.primes_into_infill();
+        }
+    for (const int tool : { 1, 2 }) {
+        CAPTURE(tool);
+        CHECK(changes[tool] > 0);
+        CHECK(primed[tool] == changes[tool]);
+    }
+    CHECK_THAT(print.sparse_infill_length, Catch::Matchers::WithinRel(slice_with_volume(0.).sparse_infill_length, 0.001));
+}
+
+// Slicing again only for the priming options must not prime into differently simplified paths than a fresh slicing.
+TEST_CASE("Priming into infill does not depend on what was sliced before", "[MultiFilament]")
+{
+    const std::string arc_fitting = GENERATE(as<std::string>{}, "disabled", "enabled");
+    CAPTURE(arc_fitting);
+    const std::vector<ConfigItems> cubes = { {}, all_features_on_filament_2() };
+    const auto config_with_volume = [&arc_fitting](double volume) {
+        return config_without_tower({ { "prime_into_infill_volume", volume }, { "sparse_infill_pattern", "gyroid" }, { "enable_arc_fitting", arc_fitting } });
+    };
+    const auto moves = [](const std::string &gcode) {
+        std::vector<std::string> out;
+        std::istringstream lines(gcode);
+        for (std::string line; std::getline(lines, line);)
+            if (line.rfind("G1 ", 0) == 0 || line.rfind("G2 ", 0) == 0 || line.rfind("G3 ", 0) == 0)
+                out.emplace_back(line);
+        return out;
+    };
+
+    Print fresh;
+    const std::vector<std::string> expected = moves(slice_cubes(fresh, config_with_volume(2.), cubes));
+    REQUIRE(! expected.empty());
+
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>(cubes.size(), make_cube(20., 20., 5.)), print, model, config_with_volume(0.), &cubes);
+    CHECK(moves(gcode(print)) != expected);
+    // The configuration init_print() applies.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.apply(config_with_volume(2.));
+    config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+    print.apply(model, config);
+    CHECK(moves(gcode(print)) == expected);
+}
+
+// The infill of the first cube lies against an inner wall that filament 2 prints only after priming, so its printed
+// outer wall does not make it ready. The second cube has all its walls printed and more infill than the set volume.
+TEST_CASE("Priming into infill prefers infill whose outer and inner walls are printed", "[MultiFilament]")
+{
+    const ToolChanges print = tool_changes(slice_cubes_without_tower(
+        { { "prime_into_infill_volume", 2. } }, { { { "inner_wall_filament_id", "2" } }, {} }));
+
+    size_t primed_changes = 0;
+    for (const ToolChange &change : print.mid_layer()) {
+        if (change.tool != 1 || ! change.primes_into_infill())
+            continue;
+        ++primed_changes;
+        const std::vector<Linef> &walls = print.walls[change.layer];
+        double distance = std::numeric_limits<double>::max();
+        for (size_t i = change.walls_before; i < walls.size(); ++i)
+            for (const Linef &primed : change.primed)
+                distance = std::min({ distance, line_alg::distance_to(walls[i], primed.a), line_alg::distance_to(walls[i], primed.b) });
+        CAPTURE(change.layer);
+        // Infill lines end on the inner wall.
+        CHECK(distance > 1.);
+    }
+    CHECK(primed_changes > 0);
+}
+
+// A volume larger than an island hands the whole island over, and a wide gap trims most of it away:
+// the trimmed part must still be printed, by the island's own filament.
+TEST_CASE("Priming into infill with a wall gap prints all the infill of a small island", "[MultiFilament]")
+{
+    const std::vector<ConfigItems> cubes = { {}, all_features_on_filament_2() };
+    const ToolChanges unprimed = tool_changes(slice_cubes_without_tower({ { "prime_into_infill_volume", 0. } }, cubes));
+    const ToolChanges gapped   = tool_changes(slice_cubes_without_tower(
+        { { "prime_into_infill_volume", 50. }, { "prime_into_infill_wall_gap", 6. } }, cubes));
+
+    const std::vector<ToolChange> changes = gapped.mid_layer();
+    CHECK(std::any_of(changes.begin(), changes.end(), [](const ToolChange &change) { return change.primes_into_infill(); }));
+    CHECK_THAT(gapped.sparse_infill_length, Catch::Matchers::WithinRel(unprimed.sparse_infill_length, 0.001));
+}
+
+// Only the second cube takes other filaments into its infill, and its walls are of filament 2:
+// when filament 2 comes in, the only infill it may print still waits for its walls.
+TEST_CASE("Priming into infill falls back to infill whose walls are not printed yet", "[MultiFilament]")
+{
+    const std::vector<ToolChange> changes = tool_changes(slice_cubes_without_tower(
+        { { "prime_into_infill_volume", 2. } },
+        { { { "flush_into_infill", "0" } }, all_features_on_filament_2() })).changes;
+
+    size_t to_filament_2 = 0, primed = 0;
+    for (const ToolChange &change : changes)
+        if (change.tool == 1 && change.prints_sparse_infill) {
+            ++to_filament_2;
+            primed += change.primes_into_infill();
+        }
+    REQUIRE(to_filament_2 > 0);
+    CHECK(primed == to_filament_2);
+}
+
+// Each cube prints its outer wall with filament 1 and its inner wall with filament 2, so it changes filament on its own.
+TEST_CASE("Priming into infill works when printing by object", "[MultiFilament]")
+{
+    const ConfigItems cube = { { "outer_wall_filament_id", "1" }, { "inner_wall_filament_id", "2" }, { "sparse_infill_filament_id", "1" } };
+    // Different settings make the cube a print object of its own instead of one more copy of the others.
+    ConfigItems other_cube = cube;
+    other_cube.emplace_back("sparse_infill_density", "20%");
+
+    const auto primed_changes = [](double volume, const std::vector<ConfigItems> &cubes, size_t copies = 1) {
+        const ToolChanges print = tool_changes(slice_cubes_without_tower(
+            { { "prime_into_infill_volume", volume }, { "print_sequence", "by object" } }, cubes, copies));
+        return std::count_if(print.changes.begin(), print.changes.end(), [](const ToolChange &change) { return change.primes_into_infill(); });
+    };
+    CHECK(primed_changes(0., { cube }) == 0);
+    const auto one_cube = primed_changes(2., { cube });
+    CHECK(one_cube > 0);
+    // Every copy and every object is primed into by its own filament changes.
+    CHECK(primed_changes(2., { cube, cube }) == 2 * one_cube);
+    CHECK(primed_changes(2., { cube, other_cube }) == 2 * one_cube);
+    CHECK(primed_changes(2., { cube }, 2) == 2 * one_cube);
+}
+
+static std::string export_warnings(const Print &print)
+{
+    std::string warnings;
+    for (const auto &warning : print.step_state_with_warnings(psGCodeExport).warnings)
+        warnings += warning.message;
+    return warnings;
+}
+
+TEST_CASE("Priming into infill reports the filament changes that found too little infill", "[MultiFilament]")
+{
+    const double prime_volume = GENERATE(0., 5.);
+    const std::string print_sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(prime_volume, print_sequence);
+    // One cube changes filament on its own, so there are changes to report by object too.
+    ConfigItems two_filaments = { { "inner_wall_filament_id", "2" } };
+    Print print;
+    slice_cubes(print, config_without_tower({ { "prime_into_infill_volume", prime_volume }, { "print_sequence", print_sequence } }), { two_filaments });
+
+    // The solid layers have no sparse infill, so some changes always come up short.
+    CHECK((export_warnings(print).find("less to prime into than the set volume") != std::string::npos) == (prime_volume > 0.));
+}
+
+TEST_CASE("Priming into infill reports that nothing can be primed into", "[MultiFilament]")
+{
+    const std::string print_sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    const bool        process_flushes = GENERATE(false, true);
+    const bool        object_flushes  = GENERATE(false, true);
+    CAPTURE(print_sequence, process_flushes, object_flushes);
+    // One cube changes filament on its own, so there are changes to report by object too.
+    // Its own flush option overrides the one of the process.
+    const ConfigItems cube = { { "inner_wall_filament_id", "2" }, { "flush_into_infill", object_flushes ? "1" : "0" } };
+    Print print;
+    slice_cubes(print, config_without_tower({ { "prime_into_infill_volume", 5. }, { "flush_into_infill", process_flushes },
+                                              { "print_sequence", print_sequence } }), { cube });
+
+    const std::string warnings = export_warnings(print);
+    CHECK((warnings.find("no filament change found anything to prime into") != std::string::npos) == ! object_flushes);
+    // One warning is enough.
+    CHECK((warnings.find("less to prime into than the set volume") != std::string::npos) == object_flushes);
 }
