@@ -386,7 +386,7 @@ TEST_CASE("every block has a silent function and every silent function a block",
         CHECK(functions.insert(id).second);
         CHECK(run != nullptr);
     }
-    CHECK(blocks.size() == 98);
+    CHECK(blocks.size() == 99);
     CHECK(blocks == functions);
 }
 
@@ -2007,7 +2007,7 @@ TEST_CASE("every example passes its command's schema", "[Mcp][CAD]")
     // filament_install and filament_uninstall, Part 5c's preferences_set, Part 5d's plugin_list, plugin_enable,
     // plugin_reload and plugin_uninstall, the seven gizmo commands, and the six printing commands (print_start,
     // printer_test_host, printer_status, print_pause, print_resume and print_stop).
-    CHECK(described == 131);
+    CHECK(described == 132);
 }
 
 TEST_CASE("an example's argument goes by a name its command takes", "[Mcp][CAD]")
