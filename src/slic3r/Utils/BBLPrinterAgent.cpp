@@ -1750,7 +1750,8 @@ bool is_manifest_only_flag(const std::string& key)
         "support_skip_objects", "support_pa_profile_mode", "support_external_change_assist",
         "support_filament_setting_while_printing", "support_filament_change_abort",
         "support_filament_32_colors", "support_tool_select", "support_nozzle_rack_control",
-        "support_xcam_refined_detectors", "support_nozzle_auto_mapping"};
+        "support_xcam_refined_detectors", "support_xcam_spaghetti_detector",
+        "support_nozzle_auto_mapping"};
     return manifest_only.count(key) != 0;
 }
 
@@ -1778,7 +1779,8 @@ bool is_canonical_support_flag(const std::string& key)
         "support_pa_profile_mode", "support_external_change_assist", "support_flow_ratio_calibration",
         "support_door_check", "support_filament_setting_while_printing",
         "support_filament_change_abort", "support_filament_32_colors", "support_tool_select",
-        "support_nozzle_rack_control", "support_xcam_refined_detectors", "support_nozzle_auto_mapping"};
+        "support_nozzle_rack_control", "support_xcam_refined_detectors", "support_xcam_spaghetti_detector",
+        "support_nozzle_auto_mapping"};
     return canonical.count(key) != 0;
 }
 
@@ -2095,19 +2097,14 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
                                                                                            : std::nullopt,
                                            profile_bool("support_first_layer_inspect")}))
             flags["support_first_layer_inspect"] = *value;
-        if (const auto value = first_bool({raw_bool("support_ai_monitoring"),
-                                           hex_bit(fun, 42),
-                                           xcam && (xcam->contains("printing_monitor") || xcam->contains("spaghetti_detector"))
-                                               ? std::optional<bool>(true)
-                                               : std::nullopt,
-                                           profile_bool("support_ai_monitoring")}))
-            flags["support_ai_monitoring"] = *value;
         if (const auto value = first_bool({raw_bool("support_build_plate_marker_detect"),
                                            xcam && xcam->contains("buildplate_marker_detector") ? std::optional<bool>(true)
                                                                                                  : std::nullopt,
                                            profile_bool("support_build_plate_marker_detect")}))
             flags["support_build_plate_marker_detect"] = *value;
     }
+    // The model file says which printers have AI monitoring: some without it report printing_monitor too.
+    set_bool("support_ai_monitoring", raw_or_profile_bool("support_ai_monitoring"));
     set_bool("support_lidar_calibration", raw_or_profile_bool("support_lidar_calibration"));
     set_bool("support_high_tempbed_calibration", raw_or_profile_bool("support_high_tempbed_calibration"));
     set_bool("support_clump_position_calibration", raw_or_profile_bool("support_clump_position_calibration"));
@@ -2134,15 +2131,12 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     set_fun("support_internal_timelapse", 28);
     set_fun_home("support_upgrade_kit", 14, 27);
 
+    set_fun("support_xcam_spaghetti_detector", 42);
     set_fun("support_xcam_pileup_detector", 43);
     set_fun("support_xcam_clump_detector", 44);
     set_fun("support_xcam_airprint_detector", 45);
-    const auto flag_true = [&flags](const char* key) {
-        const auto it = flags.find(key);
-        return it != flags.end() && it->is_boolean() && it->get<bool>();
-    };
-    if (flag_true("support_xcam_pileup_detector") || flag_true("support_xcam_clump_detector") ||
-        flag_true("support_xcam_airprint_detector"))
+    // Firmware that reports xcam.cfg has the refined detectors in place of the AI monitoring switch.
+    if (const auto xcam = raw.find("xcam"); xcam != raw.end() && xcam->is_object() && xcam->contains("cfg"))
         flags["support_xcam_refined_detectors"] = true;
     if (const auto value = first_bool({raw_bool("support_xcam_plate_offset_switch"), fun2_bit(2), profile_bool("support_xcam_plate_offset_switch")}))
         flags["support_xcam_plate_offset_switch"] = *value;
@@ -3267,6 +3261,9 @@ void project_xcam(const json& raw, const json& cfg_bits, json& print_out)
                             out[sens_key] = nullptr;
                     }
                 };
+                // The spaghetti detector is read from these bits alone: the named fields beside them are the
+                // older AI monitoring's, and their sensitivity may differ.
+                set_detector_fallback("spaghetti_detector", "spaghetti_detector_sensitivity", 7, 8);
                 set_bool_fallback("printing_monitor", 7);
                 if (!out.contains("halt_print_sensitivity")) {
                     if (const auto sensitivity = map_xcam_sensitivity(bit_value(*xcam_cfg, 8, 2)))
@@ -5413,6 +5410,9 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
             if (!node || !mode)
                 continue;
             if (*mode != "on" && *mode != "off" && *mode != "flashing")
+                continue;
+            // The lamp switch sets every light listed here, and on a Bambu printer it sets only the chamber lights.
+            if (*node != "chamber_light" && *node != "chamber_light2")
                 continue;
             lights.push_back(json{{"node", *node}, {"mode", *mode}});
         }

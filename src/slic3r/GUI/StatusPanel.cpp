@@ -4430,13 +4430,8 @@ void StatusPanel::on_set_toolhead_temp(int toolhead_id)
 
 void StatusPanel::update_generic_nozzle_selector(MachineObject* obj)
 {
-    const bool show = shows_toolhead_list(obj);
-    if (show != m_generic_nozzle_selector->IsShown()) {
-        m_generic_nozzle_selector->Show(show);
-        m_generic_nozzle_selector->GetParent()->Layout();
-    }
     // A status tick must not close the list the user has open
-    if (!show || m_generic_nozzle_selector->GetDropDown().IsShown())
+    if (m_generic_nozzle_selector->GetDropDown().IsShown())
         return;
 
     const DevAgentToolheads& toolheads = obj->GetAgentToolheads();
@@ -4493,9 +4488,10 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
     m_nozzle_num     = extder_system->GetTotalExtderCount();
     const bool bbl_selector_was_shown = m_nozzle_btn_panel->IsShown();
     const bool generic_selector_was_shown = m_generic_nozzle_selector->IsShown();
-    update_generic_nozzle_selector(obj);
     if (shows_toolhead_list(obj)) {
         // Several toolheads, one of them active: the selector above picks it, and one nozzle stands for it
+        update_generic_nozzle_selector(obj);
+        m_generic_nozzle_selector->Show();
         m_nozzle_btn_panel->Hide();
         m_extruder_book->SetSelection(1);
         ExtruderImage* image = m_extruderImage.front();
@@ -4592,7 +4588,7 @@ void StatusPanel::update_misc_ctrl(MachineObject *obj)
             m_generic_nozzle_selector_count = m_nozzle_num;
         }
         m_generic_nozzle_selector->SetSelection(selected_nozzle_id);
-        m_generic_nozzle_selector->Show(m_nozzle_num > 1);
+        m_generic_nozzle_selector->Show();
 
         if (obj->job_blocks_tool_switch() || !obj->offers_tool_switch() ||
             obj->ams_status_main == AMS_STATUS_MAIN_FILAMENT_CHANGE ||

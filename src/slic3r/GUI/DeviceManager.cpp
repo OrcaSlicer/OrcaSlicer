@@ -582,6 +582,10 @@ static wxString _generate_nozzle_id(NozzleVolumeType nozzle_type, const std::str
         nozzle_id += "H";
         break;
     }
+    case NozzleVolumeType::nvtTPUHighFlow: {
+        nozzle_id += "U";
+        break;
+    }
     case NozzleVolumeType::nvtTPU285: {
         nozzle_id += "T";
         break;
@@ -611,6 +615,8 @@ NozzleVolumeType convert_to_nozzle_type(const std::string &str)
         res = NozzleVolumeType::nvtStandard;
     else if (str[1] == 'H')
         res = NozzleVolumeType::nvtHighFlow;
+    else if (str[1] == 'U')
+        res = NozzleVolumeType::nvtTPUHighFlow;
     else if (str[1] == 'T')
         res = NozzleVolumeType::nvtTPU285;
     else if (str[1] == 'B')
@@ -5699,6 +5705,8 @@ void MachineObject::parse_opcp_camera_state(json& jj)
                             xcam_ai_monitoring_sensitivity = value;
                     }
                 }
+                read_bool("spaghetti_detector", xcam_spaghetti_detection);
+                read_sensitivity("spaghetti_detector_sensitivity", xcam_spaghetti_detection_sensitivity);
                 read_bool("pileup_detector", xcam_purgechutepileup_detection);
                 read_sensitivity("pileup_detector_sensitivity", xcam_purgechutepileup_detection_sensitivity);
                 read_bool("clump_detector", xcam_nozzleclumping_detection);
@@ -6881,7 +6889,8 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_pa_profile_mode", is_support_pa_mode);
     parse_bool("support_external_change_assist", is_support_ext_change_assist);
     // support_ai_monitoring gates printing_monitor, never spaghetti_detector (OPCP 08, Camera AI
-    // modules).
+    // modules). The Bambu translation gives that detector a flag of its own.
+    parse_bool("support_xcam_spaghetti_detector", is_support_spaghetti_detection);
     parse_bool("support_xcam_pileup_detector", is_support_purgechutepileup_detection);
     parse_bool("support_xcam_clump_detector", is_support_nozzleclumping_detection);
     parse_bool("support_xcam_airprint_detector", is_support_airprinting_detection);
