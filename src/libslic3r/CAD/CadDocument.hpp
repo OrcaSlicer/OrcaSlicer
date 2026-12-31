@@ -51,6 +51,9 @@ enum class ExtrudeEnd { Blind, Symmetric, TwoSided, ThroughAll, UpToFace, UpToVe
 // Serialize a TopoDS_Shape to/from a BRep string (declared before CadFeature so its
 // inline cereal save()/load() can resolve these non-dependent calls).
 std::string brep_to_string(const TopoDS_Shape& s);
+// The BRep text a replay-cache key is made of: without what meshing changes in the shape (face meshes, TShape flags), so the
+// key stays when the viewport or the plate meshes a body. It cannot be loaded back.
+std::string brep_key_text(const TopoDS_Shape& s);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 struct CadFeature {
@@ -96,6 +99,19 @@ struct CadFeature {
     // other body. TopoDS_Shape is a cheap handle, so copying it through recompute/checkpoint
     // snapshots is cheap. Saved with the recipe as a BRep string (see save()/load()).
     TopoDS_Shape imported_solid;
+
+    // Writing a solid's key text takes ~30 ms, so it is kept while the shape is the same, which also keeps the key
+    // when the first cut on a STEP body adds 2D curves to the solid's edges.
+    // Not serialised, not in any field list; copies share the string.
+    struct KeyMemo { TopoDS_Shape shape; std::shared_ptr<const std::string> text; };
+    mutable KeyMemo m_key_memo;
+
+    const std::string& key_text(const TopoDS_Shape& s) const
+    {
+        if (!m_key_memo.text || !m_key_memo.shape.IsEqual(s))
+            m_key_memo = {s, std::make_shared<const std::string>(brep_key_text(s))};
+        return *m_key_memo.text;
+    }
 
     // Non-destructive placement transform for imported_regions (Text/SVG),
     // applied at display + extrude time as
@@ -643,7 +659,6 @@ struct CadFeature {
 };
 
 // Serialize a TopoDS_Shape to/from a BRep string for cereal persistence.
-std::string brep_to_string(const TopoDS_Shape& s);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 // One independent solid in a multi-body document.

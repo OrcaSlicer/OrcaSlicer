@@ -14,7 +14,6 @@
 #include <atomic>
 #include <exception>
 #include <cstdint>
-#include <cereal/details/helpers.hpp>
 #include <BRepAdaptor_Surface.hxx>
 #include <GeomAbs_SurfaceType.hxx>
 #include <TopoDS_Face.hxx>
@@ -36,8 +35,6 @@
 #include <set>
 #include <stdexcept>
 #include <algorithm>
-#include <sstream>
-#include <cereal/archives/binary.hpp>
 #include <string>
 #include <vector>
 #include <utility>
@@ -45,7 +42,6 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include <cstdlib>
 #include <ratio>
-#include "libslic3r/CAD/CadFeatureFields.hpp"
 
 namespace Slic3r {
 
@@ -452,12 +448,7 @@ bool CadDocument::recompute()
             auto note = [&]() { if (solid_feature) seen_now[own_hash(features[fi])] = std::move(before); };
             {   // chain: this feature's bytes (fields already bound to the variables) on top of everything before it
                 const auto th = Prof::clock::now();
-                std::ostringstream fos;
-                // cad_save_feature, not fa(features[fi]): that is the frozen legacy list, blind to every field added since v7,
-                // so a changed xf_scale (or any newer field) hit the cache entry of the old value.
-                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi]); }
-                const std::string fb = fos.str();
-                fp = fnv_chain(fp, fb.data(), fb.size());
+                fp = feature_key(features[fi], fp);
                 prof.hash_ms += Prof::since(th);
             }
             if (replay_is_trivial(features[fi])) { replay_feature(fi, built); continue; }
