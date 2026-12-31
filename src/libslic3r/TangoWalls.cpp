@@ -72,6 +72,13 @@ constexpr double auto_room = 6.;
 constexpr double max_hold = 20.;
 // It does so where the inner walls get at least this share of their minimum. Where it is less than that, they end a little earlier.
 constexpr double hold_share = 0.7;
+// Where they do not get that, as beside the corners of a rib, they may leave open what a square of this many line widths covers.
+constexpr double hold_open = 1.;
+// Inner walls start at a thickness smaller by this share where the part is about as thick as they need.
+constexpr double early_share = 0.07;
+constexpr double about_as_thick = 0.05;
+// A loop runs on through a short strip where its two sides are at least this share of the minimum width apart, as a loop of its own would fill it.
+constexpr double narrow_share = 0.6;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 coord_t          width_step() { return scaled<coord_t>(0.005); }
 
@@ -667,44 +674,79 @@ void bridge_corners(Samples &samples, double room_from, double min_step)
     }
 }
 
-// Lets an outer wall keep its width on a short way from one thin part to the next, if the inner walls there can adapt to it.
-void hold_widths(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
+// Lets the inner walls start a little earlier in a part about as thick as they need, where they would come and go along it.
+void start_inner_walls(const std::vector<Samples> &all, Sharing &sharing)
 {
-    const std::vector<Stretch> stretches = find_stretches(samples);
-    if (stretches.size() < 2)
-        return;
+    double thinner = 0., thicker = 0.;
+    for (const Samples &samples : all)
+        for (size_t i = 0; i < samples.size(); ++i)
+            if (const double thickness = samples[i].thickness; std::abs(thickness - sharing.open_from) < about_as_thick * sharing.open_from)
+                (thickness < sharing.open_from ? thinner : thicker) += step_length(samples, i);
+    // All walls still need their minimum.
+    const double inner_min = 0.5 * sharing.nominal_from - sharing.width.nominal;
+    if (thicker > 0.5 * thinner && thinner > 0.1 * thicker)
+        sharing.open_from = std::min(sharing.open_from, std::max((1. - early_share) * sharing.open_from, 2. * hold_margin * (sharing.width.min + inner_min)));
+}
+
+// Lets an outer wall keep its width on a short way from one thin part to the next, if the inner walls there can adapt to it.
+// The thin parts are those without inner walls, or those where the outer wall is narrower to leave room for them.
+void hold_widths(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours, bool with_inner_walls)
+{
     const size_t n       = samples.size();
     const double nominal = sharing.width.nominal;
     // What the inner walls of one side take at least and at most.
     const double least = hold_share * (0.5 * sharing.nominal_from - nominal), most = 0.5 * sharing.widen_from - nominal;
-    const auto   is_thin = [&sharing](const Sample &sample) { return sample.level <= sharing.loops; };
-    for (const Stretch &stretch : stretches) {
-        if (is_thin(samples[stretch.begin]) || stretch.length > max_hold * nominal)
+    // The corners beside a thin part belong to it.
+    std::vector<bool> thin(n);
+    for (size_t i = 0; i < n; ++i) {
+        const Sample &sample = samples[i];
+        thin[i] = with_inner_walls ? sample.level > sharing.loops && (sample.thickness == unknown ? i > 0 && thin[i - 1] : sample.thickness < sharing.nominal_from) :
+                                     sample.level <= sharing.loops;
+    }
+    for (size_t begin = 0; begin < n; ++begin) {
+        size_t before = (begin + n - 1) % n, after = begin;
+        if (thin[begin] || ! thin[before])
             continue;
-        // The corners beside it belong to it.
-        size_t before = (stretch.begin + n - 1) % n, after = (stretch.begin + stretch.count) % n;
-        while (samples[before].thickness == unknown && is_thin(samples[before]))
+        double length = 0.;
+        while (! thin[after]) {
+            length += step_length(samples, after);
+            after   = (after + 1) % n;
+        }
+        if (length > max_hold * nominal)
+            continue;
+        while (samples[before].thickness == unknown && thin[before])
             before = (before + n - 1) % n;
-        while (samples[after].thickness == unknown && is_thin(samples[after]))
+        while (samples[after].thickness == unknown && thin[after])
             after = (after + 1) % n;
         const double from = samples[before].width, to = samples[after].width;
-        if (! is_thin(samples[before]) || ! is_thin(samples[after]) || std::min(from, to) < nominal)
+        if (! thin[before] || ! thin[after] || (! with_inner_walls && std::min(from, to) < nominal))
             continue;
         std::vector<std::pair<size_t, double>> places;
-        double                                 length = step_length(samples, before);
+        length = step_length(samples, before);
         for (size_t i = (before + 1) % n; i != after; i = (i + 1) % n) {
             places.emplace_back(i, length);
             length += step_length(samples, i);
         }
-        const auto held = [from, to, &length](double place) { return from + (to - from) * place / length; };
-        const bool fits = std::all_of(places.begin(), places.end(), [&](const std::pair<size_t, double> &place) {
+        const auto held    = [from, to, &length](double place) { return from + (to - from) * place / length; };
+        double     missing = 0.;
+        const bool fits    = std::all_of(places.begin(), places.end(), [&](const std::pair<size_t, double> &place) {
             Sample       sample = samples[place.first];
             const double width  = held(place.second);
             // Room for infill has to be as much wider as the walls are.
             const double room   = sharing.room_from() + 2. * (width - nominal);
+            if (with_inner_walls && sample.level <= sharing.loops)
+                return false;
             if (sample.thickness >= sharing.room_from())
                 measure_thickness(sample, contours, room);
-            return sample.thickness == unknown || sample.thickness >= room || (sample.thickness >= 2. * (width + least) && sample.thickness <= 2. * (width + most)); });
+            if (sample.thickness == unknown || sample.thickness >= room || sample.thickness >= 2. * (width + least)) {
+                missing = 0.;
+                return sample.thickness >= room || sample.thickness <= 2. * (width + most);
+            }
+            // A line of gap fill may need that space.
+            if (sharing.line > 0.)
+                return false;
+            missing += step_length(samples, place.first) * std::max(0., 0.5 * sample.thickness - width);
+            return hold_margin * sample.thickness >= 2. * width && missing <= Slic3r::sqr(hold_open * nominal); });
         if (fits)
             for (const auto &[i, place] : places) {
                 samples[i].width = held(place);
@@ -979,6 +1021,8 @@ public:
         }
         if (sharing.pocket_to > sharing.room_from() && measure_pockets(all, sharing, area, contours))
             sharing.close_pockets();
+        if (sharing.widen_from > 0. && sharing.line == 0.)
+            start_inner_walls(all, sharing);
         find_rooms(all, sharing, area);
         const bool small = area.holes.empty() && area.area() < 6. * Slic3r::sqr(double(sharing.width.max));
         for (Samples &samples : all) {
@@ -1039,7 +1083,8 @@ public:
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
                 bridge_corners(samples, sharing.room_from(), 0.1 * nominal);
                 if (sharing.widen_from > 0.)
-                    hold_widths(samples, sharing, contours);
+                    for (const bool with_inner_walls : { false, true })
+                        hold_widths(samples, sharing, contours, with_inner_walls);
                 append_thin_ends(samples, thin_ends);
             }
         }
@@ -1167,7 +1212,10 @@ ExPolygons without_narrow_loops(const ExPolygons &centerlines, float half_min, f
     ExPolygons narrow = opening_ex(diff_ex(centerlines, out), 0.25f * half_min);
     if (! narrow.empty()) {
         const ExPolygons far = diff_ex(narrow, offset_ex(out, 1.5f * width));
-        const auto       cut = std::stable_partition(narrow.begin(), narrow.end(), [&far](const ExPolygon &part) {
+        const ExPolygons almost = without_thin_parts(centerlines, float(narrow_share) * half_min);
+        const auto       cut = std::stable_partition(narrow.begin(), narrow.end(), [&far, &almost, half_min, width](const ExPolygon &part) {
+            if (part.area() < 4. * Slic3r::sqr(width) && diff_ex(offset_ex(part, -0.1f * half_min), almost).empty())
+                return true;
             const BoundingBox bounds = get_extents(part);
             return std::none_of(far.begin(), far.end(), [&](const ExPolygon &piece) {
                 return bounds.overlap(get_extents(piece)) && ! intersection_ex(part, piece).empty(); });

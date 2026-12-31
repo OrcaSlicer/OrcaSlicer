@@ -105,6 +105,17 @@ Polygon box(double min_x, double min_y, double max_x, double max_y)
     return Polygon({ Point::new_scale(min_x, min_y), Point::new_scale(max_x, min_y), Point::new_scale(max_x, max_y), Point::new_scale(min_x, max_y) });
 }
 
+// The least and the greatest width of the outer walls between two places along x.
+std::pair<coord_t, coord_t> outer_widths(const TangoWalls &walls, double min_x, double max_x)
+{
+    std::pair<coord_t, coord_t> out{ std::numeric_limits<coord_t>::max(), 0 };
+    for (const Arachne::ExtrusionLine &wall : walls.walls.front())
+        for (const Arachne::ExtrusionJunction &junction : wall.junctions)
+            if (const double x = unscaled(double(junction.p.x())); x > min_x && x < max_x)
+                out = { std::min(out.first, junction.w), std::max(out.second, junction.w) };
+    return out;
+}
+
 ExPolygons rectangle(double width, double height)
 {
     return { ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(width, 0.), Point::new_scale(width, height), Point::new_scale(0., height) }) };
@@ -343,27 +354,54 @@ TEST_CASE("Tango widens the outer walls only where that avoids gap fill", "[Tang
 
 TEST_CASE("Tango outer walls keep their width past the ribs of a thin part", "[TangoWalls]")
 {
-    // Two wide outer walls fill the plate, and an inner loop fits in the ribs. The width at the ends of the plate may differ.
-    TangoWallsParams params = default_params();
-    params.wall_count       = 2;
-    const double thickness  = 2.7 * unscaled(double(params.outer.nominal));
-    const auto   plate_with = [thickness](double spacing) {
-        Polygons parts{ box(0., 0., 40., thickness) };
-        for (double x = 20. - spacing; x < 21. + spacing; x += spacing)
-            parts.push_back(box(x - 0.95, 0.5 * thickness, x + 0.95, thickness + 2.));
-        return union_ex(parts); };
-    const auto widths = [&params](const ExPolygons &part) {
-        std::pair<coord_t, coord_t> out{ std::numeric_limits<coord_t>::max(), 0 };
-        const TangoWalls walls = generate_tango_walls(part, params);
-        for (const Arachne::ExtrusionLine &wall : walls.walls.front())
-            for (const Arachne::ExtrusionJunction &junction : wall.junctions)
-                if (std::abs(unscaled(double(junction.p.x())) - 20.) < 5.)
-                    out = { std::min(out.first, junction.w), std::max(out.second, junction.w) };
-        return out; };
-    const ExPolygons ribbed = plate_with(4.);
-    CHECK(generate_tango_walls(ribbed, params).walls.size() == 2);
-    const auto [least, most] = widths(ribbed);
-    CHECK(least > coord_t(1.2 * double(params.outer.nominal)));
+    // Two wide outer walls fill the plate, and an inner loop fits in the ribs. In the second one it does not reach the corners beside them.
+    struct Plate { TangoWallsParams params; double thickness, half_rib, spacing; };
+    const Plate plate = GENERATE(Plate{ default_params(), 1.018, 0.95, 4. }, Plate{ wide_nozzle_params(), 1.66, 1.25, 5. });
+    CAPTURE(plate.thickness);
+    Polygons parts{ box(0., 0., 40., plate.thickness) };
+    for (const double x : { 20. - plate.spacing, 20., 20. + plate.spacing })
+        parts.push_back(box(x - plate.half_rib, 0.5 * plate.thickness, x + plate.half_rib, plate.thickness + 2.));
+    const TangoWalls walls = generate_tango_walls(union_ex(parts), plate.params);
+    REQUIRE(walls.walls.size() == 2);
+    CHECK_FALSE(walls.walls.back().empty());
+    // The width at the ends of the plate may differ.
+    const auto [least, most] = outer_widths(walls, 15., 25.);
+    CHECK(least > coord_t(1.2 * double(plate.params.outer.nominal)));
+    CHECK(double(most - least) < 0.05 * double(plate.params.outer.nominal));
+}
+
+TEST_CASE("Tango outer walls keep their width past a wider place with inner walls", "[TangoWalls]")
+{
+    // The outer walls leave room for the inner ones on both sides of it.
+    const TangoWallsParams params = wide_nozzle_params();
+    const TangoWalls       walls  = generate_tango_walls(union_ex(Polygons{ box(0., 0., 40., 1.8), box(17., 0., 23., 1.98) }), params);
+    REQUIRE(walls.walls.size() == 2);
+    const auto [least, most] = outer_widths(walls, 5., 35.);
+    CHECK(most < params.outer.nominal);
+    CHECK(double(most - least) < 0.05 * double(params.outer.nominal));
+}
+
+TEST_CASE("Tango fills a rib a little too narrow at its base with one inner loop", "[TangoWalls]")
+{
+    // The outer walls of the plate stay wide around the ribs, which leaves just less than two inner walls of the minimum width there.
+    Polygons parts{ box(0., 0., 40., 1.72) };
+    for (const double x : { 15., 20., 25. })
+        parts.push_back(Polygon({ Point::new_scale(x - 1.26, 0.8), Point::new_scale(x + 1.26, 0.8), Point::new_scale(x + 1.31, 4.7), Point::new_scale(x - 1.31, 4.7) }));
+    const TangoWalls walls = generate_tango_walls(union_ex(parts), wide_nozzle_params());
+    REQUIRE(walls.walls.size() == 2);
+    CHECK(walls.walls.back().size() == 3);
+}
+
+TEST_CASE("Tango inner walls do not end in a part about as thick as they need", "[TangoWalls]")
+{
+    // They would start at 1.79 mm, in the middle of the plate, where the outer walls are the widest.
+    const TangoWallsParams params = wide_nozzle_params();
+    const TangoWalls       walls  = generate_tango_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(40., 0.), Point::new_scale(40., 1.81), Point::new_scale(0., 1.76) }) }, params);
+    REQUIRE(walls.walls.size() == 2);
+    REQUIRE(walls.walls.back().size() == 1);
+    CHECK(unscaled(double(get_extents(walls.walls.back().front().toPolygon()).size().x())) > 38.);
+    const auto [least, most] = outer_widths(walls, 5., 35.);
+    CHECK(most < params.outer.nominal);
     CHECK(double(most - least) < 0.05 * double(params.outer.nominal));
 }
 
@@ -1546,7 +1584,7 @@ TEST_CASE("Tango walls beside a hole widen only where that closes the space", "[
     CHECK(open_area(walls, part) < 0.1);
 }
 
-TEST_CASE("Tango outer walls beside a hole are nominal in the corners with room for inner walls", "[TangoWalls]")
+TEST_CASE("Tango outer walls beside a hole leave little open in the corners with room for inner walls", "[TangoWalls]")
 {
     // Only the outer walls fit above the hole.
     auto [top, side] = GENERATE(table<double, double>({ { 1.6, 1.4 }, { 1.7, 1.4 }, { 1.7, 1.6 } }));
@@ -1555,21 +1593,13 @@ TEST_CASE("Tango outer walls beside a hole are nominal in the corners with room 
     const ExPolygons part   = diff_ex(Polygons{ box(-half, -4.6, half, radius + top) }, Polygons{ circle(Vec2d(0., 0.), radius, 64) });
     const TangoWalls   walls  = generate_tango_walls(part, wide_nozzle_params());
 
-    double neck = 0., corners = 0.;
+    double neck = 0.;
     for (const Arachne::ExtrusionLine &line : walls.walls[0])
-        for (size_t i = 1; i < line.junctions.size(); ++i) {
-            const Vec2d  at    = unscaled(line.junctions[i].p);
-            const double width = unscaled(double(std::min(line.junctions[i - 1].w, line.junctions[i].w)));
-            if (at.y() < radius)
-                continue;
-            if (std::abs(at.x()) < 0.5)
-                neck = std::max(neck, width);
-            else if (std::abs(at.x()) > half - 0.6)
-                corners = std::max(corners, width);
-        }
-    CHECK(neck > 0.8);
-    CHECK_THAT(corners, WithinAbs(0.556, 0.01));
-    CHECK(open_area(walls, part) < 0.4);
+        for (size_t i = 1; i < line.junctions.size(); ++i)
+            if (const Vec2d at = unscaled(line.junctions[i].p); at.y() > radius && std::abs(at.x()) < 0.5)
+                neck = std::max(neck, unscaled(double(std::min(line.junctions[i - 1].w, line.junctions[i].w))));
+    CHECK(neck > 0.75);
+    CHECK(open_area(walls, part) < 0.45);
 }
 
 TEST_CASE("Tango joins a short inner wall to a longer one beside it", "[TangoWalls]")

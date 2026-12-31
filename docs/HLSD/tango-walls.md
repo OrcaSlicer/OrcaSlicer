@@ -54,9 +54,17 @@ walls to make a difference. The outer walls of a part with no room for others fi
 - **The outer wall keeps its width past ribs.** Where a thin part is filled by outer walls wider than nominal and has ribs
   or knobs with room for inner walls, the outer wall would go back to nominal at each of them, which shows as bands on the
   surface. For up to 20 spacings from one thin stretch to the next it keeps its width instead (`hold_widths()`), and the
-  inner walls take what is left. They may miss their minimum by up to 30% in places, as at the mouth of a rib, where the
-  loop then ends a little earlier. The outer wall changes as usual where the inner walls would not fit otherwise, or where
-  the space for infill would shrink to a gap.
+  inner walls take what is left. They may miss their minimum by up to 30%, and by more in a place no larger than a square
+  line width, as at the mouth of a rib, where the loop then ends a little earlier. The outer wall changes as usual where
+  the inner walls would not fit otherwise, or where the space for infill would shrink to a gap. An outer wall that is
+  narrower than nominal to leave room for the inner walls keeps its width past wider places in the same way.
+- **Inner walls start once.** In a part about as thick as inner walls need, small differences would start and end them
+  again and again, with the outer wall wide in between. If both the thinner and the thicker side make up a good share of
+  what is within 5% of that thickness, they start at 7% less, but not below the minimum width of all walls
+  (`start_inner_walls()`).
+- **A loop runs on through a short narrow strip.** Where the strip left for two inner walls is up to 20% narrower than
+  their minimum for a short way, as at the base of a rib, they overlap a little there. Otherwise the loop would end before
+  it, and the strip would get a small loop of its own.
 - **A separate outer wall.** The options for one wall on top or bottom surfaces generate the outer wall on its own and
   the inner ones inside it afterwards. The outer wall is then told how many follow (`later_walls`), so it leaves them
   the same room, or widens as much, as when all are generated together.
