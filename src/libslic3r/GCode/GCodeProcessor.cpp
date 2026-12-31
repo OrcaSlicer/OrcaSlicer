@@ -3598,6 +3598,44 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
 
 }
 
+// A plain G-code file has no live grouping. Its filament_map names the carriage,
+// while filament_nozzle_map distinguishes the hotends parked on that carriage.
+static std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult>
+rack_group_from_gcode(const ConfigOptionInts *slots, const std::vector<int> &extruders, size_t filament_count)
+{
+    if (slots == nullptr || slots->size() != filament_count || extruders.size() != filament_count)
+        return {};
+
+    // Manual assignments can name sparse rack positions. Number only the hotends
+    // in the file, in slot order, so dense automatic assignments keep their IDs.
+    std::map<std::pair<int, int>, int> ids;
+    std::vector<unsigned int> used_filaments;
+    for (size_t i = 0; i < filament_count; ++i) {
+        if (slots->values[i] == -1)
+            continue; // An unused project filament may have no assigned hotend.
+        if (slots->values[i] < 0 || extruders[i] < 0)
+            return {};
+        used_filaments.push_back(static_cast<unsigned int>(i));
+        ids.emplace(std::make_pair(slots->values[i], extruders[i]), 0);
+    }
+
+    std::vector<MultiNozzleUtils::NozzleInfo> nozzles;
+    for (auto &[key, id] : ids) {
+        id = static_cast<int>(nozzles.size());
+        nozzles.push_back({format_diameter_to_str(DEFAULT_TOOLPATH_WIDTH), nvtStandard, key.second, id});
+    }
+
+    std::vector<int> nozzle_map(filament_count, -1);
+    for (unsigned int i : used_filaments)
+        nozzle_map[i] = ids.at({slots->values[i], extruders[i]});
+
+    auto group = MultiNozzleUtils::LayeredNozzleGroupResult::create(nozzle_map, nozzles, used_filaments);
+    if (!group)
+        return {};
+    group->set_handle_nozzle_as_extruder(true);
+    return std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(std::move(*group));
+}
+
 void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 {
     m_parser.apply_config(config);
@@ -4046,6 +4084,9 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     // result so the multi-nozzle device GUI can map filaments to physical nozzles. The normal
     // streaming export uses the PrintConfig overload and hands the live grouping over separately, so
     // it is intentionally not touched here.
+    if (m_handle_hotend_as_extruder && !m_nozzle_group_result && use_multi_nozzle_change_time_model())
+        m_nozzle_group_result = rack_group_from_gcode(config.option<ConfigOptionInts>("filament_nozzle_map"),
+                                                     m_filament_maps, m_result.filaments_count);
     ensure_nozzle_group_result(static_cast<int>(m_result.filaments_count));
 }
 
