@@ -19,17 +19,23 @@ Two facts about the shared app and data folder decide several entries here, both
 ## `test_printers`
 `test_printers.py` · Python
 
-**Tests:** Printers other than the default one, in four parts on the job's app, each from `start()` on its printer.
-On the Bambu Lab X1 Carbon 0.4 nozzle, `printer_status`, `print_pause`, `print_resume` and `print_stop` with no
-printer connected: the test reads `printer_status` first and calls a job command only when it says no printer is
-connected. On the Bambu Lab H2D 0.4 nozzle (two extruders) it checks four things. `settings_set` validates a whole
-call before any variant switch or flow-type pick. A variant switch asks about unsaved printer changes unless
-`reset_all` is given. A plate's `filament_map_mode` and `filament_map` round-trip through `plate_set_settings` and
-`plate_get_settings`. The second extruder's `nozzle_volume_type` can be set. On the A1 mini, a flow type that its 0.2
-nozzle preset doesn't offer is refused. On the Eryone ER20, `extruders_count` 2 gives two extruders. The H2D, the A1
-mini and the ER20 are the subject, not a default: their extruders, nozzle variants and nozzle cards are what the
-checks read. The X1 Carbon is chosen for what the folder may keep, not for a behaviour of its own (see **Starts
-from**).
+**Tests:** Printers other than the default one, in six parts on the job's app, each from `start()` on its printer. On
+the Bambu Lab X1 Carbon 0.4 nozzle, `printer_status`, `print_pause`, `print_resume` and `print_stop` with no printer
+connected: the test reads `printer_status` first and calls a job command only when it says no printer is connected. On
+the Bambu Lab H2D 0.4 nozzle (two extruders) it checks six things. `settings_set` validates a whole call before any
+variant switch or flow-type pick. A variant switch asks about unsaved printer changes unless `reset_all` is given. A
+plate's `filament_map_mode` and `filament_map` round-trip through `plate_set_settings` and `plate_get_settings`. The
+second extruder's `nozzle_volume_type` can be set, and a user preset based on the H2D's remembers its own, also when
+saved with Detach, brings its flushing volumes, also when Compare presets transfers a setting to it, keeps one set by
+hand, also when the presets reload during a G-code preview, and leaves a plate that still slices after an undo or when
+uninstalling the H2D selects the preset. A printer created in the Create Printer dialog brings Standard's flushing
+volumes and a plate that slices. An undo on one plate keeps the slice of another. On the Bambu Lab H2C, a
+Hybrid extruder and a Standard preset each get their own flushing volumes, and confirming the nozzle count dialog as it
+opened keeps them. On the Snapmaker U1, a new project that drops a preset with fewer extruders brings back the U1's
+flow types. On the A1 mini, a flow type that its 0.2 nozzle preset doesn't offer is refused. On the Eryone ER20,
+`extruders_count` 2 gives two extruders. The H2D, the H2C, the U1, the A1 mini and the ER20 are the subject, not a
+default: their extruders, nozzle variants and nozzle cards are what the checks read. The X1 Carbon is chosen for what
+the folder may keep, not for a behaviour of its own (see **Starts from**).
 
 The refusals of `settings_set` on a printer each stand for one check of `Tools/PresetTools.cpp`, all made before
 anything changes:
@@ -57,23 +63,29 @@ printer. Measured on the X1 Carbon with that Orca machine stored, and in the app
 its two machines stored: `{"connected": false}`. The guard stays, since a person's own folder may hold a bound
 printer.
 
-The H2D part starts from `start()` on `Bambu Lab H2D 0.4 nozzle`, `0.20mm Standard @BBL H2D` and two slots of
-`Bambu PLA Basic @BBL H2D`, two filaments for two extruders; the ER20 part from `start()` on `Eryone ER20 0.4
-nozzle`, `0.20mm Standard @Eryone ER20` and `Generic PLA @System`. `checks.PRINTERS` does not list these two, so the
-test installs each first, after `project_new`, with `printer_install` (`{vendor: "BBL", model: "Bambu Lab H2D",
-nozzles: ["0.4"]}`, `{vendor: "Eryone", model: "Eryone ER20", nozzles: ["0.4"]}`) when `preset_list` does not list
-it installed. The conf remembers each printer preset's nozzle flow types (`nozzle_volume_types`), which a variant
-switch restores, and the test leaves High Flow on the H2D's second extruder, so before its checks it sets
-`Standard,Standard` on the 0.6 nozzle preset and then on the 0.4 (`settings_set {nozzle_diameter,
-nozzle_volume_type}`) and checks the printer and flow types are `Bambu Lab H2D 0.4 nozzle` and `Standard,Standard`.
-Measured: a second run on one folder without this started from `Standard,High Flow`. The A1 mini is selected by
-`preset_select`, discarding changes: the BBL vendor's presets are loaded, so it needs no install.
+The H2D part starts from `start()` on `Bambu Lab H2D 0.4 nozzle`, `0.20mm Standard @BBL H2D` and two slots of `Bambu
+PLA Basic @BBL H2D`, two filaments for two extruders, black and white, which High Flow flushes with other volumes than
+Standard does; the H2C part the same on the H2C's presets of these names; the U1 part from `start()` on `Snapmaker U1
+(0.4 nozzle)`, `0.20 Standard @Snapmaker U1 (0.4 nozzle)` and `Snapmaker PLA SnapSpeed @U1`; the ER20 part from
+`start()` on `Eryone ER20 0.4 nozzle`, `0.20mm Standard @Eryone ER20` and `Generic PLA @System`. `checks.PRINTERS` does
+not list these four, so the test installs each first, after `project_new`, with `printer_install` (`{vendor: "BBL",
+model: "Bambu Lab H2D", nozzles: ["0.4"]}`, the same for the H2C, `{vendor: "Snapmaker", model: "Snapmaker U1", nozzles:
+["0.4"]}`, `{vendor: "Eryone", model: "Eryone ER20", nozzles: ["0.4"]}`) when `preset_list` does not list it installed.
+The conf remembers each printer preset's nozzle flow types (`nozzle_volume_types`), which a variant switch restores,
+and the test leaves High Flow on the 0.6 preset's second extruder, so before its checks it sets `Standard,Standard` on
+the 0.6 nozzle preset and then on the 0.4 (`settings_set {nozzle_diameter, nozzle_volume_type}`) and checks the printer
+and flow types are `Bambu Lab H2D 0.4 nozzle` and `Standard,Standard`. Measured: a second run on one folder without
+this started from `Standard,High Flow`. The A1 mini is selected by `preset_select`, discarding changes: the BBL
+vendor's presets are loaded, so it needs no install.
 
-**Leaves:** The X1 Carbon, the H2D 0.4 and the ER20 0.4 installed: the BBL and Eryone vendors' profiles, the
-H2D's default filaments that `printer_install` installs with it, and each printer's presets remembered in the conf.
-The ER20 is selected, with one extruder. The conf's `nozzle_volume_types` holds `Standard,High Flow` for the H2D
-0.4 and 0.6 nozzle presets. The A1 mini was selected once and is not installed: `preset_select` adds it to no model
-list. An empty project. The next test's `start()` selects its own printer. Nothing is sent, and no printer is bound.
+**Leaves:** The X1 Carbon, the H2D 0.4, the H2C 0.4, the U1 0.4 and the ER20 0.4 installed: the BBL, Snapmaker and
+Eryone vendors' profiles, the default filaments that `printer_install` installs with the H2D, the H2C and the U1, and
+each printer's presets remembered in the conf. The ER20 is selected, with one extruder. The conf's
+`nozzle_volume_types` holds `Standard,High Flow` for the H2D 0.6 nozzle preset and for the dropped `MCP H2D High Flow`,
+`MCP H2D In Project`, `MCP H2D Detached` and `A MCP H2D High Flow`, `Standard,Standard` for the H2D 0.4 and the dropped
+`MCP H2C Hybrid`, and High Flow on all four extruders for the U1 0.4 and the dropped `MCP U1 In Project`. The A1 mini
+was selected once and is not installed: `preset_select` adds it to no model list. An empty project. The next test's
+`start()` selects its own printer. Nothing is sent, and no printer is bound.
 
 **Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception, which fails its part's scenario and
 lets the next part run.
@@ -101,6 +113,63 @@ lets the next part run.
   `Standard,Standard`. Setting index 1 gives `Standard,High Flow` in the reply's `applied` and on read-back. `TPU
   High Flow` on extruder 1 is refused naming "extruder 1 offers" and "not TPU High Flow", and `extruders_count` 3
   naming "single extruder multimaterial".
+- Flow types per preset (H2D): with `Standard,High Flow` set, `preset_save` makes the user preset `MCP H2D High Flow`,
+  which reads `Standard,High Flow`. The H2D 0.4, selected again and set to `Standard,Standard`, reads that. Then
+  selecting the user preset reads `Standard,High Flow`, though both have the same base preset. `preset_delete` of the
+  user preset selects the H2D 0.4, which reads `Standard,Standard`.
+- Flushing volumes (H2D): with a cube in the second filament, so that a switch keeps the project's filaments, the
+  `flush_volumes_matrix` of `filament_list` is read after `Standard,High Flow` and after `Standard,Standard` is picked
+  on the H2D 0.4. The two must differ. A new `MCP H2D High Flow` is set to `Standard,High Flow`. Selecting the H2D 0.4
+  gives the second matrix, selecting the user preset the first, and `preset_delete` of it the second again.
+  `preset_save` with `inside_project` makes `MCP H2D In Project`, which set to `Standard,High Flow` gives the first.
+  `project_new` drops it: the printer and flow types read as at the start, and the matrix is the second.
+- Flushing volumes set by hand (H2D): on the empty plate, so that a switch loads the volumes remembered for the printer,
+  a new `MCP H2D High Flow` is set to `Standard,High Flow` and `filament_set_flushing` sets the volume from the first
+  filament to the second on extruder 2 to 333. The H2D 0.4, selected, has another matrix. Selecting the user preset
+  again gives the matrix with the 333.
+- Flushing volumes after a transfer (H2D): on the empty plate, with `printable_height` set to 300 and saved in a new `MCP
+  H2D High Flow`, which is set to `Standard,High Flow`. The Compare presets dialog, opened with its button in the
+  sidebar, gets the H2D 0.4 as the right printer preset and the transfer from left to right ticked, and Transfer is
+  pressed. The H2D 0.4 is then selected with `Standard,Standard`, a `printable_height` of 300 and the matrix it had.
+- Flushing volumes after a project (H2D): a new `MCP H2D High Flow` on `Standard,Standard` is saved in a project with a
+  cube, then set to `Standard,High Flow`, whose matrix is read. The project, opened, reads `Standard,Standard`. After
+  `project_new`, the H2D 0.4 and then the user preset are selected. It reads `Standard,High Flow` and the same matrix
+  as before the project was opened.
+- Undo after a switch (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. A new `MCP H2D
+  High Flow` is set to `Standard,High Flow`, a second cube is added, and the H2D 0.4 is selected. `undo` of the project
+  leaves the first cube only, and the flow types read `Standard,Standard`. `plate_slice` must leave the plate `sliced`
+  in `plate_list`: slicing fails when the plate still stores High Flow for the second filament.
+- Undo with another plate sliced (H2D): with `High Flow,High Flow` set, two plates with a cube each, both printing the
+  first filament. The second plate's `filament_map` icon opens the filament grouping dialog, answered with Custom and
+  OK, and `filament_map_mode` reads `Manual`. The dialog stores Standard for the filament the plate doesn't use. Both
+  plates are sliced. A cube added on the first plate and undone leaves the first plate unsliced and the second `sliced`.
+- Detach (H2D): with `Standard,High Flow` set and Developer mode on for the save, `preset_save` with `detach` makes
+  `MCP H2D Detached`, which reads `Standard,High Flow`.
+- Flushing volumes with fewer extruders (H2D): with a cube in the second filament and the volume from the first filament
+  to the second on extruder 1 set to 333, the X1 Carbon is selected. It reads `Standard` and the H2D's first four
+  volumes, the 333 among them.
+- Flushing volumes after a G-code preview (H2D): the G-code of a cube sliced with `Standard,Standard` is exported. On a
+  new `MCP H2D High Flow` set to `Standard,High Flow`, the volume from the first filament to the second on extruder 2 is
+  set to 333. The opened G-code reads the H2D 0.4 and `Standard,Standard`. `printer_uninstall` of the X1 Carbon selects
+  the user preset again, with `Standard,High Flow` and the matrix with the 333. The X1 Carbon is installed again.
+- Uninstalling the selected printer (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. A
+  new `A MCP H2D High Flow`, named to come first in the list, is set to `Standard,High Flow`, whose matrix is read, and
+  the H2D 0.4, selected again, must have another. `printer_uninstall` of the H2D selects the user preset, which reads
+  `Standard,High Flow` and its own matrix, and `plate_slice` leaves the plate `sliced`. The H2D is installed again.
+- Creating a printer (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. The matrix is read
+  on `Standard,Standard`, and `Standard,High Flow`, set next, must give another. The Create Printer dialog, opened from
+  the sidebar's printer list, gets Create Nozzle for Existing Printer, the H2D and 0.3 mm, then the vendor BBL, one
+  filament and one process, and Create. The created `Bambu Lab H2D 0.3 nozzle` is selected and reads
+  `Standard,Standard` and the first matrix, and `plate_slice` leaves the plate `sliced`: slicing fails when the plate
+  still stores High Flow for the second filament. The three presets created are deleted.
+- Hybrid (H2C): on `MCP H2C Hybrid`, saved with `Standard,Standard`, `Standard,High Flow` must give another matrix than
+  `Standard,Standard`, and `Standard,Hybrid`, picked next, the same one: the nozzle counts then hold High Flow only. The
+  nozzle count dialog, opened with the edit button on the Right Nozzle card and answered with Confirm as it opened,
+  leaves the matrix as it is. With a cube in the second filament, selecting the H2C 0.4 gives the first matrix with
+  `Standard,Standard`, and selecting the user preset again the second with `Standard,Hybrid`.
+- Fewer extruders in a project preset (U1): with High Flow on all four extruders, `preset_save` with `inside_project`
+  makes `MCP U1 In Project`, saved again with `extruders_count` 3, and `nozzle_diameter` reads `0.4,0.4,0.4`.
+  `project_new` drops it, and the U1 0.4 reads High Flow on all four.
 - A1 mini: the printer and flow type read `("Bambu Lab A1 mini 0.4 nozzle", "Standard")` before and after a switch
   to 0.2 with a flow type, which is refused naming "extruder 1" and "no nozzle flow type to pick".
 - ER20: `start()` returns its presets as written above. `nozzle_diameter` is `0.4` before, `0.4,0.4` with the two
@@ -117,6 +186,11 @@ lets the next part run.
 - The unsaved-changes dialog is answered with Discard without checking which dialog it is. The `printable_height`
   of 300 that made the change is never read back.
 - On the ER20, only `nozzle_diameter` is read back; no other per-extruder key is.
+- A Hybrid extruder's nozzle counts and the plates' stored flow types after a switch to another printer: the
+  first are unit cases, and the second needs slices on two printers.
+- The flow types after signing in or out, or the preset sync, removes the selected printer preset: it needs an account.
+- The switch to an existing preset that the Create Printer dialog offers, which goes through the same
+  `Tab::select_preset()` as `preset_select`.
 - Clean-up calls have no check of their own: the 0.4 restore at the end of the unsaved-changes steps, and the H2D's
   `reset_all`, which leaves the flow types: they are the sidebar's picks, remembered per printer preset, not changes
   of the preset.
