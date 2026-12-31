@@ -692,7 +692,9 @@ Polygons organic_model_under_contact(const PrintObject &object, const TreeModelV
 // by move a layer going up, half a line at most, until it does not, keeping the bodies a line and a half apart but the
 // flares of tips and near where the roof still hangs; where move is less than a 128th of the widest, two and a half
 // lines, in stairs of that 128th, so in no more than 128 steps, and where it is no more than SCALED_EPSILON, not at
-// all. With limit_growth, what a layer adds lies within half a line, or move where that is more, of what its body
+// all. The layers below the top one take, of the tips and of the bodies that widen, only what lies near the roof, no
+// farther from it than a body may grow over the layers of a flare, so that a body growing going up does not widen them
+// elsewhere. With limit_growth, what a layer adds lies within half a line, or move where that is more, of what its body
 // stands on below: the bodies of that layer as widened, the roofs, and model_under of that layer, what lies under the
 // layer above it but support: the model, see organic_model_under() and organic_model_under_contact(), and the raft.
 // That holds a roof as well: under a bottom interface the bodies widen only where it runs past the model. A body

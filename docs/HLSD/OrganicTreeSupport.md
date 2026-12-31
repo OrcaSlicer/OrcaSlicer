@@ -650,7 +650,12 @@ they widen in no more than 128 steps, a flare going down in stairs of a 128th of
 the widest, no narrower than it would be; moving it no farther a layer than a
 widening tells apart, 0.1 um, they do not widen at all, as at a branch angle of
 nought. A flare so leans no more than the branches do; leaning more, its walls
-would curl up at fine layers. A layer lower down widens no farther from its own
+would curl up at fine layers. The layers lower down take, of the tips and of the
+bodies that widen, only what lies near the roof, no farther from it than a body
+may grow over the layers of a flare. A body mostly grows going up, so taken down
+whole it would widen them far from the roof as well, for nothing: a field of
+trunks with a roof at one end of it would print as a maze of walls all over
+these layers. A layer lower down also widens no farther from its own
 bodies than its steps, as a leaning body moves away from under the flare, and a
 piece of the flare that this leaves apart from them is dropped. What a layer
 adds lies within half a line, or the branch angle where it sets more, of what

@@ -6439,7 +6439,8 @@ static std::vector<BoundingBox> organic_boxes_around(const Polygons &polygons, c
 // merge, not even where their beads squish: a hollow body merged over a gap would leave the gap hanging over its inside.
 // A tip ends in a flare printed solid, and a wider body in a band around it, printed solid only more than two lines in
 // from its outline, see organic_solid_fill(). The flares of tips merge with each other, being solid: kept apart, tips a
-// lattice pitch apart would leave the middle of each triangle of them hanging.
+// lattice pitch apart would leave the middle of each triangle of them hanging. The layers below widen under the roof
+// only: far from it they stay as the branches drew them, however far the body reaches.
 void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const std::function<Polygons(size_t, const BoundingBox &)> &model_under,
     const bool limit_growth, const coord_t line_width, const coord_t tip_radius, const coord_t move, const coord_t reach,
@@ -6618,6 +6619,19 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
         const float    apart = float(line_width) + half;
         const Polygons room  = diff(offset(roof, half), union_(model[below], offset(fixed, apart)));
         std::vector<std::vector<Polygons>> steps{ shapes };
+        // What of the bodies goes down to the layers below: of those that widen and of the tips, what lies under the
+        // roof and as far beyond the bands as a body may grow over the layers of a flare, half a line a layer or the
+        // move where that is more, and a line. A body going up mostly grows, so taken down whole it would widen the
+        // layers below far from the roof as well, for nothing. What of the layers lies farther out than a step reaches
+        // from there does not matter.
+        const float    grown_by     = widest * std::max(half, float(move)) / lean;
+        const Polygons near_roof    = offset(roof, half + float(line_width) + grown_by);
+        const Polygons within_steps = offset(near_roof, widest + 2.f * float(line_width));
+        // Of each of the steps, what of its bodies goes down; of how many steps that is found for each of the bodies;
+        // and which of them some step widens.
+        std::vector<std::vector<Polygons>> going_down;
+        std::vector<size_t>                num_found(shapes.size(), 0);
+        std::vector<char>                  widens(shapes.size(), 0);
         // A step more: each body keeps away from the others as they are now, so they widen in turn, but near where the
         // roof still hangs: a roof line along the gap between two bodies passes over neither, and their bands, printed
         // solid, close the gap under it, as the flares of tips merge.
@@ -6690,6 +6704,8 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
             }
             if (std::none_of(wider.begin(), wider.end(), [](const char w) { return w != 0; }))
                 return false;
+            for (size_t i = 0; i < count; ++ i)
+                widens[i] |= wider[i];
             steps.push_back(shapes);
             return true;
         };
@@ -6716,10 +6732,10 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
                 return organic_in_box({ &held, &held_far, &roofs_below }, box);
             });
         }
-        // The layer m layers below the interface takes the bodies as many steps narrower as they lean over m layers,
-        // each standing on the one below it, and no farther from the bodies of that layer than its steps, as a leaning
-        // body moves away from under them; with steps wider than the lean, the flare goes down in stairs a step wide,
-        // no narrower than it would be.
+        // The layer m layers below the interface takes what goes down of the bodies as many steps narrower as they lean
+        // over m layers, each standing on the one below it, and no farther from the bodies of that layer than its
+        // steps, as a leaning body moves away from under them; with steps wider than the lean, the flare goes down in
+        // stairs a step wide, no narrower than it would be.
         // With limit_growth, what a layer adds keeps within half a line, or the move where that is more, of what its
         // body stands on: the bodies of the layer below as widened, its roofs, and the model under it where the support
         // may rest on it, as a body grows going up; a body standing on none of them, or with no layer right below it,
@@ -6747,8 +6763,14 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
             const auto   state     = [num_steps, lean, step](const size_t m) {
                 return num_steps - std::min(num_steps, step > lean ? size_t(double(m) * lean / step) : m);
             };
+            going_down.resize(steps.size(), std::vector<Polygons>(shapes.size()));
+            tbb::parallel_for(size_t(0), shapes.size(), [&](const size_t i) {
+                if (tip[i] || widens[i])
+                    for (size_t &s = num_found[i]; s < steps.size(); ++ s)
+                        going_down[s][i] = intersection_clipped(steps[s][i], near_roof);
+            });
             BoundingBox  flared;
-            for (const Polygons &shape : steps.back())
+            for (const Polygons &shape : going_down.back())
                 flared.merge(get_extents(shape));
             flared.offset(coord_t(widest + float(line_width)));
             size_t num_layers = 0;
@@ -6789,8 +6811,9 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
                 if (throw_on_cancel)
                     throw_on_cancel();
                 Bodies &here = layers[m];
-                here.own.append(
-                    ClipperUtils::clip_clipper_polygons_with_subject_bbox(bodies[below - m]->polygons, flared));
+                here.own.append(intersection(
+                    ClipperUtils::clip_clipper_polygons_with_subject_bbox(bodies[below - m]->polygons, flared),
+                    within_steps));
                 if (here.own.polygons.empty())
                     return;
                 here.model_near.append(
@@ -6896,7 +6919,9 @@ void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const s
                 // near a wide roof took most of the time of widening under it.
                 std::vector<char> cut_off(shapes.size(), 0);
                 tbb::parallel_for(size_t(0), shapes.size(), [&](const size_t i) {
-                    const Polygons   &grown = steps[state(m)][i];
+                    const Polygons   &grown = going_down[state(m)][i];
+                    if (grown.empty())
+                        return;
                     const BoundingBox box   = get_extents(grown).inflated(SCALED_EPSILON);
                     const auto        clip  = [&box](const NearPolygons &polygons) {
                         return ClipperUtils::clip_clipper_polygons_with_subject_bbox(polygons.around({ box }), box);

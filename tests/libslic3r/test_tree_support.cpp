@@ -1932,6 +1932,136 @@ TEST_CASE("Organic bodies widen under a roof only as far as it hangs near them",
     }
 }
 
+TEST_CASE("Organic bodies widening under a roof stay as they are far from it", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rectangle = [](double x, double y, double width, double depth) {
+        return Polygon({Point::new_scale(x, y), Point::new_scale(x + width, y), Point::new_scale(x + width, y + depth),
+                        Point::new_scale(x, y + depth)});
+    };
+    // Lines 0.42 mm wide, layers 0.2 mm and a branch angle of 40 degrees. A body 40 mm long grows by 0.1 mm a layer on
+    // both of its long sides going up, less than a body may. A roof reaches 1 mm past one of its ends, so that the body
+    // widens there, over some layers below the roof as well. The other end lies 37 mm from the roof.
+    const coord_t line_width = scaled<coord_t>(0.42), tip_radius = scaled<coord_t>(0.4);
+    const double  move       = std::tan(40. * M_PI / 180.) * 0.2;
+    const double  reach      = 0.63;
+    const bool    limited    = GENERATE(true, false);
+    CAPTURE(limited);
+    const size_t  num_layers = 14, roof_layer = num_layers - 1;
+    std::vector<SupportGeneratorLayer> storage(roof_layer);
+    std::vector<Polygons> roofs(num_layers), model(num_layers), original(roof_layer);
+    roofs[roof_layer] = { rectangle(-1., -1., 4., 2.) };
+    SupportGeneratorLayersPtr bodies(num_layers, nullptr);
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        const double less = 0.1 * double(storage.size() - 1 - i);
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = 1. + 0.2 * double(i);
+        layer.print_z  = layer.bottom_z + 0.2;
+        layer.height   = 0.2;
+        layer.polygons = original[i] = { rectangle(0., less - 3., 40., 6. - 2. * less) };
+        bodies[i]      = &layer;
+    }
+    organic_widen_bodies_under_roofs(bodies, roofs, model, {}, limited, line_width, tip_radius, scaled<coord_t>(move),
+        scaled<coord_t>(reach));
+    // Under the roof the body widens until it holds it, and so does the layer below.
+    CHECK(diff(roofs[roof_layer], offset(storage.back().polygons, scaled<float>(reach + 0.005))).empty());
+    CHECK(contains(storage.back().polygons, Point::new_scale(-0.3, 0.)));
+    CHECK(contains(storage[storage.size() - 2].polygons, Point::new_scale(-0.15, 0.)));
+    // Farther than 2 mm from the roof, each layer stays as it was.
+    const Polygons near_roof = offset(roofs[roof_layer], scaled<float>(2.));
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        CAPTURE(i);
+        CHECK(diff(diff(storage[i].polygons, offset(original[i], SCALED_EPSILON)), near_roof).empty());
+        CHECK(diff(original[i], offset(storage[i].polygons, SCALED_EPSILON)).empty());
+    }
+}
+
+TEST_CASE("Organic bodies leaning towards a roof from beside it widen over all the layers of the flare", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    auto rectangle = [](double x, double y, double width, double depth) {
+        return Polygon({Point::new_scale(x, y), Point::new_scale(x + width, y), Point::new_scale(x + width, y + depth),
+                        Point::new_scale(x, y + depth)});
+    };
+    // Lines 0.42 mm wide, and a tip 1.1 mm wide or a body 2.5 mm wide leaning by the branch angle. It ends 0.2 mm
+    // beside a roof 1.4 mm wide, so each layer lower down lies farther from it: with layers of 0.12 mm and 40 degrees
+    // 1.2 mm ten layers below the top one, with 0.3 mm and 60 degrees, where the body leans more than a step a layer,
+    // 2.3 mm four layers below it. The layers widen as many steps less as they lie below the top one, so that none of
+    // them stands out over the one below it. A body leaning towards the roof from its other side ends 1.05 mm beside
+    // it, too far to widen, and stays as it is on every layer.
+    const coord_t line_width = scaled<coord_t>(0.42), tip_radius = scaled<coord_t>(0.4);
+    const double  reach      = 0.63;
+    const auto [width, height, angle, num_widened, limited] = GENERATE(table<double, double, double, size_t, bool>({
+        { 1.1, 0.12, 40., 11, true }, { 1.1, 0.12, 40., 11, false }, { 2.5, 0.12, 40., 11, true },
+        { 2.5, 0.12, 40., 11, false }, { 2.5, 0.3, 60., 5, false } }));
+    const double  move       = std::tan(angle * M_PI / 180.) * height;
+    CAPTURE(width, angle, limited);
+    const size_t  num_layers = 26, roof_layer = num_layers - 1, top = roof_layer - 1;
+    std::vector<SupportGeneratorLayer> storage(roof_layer);
+    std::vector<Polygons> roofs(num_layers), model(num_layers), original(roof_layer);
+    roofs[roof_layer] = { rectangle(0., -1., 1.4, 2.) };
+    SupportGeneratorLayersPtr bodies(num_layers, nullptr);
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = 1. + height * double(i);
+        layer.print_z  = layer.bottom_z + height;
+        layer.height   = height;
+        layer.polygons = original[i] = { rectangle(-0.2 - width - move * double(top - i), -3., width, 6.),
+                                         rectangle(2.45 + move * double(top - i), -3., 2.5, 6.) };
+        bodies[i]      = &layer;
+    }
+    organic_widen_bodies_under_roofs(bodies, roofs, model, {}, limited, line_width, tip_radius, scaled<coord_t>(move),
+        scaled<coord_t>(reach));
+    CHECK(diff(roofs[roof_layer], offset(storage[top].polygons, scaled<float>(reach + 0.005))).empty());
+    // How far a layer may stand out over the one below it: half a line, or unlimited its lean and a step.
+    const double beyond = limited ? 0.21 : move + std::min(move, 0.21);
+    for (size_t i = top + 1 - num_widened; i <= top; ++ i) {
+        CAPTURE(i);
+        CHECK_FALSE(diff(storage[i].polygons, offset(original[i], scaled<float>(0.05))).empty());
+        CHECK(diff(intersection(storage[i].polygons, Polygons{ rectangle(2., -5., 10., 10.) }),
+            offset(original[i], SCALED_EPSILON)).empty());
+        CHECK(diff(storage[i].polygons, offset(storage[i - 1].polygons, scaled<float>(beyond + 0.01))).empty());
+    }
+}
+
+TEST_CASE("Organic bodies growing towards a roof faster than the branch angle widen under it", "[TreeSupport][Material][Regression]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    // Lines 0.42 mm wide, layers 0.12 mm and a branch angle of 40 degrees, by which a body leans 0.1 mm a layer. This
+    // one grows by half a line a layer over the last eight, as far as a body may, and ends 0.2 mm beside the roof.
+    // Below them it goes straight up, 1.9 mm from the roof: only there can the flare begin, as no layer above may grow
+    // any faster.
+    const coord_t line_width = scaled<coord_t>(0.42), tip_radius = scaled<coord_t>(0.4);
+    const double  move       = std::tan(40. * M_PI / 180.) * 0.12;
+    const size_t  num_layers = 26, roof_layer = num_layers - 1, top = roof_layer - 1;
+    auto rectangle = [](double from, double to, double half_depth) {
+        return Polygon({Point::new_scale(from, -half_depth), Point::new_scale(to, -half_depth),
+                        Point::new_scale(to, half_depth), Point::new_scale(from, half_depth)});
+    };
+    std::vector<SupportGeneratorLayer> storage(roof_layer);
+    std::vector<Polygons> roofs(num_layers), model(num_layers), original(roof_layer);
+    roofs[roof_layer] = { rectangle(0., 1.4, 1.) };
+    SupportGeneratorLayersPtr bodies(num_layers, nullptr);
+    for (size_t i = 0; i < storage.size(); ++ i) {
+        SupportGeneratorLayer &layer = storage[i];
+        layer.bottom_z = 1. + 0.12 * double(i);
+        layer.print_z  = layer.bottom_z + 0.12;
+        layer.height   = 0.12;
+        layer.polygons = original[i] = { rectangle(-6., -0.2 - 0.21 * double(std::min<size_t>(top - i, 8)), 3.) };
+        bodies[i]      = &layer;
+    }
+    organic_widen_bodies_under_roofs(bodies, roofs, model, {}, true, line_width, tip_radius, scaled<coord_t>(move),
+        scaled<coord_t>(0.63));
+    CHECK_FALSE(diff(storage[top].polygons, offset(original[top], scaled<float>(0.25))).empty());
+    for (size_t i = 1; i <= top; ++ i) {
+        CAPTURE(i);
+        CHECK(diff(storage[i].polygons, offset(storage[i - 1].polygons, scaled<float>(0.22))).empty());
+    }
+}
+
 TEST_CASE("Organic bodies widen under a roof printed in loops but where a base interface under it prints lines", "[TreeSupport][Material][Regression]")
 {
     using namespace Slic3r;
