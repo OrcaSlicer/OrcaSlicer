@@ -27,7 +27,11 @@ public:
     // Release gpu buffers.
     //
     void shutdown();
-    void render(size_t count);
+    //
+    // ORCA: draw count segments, with the vertex array get_vao_id() bound by the caller, who may draw many times.
+    //
+    void render(size_t count) const;
+    unsigned int get_vao_id() const { return m_vao_id; }
 
     //
     // Return the size of the data sent to gpu, in bytes.

@@ -1091,6 +1091,13 @@ std::vector<int> get_default_nozzle_volume_types_per_extruder(const ConfigBase &
     std::vector<int> types;
     for (int eid = 0; eid < extruder_count; ++eid)
         types.push_back(int(get_extruder_default_nozzle_volume_type(config, eid)));
+    // Some racks describe their factory mix by counts instead of one flow type per slot.
+    if (const auto *defaults = dynamic_cast<const ConfigOptionStrings *>(config.option("default_extruder_nozzle_stats"))) {
+        const auto stats = get_extruder_nozzle_stats(defaults->values);
+        for (size_t eid = 0; eid < types.size() && eid < stats.size(); ++eid)
+            if (stats[eid].size() > 1)
+                types[eid] = nvtHybrid;
+    }
     return types;
 }
 

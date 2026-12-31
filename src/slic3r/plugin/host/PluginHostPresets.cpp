@@ -496,15 +496,13 @@ void reload_local_bundle(const std::string& bundle_id)
         if (app.mainframe == nullptr)
             throw std::runtime_error("OrcaSlicer main window is not available");
 
+        const GUI::GUI_App::SelectedPrinter previous_printer = app.selected_printer();
         reloaded = app.preset_bundle->reload_local_bundle(app.app_config->get("preset_folder"), bundle_id, &error);
         if (!reloaded)
             return;
 
-        app.mainframe->update_side_preset_ui();
-        for (GUI::Tab* tab : app.tabs_list) {
-            tab->reload_config();
-            tab->update_changed_ui();
-        }
+        app.on_printer_preset_replaced(previous_printer);
+        app.refresh_preset_ui();
         if (GUI::Plater* plater = app.plater())
             plater->sidebar().update_all_preset_comboboxes();
     });
