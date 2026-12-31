@@ -22,6 +22,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/libslic3r.h"
+#include <boost/algorithm/string/predicate.hpp>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -602,4 +603,34 @@ TEST_CASE("The second auxiliary fan follows the auxiliary fan when synchronised"
         CHECK(second == auxiliary);
     else
         CHECK(second.empty());
+}
+
+// The internal bridge fan speed ramps up to full_fan_speed_layer
+TEST_CASE("Ramping the internal bridge fan speed", "[Cooling][Regression]")
+{
+    GCodeReader reader;
+    std::string role;
+    int fan = 0;
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"close_fan_the_first_x_layers",  1},
+        {"enable_overhang_bridge_fan", true},
+        {"full_fan_speed_layer",         20},
+        {"internal_bridge_fan_speed",   100}
+    });
+
+    std::string gcode = slice({internal_bridge_step()}, config);
+    reader.parse_buffer(gcode, [&](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        float value;
+        if (boost::starts_with(line.raw(), ";TYPE:"))
+            role = line.raw().substr(6);
+        else if (role == "Internal Bridge" && line.cmd_is("M106") && line.has_value('S', value)) {
+            fan = value;
+            self.quit_parsing();
+        }
+    });
+    
+    REQUIRE(fan > 0);
+    REQUIRE(fan < 255);
 }

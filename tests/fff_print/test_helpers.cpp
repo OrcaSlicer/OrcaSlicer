@@ -501,6 +501,17 @@ std::vector<std::string> role_sequence(const std::string &gcode, const std::vect
     return seq;
 }
 
+TriangleMesh internal_bridge_step()
+{
+    // Orca: The smaller tower leaves a shoulder whose solid skin needs internal bridges
+    // over the sparse infill in the base, without relying on an external model file.
+    TriangleMesh mesh  = make_cube(30, 24, 3);
+    TriangleMesh tower = make_cube(14, 10, 1);
+    tower.translate(8, 7, 3);
+    mesh.merge(tower);
+    return mesh;
+}
+
 } } // namespace Slic3r::Test
 
 #include <catch2/catch_all.hpp>
