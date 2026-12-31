@@ -258,15 +258,15 @@ wgtDeviceNozzleRackDirect::wgtDeviceNozzleRackDirect(wxWindow* parent)
     rack_label->SetForegroundColour(wxColour("#6B6B6B"));
 
     wxBoxSizer* top_sizer = new wxBoxSizer(wxHORIZONTAL);
-    top_sizer->Add(rack_label, 0, wxLEFT | wxTOP | wxALIGN_CENTER_VERTICAL, FromDIP(10));
-    top_sizer->Add(m_btn_rack_lift, 0, wxLEFT | wxTOP, FromDIP(8));
-    top_sizer->Add(m_btn_rack_center, 0, wxLEFT | wxTOP, FromDIP(6));
-    top_sizer->Add(m_btn_rack_lower, 0, wxLEFT | wxTOP, FromDIP(6));
+    top_sizer->Add(rack_label, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
+    top_sizer->Add(m_btn_rack_lift, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(8));
+    top_sizer->Add(m_btn_rack_center, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
+    top_sizer->Add(m_btn_rack_lower, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
     top_sizer->AddStretchSpacer();
-    top_sizer->Add(m_btn_read_all, 0, wxRIGHT | wxTOP, FromDIP(10));
+    top_sizer->Add(m_btn_read_all, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
     wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
-    main_sizer->Add(top_sizer, 0, wxEXPAND);
+    main_sizer->Add(top_sizer, 0, wxEXPAND | wxTOP, FromDIP(8));
     main_sizer->AddStretchSpacer();
     SetSizer(main_sizer);
 
@@ -330,6 +330,9 @@ void wgtDeviceNozzleRackDirect::OnPaint(wxPaintEvent& WXUNUSED(evt))
 
     // Same pattern as AMSItem: draw anti-aliased into a bitmap, then blit it.
     wxBitmap   bmp(size.x, size.y);
+#ifdef __WXMSW__
+    bmp.SetScaleFactor(GetDPIScaleFactor()); // text in a memory DC is sized by its bitmap's scale factor
+#endif
     wxMemoryDC memdc(bmp);
     memdc.SetBackground(wxBrush(GetBackgroundColour()));
     memdc.Clear();
@@ -770,6 +773,9 @@ void wgtDeviceRackFilament::OnPaint(wxPaintEvent& WXUNUSED(evt))
     if (size.x <= 0 || size.y <= 0) return;
 
     wxBitmap   bmp(size.x, size.y);
+#ifdef __WXMSW__
+    bmp.SetScaleFactor(GetDPIScaleFactor()); // text in a memory DC is sized by its bitmap's scale factor
+#endif
     wxMemoryDC memdc(bmp);
     memdc.SetBackground(wxBrush(GetBackgroundColour()));
     memdc.Clear();
