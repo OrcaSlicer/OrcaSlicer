@@ -299,6 +299,17 @@ json param(const json& params, const char* key)
     return params.is_object() ? params.value(key, json()) : json();
 }
 
+std::string cad_mesh_import_limit_error(size_t n_tris)
+{
+    if (n_tris <= GeometryEngine::MESH_IMPORT_TRIANGLE_LIMIT)
+        return {};
+    return "mesh has " + std::to_string(n_tris) + " triangles, over the " +
+           std::to_string(GeometryEngine::MESH_IMPORT_TRIANGLE_LIMIT) + "-triangle import limit: every triangle becomes a B-rep "
+           "face and the conversion would freeze the window for minutes. Nothing was imported. "
+           "Reduce the mesh first (decimate it below the limit, e.g. with the Simplify tool in Prepare) "
+           "and import the reduced file, or ask the user to import it from the Design tab, which has no limit.";
+}
+
 namespace {
 
 // What design_describe and design_select say is selected. The selection: what the right-click menu would be built
@@ -470,6 +481,9 @@ json import_mesh(DesignPanel* panel, const json& params)
         throw std::runtime_error("unsupported mesh format (want .stl or .obj): " + ext);
     }
 
+    // No dialog to ask here: a mesh past the ceiling is refused before any work, not after minutes of it.
+    const std::string too_big = cad_mesh_import_limit_error(mesh.its.indices.size());
+    if (!too_big.empty()) throw std::runtime_error(too_big);
     GeometryEngine::MeshBrepStats st;
     const TopoDS_Shape shape = GeometryEngine::mesh_to_brep(mesh.its, tolerance, merge_angle_deg, st);
     if (shape.IsNull()) throw std::runtime_error("mesh conversion produced no geometry");

@@ -1083,6 +1083,28 @@ TEST_CASE("body_place places a body outside the history, under Bodies", "[Mcp][C
     CHECK_THAT(command.description, ContainsSubstring("no undo step, and the project file does not keep it"));
 }
 
+// The MCP import has no confirm dialog, so it refuses past a ceiling and says what to do instead.
+TEST_CASE("a mesh past the import ceiling is refused with the way out; below it is accepted", "[Mcp][CAD]")
+{
+    const size_t ceiling = GeometryEngine::MESH_IMPORT_TRIANGLE_LIMIT;
+
+    CHECK(GUI::Mcp::cad_mesh_import_limit_error(0).empty());
+    CHECK(GUI::Mcp::cad_mesh_import_limit_error(27800).empty());
+    CHECK(GUI::Mcp::cad_mesh_import_limit_error(ceiling).empty()); // the ceiling itself is still allowed
+
+    const std::string err = GUI::Mcp::cad_mesh_import_limit_error(ceiling + 1);
+    INFO("error text: " << err);
+    CHECK_THAT(err, ContainsSubstring(std::to_string(ceiling + 1))); // names the mesh's size
+    CHECK_THAT(err, ContainsSubstring(std::to_string(ceiling)));     // and the limit
+    CHECK_THAT(err, ContainsSubstring("decimate"));                  // and the way out
+    CHECK_THAT(err, ContainsSubstring("from the Design tab"));       // also when the mesh cannot be reduced
+
+    static_assert(GeometryEngine::MESH_IMPORT_TRIANGLE_LIMIT > GeometryEngine::MESH_IMPORT_TRIANGLE_WARN);
+    // The description states the number as text.
+    const GUI::CommandCatalog catalog = cad_catalog();
+    CHECK_THAT(command_of(catalog, "design_import_mesh").description, ContainsSubstring(std::to_string(ceiling)));
+}
+
 TEST_CASE("a CAD command's schema says what its row says", "[Mcp][CAD]")
 {
     const GUI::CommandCatalog  catalog = cad_catalog();

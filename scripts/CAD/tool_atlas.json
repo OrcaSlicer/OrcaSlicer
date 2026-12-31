@@ -4079,7 +4079,7 @@
         "access": "change",
         "ok_false": true,
         "summary": "Convert a triangle mesh (STL/OBJ) into an editable B-rep body.",
-        "details": "Reports whether the result is a real solid or an open shell, and why.",
+        "details": "Reports whether the result is a real solid or an open shell, and why. A mesh of more than 200000 triangles is refused: reduce it first.",
         "params": [
           {"name": "path", "type": "string", "description": "absolute path"},
           {"name": "tolerance", "type": "number", "default": 0.01},

@@ -253,6 +253,9 @@ nlohmann::json cad_note(const CommandCatalog& catalog);
 SketchPlane cad_resolve_plane(const nlohmann::json& plane, const CadDocument& doc, bool drill,
                               int* face_body = nullptr);
 
+// Empty when design_import_mesh may convert a mesh of n_tris triangles, else why not and what to do instead.
+std::string cad_mesh_import_limit_error(size_t n_tris);
+
 // feature_describe's reply for features[index]: what its card shows (`params`), the fields
 // feature_edit takes (`editable`) with the card's limits (`ranges`), its expression bindings and
 // references, a sketch's geometry, and the features (`used_by`) and bodies (`bodies_made`) it
