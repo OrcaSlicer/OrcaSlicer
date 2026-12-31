@@ -3849,11 +3849,11 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
         if (i == btn_idx) {
             radiobox_list[i].first->SetValue(true);
             const wxString &export_type = radiobox_list[i].second;
+            this->Freeze();
             m_preset_sizer->Clear(true);
             m_printer_name.clear();
             m_preset.clear();
             PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-            this->Freeze();
             if (export_type == m_exprot_type.preset_bundle || export_type == m_exprot_type.printer_preset) {
                 for (const auto &[name, preset] : m_printer_presets) {
                     wxString printer_name = from_u8(name);
