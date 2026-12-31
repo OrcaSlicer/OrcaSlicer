@@ -6366,6 +6366,7 @@ void StatusPanel::on_sys_color_changed()
     m_bitmap_speed_active.msw_rescale();
     m_switch_speed->SetImages(m_bitmap_speed, m_bitmap_speed);
     m_ams_control->msw_rescale();
+    m_h3c_fila_panel->Rescale();
     rescale_camera_icons();
     m_camera_selector->Rescale();
     m_generic_nozzle_selector->Rescale();
