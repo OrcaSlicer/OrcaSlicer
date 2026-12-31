@@ -1749,38 +1749,38 @@ void CreatePrinterPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
 
 wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
 {
-    wxBoxSizer *v_sizer = new wxBoxSizer(wxVERTICAL);
-    wxBoxSizer *h_sizer = new wxBoxSizer(wxHORIZONTAL);
+    wxBoxSizer *step_switch_sizer = new wxBoxSizer(wxVERTICAL);
 
     // std::string      wiki_url             = "https://wiki.bambulab.com/en/software/bambu-studio/3rd-party-printer-profile";
     // wxHyperlinkCtrl *m_download_hyperlink = new wxHyperlinkCtrl(this, wxID_ANY, _L("wiki"), wiki_url, wxDefaultPosition, wxDefaultSize, wxHL_DEFAULT_STYLE);
     // step_switch_sizer->Add(m_download_hyperlink, 0,  wxRIGHT | wxALIGN_RIGHT, FromDIP(5));
 
+    wxBoxSizer *horizontal_sizer  = new wxBoxSizer(wxHORIZONTAL);
     m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", nullptr, FromDIP(20)), wxDefaultPosition, wxDefaultSize);
-    h_sizer->Add(m_step_1, 0, wxALIGN_CENTER_VERTICAL);
+    horizontal_sizer->Add(m_step_1, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_create_printer_text = new wxStaticText(this, wxID_ANY, m_create_type.create_printer, wxDefaultPosition, wxDefaultSize);
     set_text_style(static_create_printer_text);
-    h_sizer->Add(static_create_printer_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
+    horizontal_sizer->Add(static_create_printer_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
 
     auto divider_line = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(FromDIP(50), 1));
     divider_line->SetBackgroundColour(DIVIDER_COLOUR);
-    h_sizer->Add(divider_line, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
+    horizontal_sizer->Add(divider_line, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
     m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", nullptr, FromDIP(20)), wxDefaultPosition, wxDefaultSize);
-    h_sizer->Add(m_step_2, 0, wxALIGN_CENTER_VERTICAL);
+    horizontal_sizer->Add(m_step_2, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_import_presets_text = new wxStaticText(this, wxID_ANY, _L("Import Preset"), wxDefaultPosition, wxDefaultSize);
     set_text_style(static_import_presets_text);
-    h_sizer->Add(static_import_presets_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
+    horizontal_sizer->Add(static_import_presets_text, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
 
     auto line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1), wxTAB_TRAVERSAL);
     line_top->SetBackgroundColour(DIVIDER_COLOUR);
 
-    v_sizer->Add(h_sizer , 0, wxALIGN_CENTER | wxALL, FromDIP(10));
-    v_sizer->Add(line_top, 0, wxEXPAND);
+    step_switch_sizer->Add(horizontal_sizer, 0, wxALIGN_CENTER | wxALL, FromDIP(10));
+    step_switch_sizer->Add(line_top, 0, wxEXPAND);
 
-    return v_sizer;
+    return step_switch_sizer;
 }
 
 void CreatePrinterPresetDialog::create_printer_page1(wxWindow *parent)
@@ -3533,7 +3533,6 @@ ExportConfigsDialog::ExportConfigsDialog(wxWindow *parent, const wxString &expor
     this->SetBackgroundColour(*wxWHITE);
     this->SetSize(wxSize(FromDIP(600), FromDIP(600)));
 
-
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
     m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
 
@@ -3751,7 +3750,7 @@ wxBoxSizer *ExportConfigsDialog::create_export_config_item(wxWindow *parent)
     m_include_bed_assets = new LabeledCheckBox(parent, _L("Include custom bed texture and model"));
     m_include_bed_assets->SetValue(true);
     m_include_bed_assets->SetFont(Label::Body_13);
-    radioBoxSizer->AddSpacer(FromDIP(5));
+    radioBoxSizer->Add(0, 0, 0, wxTOP, FromDIP(6));
     radioBoxSizer->Add(m_include_bed_assets, 0, wxEXPAND | wxLEFT, FromDIP(22));
     update_include_bed_assets_enabled();
     radioBoxSizer->Add(create_radio_item(m_exprot_type.filament_bundle, parent, wxEmptyString, m_export_type_btns), 0, wxEXPAND | wxTOP, FromDIP(10));
@@ -4751,10 +4750,10 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
 
     this->SetBackgroundColour(*wxWHITE);
 
-    wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(360), -1));
+    wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
+    main_sizer->SetMinSize(wxSize(FromDIP(360), -1));
 
-    add_top_line(this, m_main_sizer);
+    add_top_line(this, main_sizer);
 
     auto title = create_section_title(this, _L("Add preset for new printer"));
 
@@ -4763,10 +4762,10 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
     content_sizer->Add(create_selected_printer_preset_sizer() , 0, wxEXPAND | wxBOTTOM, FromDIP(15));
     content_sizer->Add(create_selected_filament_preset_sizer(), 0, wxEXPAND);
 
-    m_main_sizer->Add(content_sizer          , 0, wxEXPAND | wxALL, FromDIP(15));
-    m_main_sizer->Add(create_dialog_buttons(), 0, wxEXPAND | wxALL, FromDIP(5));
+    main_sizer->Add(content_sizer          , 0, wxEXPAND | wxALL, FromDIP(15));
+    main_sizer->Add(create_dialog_buttons(), 0, wxEXPAND | wxALL, FromDIP(5));
 
-    this->SetSizer(m_main_sizer);
+    this->SetSizer(main_sizer);
     this->Layout();
     this->Fit();
     wxGetApp().UpdateDlgDarkUI(this);
