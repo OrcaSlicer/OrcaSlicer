@@ -15,23 +15,31 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/Emboss.hpp"
+#include "libslic3r/EmbossShape.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/MeshBoolean.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TextConfiguration.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include <Eigen/Core>
+#include <Eigen/Geometry>
+
 #include <algorithm>
 #include <cstddef>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <math.h>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <wx/defs.h>

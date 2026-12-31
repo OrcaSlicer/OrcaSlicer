@@ -47,8 +47,11 @@
 #include <wx/sizer.h>
 #include <wx/dialog.h>
 #include <wx/valtext.h>
+#include <wx/textctrl.h>
+#include <wx/textentry.h>
 #include <wx/tglbtn.h>
 #include <wx/utils.h>
+#include <wx/window.h>
 #include <wx/event.h>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
