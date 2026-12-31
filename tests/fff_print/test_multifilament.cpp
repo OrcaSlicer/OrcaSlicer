@@ -1350,6 +1350,72 @@ static void imex_7x4_printer(DynamicPrintConfig &config)
     size_flush_to_nozzles(config);
 }
 
+TEST_CASE("IMEX wipe tower temperatures target physical heaters rather than logical filaments",
+          "[MultiFilament][IMEX][Regression]")
+{
+    DynamicPrintConfig config = multifilament_config(7);
+    imex_7x4_printer(config);
+    config.set_deserialize_strict({
+        { "imex_parallel_mode",                "primary" },
+        { "single_extruder_multi_material",    "0" },
+        { "enable_prime_tower",                "1" },
+        { "wipe_tower_type",                   "type2" },
+        { "prime_tower_width",                 "35" },
+        { "wipe_tower_x",                      "50" },
+        { "wipe_tower_y",                      "50" },
+        { "ooze_prevention",                   "1" },
+        { "preheat_time",                      "0" },
+        { "wait_for_temp_on_wipe_tower",        "1" },
+        { "enable_tower_interface_features",    "1" },
+        { "enable_tower_interface_cooldown_during_tower", "1" },
+        { "filament_tower_interface_print_temp", "240,240,240,240,240,240,240" },
+        { "nozzle_temperature",                "215,215,215,215,215,215,215" },
+        { "nozzle_temperature_initial_layer",  "215,215,215,215,215,215,215" },
+    });
+
+    const std::string gcode = slice_with_object_overrides(
+        { make_cube(20., 20., 2.), make_cube(20., 20., 2.) },
+        config, { { { "extruder", 1 } }, { { "extruder", 5 } } });
+
+    // Bare toolchanges use logical slots 0 and 4; temperature commands use heads 0 and 1.
+    const std::map<int, int> expected_heaters{ {0, 0}, {4, 1} };
+    std::set<int> waited_tools, cooled_tools;
+    int tool = -1;
+    bool in_block = false, waited = false;
+    std::istringstream ss(gcode);
+    for (std::string line; std::getline(ss, line);) {
+        if (line.find("; CP TOOLCHANGE START") != std::string::npos) {
+            in_block = true;
+            waited = false;
+        } else if (line.find("; CP TOOLCHANGE END") != std::string::npos) {
+            in_block = false;
+        } else if (line.size() >= 2 && line[0] == 'T' && std::isdigit((unsigned char)line[1])) {
+            tool = std::stoi(line.substr(1));
+        } else if (in_block) {
+            const std::string command = line.substr(0, line.find(';'));
+            const bool tagged_wait = command.rfind("M109 ", 0) == 0 &&
+                line.find("_WAIT_FOR_TEMP_ON_WIPE_TOWER") != std::string::npos;
+            if (!tagged_wait && !(waited && command.rfind("M104 S215", 0) == 0))
+                continue;
+            const size_t t = command.find(" T");
+            INFO(line);
+            REQUIRE(expected_heaters.count(tool) == 1);
+            REQUIRE(t != std::string::npos);
+            CHECK(std::stoi(command.substr(t + 2)) == expected_heaters.at(tool));
+            if (tagged_wait) {
+                waited = true;
+                waited_tools.insert(tool);
+            } else {
+                cooled_tools.insert(tool);
+            }
+        }
+    }
+
+    const std::set<int> logical_tools{0, 4};
+    CHECK(waited_tools == logical_tools);
+    CHECK(cooled_tools == logical_tools);
+}
+
 // Route every region to one filament. An unset *_filament_id is not "inherit":
 // clamp_feature_filament_to_valid rewrites <=0 to 1, which would drag tool 0 into
 // tool_ordering and mask what these tests assert. PrintObject.cpp's call to that
