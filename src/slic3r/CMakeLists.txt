@@ -898,6 +898,8 @@ set(SLIC3R_GUI_SOURCES
     plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp
+    plugin/pluginTypes/printerAgent/PythonPrintParams.cpp
+    plugin/pluginTypes/printerAgent/PythonPrintParams.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
@@ -984,6 +986,9 @@ set(SLIC3R_GUI_SOURCES
     Utils/IPrinterAgent.hpp
     Utils/IPrinterFileOperations.hpp
     Utils/PrinterAgentErrors.hpp
+    Utils/PrintRequest.cpp
+    Utils/PrintRequest.hpp
+    Utils/BBLPrintRequest.hpp
     Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp

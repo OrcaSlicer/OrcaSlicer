@@ -274,7 +274,7 @@ bool extract_plate_gcode(const std::string& archive_path, int plate_index, const
 class UploadFile
 {
 public:
-    UploadFile(const std::string& path, const Slic3r::PrintParams& params, bool printer_accepts_3mf) : m_source(path), m_path(path)
+    UploadFile(const std::string& path, const Slic3r::PrintRequest& request, bool printer_accepts_3mf) : m_source(path), m_path(path)
     {
         if (!boost::iends_with(path, ".3mf"))
             return;
@@ -294,8 +294,8 @@ public:
         }
         m_extracted = temp_dir / name;
         // plate_index is read only for a bundle, because the verify uploads leave it unset
-        if (!extract_plate_gcode(path, params.plate_index, m_extracted)) {
-            BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: no G-code for plate " << params.plate_index << " in " << path;
+        if (!extract_plate_gcode(path, request.plate, m_extracted)) {
+            BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: no G-code for plate " << request.plate << " in " << path;
             return;
         }
         m_path   = m_extracted.string();
@@ -924,31 +924,31 @@ std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id
            (device_info.port.empty() ? "" : ":" + device_info.port);
 }
 
-int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+int MoonrakerPrinterAgent::start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     // Moonraker has no cloud print path; report honestly instead of a false success
     // (the LAN path goes through start_local_print).
-    (void) params;
+    (void) request;
     (void) update_fn;
     (void) cancel_fn;
     (void) wait_fn;
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int MoonrakerPrinterAgent::start_local_print_with_record(PrintParams      params,
+int MoonrakerPrinterAgent::start_local_print_with_record(PrintRequest      request,
                                                          OnUpdateStatusFn update_fn,
                                                          WasCancelledFn   cancel_fn,
                                                          OnWaitFn         wait_fn)
 {
     // No record/cloud variant for Moonraker; the LAN path goes through start_local_print.
-    (void) params;
+    (void) request;
     (void) update_fn;
     (void) cancel_fn;
     (void) wait_fn;
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
+int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintRequest      request,
                                                       OnUpdateStatusFn update_fn,
                                                       WasCancelledFn   cancel_fn,
                                                       OnWaitFn         wait_fn)
@@ -959,14 +959,14 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     if (update_fn)
         update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
 
-    UploadFile file(params.filename, params, accepts_3mf());
+    UploadFile file(request.local_file, request, accepts_3mf());
     if (!file.ok()) {
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
     // Upload only, don't start print
-    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), directory,
+    const std::string directory = supports_upload_directories() ? request.target_folder : std::string{};
+    if (!upload_gcode(file.path(), file.upload_name(request.job_name), directory,
                       connection.base_url, connection.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
@@ -976,7 +976,7 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     return BAMBU_NETWORK_SUCCESS;
 }
 
-int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int MoonrakerPrinterAgent::start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     const ConnectionSettings connection = get_connection_settings();
     if (update_fn)
@@ -987,10 +987,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
         return BAMBU_NETWORK_ERR_CANCELED;
     }
     // Determine the G-code file to upload
-    // params.filename may be .3mf, params.dst_file contains actual G-code
-    std::string gcode_path = params.filename;
-    if (!params.dst_file.empty()) {
-        gcode_path = params.dst_file;
+    // request.local_file may be .3mf, request.stored_file contains actual G-code
+    std::string gcode_path = request.local_file;
+    if (!request.stored_file.empty()) {
+        gcode_path = request.stored_file;
     }
 
     namespace fs = boost::filesystem;
@@ -1000,13 +1000,13 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
-    UploadFile file(gcode_path, params, accepts_3mf());
+    UploadFile file(gcode_path, request, accepts_3mf());
     if (!file.ok()) {
         return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
     }
 
-    const std::string upload_filename = file.upload_name(params.project_name);
-    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
+    const std::string upload_filename = file.upload_name(request.job_name);
+    const std::string directory = supports_upload_directories() ? request.target_folder : std::string{};
 
     // Upload file
     if (update_fn)
@@ -1023,7 +1023,7 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
     const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
-    if (!print_uploaded_file(params, remote_path)) {
+    if (!print_uploaded_file(request, remote_path)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
@@ -1032,7 +1032,7 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     return BAMBU_NETWORK_SUCCESS;
 }
 
-bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
+bool MoonrakerPrinterAgent::print_uploaded_file(const PrintRequest& /*request*/, const std::string& filename)
 {
     // Let Moonraker handle print startup, including printer-specific preparation.
     const ConnectionSettings connection = get_connection_settings();
@@ -1047,11 +1047,11 @@ bool MoonrakerPrinterAgent::accepts_3mf() const
     return use_3mf != nullptr && use_3mf->value;
 }
 
-int MoonrakerPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int MoonrakerPrinterAgent::start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     // Printing a file straight from the printer's storage is not implemented; say so
     // instead of reporting success for a no-op.
-    (void) params;
+    (void) request;
     (void) update_fn;
     (void) cancel_fn;
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;

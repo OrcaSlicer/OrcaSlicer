@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <libslic3r/ProjectTask.hpp>
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
+#include "slic3r/Utils/PrintRequest.hpp"
 #include <slic3r/Utils/CloudPrinterConnection.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
@@ -46,6 +47,7 @@
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
+#include <initializer_list>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -230,26 +232,38 @@ void write_file(const std::string& path, const std::string& content)
     out << content;
 }
 
-// The job that uploads `file` as Cube.gcode to the server's printer, before any session exists.
-Slic3r::PrintParams upload_params(const FileApiServer& server, const std::string& file)
+// One filament per entry; an empty entry is a filament without a slot.
+std::vector<Slic3r::FilamentAssignment> mapped(std::initializer_list<std::optional<Slic3r::FilamentSlot>> slots)
 {
-    Slic3r::PrintParams params;
-    params.dev_id           = "dev-1";
-    params.dev_ip           = server.address();
-    params.password         = "code1234";
-    params.dst_file         = file;
-    params.project_name     = "Cube.gcode";
-    params.use_ssl_for_ftp  = false;
-    params.use_ssl_for_mqtt = false;
-    return params;
+    std::vector<Slic3r::FilamentAssignment> filaments;
+    for (const auto& slot : slots) {
+        filaments.emplace_back();
+        filaments.back().slot = slot;
+    }
+    return filaments;
+}
+
+// The job that uploads `file` as Cube.gcode to the server's printer, before any session exists.
+Slic3r::PrintRequest upload_params(const FileApiServer& server, const std::string& file)
+{
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-1";
+    request.access.ip = server.address();
+    request.access.password = "code1234";
+    request.stored_file = file;
+    request.job_name = "Cube.gcode";
+    request.access.tls_files = false;
+    request.access.tls_messages = false;
+    return request;
 }
 
 // The same upload as the connectivity check sends it, which needs no free-space check.
-Slic3r::PrintParams connectivity_check_params(const FileApiServer& server, const std::string& file)
+Slic3r::PrintRequest connectivity_check_params(const FileApiServer& server, const std::string& file)
 {
-    Slic3r::PrintParams params = upload_params(server, file);
-    params.project_name        = "verify_job";
-    return params;
+    Slic3r::PrintRequest request = upload_params(server, file);
+    request.action = Slic3r::JobAction::ConnectionCheck;
+    request.job_name = "verify_job";
+    return request;
 }
 
 // The files.* commands the broker has received, as their `files` objects.
@@ -302,11 +316,11 @@ void connect_session(orca_mqtt_test::MockBroker& broker, OrcaPrinterAgent& agent
 // A job's upload to `server` while dev-1's session runs on the broker. The session is on
 // 127.0.0.1 and the job names the printer as localhost, the same machine by another name, so
 // the upload goes to the server's port instead of taking the session's.
-Slic3r::PrintParams job_params(const FileApiServer& server, const std::string& file)
+Slic3r::PrintRequest job_params(const FileApiServer& server, const std::string& file)
 {
-    Slic3r::PrintParams params = upload_params(server, file);
-    params.dev_ip              = "localhost" + server.address().substr(server.address().rfind(':'));
-    return params;
+    Slic3r::PrintRequest request = upload_params(server, file);
+    request.access.ip = "localhost" + server.address().substr(server.address().rfind(':'));
+    return request;
 }
 }
 
@@ -1308,20 +1322,20 @@ TEST_CASE("an upload is accepted only at the printer's own origin", "[OrcaPrinte
 
 TEST_CASE("a file sent to the printer's storage is named as the printer stores it", "[OrcaPrinterAgent]") {
     OrcaPrinterAgent agent("/tmp");
-    Slic3r::PrintParams params;
-    params.project_name = "opcp files a.gcode.3mf";
-    params.filename     = "/tmp/.12345.0.3mf";
+    Slic3r::PrintRequest request;
+    request.job_name = "opcp files a.gcode.3mf";
+    request.local_file = "/tmp/.12345.0.3mf";
     // The plate's sliced project is stored as a .gcode.3mf under the project's name, with no space; the
     // app tells that name.
-    CHECK(agent.stored_file_name(params) == "opcp_files_a.gcode.3mf");
-    params.project_name = "cube";
-    CHECK(agent.stored_file_name(params) == "cube.gcode.3mf");
-    params.project_name = "cube.3mf";
-    CHECK(agent.stored_file_name(params) == "cube.gcode.3mf");
+    CHECK(agent.stored_file_name(request) == "opcp_files_a.gcode.3mf");
+    request.job_name = "cube";
+    CHECK(agent.stored_file_name(request) == "cube.gcode.3mf");
+    request.job_name = "cube.3mf";
+    CHECK(agent.stored_file_name(request) == "cube.gcode.3mf");
     // A plain G-code, as the connectivity check sends, keeps the .gcode ending.
-    params.project_name = "verify_job";
-    params.filename     = "/tmp/verify_job.gcode";
-    CHECK(agent.stored_file_name(params) == "verify_job.gcode");
+    request.job_name = "verify_job";
+    request.local_file = "/tmp/verify_job.gcode";
+    CHECK(agent.stored_file_name(request) == "verify_job.gcode");
 }
 
 TEST_CASE("file requests for a printer without a session report it unsupported", "[OrcaPrinterAgent]") {
@@ -2090,9 +2104,8 @@ TEST_CASE("an upload URL on another host gets no bytes and no access code", "[Or
     CHECK(requests[0].target == "/files/uploads");
 }
 
-TEST_CASE("filament mapping is keyed by the ams_mapping2 array position", "[OrcaPrinterAgent]") {
-    const nlohmann::json mapping = Probe::build_filament_mapping(
-        R"([{"ams_id":1,"slot_id":5},{"ams_id":255,"slot_id":255},{"ams_id":255,"slot_id":0}])");
+TEST_CASE("filament mapping is keyed by the filament position", "[OrcaPrinterAgent]") {
+    const nlohmann::json mapping = Probe::build_filament_mapping(mapped({Slic3r::FilamentSlot{1, 5}, std::nullopt, Slic3r::FilamentSlot{255, 0}}));
     REQUIRE(mapping.is_array());
     REQUIRE(mapping.size() == 2);
     CHECK(mapping[0]["filament_index"] == 0);
@@ -2104,17 +2117,16 @@ TEST_CASE("filament mapping is keyed by the ams_mapping2 array position", "[Orca
     CHECK(mapping[1]["slot_id"] == 0);
 }
 
-// Index-correlation merge gate (plan PR 3). `ams_mapping2` is built one entry
+// Index-correlation merge gate (plan PR 3). The mapping is built one entry
 // per logical filament, so its array position is the identifier the generated
 // G-code toolchange passes to the Klipper macro (`next_filament_id`). The
 // serializer must key `filament_index` by that position and must never
 // re-densify after dropping unused/sentinel entries, or a used filament would
 // be aimed at the wrong lane. This test covers the plan's matrix: preset order
 // differing from used order, a middle filament unused, and external slots.
-TEST_CASE("filament mapping index correlates with the ams_mapping2 position", "[OrcaPrinterAgent]") {
+TEST_CASE("filament mapping index correlates with the filament position", "[OrcaPrinterAgent]") {
     // Positions 0..4. Used filaments are 0, 2 and 4; 1 and 3 are unused.
-    const nlohmann::json mapping = Probe::build_filament_mapping(
-        R"([{"ams_id":0,"slot_id":1},{"ams_id":255,"slot_id":255},{"ams_id":2,"slot_id":3},{"ams_id":255,"slot_id":255},{"ams_id":255,"slot_id":0}])");
+    const nlohmann::json mapping = Probe::build_filament_mapping(mapped({Slic3r::FilamentSlot{0, 1}, std::nullopt, Slic3r::FilamentSlot{2, 3}, std::nullopt, Slic3r::FilamentSlot{255, 0}}));
     REQUIRE(mapping.size() == 3);
     CHECK(mapping[0]["filament_index"] == 0);
     CHECK(mapping[1]["filament_index"] == 2);
@@ -2128,33 +2140,26 @@ TEST_CASE("filament mapping index correlates with the ams_mapping2 position", "[
 }
 
 TEST_CASE("filament mapping is omitted when nothing remains", "[OrcaPrinterAgent]") {
-    CHECK(Probe::build_filament_mapping("").empty());
-    CHECK(Probe::build_filament_mapping(R"([{"ams_id":255,"slot_id":255}])").empty());
-    CHECK(Probe::build_filament_mapping("not json").empty());
-    CHECK(Probe::build_filament_mapping(R"({"ams_id":1,"slot_id":0})").empty()); // not an array
+    CHECK(Probe::build_filament_mapping({}).empty());
+    CHECK(Probe::build_filament_mapping(mapped({std::nullopt})).empty());
 }
 
 // The GUI capability gate and the agent serializer must classify the same
 // entries as engaged. External slots ({255,0}/{254,0}) are normalized as-is, so
-// they engage; only the {255,255} unmatched sentinel is dropped. A mismatch lets
+// they engage; only a filament without a slot is dropped. A mismatch lets
 // an entry past the GUI and refused late with a generic publish error.
 TEST_CASE("the GUI mapping gate engages exactly the entries the serializer sends", "[OrcaPrinterAgent]") {
     using Slic3r::GUI::has_engaged_filament_mapping;
-    CHECK_FALSE(has_engaged_filament_mapping(""));
-    CHECK_FALSE(has_engaged_filament_mapping("[]"));
-    CHECK_FALSE(has_engaged_filament_mapping("not json"));
-    CHECK_FALSE(has_engaged_filament_mapping(R"([{"ams_id":255,"slot_id":255}])"));
-    CHECK(has_engaged_filament_mapping(R"([{"ams_id":255,"slot_id":0}])"));   // external main
-    CHECK(has_engaged_filament_mapping(R"([{"ams_id":254,"slot_id":0}])"));   // external deputy
-    CHECK(has_engaged_filament_mapping(R"([{"ams_id":0,"slot_id":0}])"));     // box slot
-    CHECK(has_engaged_filament_mapping(R"([{"ams_id":255,"slot_id":255},{"ams_id":1,"slot_id":2}])"));
+    CHECK_FALSE(has_engaged_filament_mapping({}));
+    CHECK_FALSE(has_engaged_filament_mapping(mapped({std::nullopt})));
+    CHECK(has_engaged_filament_mapping(mapped({Slic3r::FilamentSlot{255, 0}})));   // external main
+    CHECK(has_engaged_filament_mapping(mapped({Slic3r::FilamentSlot{254, 0}})));   // external deputy
+    CHECK(has_engaged_filament_mapping(mapped({Slic3r::FilamentSlot{0, 0}})));     // box slot
+    CHECK(has_engaged_filament_mapping(mapped({std::nullopt, Slic3r::FilamentSlot{1, 2}})));
 
-    for (const char* s : {"", "[]", "not json", R"([{"ams_id":255,"slot_id":255}])",
-                          R"([{"ams_id":255,"slot_id":0}])", R"([{"ams_id":254,"slot_id":0}])",
-                          R"([{"ams_id":0,"slot_id":0}])",
-                          R"([{"ams_id":255,"slot_id":255},{"ams_id":1,"slot_id":2}])"}) {
-        CHECK(has_engaged_filament_mapping(s) == !Probe::build_filament_mapping(s).empty());
-    }
+    for (const auto& filaments : {mapped({}), mapped({std::nullopt}), mapped({Slic3r::FilamentSlot{255, 0}}), mapped({Slic3r::FilamentSlot{254, 0}}),
+                                  mapped({Slic3r::FilamentSlot{0, 0}}), mapped({std::nullopt, Slic3r::FilamentSlot{1, 2}})})
+        CHECK(has_engaged_filament_mapping(filaments) == !Probe::build_filament_mapping(filaments).empty());
 }
 
 // The used-unmapped refusal reads m_ams_mapping_result: an entry with no target carries
@@ -2184,15 +2189,15 @@ TEST_CASE("a no-AMS device drops the forced external-spool selection", "[OrcaPri
     using Slic3r::GUI::drop_forced_external_selection;
     using Slic3r::GUI::has_engaged_filament_mapping;
 
-    std::string external_only = R"([{"ams_id":255,"slot_id":0}])";
+    std::vector<Slic3r::FilamentAssignment> external_only = mapped({Slic3r::FilamentSlot{255, 0}});
     drop_forced_external_selection(/*device_has_ams=*/false, external_only);
     CHECK(external_only.empty());
     CHECK_FALSE(has_engaged_filament_mapping(external_only));
     CHECK(Probe::build_filament_mapping(external_only).empty());
 
-    std::string box_mapping = R"([{"ams_id":0,"slot_id":2}])";
+    std::vector<Slic3r::FilamentAssignment> box_mapping = mapped({Slic3r::FilamentSlot{0, 2}});
     drop_forced_external_selection(/*device_has_ams=*/true, box_mapping);
-    CHECK(box_mapping == R"([{"ams_id":0,"slot_id":2}])");
+    CHECK(nlohmann::json::parse(Slic3r::filament_slots_json(box_mapping)) == nlohmann::json::parse(R"([{"ams_id":0,"slot_id":2}])"));
     CHECK(has_engaged_filament_mapping(box_mapping));
 }
 
@@ -2203,7 +2208,7 @@ TEST_CASE("a sliced project starts its plate with print.project_file", "[OrcaPri
     CHECK(plain == nlohmann::json{{"print", {{"command", "project_file"}, {"sequence_id", "9"}, {"param", "Metadata/plate_3.gcode"},
                                               {"file", "sub/Cube.gcode.3mf"}}}});
 
-    const nlohmann::json mapping = Probe::build_filament_mapping(R"([{"ams_id":0,"slot_id":2,"extruder_id":0}])");
+    const nlohmann::json mapping = Probe::build_filament_mapping(mapped({Slic3r::FilamentSlot{0, 2, 0}}));
     const nlohmann::json mapped  = Probe::build_project_file_payload("10", "Cube.gcode.3mf", 1, mapping);
     CHECK(mapped["print"]["param"] == "Metadata/plate_1.gcode");
     CHECK(mapped["print"]["filament_mapping"] == mapping);
@@ -2211,19 +2216,19 @@ TEST_CASE("a sliced project starts its plate with print.project_file", "[OrcaPri
 
 TEST_CASE("a print from the send dialog carries the job options the manifest offers", "[OrcaPrinterAgent]") {
     Probe       agent("/tmp");
-    Slic3r::PrintParams params{};
-    params.print_type            = "from_normal";
-    params.task_record_timelapse = true;
-    params.auto_bed_leveling     = 2;
-    params.auto_flow_cali        = 1;
-    params.auto_offset_cali      = -1; // a row the dialog did not show
+    Slic3r::PrintRequest request;
+    request.options.emplace();
+    request.options->timelapse = true;
+    request.options->bed_leveling = 2;
+    request.options->flow_calibration = 1;
+    request.options->nozzle_offset_calibration = -1; // a row the dialog did not show
 
     // Nothing is offered before a manifest.
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json::object());
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json::object());
 
     agent.observe_manifest("dev-j", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{
         "support_timelapse":true,"support_bed_leveling":2,"support_pa_calibration":1,"support_nozzle_offset_calibration":2}}}})");
-    const nlohmann::json options = agent.job_options("dev-j", params);
+    const nlohmann::json options = agent.job_options("dev-j", request);
     CHECK(options == nlohmann::json{{"timelapse", true}, {"auto_bed_leveling", 2}, {"extrude_cali_flag", 1}});
     const nlohmann::json start = Probe::build_project_file_payload("11", "Cube.gcode.3mf", 1, nlohmann::json::array(), options);
     CHECK(start["print"]["timelapse"] == true);
@@ -2233,35 +2238,35 @@ TEST_CASE("a print from the send dialog carries the job options the manifest off
     CHECK(Probe::build_gcode_file_payload("12", "job.gcode", nlohmann::json::array(), options)["print"]["timelapse"] == true);
 
     // A value above the flag's level is left out, and so is an option without a flag; an older true is level 1.
-    params.auto_flow_cali = 2;
-    params.task_record_timelapse = false;
+    request.options->flow_calibration = 2;
+    request.options->timelapse = false;
     agent.observe_manifest("dev-j", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{
         "support_pa_calibration":true,"support_bed_leveling":1}}}})");
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json::object());
-    params.auto_flow_cali    = 0;
-    params.auto_bed_leveling = 1;
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"auto_bed_leveling", 1}, {"extrude_cali_flag", 0}});
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json::object());
+    request.options->flow_calibration = 0;
+    request.options->bed_leveling = 1;
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json{{"auto_bed_leveling", 1}, {"extrude_cali_flag", 0}});
 
     // The pressure-advance profile scope and external change assist follow their manifest flags.
-    params.extruder_cali_manual_mode = 1;
-    params.task_ext_change_assist     = true;
+    request.options->pressure_advance_mode = 1;
+    request.options->external_change_assist = true;
     agent.observe_manifest("dev-j", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{
         "support_pa_profile_mode":true,"support_external_change_assist":true}}}})");
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"pa_profile_mode", "per_nozzle"}, {"external_change_assist", true}});
-    params.extruder_cali_manual_mode = 0;
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"pa_profile_mode", "shared"}, {"external_change_assist", true}});
-    params.extruder_cali_manual_mode = -1;
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"external_change_assist", true}});
-    params.task_ext_change_assist = false;
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json{{"external_change_assist", false}});
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json{{"pa_profile_mode", "per_nozzle"}, {"external_change_assist", true}});
+    request.options->pressure_advance_mode = 0;
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json{{"pa_profile_mode", "shared"}, {"external_change_assist", true}});
+    request.options->pressure_advance_mode = -1;
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json{{"external_change_assist", true}});
+    request.options->external_change_assist = false;
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json{{"external_change_assist", false}});
 
-    Slic3r::PrintParams defaults;
-    defaults.print_type = "from_normal";
+    Slic3r::PrintRequest defaults;
+    defaults.options.emplace();
     CHECK(agent.job_options("dev-j", defaults) == nlohmann::json{{"external_change_assist", false}});
 
     // A print started elsewhere, such as from the Storage tab, carries none.
-    params.print_type.clear();
-    CHECK(agent.job_options("dev-j", params) == nlohmann::json::object());
+    request.options.reset();
+    CHECK(agent.job_options("dev-j", request) == nlohmann::json::object());
 }
 
 TEST_CASE("gcode_file payload omits filament_mapping when the map is empty", "[OrcaPrinterAgent]") {
@@ -2273,7 +2278,7 @@ TEST_CASE("gcode_file payload omits filament_mapping when the map is empty", "[O
     CHECK(empty["print"]["param"] == "job.gcode");
     CHECK_FALSE(empty["print"].contains("filament_mapping"));
 
-    const nlohmann::json mapping = Probe::build_filament_mapping(R"([{"ams_id":1,"slot_id":0},{"ams_id":255,"slot_id":255}])");
+    const nlohmann::json mapping = Probe::build_filament_mapping(mapped({Slic3r::FilamentSlot{1, 0}, std::nullopt}));
     const nlohmann::json with    = Probe::build_gcode_file_payload("8", "job.gcode", mapping);
     REQUIRE(with["print"].contains("filament_mapping"));
     REQUIRE(with["print"]["filament_mapping"].size() == 1);
@@ -2282,19 +2287,19 @@ TEST_CASE("gcode_file payload omits filament_mapping when the map is empty", "[O
 
 // The defensive gate: a mapped print is refused before anything is published when the
 // connector never advertised filament_mapping. The GUI send gates make this visible first;
-// this covers callers that bypass them (calibration, plugin). A sentinel-only mapping does
+// this covers callers that bypass them (calibration, plugin). A mapping without any slot does
 // not engage the gate and falls through to the normal publish path.
 TEST_CASE("an engaged mapping is refused when the connector never advertised filament_mapping", "[OrcaPrinterAgent]") {
     OrcaPrinterAgent agent("/tmp");
-    Slic3r::PrintParams params;
-    params.dev_id       = "dev-no-mapping-cap";
-    params.dst_file     = "/tmp/job.gcode";
-    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":2}])";
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-no-mapping-cap";
+    request.stored_file = "/tmp/job.gcode";
+    request.filaments = mapped({Slic3r::FilamentSlot{0, 2}});
 
-    CHECK(agent.start_sdcard_print(params, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.start_sdcard_print(request, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 
-    params.ams_mapping2 = R"([{"ams_id":255,"slot_id":255}])";
-    CHECK(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    request.filaments = mapped({std::nullopt});
+    CHECK(agent.start_sdcard_print(request, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
 }
 
 // The same gate for a Cloud print, before anything is uploaded.
@@ -2306,14 +2311,14 @@ TEST_CASE("an engaged mapping is refused for a cloud print when the manifest tak
     ScopedTemporaryFile gcode(".gcode");
     write_file(gcode.string(), make_gcode(100));
 
-    Slic3r::PrintParams params;
-    params.dev_id       = "cloud-no-map";
-    params.dst_file     = gcode.string();
-    params.ams_mapping2 = R"([{"ams_id":0,"slot_id":2}])";
+    Slic3r::PrintRequest request;
+    request.dev_id = "cloud-no-map";
+    request.stored_file = gcode.string();
+    request.filaments = mapped({Slic3r::FilamentSlot{0, 2}});
 
     int        updates = 0;
     const auto update  = [&](int, int, std::string) { ++updates; };
-    CHECK(agent.start_print(params, update, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.start_print(request, update, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(updates == 0);
 }
 
@@ -2322,8 +2327,8 @@ TEST_CASE("an engaged mapping is refused for a cloud print when the manifest tak
 // than treating a print that was never sent as successful.
 TEST_CASE("start_local_print_with_record never reports silent success", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
-    Slic3r::PrintParams params;
-    const int rc = agent.start_local_print_with_record(params, {}, {}, {});
+    Slic3r::PrintRequest request;
+    const int rc = agent.start_local_print_with_record(request, {}, {}, {});
     CHECK(rc < 0);
 }
 
@@ -2528,15 +2533,15 @@ const nlohmann::json MAPPING_MANIFEST = nlohmann::json::parse(
     R"({"result":0,"capabilities":{"flags":{"support_filament_mapping":true,"support_timelapse":true}}})");
 
 // A sliced project to print on dev-1 through the Cloud.
-Slic3r::PrintParams cloud_job_params(const std::string& file)
+Slic3r::PrintRequest cloud_job_params(const std::string& file)
 {
-    Slic3r::PrintParams params;
-    params.dev_id          = "dev-1";
-    params.filename        = file;
-    params.project_name    = "Cube.gcode.3mf";
-    params.connection_type = "cloud";
-    params.plate_index     = 2;
-    return params;
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-1";
+    request.local_file = file;
+    request.job_name = "Cube.gcode.3mf";
+    request.connection = Slic3r::PrinterConnection::Cloud;
+    request.plate = 2;
+    return request;
 }
 
 } // namespace
@@ -2581,10 +2586,10 @@ TEST_CASE("a cloud print stores the file, waits for the printer and starts it as
     CloudRig rig;
     rig.open_session(selected);
 
-    Slic3r::PrintParams params   = cloud_job_params(file.string());
-    params.print_type            = "from_normal";
-    params.task_record_timelapse = true;
-    params.ams_mapping2          = R"([{"ams_id":0,"slot_id":2}])";
+    Slic3r::PrintRequest request   = cloud_job_params(file.string());
+    request.options.emplace();
+    request.options->timelapse = true;
+    request.filaments = mapped({Slic3r::FilamentSlot{0, 2}});
     if (selected)
         rig.agent.observe_manifest("dev-1", nlohmann::json{{"info", [] {
             nlohmann::json info = MAPPING_MANIFEST;
@@ -2607,7 +2612,7 @@ TEST_CASE("a cloud print stores the file, waits for the printer and starts it as
     const nlohmann::json start_reply = GENERATE(nlohmann::json{{"result", 0}}, nlohmann::json{{"result", -19}, {"reason", "a job is printing"}},
                                                 nlohmann::json{{"result", -1}, {"relay_code", "CONNECTOR_OFFLINE"}});
     CAPTURE(start_reply);
-    auto sent = std::async(std::launch::async, [&] { return rig.agent.start_print(params, {}, {}, {}); });
+    auto sent = std::async(std::launch::async, [&] { return rig.agent.start_print(request, {}, {}, {}); });
     if (!selected)
         rig.answer("info", "get_capabilities", MAPPING_MANIFEST);
     answer_file_command(rig.relay, "metadata", {{"result", -19}, {"reason", "no such file"}});
@@ -2726,12 +2731,12 @@ TEST_CASE("the Storage tab's start of a file does not wait for a cloud session t
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     REQUIRE_FALSE(rig.cloud->get_mqtt_connection()->is_connected());
 
-    Slic3r::PrintParams params;
-    params.dev_id          = "dev-1";
-    params.dst_file        = "Cube.gcode.3mf";
-    params.connection_type = "cloud";
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-1";
+    request.stored_file = "Cube.gcode.3mf";
+    request.connection = Slic3r::PrinterConnection::Cloud;
     const auto started = std::chrono::steady_clock::now();
-    CHECK(rig.agent.start_sdcard_print(params, {}, {}) != BAMBU_NETWORK_SUCCESS);
+    CHECK(rig.agent.start_sdcard_print(request, {}, {}) != BAMBU_NETWORK_SUCCESS);
     CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
 }
 
@@ -3103,11 +3108,11 @@ TEST_CASE("a command is numbered inside the app's own band", "[OrcaPrinterAgent]
     agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""});
     REQUIRE(broker.wait_subscribed("device/dev-1/report"));
 
-    Slic3r::PrintParams params;
-    params.dev_id          = "dev-1";
-    params.dst_file        = "job.gcode";
-    params.connection_type = "lan";
-    REQUIRE(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_SUCCESS);
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-1";
+    request.stored_file = "job.gcode";
+    request.connection = Slic3r::PrinterConnection::Lan;
+    REQUIRE(agent.start_sdcard_print(request, {}, {}) == BAMBU_NETWORK_SUCCESS);
 
     REQUIRE(broker.wait_publishes(4));
     std::string id;
@@ -3145,18 +3150,18 @@ TEST_CASE("a stored project starts the plate asked for, and a G-code starts whol
         return found;
     };
 
-    Slic3r::PrintParams params;
-    params.dev_id          = "dev-1";
-    params.connection_type = "lan";
-    params.dst_file        = "/archive/Cube.gcode.3mf";
-    params.plate_index     = 3;
-    REQUIRE(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_SUCCESS);
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-1";
+    request.connection = Slic3r::PrinterConnection::Lan;
+    request.stored_file = "/archive/Cube.gcode.3mf";
+    request.plate = 3;
+    REQUIRE(agent.start_sdcard_print(request, {}, {}) == BAMBU_NETWORK_SUCCESS);
     // A project with no plate asked for prints its first.
-    params.dst_file    = "Vase.gcode.3mf";
-    params.plate_index = 0;
-    REQUIRE(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_SUCCESS);
-    params.dst_file = "job.gcode";
-    REQUIRE(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_SUCCESS);
+    request.stored_file = "Vase.gcode.3mf";
+    request.plate = 0;
+    REQUIRE(agent.start_sdcard_print(request, {}, {}) == BAMBU_NETWORK_SUCCESS);
+    request.stored_file = "job.gcode";
+    REQUIRE(agent.start_sdcard_print(request, {}, {}) == BAMBU_NETWORK_SUCCESS);
 
     REQUIRE(broker.wait_publishes(6));
     const auto projects = starts("project_file");
@@ -3197,14 +3202,14 @@ TEST_CASE("a LAN start waits for the session to come back and is sent once", "[O
     Probe agent("/tmp");
     connect_then_lose_session(broker, agent, log);
 
-    Slic3r::PrintParams params;
-    params.dev_id          = "dev-1";
-    params.dst_file        = "job.gcode";
-    params.connection_type = "lan";
+    Slic3r::PrintRequest request;
+    request.dev_id = "dev-1";
+    request.stored_file = "job.gcode";
+    request.connection = Slic3r::PrinterConnection::Lan;
     std::promise<void> waiting;
     std::atomic_bool   reported{false};
     auto started = std::async(std::launch::async, [&] {
-        return agent.start_sdcard_print(params, [&](int stage, int, std::string) {
+        return agent.start_sdcard_print(request, [&](int stage, int, std::string) {
             if (stage == Slic3r::PrintingStageWaitPrinter && !reported.exchange(true))
                 waiting.set_value();
         }, {});
@@ -3241,12 +3246,12 @@ TEST_CASE("the wait for a LAN session gives up", "[OrcaPrinterAgent]") {
     }
     SECTION("on cancel") {
         CHECK_FALSE(agent.wait_for_lan_session("dev-1", std::chrono::seconds(30), {}, [] { return true; }));
-        Slic3r::PrintParams params;
-        params.dev_id          = "dev-1";
-        params.dst_file        = "job.gcode";
-        params.connection_type = "lan";
+        Slic3r::PrintRequest request;
+        request.dev_id = "dev-1";
+        request.stored_file = "job.gcode";
+        request.connection = Slic3r::PrinterConnection::Lan;
         // Not cancelled when the start begins, only during the wait.
-        CHECK(agent.start_sdcard_print(params, {}, [calls = 0]() mutable { return ++calls > 1; }) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(agent.start_sdcard_print(request, {}, [calls = 0]() mutable { return ++calls > 1; }) == BAMBU_NETWORK_ERR_CANCELED);
         CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
     }
     SECTION("for another printer") {
@@ -3323,8 +3328,7 @@ TEST_CASE("the Device tab's controls reach an Orca printer as OPCP's named comma
 
 TEST_CASE("each filament mapping entry carries the tool the send dialog names", "[OrcaPrinterAgent]") {
     // An OPCP send dialog writes extruder_id; a Bambu-shaped entry keeps the pair alone.
-    const auto mapping = Probe::build_filament_mapping(
-        R"([{"ams_id":0,"slot_id":5,"extruder_id":1},{"ams_id":255,"slot_id":255},{"ams_id":254,"slot_id":0}])");
+    const auto mapping = Probe::build_filament_mapping(mapped({Slic3r::FilamentSlot{0, 5, 1}, std::nullopt, Slic3r::FilamentSlot{254, 0}}));
     CHECK(mapping == nlohmann::json::parse(
         R"([{"filament_index":0,"ams_id":0,"slot_id":5,"extruder_id":1},{"filament_index":2,"ams_id":254,"slot_id":0}])"));
 }

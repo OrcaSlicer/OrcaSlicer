@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <string>
 #include "libslic3r/PrintConfig.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include <vector>
 #include "libslic3r/ProjectTask.hpp"
 #include <map>
@@ -553,7 +554,7 @@ public:
     void show_init();
     bool do_ams_mapping(MachineObject *obj_,bool use_ams);
     // obj is the printer the dialog prints to; it decides how external spools are encoded.
-    bool get_ams_mapping_result(const MachineObject* obj, std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
+    std::vector<FilamentAssignment> filament_assignments(const MachineObject* obj) const;
     bool build_nozzles_info(std::string& nozzles_info);
     void update_material_item_pos(MachineObject* obj_);
     const std::vector<int>& nozzle_display_map() const;

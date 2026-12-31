@@ -4,6 +4,7 @@
 #include <map>
 #include <catch2/generators/catch_generators.hpp>
 #include <string>
+#include <optional>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -12,6 +13,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "slic3r/Utils/CrealityCfs.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 
@@ -320,15 +322,25 @@ TEST_CASE("The K2 CFS box response reads a null or mistyped field as blank", "[C
 
 TEST_CASE("A CFS slot in any box reaches the printer as its box and slot", "[CFS][Creality]")
 {
-    nlohmann::json mapping = nlohmann::json::array();
-    for (const int ams : {opcp_slot_key(0, 2), opcp_slot_key(1, 3), VIRTUAL_TRAY_MAIN_ID, VIRTUAL_TRAY_DEPUTY_ID, -1})
-        mapping.push_back({{"ams", ams}, {"filamentType", "PLA"}, {"targetColor", "#112233"}});
+    PrintRequest request;
+    for (const auto& slot : {std::optional(FilamentSlot{0, 2}), std::optional(FilamentSlot{1, 3}), std::optional(FilamentSlot{VIRTUAL_TRAY_MAIN_ID, 0}),
+                             std::optional(FilamentSlot{VIRTUAL_TRAY_DEPUTY_ID, 0}), std::optional<FilamentSlot>()}) {
+        FilamentAssignment filament;
+        filament.slot         = slot;
+        filament.type         = "PLA";
+        filament.target_color = "#112233";
+        request.filaments.push_back(filament);
+    }
 
-    CHECK(CrealityPrintAgent::color_matches(mapping.dump()) ==
+    CHECK(CrealityPrintAgent::color_matches(request) ==
           std::map<std::string, std::string>{{"colorMatch_0", "T1A\tPLA\t#112233\t1\t2"},
                                              {"colorMatch_1", "T1B\tPLA\t#112233\t2\t3"},
                                              {"colorMatch_2", "T1C\tPLA\t#112233\t0\t0"},
                                              {"colorMatch_3", "T1D\tPLA\t#112233\t0\t0"}});
+
+    // Only the send dialog compares colors; a calibration print or a stored file has none to match.
+    request.origin = GENERATE(JobOrigin::Calibration, JobOrigin::PrinterStorage);
+    CHECK(CrealityPrintAgent::color_matches(request).empty());
 }
 
 // Orca: the CFS reports what is left on each spool as "percent". DevAmsTray::remain defaults to

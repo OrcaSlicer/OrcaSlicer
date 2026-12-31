@@ -108,15 +108,15 @@ public:
     AgentInfo get_agent_info() override { return get_agent_info_static(); }
 
     // Print Job Operations
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     // Unimplemented on OrcaSonar: reports a non-success result so callers fall back to
     // start_print() instead of treating the missing send as success.
-    int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     // The G-code's name under the printer's gcodes root, which start_sdcard_print() starts too.
-    std::string stored_file_name(const PrintParams& params) const override;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    std::string stored_file_name(const PrintRequest& request) const override;
+    int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -206,10 +206,9 @@ protected:
     // protected static for the Probe.
     static bool parse_ssdp_answer(const std::string& datagram, const std::string& sender_ip, nlohmann::json& machine);
 
-    // Pure serializer for PrintParams::ams_mapping2 -> print.gcode_file.filament_mapping.
-    // Entries are re-keyed by their array position; {255,255} is dropped. Empty when the
-    // input is empty, malformed, or has no usable entries. protected static for the test Probe.
-    static nlohmann::json build_filament_mapping(const std::string& ams_mapping2);
+    // Pure serializer for PrintRequest::filaments -> print.gcode_file.filament_mapping.
+    // Entries are keyed by their position; an unmapped filament has none. protected static for the test Probe.
+    static nlohmann::json build_filament_mapping(const std::vector<FilamentAssignment>& filaments);
 
     // Pure builders for the two print starts (OPCP 07, Starting a print): print.gcode_file for a plain
     // G-code, and print.project_file for the 1-based `plate` of a sliced project, named by its G-code in
@@ -223,7 +222,7 @@ protected:
                                                      const nlohmann::json& filament_mapping,
                                                      const nlohmann::json& job_options = nlohmann::json::object());
     // The job options a print carries to the printer `dev_id` (OPCP 07, Job options). protected for the Probe.
-    nlohmann::json job_options(const std::string& dev_id, const PrintParams& params) const;
+    nlohmann::json job_options(const std::string& dev_id, const PrintRequest& request) const;
 
     // The files.* command `command` with its request fields, numbered `sequence_id` (OPCP 07,
     // File commands and transfers). protected static for the Probe.
@@ -409,9 +408,9 @@ private:
                          WasCancelledFn cancel_fn);
 
     // start_print without letting the printer go at its end.
-    int print_through_cloud(PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    int print_through_cloud(PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
     // start_sdcard_print, which also gives the sequence_id its command went out with.
-    int start_stored_file(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
+    int start_stored_file(const PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
                           std::string& sequence_id);
     // Has the manifest of a Cloud printer that is not the selected one, waiting for it a while.
     void await_cloud_manifest(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
@@ -419,7 +418,7 @@ private:
     void release_cloud_printer(const std::string& dev_id);
     // Puts the job's file on a printer reached through the Cloud, under the name a LAN upload gives it:
     // uploads it to the Cloud, has the printer download it, and waits until the printer says it has.
-    int store_through_cloud(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    int store_through_cloud(const PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
     // Has the account's Cloud session up and subscribed to dev_id's reports.
     bool watch_cloud_printer(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
     // What a Cloud printer's `gcodes` root holds under `name`; `known` is false when it did not say.

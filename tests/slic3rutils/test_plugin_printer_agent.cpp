@@ -13,7 +13,9 @@
 #include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp>
 #include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/PrintRequest.hpp>
 
+#include <nlohmann/json.hpp>
 #include <pybind11/embed.h>
 #include <pybind11/pybind11.h>
 
@@ -38,6 +40,7 @@
 #include <pybind11/cast.h>
 
 namespace py = pybind11;
+using json   = nlohmann::json;
 using namespace Slic3r;
 
 namespace {
@@ -102,7 +105,7 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK(agent.get_filament_sync_mode() == FilamentSyncMode::none);
     CHECK_FALSE(agent.supports_upload_directories());
     CHECK_NOTHROW(agent.install_device_cert("dev", true));
-    CHECK(agent.start_local_print(PrintParams{}, nullptr, nullptr) == -1);
+    CHECK(agent.start_local_print(PrintRequest{}, nullptr, nullptr) == -1);
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
     CHECK(agent.get_printer_web_url("dev").empty());
@@ -718,6 +721,132 @@ struct ReleaseBlockingJob
 };
 
 } // namespace
+
+TEST_CASE("A Python agent receives a print job in the documented fields", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent(
+        "    def start_print(self, params, update_fn, cancel_fn, wait_fn):\n"
+        "        self.job = {name: getattr(params, name) for name in dir(params) if not name.startswith('_')}\n"
+        "        return 0\n");
+
+    PrintRequest request;
+    request.dev_id        = "dev";
+    request.dev_name      = "Printer";
+    request.connection    = PrinterConnection::Cloud;
+    request.local_file    = "/tmp/job.3mf";
+    request.config_file   = "/tmp/config.3mf";
+    request.job_name      = "Cube";
+    request.target_folder = "jobs";
+    request.plate         = 3;
+    request.access        = {"10.0.0.2", "bblp", "secret", true, false};
+    request.options.emplace();
+    request.options->timelapse                 = true;
+    request.options->external_change_assist    = true;
+    request.options->bed_leveling              = 2;
+    request.options->flow_calibration          = 1;
+    request.options->nozzle_offset_calibration = 2;
+    request.bambu.preset_name       = "0.20mm";
+    request.bambu.comments          = "no_ip";
+    request.bambu.bed_type          = "hot_plate";
+    request.bambu.nozzle_mapping    = "{}";
+    request.bambu.nozzles_info      = "[]";
+    request.bambu.origin_profile_id = 11;
+    request.bambu.stl_design_id     = 12;
+    request.bambu.origin_model_id   = "model";
+    request.bambu.bed_leveling      = true;
+    request.bambu.flow_cali         = true;
+    request.bambu.layer_inspect     = true;
+    request.bambu.use_ams           = true;
+    request.bambu.try_emmc          = true;
+    for (const auto& slot : {std::pair{0, 2}, std::pair{1, 3}, std::pair{128, 0}, std::pair{255, 0}, std::pair{-1, -1}}) {
+        FilamentAssignment filament;
+        if (slot.first >= 0)
+            filament.slot = FilamentSlot{slot.first, slot.second, std::nullopt};
+        filament.type = "PLA";
+        request.filaments.push_back(filament);
+    }
+    request.filaments[0].filament_id  = "GFL99";
+    request.filaments[0].target_color = "FF0000FF";
+    request.filaments[0].source_color = "FF0000";
+    request.filaments[0].nozzle_id    = 1;
+
+    REQUIRE(agent->start_print(request, nullptr, nullptr, nullptr) == 0);
+    const py::dict job  = agent.instance.attr("job");
+    const auto     text = [&job](const char* name) { return job[name].cast<std::string>(); };
+    const auto     flag = [&job](const char* name) { return job[name].cast<bool>(); };
+    const auto     number = [&job](const char* name) { return job[name].cast<int>(); };
+
+    CHECK(job.size() == 41);
+    CHECK(text("dev_id") == "dev");
+    CHECK(text("dev_name") == "Printer");
+    CHECK(text("connection_type") == "cloud");
+    CHECK(text("filename") == "/tmp/job.3mf");
+    CHECK(text("config_filename") == "/tmp/config.3mf");
+    CHECK(text("project_name") == "Cube");
+    CHECK(text("ftp_folder") == "jobs");
+    CHECK(text("dst_file").empty());
+    CHECK(text("task_name").empty());
+    CHECK(text("ftp_file").empty());
+    CHECK(text("ftp_file_md5").empty());
+    CHECK(text("extra_options").empty());
+    CHECK(number("plate_index") == 3);
+    CHECK(text("dev_ip") == "10.0.0.2");
+    CHECK(text("username") == "bblp");
+    CHECK(text("password") == "secret");
+    CHECK(flag("use_ssl_for_ftp"));
+    CHECK_FALSE(flag("use_ssl_for_mqtt"));
+    CHECK(text("print_type") == "from_normal");
+    CHECK(flag("task_record_timelapse"));
+    CHECK(flag("task_ext_change_assist"));
+    CHECK(number("auto_bed_leveling") == 2);
+    CHECK(number("auto_flow_cali") == 1);
+    CHECK(number("auto_offset_cali") == 2);
+    CHECK(text("preset_name") == "0.20mm");
+    CHECK(text("comments") == "no_ip");
+    CHECK(text("task_bed_type") == "hot_plate");
+    CHECK(text("nozzle_mapping") == "{}");
+    CHECK(text("nozzles_info") == "[]");
+    CHECK(number("origin_profile_id") == 11);
+    CHECK(number("stl_design_id") == 12);
+    CHECK(text("origin_model_id") == "model");
+    CHECK(flag("task_bed_leveling"));
+    CHECK(flag("task_flow_cali"));
+    CHECK_FALSE(flag("task_vibration_cali"));
+    CHECK(flag("task_layer_inspect"));
+    CHECK(flag("task_use_ams"));
+    CHECK(flag("try_emmc_print"));
+
+    // The tray index counts through the four-lane units; an AMS HT and an external spool have their own.
+    CHECK(json::parse(text("ams_mapping")) == json::array({2, 7, 128, -1, -1}));
+    const json slots = json::parse(text("ams_mapping2"));
+    CHECK(slots.at(1) == json({{"ams_id", 1}, {"slot_id", 3}}));
+    CHECK(slots.at(3) == json({{"ams_id", 255}, {"slot_id", 0}}));
+    CHECK(slots.at(4) == json({{"ams_id", 255}, {"slot_id", 255}}));
+    const json info = json::parse(text("ams_mapping_info"));
+    CHECK(info.at(0) == json({{"ams", 2}, {"sourceColor", "FF0000"}, {"targetColor", "FF0000FF"}, {"filamentId", "GFL99"},
+                              {"filamentType", "PLA"}, {"nozzleId", 1}}));
+    CHECK(info.at(1).at("ams") == 7);
+    CHECK(info.at(3).at("ams") == 255);
+    CHECK(info.at(4).at("ams") == -1);
+    CHECK_FALSE(info.at(4).contains("sourceColor"));
+}
+
+TEST_CASE("A Python agent that calls the base print method gets the failure value", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent("    def start_print(self, params, update_fn, cancel_fn, wait_fn):\n"
+                                   "        return super().start_print(params, update_fn, cancel_fn, wait_fn)\n");
+    CHECK(agent->start_print(PrintRequest{}, nullptr, nullptr, nullptr) == -1);
+}
 
 TEST_CASE("A printer agent operation that raises answers like a missing agent", "[PluginPrinterAgent][Python]")
 {

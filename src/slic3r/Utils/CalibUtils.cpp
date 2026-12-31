@@ -1,4 +1,5 @@
 #include "CalibUtils.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "../GUI/I18N.hpp"
 #include "../GUI/GUI.hpp"
 #include "../GUI/GUI_App.hpp"
@@ -2044,24 +2045,17 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
     return true;
 }
 
-std::string CalibUtils::calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos)
+std::vector<FilamentAssignment> CalibUtils::calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos)
 {
-    if (!obj->printer_uses_filament_mapping()) {
-        std::string mapping = "[";
-        for (size_t i = 0; i < calib_infos.size(); ++i) {
-            mapping += "{\"ams_id\":" + std::to_string(calib_infos[i].ams_id) + ", \"slot_id\":" + std::to_string(calib_infos[i].slot_id) + "}";
-            if (i != calib_infos.size() - 1)
-                mapping += ",";
-        }
-        return mapping + "]";
-    }
-
-    if (!obj->HasAms())
+    const bool opcp = obj->printer_uses_filament_mapping();
+    if (opcp && !obj->HasAms())
         return {};
-    json mapping = json::array();
-    for (const CalibInfo& info : calib_infos)
-        mapping.push_back({{"ams_id", info.ams_id}, {"slot_id", info.slot_id}, {"extruder_id", info.extruder_id}});
-    return mapping.dump();
+    std::vector<FilamentAssignment> filaments(calib_infos.size());
+    for (size_t i = 0; i < calib_infos.size(); ++i) {
+        const CalibInfo& info = calib_infos[i];
+        filaments[i].slot     = FilamentSlot{info.ams_id, info.slot_id, opcp ? std::optional<int>(info.extruder_id) : std::nullopt};
+    }
+    return filaments;
 }
 
 void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_message, int flow_ratio_mode)
@@ -2159,11 +2153,9 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
     print_job->plate_data = plate_data;
     print_job->m_print_type = "from_normal";
 
-    print_job->task_ams_mapping = "[" + select_ams + "]";
-    print_job->task_ams_mapping_info = "";
     print_job->task_use_ams = !devPrinterUtil::IsVirtualSlot(select_ams);
 
-    print_job->task_ams_mapping2 = calibration_filament_mapping(obj_, {calib_info});
+    print_job->task_filaments = calibration_filament_mapping(obj_, {calib_info});
 
     CalibMode cali_mode       = calib_info.params.mode;
     print_job->m_project_name = get_calib_mode_name(cali_mode, flow_ratio_mode);
@@ -2263,17 +2255,7 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
     print_job->plate_data   = plate_data;
     print_job->m_print_type = "from_normal";
 
-    // set AMS mapping
-    std::string select_ams = "[";
-    for (size_t i = 0; i < calib_infos.size(); ++i) {
-        select_ams += calib_infos[i].select_ams;
-        if (i != calib_infos.size() - 1)
-            select_ams += ",";
-    }
-    select_ams += "]";
-    print_job->task_ams_mapping      = select_ams;
-    print_job->task_ams_mapping_info = "";
-    print_job->task_ams_mapping2     = calibration_filament_mapping(obj_, calib_infos);
+    print_job->task_filaments = calibration_filament_mapping(obj_, calib_infos);
 
     print_job->task_use_ams = false;
     for (const CalibInfo& calib_info : calib_infos) {
@@ -2299,8 +2281,7 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
 
     { // after send: record the print job
         json j;
-        j["print"]["ams_mapping"] = print_job->task_ams_mapping;
-        j["print"]["ams_mapping_2"] = print_job->task_ams_mapping2;
+        j["print"]["ams_mapping_2"] = filament_slots_json(print_job->task_filaments);
         j["print"]["project_name"] = print_job->m_project_name;
         j["print"]["is_cali_task"] = print_job->m_is_calibration_task;
         BOOST_LOG_TRIVIAL(info) << "send_cali_job - after send: " << j.dump();

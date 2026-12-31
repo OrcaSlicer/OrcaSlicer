@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "PrintRequest.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -171,11 +172,11 @@ public:
      }
 
     // Print Job Operations
-    int start_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print_with_record(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -232,11 +233,6 @@ public:
     // and the payload must not be sent.
     int prepare_outgoing_payload(const std::string& dev_id, std::string& json_text) const;
 
-    // Turns the slot numbers of a print start, OPCP slot keys, into the tray ids Bambu's plug-in and
-    // firmware expect. Returns a negative value and leaves `params` unchanged when a slot's tray id
-    // cannot be told from what the printer reported, so that a print never starts from the wrong slot.
-    int prepare_print_mapping(BBL::PrintParams& params) const;
-
     // The per-session vendor-to-OPCP translation boundary and its lifecycle entry points.
     std::shared_ptr<BambuToOpcpAdapter> opcp_adapter() const { return m_opcp_adapter; }
     BambuToOpcpAdapter::IngestResult ingest_opcp(const std::string& dev_id, const std::string& transport, std::string json_text,
@@ -271,6 +267,8 @@ private:
     void install_ssdp_callback();
 
     std::unique_ptr<BblErrorLookupState> m_error_lookup;
+    std::optional<BBL::PrintParams> plugin_params(const PrintRequest& request) const;
+
     std::shared_ptr<BambuToOpcpAdapter>  m_opcp_adapter;
     std::shared_ptr<CallbackOwnership>   m_callback_ownership;
 };

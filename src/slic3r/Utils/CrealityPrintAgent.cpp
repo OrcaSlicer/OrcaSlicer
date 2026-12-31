@@ -473,49 +473,43 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
     return true;
 }
 
-std::map<std::string, std::string> CrealityPrintAgent::color_matches(const std::string& ams_mapping_info)
+std::map<std::string, std::string> CrealityPrintAgent::color_matches(const PrintRequest& request)
 {
     // Keys are written densely (colorMatch_0..n) so the command builder never drops a mapped
     // tool, while each entry's id carries its own filament's extruder name.
     std::map<std::string, std::string> matches;
-    if (!ams_mapping_info.empty()) {
-        try {
-            const nlohmann::json mapping = nlohmann::json::parse(ams_mapping_info);
-            int next = 0;
-            for (size_t idx = 0; idx < mapping.size(); ++idx) {
-                const int tray = mapping[idx].value("ams", -1);
-                if (tray < 0)
-                    continue;
-                std::string color = mapping[idx].value("targetColor", std::string());
-                if (color.empty())
-                    color = mapping[idx].value("sourceColor", std::string());
-                if (!color.empty() && color[0] != '#')
-                    color.insert(color.begin(), '#');
-                if (color.size() == 9)
-                    color.resize(7); // #RRGGBBAA
-                else if (color.size() == 8 && color[1] == '0')
-                    color = "#" + color.substr(2); // #0RRGGBB
-                const std::string type = mapping[idx].value("filamentType", std::string());
-                // tray is an opcp_slot_key; the firmware counts boxes from 1 and takes 0/0 for the external spool
-                const bool external = tray >= VIRTUAL_TRAY_DEPUTY_ID && tray <= VIRTUAL_TRAY_MAIN_ID;
-                const int  box      = external ? 0 : (tray >> 8) + 1;
-                const int  slot     = external ? 0 : tray & 0xFF;
-                // Creality Print derives the tool name from the 1-based extruder index.
-                const int extruder          = static_cast<int>(idx) + 1;
-                const int box_index         = (extruder - 1) / 4 + 1;
-                const char slot_char        = static_cast<char>('A' + (extruder - 1) % 4);
-                const std::string tool_name = "T" + std::to_string(box_index) + std::string(1, slot_char);
-                matches["colorMatch_" + std::to_string(next++)] =
-                    tool_name + "\t" + type + "\t" + color + "\t" + std::to_string(box) + "\t" + std::to_string(slot);
-            }
-        } catch (const std::exception& e) {
-            BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: cannot parse ams_mapping_info: " << e.what();
-        }
+    // Only a sent plate says which colors its filaments have.
+    if (request.origin != JobOrigin::SlicedPlate)
+        return matches;
+    int next = 0;
+    for (size_t idx = 0; idx < request.filaments.size(); ++idx) {
+        const FilamentAssignment& filament = request.filaments[idx];
+        const int                 tray     = filament_slot_key(request, idx);
+        if (tray < 0)
+            continue;
+        std::string color = filament.target_color.empty() ? filament.source_color.value_or("") : filament.target_color;
+        if (!color.empty() && color[0] != '#')
+            color.insert(color.begin(), '#');
+        if (color.size() == 9)
+            color.resize(7); // #RRGGBBAA
+        else if (color.size() == 8 && color[1] == '0')
+            color = "#" + color.substr(2); // #0RRGGBB
+        // tray is an opcp_slot_key; the firmware counts boxes from 1 and takes 0/0 for the external spool
+        const bool external = tray >= VIRTUAL_TRAY_DEPUTY_ID && tray <= VIRTUAL_TRAY_MAIN_ID;
+        const int  box      = external ? 0 : (tray >> 8) + 1;
+        const int  slot     = external ? 0 : tray & 0xFF;
+        // Creality Print derives the tool name from the 1-based extruder index.
+        const int extruder          = static_cast<int>(idx) + 1;
+        const int box_index         = (extruder - 1) / 4 + 1;
+        const char slot_char        = static_cast<char>('A' + (extruder - 1) % 4);
+        const std::string tool_name = "T" + std::to_string(box_index) + std::string(1, slot_char);
+        matches["colorMatch_" + std::to_string(next++)] =
+            tool_name + "\t" + filament.type + "\t" + color + "\t" + std::to_string(box) + "\t" + std::to_string(slot);
     }
     return matches;
 }
 
-bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+bool CrealityPrintAgent::print_uploaded_file(const PrintRequest& request, const std::string& filename)
 {
     if (device_info.dev_ip.empty()) {
         BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent::print_uploaded_file: no device IP";
@@ -526,7 +520,7 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
     // /printer/gcode/script (which answers 501).
     auto host = make_creality_host(device_info.dev_ip, device_info.api_key);
 
-    std::map<std::string, std::string> extended_info = color_matches(params.ams_mapping_info);
+    std::map<std::string, std::string> extended_info = color_matches(request);
     extended_info["enableSelfTest"] = "0";
 
     wxString error;

@@ -77,16 +77,16 @@ public:
     int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override                                            = 0;
     std::string get_user_selected_machine() override                                                                                    = 0;
     int set_user_selected_machine(std::string dev_id) override                                                                          = 0;
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override = 0;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override                            = 0;
+    int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override = 0;
+    int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override                            = 0;
 
     int set_server_callback(OnServerErrFn fn) override                                                                   = 0;
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override = 0;
-    int start_local_print_with_record(PrintParams params,
+    int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override = 0;
+    int start_local_print_with_record(PrintRequest request,
                                       OnUpdateStatusFn update_fn,
                                       WasCancelledFn cancel_fn,
                                       OnWaitFn wait_fn) override                                                         = 0;
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override            = 0;
+    int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override            = 0;
 
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override                 = 0;
     int set_on_printer_connected_fn(OnPrinterConnectedFn fn) override  = 0;

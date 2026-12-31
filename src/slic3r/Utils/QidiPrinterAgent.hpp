@@ -35,10 +35,9 @@ public:
 
     // Builds the SAVE_VARIABLE lines that turn the printer's Use QIDI Box on or off for the print dialog's mapping
     // and make each T<n> macro load the Box slot picked for filament n.
-    // ams_mapping holds each filament's Box slot, ams_mapping2 the ams_id and slot_id that mark the external spool
-    static std::string build_tool_slot_script(const std::string& ams_mapping, const std::string& ams_mapping2);
+    static std::string build_tool_slot_script(const PrintRequest& request);
     // Builds the body of Moonraker's print start for an uploaded file, naming the plate to print when it is a 3MF
-    static nlohmann::json print_start_request(const PrintParams& params, const std::string& filename);
+    static nlohmann::json print_start_request(const PrintRequest& request, const std::string& filename);
     // True when a preset name without its "@<printer>" suffix is the filament name a Box slot reports (e.g. "QIDI PETG Tough")
     // and the preset's filament_type is the slot's raw type (e.g. "PETG-CF")
     static bool preset_matches_slot(const std::string& preset_name,
@@ -74,7 +73,7 @@ protected:
     // Saves the Box config picked in the print dialog, then starts the print through Moonraker. Only the LAN print
     // path uploads and starts a print; the cloud/record/sdcard variants are inherited and return
     // ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
-    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+    bool print_uploaded_file(const PrintRequest& request, const std::string& filename) override;
     std::string chamber_light() const override { return "output_pin caselight"; }
     DeviceHeater              chamber_heater() const override { return qidi_chamber_heater(); }
     std::vector<DeviceHeater> filament_box_heaters() const override { return {qidi_box_heater()}; }

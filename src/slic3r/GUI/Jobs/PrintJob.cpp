@@ -1,4 +1,5 @@
 #include "PrintJob.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "IPrinterAgent.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
@@ -336,14 +337,14 @@ void PrintJob::process(Ctl &ctl)
         this->task_bed_type = bed_type_to_gcode_string(plate_data.is_valid ? plate_data.bed_type : curr_plate->get_bed_type(true));
     }
 
-    PrintParams params;
+    PrintRequest request;
 
     // local print access
-    params.dev_ip = m_dev_ip;
-    params.use_ssl_for_ftp  = m_local_use_ssl_for_ftp;
-    params.use_ssl_for_mqtt  = m_local_use_ssl;
-    params.username = m_agent->default_lan_username();
-    params.password = m_access_code;
+    request.access.ip           = m_dev_ip;
+    request.access.tls_files    = m_local_use_ssl_for_ftp;
+    request.access.tls_messages = m_local_use_ssl;
+    request.access.user         = m_agent->default_lan_username();
+    request.access.password     = m_access_code;
 
     // check access code and ip address. Agents that upload over HTTP validate the
     // credentials on the real transfer, so the dummy "verify_job" upload would only
@@ -364,12 +365,14 @@ void PrintJob::process(Ctl &ctl)
             }
         }
         {
-            params.dev_id = m_dev_id;
-            params.project_name = "verify_job";
-            params.filename = job_data._temp_path.string();
-            params.connection_type = this->connection_type;
+            PrintRequest check = request;
+            check.action       = JobAction::ConnectionCheck;
+            check.dev_id       = m_dev_id;
+            check.job_name     = "verify_job";
+            check.local_file   = job_data._temp_path.string();
+            check.connection   = printer_connection(this->connection_type);
 
-            result = m_agent->start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr);
+            result = m_agent->start_send_gcode_to_sdcard(check, nullptr, nullptr, nullptr);
 
             ftp_ok = result == 0;
         }
@@ -387,36 +390,36 @@ void PrintJob::process(Ctl &ctl)
             m_job_finished = true;
             return;
         }
-
-        params.project_name = "";
-        params.filename = "";
     }
 
-    params.dev_id               = m_dev_id;
-    params.ftp_folder           = m_ftp_folder;
-    params.filename             = job_data._3mf_path.string();
-    params.config_filename      = job_data._3mf_config_path.string();
-    params.plate_index          = curr_plate_idx;
-    params.task_bed_leveling    = this->task_bed_leveling;
-    params.task_flow_cali       = this->task_flow_cali;
-    params.task_vibration_cali  = this->task_vibration_cali;
-    params.task_layer_inspect   = this->task_layer_inspect;
-    params.task_record_timelapse= this->task_record_timelapse;
-    params.task_timelapse_use_internal = this->task_timelapse_use_internal;
-    params.nozzle_mapping       = this->task_nozzle_mapping;
-    params.ams_mapping          = this->task_ams_mapping;
-    params.ams_mapping2         = this->task_ams_mapping2;
-    params.ams_mapping_info     = this->task_ams_mapping_info;
-    params.nozzles_info         = this->task_nozzles_info;
-    params.connection_type      = this->connection_type;
-    params.task_use_ams         = this->task_use_ams;
-    params.task_bed_type        = this->task_bed_type;
-    params.print_type           = this->m_print_type;
-    params.auto_bed_leveling    = this->auto_bed_leveling;
-    params.auto_flow_cali       = this->auto_flow_cali;
-    params.auto_offset_cali     = this->auto_offset_cali;
-    params.extruder_cali_manual_mode = this->extruder_cali_manual_mode;
-    params.task_ext_change_assist = this->task_ext_change_assist;
+    request.dev_id               = m_dev_id;
+    request.target_folder           = m_ftp_folder;
+    request.local_file             = job_data._3mf_path.string();
+    request.config_file      = job_data._3mf_config_path.string();
+    request.plate          = curr_plate_idx;
+    request.origin               = m_print_type == "from_sdcard_view" ? JobOrigin::PrinterStorage :
+                                   m_is_calibration_task              ? JobOrigin::Calibration :
+                                                                        JobOrigin::SlicedPlate;
+    request.connection = printer_connection(this->connection_type);
+    request.filaments  = this->task_filaments;
+
+    JobOptions& options               = request.options.emplace();
+    options.timelapse                 = this->task_record_timelapse;
+    options.timelapse_internal        = this->task_timelapse_use_internal;
+    options.external_change_assist    = this->task_ext_change_assist;
+    options.bed_leveling              = this->auto_bed_leveling;
+    options.flow_calibration          = this->auto_flow_cali;
+    options.nozzle_offset_calibration = this->auto_offset_cali;
+    options.pressure_advance_mode     = this->extruder_cali_manual_mode;
+
+    request.bambu.bed_leveling   = this->task_bed_leveling;
+    request.bambu.flow_cali      = this->task_flow_cali;
+    request.bambu.vibration_cali = this->task_vibration_cali;
+    request.bambu.layer_inspect  = this->task_layer_inspect;
+    request.bambu.nozzle_mapping = this->task_nozzle_mapping;
+    request.bambu.nozzles_info   = this->task_nozzles_info;
+    request.bambu.use_ams        = this->task_use_ams;
+    request.bambu.bed_type       = this->task_bed_type;
     // Allow disabling the eMMC print path via AppConfig. Plugin 02.03.00.62's
     // eMMC tunnel code hangs indefinitely at the upload phase with some
     // printers (e.g., Bambu H2D), so we default to disabled. Users with
@@ -427,10 +430,10 @@ void PrintJob::process(Ctl &ctl)
         if (v == "0" || v == "false")
             disable_emmc = false;
     }
-    params.try_emmc_print         = this->could_emmc_print && !disable_emmc;
+    request.bambu.try_emmc         = this->could_emmc_print && !disable_emmc;
 
     if (m_print_type == "from_sdcard_view") {
-        params.dst_file = m_dst_path;
+        request.stored_file = m_dst_path;
     }
 
     if (wxGetApp().model().model_info && wxGetApp().model().model_info.get()) {
@@ -438,14 +441,14 @@ void PrintJob::process(Ctl &ctl)
         auto origin_profile_id = model_info->metadata_items.find(BBL_DESIGNER_PROFILE_ID_TAG);
         if (origin_profile_id != model_info->metadata_items.end()) {
             try {
-                params.origin_profile_id    = std::stoi(origin_profile_id->second.c_str());
+                request.bambu.origin_profile_id    = std::stoi(origin_profile_id->second.c_str());
             }
             catch(...) {}
         }
         auto origin_model_id = model_info->metadata_items.find(BBL_DESIGNER_MODEL_ID_TAG);
         if (origin_model_id != model_info->metadata_items.end()) {
             try {
-                params.origin_model_id = origin_model_id->second;
+                request.bambu.origin_model_id = origin_model_id->second;
             }
             catch(...) {}
         }
@@ -453,7 +456,7 @@ void PrintJob::process(Ctl &ctl)
         auto profile_name = model_info->metadata_items.find(BBL_DESIGNER_PROFILE_TITLE_TAG);
         if (profile_name != model_info->metadata_items.end()) {
             try {
-                params.preset_name = profile_name->second;
+                request.bambu.preset_name = profile_name->second;
             }
             catch (...) {}
         }
@@ -468,14 +471,14 @@ void PrintJob::process(Ctl &ctl)
                     for (const char *symbol = unusable_symbols; *symbol != '\0'; ++symbol) { std::replace(mall_model_name.begin(), mall_model_name.end(), *symbol, '_'); }
 
                     std::regex pattern("_+");
-                    params.project_name = std::regex_replace(mall_model_name, pattern, "_");
-                    params.project_name = truncate_string(params.project_name, 100);
+                    request.job_name = std::regex_replace(mall_model_name, pattern, "_");
+                    request.job_name = truncate_string(request.job_name, 100);
                 } catch (...) {}
             }
         }
     }
 
-    params.stl_design_id = 0;
+    request.bambu.stl_design_id = 0;
     if (!wxGetApp().model().stl_design_id.empty()) {
 
         auto country_code = wxGetApp().app_config->get_country_code();
@@ -509,16 +512,16 @@ void PrintJob::process(Ctl &ctl)
             catch (const std::exception&) {
                 stl_design_id = 0;
             }
-            params.stl_design_id = stl_design_id;
+            request.bambu.stl_design_id = stl_design_id;
         }
     }
 
-    if (params.preset_name.empty() && m_print_type == "from_normal") { params.preset_name = wxString::Format("%s_plate_%d", transport_project_name, curr_plate_idx).ToStdString(); }
-    if (params.project_name.empty()) {params.project_name = transport_project_name;}
+    if (request.bambu.preset_name.empty() && m_print_type == "from_normal") { request.bambu.preset_name = wxString::Format("%s_plate_%d", transport_project_name, curr_plate_idx).ToStdString(); }
+    if (request.job_name.empty()) {request.job_name = transport_project_name;}
 
     if (m_is_calibration_task) {
-        params.project_name = transport_project_name;
-        params.origin_model_id = "";
+        request.job_name              = transport_project_name;
+        request.bambu.origin_model_id = "";
     }
 
     wxString error_text;
@@ -740,23 +743,23 @@ void PrintJob::process(Ctl &ctl)
         BOOST_LOG_TRIVIAL(info) << "print_job: try to send with cloud, model is sdcard view";
         ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
         mark_lifecycle_started();
-        result = m_agent->start_sdcard_print(params, update_fn, cancel_fn);
-    } else if (params.connection_type != "lan") {
-        if (params.dev_ip.empty())
-            params.comments = "no_ip";
+        result = m_agent->start_sdcard_print(request, update_fn, cancel_fn);
+    } else if (request.connection != PrinterConnection::Lan) {
+        if (request.access.ip.empty())
+            request.bambu.comments = "no_ip";
         else if (this->cloud_print_only)
-            params.comments = "low_version";
+            request.bambu.comments = "low_version";
         else if (!this->has_sdcard)
-            params.comments = "no_sdcard";
-        else if (params.password.empty())
-            params.comments = "no_password";
+            request.bambu.comments = "no_sdcard";
+        else if (request.access.password.empty())
+            request.bambu.comments = "no_password";
 
 
         //use ftp only
         if (!wxGetApp().app_config->get("lan_mode_only").empty() && wxGetApp().app_config->get("lan_mode_only") == "1") {
 
-            if (params.password.empty() || params.dev_ip.empty()) {
-                error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
+            if (request.access.password.empty() || request.access.ip.empty()) {
+                error_text = wxString::Format(_L("Access code:%s IP address:%s"), request.access.password, request.access.ip);
                 result = BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
             }
             else {
@@ -764,9 +767,9 @@ void PrintJob::process(Ctl &ctl)
                 ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                 is_try_lan_mode = true;
                 mark_lifecycle_started();
-                result = m_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
+                result = m_agent->start_local_print_with_record(request, update_fn, cancel_fn, wait_fn);
                 if (result < 0) {
-                    error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
+                    error_text = wxString::Format(_L("Access code:%s IP address:%s"), request.access.password, request.access.ip);
                     // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: use ftp send print failed";
                 }
@@ -774,22 +777,22 @@ void PrintJob::process(Ctl &ctl)
         }
         else {
             if (!this->cloud_print_only
-                && !params.password.empty()
-                && !params.dev_ip.empty()
+                && !request.access.password.empty()
+                && !request.access.ip.empty()
                 && this->has_sdcard) {
                 // try to send local with record
                 BOOST_LOG_TRIVIAL(info) << "print_job: try to start local print with record";
                 ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                 mark_lifecycle_started();
-                result = m_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
+                result = m_agent->start_local_print_with_record(request, update_fn, cancel_fn, wait_fn);
                 if (result == 0) {
-                    params.comments = "";
+                    request.bambu.comments = "";
                 }
                 else if (result == BAMBU_NETWORK_ERR_PRINT_WR_UPLOAD_FTP_FAILED) {
-                    params.comments = "upload_failed";
+                    request.bambu.comments = "upload_failed";
                 }
                 else {
-                    params.comments = (boost::format("failed(%1%)") % result).str();
+                    request.bambu.comments = (boost::format("failed(%1%)") % result).str();
                 }
                 if (result < 0) {
                     is_try_lan_mode_failed = true;
@@ -799,21 +802,21 @@ void PrintJob::process(Ctl &ctl)
                     // What the local attempt reported does not describe this one's result.
                     error_info_reported = false;
                     // Started was already emitted before the local attempt.
-                    result = m_agent->start_print(params, update_fn, cancel_fn, wait_fn);
+                    result = m_agent->start_print(request, update_fn, cancel_fn, wait_fn);
                 }
             }
             else {
                 BOOST_LOG_TRIVIAL(info) << "print_job: send with cloud";
                 ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
                 mark_lifecycle_started();
-                result = m_agent->start_print(params, update_fn, cancel_fn, wait_fn);
+                result = m_agent->start_print(request, update_fn, cancel_fn, wait_fn);
             }
         }
     } else {
         if (this->could_emmc_print) {
             ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
             mark_lifecycle_started();
-            result = m_agent->start_local_print(params, update_fn, cancel_fn);
+            result = m_agent->start_local_print(request, update_fn, cancel_fn);
         } else {
             switch(this->sdcard_state) {
                 case DevStorage::SdcardState::NO_SDCARD:
@@ -824,7 +827,7 @@ void PrintJob::process(Ctl &ctl)
                         // means the storage is abnormal but can be used option is enabled
                         ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
                         mark_lifecycle_started();
-                        result = m_agent->start_local_print(params, update_fn, cancel_fn);
+                        result = m_agent->start_local_print(request, update_fn, cancel_fn);
                         break;
                     }
                     ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending print job to printer."));
@@ -835,7 +838,7 @@ void PrintJob::process(Ctl &ctl)
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                     mark_lifecycle_started();
-                    result = m_agent->start_local_print(params, update_fn, cancel_fn);
+                    result = m_agent->start_local_print(request, update_fn, cancel_fn);
                     break;
                 default:
                     ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));

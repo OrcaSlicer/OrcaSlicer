@@ -1,4 +1,5 @@
 #include "SendJob.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include <nlohmann/json.hpp>
 #include "bambu_networking.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
@@ -123,7 +124,7 @@ inline std::string get_transform_string(int bytes)
 
 void SendJob::process(Ctl &ctl)
 {
-    PrintParams params;
+    PrintRequest request;
     std::string msg;
     int curr_percent = 10;
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -150,18 +151,19 @@ void SendJob::process(Ctl &ctl)
         // so skip the dummy probe and fall through to the real send. A check-only run
         // (InputIpAddressDialog) must still verify, so it goes through the probe below.
     } else if (m_is_check_mode) {
-        PrintParams verify_params;
-        verify_params.dev_ip           = m_dev_ip;
-        verify_params.username         = agent->default_lan_username();
-        verify_params.password         = m_access_code;
-        verify_params.use_ssl_for_ftp  = m_local_use_ssl_for_ftp;
-        verify_params.use_ssl_for_mqtt = m_local_use_ssl;
-        verify_params.dev_id           = m_dev_id;
-        verify_params.project_name     = "verify_job";
-        verify_params.filename         = job_data._temp_path.string();
-        verify_params.connection_type  = this->connection_type;
+        PrintRequest check;
+        check.action              = JobAction::ConnectionCheck;
+        check.access.ip           = m_dev_ip;
+        check.access.user         = agent->default_lan_username();
+        check.access.password     = m_access_code;
+        check.access.tls_files    = m_local_use_ssl_for_ftp;
+        check.access.tls_messages = m_local_use_ssl;
+        check.dev_id              = m_dev_id;
+        check.job_name            = "verify_job";
+        check.local_file          = job_data._temp_path.string();
+        check.connection          = printer_connection(this->connection_type);
 
-        int verify_result = agent->start_send_gcode_to_sdcard(verify_params, nullptr, nullptr, nullptr);
+        int verify_result = agent->start_send_gcode_to_sdcard(check, nullptr, nullptr, nullptr);
         if (verify_result != 0) {
             BOOST_LOG_TRIVIAL(error) << "send_job: access code / ip verification failed, result = " << verify_result;
             if (m_enter_ip_address_fun_fail) m_enter_ip_address_fun_fail(verify_result);
@@ -225,30 +227,30 @@ void SendJob::process(Ctl &ctl)
     else if (job_data.plate_idx == PLATE_CURRENT_IDX)
         curr_plate_idx = m_plater->get_partplate_list().get_curr_plate_index() + 1;
 
-    params.dev_id               = m_dev_id;
-    params.project_name         = m_project_name + ".gcode.3mf";
-    params.ftp_folder           = m_ftp_folder;
-    params.preset_name          = wxGetApp().preset_bundle->prints.get_selected_preset_name();
+    request.dev_id            = m_dev_id;
+    request.job_name          = m_project_name + ".gcode.3mf";
+    request.target_folder     = m_ftp_folder;
+    request.bambu.preset_name = wxGetApp().preset_bundle->prints.get_selected_preset_name();
 
     if (wxGetApp().plater()->using_exported_file())
-        params.filename = wxGetApp().plater()->get_3mf_filename();
+        request.local_file = wxGetApp().plater()->get_3mf_filename();
     else
-        params.filename = job_data._3mf_path.string();
+        request.local_file = job_data._3mf_path.string();
 
 
-    params.config_filename      = job_data._3mf_config_path.string();
+    request.config_file      = job_data._3mf_config_path.string();
 
-    params.plate_index          = curr_plate_idx;
-    params.ams_mapping          = this->task_ams_mapping;
-    params.connection_type      = this->connection_type;
-    params.task_use_ams         = this->task_use_ams;
+    request.plate         = curr_plate_idx;
+    request.action        = JobAction::Store;
+    request.connection    = printer_connection(this->connection_type);
+    request.bambu.use_ams = this->task_use_ams;
 
     // local print access
-    params.dev_ip = m_dev_ip;
-    params.username = agent->default_lan_username();
-    params.password = m_access_code;
-    params.use_ssl_for_ftp = m_local_use_ssl_for_ftp;
-    params.use_ssl_for_mqtt = m_local_use_ssl;
+    request.access.ip           = m_dev_ip;
+    request.access.user         = agent->default_lan_username();
+    request.access.password     = m_access_code;
+    request.access.tls_files    = m_local_use_ssl_for_ftp;
+    request.access.tls_messages = m_local_use_ssl;
     std::string msg_text;
 
     const int StagePercentPoint[(int)PrintingStageFinished + 1] = {
@@ -269,7 +271,7 @@ void SendJob::process(Ctl &ctl)
     // An Orca printer selected through the Cloud gets the file as a print job does: by way of OrcaCloud.
     DeviceManager* devices            = wxGetApp().getDeviceManager();
     MachineObject* printer            = devices ? devices->get_my_machine(m_dev_id) : nullptr;
-    const bool     through_orca_cloud = printer && printer->effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID && params.connection_type != "lan";
+    const bool     through_orca_cloud = printer && printer->effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID && request.connection != PrinterConnection::Lan;
 
     auto update_fn = [this, &ctl, &error_info_reported, &cloud_error, through_orca_cloud,
         &msg, &curr_percent, StagePercentPoint](int stage, int code, std::string info) {
@@ -362,28 +364,28 @@ void SendJob::process(Ctl &ctl)
 
     if (through_orca_cloud) {
         ctl.update_status(curr_percent, _u8L("Sending the file through OrcaCloud"));
-        result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
-    } else if (params.connection_type != "lan") {
-        if (params.dev_ip.empty())
-            params.comments = "no_ip";
+        result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
+    } else if (request.connection != PrinterConnection::Lan) {
+        if (request.access.ip.empty())
+            request.bambu.comments = "no_ip";
         else if (this->cloud_print_only)
-            params.comments = "low_version";
+            request.bambu.comments = "low_version";
         else if (!this->has_sdcard)
-            params.comments = "no_sdcard";
-        else if (params.password.empty())
-            params.comments = "no_password";
+            request.bambu.comments = "no_sdcard";
+        else if (request.access.password.empty())
+            request.bambu.comments = "no_password";
 
-        if (!params.password.empty()
-            && !params.dev_ip.empty()
+        if (!request.access.password.empty()
+            && !request.access.ip.empty()
             && this->has_sdcard) {
             // try to send local with record
             BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode to printer";
             ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-            result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
+            result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
             if (result == BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED) {
-                params.comments = "upload_failed";
+                request.bambu.comments = "upload_failed";
             } else {
-                params.comments = (boost::format("failed(%1%)") % result).str();
+                request.bambu.comments = (boost::format("failed(%1%)") % result).str();
             }
             if (result < 0) {
                 // try to send with cloud
@@ -403,7 +405,7 @@ void SendJob::process(Ctl &ctl)
                     if(this->has_sdcard) {
                         // means the sdcard is abnormal but can be used option is enabled
                          ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
-                         result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
+                         result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
                         break;
                     }
                     ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending to printer."));
@@ -413,7 +415,7 @@ void SendJob::process(Ctl &ctl)
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-                    result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);       
+                    result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);       
                     break;
                 default:
                     ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));
@@ -482,7 +484,7 @@ void SendJob::process(Ctl &ctl)
         BOOST_LOG_TRIVIAL(error) << "send_job: send ok.";
         // The notice names the file as the printer stores it.
         wxCommandEvent* evt = new wxCommandEvent(m_print_job_completed_id);
-        evt->SetString(from_u8(agent->stored_file_name(params)));
+        evt->SetString(from_u8(agent->stored_file_name(request)));
         wxQueueEvent(m_plater, evt);
         m_job_finished = true;
     }

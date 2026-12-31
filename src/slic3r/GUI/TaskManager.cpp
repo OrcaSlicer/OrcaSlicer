@@ -84,17 +84,17 @@ TaskState parse_task_status(int status)
 
 int TaskStateInfo::g_task_info_id = 0;
 
-TaskStateInfo::TaskStateInfo(PrintParams param)
+TaskStateInfo::TaskStateInfo(PrintRequest request)
     : m_state(TaskState::TS_PENDING)
-    , m_params(param)
+    , m_request(std::move(request))
     , m_sending_percent(0)
     , m_state_changed_fn(nullptr)
     , m_cancel(false)
 {
     task_info_id = ++TaskStateInfo::g_task_info_id;
 
-    this->set_task_name(param.project_name);
-    this->set_device_name(param.dev_name);
+    this->set_task_name(m_request.job_name);
+    this->set_device_name(m_request.dev_name);
 
     cancel_fn = [this]() {
         return m_cancel;
@@ -118,8 +118,8 @@ TaskStateInfo::TaskStateInfo(PrintParams param)
         // multi-printer one, so the same failure is never shown twice.
         if (stage == PrintingStageERROR) {
             if (const auto marked = OrcaCloudPrintError::parse(msg)) {
-                const std::string dev_id      = m_params.dev_id;
-                const std::string device_name = m_params.dev_name.empty() ? m_params.dev_id : m_params.dev_name;
+                const std::string dev_id      = m_request.dev_id;
+                const std::string device_name = m_request.dev_name.empty() ? m_request.dev_id : m_request.dev_name;
                 GUI::wxGetApp().CallAfter([dev_id, device_name, refusal = *marked] {
                     if (GUI::wxGetApp().is_closing())
                         return;
@@ -150,7 +150,7 @@ TaskStateInfo::TaskStateInfo(PrintParams param)
                 95,    // PrintingStageFinished
                 100    // PrintingStageFinished
         };
-        BOOST_LOG_TRIVIAL(trace) << "task_manager: update task, " << m_params.dev_id << ", stage = " << stage << "code = " << code;
+        BOOST_LOG_TRIVIAL(trace) << "task_manager: update task, " << m_request.dev_id << ", stage = " << stage << "code = " << code;
         // update current percnet
         int curr_percent = 0;
         if (stage >= 0 && stage <= (int)PrintingStageFinished) {
@@ -213,15 +213,15 @@ void TaskManager::set_agent(NetworkAgent* agent)
 }
 
 
-int TaskManager::start_print(const std::vector<PrintParams>& params, TaskSettings* settings)
+int TaskManager::start_print(const std::vector<PrintRequest>& requests, TaskSettings* settings)
 {
-    BOOST_LOG_TRIVIAL(info) << "task_manager: start_print size = " << params.size();
+    BOOST_LOG_TRIVIAL(info) << "task_manager: start_print size = " << requests.size();
     TaskManager::MaxSendingAtSameTime = settings->max_sending_at_same_time;
     TaskManager::SendingInterval = settings->sending_interval;
     m_map_mutex.lock();
     TaskGroup task_group(*settings);
-    task_group.tasks.reserve(params.size());
-    for (auto it = params.begin(); it != params.end(); it++) {
+    task_group.tasks.reserve(requests.size());
+    for (auto it = requests.begin(); it != requests.end(); it++) {
         TaskStateInfo* new_item = new TaskStateInfo(*it);
         task_group.append(new_item);
     }
@@ -230,7 +230,7 @@ int TaskManager::start_print(const std::vector<PrintParams>& params, TaskSetting
     return 0;
 }
 
-static int start_print_test(PrintParams& params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+static int start_print_test(PrintRequest& request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     int tick = 2;
     for (int i = 0; i < 100 * tick; i++) {
@@ -267,15 +267,15 @@ int TaskManager::schedule(TaskStateInfo* task)
     assert(task->state() == TaskState::TS_PENDING);
     task->set_state(TaskState::TS_SENDING);
 
-    BOOST_LOG_TRIVIAL(trace) << "task_manager: schedule a task to dev_id = " << task->params().dev_id;
+    BOOST_LOG_TRIVIAL(trace) << "task_manager: schedule a task to dev_id = " << task->request().dev_id;
     boost::thread* new_sending_thread = new boost::thread();
     *new_sending_thread = Slic3r::create_thread(
         [this, task] {
             // Keep both lifecycle callbacks on this per-task worker thread. Plugin observers can
             // therefore associate Started and Finished for one task with a single execution context.
             LifecycleEventContext start_ctx;
-            start_ctx.name = task->params().project_name;
-            start_ctx.device_id = task->params().dev_id;
+            start_ctx.name = task->request().job_name;
+            start_ctx.device_id = task->request().dev_id;
             start_ctx.job_id = std::to_string(task->task_info_id);
             start_ctx.source = "task_manager";
             fire_lifecycle_event(LifecycleEvent::PrintJobStarted, start_ctx);
@@ -290,9 +290,9 @@ int TaskManager::schedule(TaskStateInfo* task)
                 try {
 // DEBUG FOR TEST
 #if 0
-                    result = start_print_test(task->get_params(), task->update_status_fn, task->cancel_fn, task->wait_fn);
+                    result = start_print_test(task->get_request(), task->update_status_fn, task->cancel_fn, task->wait_fn);
 #else
-                    result = agent->start_print(task->get_params(), task->update_status_fn, task->cancel_fn, task->wait_fn);
+                    result = agent->start_print(task->get_request(), task->update_status_fn, task->cancel_fn, task->wait_fn);
 #endif
                 } catch (const std::exception& ex) {
                     BOOST_LOG_TRIVIAL(error) << "task_manager: start_print threw: " << ex.what();
@@ -314,8 +314,8 @@ int TaskManager::schedule(TaskStateInfo* task)
             }
 
             LifecycleEventContext finish_ctx;
-            finish_ctx.name = task->params().project_name;
-            finish_ctx.device_id = task->params().dev_id;
+            finish_ctx.name = task->request().job_name;
+            finish_ctx.device_id = task->request().dev_id;
             finish_ctx.job_id = std::to_string(task->task_info_id);
             finish_ctx.source = "task_manager";
             finish_ctx.code = result == 0 ? LifecycleEvtCode::Ok :
@@ -438,7 +438,7 @@ std::map<std::string, TaskStateInfo> TaskManager::get_task_list(int curr_page, i
                     if (hit.contains("deviceName"))
                         task_info.set_device_name(hit["deviceName"].get<std::string>());
                     if (hit.contains("deviceId"))
-                        task_info.params().dev_id = hit["deviceId"].get<std::string>();
+                        task_info.request().dev_id = hit["deviceId"].get<std::string>();
                     if (hit.contains("id"))
                         task_info.set_job_id(std::to_string(hit["id"].get<int64_t>()));
                     if (hit.contains("status"))
@@ -469,7 +469,7 @@ TaskState TaskManager::query_task_state(std::string dev_id)
     m_map_mutex.lock();
     for (auto& task_group : m_cache_map) {
         for (auto it = task_group.tasks.begin(); it != task_group.tasks.end(); it++) {
-            if ((*it)->params().dev_id == dev_id) {
+            if ((*it)->request().dev_id == dev_id) {
                 if ((*it)->state() == TS_SENDING) {
                     m_map_mutex.unlock();
                     return TS_SENDING;

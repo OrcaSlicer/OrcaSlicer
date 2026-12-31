@@ -194,39 +194,24 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
     return dispatch_filament_fetch(sync_mode, std::move(work));
 }
 
-std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapping, const std::string& ams_mapping2)
+std::string QidiPrinterAgent::build_tool_slot_script(const PrintRequest& request)
 {
     // The firmware has value_t0 to value_t15 and slots 0 to 15
     constexpr int slot_count = 16;
 
-    // One entry per filament: its Box slot key, negative when no slot was chosen.
-    // The print dialog writes -1 for the external spool too, so ams_mapping2 tells it apart:
-    // {"ams_id": 255 or 254, "slot_id": 0} is the external spool, {"ams_id": 255, "slot_id": 255} no choice
-    const auto mapping  = nlohmann::json::parse(ams_mapping, nullptr, false);
-    const auto mapping2 = nlohmann::json::parse(ams_mapping2, nullptr, false);
-    if (!mapping.is_array()) {
-        return {};
-    }
-    auto is_external_spool = [&](int filament) {
-        if (!mapping2.is_array() || filament >= int(mapping2.size()) || !mapping2[filament].is_object()) {
-            return false;
-        }
-        const auto ams_id  = mapping2[filament].value("ams_id", nlohmann::json());
-        const auto slot_id = mapping2[filament].value("slot_id", nlohmann::json());
-        return ams_id.is_number_integer() && devPrinterUtil::IsVirtualSlot(ams_id.get<int>()) && slot_id == 0;
+    // On the external spool: a holder's slot 0, whatever key a page of its own numbering gives it.
+    const auto is_external_spool = [&request](int filament) {
+        const std::optional<FilamentSlot>& slot = request.filaments[filament].slot;
+        return slot && devPrinterUtil::IsVirtualSlot(slot->ams_id) && slot->slot_id == 0;
     };
 
     std::string slot_lines;
     bool        uses_external_spool = false;
-    for (int filament = 0; filament < int(mapping.size()) && filament < slot_count; ++filament) {
-        if (!mapping[filament].is_number_integer()) {
-            continue;
-        }
+    for (int filament = 0; filament < int(request.filaments.size()) && filament < slot_count; ++filament) {
         // An opcp_slot_key, where the firmware counts its slots through the four-slot Boxes
-        const int key  = mapping[filament].get<int>();
+        const int key  = filament_slot_key(request, filament);
         const int slot = (key >> 8) * 4 + (key & 0xFF);
         if (key < 0 || (key & 0xFF) >= 4 || slot >= slot_count) {
-            // Calibration prints keep the external spool's tray id (254 or 255) in ams_mapping
             uses_external_spool = uses_external_spool || devPrinterUtil::IsVirtualSlot(key) || is_external_spool(filament);
             continue;
         }
@@ -250,25 +235,26 @@ std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapp
     return script;
 }
 
-bool QidiPrinterAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+bool QidiPrinterAgent::print_uploaded_file(const PrintRequest& request, const std::string& filename)
 {
     const ConnectionSettings connection = get_connection_settings();
-    const std::string script = build_tool_slot_script(params.ams_mapping, params.ams_mapping2);
+    const std::string script = build_tool_slot_script(request);
     if (!script.empty() && !send_gcode_sync(connection.dev_id, script)) {
         return false;
     }
 
     // On the X-Max 4 and Q2, Klipper only opens the copy Moonraker's print start makes, so SDCARD_PRINT_FILE can't find the upload
     std::string response;
-    return send_jsonrpc_command(connection, print_start_request(params, filename), response);
+    return send_jsonrpc_command(connection, print_start_request(request, filename), response);
 }
-nlohmann::json QidiPrinterAgent::print_start_request(const PrintParams& params, const std::string& filename)
+
+nlohmann::json QidiPrinterAgent::print_start_request(const PrintRequest& request, const std::string& filename)
 {
-    nlohmann::json request{{"filename", filename}};
+    nlohmann::json body{{"filename", filename}};
     // Qidi's Moonraker prints Metadata/plate_<plateindex>.gcode from a 3MF, defaulting to plate 1
     if (boost::iends_with(filename, ".3mf"))
-        request["plateindex"] = std::to_string(params.plate_index);
-    return request;
+        body["plateindex"] = std::to_string(request.plate);
+    return body;
 }
 
 bool QidiPrinterAgent::fetch_slot_info(const ConnectionSettings& connection,

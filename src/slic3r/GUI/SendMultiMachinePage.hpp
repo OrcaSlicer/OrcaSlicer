@@ -2,6 +2,7 @@
 #define slic3r_SendMultiMachinePage_hpp_
 
 #include "GUI_Utils.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "MultiMachine.hpp"
 #include "DeviceManager.hpp"
@@ -189,11 +190,13 @@ public:
     void on_send(wxCommandEvent& event);
     bool Show(bool show);
 
-    PrintParams request_params(MachineObject* obj);
+    PrintRequest print_request(MachineObject* obj);
 
-    // `obj` is the printer the mapping goes to: an OPCP printer also gets each mapped filament's tool.
-    bool get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info,
-                                const MachineObject* obj = nullptr);
+    // Fills the request's filaments and their old slot keys from the mapping shown. `obj` is the printer
+    // it goes to: an OPCP printer also gets each mapped filament's tool.
+    void map_filaments(PrintRequest& request, const MachineObject* obj);
+    // The same for a print from the external spool.
+    void map_filaments_to_external_spool(PrintRequest& request);
     wxBoxSizer* create_item_title(wxString title, wxWindow* parent, wxString tooltip);
     wxBoxSizer* create_item_checkbox(wxString title, wxWindow* parent, wxString tooltip, int padding_left, std::string param);
     wxBoxSizer* create_item_input(wxString str_before, wxString str_after, wxWindow* parent, wxString tooltip, std::string param);

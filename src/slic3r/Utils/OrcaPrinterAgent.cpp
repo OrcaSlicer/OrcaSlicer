@@ -165,10 +165,10 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
 // refuse to start a name with whitespace, ';', '#', '*' or '\' (OPCP 07, The gcodes root), and '/' would
 // make a folder, so each becomes '_'. Must be a pure function of params, so that an upload and its start
 // agree.
-std::string stored_name(const PrintParams& params, const std::string& local_path, const char* ending)
+std::string stored_name(const PrintRequest& request, const std::string& local_path, const char* ending)
 {
-    std::string name = params.project_name.empty() ? fs::path(local_path).filename().string() :
-                                                     fs::path(params.project_name).filename().string();
+    std::string name = request.job_name.empty() ? fs::path(local_path).filename().string() :
+                                                     fs::path(request.job_name).filename().string();
     for (const char* known : {".gcode.3mf", ".3mf", ".gcode"})
         if (boost::iends_with(name, known)) {
             name.erase(name.size() - std::strlen(known));
@@ -186,17 +186,17 @@ std::string stored_name(const PrintParams& params, const std::string& local_path
 
 // The local file a job uploads: the sliced project the print dialog exported for the plate, which
 // the printer and the Cloud store as a `.gcode.3mf`, or a plain G-code such as the connectivity
-// check's (OPCP 07, File types). params.dst_file names a file already on the printer instead.
-std::string resolve_local_job_path(const PrintParams& params) { return params.dst_file.empty() ? params.filename : params.dst_file; }
+// check's (OPCP 07, File types). request.stored_file names a file already on the printer instead.
+std::string resolve_local_job_path(const PrintRequest& request) { return request.stored_file.empty() ? request.local_file : request.stored_file; }
 
 bool is_project_file(const std::string& path) { return boost::iends_with(path, ".3mf"); }
 
 // The name a job is stored as, which its start names: `<name>.gcode.3mf` for a sliced project,
 // `<name>.gcode` for plain G-code.
-std::string remote_job_name(const PrintParams& params)
+std::string remote_job_name(const PrintRequest& request)
 {
-    const std::string local_path = resolve_local_job_path(params);
-    return stored_name(params, local_path, is_project_file(local_path) ? ".gcode.3mf" : ".gcode");
+    const std::string local_path = resolve_local_job_path(request);
+    return stored_name(request, local_path, is_project_file(local_path) ? ".gcode.3mf" : ".gcode");
 }
 
 // The http origin of the printer's file transfers, derived from the live LAN MQTT session
@@ -2227,38 +2227,38 @@ static void report_cloud_print_error(const OnUpdateStatusFn& update_fn, const Cl
 
 // Puts the job on the printer through the Cloud, then starts it with the command a LAN print sends, so the
 // plate, the filament mapping and the job options mean the same on both routes.
-int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
+int OrcaPrinterAgent::start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
 {
-    const int result = print_through_cloud(params, update_fn, cancel_fn);
-    release_cloud_printer(params.dev_id);
+    const int result = print_through_cloud(request, update_fn, cancel_fn);
+    release_cloud_printer(request.dev_id);
     return result;
 }
 
-int OrcaPrinterAgent::print_through_cloud(PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
+int OrcaPrinterAgent::print_through_cloud(PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
 {
     // A mapping the printer does not take would fail the start, so it is refused before the upload.
-    await_cloud_manifest(params.dev_id, update_fn, cancel_fn);
-    if (!build_filament_mapping(params.ams_mapping2).empty() && !supports_feature(params.dev_id, "filament_mapping")) {
+    await_cloud_manifest(request.dev_id, update_fn, cancel_fn);
+    if (!build_filament_mapping(request.filaments).empty() && !supports_feature(request.dev_id, "filament_mapping")) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped cloud print, the printer does not advertise filament_mapping";
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
-    if (const int result = store_through_cloud(params, update_fn, cancel_fn); result != BAMBU_NETWORK_SUCCESS)
+    if (const int result = store_through_cloud(request, update_fn, cancel_fn); result != BAMBU_NETWORK_SUCCESS)
         return result;
 
     // The user can select another printer during the upload, which forgets this one's manifest.
-    await_cloud_manifest(params.dev_id, update_fn, cancel_fn);
-    params.connection_type = "cloud";
-    OrcaCloudFetchFrames::Watch frames(*m_cloud_fetches, params.dev_id);
+    await_cloud_manifest(request.dev_id, update_fn, cancel_fn);
+    request.connection = PrinterConnection::Cloud;
+    OrcaCloudFetchFrames::Watch frames(*m_cloud_fetches, request.dev_id);
     std::string                 sequence_id;
-    const int                   result = start_stored_file(params, update_fn, cancel_fn, sequence_id);
-    if (result != BAMBU_NETWORK_SUCCESS || get_user_selected_machine() == params.dev_id)
+    const int                   result = start_stored_file(request, update_fn, cancel_fn, sequence_id);
+    if (result != BAMBU_NETWORK_SUCCESS || get_user_selected_machine() == request.dev_id)
         return result;
 
     // The Device tab tells a refused start of the selected printer. Of any other printer only this job
     // hears, so it waits for the reply.
     const auto reply = frames.next(sequence_id, COMMAND_REPLY_TIMEOUT);
     if (reply && reply->stored && !*reply->stored) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the start was refused dev_id=" << params.dev_id
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the start was refused dev_id=" << request.dev_id
                                    << " reason=" << redact_diagnostic_field(reply->reason);
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
@@ -2290,7 +2290,7 @@ void OrcaPrinterAgent::release_cloud_printer(const std::string& dev_id)
     forget_device_capabilities(dev_id); // nothing keeps it current without a subscription
 }
 
-int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
+int OrcaPrinterAgent::store_through_cloud(const PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
 {
     const auto cancelled = [&cancel_fn] { return cancel_fn && cancel_fn(); };
     const auto update    = [&update_fn](int stage, int code, const char* info) {
@@ -2302,10 +2302,10 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
         return BAMBU_NETWORK_ERR_CANCELED;
 
     auto* cloud = get_orca_cloud_agent();
-    if (!cloud || params.dev_id.empty())
+    if (!cloud || request.dev_id.empty())
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
 
-    const std::string         local_path = resolve_local_job_path(params);
+    const std::string         local_path = resolve_local_job_path(request);
     boost::system::error_code ec;
     if (!fs::is_regular_file(local_path, ec)) {
         BOOST_LOG_TRIVIAL(error) << "OrcaPrinterAgent: job file does not exist: " << local_path;
@@ -2315,32 +2315,32 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
 
     // The printer's reply comes on the account's session, which must watch the printer before the Cloud
     // tells it to download: the Cloud repeats nothing.
-    if (!watch_cloud_printer(params.dev_id, update_fn, cancel_fn)) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no cloud session to send a job over dev_id=" << params.dev_id;
+    if (!watch_cloud_printer(request.dev_id, update_fn, cancel_fn)) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no cloud session to send a job over dev_id=" << request.dev_id;
         return cancelled() ? BAMBU_NETWORK_ERR_CANCELED : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
     }
-    OrcaCloudFetchFrames::Watch frames(*m_cloud_fetches, params.dev_id);
+    OrcaCloudFetchFrames::Watch frames(*m_cloud_fetches, request.dev_id);
 
-    const std::string name   = remote_job_name(params);
-    const StoredFile  before = read_stored_file(params.dev_id, name);
+    const std::string name   = remote_job_name(request);
+    const StoredFile  before = read_stored_file(request.dev_id, name);
     if (cancelled())
         return BAMBU_NETWORK_ERR_CANCELED;
 
     update(PrintingStageUpload, 0, "Uploading...");
     std::string       job_id;
     CloudRequestError error;
-    int result = cloud->upload_gcode_via_cloud(params.dev_id, local_path, name, &job_id, update_fn, cancel_fn, &error);
+    int result = cloud->upload_gcode_via_cloud(request.dev_id, local_path, name, &job_id, update_fn, cancel_fn, &error);
     if (result == BAMBU_NETWORK_SUCCESS && cancelled())
         return BAMBU_NETWORK_ERR_CANCELED;
     std::string sequence_id;
     if (result == BAMBU_NETWORK_SUCCESS)
-        result = cloud->store_cloud_print_job(params.dev_id, job_id, name, &sequence_id, &error);
+        result = cloud->store_cloud_print_job(request.dev_id, job_id, name, &sequence_id, &error);
     if (result != BAMBU_NETWORK_SUCCESS) {
         report_cloud_print_error(update_fn, error);
         return result;
     }
 
-    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: waiting for the printer to store " << name << " dev_id=" << params.dev_id
+    BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: waiting for the printer to store " << name << " dev_id=" << request.dev_id
                             << " sequence_id=" << sequence_id;
     update(PrintingStageWaiting, 0, "");
     const auto started  = std::chrono::steady_clock::now();
@@ -2350,7 +2350,7 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
             return BAMBU_NETWORK_ERR_CANCELED;
         // Selecting another printer ends the subscription that this job's reports come by.
         if (OrcaMqttConnection* conn = cloud->get_mqtt_connection())
-            conn->subscribe(params.dev_id);
+            conn->subscribe(request.dev_id);
         if (const auto frame = frames.next(sequence_id, std::chrono::milliseconds(250))) {
             heard_at = std::chrono::steady_clock::now();
             if (!frame->stored) {
@@ -2369,14 +2369,14 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
         // The session can drop and miss the reply, so a printer that has gone quiet is asked for the file.
         if (before.known && std::chrono::steady_clock::now() - heard_at >= m_cloud_fetch_silence) {
             heard_at            = std::chrono::steady_clock::now();
-            const StoredFile now = read_stored_file(params.dev_id, name);
+            const StoredFile now = read_stored_file(request.dev_id, name);
             if (now.exists && now.size == file_size && (!before.exists || now.modified != before.modified)) {
                 BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: the printer holds " << name << "; its reply was missed";
                 return BAMBU_NETWORK_SUCCESS;
             }
         }
     }
-    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no reply to the download of " << name << " dev_id=" << params.dev_id;
+    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no reply to the download of " << name << " dev_id=" << request.dev_id;
     return ORCA_NETWORK_ERR_CLOUD_FETCH_TIMEOUT;
 }
 
@@ -2415,7 +2415,7 @@ bool OrcaPrinterAgent::watch_cloud_printer(const std::string& dev_id, const OnUp
     return wait_for_cloud_session(std::chrono::seconds(30), update_fn, cancel_fn) && cloud->get_mqtt_connection()->subscribe(dev_id);
 }
 
-int OrcaPrinterAgent::start_local_print_with_record(PrintParams /*params*/,
+int OrcaPrinterAgent::start_local_print_with_record(PrintRequest /*request*/,
                                                     OnUpdateStatusFn /*update_fn*/,
                                                     WasCancelledFn /*cancel_fn*/,
                                                     OnWaitFn /*wait_fn*/)
@@ -2793,10 +2793,6 @@ FileCommandAnswer file_command_answer(const char* what, std::optional<nlohmann::
     return {BAMBU_NETWORK_SUCCESS, std::move(reply)};
 }
 
-// True for the connectivity check's upload: every caller names it "verify_job" (the print and
-// send jobs, the multi-machine send, and adding a printer by address).
-bool is_connectivity_check(const PrintParams& params) { return params.project_name == "verify_job"; }
-
 } // namespace
 
 // Upload one G-code file to the printer's `gcodes` root. Through the Cloud the printer downloads it from
@@ -2804,21 +2800,21 @@ bool is_connectivity_check(const PrintParams& params) { return params.project_na
 // on the printer's LAN session, then the upload's create, PUT and commit over HTTP (OPCP 07,
 // Uploading a file). No print is started here; the caller issues print.gcode_file over MQTT
 // separately (start_sdcard_print).
-int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
+int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintRequest request,
                                                  OnUpdateStatusFn update_fn,
                                                  WasCancelledFn cancel_fn,
                                                  OnWaitFn /*wait_fn*/)
 {
-    if (params.connection_type == "cloud") {
-        const int result = store_through_cloud(params, update_fn, cancel_fn);
-        release_cloud_printer(params.dev_id);
+    if (request.connection == PrinterConnection::Cloud) {
+        const int result = store_through_cloud(request, update_fn, cancel_fn);
+        release_cloud_printer(request.dev_id);
         return result;
     }
 
     if (update_fn)
         update_fn(PrintingStageCreate, 0, "Preparing...");
 
-    const std::string local_path = resolve_local_job_path(params);
+    const std::string local_path = resolve_local_job_path(request);
     const fs::path source(local_path);
     boost::system::error_code ec;
     if (!fs::exists(source, ec) || !fs::is_regular_file(source, ec)) {
@@ -2847,17 +2843,17 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     }
 
     std::string origin;
-    if (!resolve_upload_origin(params.dev_ip, session_dev_id, session_url, params.dev_id, origin)) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no upload endpoint for the requested printer dev_id=" << params.dev_id
-                                   << " dev_ip=" << params.dev_ip << " session_dev_id=" << session_dev_id;
+    if (!resolve_upload_origin(request.access.ip, session_dev_id, session_url, request.dev_id, origin)) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: no upload endpoint for the requested printer dev_id=" << request.dev_id
+                                   << " dev_ip=" << request.access.ip << " session_dev_id=" << session_dev_id;
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     }
 
     OrcaFileApiTarget target;
     target.base        = origin;
-    target.access_code = normalize_access_code(params.password);
+    target.access_code = normalize_access_code(request.access.password);
 
-    const std::string upload_name = remote_job_name(params);
+    const std::string upload_name = remote_job_name(request);
     BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: uploading " << local_path << " -> " << origin << " as " << upload_name
                             << " (" << file_size << " bytes)";
 
@@ -2870,12 +2866,12 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
     // A job needs room on the printer, and an unknown free space fails closed, as for a printer
     // without room. The 16 bytes of the connectivity check (OPCP 07, Connectivity check upload) go
     // without it, since that check also runs for a printer added by address, before any session exists.
-    if (!is_connectivity_check(params)) {
+    if (request.action != JobAction::ConnectionCheck) {
         std::uint64_t free_bytes = 0;
-        if (!read_free_space(params.dev_id, free_bytes, update_fn, cancel_fn)) {
+        if (!read_free_space(request.dev_id, free_bytes, update_fn, cancel_fn)) {
             if (cancel_fn && cancel_fn())
                 return BAMBU_NETWORK_ERR_CANCELED;
-            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the printer's free space is unknown, not uploading dev_id=" << params.dev_id;
+            BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the printer's free space is unknown, not uploading dev_id=" << request.dev_id;
             return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
         }
         if (file_size > free_bytes) {
@@ -3804,59 +3800,34 @@ int OrcaPrinterAgent::remove_printer_directory(const std::string& dev_id, const 
 }
 
 // Upload the sliced G-code, then start it: the LAN "print now" path.
-int OrcaPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int OrcaPrinterAgent::start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
 
-    const int upload_rc = start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
+    const int upload_rc = start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
     if (upload_rc != BAMBU_NETWORK_SUCCESS)
         return upload_rc;
 
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
 
-    return start_sdcard_print(params, update_fn, cancel_fn);
+    return start_sdcard_print(request, update_fn, cancel_fn);
 }
 
-// Serialize PrintParams::ams_mapping2 (the dialog's mapping_v1_json, one entry per logical
-// filament in preset order) into the print.gcode_file `filament_mapping` array. The array
-// position becomes `filament_index`; {255,255} (unmatched/unused) is dropped. Returns an
-// empty array when nothing usable remains so the caller can omit the field entirely.
-nlohmann::json OrcaPrinterAgent::build_filament_mapping(const std::string& ams_mapping2)
+// The print start's `filament_mapping` array: one entry per mapped filament, whose position in the
+// project becomes `filament_index`. Empty when no filament is mapped, so the caller can omit the field.
+nlohmann::json OrcaPrinterAgent::build_filament_mapping(const std::vector<FilamentAssignment>& filaments)
 {
     nlohmann::json mapping = nlohmann::json::array();
-    if (ams_mapping2.empty())
-        return mapping;
-
-    const nlohmann::json parsed = nlohmann::json::parse(ams_mapping2, nullptr, false);
-    if (parsed.is_discarded() || !parsed.is_array()) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: ams_mapping2 is not a JSON array; not sending filament_mapping";
-        return mapping;
-    }
-
-    for (std::size_t i = 0; i < parsed.size(); ++i) {
-        const nlohmann::json& entry = parsed[i];
-        if (!entry.is_object())
+    for (std::size_t i = 0; i < filaments.size(); ++i) {
+        const std::optional<FilamentSlot>& slot = filaments[i].slot;
+        if (!slot)
             continue;
-        const auto ams_id_it  = entry.find("ams_id");
-        const auto slot_id_it = entry.find("slot_id");
-        if (ams_id_it == entry.end() || slot_id_it == entry.end())
-            continue;
-        if (!ams_id_it->is_number_integer() || !slot_id_it->is_number_integer())
-            continue;
-
-        const int ams_id  = ams_id_it->get<int>();
-        const int slot_id = slot_id_it->get<int>();
-        if (ams_id == 255 && slot_id == 255)
-            continue;
-
-        nlohmann::json item = {{"filament_index", static_cast<int>(i)}, {"ams_id", ams_id}, {"slot_id", slot_id}};
-        // The tool that prints the filament, which the send dialog writes for an OPCP printer; the
-        // printer refuses an entry whose slot cannot reach it.
-        if (const auto tool_it = entry.find("extruder_id"); tool_it != entry.end() && tool_it->is_number_integer() &&
-            tool_it->get<int>() >= 0 && tool_it->get<int>() <= 14)
-            item["extruder_id"] = tool_it->get<int>();
+        nlohmann::json item = {{"filament_index", static_cast<int>(i)}, {"ams_id", slot->ams_id}, {"slot_id", slot->slot_id}};
+        // The printer refuses an entry whose slot cannot reach the tool that prints the filament.
+        if (slot->tool && *slot->tool >= 0 && *slot->tool <= 14)
+            item["extruder_id"] = *slot->tool;
         mapping.push_back(std::move(item));
     }
     return mapping;
@@ -3895,31 +3866,31 @@ nlohmann::json OrcaPrinterAgent::build_project_file_payload(const std::string& s
 
 // A print from the send dialog carries the options the dialog showed, each while the manifest offers it at
 // that value; the dialog marks a calibration it did not show -1. A print started elsewhere, such as from the
-// Storage tab, has no print_type and carries none, so the printer prints by its own settings (OPCP 07, Job
+// Storage tab, has no options and carries none, so the printer prints by its own settings (OPCP 07, Job
 // options).
-nlohmann::json OrcaPrinterAgent::job_options(const std::string& dev_id, const PrintParams& params) const
+nlohmann::json OrcaPrinterAgent::job_options(const std::string& dev_id, const PrintRequest& request) const
 {
     nlohmann::json options = nlohmann::json::object();
-    if (params.print_type.empty())
+    if (!request.options)
         return options;
-    read_capabilities(dev_id, [&params, &options](const OrcaDeviceCapabilities& capabilities) {
+    read_capabilities(dev_id, [&job = *request.options, &options](const OrcaDeviceCapabilities& capabilities) {
         if (capabilities.timelapse)
-            options["timelapse"] = params.task_record_timelapse;
+            options["timelapse"] = job.timelapse;
         auto level = [&options](const char* field, int value, int offered) {
             if (offered > 0 && value >= 0 && value <= offered)
                 options[field] = value;
         };
-        level("auto_bed_leveling", params.auto_bed_leveling, capabilities.bed_leveling);
-        level("extrude_cali_flag", params.auto_flow_cali, capabilities.pa_calibration);
-        level("nozzle_offset_cali", params.auto_offset_cali, capabilities.nozzle_offset_calibration);
+        level("auto_bed_leveling", job.bed_leveling, capabilities.bed_leveling);
+        level("extrude_cali_flag", job.flow_calibration, capabilities.pa_calibration);
+        level("nozzle_offset_cali", job.nozzle_offset_calibration, capabilities.nozzle_offset_calibration);
         if (capabilities.pa_profile_mode) {
-            if (params.extruder_cali_manual_mode == 0)
+            if (job.pressure_advance_mode == 0)
                 options["pa_profile_mode"] = "shared";
-            else if (params.extruder_cali_manual_mode == 1)
+            else if (job.pressure_advance_mode == 1)
                 options["pa_profile_mode"] = "per_nozzle";
         }
         if (capabilities.external_change_assist)
-            options["external_change_assist"] = params.task_ext_change_assist;
+            options["external_change_assist"] = job.external_change_assist;
     });
     return options;
 }
@@ -3969,35 +3940,35 @@ bool OrcaPrinterAgent::wait_for_session(const std::function<std::shared_ptr<Orca
     }
 }
 
-std::string OrcaPrinterAgent::stored_file_name(const PrintParams& params) const
+std::string OrcaPrinterAgent::stored_file_name(const PrintRequest& request) const
 {
-    return remote_job_name(params);
+    return remote_job_name(request);
 }
 
 // Starts a file that lives on the printer: one plate of a sliced project with print.project_file, or a
 // plain G-code with print.gcode_file (OPCP 07, Starting a print). The job's progress arrives as
 // print.push_status, which the GUI already reads.
 
-int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int OrcaPrinterAgent::start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     std::string sequence_id;
-    return start_stored_file(params, update_fn, cancel_fn, sequence_id);
+    return start_stored_file(request, update_fn, cancel_fn, sequence_id);
 }
 
-int OrcaPrinterAgent::start_stored_file(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
+int OrcaPrinterAgent::start_stored_file(const PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
                                         std::string& sequence_id)
 {
-    if (params.dev_id.empty()) {
+    if (request.dev_id.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print rejected missing dev_id";
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
     }
     if (cancel_fn && cancel_fn())
         return BAMBU_NETWORK_ERR_CANCELED;
 
-    // dst_file, when set, names a file already on the printer (print-from-SD flow);
+    // stored_file, when set, names a file already on the printer (print-from-SD flow);
     // otherwise start what start_send_gcode_to_sdcard just uploaded to `gcodes`.
     // Keep the gcodes-relative path with subfolders preserved, minus a leading '/'.
-    std::string target = params.dst_file.empty() ? remote_job_name(params) : params.dst_file;
+    std::string target = request.stored_file.empty() ? remote_job_name(request) : request.stored_file;
     if (!target.empty() && target.front() == '/')
         target.erase(target.begin());
 
@@ -4005,9 +3976,9 @@ int OrcaPrinterAgent::start_stored_file(const PrintParams& params, const OnUpdat
     // advertise filament_mapping: the GUI send gates make this visible first, and
     // this is the defensive gate for callers that bypass them (calibration,
     // plugin). Never start a mapped print with the map silently dropped.
-    const nlohmann::json filament_mapping = build_filament_mapping(params.ams_mapping2);
+    const nlohmann::json filament_mapping = build_filament_mapping(request.filaments);
     if (!filament_mapping.empty()) {
-        if (!supports_feature(params.dev_id, "filament_mapping")) {
+        if (!supports_feature(request.dev_id, "filament_mapping")) {
             BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped print, connector does not advertise filament_mapping";
             return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
         }
@@ -4016,8 +3987,8 @@ int OrcaPrinterAgent::start_stored_file(const PrintParams& params, const OnUpdat
 
     // A project names its plate by the plate's own number, which the exported archive keeps; a stored
     // project without one prints its first plate.
-    const int            plate   = params.plate_index > 0 ? params.plate_index : 1;
-    const nlohmann::json options = job_options(params.dev_id, params);
+    const int            plate   = request.plate > 0 ? request.plate : 1;
+    const nlohmann::json options = job_options(request.dev_id, request);
     sequence_id                  = next_command_sequence_id();
     nlohmann::json       j       = boost::iends_with(target, ".gcode.3mf") ?
                                        build_project_file_payload(sequence_id, target, plate, filament_mapping, options) :
@@ -4026,22 +3997,22 @@ int OrcaPrinterAgent::start_stored_file(const PrintParams& params, const OnUpdat
     if (update_fn)
         update_fn(PrintingStageSending, 0, "Starting print...");
 
-    const bool is_lan = params.connection_type == "lan";
+    const bool is_lan = request.connection == PrinterConnection::Lan;
     // A long upload over a slow link can starve the session's pings, so it may
     // be reconnecting when the upload ends. Wait for it: a start that was never
     // queued was never sent, so this cannot start the job twice. 30 s covers an
     // attempt in progress (10 s), the 1 s gap retry_now keeps and one more attempt.
     // A Cloud start without a cancel_fn comes from the Storage tab, on the main thread, and does not wait.
     const std::chrono::seconds reconnect{30};
-    if (!(is_lan ? wait_for_lan_session(params.dev_id, reconnect, update_fn, cancel_fn) :
+    if (!(is_lan ? wait_for_lan_session(request.dev_id, reconnect, update_fn, cancel_fn) :
                    !cancel_fn || wait_for_cloud_session(reconnect, update_fn, cancel_fn))) {
         if (cancel_fn && cancel_fn())
             return BAMBU_NETWORK_ERR_CANCELED;
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << (is_lan ? "LAN" : "cloud") << " session not back in time to start " << target;
     }
-    const int rc      = route_send(is_lan, params.dev_id, j.dump());
+    const int rc      = route_send(is_lan, request.dev_id, j.dump());
     if (rc != BAMBU_NETWORK_SUCCESS) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print publish failed rc=" << rc << " dev_id=" << params.dev_id
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print publish failed rc=" << rc << " dev_id=" << request.dev_id
                                    << " param=" << target;
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }

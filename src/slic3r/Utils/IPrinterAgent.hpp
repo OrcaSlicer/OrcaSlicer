@@ -4,6 +4,7 @@
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "PrinterAgentErrors.hpp"
+#include "PrintRequest.hpp"
 #include "IPrinterFileOperations.hpp"
 #include <string>
 #include <string_view>
@@ -18,8 +19,6 @@
 #include <boost/format.hpp>
 
 namespace Slic3r {
-
-using BBL::PrintParams;
 
 class ICloudServiceAgent;
 
@@ -552,38 +551,38 @@ public:
     /**
      * Start a fully managed cloud print.
      */
-    virtual int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
      * Start a local print with cloud record.
      */
-    virtual int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
      * Upload gcode to printer's SD card without starting.
      */
-    virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
-    // Opt in to a user-selected, storage-relative directory in PrintParams::ftp_folder.
+    // Opt in to a user-selected, storage-relative directory in PrintRequest::target_folder.
     // An empty directory means the storage root. Existing agents keep their previous behavior.
     virtual bool supports_upload_directories() const { return false; }
 
     /**
-     * The name start_send_gcode_to_sdcard() stores `params`' file under on the printer, which the app
-     * tells the user once the file is sent. An agent that stores it under params.project_name keeps
+     * The name start_send_gcode_to_sdcard() stores `request`'s file under on the printer, which the app
+     * tells the user once the file is sent. An agent that stores it under request.job_name keeps
      * this default.
      */
-    virtual std::string stored_file_name(const PrintParams& params) const { return params.project_name; }
+    virtual std::string stored_file_name(const PrintRequest& request) const { return request.job_name; }
 
     /**
      * Start a LAN-only print.
      */
-    virtual int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
+    virtual int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     /**
      * Start a print from printer's SD card.
      */
-    virtual int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
+    virtual int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     // ========================================================================
     // Callback Registration
