@@ -103,13 +103,19 @@ enum class JobStage {
     Limit       = 8, // more printers than one task may use
 };
 
+enum class JobRoute { Lan, Cloud };
+
 struct JobProgress
 {
     JobStage    stage   = JobStage::Create;
     int         percent = 0;
     std::string message;
+    JobRoute    route   = JobRoute::Lan;
 };
 using JobProgressFn = std::function<void(const JobProgress&)>;
+
+// `progress_fn` with every update marked as going over `route`; empty when it is.
+JobProgressFn progress_on_route(JobProgressFn progress_fn, JobRoute route);
 
 // Runs a job of an agent that reports the way the Bambu plug-in does, where one callback carries both the
 // progress and the errors: `run` gets that callback, empty when `progress_fn` is, and returns the code.

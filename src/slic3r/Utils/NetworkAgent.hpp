@@ -239,13 +239,11 @@ public:
     int stop_subscribe(std::string module);
     int add_subscribe(std::vector<std::string> dev_list);
     int del_subscribe(std::vector<std::string> dev_list);
-    AgentResult start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
-    AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
-    AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn);
+    AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn);
     // The printer agent's IPrinterAgent::stored_file_name(); params.project_name without one.
     std::string stored_file_name(const PrintRequest& request) const;
-    AgentResult start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn);
-    AgentResult start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn);
     FilamentSyncMode get_filament_sync_mode() const;
     bool requires_upload_check() const;
     bool needs_status_pull_before_ready() const;

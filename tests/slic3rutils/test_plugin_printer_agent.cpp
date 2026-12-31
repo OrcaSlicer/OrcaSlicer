@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 #include <pybind11/embed.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -105,7 +106,7 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK(agent.get_filament_sync_mode() == FilamentSyncMode::none);
     CHECK_FALSE(agent.supports_upload_directories());
     CHECK_NOTHROW(agent.install_device_cert("dev", true));
-    CHECK(agent.start_local_print(PrintRequest{}, nullptr, nullptr).native_code == -1);
+    CHECK(agent.print(PrintRequest{}, nullptr, nullptr, nullptr).native_code == -1);
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
     CHECK(agent.get_printer_web_url("dev").empty());
@@ -738,6 +739,7 @@ TEST_CASE("A Python agent receives a print job in the documented fields", "[Plug
     request.dev_id        = "dev";
     request.dev_name      = "Printer";
     request.connection    = PrinterConnection::Cloud;
+    request.path          = JobPath::Cloud;
     request.local_file    = "/tmp/job.3mf";
     request.config_file   = "/tmp/config.3mf";
     request.job_name      = "Cube";
@@ -775,7 +777,7 @@ TEST_CASE("A Python agent receives a print job in the documented fields", "[Plug
     request.filaments[0].source_color = "FF0000";
     request.filaments[0].nozzle_id    = 1;
 
-    REQUIRE(agent->start_print(request, nullptr, nullptr, nullptr).native_code == 0);
+    REQUIRE(agent->print(request, nullptr, nullptr, nullptr).native_code == 0);
     const py::dict job  = agent.instance.attr("job");
     const auto     text = [&job](const char* name) { return job[name].cast<std::string>(); };
     const auto     flag = [&job](const char* name) { return job[name].cast<bool>(); };
@@ -843,9 +845,50 @@ TEST_CASE("A Python agent that calls the base print method gets the failure valu
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
     py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
 
+    PrintRequest request;
+    request.path      = JobPath::Cloud;
     const Agent agent = make_agent("    def start_print(self, params, update_fn, cancel_fn, wait_fn):\n"
                                    "        return super().start_print(params, update_fn, cancel_fn, wait_fn)\n");
-    CHECK(agent->start_print(PrintRequest{}, nullptr, nullptr, nullptr).native_code == -1);
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).native_code == -1);
+}
+
+TEST_CASE("Each path of a job reaches its own method of a Python agent", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent("    calls = []\n"
+                                   "    def start_local_print(self, params, update_fn, cancel_fn): return self.called('lan', params)\n"
+                                   "    def start_print(self, params, update_fn, cancel_fn, wait_fn): return self.called('cloud', params)\n"
+                                   "    def start_send_gcode_to_sdcard(self, params, update_fn, cancel_fn, wait_fn): return self.called('send', params)\n"
+                                   "    def start_sdcard_print(self, params, update_fn, cancel_fn): return self.called('stored', params)\n"
+                                   "    def start_local_print_with_record(self, params, update_fn, cancel_fn, wait_fn):\n"
+                                   "        self.called('record', params)\n"
+                                   "        return -2030\n"
+                                   "    def called(self, name, params):\n"
+                                   "        self.calls.append((name + ' ' + params.comments).strip())\n"
+                                   "        return 0\n");
+    const auto calls = [&agent] {
+        const auto made = agent.instance.attr("calls").cast<std::vector<std::string>>();
+        agent.instance.attr("calls").attr("clear")();
+        return made;
+    };
+    PrintRequest request;
+    CHECK(agent->send(request, nullptr, nullptr).ok());
+    CHECK(agent->print_stored(request, nullptr, nullptr).ok());
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).ok());
+    CHECK(calls() == std::vector<std::string>{"send", "stored", "lan"});
+    request.path = JobPath::Cloud;
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).ok());
+    CHECK(calls() == std::vector<std::string>{"cloud"});
+    request.path = JobPath::LanWithRecord;
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).native_code == -2030);
+    CHECK(calls() == std::vector<std::string>{"record"});
+    request.path = JobPath::LanThenCloud;
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).ok());
+    CHECK(calls() == std::vector<std::string>{"record", "cloud failed(-2030)"});
 }
 
 TEST_CASE("An error a Python agent reports keeps its own code and words", "[PluginPrinterAgent][Python]")
@@ -860,7 +903,7 @@ TEST_CASE("An error a Python agent reports keeps its own code and words", "[Plug
                                    "        update_fn(7, -7033, 'worker error')\n"
                                    "        return -7033\n");
     int               percent = 0;
-    const AgentResult result  = agent->start_local_print(PrintRequest{}, [&percent](const JobProgress& progress) { percent = progress.percent; }, nullptr);
+    const AgentResult result  = agent->print(PrintRequest{}, [&percent](const JobProgress& progress) { percent = progress.percent; }, nullptr, nullptr);
     CHECK(percent == 50);
     CHECK(result.error == AgentError::Unknown);
     CHECK(result.native_code == -7033);

@@ -13,6 +13,16 @@
 
 namespace Slic3r {
 
+JobProgressFn progress_on_route(JobProgressFn progress_fn, JobRoute route)
+{
+    if (!progress_fn)
+        return nullptr;
+    return [progress_fn = std::move(progress_fn), route](JobProgress progress) {
+        progress.route = route;
+        progress_fn(progress);
+    };
+}
+
 AgentResult run_reporting_job(const JobProgressFn& progress_fn, const std::function<int(OnUpdateStatusFn)>& run)
 {
     if (!progress_fn)

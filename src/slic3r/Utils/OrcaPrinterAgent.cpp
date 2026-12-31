@@ -2213,16 +2213,24 @@ static constexpr std::chrono::minutes CLOUD_FETCH_TIMEOUT{16};
 // timeouts), with room for the network.
 static constexpr std::chrono::seconds COMMAND_REPLY_TIMEOUT{15};
 
-// Puts the job on the printer through the Cloud, then starts it with the command a LAN print sends, so the
-// plate, the filament mapping and the job options mean the same on both routes.
-AgentResult OrcaPrinterAgent::start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
+AgentResult OrcaPrinterAgent::print(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
 {
-    const AgentResult result = print_through_cloud(request, update_fn, cancel_fn);
-    release_cloud_printer(request.dev_id);
-    return result;
+    switch (request.path) {
+    case JobPath::Lan: return print_over_lan(request, update_fn, cancel_fn);
+    case JobPath::Cloud:
+    case JobPath::LanThenCloud: { // OrcaSonar cannot record a LAN print, so only the Cloud is left
+        AgentResult result = print_through_cloud(request, progress_on_route(update_fn, JobRoute::Cloud), cancel_fn);
+        release_cloud_printer(request.dev_id);
+        return result;
+    }
+    case JobPath::LanWithRecord: break;
+    }
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-AgentResult OrcaPrinterAgent::print_through_cloud(PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn)
+// Puts the job on the printer through the Cloud, then starts it with the command a LAN print sends, so the
+// plate, the filament mapping and the job options mean the same on both routes.
+AgentResult OrcaPrinterAgent::print_through_cloud(PrintRequest request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn)
 {
     // A mapping the printer does not take would fail the start, so it is refused before the upload.
     await_cloud_manifest(request.dev_id, update_fn, cancel_fn);
@@ -2399,17 +2407,6 @@ bool OrcaPrinterAgent::watch_cloud_printer(const std::string& dev_id, const JobP
     if (!cloud->get_mqtt_connection()->is_running())
         cloud->configure_selected_printer_mqtt(dev_id, make_cloud_state_handler());
     return wait_for_cloud_session(std::chrono::seconds(30), update_fn, cancel_fn) && cloud->get_mqtt_connection()->subscribe(dev_id);
-}
-
-AgentResult OrcaPrinterAgent::start_local_print_with_record(PrintRequest /*request*/,
-                                                            JobProgressFn /*update_fn*/,
-                                                            WasCancelledFn /*cancel_fn*/,
-                                                            OnWaitFn /*wait_fn*/)
-{
-    // OrcaSonar has no way to print a LAN upload with a cloud record. PrintJob falls back to
-    // start_print() (cloud upload + /start) on the failure.
-    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_local_print_with_record is unimplemented; deferring to start_print";
-    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
 // Where one file request goes: over HTTP to the printer's LAN session origin, or, for a printer selected
@@ -2787,11 +2784,8 @@ FileCommandAnswer file_command_answer(const char* what, std::optional<nlohmann::
 // there (store_through_cloud). On the LAN: the free-space check with files.space
 // on the printer's LAN session, then the upload's create, PUT and commit over HTTP (OPCP 07,
 // Uploading a file). No print is started here; the caller issues print.gcode_file over MQTT
-// separately (start_sdcard_print).
-AgentResult OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintRequest request,
-                                                         JobProgressFn update_fn,
-                                                         WasCancelledFn cancel_fn,
-                                                         OnWaitFn /*wait_fn*/)
+// separately (print_stored).
+AgentResult OrcaPrinterAgent::send(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
 {
     if (request.connection == PrinterConnection::Cloud) {
         const AgentResult result = store_through_cloud(request, update_fn, cancel_fn);
@@ -3788,19 +3782,19 @@ int OrcaPrinterAgent::remove_printer_directory(const std::string& dev_id, const 
 }
 
 // Upload the sliced G-code, then start it: the LAN "print now" path.
-AgentResult OrcaPrinterAgent::start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
+AgentResult OrcaPrinterAgent::print_over_lan(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn)
 {
     if (cancel_fn && cancel_fn())
         return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
 
-    const AgentResult uploaded = start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
+    const AgentResult uploaded = send(request, update_fn, cancel_fn);
     if (!uploaded.ok())
         return uploaded;
 
     if (cancel_fn && cancel_fn())
         return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
 
-    return start_sdcard_print(request, update_fn, cancel_fn);
+    return print_stored(request, update_fn, cancel_fn);
 }
 
 // The print start's `filament_mapping` array: one entry per mapped filament, whose position in the
@@ -3937,7 +3931,7 @@ std::string OrcaPrinterAgent::stored_file_name(const PrintRequest& request) cons
 // plain G-code with print.gcode_file (OPCP 07, Starting a print). The job's progress arrives as
 // print.push_status, which the GUI already reads.
 
-AgentResult OrcaPrinterAgent::start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
+AgentResult OrcaPrinterAgent::print_stored(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
 {
     std::string sequence_id;
     return start_stored_file(request, update_fn, cancel_fn, sequence_id);
@@ -3947,14 +3941,14 @@ AgentResult OrcaPrinterAgent::start_stored_file(const PrintRequest& request, con
                                                 std::string& sequence_id)
 {
     if (request.dev_id.empty()) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print rejected missing dev_id";
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: print_stored rejected missing dev_id";
         return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_HANDLE);
     }
     if (cancel_fn && cancel_fn())
         return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
 
     // stored_file, when set, names a file already on the printer (print-from-SD flow);
-    // otherwise start what start_send_gcode_to_sdcard just uploaded to `gcodes`.
+    // otherwise start what send() just uploaded to `gcodes`.
     // Keep the gcodes-relative path with subfolders preserved, minus a leading '/'.
     std::string target = request.stored_file.empty() ? remote_job_name(request) : request.stored_file;
     if (!target.empty() && target.front() == '/')
@@ -3970,7 +3964,7 @@ AgentResult OrcaPrinterAgent::start_stored_file(const PrintRequest& request, con
             BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped print, connector does not advertise filament_mapping";
             return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
         }
-        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: start_sdcard_print emitting filament_mapping entries=" << filament_mapping.size();
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: print_stored emitting filament_mapping entries=" << filament_mapping.size();
     }
 
     // A project names its plate by the plate's own number, which the exported archive keeps; a stored
@@ -4000,7 +3994,7 @@ AgentResult OrcaPrinterAgent::start_stored_file(const PrintRequest& request, con
     }
     const int rc      = route_send(is_lan, request.dev_id, j.dump());
     if (rc != BAMBU_NETWORK_SUCCESS) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print publish failed rc=" << rc << " dev_id=" << request.dev_id
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: print_stored publish failed rc=" << rc << " dev_id=" << request.dev_id
                                    << " param=" << target;
         return agent_result_from_code(BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
     }

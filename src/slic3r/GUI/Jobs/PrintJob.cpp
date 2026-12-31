@@ -267,7 +267,7 @@ void PrintJob::process(Ctl &ctl)
             check.local_file   = job_data._temp_path.string();
             check.connection   = printer_connection(this->connection_type);
 
-            result = m_agent->start_send_gcode_to_sdcard(check, nullptr, nullptr, nullptr);
+            result = m_agent->send(check, nullptr, nullptr);
 
             ftp_ok = result.ok();
         }
@@ -433,9 +433,6 @@ void PrintJob::process(Ctl &ctl)
         100     // PrintingStageFinished
     };
 
-    bool is_try_lan_mode = false;
-    bool is_try_lan_mode_failed = false;
-
     DeviceManager* dev = wxGetApp().getDeviceManager();
     MachineObject* obj = dev->get_selected_machine();
     const bool     through_orca_cloud = obj != nullptr && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID && this->connection_type != "lan";
@@ -461,8 +458,7 @@ void PrintJob::process(Ctl &ctl)
 
     auto update_fn = [this, &ctl,
         through_orca_cloud,
-        &is_try_lan_mode,
-        &is_try_lan_mode_failed,
+        &request,
         &msg,
         &curr_percent,
         StagePercentPoint
@@ -470,15 +466,17 @@ void PrintJob::process(Ctl &ctl)
                         const JobStage     stage = progress.stage;
                         const int          code  = progress.percent;
                         const std::string& info  = progress.message;
+                        const bool lan_only   = request.path == JobPath::LanWithRecord;
+                        const bool lan_failed = request.path == JobPath::LanThenCloud && progress.route == JobRoute::Cloud;
 
-                        if (stage == JobStage::Create && !is_try_lan_mode_failed) {
+                        if (stage == JobStage::Create && !lan_failed) {
                             if (this->connection_type == "lan") {
                                 msg = _u8L("Sending print job over LAN");
                             } else {
                                 msg = _u8L("Sending print job through cloud service");
                             }
                         }
-                        else if (stage == JobStage::Upload && !is_try_lan_mode_failed) {
+                        else if (stage == JobStage::Upload && !lan_failed) {
                             if (code >= 0 && code <= 100 && !info.empty()) {
                                 if (this->connection_type == "lan") {
                                     msg = _u8L("Sending print job over LAN");
@@ -498,10 +496,10 @@ void PrintJob::process(Ctl &ctl)
                                 msg = _u8L("Sending print job through cloud service");
                             }
                         }
-                        else  if (stage == JobStage::Record && !is_try_lan_mode) {
+                        else  if (stage == JobStage::Record && !lan_only) {
                             msg = _u8L("Sending print configuration");
                         }
-                        else if (stage == JobStage::Sending && !is_try_lan_mode) {
+                        else if (stage == JobStage::Sending && !lan_only) {
                             if (this->connection_type == "lan") {
                                 msg = _u8L("Sending print job over LAN");
                             } else {
@@ -606,7 +604,7 @@ void PrintJob::process(Ctl &ctl)
         BOOST_LOG_TRIVIAL(info) << "print_job: try to send with cloud, model is sdcard view";
         ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
         mark_lifecycle_started();
-        result = m_agent->start_sdcard_print(request, update_fn, cancel_fn);
+        result = m_agent->print_stored(request, update_fn, cancel_fn);
     } else if (request.connection != PrinterConnection::Lan) {
         if (request.access.ip.empty())
             request.bambu.comments = "no_ip";
@@ -628,12 +626,11 @@ void PrintJob::process(Ctl &ctl)
             else {
                 BOOST_LOG_TRIVIAL(info) << "print_job: use ftp send print only";
                 ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
-                is_try_lan_mode = true;
+                request.path = JobPath::LanWithRecord;
                 mark_lifecycle_started();
-                result = m_agent->start_local_print_with_record(request, update_fn, cancel_fn, wait_fn);
+                result = m_agent->print(request, update_fn, cancel_fn, wait_fn);
                 if (!result.ok()) {
                     error_text = wxString::Format(_L("Access code:%s IP address:%s"), request.access.password, request.access.ip);
-                    // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: use ftp send print failed";
                 }
             }
@@ -643,41 +640,25 @@ void PrintJob::process(Ctl &ctl)
                 && !request.access.password.empty()
                 && !request.access.ip.empty()
                 && this->has_sdcard) {
-                // try to send local with record
-                BOOST_LOG_TRIVIAL(info) << "print_job: try to start local print with record";
+                BOOST_LOG_TRIVIAL(info) << "print_job: try to start local print with record, then with cloud";
                 ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
+                request.path = JobPath::LanThenCloud;
                 mark_lifecycle_started();
-                result = m_agent->start_local_print_with_record(request, update_fn, cancel_fn, wait_fn);
-                if (result.ok()) {
-                    request.bambu.comments = "";
-                }
-                else if (result.native_code == BAMBU_NETWORK_ERR_PRINT_WR_UPLOAD_FTP_FAILED) {
-                    request.bambu.comments = "upload_failed";
-                }
-                else {
-                    request.bambu.comments = (boost::format("failed(%1%)") % result.native_code).str();
-                }
-                if (!result.ok()) {
-                    is_try_lan_mode_failed = true;
-                    // try to send with cloud
-                    BOOST_LOG_TRIVIAL(warning) << "print_job: try to send with cloud";
-                    ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
-                    // Started was already emitted before the local attempt.
-                    result = m_agent->start_print(request, update_fn, cancel_fn, wait_fn);
-                }
+                result = m_agent->print(request, update_fn, cancel_fn, wait_fn);
             }
             else {
                 BOOST_LOG_TRIVIAL(info) << "print_job: send with cloud";
                 ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
+                request.path = JobPath::Cloud;
                 mark_lifecycle_started();
-                result = m_agent->start_print(request, update_fn, cancel_fn, wait_fn);
+                result = m_agent->print(request, update_fn, cancel_fn, wait_fn);
             }
         }
     } else {
         if (this->could_emmc_print) {
             ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
             mark_lifecycle_started();
-            result = m_agent->start_local_print(request, update_fn, cancel_fn);
+            result = m_agent->print(request, update_fn, cancel_fn, wait_fn);
         } else {
             switch(this->sdcard_state) {
                 case DevStorage::SdcardState::NO_SDCARD:
@@ -688,7 +669,7 @@ void PrintJob::process(Ctl &ctl)
                         // means the storage is abnormal but can be used option is enabled
                         ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
                         mark_lifecycle_started();
-                        result = m_agent->start_local_print(request, update_fn, cancel_fn);
+                        result = m_agent->print(request, update_fn, cancel_fn, wait_fn);
                         break;
                     }
                     ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending print job to printer."));
@@ -699,7 +680,7 @@ void PrintJob::process(Ctl &ctl)
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                     mark_lifecycle_started();
-                    result = m_agent->start_local_print(request, update_fn, cancel_fn);
+                    result = m_agent->print(request, update_fn, cancel_fn, wait_fn);
                     break;
                 default:
                     ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));

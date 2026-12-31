@@ -549,40 +549,30 @@ public:
     // Print Job Operations
     // ========================================================================
     /**
-     * Start a fully managed cloud print.
+     * Upload `request`'s file and print it, the way request.path says.
      */
-    virtual AgentResult start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
-     * Start a local print with cloud record.
+     * Upload `request`'s file to the printer's storage without printing it.
      */
-    virtual AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) = 0;
 
     /**
-     * Upload gcode to printer's SD card without starting.
+     * Print request.stored_file, which is already on the printer.
      */
-    virtual AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) = 0;
 
     // Opt in to a user-selected, storage-relative directory in PrintRequest::target_folder.
     // An empty directory means the storage root. Existing agents keep their previous behavior.
     virtual bool supports_upload_directories() const { return false; }
 
     /**
-     * The name start_send_gcode_to_sdcard() stores `request`'s file under on the printer, which the app
+     * The name send() stores `request`'s file under on the printer, which the app
      * tells the user once the file is sent. An agent that stores it under request.job_name keeps
      * this default.
      */
     virtual std::string stored_file_name(const PrintRequest& request) const { return request.job_name; }
-
-    /**
-     * Start a LAN-only print.
-     */
-    virtual AgentResult start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) = 0;
-
-    /**
-     * Start a print from printer's SD card.
-     */
-    virtual AgentResult start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     // ========================================================================
     // Callback Registration

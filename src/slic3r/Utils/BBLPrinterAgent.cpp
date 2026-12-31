@@ -7,6 +7,7 @@
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
 #include "BBLPrintRequest.hpp"
+#include "LanThenCloud.hpp"
 #include "PrintRequest.hpp"
 #include "BBLNetworkVersions.hpp"
 #include "libslic3r/AppConfig.hpp"
@@ -8962,7 +8963,24 @@ std::optional<BBL::PrintParams> BBLPrinterAgent::plugin_params(const PrintReques
     return to_bambu(request, m_opcp_adapter ? m_opcp_adapter->outgoing_context(request.dev_id) : BambuToOpcpAdapter::OutgoingContext{});
 }
 
-AgentResult BBLPrinterAgent::start_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+{
+    const PrintLegFn with_record = [&](const PrintRequest& leg, const JobProgressFn& progress) {
+        return print_over_lan_with_record(leg, progress, cancel_fn, wait_fn);
+    };
+    const PrintLegFn cloud = [&](const PrintRequest& leg, const JobProgressFn& progress) {
+        return print_through_cloud(leg, progress, cancel_fn, wait_fn);
+    };
+    switch (request.path) {
+    case JobPath::Lan: return print_over_lan(request, progress_fn, cancel_fn);
+    case JobPath::Cloud: return cloud(request, progress_on_route(progress_fn, JobRoute::Cloud));
+    case JobPath::LanWithRecord: return with_record(request, progress_fn);
+    case JobPath::LanThenCloud: return run_lan_then_cloud(request, progress_fn, cancel_fn, with_record, cloud);
+    }
+    return agent_result_from_code(-1);
+}
+
+AgentResult BBLPrinterAgent::print_through_cloud(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn, OnWaitFn wait_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
@@ -8975,7 +8993,7 @@ AgentResult BBLPrinterAgent::start_print(PrintRequest request, JobProgressFn pro
     });
 }
 
-AgentResult BBLPrinterAgent::start_local_print_with_record(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::print_over_lan_with_record(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn, OnWaitFn wait_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
@@ -8988,8 +9006,9 @@ AgentResult BBLPrinterAgent::start_local_print_with_record(PrintRequest request,
     });
 }
 
-AgentResult BBLPrinterAgent::start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
 {
+    OnWaitFn wait_fn; // empty: the plug-in starts nothing it would wait for
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
         return agent_result_from_code(-1);
@@ -9009,7 +9028,7 @@ AgentResult BBLPrinterAgent::start_send_gcode_to_sdcard(PrintRequest request, Jo
     });
 }
 
-AgentResult BBLPrinterAgent::start_local_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
+AgentResult BBLPrinterAgent::print_over_lan(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
@@ -9022,7 +9041,7 @@ AgentResult BBLPrinterAgent::start_local_print(PrintRequest request, JobProgress
     });
 }
 
-AgentResult BBLPrinterAgent::start_sdcard_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
+AgentResult BBLPrinterAgent::print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)

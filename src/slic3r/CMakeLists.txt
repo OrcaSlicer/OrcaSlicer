@@ -990,6 +990,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/AgentResult.cpp
     Utils/AgentResult.hpp
     Utils/BBLResultCodes.cpp
+    Utils/LanThenCloud.cpp
+    Utils/LanThenCloud.hpp
     Utils/PrintRequest.cpp
     Utils/PrintRequest.hpp
     Utils/BBLPrintRequest.hpp

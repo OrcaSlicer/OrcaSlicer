@@ -6,6 +6,7 @@
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include "slic3r/Utils/AgentResult.hpp"
+#include <boost/log/trivial.hpp>
 #include <pybind11/cast.h>
 #include "slic3r/Utils/NetworkTypes.hpp"
 
@@ -29,20 +30,16 @@ namespace Slic3r {
 
 namespace {
 
-// Python reaches these only through super() or on an agent that lacks the method: the override itself is
-// called with the job it converted. The call ends in the trampoline, which logs the missing method.
-template<auto Method>
-int start_without_override(PrinterAgentPluginCapability& self, const PythonPrintParams&, OnUpdateStatusFn, WasCancelledFn cancel_fn)
+// The base's print methods. Python reaches them only through super() or on an agent that lacks the method:
+// the host calls the overrides.
+template<typename... Callbacks>
+int start_without_override(PrinterAgentPluginCapability&, const PythonPrintParams&, Callbacks...)
 {
-    return (self.*Method)({}, {}, std::move(cancel_fn)).native_code;
+    BOOST_LOG_TRIVIAL(error) << "Printer agent plugin: a print method is not implemented";
+    return -1;
 }
-
-template<auto Method>
-int start_without_override_waiting(PrinterAgentPluginCapability& self, const PythonPrintParams&, OnUpdateStatusFn,
-                                   WasCancelledFn cancel_fn, OnWaitFn wait_fn)
-{
-    return (self.*Method)({}, {}, std::move(cancel_fn), std::move(wait_fn)).native_code;
-}
+constexpr auto START         = &start_without_override<OnUpdateStatusFn, WasCancelledFn>;
+constexpr auto START_WAITING = &start_without_override<OnUpdateStatusFn, WasCancelledFn, OnWaitFn>;
 
 } // namespace
 
@@ -728,13 +725,13 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("set_user_selected_machine", &PrinterAgentPluginCapability::set_user_selected_machine, py::arg("dev_id"),
              "Required. Called with the device id of the printer the user selects, or \"\" to clear the\n"
              "selection. Store it for get_user_selected_machine() and return 0.")
-        .def("start_send_gcode_to_sdcard", start_without_override_waiting<&PrinterAgentPluginCapability::start_send_gcode_to_sdcard>,
+        .def("start_send_gcode_to_sdcard", START_WAITING,
              py::arg("params"), py::arg("update_fn"), py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Upload params.filename to the printer's storage without starting it. Before a LAN\n"
              "print or send, the host also calls it as a connection check, with project_name \"verify_job\", a\n"
              "small temporary file and None for all three callables; return 0 when that upload works. See\n"
              "start_print() for the callables and the return value.")
-        .def("start_local_print", start_without_override<&PrinterAgentPluginCapability::start_local_print>, py::arg("params"),
+        .def("start_local_print", START, py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
              "start_print() for the callables and the return value.")
@@ -783,7 +780,7 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "finished, code 0 or a negative error code. Return 0 on success.")
         .def("unbind", &PrinterAgentPluginCapability::unbind, py::arg("dev_id"),
              "Required. Remove the printer from the signed-in account. Return 0 on success.")
-        .def("start_print", start_without_override_waiting<&PrinterAgentPluginCapability::start_print>, py::arg("params"), py::arg("update_fn"),
+        .def("start_print", START_WAITING, py::arg("params"), py::arg("update_fn"),
              py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Start a print through the cloud, for a printer that is not in LAN-only mode. params is a\n"
              "PrintParams. Report progress by calling update_fn(stage, code, msg): stage 0 create, 1 upload,\n"
@@ -792,12 +789,12 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "cancelled; return -18 then. wait_fn(stage, job_info_json) waits until the printer has taken the\n"
              "job and returns True. Any callable may be None. Return 0 on success or a negative error code,\n"
              "e.g. -14 file not found, -4020 LAN upload failed, -5010 upload to storage failed.")
-        .def("start_local_print_with_record", start_without_override_waiting<&PrinterAgentPluginCapability::start_local_print_with_record>,
+        .def("start_local_print_with_record", START_WAITING,
              py::arg("params"), py::arg("update_fn"), py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Upload the job over the LAN to a printer that is not in LAN-only mode and start it, also\n"
              "recording it with the cloud. After a negative result the host normally falls back to start_print().\n"
              "See start_print() for the arguments and the return value.")
-        .def("start_sdcard_print", start_without_override<&PrinterAgentPluginCapability::start_sdcard_print>, py::arg("params"),
+        .def("start_sdcard_print", START, py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Print a file already on the printer's storage, named by params.dst_file. See\n"
              "start_print() for the callables and the return value.");

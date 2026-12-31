@@ -286,16 +286,18 @@ int TaskManager::schedule(TaskStateInfo* task)
             else {
                 assert(agent);
                 try {
+                    PrintRequest request = task->get_request();
+                    request.path         = JobPath::Cloud;
 // DEBUG FOR TEST
 #if 0
-                    result = start_print_test(task->get_request(), task->update_status_fn, task->cancel_fn, task->wait_fn);
+                    result = start_print_test(request, task->update_status_fn, task->cancel_fn, task->wait_fn);
 #else
-                    result = agent->start_print(task->get_request(), task->update_status_fn, task->cancel_fn, task->wait_fn);
+                    result = agent->print(request, task->update_status_fn, task->cancel_fn, task->wait_fn);
 #endif
                 } catch (const std::exception& ex) {
-                    BOOST_LOG_TRIVIAL(error) << "task_manager: start_print threw: " << ex.what();
+                    BOOST_LOG_TRIVIAL(error) << "task_manager: the print job threw: " << ex.what();
                 } catch (...) {
-                    BOOST_LOG_TRIVIAL(error) << "task_manager: start_print threw an unknown exception";
+                    BOOST_LOG_TRIVIAL(error) << "task_manager: the print job threw an unknown exception";
                 }
             }
             if (!result.ok() && result.cloud)

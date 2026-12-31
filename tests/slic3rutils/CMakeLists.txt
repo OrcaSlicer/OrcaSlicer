@@ -47,6 +47,7 @@ add_executable(${_TEST_NAME}_tests
     moonraker_agent_access.hpp
     test_agent_file_backend.cpp
     test_agent_result.cpp
+    test_lan_then_cloud.cpp
     test_web_media_controller.cpp
     test_media_ctrl3.cpp
     test_part_plate.cpp

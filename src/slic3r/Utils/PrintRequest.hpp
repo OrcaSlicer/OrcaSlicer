@@ -13,6 +13,14 @@ enum class JobOrigin { SlicedPlate, Calibration, PrinterStorage };
 enum class JobAction { Print, Store, ConnectionCheck };
 enum class PrinterConnection { Unknown, Lan, Cloud };
 
+// How a print reaches the printer. The job picks the path, and the agent carries it out.
+enum class JobPath {
+    Lan,
+    Cloud,
+    LanWithRecord, // over the LAN, with the cloud keeping a record of the print
+    LanThenCloud,  // LanWithRecord first, Cloud when that fails
+};
+
 struct FilamentSlot
 {
     int                ams_id  = -1;
@@ -77,6 +85,7 @@ struct PrintRequest
     JobOrigin         origin     = JobOrigin::SlicedPlate;
     JobAction         action     = JobAction::Print;
     PrinterConnection connection = PrinterConnection::Unknown;
+    JobPath           path       = JobPath::Lan; // read by print() only
 
     std::string local_file;
     std::string config_file;

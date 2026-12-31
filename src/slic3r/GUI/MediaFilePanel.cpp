@@ -1203,7 +1203,7 @@ void MediaFilePanel::sendStoredPrint(const std::string& path, int plate)
     request.plate       = plate;
     request.connection  = printer_connection(obj->connection_type());
     NetworkAgent* agent = wxGetApp().getAgent();
-    if (!agent || !agent->start_sdcard_print(request, {}, {}).ok())
+    if (!agent || !agent->print_stored(request, {}, {}).ok())
         MessageDialog(this, _L("Failed to start the print job."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
 }
 

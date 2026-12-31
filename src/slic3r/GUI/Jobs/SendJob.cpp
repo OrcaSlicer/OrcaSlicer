@@ -153,7 +153,7 @@ void SendJob::process(Ctl &ctl)
         check.local_file          = job_data._temp_path.string();
         check.connection          = printer_connection(this->connection_type);
 
-        const AgentResult verify_result = agent->start_send_gcode_to_sdcard(check, nullptr, nullptr, nullptr);
+        const AgentResult verify_result = agent->send(check, nullptr, nullptr);
         if (!verify_result.ok()) {
             BOOST_LOG_TRIVIAL(error) << "send_job: access code / ip verification failed, result = " << verify_result.native_code;
             if (m_enter_ip_address_fun_fail) m_enter_ip_address_fun_fail(verify_result.native_code);
@@ -324,7 +324,7 @@ void SendJob::process(Ctl &ctl)
 
     if (through_orca_cloud) {
         ctl.update_status(curr_percent, _u8L("Sending the file through OrcaCloud"));
-        result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
+        result = agent->send(request, update_fn, cancel_fn);
     } else if (request.connection != PrinterConnection::Lan) {
         if (request.access.ip.empty())
             request.bambu.comments = "no_ip";
@@ -341,7 +341,7 @@ void SendJob::process(Ctl &ctl)
             // try to send local with record
             BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode to printer";
             ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-            result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
+            result = agent->send(request, update_fn, cancel_fn);
             if (result.native_code == BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED) {
                 request.bambu.comments = "upload_failed";
             } else {
@@ -365,7 +365,7 @@ void SendJob::process(Ctl &ctl)
                     if(this->has_sdcard) {
                         // means the sdcard is abnormal but can be used option is enabled
                          ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
-                         result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
+                         result = agent->send(request, update_fn, cancel_fn);
                         break;
                     }
                     ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending to printer."));
@@ -375,7 +375,7 @@ void SendJob::process(Ctl &ctl)
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
-                    result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);       
+                    result = agent->send(request, update_fn, cancel_fn);
                     break;
                 default:
                     ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));

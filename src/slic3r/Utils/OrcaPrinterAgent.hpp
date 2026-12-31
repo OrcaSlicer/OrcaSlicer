@@ -109,15 +109,11 @@ public:
     AgentInfo get_agent_info() override { return get_agent_info_static(); }
 
     // Print Job Operations
-    AgentResult start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    // Unimplemented on OrcaSonar: reports a non-success result so callers fall back to
-    // start_print() instead of treating the missing send as success.
-    AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    // The G-code's name under the printer's gcodes root, which start_sdcard_print() starts too.
+    AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
+    // The G-code's name under the printer's gcodes root, which print_stored() starts too.
     std::string stored_file_name(const PrintRequest& request) const override;
-    AgentResult start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) override;
-    AgentResult start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -408,9 +404,10 @@ private:
     bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, JobProgressFn update_fn,
                          WasCancelledFn cancel_fn);
 
-    // start_print without letting the printer go at its end.
-    AgentResult print_through_cloud(PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
-    // start_sdcard_print, which also gives the sequence_id its command went out with.
+    AgentResult print_over_lan(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
+    // The caller lets the printer go at the end, with release_cloud_printer().
+    AgentResult print_through_cloud(PrintRequest request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
+    // print_stored, which also gives the sequence_id its command went out with.
     AgentResult start_stored_file(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn,
                                   std::string& sequence_id);
     // Has the manifest of a Cloud printer that is not the selected one, waiting for it a while.

@@ -924,36 +924,8 @@ std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id
            (device_info.port.empty() ? "" : ":" + device_info.port);
 }
 
-AgentResult MoonrakerPrinterAgent::start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult MoonrakerPrinterAgent::send(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
 {
-    // Moonraker has no cloud print path; report honestly instead of a false success
-    // (the LAN path goes through start_local_print).
-    (void) request;
-    (void) update_fn;
-    (void) cancel_fn;
-    (void) wait_fn;
-    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-}
-
-AgentResult MoonrakerPrinterAgent::start_local_print_with_record(PrintRequest      request,
-                                                                 JobProgressFn update_fn,
-                                                                 WasCancelledFn   cancel_fn,
-                                                                 OnWaitFn         wait_fn)
-{
-    // No record/cloud variant for Moonraker; the LAN path goes through start_local_print.
-    (void) request;
-    (void) update_fn;
-    (void) cancel_fn;
-    (void) wait_fn;
-    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-}
-
-AgentResult MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintRequest      request,
-                                                              JobProgressFn update_fn,
-                                                              WasCancelledFn   cancel_fn,
-                                                              OnWaitFn         wait_fn)
-{
-    (void) wait_fn;
     const ConnectionSettings connection = get_connection_settings();
 
     if (update_fn)
@@ -976,8 +948,12 @@ AgentResult MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintRequest      
     return {};
 }
 
-AgentResult MoonrakerPrinterAgent::start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
+AgentResult MoonrakerPrinterAgent::print(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
 {
+    // Moonraker has no cloud, neither to print through nor to record a print.
+    if (request.path != JobPath::Lan)
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
     const ConnectionSettings connection = get_connection_settings();
     if (update_fn)
         update_fn({JobStage::Create, 0, _u8L("Preparing...")});
@@ -1032,6 +1008,11 @@ AgentResult MoonrakerPrinterAgent::start_local_print(PrintRequest request, JobPr
     return {};
 }
 
+AgentResult MoonrakerPrinterAgent::print_stored(const PrintRequest& /*request*/, JobProgressFn /*update_fn*/, WasCancelledFn /*cancel_fn*/)
+{
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintRequest& /*request*/, const std::string& filename)
 {
     // Let Moonraker handle print startup, including printer-specific preparation.
@@ -1045,16 +1026,6 @@ bool MoonrakerPrinterAgent::accepts_3mf() const
     const PresetBundle*     bundle  = GUI::wxGetApp().preset_bundle;
     const ConfigOptionBool* use_3mf = bundle ? bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("use_3mf") : nullptr;
     return use_3mf != nullptr && use_3mf->value;
-}
-
-AgentResult MoonrakerPrinterAgent::start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
-{
-    // Printing a file straight from the printer's storage is not implemented; say so
-    // instead of reporting success for a no-op.
-    (void) request;
-    (void) update_fn;
-    (void) cancel_fn;
-    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
 int MoonrakerPrinterAgent::set_on_ssdp_msg_fn(OnMsgArrivedFn fn)
