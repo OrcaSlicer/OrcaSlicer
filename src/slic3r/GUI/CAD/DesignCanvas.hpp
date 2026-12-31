@@ -25,7 +25,7 @@
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
-#include "slic3r/GUI/CAD/DesignQuotes.hpp"
+#include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
 
 class wxActivateEvent;
@@ -442,6 +442,9 @@ public:
     // The view's GL canvas, which MCP captures and sends input to as it does Prepare's.
     GLCanvas3D* gl_canvas() const { return m_canvas; }
 
+    // The print check drawn over the viewport; the panel feeds it and then asks for a repaint.
+    DesignPrintNotesOverlay& print_notes() { return m_print_notes; }
+    void repaint_print_notes() { request_repaint(); }
 
     void request_repaint();
 
@@ -528,6 +531,7 @@ private:
     bool              m_tree_overlay_on{false};
     std::string   m_hud_last;
     wxString      m_status_hud_last;
+    DesignPrintNotesOverlay m_print_notes;
     wxColour      m_status_hud_colour;   // wxNullColour: the overlay's own text colour
     void set_readout(const std::string& text);
     void render_hud();

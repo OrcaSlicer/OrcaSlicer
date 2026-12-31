@@ -57,6 +57,7 @@
 namespace Slic3r { namespace GUI {
 
 const int AMS_DRY_STATUS_IMAGE_SIZE = 96;
+const int AMS_DRY_MAX_HOURS = 72;
 
 static std::string get_humidity_level_img_path(int humidity_percent)
 {
@@ -1220,8 +1221,9 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     if (time_val < 1) {
         warning_text += _L("Minimum time value cannot be less than 1.") + "\n";
         can_enable_button = false;
-    } else if (time_val > 24) {
-        warning_text += _L("Maximum time value cannot be greater than 24.") + "\n";
+    } else if (time_val > AMS_DRY_MAX_HOURS) {
+        warning_text += wxString::Format(_L("Value %s is out of range. The valid range is from %d to %d."),
+                                         m_time_input->GetValue(), 1, AMS_DRY_MAX_HOURS) + "\n";
         can_enable_button = false;
     }
 
@@ -1432,7 +1434,7 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
         m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
-    m_time_input->SetHint("1-24 h");
+    m_time_input->SetHint(wxString::Format("1-%d h", AMS_DRY_MAX_HOURS));
 
     return 0;
 }

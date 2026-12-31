@@ -52,6 +52,8 @@
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
 #include "libslic3r/CAD/Quotes.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
+#include "slic3r/GUI/CAD/DesignPrintCheck.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
 #include <exception>
@@ -153,7 +155,7 @@ static constexpr double MESH_IMPORT_TOLERANCE        = 0.01;   // mm
 // still keeping genuinely curved regions faceted.
 static constexpr double MESH_IMPORT_MERGE_ANGLE_DEG  = 5.0;
 // Above this, warn before converting: the build is one OCCT face per triangle.
-static constexpr size_t MESH_IMPORT_TRIANGLE_WARN    = 50000;
+static constexpr size_t MESH_IMPORT_TRIANGLE_WARN    = GeometryEngine::MESH_IMPORT_TRIANGLE_WARN;
 
 
 // Append a row that carries a feature/body index as client data.
@@ -3152,6 +3154,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_tree_box->header_button("design_moveup",   _L("Move up"),   [this] { on_move_feature(-1); });
     m_tree_box->header_button("design_movedown", _L("Move down"), [this] { on_move_feature(+1); });
     m_tree_box->header_button("color_palette",   _L("Check interference — find overlapping bodies"), [this] { on_check_interference(); });
+    m_tree_box->header_button("info", _L("Print check: pin on the selected body what would print badly"), [this] { on_print_check(); });
 
     // Parts list (Onshape's Features + Parts split). Bodies used to be appended after the features INSIDE the feature tree,
     // so they were pushed out of view as the history grew — with no way to select a body at all. Their own list keeps them
@@ -6591,6 +6594,45 @@ void DesignPanel::on_mass_properties()
                                                       name, mp.volume, mp.surface_area));
 }
 
+PrintCheck::Options DesignPanel::mcp_print_check_options() const { return PrintCheck::options(wxGetApp().preset_bundle->full_config()); }
+
+void DesignPanel::on_print_check()
+{
+    const int body = m_sel_solid_body >= 0 && m_sel_solid_body < int(m_doc.bodies.size()) ? m_sel_solid_body : int(m_doc.bodies.size()) - 1;
+    std::string why;
+    if (!mcp_show_print_check(true, body, why))
+        set_status(StatusKind::Info, _L("Select a body to check it for printing"));
+}
+
+bool DesignPanel::mcp_show_print_check(bool show, int body, std::string& why)
+{
+    why.clear();
+    if (!m_viewport) { why = "the Design tab has no view"; return false; }
+    if (!show) {
+        if (m_print_check) m_print_check->close();
+        return true;
+    }
+    if (!m_print_check) {
+        DesignPrintCheck::Owner owner;
+        owner.bodies  = [this] { return DesignPrintCheck::Bodies{m_doc, m_disp_body_meshes, m_body_xform, m_body_visible}; };
+        owner.options = [this] { return mcp_print_check_options(); };
+        owner.report  = [this](DesignPrintCheck::Report report, const wxString& text) {
+            using Report = DesignPrintCheck::Report;
+            set_status(report == Report::Error   ? StatusKind::Error :
+                       report == Report::Warning ? StatusKind::Warning :
+                       report == Report::Ok      ? StatusKind::Ok : StatusKind::Info, text);
+        };
+        owner.repaint = [this] { m_viewport->repaint_print_notes(); };
+        owner.later   = [this](std::function<void()> run) { CallAfter(std::move(run)); };
+        m_print_check = std::make_unique<DesignPrintCheck>(m_viewport->print_notes(), std::move(owner));
+    }
+    if (!m_print_check->show(body)) {
+        why = "there is no body on show to check";
+        return false;
+    }
+    return true;
+}
+
 // The rows are only the SHEET bodies, so a row index is NOT a body index — with a solid at 0
 // and a sheet at 1 the single row is row 0 but body 1. Every caller must therefore read the
 // real body index out of the client data (3-arg Append; the 2-arg form takes a bitmap), never
@@ -8478,6 +8520,7 @@ void DesignPanel::feed_bodies()
     if (m_viewport == nullptr) return;
     rebuild_disp_meshes();
     m_viewport->set_bodies(&m_disp_body_meshes, m_body_visible);
+    if (m_print_check) m_print_check->follow();
     // A new topology may renumber faces, so the feature's faces are found again; until then the
     // viewport drops those on a body whose shape has changed.
     if (m_hl_generation != m_doc.topo_generation)

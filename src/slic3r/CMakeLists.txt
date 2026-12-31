@@ -1028,6 +1028,9 @@ if (SLIC3R_CAD)
         GUI/CAD/DesignPanel.hpp
         GUI/CAD/DesignImGuiUi.cpp
         GUI/CAD/DesignImGuiUi.hpp
+        GUI/CAD/DesignOverlayDraw.hpp
+        GUI/CAD/DesignPrintCheck.cpp
+        GUI/CAD/DesignPrintCheck.hpp
         GUI/CAD/DesignQuotes.cpp
         GUI/CAD/DesignQuotes.hpp
         GUI/CAD/DesignCardModel.hpp

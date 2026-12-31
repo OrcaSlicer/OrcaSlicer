@@ -494,7 +494,8 @@ piece keeps the index, the halves are joined and keep the line's own direction, 
 `sketch_set_grid_snap` turns the grid snap of the sketch's clicks on or off and sets its step, which scripted drawing
 never uses; `sketch_show_dimension_names` shows a dimension's name, or the expression bound to it, in place of its value,
 on the sketch being edited; `design_show_dimensions` draws the overall dimensions of the selected body over the
-viewport (`DesignQuotes`). The last three are view settings: no undo step, no change to the document.
+viewport (`DesignQuotes`); `design_show_print_check` pins the print check's notes on a body (`DesignPrintCheck`). The
+last four are view settings: no undo step, no change to the document.
 
 A body's placement, where Commit to Plate and Export STEP send it, is view state the panel keeps per body
 (`m_body_xform`), keyed by the transient `uid` of the feature that made the body (`CadFeature::uid`), so that it
