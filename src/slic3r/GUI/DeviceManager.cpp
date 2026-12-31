@@ -2280,7 +2280,35 @@ int MachineObject::command_get_pa_calibration_tab(const PACalibExtruderInfo &cal
 
     BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get: " << j.dump();
     request_tab_from_bbs = true;
+    pa_calib_tab_request_time = std::chrono::steady_clock::now();
     return this->publish_json(j);
+}
+
+void MachineObject::sync_pa_calibration_tab(std::chrono::steady_clock::time_point now)
+{
+    constexpr auto RETRY_INTERVAL = std::chrono::seconds(10);
+    constexpr int  MAX_RETRIES    = 5;
+
+    // The request needs the nozzle diameter, which the printer may report later than the calibration version.
+    const float nozzle_diameter = m_extder_system->GetNozzleDiameter(0);
+    if (cali_version < 0 || nozzle_diameter <= 0.0f)
+        return;
+
+    if (last_cali_version != cali_version) {
+        last_cali_version    = cali_version;
+        pa_calib_tab_retries = 0;
+    } else if (!has_get_pa_calib_tab && pa_calib_tab_retries < MAX_RETRIES && now - pa_calib_tab_request_time >= RETRY_INTERVAL) {
+        // A request sent before the device certificate is installed can be lost, so ask again.
+        ++pa_calib_tab_retries;
+    } else {
+        return;
+    }
+
+    PACalibExtruderInfo cali_info;
+    cali_info.nozzle_diameter        = nozzle_diameter;
+    cali_info.use_extruder_id        = false;
+    cali_info.use_nozzle_volume_type = false;
+    command_get_pa_calibration_tab(cali_info);
 }
 
 int MachineObject::command_get_pa_calibration_result(float nozzle_diameter)
