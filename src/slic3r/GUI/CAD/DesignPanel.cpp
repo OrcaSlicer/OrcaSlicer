@@ -5297,7 +5297,7 @@ void DesignPanel::on_import_mesh()
     if (ext == ".3mf") {
         std::vector<TriangleMesh> parts;
         try {
-            Model model = Model::read_from_file(path);
+            Model model = Model::read_from_file(path, nullptr, nullptr, LoadStrategy::LoadModel | LoadStrategy::AddDefaultInstances);
             for (const ModelObject* o : model.objects) {
                 TriangleMesh m = o->mesh();
                 for (TriangleMesh& piece : m.split()) parts.push_back(std::move(piece));
