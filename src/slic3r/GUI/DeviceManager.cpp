@@ -1,3 +1,4 @@
+#include "CloudProvider.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "PrinterNetworkTypes.hpp"
 #include <nlohmann/json.hpp>
@@ -3378,7 +3379,15 @@ bool MachineObject::is_connected()
     if (!is_lan_mode_printer()) {
         NetworkAgent* m_agent = Slic3r::GUI::wxGetApp().getAgent();
         if (m_agent) {
-            return m_agent->is_server_connected(Slic3r::GUI::wxGetApp().get_printer_cloud_provider());
+            // With cross-agent selection the cloud account follows the selected/live printer
+            // agent, not necessarily the preset's agent (which may be a different provider).
+            std::string provider = Slic3r::GUI::wxGetApp().get_printer_cloud_provider();
+            if (m_manager && m_manager->cross_agent_selection()) {
+                const std::string agent_id = m_manager->get_current_printer_agent_id();
+                if (!agent_id.empty())
+                    provider = agent_id == BBL_PRINTER_AGENT_ID ? BBL_CLOUD_PROVIDER : ORCA_CLOUD_PROVIDER;
+            }
+            return m_agent->is_server_connected(provider);
         }
     }
     return true;

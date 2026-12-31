@@ -1,6 +1,7 @@
 #include "VirtualCameraTools.hpp"
 
 #include "CameraPlaybackPolicy.hpp"
+#include "CameraSource.hpp"
 #include "slic3r/GUI/DownloadProgressDialog.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/GUI.hpp"
@@ -162,6 +163,11 @@ void toggle_virtual_camera(wxWindow* parent, wxEvtHandler* event_handler, Networ
                            const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options,
                            bool streaming, const VirtualCameraCallbacks& callbacks)
 {
+    if (callbacks.lifetime.expired())
+        return;
+    // Keep a stable copy: the dialogs below run nested event loops during which the
+    // controller's published snapshot can be replaced by a status refresh.
+    const CameraDeviceSnapshot stable_snapshot = snapshot;
     std::string file_url = data_dir() + "/cameratools/url.txt";
     if (streaming) {
         boost::nowide::ofstream file(file_url);
@@ -181,13 +187,17 @@ void toggle_virtual_camera(wxWindow* parent, wxEvtHandler* event_handler, Networ
             auto res = MessageDialog(parent, _L("Virtual Camera Tools is required for this task!\nDo you want to install them?"), _L("Info"),
                                     wxOK | wxCANCEL).ShowModal();
             if (res == wxID_OK) {
+                if (callbacks.lifetime.expired())
+                    return;
                 // download tools
                 struct DownloadProgressDialog2 : DownloadProgressDialog
                 {
                     wxEvtHandler *        event_handler;
+                    std::weak_ptr<int>    lifetime;
                     std::function<void()> retry;
-                    DownloadProgressDialog2(wxEvtHandler *handler, std::function<void()> retry_fn)
-                        : DownloadProgressDialog(_L("Downloading Virtual Camera Tools")), event_handler(handler), retry(std::move(retry_fn)) {}
+                    DownloadProgressDialog2(wxEvtHandler *handler, std::weak_ptr<int> lifetime_token, std::function<void()> retry_fn)
+                        : DownloadProgressDialog(_L("Downloading Virtual Camera Tools")), event_handler(handler),
+                          lifetime(std::move(lifetime_token)), retry(std::move(retry_fn)) {}
                     struct UpgradeNetworkJob2 : UpgradeNetworkJob
                     {
                         UpgradeNetworkJob2() {
@@ -199,16 +209,24 @@ void toggle_virtual_camera(wxWindow* parent, wxEvtHandler* event_handler, Networ
                     { return std::make_unique<UpgradeNetworkJob2>(); }
                     void                               on_finish() override
                     {
-                        event_handler->CallAfter([retry = this->retry] { retry(); });
+                        if (event_handler && !lifetime.expired()) {
+                            event_handler->CallAfter([lifetime = this->lifetime, retry = this->retry] {
+                                if (lifetime.expired() || !retry)
+                                    return;
+                                retry();
+                            });
+                        }
                         EndModal(wxID_CLOSE);
                     }
                 };
-                DownloadProgressDialog2 dlg(event_handler, callbacks.retry);
+                DownloadProgressDialog2 dlg(event_handler, callbacks.lifetime, callbacks.retry);
                 dlg.ShowModal();
             }
             return;
         }
     }
+    if (callbacks.lifetime.expired())
+        return;
     if (!url.empty() && wxGetApp().app_config->get("not_show_vcamera_stop_prev") != "1") {
         MessageDialog dlg(parent, _L("Another virtual camera is running.\nOrca Slicer supports only a single virtual camera.\nDo you want to stop this virtual camera?"), _L("Warning"),
                                  wxYES | wxCANCEL | wxICON_INFORMATION);
@@ -218,44 +236,55 @@ void toggle_virtual_camera(wxWindow* parent, wxEvtHandler* event_handler, Networ
             wxGetApp().app_config->set("not_show_vcamera_stop_prev", "1");
         if (res == wxID_CANCEL) return;
     }
+    if (callbacks.lifetime.expired())
+        return;
     if (!agent) return;
-    CameraPlan plan = agent->plan_camera_stream(snapshot, options);
-    if (auto *target = std::get_if<CameraTarget>(&plan.action)) {
-        log_camera_toggle_stream_lan_url(snapshot, target->url);
-        write_virtual_camera_url(target->url);
-        callbacks.set_streaming(true);
-        return;
-    }
-    if (auto *failure = std::get_if<CameraFailure>(&plan.action)) {
-        MessageDialog(parent, wxString::Format(_L("Virtual camera initialize failed (%s)!"), failure->detail.empty() ? _L("Network unreachable") : from_u8(failure->detail)), _L("Information"),
-                      wxICON_INFORMATION)
+
+    const std::weak_ptr<int> lifetime = callbacks.lifetime;
+    auto show_failure = [parent, lifetime](const CameraFailure& failure) {
+        if (lifetime.expired())
+            return;
+        const std::string& detail = failure.detail;
+        MessageDialog(parent,
+                      wxString::Format(_L("Virtual camera initialize failed (%s)!"),
+                                       detail.empty() ? _L("Network unreachable") : from_u8(detail)),
+                      _L("Information"), wxICON_INFORMATION)
             .ShowModal();
+    };
+    auto apply_result = [callbacks, lifetime, show_failure](CameraResult result) {
+        if (lifetime.expired())
+            return;
+        if (const auto *target = std::get_if<CameraTarget>(&result)) {
+            write_virtual_camera_url(target->url);
+            callbacks.set_streaming(true);
+        } else if (const auto *failure = std::get_if<CameraFailure>(&result)) {
+            show_failure(*failure);
+        }
+    };
+
+    CameraPlan plan = agent->plan_camera_stream(stable_snapshot, options);
+    if (auto *target = std::get_if<CameraTarget>(&plan)) {
+        if (callbacks.lifetime.expired())
+            return;
+        log_camera_toggle_stream_lan_url(stable_snapshot, target->url);
+        apply_result(CameraResult{*target});
         return;
     }
-    if (auto *lookup = std::get_if<CameraCloudLookup>(&plan.action)) {
-        std::string request  = lookup->request;
-        auto        complete = lookup->complete;
-        const std::string machine = snapshot.dev_id;
-        agent->get_camera_url(request,
-                [callbacks, machine, complete = std::move(complete), parent, event_handler](std::string url) {
-            CameraResult result = complete(url);
-            if (auto *target = std::get_if<CameraTarget>(&result))
-                log_camera_toggle_stream_remote_url(target->url);
-            else if (auto *failure = std::get_if<CameraFailure>(&result))
-                log_camera_toggle_stream_remote_url(failure->detail);
-            event_handler->CallAfter([callbacks, machine, result = std::move(result), parent] {
-                if (!callbacks.is_current_machine(machine)) return;
-                if (auto *target = std::get_if<CameraTarget>(&result)) {
-                    write_virtual_camera_url(target->url);
-                    callbacks.set_streaming(true);
-                } else if (auto *failure = std::get_if<CameraFailure>(&result)) {
-                    const std::string &url = failure->detail;
-                    MessageDialog(parent, wxString::Format(_L("Virtual camera initialize failed (%s)!"), url.empty() ? _L("Network unreachable") : from_u8(url)), _L("Information"),
-                                  wxICON_INFORMATION)
-                        .ShowModal();
-                }
+    if (auto *failure = std::get_if<CameraFailure>(&plan)) {
+        show_failure(*failure);
+        return;
+    }
+    if (auto *lookup = std::get_if<CameraCloudLookup>(&plan)) {
+        const std::string machine = stable_snapshot.dev_id;
+        request_camera_lookup(agent, std::move(*lookup), callbacks.lifetime,
+            log_camera_toggle_stream_remote_url,
+            [machine, callbacks, apply_result](CameraResult result) {
+                if (callbacks.lifetime.expired())
+                    return;
+                if (!callbacks.is_current_machine(machine))
+                    return;
+                apply_result(std::move(result));
             });
-        }, wxGetApp().get_printer_cloud_provider());
     }
 }
 

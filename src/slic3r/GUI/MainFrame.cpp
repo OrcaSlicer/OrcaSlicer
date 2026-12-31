@@ -4637,11 +4637,11 @@ void MainFrame::prebuild_pages_when_idle()
 }
 
 //BBS
-void MainFrame::jump_to_monitor(std::string dev_id)
+void MainFrame::jump_to_monitor(std::string dev_id, bool play_after_select)
 {
     m_tabpanel->SelectPageByName(TAB_ID_MONITOR);
     if (!dev_id.empty()) {
-        MonitorPanel::ensure()->select_machine(dev_id);
+        MonitorPanel::ensure()->select_machine(dev_id, play_after_select);
     }
 }
 

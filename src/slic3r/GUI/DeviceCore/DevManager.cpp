@@ -1598,9 +1598,13 @@ namespace Slic3r
         GUI::wxGetApp().sidebar().load_ams_list(nullptr);
     }
 
-    void DeviceManager::OnSelectedMachineChanged(const std::string& /*pre_dev_id*/,
+    void DeviceManager::OnSelectedMachineChanged(const std::string& pre_dev_id,
                                                  const std::string& new_dev_id)
     {
+        if (pre_dev_id != new_dev_id && wxTheApp && !GUI::wxGetApp().is_closing()) {
+            if (auto* monitor = GUI::MonitorPanel::if_built())
+                monitor->invalidate_camera_selection();
+        }
         // A selection change outside set_selected_machine(), such as signing out, ends the wait too.
         if (new_dev_id != m_restoring_printer)
             m_restoring_printer.clear();
