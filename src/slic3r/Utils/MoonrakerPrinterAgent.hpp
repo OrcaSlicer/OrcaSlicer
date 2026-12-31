@@ -81,7 +81,7 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
-    // Uses the connected printer's host, scheme and port, if configured.
+    // Uses the matching preset's web UI address, or the connected printer's address.
     std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
@@ -178,6 +178,8 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
+    std::string get_printer_web_url(const std::string& dev_id, const PresetBundle* preset_bundle) const;
+
     // Reads the filament slots from a lane_data answer alone. False, with no lane extruders kept, when no lane there holds
     // filament.
     bool apply_lane_filament_info(const nlohmann::json& lane_data);

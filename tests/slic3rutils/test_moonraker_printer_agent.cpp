@@ -115,6 +115,7 @@ class DiscoveryAgent : public MoonrakerPrinterAgent
 public:
     using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
     using MoonrakerPrinterAgent::device_info;
+    using MoonrakerPrinterAgent::get_printer_web_url;
     using MoonrakerPrinterAgent::init_device_model;
     mutable unsigned fetch_count = 0;
 
@@ -1041,6 +1042,87 @@ TEST_CASE("A Moonraker printer's web address includes its configured port", "[Mo
 
     REQUIRE(agent.disconnect_printer() == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("192.168.1.23:7125").empty());
+}
+
+TEST_CASE("A Moonraker web page uses its matching preset's separate web UI address",
+          "[MoonrakerPrinterAgent][WebUrl][Regression]")
+{
+    const auto [web_ui, expected] = GENERATE(table<std::string, std::string>({
+        {"http://192.168.1.23", "http://192.168.1.23"},
+        {"https://fluidd.local:8443/printer/", "https://fluidd.local:8443/printer/"},
+        {"192.168.1.23:8080/fluidd", "http://192.168.1.23:8080/fluidd"},
+        {"", "http://192.168.1.23:7125"},
+    }));
+    CAPTURE(web_ui);
+    PresetBundle bundle;
+    auto config = bundle.printers.default_preset().config;
+    config.set_key_value("printer_agent", new ConfigOptionString("moonraker"));
+    config.set_key_value("print_host", new ConfigOptionString("http://192.168.1.23:7125"));
+    config.set_key_value("print_host_webui", new ConfigOptionString(web_ui));
+    bundle.printers.load_preset("", "Connected printer", config, true);
+
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id = "192.168.1.23:7125";
+    agent.device_info.dev_ip = "192.168.1.23";
+    agent.device_info.port = "7125";
+    agent.device_info.base_url = "http://192.168.1.23:7125";
+    CHECK(agent.get_printer_web_url(agent.device_info.dev_id, &bundle) == expected);
+    CHECK(agent.device_info.base_url == "http://192.168.1.23:7125");
+    CHECK(agent.device_info.port == "7125");
+    CHECK(agent.get_printer_web_url("192.168.1.24:7125", &bundle).empty());
+    REQUIRE(agent.disconnect_printer() == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.get_printer_web_url("192.168.1.23:7125", &bundle).empty());
+}
+
+TEST_CASE("A Moonraker web page does not inherit an unrelated edited preset's address",
+          "[MoonrakerPrinterAgent][WebUrl][Regression]")
+{
+    const bool has_matching_preset = GENERATE(false, true);
+    const auto [other_host, other_port, other_agent] = GENERATE(table<std::string, std::string, std::string>({
+        {"http://192.168.1.24:7125", "", "moonraker"},
+        {"http://192.168.1.23:7126", "", "moonraker"},
+        {"http://192.168.1.23:7125", "", "orca"},
+    }));
+    PresetBundle bundle;
+    auto config = bundle.printers.default_preset().config;
+    config.set_key_value("printer_agent", new ConfigOptionString("moonraker"));
+    config.set_key_value("print_host", new ConfigOptionString("http://192.168.1.23"));
+    config.set_key_value("printhost_port", new ConfigOptionString("7125"));
+    config.set_key_value("print_host_webui", new ConfigOptionString("http://192.168.1.23:8080"));
+    if (has_matching_preset)
+        bundle.printers.load_preset("", "Connected printer", config, false);
+    config.set_key_value("print_host", new ConfigOptionString(other_host));
+    config.set_key_value("printhost_port", new ConfigOptionString(other_port));
+    config.set_key_value("printer_agent", new ConfigOptionString(other_agent));
+    config.set_key_value("print_host_webui", new ConfigOptionString("https://unrelated.local/"));
+    bundle.printers.load_preset("", "Other printer", config, true);
+
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id = "192.168.1.23:7125";
+    agent.device_info.dev_ip = "192.168.1.23";
+    agent.device_info.port = "7125";
+    CHECK(agent.get_printer_web_url(agent.device_info.dev_id, &bundle) ==
+          (has_matching_preset ? "http://192.168.1.23:8080" : "http://192.168.1.23:7125"));
+}
+
+TEST_CASE("A matching edited web UI address takes precedence over saved presets",
+          "[MoonrakerPrinterAgent][WebUrl][Regression]")
+{
+    PresetBundle bundle;
+    auto config = bundle.printers.default_preset().config;
+    config.set_key_value("printer_agent", new ConfigOptionString("moonraker"));
+    config.set_key_value("print_host", new ConfigOptionString("http://192.168.1.23:7125"));
+    config.set_key_value("print_host_webui", new ConfigOptionString("http://192.168.1.23"));
+    bundle.printers.load_preset("", "Connected printer", config, true);
+    bundle.printers.get_edited_preset().config.set_key_value("print_host_webui", new ConfigOptionString("https://fluidd.local:8443/"));
+
+    DiscoveryAgent agent("");
+    agent.device_info.dev_id = "192.168.1.23:7125";
+    agent.device_info.dev_ip = "192.168.1.23";
+    agent.device_info.port = "7125";
+    CHECK(agent.get_printer_web_url(agent.device_info.dev_id, &bundle) == "https://fluidd.local:8443/");
+    bundle.printers.get_edited_preset().config.set_key_value("print_host_webui", new ConfigOptionString(""));
+    CHECK(agent.get_printer_web_url(agent.device_info.dev_id, &bundle) == "http://192.168.1.23:7125");
 }
 
 TEST_CASE("Stopping the status stream gives a silent printer no more than its timeouts", "[MoonrakerPrinterAgent][StatusStream]")
