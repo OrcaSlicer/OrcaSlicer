@@ -1119,9 +1119,8 @@ bool AMSMaterialsSetting::is_virtual_tray()
 
 std::optional<DevNozzle> AMSMaterialsSetting::slot_nozzle() const
 {
-    const DevNozzleSystem*   nozzles = obj ? obj->GetNozzleSystem() : nullptr;
-    const std::optional<int> addr    = nozzles ? nozzles->GetRackPositionByBindSlot({ams_id, slot_id}) : std::nullopt;
-    return addr ? nozzles->GetNozzleByAddrId(*addr) : std::nullopt;
+    const DevNozzleSystem* nozzles = obj ? obj->GetNozzleSystem() : nullptr;
+    return nozzles ? nozzles->GetNozzleByBindSlot({ams_id, slot_id}) : std::nullopt;
 }
 
 std::string AMSMaterialsSetting::nozzle_diameter_str() const
