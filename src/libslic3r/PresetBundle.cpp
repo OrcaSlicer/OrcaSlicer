@@ -5622,10 +5622,11 @@ std::vector<std::vector<DynamicPrintConfig>> PresetBundle::get_extruder_filament
     if (extruder_nums > 1) {
         filament_infos.resize(extruder_nums, std::vector<DynamicPrintConfig>());
         for (const auto &ams_item : filament_ams_list) {
+            const std::vector<int> extruders = get_ams_slot_extruders(ams_item.second);
             // Drop the transient association before the config reaches the slicing pipeline.
             DynamicPrintConfig entry = ams_item.second;
             entry.erase("device_tray_extruder_id");
-            for (const int extruder : get_ams_slot_extruders(ams_item.second))
+            for (const int extruder : extruders)
                 filament_infos[extruder].push_back(entry);
         }
     }
