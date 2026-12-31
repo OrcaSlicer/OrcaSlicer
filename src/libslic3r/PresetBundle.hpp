@@ -815,6 +815,8 @@ private:
     // The nozzle counts remembered in this session by printer preset name and flow types.
     std::map<std::pair<std::string, std::vector<int>>, std::vector<std::string>> m_session_nozzle_counts;
     bool has_remembered_nozzle_volume_types(AppConfig &config, const std::string &printer_name) const;
+    // Move what this session remembers for the printer preset `old_name` to `new_name`, replacing any there.
+    void rename_in_session_nozzle_memory(const std::string &old_name, const std::string &new_name);
 
     // Move the presets and vendor profiles of `others` into this bundle, in one pass
     // over each collection. A preset whose name this bundle or an earlier one of

@@ -10916,6 +10916,35 @@ TEST_CASE("Renaming a user preset rewrites its file and its children, keeping th
     CHECK(filaments.find_preset("New Root", false) != nullptr);
 }
 
+TEST_CASE("Renaming a printer preset keeps its remembered nozzle flow type and counts", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    AppConfig          app_config;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    const auto edited_counts = [&bundle] {
+        return bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats", true);
+    };
+    // Left by a deleted preset that had the new name.
+    app_config.save_nozzle_volume_types_to_config("Renamed", "Standard");
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHighFlow};
+    edited_counts()->values = {"High Flow#1"};
+    bundle.remember_nozzle_volume_types(app_config);
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "Modded", "Renamed"));
+    PresetBundle::rename_preset_in_app_config(app_config, Preset::TYPE_PRINTER, "Modded", "Renamed");
+
+    CHECK(bundle.remembered_nozzle_volume_types(app_config, *bundle.printers.find_preset("Renamed")) == std::vector<int>{nvtHighFlow});
+    edited_counts()->values.clear();
+    CHECK(bundle.restore_nozzle_counts());
+    CHECK(edited_counts()->values == std::vector<std::string>{"High Flow#1"});
+    // What the next session reads.
+    CHECK(app_config.get_nozzle_volume_types_from_config("Renamed") == "High Flow");
+    CHECK(app_config.get_nozzle_volume_types_from_config("Modded").empty());
+}
+
 TEST_CASE("Renaming a user preset follows it into the presets, filament slots and remembered selections naming it", "[Preset][Rename]")
 {
     ScopedTemporaryDir temp_dir;

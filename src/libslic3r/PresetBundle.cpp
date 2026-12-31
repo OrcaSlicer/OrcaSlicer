@@ -4030,6 +4030,7 @@ bool PresetBundle::rename_preset(Preset::Type type, const std::string &old_name,
         this->prints.rename_preset_references("compatible_printers", old_name, new_name);
         this->filaments.rename_preset_references("compatible_printers", old_name, new_name);
         this->physical_printers.rename_preset_in_printers(old_name, new_name);
+        rename_in_session_nozzle_memory(old_name, new_name);
         return true;
     case Preset::TYPE_PRINT:
         if (!this->prints.rename_preset(old_name, new_name))
@@ -4055,6 +4056,7 @@ void PresetBundle::rename_preset_in_app_config(AppConfig &config, Preset::Type t
     switch (type) {
     case Preset::TYPE_PRINTER:
         config.rename_printer_settings(old_name, new_name);
+        config.rename_nozzle_volume_types_in_config(old_name, new_name);
         if (config.has_printer_setting(new_name, PRESET_PRINTER_NAME))
             config.set_printer_setting(new_name, PRESET_PRINTER_NAME, new_name);
         break;
@@ -5932,6 +5934,22 @@ bool PresetBundle::restore_nozzle_counts()
         return false;
     printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = found->second;
     return true;
+}
+
+void PresetBundle::rename_in_session_nozzle_memory(const std::string &old_name, const std::string &new_name)
+{
+    // A preset deleted earlier in the session can have left its choices under the new name.
+    m_session_nozzle_volume_types.erase(new_name);
+    if (auto types = m_session_nozzle_volume_types.extract(old_name)) {
+        types.key() = new_name;
+        m_session_nozzle_volume_types.insert(std::move(types));
+    }
+
+    decltype(m_session_nozzle_counts) counts;
+    for (const auto &[key, values] : m_session_nozzle_counts)
+        if (key.first != new_name)
+            counts.emplace(std::make_pair(key.first == old_name ? new_name : key.first, key.second), values);
+    m_session_nozzle_counts = std::move(counts);
 }
 
 int PresetBundle::get_printer_extruder_count() const

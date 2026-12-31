@@ -392,6 +392,8 @@ public:
 
     void save_nozzle_volume_types_to_config(const std::string& printer_name, const std::string& nozzle_volume_types);
     std::string get_nozzle_volume_types_from_config(const std::string& printer_name);
+    // Move the flow types saved for the printer preset `old_printer` to `new_printer`, replacing any there.
+    void rename_nozzle_volume_types_in_config(const std::string& old_printer, const std::string& new_printer);
 
 	// reset the current print / filament / printer selections, so that
 	// the  PresetBundle::load_selections(const AppConfig &config) call will select
