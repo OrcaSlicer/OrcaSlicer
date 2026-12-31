@@ -5518,7 +5518,12 @@ void PrintObject::_generate_support_material()
             shift_object_frame(-1.);
         try {
             PrintObjectSupportMaterial support_material(this, m_slicing_params);
-            support_material.generate(*this);
+            if (! support_material.generate(*this))
+                this->active_step_add_warning(PrintStateBase::WarningLevel::NON_CRITICAL, Slic3r::format(
+                    // TRN %1% is the name of an object.
+                    L("Some support of object %1% starts in mid-air, because there is no room for it beside the parts of the object below. "
+                      "Please reduce the support/object XY distance, use tree support or re-orient the object."),
+                    this->model_object()->name));
         } catch (...) {
             if (unshift)
                 shift_object_frame(1.);

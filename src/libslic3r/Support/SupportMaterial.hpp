@@ -36,7 +36,8 @@ public:
 	// Generate support material for the object.
 	// New support layers will be added to the object,
 	// with extrusion paths and islands filled in for each support layer.
-	void 		generate(PrintObject &object);
+	// Returns false if some support starts in mid-air, see continue_columns_past_object().
+	bool 		generate(PrintObject &object);
 
 private:
 	std::vector<Polygons> buildplate_covered(const PrintObject &object) const;
@@ -81,6 +82,23 @@ private:
 	    const coordf_t       gap_extra_above,
 	    const coordf_t       gap_extra_below,
 	    const coordf_t       gap_xy) const;
+
+	// Areas added to an intermediate layer by continue_columns_past_object().
+	struct ContinuedColumn {
+		// One line or wall loop wide, straight down to the build plate.
+		Polygons strip;
+		// Above the bulge, on the way from the strip to the column.
+		Polygons lean;
+	};
+	// Trimming by the object leaves a column too narrow to print where the object bulges towards it. The part of the column
+	// above would start in mid-air, therefore continue it down to the build plate beside the bulge.
+	// To be called for supports on build plate only. Returns false if there is no room for some of the columns.
+	// continued_columns returns the areas added to each of the intermediate_layers.
+	bool continue_columns_past_object(
+	    const PrintObject   &object,
+	    const SupportGeneratorLayersPtr   &top_contacts,
+	    SupportGeneratorLayersPtr         &intermediate_layers,
+	    std::vector<ContinuedColumn>      &continued_columns) const;
 
 /*
 	void generate_pillars_shape();
