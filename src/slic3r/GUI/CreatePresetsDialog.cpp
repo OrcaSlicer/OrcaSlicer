@@ -5006,6 +5006,9 @@ wxPanel *PresetTree::get_child_item(wxPanel *parent, std::shared_ptr<Preset> pre
 
     panel->SetSizer(sizer);
 
+    if (is_last) // The last branch ends at the horizontal line, whatever the row height
+        line_left->SetMinSize(wxSize(line_left->GetMinSize().x, (sizer->GetMinSize().y + line_right->GetMinSize().y) / 2));
+
     return panel;
 }
 
