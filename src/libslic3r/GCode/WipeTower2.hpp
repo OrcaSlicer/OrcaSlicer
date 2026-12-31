@@ -189,6 +189,7 @@ public:
         int  			    temperature = 0;
         int  			    first_layer_temperature = 0;
         int                 interface_print_temperature = 0;
+        int                 heater_id = -1; // -1 for a shared or single heater
         float               loading_speed = 0.f;
         float               loading_speed_start = 0.f;
         float               unloading_speed = 0.f;
