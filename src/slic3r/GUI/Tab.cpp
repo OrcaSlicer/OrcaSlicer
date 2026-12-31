@@ -2519,6 +2519,14 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             m_config_manipulation.apply(m_config, &new_conf);
         }
 
+        // Orca: priming needs infill to go into. This only follows an edit of the volume, so the infill can still be
+        // turned off afterwards to prime only into support or the objects to flush into.
+        if (opt_key == "prime_into_infill_volume" && m_config->opt_float(opt_key) > 0 && !m_config->opt_bool("flush_into_infill")) {
+            DynamicPrintConfig new_conf = *m_config;
+            new_conf.set_key_value("flush_into_infill", new ConfigOptionBool(true));
+            m_config_manipulation.apply(m_config, &new_conf);
+        }
+
         // Keep this preset's plugin manifest in sync when a plugin picker changes, so full_config() and
         // save_to_json() always find resolved "name;uuid;capability" references and rebuild it nowhere else.
         // Also drop any plugin config override entries for a capability the change just stopped
