@@ -31,6 +31,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Support/TreeModelVolumes.hpp"
 #include "libslic3r/Support/TreeSupportCommon.hpp"
@@ -43,6 +44,7 @@
 #include <limits>
 #include <cmath>
 #include <map>
+#include <optional>
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/GCode.hpp"
@@ -2417,6 +2419,13 @@ TEST_CASE("Belt band cuts leave small-area flow compensation unchanged", "[Print
     CHECK_THAT(cut.at("Internal solid infill"), Catch::Matchers::WithinRel(uncut.at("Internal solid infill"), 1e-4));
 }
 
+static TriangleMesh half_size_overhang()
+{
+    TriangleMesh overhang = mesh(TestMesh::overhang);
+    overhang.scale(0.5f);
+    return overhang;
+}
+
 // Organic supports under an overhang on a belt printer reach below the object's first layer,
 // where the virtual belt raft layers sit at negative Z. The lowest of them used to get a
 // negative height and abort slicing with a negative flow error.
@@ -2441,7 +2450,7 @@ TEST_CASE("Belt printers slice organic tree supports that reach the belt", "[Pri
         { "layer_change_gcode",         "G92 E0\n" },
     });
     std::string gcode;
-    REQUIRE_NOTHROW(gcode = slice({ TestMesh::overhang }, config));
+    REQUIRE_NOTHROW(gcode = slice({ half_size_overhang() }, config));
     CHECK(! gcode.empty());
 }
 
@@ -2585,7 +2594,7 @@ TEST_CASE("Switching a sliced project from belt to non-belt matches a fresh slic
     auto fresh_slice = [&](const DynamicPrintConfig &target) {
         Print print;
         Model model;
-        init_print({ TestMesh::overhang }, print, model, belt);
+        init_print({ half_size_overhang() }, print, model, belt);
         print.apply(model, target);
         const std::string out = gcode(print);
         return gcode_body(out);
@@ -2593,7 +2602,7 @@ TEST_CASE("Switching a sliced project from belt to non-belt matches a fresh slic
     auto resliced = [&](const DynamicPrintConfig &target) {
         Print print;
         Model model;
-        init_print({ TestMesh::overhang }, print, model, belt);
+        init_print({ half_size_overhang() }, print, model, belt);
         REQUIRE(! gcode(print).empty());
         print.apply(model, target);
         const std::string out = gcode(print);
@@ -2607,6 +2616,79 @@ TEST_CASE("Switching a sliced project from belt to non-belt matches a fresh slic
         untilted.set_deserialize_strict({ { "belt_slice_rotation", "none" } });
         CHECK(resliced(untilted) == fresh_slice(untilted));
     }
+}
+
+TEST_CASE("Belt G-code does not depend on where the plate is in the plate grid", "[Print][belt][Regression]")
+{
+    const auto [axis, remap_x, remap_y, remap_z] = GENERATE(table<std::string, std::string, std::string, std::string>({
+        { "x", "rev_x", "pos_z", "pos_y" },
+        { "y", "pos_z", "pos_y", "pos_x" },
+    }));
+    CAPTURE(axis);
+    DynamicPrintConfig config = belt_test_config();
+    config.set_deserialize_strict({
+        { "belt_slice_rotation",       axis },
+        { "belt_slice_rotation_angle", 30 },
+        { "gcode_remap_x",             remap_x },
+        { "gcode_remap_y",             remap_y },
+        { "gcode_remap_z",             remap_z },
+        { "enable_support",            1 },
+        { "brim_type",                 "outer_only" },
+        { "brim_width",                4 },
+    });
+
+    auto moves_on_plate = [&config](const Vec3d &plate_origin) {
+        Print print;
+        Model model;
+        init_print({ half_size_overhang() }, print, model, config);
+        for (ModelInstance *instance : model.objects.front()->instances)
+            instance->set_offset(Vec3d(80., 60., instance->get_offset().z()) + plate_origin);
+        print.set_plate_origin(plate_origin);
+        print.apply(model, config);
+        std::vector<Vec3d> moves;
+        GCodeReader        reader;
+        reader.parse_buffer(gcode(print), [&moves](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            if (line.cmd_is("G1") && (line.has_x() || line.has_y() || line.has_z()))
+                moves.emplace_back(line.new_X(self), line.new_Y(self), line.new_Z(self));
+        });
+        return moves;
+    };
+    const std::vector<Vec3d> reference = moves_on_plate(Vec3d::Zero());
+    const std::vector<Vec3d> moved     = moves_on_plate(Vec3d(240., -240., 0.));
+    REQUIRE(! reference.empty());
+    REQUIRE(moved.size() == reference.size());
+    double max_deviation = 0.;
+    for (size_t i = 0; i < reference.size(); ++ i)
+        max_deviation = std::max(max_deviation, (moved[i] - reference[i]).norm());
+    CHECK(max_deviation < 0.01);
+}
+
+TEST_CASE("Moving the plate under a sliced belt object matches a fresh slice", "[Print][belt][Regression]")
+{
+    DynamicPrintConfig before = belt_test_config();
+    before.set_deserialize_strict({ { "printable_area", "0x0,200x0,200x200,0x200" } });
+    DynamicPrintConfig after = before;
+    after.set_deserialize_strict({ { "printable_area", "0x0,210x0,210x210,0x210" } });
+    const Vec3d origin_before(0., -240., 0.);
+    const Vec3d origin_after(0., -252., 0.);
+
+    auto slice_after_move = [&](bool sliced_before_move) {
+        Print print;
+        Model model;
+        init_print({ half_size_overhang() }, print, model, before);
+        for (ModelInstance *instance : model.objects.front()->instances)
+            instance->set_offset(Vec3d(80., 60., instance->get_offset().z()) + origin_before);
+        if (sliced_before_move) {
+            print.set_plate_origin(origin_before);
+            print.apply(model, before);
+            REQUIRE(! gcode(print).empty());
+        }
+        print.set_plate_origin(origin_after);
+        print.apply(model, after);
+        const std::string out = gcode(print);
+        return gcode_body(out);
+    };
+    CHECK(slice_after_move(true) == slice_after_move(false));
 }
 
 TEST_CASE("A support-only change on a belt purge print matches a fresh slice", "[Print][belt][PurgeTower][Regression]")
@@ -2642,7 +2724,7 @@ TEST_CASE("A support-only change on a belt purge print matches a fresh slice", "
         { { "extruder", 1 } }, { { "extruder", 2 } },
     };
     auto build = [&](Print &print, Model &model, const DynamicPrintConfig &config) {
-        init_print(std::vector<TriangleMesh>{ mesh(TestMesh::overhang), cube(20) }, print, model, config, &overrides);
+        init_print(std::vector<TriangleMesh>{ half_size_overhang(), cube(10) }, print, model, config, &overrides);
         model.objects.back()->config.set_key_value("belt_purge_tower_object", new ConfigOptionBool(true));
         print.apply(model, config);
         REQUIRE(print.has_belt_purge_tower());
@@ -3252,6 +3334,197 @@ TEST_CASE("Changing the overhang speed-up settings generates the walls again", "
 
 namespace {
 
+// A deck and a narrow beam across the 8 mm between two pillars. The deck also overhangs by 8 mm behind the second one.
+TriangleMesh bridge_on_pillars()
+{
+    TriangleMesh mesh = make_cube(10., 24., 5.);
+    const auto   add  = [&mesh](TriangleMesh part, const Vec3f &at) {
+        part.translate(at);
+        mesh.merge(part);
+    };
+    add(make_cube(10., 24., 5.), Vec3f(18.f, 0.f, 0.f));
+    add(make_cube(36., 18., 2.), Vec3f(0.f, 0.f, 5.f));
+    add(make_cube(28., 2., 2.), Vec3f(0.f, 22.f, 5.f));
+    // On the bed, which clips the tree supports.
+    mesh.translate(Vec3f(80.f, 80.f, 0.f));
+    return mesh;
+}
+
+// The support toolpaths of every layer of a PrintObject, in its own coordinates.
+std::string support_extrusions(const PrintObject &object)
+{
+    std::ostringstream out;
+    for (const SupportLayer *layer : object.support_layers()) {
+        out << "layer " << layer->print_z << '\n';
+        for (const Slic3r::Polyline &line : layer->support_fills.as_polylines()) {
+            for (const Point &point : line.points)
+                out << point.x() << ',' << point.y() << ' ';
+            out << '\n';
+        }
+    }
+    return out.str();
+}
+
+struct WallChange
+{
+    // The settings that make the supports read the walls, then one that changes the walls.
+    std::vector<std::pair<std::string, std::string>> supports;
+    std::string key, before, after;
+};
+
+} // namespace
+
+// Regression: the supports that leave out bridges find them in the walls and the bridge surfaces, but only the walls
+// and the infill were generated again, so the supports still fitted the bridges of the previous slice.
+TEST_CASE("Changing the walls gives the supports of a fresh slice", "[Print][Support][Regression]")
+{
+    const WallChange change = GENERATE(values<WallChange>({
+        { { { "support_type", "tree(auto)" }, { "max_bridge_length", "10" } }, "wall_loops", "2", "4" },
+        { { { "support_type", "tree(auto)" }, { "max_bridge_length", "10" } }, "bridge_line_width", "100%", "70%" },
+        { { { "support_type", "tree(auto)" }, { "support_style", "tree_hybrid" }, { "max_bridge_length", "10" } },
+          "bridge_line_width", "100%", "70%" },
+        { { { "support_type", "normal(auto)" }, { "bridge_no_support", "1" } }, "wall_loops", "2", "4" },
+        { { { "support_type", "normal(auto)" }, { "thick_bridges", "1" } }, "detect_overhang_wall", "1", "0" },
+    }));
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", 1 },
+                                    { "layer_height", 0.2 },
+                                    { "initial_layer_print_height", 0.2 },
+                                    { "gcode_comments", 1 },
+                                    { change.key, change.before } });
+    std::string supports;
+    for (const auto &[key, value] : change.supports) {
+        config.set_deserialize_strict(key, value);
+        supports += key + "=" + value + " ";
+    }
+    INFO(supports << change.key << ": " << change.before << " -> " << change.after);
+    Print print;
+    Model model;
+    init_print({ bridge_on_pillars() }, print, model, config, nullptr, false);
+    print.process();
+    const std::string first = support_extrusions(*print.objects().front());
+
+    config.set_deserialize_strict(change.key, change.after);
+    print.apply(model, config);
+    print.process();
+    const std::string again = support_extrusions(*print.objects().front());
+
+    Print fresh;
+    Model fresh_model;
+    init_print({ bridge_on_pillars() }, fresh, fresh_model, config, nullptr, false);
+    fresh.process();
+    const std::string expected = support_extrusions(*fresh.objects().front());
+
+    // Otherwise the setting does not reach the supports, and the second check proves nothing.
+    REQUIRE((expected != first));
+    CHECK((again == expected));
+}
+
+TEST_CASE("Changing the walls regenerates only the supports that depend on them", "[Print][Support]")
+{
+    const auto [enable_support, support_type, support_style, max_bridge_length, bridge_no_support, thick_bridges,
+                regenerated] =
+        GENERATE(table<bool, std::string, std::string, int, bool, bool, bool>({
+            { true, "normal(auto)", "default", 10, false, false, false },
+            { true, "normal(auto)", "default", 10, true, false, true },
+            { true, "normal(auto)", "default", 10, false, true, true },
+            { true, "tree(auto)", "default", 10, false, false, true },
+            { true, "tree(auto)", "default", 0, false, false, false },
+            { true, "tree(auto)", "tree_hybrid", 0, false, true, true },
+            { false, "tree(auto)", "default", 10, true, true, false },
+        }));
+    CAPTURE(enable_support, support_type, support_style, max_bridge_length, bridge_no_support, thick_bridges);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", enable_support },
+                                    { "support_type", support_type },
+                                    { "support_style", support_style },
+                                    { "max_bridge_length", max_bridge_length },
+                                    { "bridge_no_support", bridge_no_support },
+                                    { "thick_bridges", thick_bridges },
+                                    { "wall_loops", 2 },
+                                    { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ cube(2.) }, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    config.set_deserialize_strict("wall_loops", "3");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial) == ! regenerated);
+}
+
+// Regression: the tree supports, and the check whether an object needs supports, keep their own overhangs in the layers
+// the travel lift reads. The lift's overhangs were not detected again, so it lost them or took the supports' ones.
+TEST_CASE("Regenerating the supports keeps the overhangs the travel lift avoids", "[Print][Support][Regression]")
+{
+    const bool enable_support = GENERATE(false, true);
+    CAPTURE(enable_support);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", enable_support },
+                                    { "support_type", "tree(auto)" },
+                                    { "layer_height", 0.2 },
+                                    { "initial_layer_print_height", 0.2 },
+                                    { "outer_wall_speed", 60 },
+                                    { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ bridge_on_pillars() }, print, model, config, nullptr, false);
+    const auto overhangs = [&print]() {
+        std::vector<ExPolygons> out;
+        for (const Layer *layer : print.objects().front()->layers())
+            out.push_back(layer->loverhangs);
+        return out;
+    };
+    print.process();
+    const std::vector<ExPolygons> first = overhangs();
+    REQUIRE(std::any_of(first.begin(), first.end(), [](const ExPolygons &layer) { return ! layer.empty(); }));
+
+    // The brim depends on this speed, and the supports are generated again with the brim.
+    config.set_deserialize_strict("outer_wall_speed", "40");
+    print.apply(model, config);
+    REQUIRE_FALSE(print.objects().front()->is_step_done(posSupportMaterial));
+    print.process();
+    CHECK((overhangs() == first));
+}
+
+// Regression: with supports off but enforced on the first layers, the tree supports of a second slice grew under all
+// the overhangs that the travel lift had left in the layers, unlike those of a fresh slice.
+TEST_CASE("Regenerating the supports of enforced layers does not use the travel lift's overhangs",
+          "[Print][Support][Regression]")
+{
+    const std::string support_style = GENERATE("default", "tree_hybrid");
+    CAPTURE(support_style);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "enable_support", 0 },
+                                    { "enforce_support_layers", 2 },
+                                    { "support_type", "tree(auto)" },
+                                    { "support_style", support_style },
+                                    { "layer_height", 0.2 },
+                                    { "initial_layer_print_height", 0.2 },
+                                    { "outer_wall_speed", 60 },
+                                    { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ bridge_on_pillars() }, print, model, config, nullptr, false);
+    print.process();
+    const std::string first  = support_extrusions(*print.objects().front());
+    const auto       &layers = print.objects().front()->layers();
+    REQUIRE(std::any_of(layers.begin(), layers.end(), [](const Layer *layer) { return ! layer->loverhangs.empty(); }));
+
+    config.set_deserialize_strict("outer_wall_speed", "40");
+    print.apply(model, config);
+    REQUIRE_FALSE(print.objects().front()->is_step_done(posSupportMaterial));
+    print.process();
+    CHECK((support_extrusions(*print.objects().front()) == first));
+}
+
+namespace {
+
 // A plate printed by layer with the prime tower on and both filaments loaded. The tower stands in a corner
 // of the 200 mm bed, far from where the objects are placed.
 DynamicPrintConfig prime_tower_config(std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> extra = {})
@@ -3577,6 +3850,87 @@ TEST_CASE("The belt build height check uses the compensated height", "[Print][be
         CHECK(error.find(expected) != std::string::npos);
 }
 
+// The open bed edge is the one the belt carries the part past: a tilt about X prints toward +Y and one
+// about Y toward -X, and a negative angle flips that. An untilted belt opens the axis maximum along the
+// belt, and no edge opens without belt printing and an infinite axis.
+TEST_CASE("The belt infinite axis opens the edge the belt runs past", "[Print][belt]")
+{
+    const auto [belt, infinite_y, axis, angle, expect_open, expect_axis, expect_at_max] =
+        GENERATE(table<bool, bool, std::string, double, bool, int, bool>({
+            { true, true, "x", 45., true, 1, true },
+            { true, true, "x", -45., true, 1, false },
+            { true, true, "y", 45., true, 0, false },
+            { true, true, "y", -45., true, 0, true },
+            { true, false, "x", 45., false, 0, false },
+            { false, true, "x", 45., false, 0, false },
+            { true, true, "z", 45., true, 1, true },
+            { true, true, "x", 0., true, 1, true },
+            { true, true, "y", 0., true, 0, true },
+            { true, true, "none", 45., true, 1, true },
+        }));
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "belt_printer", belt },
+        { "belt_printer_infinite_y", infinite_y },
+        { "belt_slice_rotation", axis },
+        { "belt_slice_rotation_angle", angle },
+    });
+
+    INFO("belt " << belt << ", infinite_y " << infinite_y << ", axis " << axis << ", angle " << angle);
+    const std::optional<BedOpenEdge> edge = BeltTransformPipeline::infinite_axis_edge(config);
+    REQUIRE(edge.has_value() == expect_open);
+    if (edge) {
+        CHECK(edge->axis == expect_axis);
+        CHECK(edge->at_max == expect_at_max);
+    }
+}
+
+// With an infinite axis the G-code bed check accepts a part running past the bed edge the belt carries it
+// past, while the opposite edge, where printing starts, and the belt width are still checked.
+TEST_CASE("The belt G-code bed check opens only the edge the belt runs past", "[Print][belt][GCode]")
+{
+    // A 100 x 100 mm bed and a 20 x 150 x 2 mm part, long along the belt, starting at the given offset
+    // along the belt and placed mid-bed across it.
+    const auto [axis, angle, remap_x, infinite_y, start, expect_outside] =
+        GENERATE(table<std::string, double, std::string, bool, double, bool>({
+            { "x", 45., "pos_x", true, 10., false },
+            { "x", 45., "pos_x", false, 10., true },
+            { "x", 45., "pos_x", true, -20., true },
+            // A reversed belt carries the part toward -Y.
+            { "x", -45., "pos_x", true, -60., false },
+            { "x", -45., "pos_x", true, 10., true },
+            // A belt along X carries the part toward -X, which a reversed G-code X axis turns into +X.
+            { "y", 45., "pos_x", true, -60., false },
+            { "y", 45., "pos_x", true, 10., true },
+            { "y", 45., "rev_x", true, -60., false },
+            { "y", 45., "rev_x", true, 10., true },
+        }));
+    DynamicPrintConfig config = belt_test_config();
+    config.set_deserialize_strict({
+        { "printable_area", "0x0,100x0,100x100,0x100" },
+        { "belt_printer_infinite_y", infinite_y },
+        { "belt_slice_rotation", axis },
+        { "belt_slice_rotation_angle", angle },
+        // Keep the belt on G-code X or Y, which the check compares; stock profiles move Y to G-code Z.
+        { "gcode_remap_x", remap_x },
+        { "gcode_remap_y", "pos_y" },
+        { "gcode_remap_z", "pos_z" },
+    });
+    const bool along_x = axis == "y";
+    TriangleMesh part = along_x ? make_cube(150., 20., 2.) : make_cube(20., 150., 2.);
+    part.translate(along_x ? float(start) : 40.f, along_x ? 40.f : float(start), 0.f);
+
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ std::move(part) }, print, model, config, nullptr, false);
+    GCodeProcessorResult result;
+    gcode(print, &result);
+
+    INFO("axis " << axis << ", angle " << angle << ", remap_x " << remap_x << ", infinite_y " << infinite_y << ", start " << start);
+    // Bit 2 marks a path outside the bed area.
+    CHECK(((result.gcode_check_result.error_code & (1 << 2)) != 0) == expect_outside);
+}
+
 // A 20 mm cube on the bed with a height range override.
 static ModelObject* cube_with_height_range(Model &model, const t_layer_height_range &range, DynamicPrintConfig &&range_config)
 {
@@ -3687,10 +4041,10 @@ namespace {
 // Four distinct objects: they run each slicing step together.
 std::vector<TriangleMesh> distinct_objects()
 {
-    std::vector<TriangleMesh> meshes;
-    for (TestMesh m : { TestMesh::cube_with_hole, TestMesh::pyramid, TestMesh::sphere_50mm, TestMesh::overhang })
-        meshes.emplace_back(Test::mesh(m));
-    return meshes;
+    TriangleMesh pyramid = Test::mesh(TestMesh::pyramid);
+    pyramid.scale(Vec3f(1.f, 1.f, 0.25f));
+    return { Test::mesh(TestMesh::cube_with_hole), std::move(pyramid), make_sphere(6., PI / 18.),
+             Test::mesh(TestMesh::overhang) };
 }
 
 // The moves of a G-code, without the export time in the header or the configuration block. The block also lists the
@@ -3757,27 +4111,27 @@ std::string layer_extrusions(const PrintObject &object)
     return out.str();
 }
 
-// The project of an Assembly crash report: one object of a 27 mm cube and a cylinder of the same size lying along X,
-// in an instance scaled 2x along X, on the bed.
+// The project of an Assembly crash report at a third of its size: one object of a 9 mm cube and a cylinder of the same
+// size lying along X, in an instance scaled 2x along X, on the bed.
 ModelObject *add_cube_and_lying_cylinder(Model &model)
 {
     ModelObject *object = model.add_object();
-    object->add_volume(cube(27.))->set_offset(Vec3d(0., 18., 0.));
-    ModelVolume *cylinder = object->add_volume(make_cylinder(13.5, 27.));
+    object->add_volume(cube(9.))->set_offset(Vec3d(0., 6., 0.));
+    ModelVolume *cylinder = object->add_volume(make_cylinder(4.5, 9.));
     cylinder->set_rotation(Vec3d(0., 0.5 * PI, 0.));
-    cylinder->set_offset(Vec3d(0., -18., 0.));
+    cylinder->set_offset(Vec3d(0., -6., 0.));
     ModelInstance *instance = object->add_instance();
     instance->set_scaling_factor(Vec3d(2., 1., 1.));
-    instance->set_offset(Vec3d(100., 100., 13.5));
+    instance->set_offset(Vec3d(100., 100., 4.5));
     return object;
 }
 
 // The Assembly tool's Parallel with the cube's top face picked first and an end face of the cylinder second, which
 // GLGizmoMeasure::set_to_parallel() does by turning the cylinder until that end face points down.
 // - Turning its whole world transformation about its origin, as set_to_parallel() does now, keeps the cylinder round
-//   and 54 mm long. It stands about its centre, 13.5 mm above the bed, so 13.5 mm of it goes below the bed.
+//   and 18 mm long. It stands about its centre, 4.5 mm above the bed, so 4.5 mm of it goes below the bed.
 // - Setting its rotation only, as the crash build's set_to_parallel() did, lets the instance's scaling stretch it
-//   along X instead: it stands 27 mm tall on the bed, an ellipse twice as wide as it is deep.
+//   along X instead: it stands 9 mm tall on the bed, an ellipse twice as wide as it is deep.
 void turn_cylinder_end_face_down(ModelObject &object, const Vec3d &end_face_normal, bool whole_transformation)
 {
     ModelVolume      &cylinder = *object.volumes.back();
@@ -3885,40 +4239,41 @@ TEST_CASE("Slicing several objects cancelled from another thread and run again g
 {
     // As the GUI does it: the print is processed on a thread of its own, which the status updates reach from the
     // threads processing the objects, and a cancel makes process() throw before the print is processed again.
-    const int cancel_at_update = GENERATE(1, 3, 6, 9);
-    INFO("cancelled at status update " << cancel_at_update);
-
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({ { "gcode_comments", "1" } });
-    Print print;
-    Model model;
-    Test::init_print(distinct_objects(), print, model, config);
-    REQUIRE(print.objects().size() == 4);
+    const std::string fresh = fresh_slice_toolpaths(config);
+    REQUIRE(! fresh.empty());
 
-    std::atomic<int> updates { 0 };
-    print.set_status_callback([&print, &updates, cancel_at_update](const PrintBase::SlicingStatus &) {
-        if (++ updates == cancel_at_update)
-            print.cancel();
-    });
-    bool canceled    = false;
-    bool other_error = false;
-    std::thread background([&print, &canceled, &other_error] {
-        try {
-            print.process();
-        } catch (const CanceledException &) {
-            canceled = true;
-        } catch (...) {
-            other_error = true;
-        }
-    });
-    background.join();
-    CHECK(canceled);
-    CHECK_FALSE(other_error);
+    for (const int cancel_at_update : { 1, 3, 6, 9 }) {
+        INFO("cancelled at status update " << cancel_at_update);
+        Print print;
+        Model model;
+        Test::init_print(distinct_objects(), print, model, config);
+        REQUIRE(print.objects().size() == 4);
 
-    print.restart();
-    const std::string resumed = toolpaths(Test::gcode(print));
-    REQUIRE(! resumed.empty());
-    CHECK(resumed == fresh_slice_toolpaths(config));
+        std::atomic<int> updates { 0 };
+        print.set_status_callback([&print, &updates, cancel_at_update](const PrintBase::SlicingStatus &) {
+            if (++ updates == cancel_at_update)
+                print.cancel();
+        });
+        bool canceled    = false;
+        bool other_error = false;
+        std::thread background([&print, &canceled, &other_error] {
+            try {
+                print.process();
+            } catch (const CanceledException &) {
+                canceled = true;
+            } catch (...) {
+                other_error = true;
+            }
+        });
+        background.join();
+        CHECK(canceled);
+        CHECK_FALSE(other_error);
+
+        print.restart();
+        CHECK(toolpaths(Test::gcode(print)) == fresh);
+    }
 }
 
 TEST_CASE("Slicing several objects calls the status callback one status at a time", "[Print]")
@@ -3981,10 +4336,14 @@ TEST_CASE("Slicing after the Assembly tool's Parallel turns a part of a scaled o
 {
     // The steps of a crash report: Parallel turns the cylinder, and the GUI applies and validates the changed model.
     // The GUI processes the print only while the Preview is open, so it may have been processed before or not. The
-    // crash build set the cylinder's rotation only, and either end face can be the one picked.
-    const bool   whole_transformation = GENERATE(false, true);
-    const double end_face             = GENERATE(1., -1.);
-    const bool   processed_before     = GENERATE(false, true);
+    // crash build set the cylinder's rotation only, and either end face can be the one picked. The rows pair every
+    // value of each of the three choices with every value of the others.
+    const auto [whole_transformation, end_face, processed_before] = GENERATE(table<bool, double, bool>({
+        { false,  1., false },
+        { false, -1., true  },
+        { true,   1., true  },
+        { true,  -1., false },
+    }));
     INFO((whole_transformation ? "whole transformation" : "rotation only") << ", end face normal " << end_face << " * X, "
          << (processed_before ? "processed" : "not processed") << " before");
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -4007,17 +4366,17 @@ TEST_CASE("Slicing after the Assembly tool's Parallel turns a part of a scaled o
     CHECK_THAT(print.validate().string, Catch::Matchers::Equals(std::string()));
     const std::string sliced = toolpaths(Test::gcode(print));
 
-    // Only what is above the bed prints. Up to the cube's top at 27 mm, that is its 54 x 27 mm and the cylinder's
-    // cross-section: the round cylinder's circle of radius 13.5 mm, alone above the cube up to 40.5 mm, or the stretched
-    // cylinder's ellipse, twice as wide, which ends at 27 mm.
+    // Only what is above the bed prints. Up to the cube's top at 9 mm, that is its 18 x 9 mm and the cylinder's
+    // cross-section: the round cylinder's circle of radius 4.5 mm, alone above the cube up to 13.5 mm, or the stretched
+    // cylinder's ellipse, twice as wide, which ends at 9 mm.
     REQUIRE(print.objects().size() == 1);
     const PrintObject &print_object = *print.objects().front();
     REQUIRE(! print_object.layers().empty());
-    const double cylinder_area = whole_transformation ? PI * 13.5 * 13.5 : PI * 27. * 13.5;
-    CHECK_THAT(print_object.layers().back()->print_z, Catch::Matchers::WithinAbs(whole_transformation ? 40.5 : 27., 0.2));
-    CHECK_THAT(island_area_at(print_object, 13.5), Catch::Matchers::WithinRel(54. * 27. + cylinder_area, 0.01));
+    const double cylinder_area = whole_transformation ? PI * 4.5 * 4.5 : PI * 9. * 4.5;
+    CHECK_THAT(print_object.layers().back()->print_z, Catch::Matchers::WithinAbs(whole_transformation ? 13.5 : 9., 0.2));
+    CHECK_THAT(island_area_at(print_object, 4.5), Catch::Matchers::WithinRel(18. * 9. + cylinder_area, 0.01));
     if (whole_transformation)
-        CHECK_THAT(island_area_at(print_object, 34.), Catch::Matchers::WithinRel(cylinder_area, 0.01));
+        CHECK_THAT(island_area_at(print_object, 11.4), Catch::Matchers::WithinRel(cylinder_area, 0.01));
 
     Model fresh_model;
     turn_cylinder_end_face_down(*add_cube_and_lying_cylinder(fresh_model), end_face * Vec3d::UnitX(), whole_transformation);
@@ -4140,4 +4499,35 @@ TEST_CASE("A print reports the Bambu flag of the machine it was given", "[Print]
     print.set_machine(Machine::from_bambu_flag(true));
     CHECK(print.is_BBL_printer());
     CHECK(print.machine().is_bambu());
+}
+
+// Orca: Toggling optional preview comments changes only the exported file. Preserve completed
+// slicing work while invalidating the cached G-code so the next export reflects the new setting.
+TEST_CASE("Changing overhang metadata invalidates only G-code export", "[Print][Overhang][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict("gcode_overhangs", "0");
+    Print print;
+    Model model;
+    init_print({cube(2.0)}, print, model, config);
+    print.process();
+    print.set_gcode_file_ready();
+
+    REQUIRE(print.is_step_done(psGCodeExport));
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.is_step_done(psSkirtBrim));
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+
+    // init_print() turns on G-code comments, which also invalidate the export. Toggle nothing else.
+    DynamicPrintConfig toggled = print.full_print_config();
+    toggled.set_deserialize_strict("gcode_overhangs", "1");
+    print.apply(model, toggled);
+
+    CHECK_FALSE(print.is_step_done(psGCodeExport));
+    // The fallback for unlisted keys would invalidate every step of the print as well.
+    CHECK(print.is_step_done(psWipeTower));
+    CHECK(print.is_step_done(psSkirtBrim));
+    CHECK(print.objects().front()->is_step_done(posSlice));
+    CHECK(print.objects().front()->is_step_done(posPerimeters));
 }

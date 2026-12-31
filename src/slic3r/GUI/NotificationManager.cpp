@@ -53,6 +53,7 @@
 #include <wx/time.h>
 
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "FilamentMapDialog.hpp"
 
@@ -931,7 +932,9 @@ void NotificationManager::PopNotification::render_close_button(ImGuiWrapper& img
 	//invisible large button
 	ImGui::SetCursorPosX(win_size.x - m_line_height * 2.35f);
 	ImGui::SetCursorPosY(0);
-	if (imgui.button(" ", m_line_height * 2.125, win_size.y - ( m_minimize_b_visible ? 2 * m_line_height : 0)))
+	const bool close_clicked = imgui.button(" ", m_line_height * 2.125, win_size.y - ( m_minimize_b_visible ? 2 * m_line_height : 0));
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}
@@ -2554,6 +2557,11 @@ void NotificationManager::push_preview_slow_render_notification(int fps, const s
 	push_notification_data(std::make_unique<NotificationManager::PreviewSlowRenderNotification>(data, m_id_provider, m_evt_handler, mode), 0);
 }
 
+void NotificationManager::push_lane_layout_advice_notification(const std::string& text)
+{
+	push_notification_data({ NotificationType::LaneLayoutAdvice, NotificationLevel::ImportantNotificationLevel, 0, text }, 0);
+}
+
 void NotificationManager::push_orca_sync_conflict_notification(const std::string& text,
 	int conflict_code,
 	std::function<bool(wxEvtHandler*)> pull_callback,
@@ -3640,11 +3648,6 @@ void NotificationManager::bbl_show_slice_emptylayer_notification(const std::stri
     push_notification_data(std::move(notification), 0);
 }
 
-void NotificationManager::bbl_show_app_newversion_notification()
-{
-	push_notification(NotificationType::NewAppAvailable);
-}
-
 void NotificationManager::bbl_show_need_support_on_notification()
 {
     NotificationData data{NotificationType::BBLNeedSupportON, NotificationLevel::WarningNotificationLevel, 0,
@@ -3718,8 +3721,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_before_slic
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+    const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 
@@ -3743,8 +3746,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_after_slice
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+    const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 

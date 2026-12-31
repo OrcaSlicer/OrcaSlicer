@@ -51,7 +51,9 @@ ParamsDialog::ParamsDialog(wxWindow * parent)
             // in the taskbar peek of the main window (#17124).
             ::SetWindowLongPtr(GetHWND(), GWLP_HWNDPARENT, LONG_PTR(wxGetApp().mainframe->GetHWND()));
 #endif
+#ifndef __APPLE__ // see Popup()
             m_winDisabler = new wxWindowDisabler(this);
+#endif
         } else {
             delete m_winDisabler;
             m_winDisabler = nullptr;
@@ -122,7 +124,15 @@ void ParamsDialog::Popup()
                 preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
         }
     }
+#ifdef __APPLE__
+    // The disabler starts a modal session, which raises this window to the modal level. Created before Show() orders
+    // the window in, it makes wx record that level as the window's own and restore it on every activation of the
+    // app, above the dialogs opened from here.
+    if (Show())
+        m_winDisabler = new wxWindowDisabler(this);
+#else
     Show();
+#endif
 }
 
 void ParamsDialog::on_dpi_changed(const wxRect &suggested_rect)

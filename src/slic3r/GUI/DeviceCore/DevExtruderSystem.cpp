@@ -350,4 +350,34 @@ namespace Slic3r
             system->m_extders.push_back(extder_obj);
         }
     }
+
+    DevAgentToolheads DevAgentToolheads::Parse(const nlohmann::json& print_json)
+    {
+        DevAgentToolheads toolheads;
+        if (!print_json.is_object() || !print_json.contains("toolheads") || !print_json["toolheads"].is_object()) {
+            return toolheads;
+        }
+        const nlohmann::json& report = print_json["toolheads"];
+        const auto number = [](const nlohmann::json& object, const char* key, int fallback) {
+            return object.contains(key) && object[key].is_number_integer() ? object[key].get<int>() : fallback;
+        };
+        if (report.contains("list") && report["list"].is_array()) {
+            for (const auto& item : report["list"]) {
+                if (!item.is_object() || !item.contains("id") || !item["id"].is_number_integer()) {
+                    continue;
+                }
+                toolheads.list.push_back({item["id"].get<int>(), number(item, "temp", 0), number(item, "target", 0)});
+            }
+        }
+        toolheads.active_id = number(report, "active", toolheads.list.empty() ? -1 : toolheads.list.front().id);
+        const int state = number(report, "switch_state", ES_IDLE);
+        toolheads.switch_state = state >= ES_IDLE && state <= ES_SWITCHING_FAILED ? static_cast<DevExtderSwitchState>(state) : ES_IDLE;
+        return toolheads;
+    }
+
+    bool DevAgentToolheads::SwitchEnded(const DevAgentToolheads& before, const DevAgentToolheads& after)
+    {
+        return before.active_id != after.active_id || (before.switch_state == ES_SWITCHING && after.switch_state != ES_SWITCHING) ||
+               after.switch_state == ES_SWITCHING_FAILED;
+    }
 }
