@@ -1,6 +1,6 @@
 #include "TaskManager.hpp"
 
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "nlohmann/json.hpp"

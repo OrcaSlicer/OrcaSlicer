@@ -2,7 +2,7 @@
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 
 #include "libslic3r/Preset.hpp"
 #include "nlohmann/json.hpp"

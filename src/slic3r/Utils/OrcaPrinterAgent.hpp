@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <nlohmann/json.hpp>
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include <string>
 #include <mutex>
 #include <memory>

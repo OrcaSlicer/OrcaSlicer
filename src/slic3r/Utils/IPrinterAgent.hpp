@@ -19,6 +19,8 @@
 
 namespace Slic3r {
 
+using BBL::PrintParams;
+
 class ICloudServiceAgent;
 
 // Upload directories are relative to the printer's storage, not local filesystem paths.

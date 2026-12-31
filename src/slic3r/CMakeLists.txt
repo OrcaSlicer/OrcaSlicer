@@ -922,6 +922,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/AstroBox.cpp
     Utils/AstroBox.hpp
     Utils/bambu_networking.hpp
+    Utils/BBLNetworkVersions.hpp
     Utils/Bonjour.cpp
     Utils/Bonjour.hpp
     Utils/MeshInspect.cpp
@@ -974,6 +975,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/json_diff.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
+    Utils/NetworkTypes.hpp
     Utils/NetworkAgent.cpp
     Utils/NetworkAgent.hpp
     Utils/NetworkAgentFactory.hpp

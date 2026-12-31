@@ -2,7 +2,7 @@
 
 #include "catch2/catch_message.hpp"
 #include "catch2/matchers/catch_matchers.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include "slic3r/Utils/PrinterAgentErrors.hpp"
 #include <cstddef>

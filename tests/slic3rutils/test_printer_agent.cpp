@@ -24,7 +24,7 @@
 #include <chrono>
 #include <future>
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
-#include <slic3r/Utils/bambu_networking.hpp>
+#include <slic3r/Utils/NetworkTypes.hpp>
 #include <string>
 #include <thread>
 #include <pybind11/cast.h>

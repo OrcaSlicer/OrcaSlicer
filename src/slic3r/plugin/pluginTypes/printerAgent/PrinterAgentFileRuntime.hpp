@@ -2,7 +2,7 @@
 #define slic3r_PrinterAgentFileRuntime_hpp_
 
 #include "slic3r/plugin/PythonPluginInterface.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 
 #include <atomic>
 #include <cstdint>

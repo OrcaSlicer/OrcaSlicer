@@ -15,7 +15,7 @@
 
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/Utils/QidiPrinterAgent.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 
 using namespace Slic3r;
 

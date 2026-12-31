@@ -14,7 +14,7 @@
 
 #include "PluginFsUtils.hpp"
 #include "PluginHooks.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "PluginAuditManager.hpp"
 #include "PluginOperations.hpp"
 #include "host/PluginHostTools.hpp"

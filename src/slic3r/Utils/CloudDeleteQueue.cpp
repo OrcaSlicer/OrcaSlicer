@@ -21,7 +21,7 @@
 #include "libslic3r/InstanceLock.hpp"
 #include "libslic3r/Preset.hpp"
 #include "OrcaCloudServiceAgent.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 
 namespace Slic3r {
 

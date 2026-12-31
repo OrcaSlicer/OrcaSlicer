@@ -14,7 +14,7 @@
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/Utils/BBLPrinterAgent.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/OrcaPrinterAgent.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
 #include "bambu_reports.hpp"

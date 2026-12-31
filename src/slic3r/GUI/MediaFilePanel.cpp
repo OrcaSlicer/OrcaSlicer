@@ -19,7 +19,7 @@
 #include "Widgets/TextInput.hpp"
 #include "Printer/PrinterFileSystem.h"
 #include "format.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "MsgDialog.hpp"
 #include "Widgets/ProgressDialog.hpp"
 #include <cstddef>

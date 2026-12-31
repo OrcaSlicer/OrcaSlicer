@@ -26,7 +26,7 @@
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/RadioGroup.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/BBLNetworkVersions.hpp"
 
 namespace Slic3r { namespace GUI {
 

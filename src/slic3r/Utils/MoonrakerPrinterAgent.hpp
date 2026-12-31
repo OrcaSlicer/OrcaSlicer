@@ -3,7 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "MoonrakerOpcp.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"

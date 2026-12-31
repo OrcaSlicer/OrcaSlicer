@@ -18,7 +18,7 @@
 #include <slic3r/Utils/CloudProvider.hpp>
 #include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
-#include <slic3r/Utils/bambu_networking.hpp>
+#include <slic3r/Utils/NetworkTypes.hpp>
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/path.hpp>

@@ -2,7 +2,7 @@
 #define __CREALITY_PRINT_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
 #include <map>

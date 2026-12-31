@@ -12,9 +12,9 @@ using namespace Slic3r;
 namespace {
 
 // Every field holds a value no other field of its type holds, except the flags, which are all set.
-PrintParams filled_params()
+BBL::PrintParams filled_params()
 {
-    PrintParams p{};
+    BBL::PrintParams p{};
     p.dev_id = "dev_id";
     p.task_name = "task_name";
     p.project_name = "project_name";
@@ -95,7 +95,7 @@ template<class T> struct OnSetBytes
 
 TEST_CASE("A default PrintParams has every flag off and no plate", "[BambuPrintParams]")
 {
-    const OnSetBytes<PrintParams> params;
+    const OnSetBytes<BBL::PrintParams> params;
     CHECK_ZERO(params, plate_index);
     CHECK_ZERO(params, use_ssl_for_ftp);
     CHECK_ZERO(params, use_ssl_for_mqtt);
@@ -112,7 +112,7 @@ TEST_CASE("A default PrintParams has every flag off and no plate", "[BambuPrintP
 
 TEST_CASE("A default PrintParams_0203 has every flag off and no plate", "[BambuPrintParams]")
 {
-    const OnSetBytes<PrintParams_0203> params;
+    const OnSetBytes<BBL::PrintParams_0203> params;
     CHECK_ZERO(params, plate_index);
     CHECK_ZERO(params, use_ssl_for_ftp);
     CHECK_ZERO(params, use_ssl_for_mqtt);
@@ -128,7 +128,7 @@ TEST_CASE("A default PrintParams_0203 has every flag off and no plate", "[BambuP
 
 TEST_CASE("A default PrintParams_Legacy has every flag off and no plate", "[BambuPrintParams]")
 {
-    const OnSetBytes<PrintParams_Legacy> params;
+    const OnSetBytes<BBL::PrintParams_Legacy> params;
     CHECK_ZERO(params, plate_index);
     CHECK_ZERO(params, use_ssl_for_ftp);
     CHECK_ZERO(params, use_ssl_for_mqtt);
@@ -142,9 +142,9 @@ TEST_CASE("A default PrintParams_Legacy has every flag off and no plate", "[Bamb
 
 TEST_CASE("The 02.03.00 print layout takes every field it has", "[BambuPrintParams]")
 {
-    const PrintParams expected = filled_params();
-    PrintParams       source   = filled_params();
-    const PrintParams_0203 converted = BBLNetworkPlugin::as_0203(source);
+    const BBL::PrintParams expected = filled_params();
+    BBL::PrintParams       source   = filled_params();
+    const BBL::PrintParams_0203 converted = BBLNetworkPlugin::as_0203(source);
     CHECK(converted.dev_id == expected.dev_id);
     CHECK(converted.task_name == expected.task_name);
     CHECK(converted.project_name == expected.project_name);
@@ -190,9 +190,9 @@ TEST_CASE("The 02.03.00 print layout takes every field it has", "[BambuPrintPara
 
 TEST_CASE("The 01.10.01 print layout takes every field it has", "[BambuPrintParams]")
 {
-    const PrintParams expected = filled_params();
-    PrintParams       source   = filled_params();
-    const PrintParams_Legacy converted = BBLNetworkPlugin::as_legacy(source);
+    const BBL::PrintParams expected = filled_params();
+    BBL::PrintParams       source   = filled_params();
+    const BBL::PrintParams_Legacy converted = BBLNetworkPlugin::as_legacy(source);
     CHECK(converted.dev_id == expected.dev_id);
     CHECK(converted.task_name == expected.task_name);
     CHECK(converted.project_name == expected.project_name);

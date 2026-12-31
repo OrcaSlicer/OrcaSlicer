@@ -14,6 +14,7 @@
 #include <boost/format.hpp>
 #include <boost/filesystem.hpp>
 #include "bambu_networking.hpp"
+#include "BBLNetworkVersions.hpp"
 #include <string>
 #include <vector>
 #include <utility>
@@ -561,9 +562,9 @@ void BBLNetworkPlugin::set_load_error(const std::string& message,
 // ABI Conversion Helpers
 // ============================================================================
 
-PrintParams_Legacy BBLNetworkPlugin::as_legacy(PrintParams& param)
+BBL::PrintParams_Legacy BBLNetworkPlugin::as_legacy(BBL::PrintParams& param)
 {
-    PrintParams_Legacy l;
+    BBL::PrintParams_Legacy l;
 
     l.dev_id                = std::move(param.dev_id);
     l.task_name             = std::move(param.task_name);
@@ -605,9 +606,9 @@ PrintParams_Legacy BBLNetworkPlugin::as_legacy(PrintParams& param)
 // Every PrintParams field except the four the 02.08.01 series added
 // (task_timelapse_use_internal, extruder_cali_manual_mode, svc_context, slicer_uid) and the
 // queue_plate_id 02.08.02 appended.
-PrintParams_0203 BBLNetworkPlugin::as_0203(PrintParams& param)
+BBL::PrintParams_0203 BBLNetworkPlugin::as_0203(BBL::PrintParams& param)
 {
-    PrintParams_0203 p;
+    BBL::PrintParams_0203 p;
 
     p.dev_id                 = std::move(param.dev_id);
     p.task_name              = std::move(param.task_name);

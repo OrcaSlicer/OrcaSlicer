@@ -43,7 +43,7 @@
 #include "slic3r/Utils/ICloudServiceAgent.hpp"
 #include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "slic3r/Utils/OrcaCloudServiceAgent.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "orca_cloud_test_utils.hpp"
 #include "test_utils.hpp"
 #include <nlohmann/json.hpp>

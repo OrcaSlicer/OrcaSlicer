@@ -6,7 +6,7 @@
 #include "NetworkAgentFactory.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/I18N.hpp"

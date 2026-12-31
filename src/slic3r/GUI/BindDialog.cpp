@@ -39,7 +39,7 @@
 #include <wx/mstream.h>
 #include <wx/sizer.h>
 #include <wx/statbox.h>
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "Http.hpp"
 #include "wx/evtloop.h"
 #include <wx/tokenzr.h>

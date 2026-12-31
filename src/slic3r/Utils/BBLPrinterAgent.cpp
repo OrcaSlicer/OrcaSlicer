@@ -5,6 +5,7 @@
 #include "OPCPCommands.hpp"
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
+#include "BBLNetworkVersions.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BambuFilamentIds.hpp"
 #include "libslic3r/Utils.hpp"
@@ -232,7 +233,7 @@ OnWaitFn comm_wrap(const char* entry, const std::string& dev_id, OnWaitFn fn)
 
 // Records a print job's params and routes its progress callbacks through the capture. Returns
 // the device id, since the dispatch moves out of `params`.
-std::string comm_print_job(const char* entry, const PrintParams& p, OnUpdateStatusFn& update_fn, OnWaitFn* wait_fn = nullptr)
+std::string comm_print_job(const char* entry, const BBL::PrintParams& p, OnUpdateStatusFn& update_fn, OnWaitFn* wait_fn = nullptr)
 {
     PrinterCommLogger::instance().log_event("printjob", entry,
                                             {{"dev_id", p.dev_id},
@@ -7571,7 +7572,7 @@ int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::st
     return 0;
 }
 
-int BBLPrinterAgent::prepare_print_mapping(PrintParams& params) const
+int BBLPrinterAgent::prepare_print_mapping(BBL::PrintParams& params) const
 {
     json mapping = json::parse(params.ams_mapping, nullptr, false);
     json info    = json::parse(params.ams_mapping_info, nullptr, false);
@@ -8885,7 +8886,7 @@ namespace {
 // in one step: as_legacy()/as_0203() move out of `params` and their prvalue result lands in
 // the by-value ABI argument without another copy; the Current arm moves `params` outright.
 template <typename LegacyFn, typename Fn0203, typename CurrentFn, typename... CallbackFns>
-int dispatch_start(const BBLPrinterAgent& printer_agent, CurrentFn func, PrintParams& params, const CallbackFns&... callbacks)
+int dispatch_start(const BBLPrinterAgent& printer_agent, CurrentFn func, BBL::PrintParams& params, const CallbackFns&... callbacks)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
@@ -8907,7 +8908,7 @@ int dispatch_start(const BBLPrinterAgent& printer_agent, CurrentFn func, PrintPa
 
 } // namespace
 
-int BBLPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+int BBLPrinterAgent::start_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_print", params, update_fn, &wait_fn));
     return PRINTER_COMM_RESULT((dispatch_start<func_start_print_legacy, func_start_print_0203>(
@@ -8915,7 +8916,7 @@ int BBLPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn,
                                comm_call("start_print.result", {{"dev_id", job_dev_id}}, rc));
 }
 
-int BBLPrinterAgent::start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+int BBLPrinterAgent::start_local_print_with_record(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print_with_record", params, update_fn, &wait_fn));
     return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_with_record_legacy, func_start_local_print_with_record_0203>(
@@ -8923,7 +8924,7 @@ int BBLPrinterAgent::start_local_print_with_record(PrintParams params, OnUpdateS
                                comm_call("start_local_print_with_record.result", {{"dev_id", job_dev_id}}, rc));
 }
 
-int BBLPrinterAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+int BBLPrinterAgent::start_send_gcode_to_sdcard(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     // dispatch_start() moves out of `params`, so snapshot the diagnostic fields first;
     // logging them after the call would print empty strings.
@@ -8944,7 +8945,7 @@ int BBLPrinterAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStat
     return result;
 }
 
-int BBLPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int BBLPrinterAgent::start_local_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print", params, update_fn));
     return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_legacy, func_start_local_print_0203>(
@@ -8952,7 +8953,7 @@ int BBLPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn upda
                                comm_call("start_local_print.result", {{"dev_id", job_dev_id}}, rc));
 }
 
-int BBLPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int BBLPrinterAgent::start_sdcard_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
     PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_sdcard_print", params, update_fn));
     return PRINTER_COMM_RESULT((dispatch_start<func_start_sdcard_print_legacy, func_start_sdcard_print_0203>(

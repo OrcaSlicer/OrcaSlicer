@@ -2,6 +2,7 @@
 #define slic3r_SendMultiMachinePage_hpp_
 
 #include "GUI_Utils.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "MultiMachine.hpp"
 #include "DeviceManager.hpp"
 #include "Widgets/Label.hpp"
@@ -33,7 +34,6 @@
 
 namespace Slic3r {
 
-struct PrintParams;
 
 namespace GUI {
 #define SEND_LEFT_PADDING_LEFT 15

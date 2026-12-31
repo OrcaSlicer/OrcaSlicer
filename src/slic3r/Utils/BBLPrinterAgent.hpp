@@ -171,11 +171,11 @@ public:
      }
 
     // Print Job Operations
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_local_print_with_record(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_send_gcode_to_sdcard(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    int start_local_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    int start_sdcard_print(BBL::PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -235,7 +235,7 @@ public:
     // Turns the slot numbers of a print start, OPCP slot keys, into the tray ids Bambu's plug-in and
     // firmware expect. Returns a negative value and leaves `params` unchanged when a slot's tray id
     // cannot be told from what the printer reported, so that a print never starts from the wrong slot.
-    int prepare_print_mapping(PrintParams& params) const;
+    int prepare_print_mapping(BBL::PrintParams& params) const;
 
     // The per-session vendor-to-OPCP translation boundary and its lifecycle entry points.
     std::shared_ptr<BambuToOpcpAdapter> opcp_adapter() const { return m_opcp_adapter; }

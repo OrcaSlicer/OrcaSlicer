@@ -8,7 +8,7 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/ssl.hpp>
 #include <boost/beast/websocket.hpp>
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include <cstdlib>
 #include "libslic3r/ProjectTask.hpp"
 #include <string>

@@ -23,7 +23,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 
 namespace Slic3r {
 

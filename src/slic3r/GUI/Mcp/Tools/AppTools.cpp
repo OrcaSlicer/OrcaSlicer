@@ -41,7 +41,7 @@
 #include "slic3r/GUI/PrintHostDialogs.hpp"
 #include "slic3r/GUI/Selection.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/UndoRedo.hpp"

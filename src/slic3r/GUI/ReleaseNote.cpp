@@ -4,7 +4,7 @@
 #include "format.hpp"
 #include "libslic3r_version.h"
 
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "IPrinterAgent.hpp"
 #include "libslic3r/Utils.hpp"
 #include "GUI.hpp"

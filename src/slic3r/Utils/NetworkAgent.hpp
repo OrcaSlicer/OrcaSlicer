@@ -2,7 +2,7 @@
 #define __NETWORK_Agent_HPP__
 
 #include "CloudProvider.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"

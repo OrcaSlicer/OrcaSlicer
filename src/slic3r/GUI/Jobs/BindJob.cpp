@@ -1,7 +1,7 @@
 #include "BindJob.hpp"
 
 #include "IPrinterAgent.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/HMS.hpp"
 #include "slic3r/GUI/I18N.hpp"

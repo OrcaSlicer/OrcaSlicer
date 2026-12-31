@@ -3,7 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 
 #include <map>
 #include <optional>

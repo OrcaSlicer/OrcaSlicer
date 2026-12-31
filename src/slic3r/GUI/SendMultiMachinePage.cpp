@@ -3,7 +3,7 @@
 #include "I18N.hpp"
 
 #include "GUI_App.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/RadioBox.hpp"
 #include <wx/event.h>

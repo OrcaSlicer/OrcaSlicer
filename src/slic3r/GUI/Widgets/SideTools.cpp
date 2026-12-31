@@ -1,5 +1,5 @@
 #include "SideTools.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include <wx/colour.h>
 #include <wx/dcclient.h>
 #include <wx/dc.h>

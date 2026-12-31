@@ -6,7 +6,7 @@
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include <pybind11/pybind11.h>
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 
 #include <atomic>
 #include <cstddef>

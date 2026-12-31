@@ -1,7 +1,7 @@
 #include "PrinterAgentFileRuntime.hpp"
 
 #include "PrinterAgentPluginCapability.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
 
 #include <atomic>
