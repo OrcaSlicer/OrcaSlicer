@@ -1131,9 +1131,7 @@ std::string AMSMaterialsSetting::nozzle_diameter_str() const
     if (diameter == 0.0f)
         diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
 
-    // Defensive: this dialog is opened only from StatusPanel (BBL-only) today, so the fallback fires
-    // only during the brief BBL startup window before firmware reports nozzle info. Without this,
-    // the "0.0" lookup string returns an empty set and the filament dropdown goes blank.
+    // no nozzle is reported yet, so use the selected printer preset's
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
     if (diameter == 0.0f && preset_bundle) {
         if (const ConfigOption* opt = preset_bundle->printers.get_selected_preset().config.option("nozzle_diameter")) {
