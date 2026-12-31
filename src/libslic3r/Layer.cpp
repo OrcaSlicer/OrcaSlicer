@@ -514,8 +514,8 @@ struct WallIsland
 };
 
 // Orca: A modifier inside a part has no walls of its own. In the slices the walls are generated from, move each island of
-// modifier regions which does not reach the outline of the object or its holes to the regions around it, if those share
-// their walls. `groups` names, by region, the regions walled together.
+// modifier regions which does not reach the outline of the object or its holes, nor a top or bottom surface, to the
+// regions around it, if those share their walls. `groups` names, by region, the regions walled together.
 static LentIslands lend_interior_modifier_islands(const Layer &layer, const std::vector<int> &groups,
                                                   std::vector<SurfaceCollection> &slices, std::vector<ExPolygons> &raw_slices)
 {
@@ -571,7 +571,8 @@ static LentIslands lend_interior_modifier_islands(const Layer &layer, const std:
         }
     }
 
-    // Islands which keep their walls: all but the modifier ones which stay clear of the outline by an outer wall width.
+    // Islands which keep their walls: all but the modifier ones which stay clear of the outline by an outer wall width and
+    // are covered by the layers below and above, as one in a top or bottom face is seen there.
     std::map<coord_t, ExPolygons> insides;
     for (WallIsland &island : islands) {
         sort_remove_duplicates(island.parts);
@@ -582,8 +583,13 @@ static LentIslands lend_interior_modifier_islands(const Layer &layer, const std:
         if (island.lendable) {
             const coord_t width = layer.regions()[island.surfaces.front().first]->flow(frExternalPerimeter).scaled_width();
             auto it = insides.find(width);
-            if (it == insides.end())
-                it = insides.emplace(width, offset_ex(layer.lslices, - float(width))).first;
+            if (it == insides.end()) {
+                ExPolygons inside;
+                if (layer.lower_layer != nullptr && layer.upper_layer != nullptr)
+                    inside = intersection_ex(intersection_ex(offset_ex(layer.lslices, - float(width)), layer.lower_layer->lslices),
+                                             layer.upper_layer->lslices);
+                it = insides.emplace(width, std::move(inside)).first;
+            }
             island.anchored = ! diff_ex(island.area, it->second).empty();
         } else
             island.anchored = true;
