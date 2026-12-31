@@ -53,35 +53,6 @@ struct MoonrakerWebcamSelection
 bool moonraker_parse_webcam_list(const nlohmann::json& response, const std::string& base_url,
                                  MoonrakerWebcamSelection& out);
 
-class MoonrakerWebsocket
-{
-public:
-    enum class ReadResult
-    {
-        message,
-        timeout,
-        closed,
-        error,
-    };
-
-    MoonrakerWebsocket(bool secure, std::string api_key, std::string ca_file);
-    ~MoonrakerWebsocket();
-
-    void connect(const std::string& host, const std::string& port, std::chrono::seconds timeout);
-    void tls_handshake(const std::string& host);
-    void handshake(const std::string& host, const std::string& target);
-    void text(bool enabled);
-    void write(const std::string& body);
-    ReadResult read(std::string& payload, std::string& error_message);
-    void close();
-    void expires_after(std::chrono::seconds timeout);
-    void abort();
-
-private:
-    struct Impl;
-    std::unique_ptr<Impl> m_impl;
-};
-
 // The Device tab's toolhead switch (T<n>): the status report shows the toolhead switching while the G-code runs, and
 // the toolhead selector unlocks once it ends, whether it worked or not. Thread-safe.
 class MoonrakerToolSelectTracker
