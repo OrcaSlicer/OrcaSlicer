@@ -22,6 +22,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/libslic3r.h"
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -602,4 +603,79 @@ TEST_CASE("The second auxiliary fan follows the auxiliary fan when synchronised"
         CHECK(second == auxiliary);
     else
         CHECK(second.empty());
+}
+
+
+TEST_CASE("Cooling follows indented custom tool changes", "[Cooling][Regression]")
+{
+    const std::string indentation = GENERATE(as<std::string>{}, "", "    ", "\t ");
+    CAPTURE(indentation);
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "single_extruder_multi_material", 1 },
+        { "enable_prime_tower",             0 },
+        { "purge_in_prime_tower",           0 },
+        { "gcode_flavor",                   "klipper" },
+        { "skirt_loops",                    0 },
+        { "brim_type",                      "no_brim" },
+        { "close_fan_the_first_x_layers",   "0,0" },
+        { "full_fan_speed_layer",           "0,0" },
+        { "fan_min_speed",                  "100,40" },
+        { "fan_max_speed",                  "100,40" },
+        { "slow_down_for_layer_cooling",    "0,0" },
+        { "enable_overhang_bridge_fan",     "0,0" },
+        { "fan_speedup_time",               0. },
+        { "fan_kickstart",                  0. },
+        { "part_cooling_fan_min_pwm",       0 },
+        { "change_filament_gcode",          indentation + "T[next_extruder] S1 L0 D0\n" },
+    });
+    std::vector<TriangleMesh> boxes;
+    for (int i = 0; i < 2; ++i) {
+        TriangleMesh box = make_cube(10., 10., 3.);
+        box.translate(20.f * (i + 1), 20.f, 0.f);
+        boxes.push_back(std::move(box));
+    }
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides =
+        { { { "extruder", 1 } }, { { "extruder", 2 } } };
+    Print print;
+    Model model;
+    init_print(std::move(boxes), print, model, config, &overrides, /*arrange=*/false);
+    const std::string text = Slic3r::Test::gcode(print);
+
+    // Inspect the actual commands, including the indented T lines, independently of CoolingBuffer.
+    std::istringstream input(text);
+    std::vector<std::set<int>> outer_wall_fans(2);
+    std::set<int> custom_tools;
+    int tool = -1, fan = -1;
+    size_t layer = 0;
+    bool outer_wall = false;
+    for (std::string line; std::getline(input, line);) {
+        if (line.rfind("; CONFIG_BLOCK_START", 0) == 0)
+            break;
+        const bool custom_tool = line.rfind(indentation + "T0 S1 L0 D0", 0) == 0 ||
+                                 line.rfind(indentation + "T1 S1 L0 D0", 0) == 0;
+        line.erase(0, line.find_first_not_of(" \t"));
+        if (line.rfind(";LAYER_CHANGE", 0) == 0) {
+            ++layer;
+            outer_wall = false;
+        } else if (line.size() >= 2 && line[0] == 'T' && (line[1] == '0' || line[1] == '1')) {
+            tool = line[1] - '0';
+            if (custom_tool)
+                custom_tools.insert(tool);
+        } else if (line.rfind("M106 S", 0) == 0) {
+            fan = std::stoi(line.substr(6));
+        } else if (line.rfind("M107", 0) == 0) {
+            fan = 0;
+        } else if (line.rfind(";TYPE:", 0) == 0) {
+            outer_wall = line == ";TYPE:Outer wall";
+        } else if (layer > 2 && outer_wall && tool >= 0 && line.rfind("G1 ", 0) == 0 &&
+                   line.find(" E") != std::string::npos &&
+                   (line.find(" X") != std::string::npos || line.find(" Y") != std::string::npos)) {
+            outer_wall_fans[tool].insert(fan);
+        }
+    }
+    REQUIRE(custom_tools == std::set<int>{ 0, 1 });
+    REQUIRE_FALSE(outer_wall_fans[0].empty());
+    REQUIRE_FALSE(outer_wall_fans[1].empty());
+    CHECK(outer_wall_fans[0] == std::set<int>{ 255 });
+    CHECK(outer_wall_fans[1] == std::set<int>{ 102 });
 }
