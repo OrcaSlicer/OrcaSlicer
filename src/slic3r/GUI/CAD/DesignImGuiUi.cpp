@@ -478,9 +478,13 @@ void DesignTopBar::render(ImGuiWrapper& imgui, float scale, float inset_left)
         begin_item(doc_tex ? btn_w : ImGui::CalcTextSize(fit_label(d.tip, 6.f * isz).c_str()).x + 2.f * fp_x, false);
         ImGui::PushID(int(i));
         const bool on = d.checked && d.checked();
-        if (on) ImGui::PushStyleColor(ImGuiCol_Button, style.Colors[ImGuiCol_ButtonActive]);   // a toggle that is on stays pressed
         const bool hit = icon_button(doc_tex, d.tip, !d.enabled || d.enabled());
-        if (on) ImGui::PopStyleColor();
+        if (on) {   // a toggle that is on stays pressed; drawn over the item, as a flat button paints no background of its own
+            const ImVec4 &acc = style.Colors[ImGuiCol_ButtonActive];
+            const ImVec2  lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+            ImGui::GetWindowDrawList()->AddRectFilled(lo, hi, ImGui::GetColorU32(ImVec4(acc.x, acc.y, acc.z, 0.22f)), style.FrameRounding);
+            ImGui::GetWindowDrawList()->AddRect(lo, hi, ImGui::GetColorU32(acc), style.FrameRounding);
+        }
         if (hit && d.run) d.run();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.tip.c_str());
         ImGui::PopID();
