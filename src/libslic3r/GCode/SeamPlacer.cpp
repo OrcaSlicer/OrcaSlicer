@@ -1235,6 +1235,7 @@ void compute_global_occlusion(GlobalModelInfo &result, const PrintObject *po,
       << "SeamPlacer: build AABB tree: start";
   const auto aabb_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(triangle_set.vertices,
                                                                                      triangle_set.indices);
+  // ORCA: RaycastTree returns the same hits as the AABB tree and casts rays faster on long thin triangles.
   const RaycastTree raycasting_tree(triangle_set, aabb_tree);
 
   throw_if_canceled();
