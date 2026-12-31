@@ -96,11 +96,11 @@ void LabeledCheckBox::SetHalfChecked(bool half)
     ShowHover();
 }
 
-void LabeledCheckBox::Wrap(int width)
+void LabeledCheckBox::Wrap(int width, bool layout_parent)
 {
     m_auto_wrap  = false;
     m_wrap_width = width;
-    Relayout();
+    Relayout(layout_parent);
 }
 
 void LabeledCheckBox::AutoWrap(bool enable)
@@ -233,11 +233,12 @@ void LabeledCheckBox::UpdateMetrics()
     m_text->Wrap(m_wrap_width > 0 && text_width > 0 ? text_width : -1);
 }
 
-void LabeledCheckBox::Relayout()
+void LabeledCheckBox::Relayout(bool layout_parent)
 {
     UpdateMetrics();
     Fit();
-    SendSizeEventToParent();
+    if (layout_parent)
+        SendSizeEventToParent();
 }
 
 void LabeledCheckBox::Rescale()
