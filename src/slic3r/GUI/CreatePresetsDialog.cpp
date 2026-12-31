@@ -3904,7 +3904,7 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
             
             m_presets_window->Layout();
             m_presets_window->Fit();
-            fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(3 * GRID_CHECKBOX_WRAP_WIDTH + 30, 600)));
+            fit_scrolled_list(m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
             this->SetSizerAndFit(m_main_sizer);
             Layout();
             Fit();
