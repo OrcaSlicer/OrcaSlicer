@@ -646,6 +646,7 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.cpp
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
+            CAD/CadDocumentInterference.cpp
             CAD/CadDocument.hpp
             CAD/CadDocumentInternal.hpp
             CAD/CadDocumentVariables.cpp
