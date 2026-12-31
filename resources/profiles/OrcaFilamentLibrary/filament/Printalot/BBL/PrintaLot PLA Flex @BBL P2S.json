@@ -1,0 +1,26 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PLA Flex @BBL P2S",
+	"inherits": "PrintaLot PLA Flex @base",
+	"from": "system",
+	"setting_id": "9LUP8Vg5VOggkEGQ",
+	"instantiation": "true",
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow"
+	],
+	"filament_max_volumetric_speed": [
+		"14",
+		"14",
+		"14"
+	],
+	"first_x_layer_fan_speed": [
+		"40"
+	],
+	"compatible_printers": [
+		"Bambu Lab P2S 0.4 nozzle",
+		"Bambu Lab P2S 0.6 nozzle",
+		"Bambu Lab P2S 0.8 nozzle"
+	]
+}

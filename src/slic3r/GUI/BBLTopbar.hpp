@@ -4,11 +4,19 @@
 #include "wx/aui/auibar.h"
 
 #include "SelectMachine.hpp"
-#include "DeviceManager.hpp"
 
 #include <wx/control.h>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 
-using namespace Slic3r::GUI;
+class wxFrame;
+class wxMenuEvent;
+class wxMenuItem;
+class wxMouseCaptureLostEvent;
+class wxMouseEvent;
+class wxWindow;
 
 class CenteredTitle : public wxControl
 {
@@ -47,18 +55,16 @@ public:
     void OnMouseLeftUp(wxMouseEvent& event);
     void OnMouseMotion(wxMouseEvent& event);
     void OnMouseCaptureLost(wxMouseCaptureLostEvent& event);
-    void OnMenuClose(wxMenuEvent& event);
     void OnOpenProject(wxAuiToolBarEvent& event);
-    //void show_publish_button(bool show);
     void OnSaveProject(wxAuiToolBarEvent& event);
     void OnUndo(wxAuiToolBarEvent& event);
     void OnRedo(wxAuiToolBarEvent& event);
     void OnModelStoreClicked(wxAuiToolBarEvent& event);
-    void OnPublishClicked(wxAuiToolBarEvent &event);
 
     wxAuiToolBarItem* FindToolByCurrentPosition();
 	
     void SetFileMenu(wxMenu* file_menu);
+    wxMenu* GetFileMenu() { return m_file_menu; }
     void AddDropDownSubMenu(wxMenu* sub_menu, const wxString& title);
     void AddDropDownMenuItem(wxMenuItem* menu_item);
     wxMenu *GetTopMenu();
@@ -69,10 +75,13 @@ public:
 
     void EnableUndoRedoItems();
     void DisableUndoRedoItems();
+    void EnableUndoRedo(bool undo, bool redo);
 
     void SaveNormalRect();
 
     void ShowCalibrationButton(bool show = true);
+
+    void sys_color_changed();
 
 protected:
 #ifdef __WXMSW__
@@ -94,20 +103,17 @@ private:
     wxString          m_titleText;
 
     
-    //wxAuiToolBarItem *m_publish_item;
     wxAuiToolBarItem* m_undo_item;
     wxAuiToolBarItem* m_redo_item;
     wxAuiToolBarItem* m_calib_item;
     wxAuiToolBarItem* maximize_btn;
 
-    wxBitmap m_publish_bitmap;
-    wxBitmap m_publish_disable_bitmap;
 
     wxBitmap maximize_bitmap;
     wxBitmap window_bitmap;
 
     int m_toolbar_h;
-    bool m_skip_popup_file_menu;
-    bool m_skip_popup_dropdown_menu;
-    bool m_skip_popup_calib_menu;
+
+    void ProcessToolClick(wxMouseEvent& event);
+    void PopupToolMenu(int tool_id, wxMenu& menu);
 };

@@ -1,0 +1,14 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.8 nozzle",
+  "inherits": "fdm_filament_abs_indus",
+  "from": "system",
+  "setting_id": "5F5EkXyVssAcltiX",
+  "filament_id": "OF3x8wMZ",
+  "instantiation": "true",
+  "pressure_advance": ["0.013"],
+  "compatible_printers": ["Namma EVA 500 - 3DF05 - 0.8 nozzle"],
+  "filament_retraction_length": ["0.5"],
+  "filament_z_hop": ["0.4"],
+  "filament_retract_lift_enforce": ["All Surfaces"]
+}

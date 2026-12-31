@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Comgrow T500",
-	"model_id": "Comgrow_T500",
+	"model_id": "comgrow-comgrow-t500",
 	"nozzle_diameter": "0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Comgrow",

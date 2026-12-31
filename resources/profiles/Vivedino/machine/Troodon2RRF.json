@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Troodon 2.0 - RRF",
-	"model_id": "Troodon2RRF",
+	"model_id": "vivedino-troodon-2.0-rrf",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Vivedino",

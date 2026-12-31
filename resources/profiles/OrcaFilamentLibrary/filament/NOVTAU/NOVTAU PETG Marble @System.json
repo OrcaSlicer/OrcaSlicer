@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PETG Marble @System",
+	"inherits": "NOVTAU PETG Marble @base",
+	"from": "system",
+	"setting_id": "xZ9o8ppVu27ZWpUC",
+	"instantiation": "true",
+	"compatible_printers": []
+}

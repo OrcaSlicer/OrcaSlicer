@@ -3,13 +3,20 @@
 
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Point.hpp"
-#include "libslic3r/CAD/GeometryEngine.hpp"
 
 #include <gp_Pln.hxx>
+#include <gp_Ax1.hxx>
 #include <gp_Ax3.hxx>
+#include <gp_Dir.hxx>
+#include <gp_Vec.hxx>
 #include <TopoDS_Wire.hxx>
 #include <TopoDS_Shape.hxx>
 #include <TopoDS_Face.hxx>
+#include <cmath>
+#include <ios>
+#include <locale>
+#include <sstream>
+#include <string>
 #include <vector>
 #include <utility>
 
@@ -52,9 +59,11 @@ struct SketchPlane {
     Vec3d x_axis{1,0,0};
     Vec3d y_axis{0,1,0};
 
-    gp_Pln to_occt() const;
     static SketchPlane from_face(const TopoDS_Face& face);
     static SketchPlane XY() { return {}; }
+    // NOTE: XZ's stored normal (+Y) is the OPPOSITE of x_axis x y_axis (-Y). Kept as it is —
+    // extrude directions and saved recipes depend on it — so anything that needs the frame's
+    // own handedness takes x_axis.cross(y_axis) instead of `normal` (see make_elips).
     static SketchPlane XZ() { return {{0,0,0}, {0,1,0}, {1,0,0}, {0,0,1}}; }
     static SketchPlane YZ() { return {{0,0,0}, {1,0,0}, {0,1,0}, {0,0,1}}; }
 
@@ -69,8 +78,6 @@ struct SketchProfile {
     std::vector<Vec2d> points;
     bool closed{false};
 
-    bool is_closed(double tolerance = 0.5) const;
-    bool try_close(double tolerance = 0.5);
     void clear() { points.clear(); closed = false; }
     TopoDS_Wire to_occt_wire(const SketchPlane& plane) const;
 
@@ -87,12 +94,37 @@ struct SketchProfile {
 // Nothing legitimate in a mm-scale sketch is 1 um apart.
 inline constexpr double kSketchJoinTol = 1e-3;   // mm
 
+// Nearest multiple of `step` (half-way rounds away from zero, so the grid is symmetric about 0).
+// step <= 0 means "no grid" and returns v untouched.
+inline double snap_to_step(double v, double step)
+{
+    return step > 0. ? std::round(v / step) * step : v;
+}
+// A length for a label: at most `decimals` places, trailing zeros dropped, never "-0", always a '.'
+// (a stream imbued with the classic locale ignores LC_NUMERIC, unlike snprintf, which wx points at the user's locale;
+// std::to_chars is not used: its floating-point overloads need macOS 13.3).
+inline std::string format_dim_number(double v, int decimals = 2)
+{
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    os.setf(std::ios::fixed, std::ios::floatfield);
+    os.precision(decimals);
+    os << v;
+    std::string s = os.str();
+    if (s.find('.') != std::string::npos) {
+        while (s.back() == '0') s.pop_back();
+        if (s.back() == '.') s.pop_back();
+    }
+    return (s == "-0") ? std::string("0") : s;
+}
+inline Vec2d snap_to_grid(const Vec2d& p, double step) { return {snap_to_step(p.x(), step), snap_to_step(p.y(), step)}; }
+
 // Effective sketch joint tolerance. ONE value for the viewport (region_loops /
 // loop_report / connected_loop) and the kernel (entities_to_wires): if these ever
 // disagree again, the viewport shades a region closed that the kernel refuses to
-// build, which is how a sketch got extruded into the wrong solid. The GUI pushes
-// the "auto_close_sketch_loops" preference in via set_sketch_auto_close(); the
-// kernel defaults to ON so headless/kernel-only callers keep welding.
+// build, which is how a sketch got extruded into the wrong solid. The document's
+// own setting (CadDocument::auto_close_loops) is pushed in via set_sketch_auto_close();
+// the kernel defaults to ON so headless/kernel-only callers keep welding.
 double sketch_join_tol();
 void   set_sketch_auto_close(bool on);
 
@@ -108,10 +140,14 @@ enum class SketchConstraintType {
     // inserting anywhere but the end reinterprets every constraint in every saved recipe.
     EqualRadius,
     Collinear,
-    DistanceX,     // |dx| between two points, projected onto the sketch X axis
-    DistanceY,     // |dy| between two points, projected onto the sketch Y axis
+    DistanceX,     // signed dx between two points (eb - ea), projected onto the sketch X axis
+    DistanceY,     // signed dy between two points (eb - ea), projected onto the sketch Y axis
     SymmetricAboutY, // mirror across the sketch's vertical axis (x = 0); axis is implicit
-    SymmetricAboutX  // mirror across the sketch's horizontal axis (y = 0); axis is implicit
+    SymmetricAboutX, // mirror across the sketch's horizontal axis (y = 0); axis is implicit
+    // A REFERENCE quote: a dimension the sketch already fixes, kept to report its value. The solver ignores it. The measured
+    // kind and orientation travel in `rc` (kind * 3 + orient), `value` is the last measurement. Always stored AFTER the real
+    // constraints, so it never moves the index of one ("dim:<k>" names, formulas).
+    Reference
 };
 
 // Constraint on a SketchProfile, referencing profile point indices (a,b,c,d).
@@ -143,6 +179,9 @@ struct SketchEntityConstraintDef {
     double          value{0.0};
     int             ec{-1};                             // third entity ref (Symmetric axis)
     SketchPointRole rc{SketchPointRole::P0};            // role within ec
+    // While a committed sketch is edited: this constraint's index in it, -1 for a new one. Not saved. It is what
+    // CadDocument::carry_dimensions() moves a dimension's name and binding by.
+    int             origin{-1};
     template<class Archive> void serialize(Archive& ar) { ar(type, ea, eb, ra, rb, value, ec, rc); }
 };
 
@@ -163,6 +202,15 @@ inline bool is_sketch_ref(int ei) { return ei <= kSketchRefOrigin; }
 int  sketch_entity_ends(const SketchEntity& e, std::pair<SketchPointRole, Vec2d> out[2]);
 bool sketch_closest_ends(const SketchEntity& A, const SketchEntity& B,
                          SketchPointRole& ra, SketchPointRole& rb, Vec2d& pa, Vec2d& pb);
+
+// Where a CLOSED loop fails to bound one region, although every joint meets: two of its
+// entities touch somewhere other than a joint they share (the loop crosses itself), or a joint
+// where the curve turns straight back along itself (a cusp: an arc leaving a line tangent to it
+// but heading the other way). Either makes a face OCCT accepts and then builds an invalid solid
+// from. `order` lists the loop's entity indices in traversal order, as the chainer found them.
+// Lines and arcs are judged exactly; a loop holding any other kind is not judged (false).
+// On true, `at` is the offending point in sketch coordinates.
+bool sketch_loop_defect(const std::vector<SketchEntity>& ents, const std::vector<int>& order, Vec2d& at);
 
 // Why an entity-constraint pick is refused. The caller maps a reason to a localized string;
 // the planner itself stays translation-free.
@@ -192,6 +240,10 @@ struct ConstraintPlan {
 // e2 is the axis-line pick Symmetric needs (def.ec); every other type ignores it.
 ConstraintPlan plan_entity_constraint(const std::vector<SketchEntity>& ents,
                                       int e0, int e1, int e2, SketchConstraintType type);
+// Write the value for a planned constraint into every def. The planner's prefill, and the value a
+// person types, are in display units; Angle is the one type stored otherwise (degrees shown,
+// radians stored).
+void write_plan_value(std::vector<SketchEntityConstraintDef>& defs, double v);
 
 // Solve a bare entity list in place against entity-form constraints. Shared by
 // CadDocument::solve_sketch_feature (committed features) and the in-session GUI
@@ -200,33 +252,11 @@ ConstraintPlan plan_entity_constraint(const std::vector<SketchEntity>& ents,
 bool solve_sketch_entities(std::vector<SketchEntity>& entities,
                            const std::vector<SketchEntityConstraintDef>& constraints);
 
-struct SketchParams {
-    // Extrude/Revolve
-    double extrude_len{10}; bool extrude_sym{false}; double extrude_taper{0};
-    double revolve_deg{360};
-    bool   is_pocket{false}; // cut into selected object instead of new
-
-    // Dress-up
-    bool        dressup_enabled{false};
-    DressUpType dressup_type{DressUpType::Fillet};
-    FaceGroup   dressup_faces{FaceGroup::All};
-    double      dressup_radius{1.0};
-    double      dressup_chamfer_dist{1.0};
-
-    // Mesh
-    double linear_deflection{0.01};
-
-    template<class Archive>
-    void serialize(Archive& ar) {
-        ar(extrude_len, extrude_sym, extrude_taper, revolve_deg, is_pocket,
-           dressup_enabled, dressup_type, dressup_faces, dressup_radius, dressup_chamfer_dist,
-           linear_deflection);
-    }
-};
-
 class SketchEngine
 {
 public:
+    // Throws on a zero vector, for which OCCT returns a degenerate solid.
+    static TopoDS_Shape make_prism(const TopoDS_Shape& base, const gp_Vec& vec);
     static TopoDS_Shape make_extrude(const TopoDS_Wire& wire, const SketchPlane& plane,
                                      double length, bool symmetric = false, double taper_deg = 0.0);
     static TopoDS_Shape make_extrude(const TopoDS_Face& face, const SketchPlane& plane,
@@ -253,22 +283,34 @@ public:
         const std::vector<std::vector<std::vector<Vec2d>>>& regions,
         const SketchPlane& plane, double length, bool symmetric = false);
 
-    // Revolve a planar profile wire about an axis lying in the sketch plane and
-    // passing through the plane origin: axis_sel 0 = plane X axis, 1 = plane Y axis.
-    // A negative angle_deg sweeps the opposite direction (Flip). The profile must
-    // lie to one side of the axis (Onshape rule); a straddling profile self-intersects.
-    static TopoDS_Shape make_revolve(const TopoDS_Wire& wire, const SketchPlane& plane,
-                                     double angle_deg = 360.0, int axis_sel = 0);
+    // Revolve the closed profile wire about `axis` (world) by angle_deg; a negative angle sweeps
+    // the other way (Flip). The profile must lie to one side of the axis (Onshape rule): one that
+    // straddles it sweeps through itself, and that is refused rather than returned broken.
+    static TopoDS_Shape make_revolve(const TopoDS_Wire& wire, const gp_Ax1& axis, double angle_deg = 360.0);
 
     // Sweep a planar profile wire along a path (spine) wire. The profile is turned
     // into a face and swept with BRepOffsetAPI_MakePipe, which keeps the profile
     // perpendicular to the spine along its length. The path may be open or closed;
     // for a clean solid the path's first point should sit on/near the profile plane.
     static TopoDS_Shape make_sweep(const TopoDS_Wire& profile, const TopoDS_Wire& path);
+    // Sweep along a helix whose axis is `binormal`: the profile keeps its angle to that axis the
+    // whole way round, as a spring's or a thread's wire does (BRepOffsetAPI_MakePipeShell with a
+    // fixed binormal). The moving frame of the sweep above turns a profile about a helix, so a
+    // square wire would twist on its way up.
+    static TopoDS_Shape make_sweep(const TopoDS_Wire& profile, const TopoDS_Wire& path, const gp_Dir& binormal);
 
     // Loft a solid through 2+ closed profile wires (each on its own plane), in the
     // given order. ruled=true => straight (ruled) sections; false => smooth (C2).
-    static TopoDS_Shape make_loft(const std::vector<TopoDS_Wire>& profiles, bool ruled);
+    // start_cond / end_cond: 0 = Contact, 1 = Normal to profile (smooth lofts only). Normal adds an
+    // auxiliary section a fraction `strength` of the gap to the neighbouring profile, along the
+    // profile's own plane normal, so the interpolated surface leaves perpendicular to the profile.
+    static TopoDS_Shape make_loft(const std::vector<TopoDS_Wire>& profiles, bool ruled,
+                                  int start_cond = 0, int end_cond = 0, double strength = 0.25);
+
+    // Loft that ends (or starts) in a single point: `profiles` are the wire sections, `apex_first` / `apex_last` a vertex placed
+    // before the first / after the last of them (a pyramid or a cone tip).
+    static TopoDS_Shape make_loft_to_point(const std::vector<TopoDS_Wire>& profiles, bool ruled,
+                                           const gp_Pnt* apex_first, const gp_Pnt* apex_last);
 
     // Skin `profiles` WITHOUT end caps -> an open shell (sheet). Same as make_loft but the
     // ThruSections solid flag is false. // ponytail: a sibling instead of a bool param, so no
@@ -297,13 +339,36 @@ public:
     // a sweep path is legitimately open, so open-ness is not an error here — unless
     // `closed_only` is true, in which case an open chain is DISCARDED (skipped, not an
     // error). Empty vector = nothing usable; the caller decides whether that is an error.
+    // `loop_entities`, when given, receives for each returned wire the indices (into `entities`) of the
+    // entities that make it: what lets a caller pick ONE closed loop of a sketch rather than the sketch.
     static std::vector<TopoDS_Wire> entities_to_wires(const std::vector<SketchEntity>& entities,
                                                       const SketchPlane& plane,
-                                                      bool closed_only = false);
+                                                      bool closed_only = false,
+                                                      std::vector<std::vector<int>>* loop_entities = nullptr);
 
     // A planar face from a set of coplanar loops: the largest-area loop is the outer boundary
     // and every other loop is a hole in it. Throws std::runtime_error with a message naming the
     // problem when the loops do not describe one such region.
+    // Every closed region of a set of loops, as faces: a loop inside another one is a hole of the region around it, a loop inside
+    // a hole is a region of its own again (even depth = region, odd depth = hole). Unlike wires_to_face, disjoint regions are fine.
+    static std::vector<TopoDS_Face> wires_to_faces(const std::vector<TopoDS_Wire>& wires, const SketchPlane& plane);
+    // Sketches whose curves meet in T-junctions (a line ending on a circle or on the middle of another line / arc, as in a belt
+    // around two pulleys) do not break into closed chains: the circle belongs to several regions at once. For those the regions
+    // are the faces of the planar subdivision. Only lines, arcs and circles take part; any other entity answers false.
+    // Also true when two curves CROSS (a triangle over an ellipse): the sketch is then a set of overlapping loops, not disjoint ones, and
+    // the regions a user can point at are the cells of the subdivision (5 of them for a triangle crossing an ellipse), not the loops.
+    static bool arrangement_needed(const std::vector<SketchEntity>& entities);
+    // One cell of the subdivision as exact sketch entities (lines, arcs, ellipse arcs; a whole circle / ellipse when a cell is bounded by
+    // one): `outer` is its boundary, `holes` the boundaries of the regions inside it. Pieces of a cell meet end to end, so a cell is an
+    // ordinary closed loop to everything downstream (Extrude of the entity subset, preview, centroid).
+    struct SketchCell {
+        std::vector<SketchEntity>              outer;
+        std::vector<std::vector<SketchEntity>> holes;
+    };
+    static std::vector<SketchCell> arrangement_cells(const std::vector<SketchEntity>& entities, const SketchPlane& plane);
+    // The bounded regions of the subdivision as faces, holes by the same even / odd rule as wires_to_faces (a region wholly
+    // inside another region's boundary is its hole).
+    static std::vector<TopoDS_Face> arrangement_faces(const std::vector<SketchEntity>& entities, const SketchPlane& plane);
     static TopoDS_Face wires_to_face(const std::vector<TopoDS_Wire>& wires,
                                      const SketchPlane& plane);
 
@@ -314,7 +379,7 @@ public:
     // offset together and their seams repaired (miter join), so a closed profile comes back
     // closed and can still be extruded; per-entity offsetting cannot do that. Sign convention:
     // +d moves each curve to the LEFT of its direction of travel, which for a CCW closed loop
-    // is inward. Ellipses and splines are not offset (a parallel of either is not the same
+    // is inward; a full circle counts as CCW, so +d shrinks it. Ellipses and splines are not offset (a parallel of either is not the same
     // kind of curve) and are dropped from the result.
     static std::vector<SketchEntity> offset_entities(
         const std::vector<SketchEntity>& src, double d);
@@ -356,6 +421,21 @@ public:
 
     static bool extend_entity(SketchEntity& e, const std::vector<SketchEntity>& others,
                               const Vec2d& pick);
+
+    // Trim as every CAD does it: `e` is cut at each crossing with `others` and only the piece under `pick` goes, so a line crossed
+    // twice leaves two lines. `out` is the surviving pieces, in order along `e` (empty = the whole entity goes: nothing crosses it).
+    // For each piece: whether it still has `e`'s original start / end, and for a cut end the index into `others` of the entity that
+    // cut it (-1 for an original end), so the caller can keep the cut point on that entity.
+    struct TrimPiece {
+        SketchEntity ent;
+        bool has_p0{false}, has_p1{false};   // the piece starts / ends where `e` did
+        int  cutter_p0{-1}, cutter_p1{-1};   // else: the entity (in `others`) that made this end
+    };
+    static bool trim_split(const SketchEntity& e, const std::vector<SketchEntity>& others, const Vec2d& pick,
+                           std::vector<TrimPiece>& out);
+    // Split a line or an arc in two at the point of it nearest `pick` (two pieces, the first keeps the start, the second the end,
+    // out[0].ent.p1 == out[1].ent.p0 is the cut). False for any other type, or when the pick is on an end (nothing to split).
+    static bool split_at(const SketchEntity& e, const Vec2d& pick, std::vector<TrimPiece>& out);
 
     // Build a cubic-Bezier G1 bridge (as a BSpline entity, 4 poles) connecting endpoint
     // `a_end` of `a` to endpoint `b_end` of `b` (0 = start/p0 side, 1 = end/p1 side).

@@ -1,5 +1,16 @@
 #include "DevUtil.h"
 #include "fast_float/fast_float.h"
+#include <string>
+#include <exception>
+#include <boost/log/trivial.hpp>
+#include <cstdint>
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <limits>
+#include <stdexcept>
+#include <sstream>
+#include <nlohmann/json.hpp>
 
 namespace Slic3r
 {
@@ -98,7 +109,7 @@ uint32_t DevUtil::get_flag_bits_no_border(std::string str, int start_idx, int co
 }
 
 
-int DevUtil::get_flag_bits(int num, int start, int count, int base)
+int DevUtil::get_flag_bits(long long num, int start, int count, int base)
 {
     try
     {
@@ -110,7 +121,7 @@ int DevUtil::get_flag_bits(int num, int start, int count, int base)
         }
         else if (base == 16)
         {
-            value = static_cast<unsigned long long>(std::stoul(std::to_string(num), nullptr, 16));
+            value = static_cast<unsigned long long>(std::stoull(std::to_string(num), nullptr, 16));
         }
         else
         {
@@ -182,6 +193,32 @@ std::string DevJsonValParser::get_longlong_val(const nlohmann::json& j)
     }
 
     return std::string();
+}
+
+void DevJsonValParser::ParseLongLongVal(const nlohmann::json& j, long long& val, int base)
+{
+    try
+    {
+        if (j.is_number())
+        {
+            val = j.get<long long>();
+            return;
+        }
+        else if (j.is_string())
+        {
+            // stoull, not stoll: a full 64-bit mask (top bit set) must not throw out_of_range
+            val = static_cast<long long>(std::stoull(j.get<std::string>(), nullptr, base));
+            return;
+        }
+    }
+    catch (const nlohmann::json::exception& e)
+    {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << e.what();
+    }
+    catch (const std::exception& e)
+    {
+        BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": " << e.what();
+    }
 }
 
 };// namespace Slic3r

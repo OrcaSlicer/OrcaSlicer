@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "TiQ8",
-	"model_id": "TiQ8",
+	"model_id": "iq-tiq8",
 	"nozzle_diameter": "0.25;0.4;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "TiQ",

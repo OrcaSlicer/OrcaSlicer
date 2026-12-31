@@ -1,9 +1,36 @@
 #include "CalibrationWizardPage.hpp"
+#include "CalibrationWizard.hpp"
+#include "CalibUtils.hpp"
 #include "I18N.hpp"
 #include "Widgets/Label.hpp"
 #include "MsgDialog.hpp"
 
 #include "DeviceCore/DevFilaSystem.h"
+#include <wx/event.h>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include <wx/string.h>
+#include "libslic3r/calib.hpp"
+#include <string>
+#include "slic3r/GUI/GUI_App.hpp"
+#include <boost/algorithm/string/predicate.hpp>
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <utility>
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include "slic3r/GUI/PresetComboBoxes.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
+#include <wx/anybutton.h>
+#include <wx/utils.h>
+#include <wx/arrstr.h>
+#include "slic3r/GUI/Widgets/PopupWindow.hpp"
+#include <wx/dcclient.h>
+#include "slic3r/GUI/BBLStatusBarSend.hpp"
+#include <memory>
+#include <wx/scrolwin.h>
+
+namespace Slic3r { class DynamicPrintConfig; }
 
 namespace Slic3r { namespace GUI {
 
@@ -223,7 +250,7 @@ CaliPageButton::CaliPageButton(wxWindow* parent, CaliPageActionType type, wxStri
         this->SetLabel(_L("Finish"));
         break;
     default:
-        this->SetLabel("Unknown");
+        this->SetLabel(_L("Unknown"));
         break;
     }
 
@@ -280,6 +307,11 @@ FilamentComboBox::FilamentComboBox(wxWindow* parent, int index, const wxPoint& p
     m_comboBox->SetMinSize(CALIBRATION_FILAMENT_COMBOX_SIZE);
     main_sizer->Add(m_comboBox->clr_picker, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
     main_sizer->Add(m_comboBox, 0, wxALIGN_CENTER);
+
+    m_nozzle_info = new Label(this, "");
+    m_nozzle_info->SetFont(Label::Body_13);
+    m_nozzle_info->Hide();
+    main_sizer->Add(m_nozzle_info, 0, wxALIGN_CENTER | wxLEFT, FromDIP(8));
 
     this->SetSizer(main_sizer);
     this->Layout();
@@ -339,6 +371,13 @@ void FilamentComboBox::load_tray_from_ams(int id, DynamicPrintConfig& tray)
 }
 
 void FilamentComboBox::update_from_preset() { m_comboBox->update(); }
+
+void FilamentComboBox::set_nozzle_info(const wxString& info)
+{
+    m_nozzle_info->SetLabel(info);
+    m_nozzle_info->Show(!info.empty());
+    GetSizer()->Fit(this);
+}
 
 bool FilamentComboBox::Show(bool show)
 {
@@ -467,7 +506,10 @@ void CaliPageCaption::init_bitmaps() {
 void CaliPageCaption::create_wiki(wxWindow* parent)
 {
     // ORCA standardized HyperLink
-    m_wiki_text = new HyperLink(parent, _L("Wiki Guide"));
+    m_wiki_text = new Button(parent, "", "toolbar_wiki", 0, 15);
+    m_wiki_text->SetToolTip(_L("Wiki Guide"));
+    m_wiki_text->SetStyle(ButtonStyle::Confirm, ButtonType::Circle);
+    m_wiki_text->SetCanFocus(false);
     m_wiki_text->Bind(wxEVT_LEFT_UP, [this](wxMouseEvent& e) {
         if (!m_wiki_url.empty())
             wxLaunchDefaultBrowser(m_wiki_url);
@@ -824,6 +866,13 @@ CaliPageSendingPanel::CaliPageSendingPanel(wxWindow* parent, wxWindowID id, cons
         });
 }
 
+CaliPageSendingPanel::~CaliPageSendingPanel()
+{
+    // The worker reports into m_send_progress_bar, whose controls are children of this panel, and
+    // wxWindow destroys them only after this body returns.
+    CalibUtils::stop_print_worker();
+}
+
 void CaliPageSendingPanel::create(wxWindow* parent)
 {
     auto panel_sizer = new wxBoxSizer(wxVERTICAL);
@@ -928,6 +977,9 @@ void CaliPageSendingPanel::show_send_failed_info(bool show, int code, wxString d
             m_st_txt_error_code->Wrap(FromDIP(260));
             m_st_txt_error_desc->Wrap(FromDIP(260));
             m_st_txt_extra_info->Wrap(FromDIP(260));
+
+            // Lays out the fixed-size panel, which gets no size event on macOS
+            m_sw_print_failed_info->FitInside();
         }
         else {
             m_sw_print_failed_info->Show(false);
@@ -963,6 +1015,15 @@ CalibrationWizardPage::CalibrationWizardPage(wxWindow* parent, wxWindowID id, co
 {
     SetBackgroundColour(*wxWHITE);
     SetMinSize({ MIN_CALIBRATION_PAGE_WIDTH, -1 });
+}
+
+CalibrationWizard* CalibrationWizardPage::owning_wizard() const
+{
+    for (wxWindow* parent = GetParent(); parent != nullptr; parent = parent->GetParent()) {
+        if (CalibrationWizard* wizard = dynamic_cast<CalibrationWizard*>(parent))
+            return wizard;
+    }
+    return nullptr;
 }
 
 void CalibrationWizardPage::msw_rescale()

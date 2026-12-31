@@ -1,9 +1,13 @@
 #ifndef slic3r_CustomGCode_hpp_
 #define slic3r_CustomGCode_hpp_
 
+#include <map>
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
-#include <nlohmann/json.hpp>
+#include <nlohmann/json_fwd.hpp>
 
 namespace Slic3r {
 
@@ -21,16 +25,32 @@ enum Type
     Unknown,
 };
 
+// Where inside a layer a code runs: before the extrusion that starts at this point, once the layer has extruded this length.
+struct LayerPosition
+{
+    bool operator<(const LayerPosition& rhs) const { return this->length < rhs.length; }
+    bool operator==(const LayerPosition& rhs) const { return rhs.length == this->length && rhs.x == this->x && rhs.y == this->y; }
+
+    double      length; // mm in XY, without the prime tower
+    double      x;      // mm from the plate origin
+    double      y;
+};
+
 struct Item
 {
-    bool operator<(const Item& rhs) const { return this->print_z < rhs.print_z; }
+    // The codes of a layer that run before it come before the codes inside it.
+    bool operator<(const Item& rhs) const
+    {
+        return this->print_z != rhs.print_z ? this->print_z < rhs.print_z : this->position < rhs.position;
+    }
     bool operator==(const Item& rhs) const
     {
         return (rhs.print_z   == this->print_z    ) &&
                (rhs.type      == this->type       ) &&
                (rhs.extruder  == this->extruder   ) &&
                (rhs.color     == this->color      ) &&
-               (rhs.extra     == this->extra      );
+               (rhs.extra     == this->extra      ) &&
+               (rhs.position  == this->position   );
     }
     bool operator!=(const Item& rhs) const { return ! (*this == rhs); }
     
@@ -44,24 +64,8 @@ struct Item
     std::string extra;      // this field is used for the extra data like :
                             // - G-code text for the Type::Custom 
                             // - message text for the Type::PausePrint
-    void from_json(const nlohmann::json& j) {
-        std::string type_str;
-        j.at("type").get_to(type_str);
-        std::map<std::string,Type> str2type = { {"ColorChange", ColorChange },
-            {"PausePrint",PausePrint},
-            {"ToolChange",ToolChange},
-            {"Template",Template},
-            {"Custom",Custom},
-            {"Unknown",Unknown} };
-        type = Unknown;
-        if (str2type.find(type_str) != str2type.end())
-            type = str2type[type_str];
-        j.at("print_z").get_to(print_z);
-        j.at("color").get_to(color);
-        j.at("extruder").get_to(extruder);
-        if(j.contains("extra"))
-            j.at("extra").get_to(extra);
-    }
+    std::optional<LayerPosition> position {}; // empty when the code runs before the layer
+    void from_json(const nlohmann::json& j);
 };
 
 enum Mode
@@ -79,6 +83,9 @@ static constexpr char SingleExtruderMode[] = "SingleExtruder";
 static constexpr char MultiAsSingleMode [] = "MultiAsSingle";
 static constexpr char MultiExtruderMode [] = "MultiExtruder";
 
+// Heights closer than this, mm, are the same layer for a code inside a layer: its print_z comes from the G-code, which is rounded.
+static constexpr double SameLayerDistance = 0.005;
+
 struct Info
 {
     Mode mode = Undef;
@@ -91,23 +98,7 @@ struct Info
     }
     bool operator!=(const Info& rhs) const { return !(*this == rhs); }
 
-    void from_json(const nlohmann::json& j) {
-        std::string mode_str;
-        if (j.contains("mode"))
-            j.at("mode").get_to(mode_str);
-        if (mode_str == "SingleExtruder") mode = SingleExtruder;
-        else if (mode_str == "MultiAsSingle") mode = MultiAsSingle;
-        else if (mode_str == "MultiExtruder") mode = MultiExtruder;
-        else mode = Undef;
-
-        auto j_gcodes = j.at("gcodes");
-        gcodes.reserve(j_gcodes.size());
-        for (auto& jj : j_gcodes) {
-            Item item;
-            item.from_json(jj);
-            gcodes.push_back(item);
-        }
-    }
+    void from_json(const nlohmann::json& j);
 };
 
 // If loaded configuration has a "colorprint_heights" option (if it was imported from older Slicer), 
@@ -121,7 +112,7 @@ struct Info
 extern void check_mode_for_custom_gcode_per_print_z(Info& info);
 
 // Return pairs of <print_z, 1-based extruder ID> sorted by increasing print_z from custom_gcode_per_print_z.
-// print_z corresponds to the first layer printed with the new extruder.
+// print_z corresponds to the first layer printed with the new extruder. A change inside a layer counts from the layer above.
 std::vector<std::pair<double, unsigned int>> custom_tool_changes(const Info& custom_gcode_per_print_z, size_t num_extruders);
 
 } // namespace CustomGCode

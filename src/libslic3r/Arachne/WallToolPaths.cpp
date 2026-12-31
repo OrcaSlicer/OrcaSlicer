@@ -2,12 +2,31 @@
 // CuraEngine is released under the terms of the AGPLv3 or higher.
 
 #include <algorithm> //For std::partition_copy and std::min_element.
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <cassert>
+#include <cmath>
+#include <math.h>
+#include <limits>
 #include <unordered_set>
 
 #include "WallToolPaths.hpp"
 
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Arachne/utils/PolygonsPointIndex.hpp"
+#include "libslic3r/Flow.hpp"
+#include "libslic3r/Arachne/BeadingStrategy/BeadingStrategyFactory.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
+#include "libslic3r/Arachne/utils/SparsePointGrid.hpp"
+#include "libslic3r/Arachne/utils/SquareGrid.hpp"
 #include "SkeletalTrapezoidation.hpp"
 #include "../ClipperUtils.hpp"
+#include "libslic3r/libslic3r.h"
 #include "utils/linearAlg2D.hpp"
 #include "EdgeGrid.hpp"
 #include "utils/SparseLineGrid.hpp"
@@ -17,6 +36,8 @@
 #include "Utils.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <utility>
+#include <vector>
 
 //#define ARACHNE_STITCH_PATCH_DEBUG
 
@@ -54,6 +75,7 @@ WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfi
         input_params.wall_distribution_count = print_object_config.wall_distribution_count.value;
 
         input_params.is_top_or_bottom_layer = false; // Set to default value
+        input_params.sharp_corners          = print_object_config.wall_sharp_inner_corners.value;
 
         if (const auto& wall_maximum_resolution_opt = print_object_config.wall_maximum_resolution)
             input_params.wall_maximum_resolution = scaled<coord_t>(wall_maximum_resolution_opt.value);
@@ -171,8 +193,9 @@ void simplify(Polygon &thiss, const int64_t smallest_line_segment_squared, const
                 bool has_intersection = Line(previous_previous, previous).intersection_infinite(Line(current, next), &intersection_point);
                 if (!has_intersection
                     || Line::distance_to_infinite_squared(intersection_point, previous, current) > double(allowed_error_distance_squared)
-                    || (intersection_point - previous).cast<int64_t>().squaredNorm() > smallest_line_segment_squared  // The intersection point is way too far from the 'previous'
-                    || (intersection_point - next).cast<int64_t>().squaredNorm() > smallest_line_segment_squared)     // and 'next' points, so it shouldn't replace 'current'
+                    // Squared in double: nearly parallel lines can meet metres away, which overflows int64.
+                    || (intersection_point - previous).cast<double>().squaredNorm() > double(smallest_line_segment_squared)  // The intersection point is way too far from the 'previous'
+                    || (intersection_point - next).cast<double>().squaredNorm() > double(smallest_line_segment_squared))     // and 'next' points, so it shouldn't replace 'current'
                 {
                     // We can't find a better spot for it, but the size of the line is more than 5 micron.
                     // So the only thing we can do here is leave it in...
@@ -263,10 +286,8 @@ std::unique_ptr<LocToLineGrid>                                               cre
  */
 void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
 {
-    if (epsilon < 1) {
-        ClipperLib::SimplifyPolygons(ClipperUtils::PolygonsProvider(thiss), ClipperLib::pftEvenOdd);
+    if (epsilon < 1)
         return;
-    }
 
     const int64_t half_epsilon = (epsilon + 1) / 2;
 
@@ -278,12 +299,14 @@ void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
     const auto    move_dist         = std::max<int64_t>(2L, half_epsilon - 2);
     const int64_t half_epsilon_sqrd = half_epsilon * half_epsilon;
 
+    std::vector<PolygonsPointIndex> nearby_lines;
     const size_t n = thiss.size();
     for (size_t poly_idx = 0; poly_idx < n; poly_idx++) {
         const size_t pathlen = thiss[poly_idx].size();
         for (size_t point_idx = 0; point_idx < pathlen; ++point_idx) {
             Point &pt = thiss[poly_idx][point_idx];
-            for (const auto &line : query_grid->getNearby(pt, epsilon)) {
+            query_grid->getNearby(pt, epsilon, nearby_lines);
+            for (const auto &line : nearby_lines) {
                 const size_t line_next_idx = (line.point_idx + 1) % thiss[line.poly_idx].size();
                 if (poly_idx == line.poly_idx && (point_idx == line.point_idx || point_idx == line_next_idx))
                     continue;
@@ -304,8 +327,6 @@ void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
             }
         }
     }
-
-    ClipperLib::SimplifyPolygons(ClipperUtils::PolygonsProvider(thiss), ClipperLib::pftEvenOdd);
 }
 
 /*!
@@ -352,18 +373,11 @@ void removeDegenerateVerts(Polygons &thiss)
 
 void removeSmallAreas(Polygons &thiss, const double min_area_size, const bool remove_holes)
 {
-    auto to_path = [](const Polygon &poly) -> ClipperLib::Path {
-        ClipperLib::Path out;
-        for (const Point &pt : poly.points)
-            out.emplace_back(ClipperLib::cInt(pt.x()), ClipperLib::cInt(pt.y()));
-        return out;
-    };
-
     auto new_end = thiss.end();
     if (remove_holes) {
         for (auto it = thiss.begin(); it < new_end;) {
             // All polygons smaller than target are removed by replacing them with a polygon from the back of the vector.
-            if (fabs(ClipperLib::Area(to_path(*it))) < min_area_size) {
+            if (fabs(it->area()) < min_area_size) {
                 --new_end;
                 *it = std::move(*new_end);
                 continue; // Don't increment the iterator such that the polygon just swapped in is checked next.
@@ -374,7 +388,7 @@ void removeSmallAreas(Polygons &thiss, const double min_area_size, const bool re
         // For each polygon, computes the signed area, move small outlines at the end of the vector and keep pointer on small holes
         Polygons small_holes;
         for (auto it = thiss.begin(); it < new_end;) {
-            if (double area = ClipperLib::Area(to_path(*it)); fabs(area) < min_area_size) {
+            if (double area = it->area(); fabs(area) < min_area_size) {
                 if (area >= 0) {
                     --new_end;
                     if (it < new_end) {
@@ -548,7 +562,8 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
         discretization_step_size,
         transition_filter_dist,
         allowed_filter_deviation,
-        wall_transition_length
+        wall_transition_length,
+        m_params.sharp_corners
     );
     wall_maker.generateToolpaths(toolpaths);
 
@@ -683,14 +698,36 @@ template<typename T> bool shorterThan(const T &shape, const coord_t check_length
 
 void WallToolPaths::removeSmallLines(std::vector<VariableWidthLines> &toolpaths)
 {
+    // Zero-width lines are the inner contour, which is not printed.
+    const auto is_printed = [](const ExtrusionLine &line) {
+        return std::any_of(line.begin(), line.end(), [](const ExtrusionJunction &j) { return j.w > 0; });
+    };
+    size_t printed_lines = 0;
+    if (m_params.keep_last_printed_line)
+        for (const VariableWidthLines &inset : toolpaths)
+            printed_lines += std::count_if(inset.begin(), inset.end(), is_printed);
+
     for (VariableWidthLines &inset : toolpaths) {
         for (size_t line_idx = 0; line_idx < inset.size(); line_idx++) {
             ExtrusionLine &line      = inset[line_idx];
             coord_t        min_width = std::numeric_limits<coord_t>::max();
-            for (const ExtrusionJunction &j : line)
+            coord_t        max_width = 0;
+            for (const ExtrusionJunction &j : line) {
                 min_width = std::min(min_width, j.w);
+                max_width = std::max(max_width, j.w);
+            }
             // Only use min_length_factor for non-topmost, to prevent top gaps. Otherwise use default value.
             if (line.is_odd && !line.is_closed && shorterThan(line, m_params.is_top_or_bottom_layer ? (min_width / 2) : (min_width * m_params.min_length_factor))) { // remove line
+                if (m_params.keep_last_printed_line && is_printed(line)) {
+                    // A near-square or near-round outline's only bead can be nanometres long, as long as its sides differ.
+                    // Removing it would leave the outline unprinted, so keep it, as a dot when it is shorter than one.
+                    if (printed_lines == 1) {
+                        if (line.getLength() < max_width * 5 / 8) // the length of make_dot()'s open hexagon
+                            line.make_dot((line.front().p + line.back().p) / 2, max_width);
+                        continue;
+                    }
+                    --printed_lines;
+                }
                 line = std::move(inset.back());
                 inset.erase(--inset.end());
                 line_idx--; // reconsider the current position
@@ -773,7 +810,7 @@ void WallToolPaths::separateOutInnerContour()
     //To get a correct shape, we need to make the outside contour positive and any holes inside negative.
     //This can be done by applying the even-odd rule to the shape. This rule is not sensitive to the winding order of the polygon.
     //The even-odd rule would be incorrect if the polygon self-intersects, but that should never be generated by the skeletal trapezoidation.
-    inner_contour = union_(inner_contour, ClipperLib::PolyFillType::pftEvenOdd);
+    inner_contour = union_(inner_contour, pftEvenOdd);
 }
 
 const Polygons& WallToolPaths::getInnerContour()
@@ -802,7 +839,8 @@ bool WallToolPaths::removeEmptyToolPaths(std::vector<VariableWidthLines> &toolpa
      * Get the order constraints of the insets when printing walls per region / hole.
      * Each returned pair consists of adjacent wall lines where the left has an inset_idx one lower than the right.
      *
-     * Odd walls should always go after their enclosing wall polygons.
+     * Odd walls follow the same order as even ones, so that the centre line of a narrow wall is an inner wall
+     * like any other when printing inner to outer.
      *
      * \param outer_to_inner Whether the wall polygons with a lower inset_idx should go before those with a higher one.
  */
@@ -859,11 +897,12 @@ WallToolPaths::ExtrusionLineSet WallToolPaths::getRegionOrder(const std::vector<
 
     for (const ExtrusionLine *line : input)
         for (const ExtrusionJunction &junction : *line) grid.insert(LineLoc{junction, line});
+    std::vector<LineLoc> nearby_verts;
     for (const std::pair<const SquareGrid::GridPoint, LineLoc> &pair : grid) {
         const LineLoc       &lineloc_here = pair.second;
         const ExtrusionLine *here         = lineloc_here.line;
         Point                loc_here     = pair.second.j.p;
-        std::vector<LineLoc> nearby_verts = grid.getNearby(loc_here, searching_radius);
+        grid.getNearby(loc_here, searching_radius, nearby_verts);
         for (const LineLoc &lineloc_nearby : nearby_verts) {
             const ExtrusionLine *nearby = lineloc_nearby.line;
             if (nearby == here)
@@ -876,12 +915,7 @@ WallToolPaths::ExtrusionLineSet WallToolPaths::getRegionOrder(const std::vector<
                 continue; // not directly adjacent
             if (!shorter_then(loc_here - lineloc_nearby.j.p, (lineloc_here.j.w + lineloc_nearby.j.w) / 2 * diagonal_extension))
                 continue; // points are too far away from each other
-            if (here->is_odd || nearby->is_odd) {
-                if (here->is_odd && !nearby->is_odd && nearby->inset_idx < here->inset_idx)
-                    order_requirements.emplace(std::make_pair(nearby, here));
-                if (nearby->is_odd && !here->is_odd && here->inset_idx < nearby->inset_idx)
-                    order_requirements.emplace(std::make_pair(here, nearby));
-            } else if ((nearby->inset_idx < here->inset_idx) == outer_to_inner) {
+            if ((nearby->inset_idx < here->inset_idx) == outer_to_inner) {
                 order_requirements.emplace(std::make_pair(nearby, here));
             } else {
                 assert((nearby->inset_idx > here->inset_idx) == outer_to_inner);

@@ -3,17 +3,42 @@
 #include "../Model.hpp"
 #include "../Utils.hpp"
 #include "../LocalesUtils.hpp"
-#include "../GCode.hpp"
 #include "../Geometry.hpp"
 #include "../GCode/ThumbnailData.hpp"
 #include "../Semver.hpp"
-#include "../Time.hpp"
 
 #include "../I18N.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Slicing.hpp"
+#include "libslic3r/SLA/SupportPoint.hpp"
+#include "libslic3r/SLA/Hollowing.hpp"
+#include "libslic3r/Config.hpp"
+#include "libslic3r_version.h"
+#include "libslic3r/PrintConfig.hpp"
 
 #include "3mf.hpp"
 
+#include <cstring>
+#include <boost/spirit/home/qi/parse.hpp>
+#include <boost/spirit/home/qi/numeric/int.hpp>
+#include <cstdlib>
+#include <boost/algorithm/string/constants.hpp>
+#include <cstddef>
+#include <boost/optional/optional.hpp>
+#include <cassert>
+#include <algorithm>
+#include <exception>
+#include <cstdio>
+#include <iomanip>
+#include <cstdint>
+#include <boost/spirit/home/karma/generate.hpp>
+#include <boost/spirit/home/support/common_terminals.hpp>
+#include <boost/spirit/home/karma.hpp>
 #include <limits>
+#include <miniz.h>
+#include <map>
+#include <sstream>
 #include <stdexcept>
 
 #include <boost/algorithm/string/classification.hpp>
@@ -28,6 +53,10 @@
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <boost/foreach.hpp>
+#include <boost/format.hpp>
+#include <string>
+#include <vector>
+#include <utility>
 namespace pt = boost::property_tree;
 
 #include <expat.h>
@@ -129,6 +158,8 @@ static constexpr const char* VOLUME_TYPE_KEY = "volume_type";
 static constexpr const char* PRECISE_SEAM_TYPE_KEY = "precise_seam_type";
 // Preserve dormant settings without turning an older reader's modifier into an active override.
 static constexpr char PRECISE_SEAM_CONFIG_PREFIX[] = "precise_seam_config:";
+// This format does not store paint for painted modifiers, so they are written as modifiers whose settings readers drop.
+static constexpr char PAINTED_MODIFIER_CONFIG_PREFIX[] = "painted_modifier_config:";
 static constexpr const char* MATRIX_KEY = "matrix";
 static constexpr const char* SOURCE_FILE_KEY = "source_file";
 static constexpr const char* SOURCE_OBJECT_ID_KEY = "source_object_id";
@@ -1943,12 +1974,12 @@ ModelVolumeType type_from_string(const std::string &s)
 
     void _3MF_Importer::_apply_transform(ModelInstance& instance, const Transform3d& transform)
     {
-        Slic3r::Geometry::Transformation t(transform);
-        // invalid scale value, return
-        if (!t.get_scaling_factor().all())
+        // Validate the affine matrix directly. Decomposing a valid mirrored transform to
+        // rotation and scale is not stable across Eigen versions and may yield a zero diagonal.
+        if (!transform.matrix().allFinite() || !transform.linear().fullPivLu().isInvertible())
             return;
 
-        instance.set_transformation(t);
+        instance.set_transformation(Slic3r::Geometry::Transformation(transform));
     }
 
     bool _3MF_Importer::_handle_start_config(const char** attributes, unsigned int num_attributes)
@@ -3168,12 +3199,12 @@ ModelVolumeType type_from_string(const std::string &s)
 
                             // stores volume's modifier field (legacy, to support old slicers)
                             // Readers with only the legacy flag still see helper geometry as a modifier.
-                            if (volume->is_modifier() || volume->is_precise_seam())
+                            if (volume->is_modifier() || volume->is_precise_seam() || volume->is_painted_modifier())
                                 stream << "   <" << METADATA_TAG << " " << TYPE_ATTR << "=\"" << VOLUME_TYPE << "\" " << KEY_ATTR << "=\"" << MODIFIER_KEY << "\" " << VALUE_ATTR << "=\"1\"/>\n";
                             // This Prusa-format reader uses ParameterModifier, not Bambu's modifier_part.
                             // The base type overrides the legacy flag, so it must also be backward-compatible.
                             // Use the same spelling for ordinary modifiers, including a downgraded seam helper.
-                            const bool store_as_modifier = volume->is_modifier() || volume->is_precise_seam();
+                            const bool store_as_modifier = volume->is_modifier() || volume->is_precise_seam() || volume->is_painted_modifier();
                             stream << "   <" << METADATA_TAG << " " << TYPE_ATTR << "=\"" << VOLUME_TYPE << "\" " << KEY_ATTR << "=\"" << VOLUME_TYPE_KEY << "\" " <<
                                 VALUE_ATTR << "=\"" << (store_as_modifier ? "ParameterModifier" : ModelVolume::type_to_string(volume->type())) << "\"/>\n";
                             if (volume->is_precise_seam())
@@ -3214,8 +3245,8 @@ ModelVolumeType type_from_string(const std::string &s)
                             // stores volume's config data
                             for (const std::string& key : volume->config.keys()) {
                                 // Seam settings are inactive but must survive changing the helper back into a part/modifier.
-                                const bool dormant = volume->is_precise_seam();
-                                const std::string stored_key = dormant ? PRECISE_SEAM_CONFIG_PREFIX + key : key;
+                                const std::string stored_key = volume->is_precise_seam()     ? PRECISE_SEAM_CONFIG_PREFIX + key :
+                                                               volume->is_painted_modifier() ? PAINTED_MODIFIER_CONFIG_PREFIX + key : key;
                                 const std::string value = volume->config.opt_serialize(key);
                                 // Config serialization is C-style, not XML: escape active settings too, including tabs.
                                 stream << "   <" << METADATA_TAG << " " << TYPE_ATTR << "=\"" << VOLUME_TYPE << "\" " << KEY_ATTR << "=\"" << stored_key << "\" " << VALUE_ATTR << "=\"" << xml_escape_double_quotes_attribute_value(value) << "\"/>\n";

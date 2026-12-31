@@ -9,8 +9,11 @@
 */
 
 #pragma once
+#include <functional>
+#include <cstddef>
 #include <string>
-#include <nlohmann/json.hpp>
+#include <utility>
+#include <unordered_map>
 
 // Reserved for future usage
 #define DEV_RESERVED_FOR_FUTURE(...) /* stripped */
@@ -59,6 +62,8 @@ enum DevAmsType : int
     N3F = 3,            // N3F, AMS 2PRO
     N3S = 4,            // N3S, AMS HT
     AMS_LITE_MIXED = 5, // AMS-Lite for N9
+    ZMULTI_A = 6,       // rack AMS "AMS-3H" (H3C), 9 slots
+    ZMULTI_B = 7,       // rack AMS "AMS-3P", 9 slots
 };
 
 enum DevFilamentStep
@@ -116,6 +121,7 @@ enum NozzleFlowType : int
     H_FLOW,
     U_FLOW, // TPU 1.75 High Flow
     E_FLOW, // E3D High Flow
+    T_FLOW, // TPU 2.85 mm
 };
 /* 0.2mm  0.4mm  0.6mm 0.8mm */
 enum NozzleDiameterType : int
@@ -194,6 +200,3 @@ template<> struct std::hash<NozzleDef>
         return h1 ^ (h2 + 0x9e3779b9 + (h1 << 6) + (h1 >> 2));
     };
 };
-
-// key(extruder_id) -> { key1(nozzle type info), val1( number of the nozzle type)}
-using ExtruderNozzleInfos = std::unordered_map<int, std::unordered_map<NozzleDef, int>>;

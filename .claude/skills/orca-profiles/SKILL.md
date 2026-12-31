@@ -1,6 +1,6 @@
 ---
 name: orca-profiles
-description: Use when creating, modifying, reviewing or debugging OrcaSlicer FFF system profiles under resources/profiles, including printer/vendor/nozzle/material additions, bundle indexes and versions, preset renames, setting_id and filament_id, and moving settings that sibling presets repeat onto shared bases after fix-variant or while drafting. Also use for missing presets or vendors, ignored profile settings, ambiguous AMS filament matches, and failures from orca_profile_tool.py, check_profile.sh/.bat, OrcaSlicer_profile_validator or the Check profiles CI job.
+description: Use when creating, modifying, reviewing or debugging OrcaSlicer FFF system profiles under resources/profiles, including printer/vendor/nozzle/material additions, bundle indexes and versions, preset renames, setting_id, filament_id and model_id, and moving settings that sibling presets repeat onto shared bases after fix-variant or while drafting. Also use for missing presets or vendors, ignored profile settings, ambiguous AMS filament matches, and failures from orca_profile_tool.py, check_profile.sh/.bat, OrcaSlicer_profile_validator or the Check profiles CI job.
 ---
 
 # OrcaSlicer system profiles
@@ -37,13 +37,15 @@ for `python3`.
 
 1. **Bump the `version` of every bundle you change**, `OrcaFilamentLibrary.json` included when affected.
    Increment the last component and carry `.99` into the third (`02.04.00.99` → `02.04.01.00`). The
-   updater installs only a strictly newer version, and CI does not check the bump.
+   updater installs only a strictly newer version; `version-check` (the `version_bump` check in CI
+   and `check_profile`) fails a changed bundle whose version is not newer than the branch's base.
 2. **Register every preset, bases included, parents before children.** `update-index` writes the four
    `*_list` arrays from the files on disk; `check` fails unless the index equals its output. Each index
    entry's `name` must equal the file's `name`.
 3. **Generate ids; never invent or copy them.** Keep existing ids during ordinary tuning. New presets
-   normally omit them until `generate-id`; bases carry no `setting_id`. BBL's own `setting_id`s and a wrongly
-   inherited `filament_id` need the explicit handling in [ids.md](references/ids.md).
+   and printer models normally omit them until `generate-id`; bases carry no `setting_id`. BBL's own
+   `setting_id`s and model codes, and a wrongly inherited `filament_id`, need the explicit handling in
+   [ids.md](references/ids.md).
 4. **A name is an identity; preserve shipped selectable names.** Every reference (`inherits`,
    `compatible_printers`, `default_*`, `printer_model`) is the exact, case-sensitive `name`. Renaming or
    deleting a shipped selectable preset, or flipping its `instantiation` from `"true"` to `"false"`,
@@ -63,7 +65,9 @@ for `python3`.
 7. **Write overrides only.** Inherit the bundle's bases and restate just what differs; follow the
    bundle's existing layering and style, except that a new filament prefers the library's bases. A
    value that every preset of a group shares goes on the group's base
-   ([shared bases](references/shared-bases.md)).
+   ([shared bases](references/shared-bases.md)). A built-in default, a key OrcaSlicer does not define
+   and a value the printer never reads change nothing: leave them out
+   ([values that change nothing](references/filament-profiles.md#values-that-change-nothing)).
 8. **One load error can discard a whole vendor bundle**: an unresolved `inherits`, a missing indexed
    file, two selectable presets with one name, an unknown `printer_model` or `printer_variant`, a
    filament with no resolvable `filament_id`, `nil` in a non-nullable key. `inherits` and `include`
@@ -89,8 +93,7 @@ for `python3`.
     multi-extruder printer whose extruders need different values
     ([widths](references/extruder-variants.md#widths)).
 12. **Run the full checks before reporting completion.** A `--vendor` run is only a development loop.
-    Review also covers version bumps, assets, non-default processes and hardware tuning, which CI cannot
-    establish.
+    Review also covers assets, non-default processes and hardware tuning, which CI cannot establish.
 
 ## Names
 
@@ -145,8 +148,10 @@ filename rules are in [naming.md](references/naming.md).
    On Windows use `scripts\check_profile.bat -Vendor "<Vendor>"` / `scripts\check_profile.bat`. Logs
    land in a per-user cache dir ([validation.md](references/validation.md)). Id checks stay tree-wide
    under `--vendor`, and filament-only bundles skip the default slice check. Under `--vendor` read only
-   `profile_tool` and `validate_slice`: the other three checks fail on library presets that name other
-   vendors' printers ([why](references/validation.md#the-five-checks)).
+   `profile_tool`, `version_bump`, `legacy_compat` and `validate_slice`: the validator checks fail on
+   library presets that name other vendors' printers ([why](references/validation.md#the-seven-checks)). `version_bump`
+   compares the working tree with the commit the branch left `upstream/main` (else `origin/main`) at;
+   pass `--base <ref>` to compare with another.
 6. **Verify the changed behaviour.** Slice newly added non-default processes and filaments
    [explicitly](references/validation.md#checking-a-copy-of-the-tree), and
    [test in the app](references/validation.md#testing-in-the-app) for selection or UI behaviour. Report
@@ -165,6 +170,7 @@ filename rules are in [naming.md](references/naming.md).
 | Values land on the wrong extruder or mode after a variant was added | [inserting a variant](references/extruder-variants.md#adding-a-variant-inserts-its-values-at-its-variant-index), [padding and composition](references/extruder-variants.md#padding-truncation-and-composition) |
 | A resolved value matches neither the file nor its `inherits` parent; an array is not the width the file wrote, or a child got only a base's first value | [composition order and `include`](references/vendor-bundle.md#inherits-and-include) |
 | A bed temperature is ignored | [the twelve plate keys](references/filament-profiles.md#bed-temperature-is-twelve-keys-not-one) |
+| A library brand filament breaks tool changes (`nan` in the G-code) or prints unlike the printer's Generic | [deriving a tune from a vendor's Generic](references/filament-profiles.md#deriving-a-tune-from-a-printer-vendors-generic) |
 | A change is absent from the running app | version bump and [installed profile location](references/validation.md#testing-in-the-app) |
 | A check fails | [error → remedy](references/validation.md#error--remedy) |
 

@@ -2,6 +2,11 @@
 #define slic3r_GUI_PRE_PRINT_CHECK_hpp_
 
 #include <functional>
+#include <wx/string.h>
+#include <vector>
+#include <string>
+#include <wx/panel.h>
+#include <wx/sizer.h>
 #include <wx/wx.h>
 #include "Widgets/Label.hpp"
 namespace Slic3r { namespace GUI {
@@ -79,6 +84,12 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusRackNozzleMappingWaiting,
     PrintStatusRackNozzleMappingError,
     PrintStatusRackReading,
+    PrintStatusRackMoving,
+    PrintStatusNoAvailableHotend,
+    PrintStatusHotendLost,
+    PrintStatusCutterLost,
+    PrintStatusPenLost,
+    PrintStatusNoneHotendDockingCali,
     PrintStatusFilaSwitcherError,
     PrintStatusPrinterErrorEnd,
 
@@ -112,6 +123,7 @@ enum PrintDialogStatus : unsigned int {
     // Orca: a nozzle diameter that differs from the one the printer remembers is a warning,
     // not an error, so non-standard nozzles can still be printed with.
     PrintStatusNozzleDiameterMismatch,
+    PrintStatusOptionalPrinterModel,
     PrintStatusPrinterWarningEnd,
 
     // Warnings for filament
@@ -133,6 +145,10 @@ enum PrintDialogStatus : unsigned int {
     PrintStatusSmartNozzleBlobNeedAuto,
     PrintStatusFilamentWarningRemainNotEnough,
     PrintStatusPrintTimeEstimateWarning,
+    PrintStatusRackAmsNeedManualUnloadWarning,
+    PrintStatusRackAmsMixExtAmsWarning,
+    PrintStatusTpuSlipOnToolChangeWarning,
+    PrintStatusFilamentWarningHotendLowTempResidue,
     PrintStatusFilamentWarningEnd,
 
     PrintStatusWarningEnd,//->end error<-
@@ -170,7 +186,7 @@ public:
     void add_with_checkbox(PrintDialogStatus state, wxString msg, wxString checkbox_label, bool checked, std::function<void(bool)> checkbox_callback);
     static ::std::string get_print_status_info(PrintDialogStatus status);
 
-	wxString get_pre_state_msg(PrintDialogStatus status);
+	static wxString get_pre_state_msg(PrintDialogStatus status);
     static bool is_error(PrintDialogStatus status) { return (PrintStatusErrorBegin < status) && (PrintStatusErrorEnd > status); };
     static bool is_error_printer(PrintDialogStatus status) { return (PrintStatusPrinterErrorBegin < status) && (PrintStatusPrinterErrorEnd > status); };
     static bool is_error_filament(PrintDialogStatus status) { return (PrintStatusFilamentErrorBegin < status) && (PrintStatusFilamentErrorEnd > status); };

@@ -100,7 +100,7 @@ repeats the same values in each ([Balance 6](#balance)).
 | Filament level | Base | Settings it determines |
 | --- | --- | --- |
 | Material | `fdm_filament_<material>` in OrcaFilamentLibrary, shared by every bundle | material defaults |
-| Product | `<Product> @base` | `filament_id` (minted here, [ids](ids.md)), `filament_vendor`, `filament_type`, density, cost, the product's temperatures and cooling |
+| Product | `<Product> @base` | `filament_id` (minted here, [ids](ids.md)), the values the brand states ([a brand's product](filament-profiles.md#a-filament-brands-product)) |
 | Printer or nozzle tune: the selectable preset | none | `compatible_printers` (always in its own file, [Rule 9](../SKILL.md#rules)), volumetric speed, flow ratio, pressure advance and retraction measured on that printer |
 
 **Equal where they must differ is a copy.** A key that follows a finer level, such as the layer-height
@@ -159,6 +159,12 @@ either case.
 After a restructure the report still lists keys that are right where they are: the nozzle-level keys
 each preset keeps, and arrays a list-less multi-extruder base writes at its presets' width for
 `check --strict`.
+
+It also lists, for each file, keys written at the built-in default with no file above writing another
+value, and keys OrcaSlicer does not define. Delete both rather than moving them
+([values that change nothing](filament-profiles.md#values-that-change-nothing)); the per-base report
+leaves them out of what the presets share. `--match <text>` limits the report to presets whose name
+contains the text, such as one product.
 
 ## Variant arrays on a base
 

@@ -9,12 +9,32 @@
 #include "slic3r/GUI/I18N.hpp" // Orca: explicit _L() catalog include
 
 #include <chrono>
+#include <memory>
+#include "libslic3r/PresetBundle.hpp"
+#include <map>
 #include <optional>
+#include <wx/panel.h>
+#include <wx/string.h>
+#include <string>
+#include <wx/event.h>
+#include <vector>
+#include "slic3r/GUI/GUI_Utils.hpp"
+#include <wx/gdicmn.h>
+#include <wx/simplebook.h>
+#include "slic3r/GUI/Widgets/ComboBox.hpp"
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include <wx/timer.h>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include <unordered_map>
+#include <wx/colour.h>
+#include <wx/scrolwin.h>
 
 
 //Previous defintions
 class wxGrid;
 class ProgressBar;
+class LabeledCheckBox;
+class TextInput;
 
 namespace Slic3r {
 
@@ -120,7 +140,9 @@ private:
     // right panel normal state
     ComboBox* m_trays_combo;
     std::vector<FilamentBaseInfo> m_tray_ids;
+    TextInput* m_temperature_box;
     wxTextCtrl* m_temperature_input;
+    TextInput* m_time_box;
     wxTextCtrl* m_time_input;
     Label* m_normal_description;
     Button* m_start_button{nullptr};
@@ -133,7 +155,7 @@ private:
     Label* m_guide_title_label{nullptr};
     Label* m_guide_description_label{nullptr};
 
-    wxCheckBox* m_rotate_spool_toggle{nullptr};
+    LabeledCheckBox* m_rotate_spool_toggle{nullptr};
 
     wxPanel* m_progress_page;
     ProgressBar* m_progress_gauge;
@@ -203,8 +225,6 @@ private:
     wxBoxSizer* create_normal_state_panel(wxPanel* parent);
     wxBoxSizer* create_cannot_dry_panel(wxPanel* parent);
     wxBoxSizer* create_drying_error_panel(wxPanel* parent);
-    Button* create_button(wxPanel* parent, const wxString& title,
-        const wxColour& background_color, const wxColour& border_color, const wxColour& text_color);
 
     wxBoxSizer* create_progress_page_sizer(wxPanel* parent);
     void OnProgressTimer(wxTimerEvent& event);

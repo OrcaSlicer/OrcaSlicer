@@ -1,0 +1,20 @@
+{
+	"type": "filament",
+	"name": "Generic ABS @Prusa MINI",
+	"inherits": "Generic ABS @Prusa",
+	"from": "system",
+	"setting_id": "8C0ipVX4MdGVSc0h",
+	"instantiation": "true",
+	"hot_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"compatible_printers": [
+		"Prusa MINI 0.25 nozzle",
+		"Prusa MINI 0.4 nozzle",
+		"Prusa MINI 0.6 nozzle",
+		"Prusa MINI 0.8 nozzle"
+	]
+}

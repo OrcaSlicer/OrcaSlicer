@@ -1,9 +1,23 @@
 #include "RemovableDriveManager.hpp"
 #include "libslic3r/Platform.hpp"
+#include <boost/filesystem/operations.hpp>
+#include <cstddef>
+#include <cassert>
+#include <algorithm>
+#include <boost/bind/bind.hpp>
+#include <chrono>
 #include <libslic3r/libslic3r.h>
 
 #include <boost/nowide/convert.hpp>
 #include <boost/log/trivial.hpp>
+#include <string>
+#include <vector>
+#include <wx/utils.h>
+#include <mutex>
+#include <system_error>
+#include <wx/event.h>
+#include <utility>
+#include <cwchar>
 
 #if _WIN32
 #include <windows.h>
@@ -22,7 +36,7 @@
 #include <pwd.h>
 #include <boost/filesystem.hpp>
 #include <boost/system/error_code.hpp>
-#include <boost/process.hpp>
+#include <slic3r/Utils/BoostProcessCompat.hpp>
 #endif
 
 namespace Slic3r {
@@ -417,6 +431,8 @@ void RemovableDriveManager::shutdown()
 	// to blocking by the diskutil tool for a couple (up to 10) seconds. This is likely not critical, as the eject normally
 	// finishes quickly.
 	this->eject_thread_finish();
+	// init() registers a new observer when the GUI is rebuilt
+	this->unregister_window_osx();
 #endif
 
 #ifndef REMOVABLE_DRIVE_MANAGER_OS_CALLBACKS

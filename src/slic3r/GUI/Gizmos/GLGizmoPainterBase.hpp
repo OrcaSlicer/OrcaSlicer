@@ -9,10 +9,20 @@
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Model.hpp"
 
+#include <array>
+#include <cassert>
 #include <cereal/types/vector.hpp>
+#include <cstddef>
 #include <glad/gl.h>
 
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Color.hpp"
 #include <memory>
+#include <vector>
+#include <set>
+#include <string>
+#include <wx/event.h>
+#include <wx/string.h>
 
 
 namespace Slic3r::GUI {
@@ -27,7 +37,9 @@ enum class PainterGizmoType {
     FDM_SUPPORTS,
     SEAM,
     MM_SEGMENTATION,
-    FUZZY_SKIN
+    FUZZY_SKIN,
+    TEXTURE_DISPLACEMENT,
+    PAINTED_MODIFIER
 };
 
 class TriangleSelectorGUI : public TriangleSelector {
@@ -37,6 +49,9 @@ public:
     virtual ~TriangleSelectorGUI() = default;
 
     virtual void render(ImGuiWrapper* imgui, const Transform3d& matrix);
+    // The seed-fill contour alone, as render() last built it - for a gizmo that draws over the selector
+    // and has to put the contour back on top.
+    void         render_paint_contour(const Transform3d& matrix);
     //void         render(const Transform3d& matrix) { this->render(nullptr, matrix); }
     void         set_wireframe_needed(bool need_wireframe) { m_need_wireframe = need_wireframe; }
     bool         get_wireframe_needed() { return m_need_wireframe; }
@@ -49,8 +64,6 @@ public:
     }
 
     // BBS
-    static ColorRGBA enforcers_color;
-    static ColorRGBA blockers_color;
 
 #ifdef PRUSASLICER_TRIANGLE_SELECTOR_DEBUG
     void render_debug(ImGuiWrapper* imgui);
@@ -79,7 +92,6 @@ protected:
     GLModel                      m_paint_contour;
 
     void update_paint_contour();
-    void render_paint_contour(const Transform3d& matrix);
 
     bool                                m_need_wireframe {false};
 };
@@ -101,6 +113,9 @@ class TriangleSelectorPatch : public TriangleSelectorGUI {
 public:
     explicit TriangleSelectorPatch(const TriangleMesh& mesh, const std::vector<ColorRGBA> ebt_colors, float edge_limit = 0.6f)
         : TriangleSelectorGUI(mesh, edge_limit), m_ebt_colors(ebt_colors) {}
+    // ORCA: a selector drawn with the brush colors of the color set
+    explicit TriangleSelectorPatch(const TriangleMesh& mesh, float edge_limit = 0.6f)
+        : TriangleSelectorGUI(mesh, edge_limit) {}
     virtual ~TriangleSelectorPatch() = default;
 
     // Render current selection. Transformation matrices are supposed
@@ -113,6 +128,7 @@ public:
     void update_triangles_per_patch();
 
     void set_ebt_colors(const std::vector<ColorRGBA> ebt_colors) { m_ebt_colors = ebt_colors; }
+    ColorRGBA state_color(size_t idx) const;
     void set_filter_state(bool is_filter_state);
 
     constexpr static float GapAreaMin = 0.f;
@@ -220,7 +236,12 @@ public:
     bool on_mouse(const wxMouseEvent &mouse_event) override;
 
 protected:
-    virtual void render_triangles(const Selection& selection) const;
+    // Draws every model part's selector, except `skip`'s when given.
+    virtual void render_triangles(const Selection& selection, const ModelVolume* skip = nullptr) const;
+    // The same, skipping every part in `skip`. A gizmo can have a preview standing in for more than one
+    // model part at a time - the texture-displacement gizmo previews every painted part of a multibody
+    // object - and drawing those parts' selectors over it would bury the preview under a flat surface.
+    void render_triangles(const Selection& selection, const std::vector<const ModelVolume*>& skip) const;
     void render_cursor();
     void render_cursor_circle();
     void render_cursor_sphere(const Transform3d& trafo) const;
@@ -230,13 +251,17 @@ protected:
     virtual void update_model_object() = 0;
     virtual void update_from_model_object(bool first_update) = 0;
 
-    virtual ColorRGBA get_cursor_sphere_left_button_color() const  { return { 0.0f, 0.0f, 1.0f, 0.25f }; }
-    virtual ColorRGBA get_cursor_sphere_right_button_color() const { return { 1.0f, 0.0f, 0.0f, 0.25f }; }
+    virtual ColorRGBA get_cursor_sphere_left_button_color() const;
+    virtual ColorRGBA get_cursor_sphere_right_button_color() const;
+    // ORCA: color painting paints with the filament colors, the other gizmos with the two brush colors
+    bool paints_with_brush_colors() const { return get_painter_type() != PainterGizmoType::MM_SEGMENTATION; }
     // BBS
     virtual ColorRGBA get_cursor_hover_color() const { return { 0.f, 0.f, 0.f, 0.25f }; }
 
     virtual EnforcerBlockerType get_left_button_state_type() const { return EnforcerBlockerType::ENFORCER; }
     virtual EnforcerBlockerType get_right_button_state_type() const { return EnforcerBlockerType::BLOCKER; }
+    // A hit on a model part that may not be painted counts as a miss, so that the part still occludes.
+    virtual bool is_mesh_paintable(int mesh_id) const { return true; }
 
     float m_cursor_radius = 1.f;
     // BBS
@@ -280,8 +305,22 @@ protected:
     ToolType m_tool_type                  = ToolType::BRUSH;
     float    m_smart_fill_angle           = 30.f;
 
+    // ORCA: how the fill tools pick faces. Keep the order of the switch segments.
+    enum class FillMode {
+        Connected, // all connected faces (bucket fill only)
+        Smart,     // connected faces within m_smart_fill_angle
+        Planar,    // all faces on the plane under the cursor
+    };
+    FillMode m_fill_mode                  = FillMode::Smart;
+    float    m_planar_fill_offset         = 0.f;   // ORCA mm, max distance from the plane
+    bool     m_planar_fill_connected      = false; // ORCA only faces connected to the clicked one, see TriangleSelector::coplanar_select_triangles()
+
     bool     m_paint_on_overhangs_only          = false;
     float    m_highlight_by_angle_threshold_deg = 0.f;
+    float    get_highlight_angle_limit_deg() const;
+
+    // Returns the up direction accounting for build plate tilt (default: UnitZ)
+    Vec3f get_tilt_up_direction() const;
 
     GLModel m_circle;
     Vec2d m_old_center{ Vec2d::Zero() };
@@ -289,10 +328,17 @@ protected:
     static constexpr float SmartFillAngleMin  = 0.0f;
     static constexpr float SmartFillAngleMax  = 90.f;
     static constexpr float SmartFillAngleStep = 1.f;
+    static constexpr float PlanarFillOffsetMin = 0.f;  // ORCA
+    static constexpr float PlanarFillOffsetMax = 10.f; // ORCA
+    static constexpr float PlanarFillOffsetStep = .1f; // ORCA Ctrl + mouse wheel
 
     // Orca: paint behavior enchancement
     bool m_vertical_only = false;
     bool m_horizontal_only = false;
+    // Draws the switch that sets the two flags above. An option that is not shown is also switched off.
+    void render_ortho_switch(float scale, bool show_vertical = true, bool show_horizontal = true);
+    void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
+    void render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
     // It stores the value of the previous mesh_id to which the seed fill was applied.
     // It is used to detect when the mouse has moved from one volume to another one.
@@ -313,6 +359,9 @@ protected:
     ClippingPlaneDataWrapper get_clipping_plane_data() const;
 
     TriangleSelector::ClippingPlane get_clipping_plane_in_volume_coordinates(const Transform3d &trafo) const;
+
+    // True while a paint or erase stroke is under way.
+    bool is_painting() const { return m_button_down != Button::None; }
 
 private:
     std::vector<std::vector<ProjectedMousePosition>> get_projected_mouse_positions(const Vec2d &mouse_position, double resolution, const std::vector<Transform3d> &trafo_matrices) const;

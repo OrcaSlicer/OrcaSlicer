@@ -6,6 +6,7 @@
 
 #include <memory> // smart pointers
 
+#include "libslic3r/libslic3r.h"
 #include "libslic3r/Arachne/BeadingStrategy/BeadingStrategy.hpp"
 
 namespace Slic3r::Arachne
@@ -32,6 +33,7 @@ public:
     coord_t distance_to_boundary;
     coord_t bead_count;
     float transition_ratio; //! The distance near the skeleton to leave free because this joint is in the middle of a transition, as a fraction of the inner bead width of the bead at the higher transition.
+    bool mitered = false; //!< Whether distance_to_boundary is that to the extended sides of a corner, see SkeletalTrapezoidation::sharpenInnerCorners().
     SkeletalTrapezoidationJoint()
     : distance_to_boundary(-1)
     , bead_count(-1)

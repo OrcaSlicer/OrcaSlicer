@@ -4,12 +4,27 @@
 #include "slic3r/Utils/CalibUtils.hpp"
 
 #include "DeviceManager.hpp"
+#include "HostedCalibrationPage.hpp"
 #include "CalibrationWizardPage.hpp"
 #include "CalibrationWizardStartPage.hpp"
 #include "CalibrationWizardPresetPage.hpp"
 #include "CalibrationWizardCaliPage.hpp"
 #include "CalibrationWizardSavePage.hpp"
 #include "StagedBuild.hpp"
+#include <wx/panel.h>
+#include "libslic3r/calib.hpp"
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include <string>
+#include <map>
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include <functional>
+#include <wx/scrolwin.h>
+#include <wx/sizer.h>
+#include <vector>
+#include "slic3r/GUI/ReleaseNote.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -37,7 +52,7 @@ struct ConfigIndexValue
     int   index{0};
 };
 
-class CalibrationWizard : public wxPanel, public StagedBuild {
+class CalibrationWizard : public HostedCalibrationPage {
 public:
     CalibrationWizard(wxWindow* parent, CalibMode mode,
         wxWindowID id = wxID_ANY,
@@ -47,17 +62,15 @@ public:
 
     ~CalibrationWizard();
 
-    void on_cali_job_finished(wxCommandEvent& event);
-
-    virtual void on_cali_job_finished(wxString evt_data) {}
-
     CalibrationWizardPageStep* get_curr_step() { return m_curr_step; }
 
     void show_step(CalibrationWizardPageStep* step);
 
-    virtual void update(MachineObject* obj);
+    void update(MachineObject* obj) override;
 
-    virtual void on_device_connected(MachineObject* obj);
+    void on_device_connected(MachineObject* obj) override;
+
+    void update_print_error_info(int code, std::string msg, std::string extra) override;
 
     virtual void set_cali_style(CalibrationStyle style) {
         m_cali_style = style;
@@ -74,8 +87,8 @@ public:
     virtual void recover_preset_info(MachineObject *obj);
     virtual void back_preset_info(MachineObject *obj, bool cali_finish, bool back_cali_flag = true);
 
-    void msw_rescale();
-    void on_sys_color_changed();
+    void msw_rescale() override;
+    void on_sys_color_changed() override;
 
 protected:
     void on_cali_go_home();
@@ -187,7 +200,6 @@ protected:
 
 // save printer_type in command event
 wxDECLARE_EVENT(EVT_DEVICE_CHANGED, wxCommandEvent);
-wxDECLARE_EVENT(EVT_CALIBRATION_JOB_FINISHED, wxCommandEvent);
 
 }} // namespace Slic3r::GUI
 

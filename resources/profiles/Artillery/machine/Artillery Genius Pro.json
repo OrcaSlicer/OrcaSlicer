@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Artillery Genius Pro",
-	"model_id": "Artillery-Genius-Pro",
+	"model_id": "artillery-artillery-genius-pro",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Artillery",

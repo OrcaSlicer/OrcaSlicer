@@ -1,4 +1,3 @@
-#include "DevMapping.h"
 #include "DevMappingNozzle.h"
 
 #include "DevNozzleRack.h"
@@ -8,7 +7,6 @@
 #include "DevUtilBackend.h"
 
 #include "libslic3r/MultiNozzleUtils.hpp"
-#include "libslic3r/Print.hpp"
 
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/Plater.hpp"
@@ -16,8 +14,20 @@
 
 #include "slic3r/GUI/GUI_App.hpp"
 
+#include <algorithm>
 #include <boost/lexical_cast.hpp>
+#include <boost/log/trivial.hpp>
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include <cassert>
+#include <exception>
+#include "libslic3r/PrintConfig.hpp"
 #include <nlohmann/json.hpp>
+#include <vector>
+#include <string>
+#include <unordered_set>
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/ProjectTask.hpp"
 using namespace nlohmann;
 
 namespace Slic3r {
@@ -124,7 +134,9 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
             fila_item_jj["direction"] = (nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID ? 1 : 2);
             fila_item_jj["group"] = nozzle_info.group_id;
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
-            fila_item_jj["nozzle_v"] = (nozzle_info.volume_type == NozzleVolumeType::nvtHighFlow) ? "High Flow" : "Standard";
+            const auto flow = DevNozzle::ToNozzleFlowType(nozzle_info.volume_type);
+            fila_item_jj["nozzle_v"] = (flow == NozzleFlowType::H_FLOW || flow == NozzleFlowType::T_FLOW)
+                                           ? DevNozzle::ToNozzleFlowString(flow) : "Standard";
             fila_item_jj["cate"] = fila.filament_id;
             fila_item_jj["color"] = fila.color;
             filament_info_jj.push_back(fila_item_jj);
@@ -210,7 +222,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
         nozzle_info["ext"] = (used_logic_nozzle.extruder_id + 1);
 
         try {
-            nozzle_info["dia"] = std::stof(used_logic_nozzle.diameter);
+            nozzle_info["dia"] = boost::lexical_cast<float>(used_logic_nozzle.diameter);
         } catch(const std::exception& e) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": e=" << e.what();
             continue;
@@ -222,6 +234,8 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
             nozzle_info["vol"] = "Standard";
         } else if(used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPUHighFlow){
             nozzle_info["vol"] = "TPU Flow";
+        } else if (used_logic_nozzle.volume_type == NozzleVolumeType::nvtTPU285) {
+            nozzle_info["vol"] = DevNozzle::ToNozzleFlowString(NozzleFlowType::T_FLOW);
         } else {
             assert(0);
             continue;
@@ -240,7 +254,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
 
 void DevNozzleMappingCtrl::ParseAutoNozzleMapping(const json& print_jj)
 {
-    if (print_jj.contains("command") && print_jj["command"].get<string>() == "get_auto_nozzle_mapping") {
+    if (print_jj.contains("command") && print_jj["command"].get<std::string>() == "get_auto_nozzle_mapping") {
         if (print_jj.contains("sequence_id") && print_jj["sequence_id"] == m_sequence_id) {
             Clear();
             DevJsonValParser::ParseVal(print_jj, "result", m_result);
@@ -259,7 +273,11 @@ void DevNozzleMappingCtrl::ParseAutoNozzleMapping(const json& print_jj)
             }
 
             m_flush_weight_base = GetFlushWeight(m_obj);
-            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
+            if (m_result == "success")
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
+            else
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result << ", reason: " << m_mqtt_reason
+                                         << ", errno: " << m_errno;
         }
     }
 }

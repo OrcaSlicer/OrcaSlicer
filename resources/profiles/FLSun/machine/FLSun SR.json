@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FLSun Super Racer (SR)",
-	"model_id": "FLSun_Super_Racer",
+	"model_id": "flsun-flsun-super-racer-sr",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FLSun",

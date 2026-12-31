@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FLSun V400",
-	"model_id": "FLSun_V400",
+	"model_id": "flsun-flsun-v400",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FLSun",

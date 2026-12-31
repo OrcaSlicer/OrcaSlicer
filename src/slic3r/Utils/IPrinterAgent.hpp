@@ -2,6 +2,7 @@
 #define __I_PRINTER_AGENT_HPP__
 
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 // why: these extend the BAMBU_NETWORK_* return space rather than opening a new one - the value
 // flows through the same int domain callers already compare against BAMBU_NETWORK_SUCCESS.
 // They live here and not in bambu_networking.hpp because that file is a vendor header replaced
@@ -10,11 +11,57 @@
 #define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
 #define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
 #include <string>
+#include <string_view>
 #include <memory>
+#include <vector>
+#include <functional>
+#include <cmath>
+#include <nlohmann/json.hpp>
+#include <boost/format.hpp>
 
 namespace Slic3r {
 
 class ICloudServiceAgent;
+
+// Upload directories are relative to the printer's storage, not local filesystem paths.
+// Reject separators and characters that could escape the directory or a quoted G-code command.
+inline bool valid_upload_directory(std::string_view directory)
+{
+    if (directory.empty())
+        return true;
+    if (directory.find_first_of("\\:\"#;*<>?|") != std::string_view::npos)
+        return false;
+    for (unsigned char c : directory)
+        if (c < 32 || c == 127)
+            return false;
+    while (true) {
+        const auto slash = directory.find('/');
+        const auto part = directory.substr(0, slash);
+        if (part.empty() || part == "." || part == ".." || part.front() == ' ' || part.back() == ' ')
+            return false;
+        if (slash == std::string_view::npos)
+            return true;
+        directory.remove_prefix(slash + 1);
+    }
+}
+
+// Keep the remote directory out of the job name (and its filename sanitization).
+inline bool split_upload_path(std::string& name, std::string& directory, bool supported)
+{
+    directory.clear();
+    const auto slash = name.rfind('/');
+    if (slash == std::string::npos)
+        return true;
+    if (!supported || slash == 0 || !valid_upload_directory(std::string_view(name).substr(0, slash)))
+        return false;
+    const auto filename = name.substr(slash + 1);
+    if (filename.empty() || filename == "." || filename == ".." ||
+        filename.front() == ' ' || filename.back() == ' ')
+        return false;
+    directory = name.substr(0, slash);
+    name = filename;
+    return true;
+}
 
 /**
  * AgentInfo - Metadata structure for printer agent information.
@@ -29,6 +76,17 @@ struct AgentInfo {
     std::string description; ///< Brief description of the agent's capabilities, e.g. "Orca printer agent"
 };
 
+struct PrinterConnectionParams
+{
+    std::string dev_id;
+    std::string host; // host address, usually the IP address without the http/https protocol
+    std::string port; // optional
+    std::string username;
+    std::string password;
+    bool use_ssl = false; // indicates if http or https
+    std::string ca_file;
+};
+
 /**
  * FilamentSyncMode - Modes for filament data synchronization.
  *
@@ -41,6 +99,39 @@ enum class FilamentSyncMode {
     none = 0,     ///< Filament synchronization not supported
     subscription, ///< Real-time push updates via subscription (e.g., MQTT)
     pull          ///< On-demand fetch via REST API (blocking call)
+};
+
+enum class CameraStreamMode {
+    none = 0,
+    http,  // LAN or Cloud
+    https, // LAN or Cloud over TLS
+    rtsp,  // LAN only
+    webrtc, // Cloud only
+    http_snapshot // HTTP endpoint returning one image per request
+};
+
+// How a camera is mounted: its picture is turned clockwise by rotation degrees (0, 90, 180 or 270), then mirrored, as
+// Moonraker's webcam settings and the web frontends have it
+struct CameraOrientation {
+    int  rotation        = 0;
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+
+    bool is_identity() const { return rotation == 0 && !flip_horizontal && !flip_vertical; }
+    bool operator==(const CameraOrientation& other) const
+    {
+        return rotation == other.rotation && flip_horizontal == other.flip_horizontal && flip_vertical == other.flip_vertical;
+    }
+    bool operator!=(const CameraOrientation& other) const { return !(*this == other); }
+};
+
+// One of a printer's cameras, as an agent with several lists them
+struct CameraInfo {
+    std::string       name; // shown in the camera picker; empty for the picker to number it
+    std::string       uid;  // stable across connections, to remember the user's choice, and never shown
+    CameraStreamMode  mode = CameraStreamMode::none;
+    std::string       url;
+    CameraOrientation orientation;
 };
 
 /**
@@ -84,10 +175,117 @@ public:
      */
     virtual int send_message(std::string dev_id, std::string json_str, int qos, int flag) = 0;
 
+    // why: gcode is firmware dialect, not a waist concept - commands whose body is Bambu-dialect
+    // gcode live on the agent that speaks it; the default is an honest refusal that MachineObject's
+    // publish funnel turns into a dialog.
+    virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    /**
+     * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
+     * draws no refresh button on the slots of a printer that cannot.
+     */
+    virtual bool supports_ams_slot_refresh() const { return true; }
+    virtual int command_ams_calibrate(std::string, int, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_ams_select_tray(std::string, std::string, int, bool)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual int command_start_camera(std::string)
+    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+
+private:
+    int publish_command_json(std::string dev_id, const nlohmann::json& j, bool lan_mode)
+    {
+        return lan_mode ? send_message_to_printer(dev_id, j.dump(), 0, 0)
+                         : send_message(dev_id, j.dump(), 0, 0);
+    }
+
+public:
+    virtual int command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode)
+    {
+        nlohmann::json j;
+        j["print"]["command"]     = "gcode_line";
+        j["print"]["param"]       = "G90 \n";
+        j["print"]["sequence_id"] = std::to_string(sequence_id);
+        return publish_command_json(dev_id, j, lan_mode);
+    }
+    virtual int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode)
+    {
+        nlohmann::json j;
+        j["print"]["command"]     = "gcode_line";
+        j["print"]["param"]       = "G29 \n";
+        j["print"]["sequence_id"] = std::to_string(sequence_id);
+        return publish_command_json(dev_id, j, lan_mode);
+    }
+    virtual int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode)
+    {
+        nlohmann::json j;
+        j["print"]["sequence_id"] = std::to_string(sequence_id);
+        if (supports_mqtt_homing) {
+            j["print"]["command"] = "back_to_center";
+        } else {
+            j["print"]["command"] = "gcode_line";
+            j["print"]["param"]   = is_printing ? "G28 X\n" : "G28 \n";
+        }
+        return publish_command_json(dev_id, j, lan_mode);
+    }
+    virtual int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode)
+    {
+        nlohmann::json j;
+        j["print"]["sequence_id"] = std::to_string(sequence_id);
+        if (supports_mqtt_bed_ctrl) {
+            j["print"]["command"] = "set_bed_temp";
+            j["print"]["temp"]    = temp;
+        } else {
+            j["print"]["command"] = "gcode_line";
+            j["print"]["param"]   = (boost::format("M140 S%1%\n") % temp).str();
+        }
+        return publish_command_json(dev_id, j, lan_mode);
+    }
+    virtual int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
+    {
+        nlohmann::json j;
+        j["print"]["command"]     = "gcode_line";
+        j["print"]["param"]       = (boost::format("M104 S%1%\n") % temp).str();
+        j["print"]["sequence_id"] = std::to_string(sequence_id);
+        return publish_command_json(dev_id, j, lan_mode);
+    }
+
+    virtual int command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+                                      bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
+    {
+        (void) supports_mqtt_axis_control;
+
+        double value = input_val;
+        if (!is_core_xy && (axis == "Y" || axis == "Z"))
+            value = -input_val;
+
+        std::string value_str = (boost::format("%.1f") % (value * unit)).str();
+        std::string gcode;
+        if (axis == "X" || axis == "Y" || axis == "Z") {
+            gcode = (boost::format("G91 \nG1 %1%%2% F%3%\nG90 \n") % axis % value_str % speed).str();
+        } else if (axis == "E") {
+            gcode = (boost::format("M83 \nG0 %1%%2% F%3%\n") % axis % value_str % speed).str();
+        } else {
+            return -1;
+        }
+
+        nlohmann::json j;
+        j["print"]["command"]     = "gcode_line";
+        j["print"]["param"]       = gcode;
+        j["print"]["sequence_id"] = std::to_string(sequence_id);
+        return publish_command_json(dev_id, j, lan_mode);
+    }
+
+    /**
+     * Default LAN account username for this agent's protocol, if it has a fixed one.
+     * Returns an empty string if the agent has no fixed default (e.g. caller must supply one).
+     */
+    virtual std::string default_lan_username() const { return {}; }
+
     /**
      * Establish a direct LAN connection to a printer.
      */
-    virtual int connect_printer(std::string dev_id, std::string dev_ip, std::string username, std::string password, bool use_ssl) = 0;
+    virtual int connect_printer(const PrinterConnectionParams& params) = 0;
 
     /**
      * Tear down the active LAN printer connection.
@@ -105,12 +303,16 @@ public:
     /**
      * Validate current user certificates for the printer.
      */
-    virtual int check_cert() = 0;
+    virtual int check_cert() { return BAMBU_NETWORK_SUCCESS; }
 
     /**
      * Install or refresh device certificate for LAN TLS.
      */
-    virtual void install_device_cert(std::string dev_id, bool lan_only) = 0;
+    virtual void install_device_cert(std::string dev_id, bool lan_only)
+    {
+        (void) dev_id;
+        (void) lan_only;
+    }
 
     // ========================================================================
     // Discovery
@@ -126,7 +328,11 @@ public:
     /**
      * Ping the binding endpoint to check printer readiness.
      */
-    virtual int ping_bind(std::string ping_code) = 0;
+    virtual int ping_bind(std::string ping_code)
+    {
+        (void) ping_code;
+        return BAMBU_NETWORK_SUCCESS;
+    }
 
     /**
      * Perform binding detection/handshake on a LAN printer.
@@ -136,23 +342,50 @@ public:
     /**
      * Execute the multi-stage printer binding workflow.
      */
-    virtual int bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn) = 0;
+    virtual int bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link,
+                     std::string timezone, bool improved, OnUpdateStatusFn update_fn)
+    {
+        (void) dev_ip;
+        (void) dev_id;
+        (void) dev_model;
+        (void) sec_link;
+        (void) timezone;
+        (void) improved;
+        (void) update_fn;
+        return BAMBU_NETWORK_SUCCESS;
+    }
 
     /**
      * Remove the association between account and printer.
      */
-    virtual int unbind(std::string dev_id) = 0;
+    virtual int unbind(std::string dev_id)
+    {
+        (void) dev_id;
+        return BAMBU_NETWORK_SUCCESS;
+    }
 
     /**
      * Request a one-time bind ticket from the server.
      */
-    virtual int request_bind_ticket(std::string* ticket) = 0;
+    virtual int request_bind_ticket(std::string* ticket)
+    {
+        if (ticket)
+            *ticket = {};
+        return BAMBU_NETWORK_SUCCESS;
+    }
 
     /**
      * Fetch the cloud snapshot image captured at a print failure.
      * Returns 0 if the request was dispatched; the image body arrives via callback(body, http_status).
      */
-    virtual int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback) = 0;
+    virtual int get_hms_snapshot(std::string dev_id, std::string file_name,
+                                 std::function<void(std::string, int)> callback)
+    {
+        (void) dev_id;
+        (void) file_name;
+        (void) callback;
+        return -1;
+    }
 
     /**
      * Register callback for fatal HTTP errors.
@@ -168,7 +401,7 @@ public:
     virtual std::string get_user_selected_machine() = 0;
 
     /**
-     * Update the selected machine preference.
+     * Update the selected cloud machine preference.
      */
     virtual int set_user_selected_machine(std::string dev_id) = 0;
 
@@ -212,6 +445,10 @@ public:
      * Upload gcode to printer's SD card without starting.
      */
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+
+    // Opt in to a user-selected, storage-relative directory in PrintParams::ftp_folder.
+    // An empty directory means the storage root. Existing agents keep their previous behavior.
+    virtual bool supports_upload_directories() const { return false; }
 
     /**
      * Start a LAN-only print.
@@ -285,11 +522,43 @@ public:
     virtual FilamentSyncMode get_filament_sync_mode() const { return FilamentSyncMode::none; }
 
     /**
+     * Whether a LAN send must prove the access code with a dummy upload before the real one.
+     * Bambu printers only answer over FTP and need the probe; agents that upload over HTTP
+     * validate the credentials on the real transfer, so the probe would just leave a stray
+     * "verify_job" file on the printer.
+     */
+    virtual bool requires_upload_check() const { return true; }
+
+    /**
+     * Whether a send dialog must ask the printer for status before waiting for it.
+     * Pull-mode printers publish nothing until asked, and MachineObject::is_info_ready()
+     * counts those pushes, so a dialog that waits first times out on a healthy printer.
+     * Only integrations known to behave that way opt in.
+     */
+    virtual bool needs_status_pull_before_ready() const { return false; }
+
+    /**
+     * Get the camera stream mode for this agent. This value can be deterministic and derived at
+     * runtime if the printer supports multiple camera stream modes. E.g. LAN => HTTP/HTTPS/RTSP, Cloud => WebRTC.
+     *
+     * @return CameraStreamMode indicating how the camera stream is obtained or used:
+     */
+    virtual CameraStreamMode get_camera_stream_mode() const { return CameraStreamMode::none; }
+
+    /**
      * Refresh filament info from the printer synchronously.
      * Should only be called when get_filament_sync_mode() returns FilamentSyncMode::pull.
      * Populates the MachineObject's DevFilaSystem with fetched filament data.
      */
-    virtual bool fetch_filament_info(std::string dev_id) { return false; }
+    virtual bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) { return false; }
+
+    /**
+     * Get the printer's material units and the tool each of their lanes feeds, in OPCP's shape, as last reported.
+     * A lane whose tool the printer did not report has -1 in lane_feeds.
+     *
+     * @return Empty when the printer does not report them.
+     */
+    virtual std::vector<MachineTopology::MaterialUnit> material_units() const { return {}; }
 
     /**
      * Translate one filament id across the printer boundary.
@@ -300,6 +569,35 @@ public:
      */
     virtual std::string to_orca_filament_id(const std::string& printer_filament_id) const { return printer_filament_id; }
     virtual std::string from_orca_filament_id(const std::string& orca_filament_id) const { return orca_filament_id; }
+
+    /**
+     * Get the current camera stream URL for this agent's active machine.
+     * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
+     */
+    virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.
+     */
+    virtual CameraOrientation get_camera_orientation() const { return {}; }
+
+    /**
+     * Get every camera of the connected printer, for a printer with several. get_camera_stream_mode(), get_camera_url()
+     * and get_camera_orientation() describe the selected one. The default lists none, so no camera picker is shown.
+     */
+    virtual std::vector<CameraInfo> get_cameras() const { return {}; }
+    // The index in get_cameras() of the camera the other camera getters describe
+    virtual int get_selected_camera_index() const { return 0; }
+    // Selects the camera at index of get_cameras(); returns whether the selection changed
+    virtual bool select_camera(int /*index*/) { return false; }
+
+    /**
+     * Get the web interface URL of the printer with the given device id, for opening its own page.
+     *
+     * Returns a URL for the given printer, or an empty string when no web interface is available.
+     * The default returns an empty string.
+     */
+    virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r

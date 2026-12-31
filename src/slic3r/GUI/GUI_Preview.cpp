@@ -4,19 +4,33 @@
 #include "IMSlider.hpp"
 #include "GUI_Preview.hpp"
 #include "GUI_App.hpp"
-#include "GUI.hpp"
+#include <wx/slider.h>
+#include <wx/gdicmn.h>
+#include <string>
+#include <vector>
+#include "libslic3r/GCode/GCodeProcessor.hpp"
+#include <functional>
+#include "libslic3r/Config.hpp"
+#include <boost/log/trivial.hpp>
+#include <boost/format.hpp>
+#include "libslic3r/CustomGCode.hpp"
+#include <wx/event.h>
+#include <algorithm>
+#include <cstdlib>
+#include <cassert>
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include <cmath>
+#include <cstdint>
 #if ENABLE_OPENGL_AUTO_AA_SAMPLES
 #include "GUI_Init.hpp"
 #endif // ENABLE_OPENGL_AUTO_AA_SAMPLES
 #include "I18N.hpp"
-#include "3DScene.hpp"
 #include "BackgroundSlicingProcess.hpp"
 #include "OpenGLManager.hpp"
 #include "GLCanvas3D.hpp"
-#include "libslic3r/PresetBundle.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
-#include "format.hpp"
 
 #include <wx/listbook.h>
 #include <wx/notebook.h>
@@ -30,8 +44,15 @@
 
 // this include must follow the wxWidgets ones or it won't compile on Windows -> see http://trac.wxwidgets.org/ticket/2421
 #include "libslic3r/Print.hpp"
-#include "libslic3r/SLAPrint.hpp"
 #include "NotificationManager.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/MultiMaterialSegmentation.hpp"
+#include "slic3r/GUI/GCodeViewer.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/Selection.hpp"
+
+class wxDropTarget;
+namespace libvgcode { enum class EViewType : uint8_t; }
 
 #ifdef _WIN32
 #include "BitmapComboBox.hpp"
@@ -349,6 +370,25 @@ void Preview::reload_print(bool only_gcode)
     m_only_gcode = only_gcode;
 }
 
+void Preview::refresh_belt_view()
+{
+    // Re-run the G-code preview conversion so the belt "designed view" toggle takes effect
+    // (the back-transform is baked into the toolpath geometry in GCodeViewer::load_as_gcode,
+    // whose same-result cache also keys on the view state, so the re-convert runs).
+    // Reset m_loaded_print to bypass the "already loaded" guard the way reload_print does, but
+    // keep the current layer range and only-gcode mode so the view doesn't jump on toggle.
+    // The layer Z values differ between the designed and the raw view (the raw view's are
+    // machine-frame heights), so keep_z_range alone cannot find the old span: carry the
+    // slider over by layer index instead.
+    IMSlider *layers_slider = m_canvas->get_gcode_viewer().get_layers_slider();
+    const int lower  = layers_slider->GetLowerValue();
+    const int higher = layers_slider->GetHigherValue();
+    m_loaded_print = nullptr;
+    load_print(true /*keep_z_range*/, m_only_gcode);
+    if (higher <= layers_slider->GetMaxValue())
+        layers_slider->SetSelectionSpan(lower, higher);
+}
+
 //BBS: always load shell at preview
 void Preview::load_shells(const Print& print, bool force_previewing)
 {
@@ -376,7 +416,7 @@ void Preview::sys_color_changed()
     // m_layers_slider->sys_color_changed();
 }
 
-void Preview::on_tick_changed(Type type)
+void Preview::on_tick_changed(CustomGCode::Type type)
 {
     //if (type == Type::PausePrint) {
     //    m_schedule_background_process();
@@ -501,6 +541,13 @@ void Preview::update_layers_slider_mode()
 
     IMSlider *m_layers_slider = m_canvas->get_gcode_viewer().get_layers_slider();
     m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder, can_change_color);
+
+    // A filament change inside a layer needs a layer that prints with one filament, support and prime tower included.
+    const DynamicPrintConfig &print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    const bool tower_filament = print_config.opt_bool("enable_prime_tower") && print_config.opt_int("wipe_tower_filament") > 0;
+    const bool one_filament   = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_extruders().size() <= 1;
+    m_canvas->get_gcode_viewer().get_moves_slider()->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder,
+                                                                            can_change_color && one_filament && !tower_filament);
 }
 
 void Preview::update_layers_slider(const std::vector<double>& layers_z, bool keep_z_range)
@@ -535,6 +582,8 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
 
     // first of all update extruder colors to avoid crash, when we are switching printer preset from MM to SM
     m_layers_slider->SetExtruderColors(plater->get_extruder_colors_from_plater_config(wxGetApp().is_editor() ? nullptr : m_gcode_result));
+    IMSlider *moves_slider = m_canvas->get_gcode_viewer().get_moves_slider();
+    moves_slider->SetExtruderColors(m_layers_slider->GetExtruderColors());
     m_layers_slider->SetSliderValues(layers_z);
     assert(m_layers_slider->GetMinValue() == 0);
     m_layers_slider->SetMaxValue(layers_z.empty() ? 0 : layers_z.size() - 1);
@@ -557,6 +606,7 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     auto curr_print_seq = curr_plate->get_real_print_seq();
     bool sequential_print = (curr_print_seq == PrintSequence::ByObject);
     m_layers_slider->SetDrawMode(sequential_print);
+    moves_slider->SetDrawMode(sequential_print);
     
     m_layers_slider->SetTicksValues(ticks_info_from_curr_plate);
 

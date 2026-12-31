@@ -2,9 +2,16 @@
 #define FG_TEST_UTILS_HPP
 
 #include "fg_test_serialization.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/FilamentGroup.hpp"
+#include <iterator>
 #include <random>
 #include <algorithm>
 #include <cassert>
+#include <vector>
+#include <set>
+#include <string>
 
 namespace Slic3r {
 namespace FGTest {
@@ -364,6 +371,8 @@ inline TestCase build_test_case(const std::string& id, const std::string& config
         ctx.model_info.layer_filaments = generate_layer_filaments_chaotic(num_layers, num_filaments, used_filaments, rng);
     else
         ctx.model_info.layer_filaments = generate_layer_filaments_interval(num_layers, num_filaments, used_filaments, rng);
+    // A last layer that prints every used filament, however few layers there are.
+    ctx.model_info.layer_filaments.push_back(used_filaments);
 
     // Filament info
     ctx.model_info.filament_info = generate_filament_info(num_filaments, rng);
