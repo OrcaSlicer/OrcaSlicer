@@ -1007,6 +1007,9 @@ struct Sidebar::priv
     // Switch to the printer preset offering `diameter`: the one PresetBundle::get_printer_preset_of_variant() gives a
     // pick, which prefers the user presets, and with `device_sync` PresetBundle::get_similar_printer_preset()'s.
     bool switch_diameter_to(const wxString &diameter, bool device_sync = false);
+    // Selects `type` in the Flow combo of extruder `extruder` without sending the combo's event, and returns the combo,
+    // or nullptr when it doesn't offer the type.
+    ComboBox *select_flow_type(int extruder, NozzleVolumeType type);
     void update_sync_status(const MachineObject* obj);
 
     // Filament Track Switch (H2-family accessory): true only when the connected printer is the
@@ -2575,6 +2578,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
     for (size_t idx = 0; idx < target_types.size(); ++idx) {
         printer_tab->set_extruder_volume_type(idx, target_types[idx]);
+        select_flow_type(int(idx), target_types[idx]);
     }
 
     if (extruder_nums > 1) {
@@ -6345,6 +6349,19 @@ static ComboBox *flow_combo(const ExtruderGroup &single, const ExtruderGroup &le
     return extruder == 0 ? single.rows[0].flow : nullptr;
 }
 
+ComboBox *Sidebar::priv::select_flow_type(int extruder, NozzleVolumeType type)
+{
+    ComboBox *combo = flow_combo(*single_extruder, *left_extruder, *right_extruder, extruder);
+    if (combo == nullptr)
+        return nullptr;
+    for (unsigned int i = 0; i < combo->GetCount(); ++i)
+        if (NozzleVolumeType(intptr_t(combo->GetClientData(i))) == type) {
+            combo->SetSelection(int(i));
+            return combo;
+        }
+    return nullptr;
+}
+
 std::vector<NozzleVolumeType> Sidebar::nozzle_volume_types(int extruder) const
 {
     std::vector<NozzleVolumeType> types;
@@ -6369,19 +6386,13 @@ std::vector<NozzleVolumeType> Sidebar::nozzle_volume_types(const DynamicPrintCon
 
 void Sidebar::pick_nozzle_volume_type(int extruder, NozzleVolumeType type)
 {
-    ComboBox *combo = flow_combo(*p->single_extruder, *p->left_extruder, *p->right_extruder, extruder);
-    if (combo == nullptr)
-        return;
-    for (unsigned int i = 0; i < combo->GetCount(); ++i)
-        if (NozzleVolumeType(intptr_t(combo->GetClientData(i))) == type) {
-            // What the combo's drop-down does with a pick.
-            combo->SetSelection(int(i));
-            wxCommandEvent evt(wxEVT_COMBOBOX, combo->GetId());
-            evt.SetEventObject(combo);
-            evt.SetInt(int(i));
-            combo->GetEventHandler()->ProcessEvent(evt);
-            return;
-        }
+    // What the combo's drop-down does with a pick.
+    if (ComboBox *combo = p->select_flow_type(extruder, type)) {
+        wxCommandEvent evt(wxEVT_COMBOBOX, combo->GetId());
+        evt.SetEventObject(combo);
+        evt.SetInt(combo->GetSelection());
+        combo->GetEventHandler()->ProcessEvent(evt);
+    }
 }
 
 bool Sidebar::pick_nozzle_variant(const std::string &variant)
