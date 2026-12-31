@@ -1,6 +1,7 @@
 #ifndef __BBL_NETWORK_PLUGIN_HPP__
 #define __BBL_NETWORK_PLUGIN_HPP__
 
+#include "NetworkTypes.hpp"
 #include "bambu_networking.hpp"
 #include "BBLNetworkVersions.hpp"
 #include "libslic3r/ProjectTask.hpp"

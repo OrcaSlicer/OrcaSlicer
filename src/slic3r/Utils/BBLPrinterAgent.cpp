@@ -1,4 +1,5 @@
 #include "BBLPrinterAgent.hpp"
+#include "NetworkTypes.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"

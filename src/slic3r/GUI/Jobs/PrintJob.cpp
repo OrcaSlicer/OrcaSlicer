@@ -1,4 +1,5 @@
 #include "PrintJob.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/PrintRequest.hpp"
 #include "IPrinterAgent.hpp"
 #include "JobErrorText.hpp"
@@ -54,8 +55,6 @@ namespace GUI {
 
 static auto check_gcode_failed_str      = _u8L("Abnormal print file data: please slice again.");
 static auto     printjob_cancel_str         = _u8L("Task canceled.");
-
-
 
 static auto sending_over_lan_str        = _u8L("Sending print job over LAN");
 static auto sending_over_cloud_str      = _u8L("Sending print job through cloud service");

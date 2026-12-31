@@ -1,4 +1,5 @@
 #include "NetworkAgent.hpp"
+#include "PrintRequest.hpp"
 
 #include <cstddef>
 #include <map>

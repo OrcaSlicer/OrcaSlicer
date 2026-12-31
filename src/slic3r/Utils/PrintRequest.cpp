@@ -1,4 +1,5 @@
 #include "PrintRequest.hpp"
+#include <vector>
 
 #include <cstddef>
 #include <string>
@@ -12,8 +13,8 @@ namespace Slic3r {
 
 int filament_slot_key(const PrintRequest& request, size_t index)
 {
-    if (index < request.old_slot_keys.size())
-        return request.old_slot_keys[index];
+    if (index < request.slot_keys.size())
+        return request.slot_keys[index];
     const auto& slot = request.filaments.at(index).slot;
     if (!slot)
         return -1;

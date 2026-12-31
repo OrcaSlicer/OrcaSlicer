@@ -1,6 +1,7 @@
 #ifndef __MOONRAKER_PRINTER_AGENT_HPP__
 #define __MOONRAKER_PRINTER_AGENT_HPP__
 
+#include "PrintRequest.hpp"
 #include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "MoonrakerOpcp.hpp"

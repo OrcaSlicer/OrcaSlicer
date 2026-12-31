@@ -42,10 +42,6 @@ int start_without_override(PrinterAgentPluginCapability&, const PythonPrintParam
 constexpr auto START         = &start_without_override<OnUpdateStatusFn, WasCancelledFn>;
 constexpr auto START_WAITING = &start_without_override<OnUpdateStatusFn, WasCancelledFn, OnWaitFn>;
 
-} // namespace
-
-namespace {
-
 std::string strict_type_name(py::handle object)
 {
     if (!object)

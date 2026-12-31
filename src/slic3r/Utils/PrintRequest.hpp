@@ -98,7 +98,7 @@ struct PrintRequest
 
     std::vector<FilamentAssignment> filaments; // by project filament; empty: no mapping is sent
     // The slot key of each filament where it differs from its slot, as on the multi-machine page.
-    std::vector<int> old_slot_keys;
+    std::vector<int> slot_keys;
 
     std::optional<JobOptions> options; // empty: the printer's own settings apply
     BambuJobExtras            bambu;

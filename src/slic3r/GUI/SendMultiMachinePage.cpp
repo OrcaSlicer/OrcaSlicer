@@ -643,14 +643,14 @@ void SendMultiMachinePage::map_filaments(PrintRequest& request, const MachineObj
     request.filaments.assign(presets.filament_presets.size(), {});
     // The popup picks by tray and leaves the slot at 0/0, and a filament nobody picked is on tray 0
     // without a slot, so the two ways to name a slot differ here.
-    request.old_slot_keys.assign(presets.filament_presets.size(), -1);
+    request.slot_keys.assign(presets.filament_presets.size(), -1);
     for (size_t k = 0; k < m_ams_mapping_result.size(); k++) {
         const FilamentInfo& mapped = m_ams_mapping_result[k];
         if (mapped.id < 0 || static_cast<size_t>(mapped.id) >= request.filaments.size())
             continue;
         const size_t        index    = static_cast<size_t>(mapped.id);
         FilamentAssignment& filament = request.filaments[index];
-        request.old_slot_keys[index] = mapped.tray_id;
+        request.slot_keys[index] = mapped.tray_id;
         if (const int ams_id = mapped.get_ams_id(), slot_id = mapped.get_slot_id(); ams_id >= 0 && slot_id >= 0 && slot_id != 0xff) {
             filament.slot = FilamentSlot{ams_id, slot_id, std::nullopt};
             if (const int tool = obj ? filament_device_tool(filament_maps, tool_map, mapped.id, tool_count) : -1; tool >= 0)

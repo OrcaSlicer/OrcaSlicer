@@ -7,7 +7,7 @@
 
 namespace pybind11 { namespace detail {
 
-// Python agents return and receive the code of an AgentResult, as they did before Orca had the type.
+// Python agents return and receive an AgentResult as its code.
 template<> struct type_caster<Slic3r::AgentResult>
 {
     PYBIND11_TYPE_CASTER(Slic3r::AgentResult, const_name("int"));

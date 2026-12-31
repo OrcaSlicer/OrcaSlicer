@@ -1,6 +1,7 @@
 #ifndef __NETWORK_Agent_HPP__
 #define __NETWORK_Agent_HPP__
 
+#include "PrintRequest.hpp"
 #include "CloudProvider.hpp"
 #include "AgentResult.hpp"
 #include "NetworkTypes.hpp"

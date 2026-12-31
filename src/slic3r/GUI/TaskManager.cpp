@@ -1,4 +1,5 @@
 #include "TaskManager.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 
 #include "NetworkTypes.hpp"
 #include "libslic3r/Thread.hpp"

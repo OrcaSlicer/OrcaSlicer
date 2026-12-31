@@ -1,4 +1,7 @@
 #include "JobErrorText.hpp"
+#include "slic3r/GUI/GUI.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
 
 #include <cstdint>
 #include <cstdio>

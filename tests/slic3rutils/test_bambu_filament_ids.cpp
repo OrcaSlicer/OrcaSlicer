@@ -1,3 +1,7 @@
+#include "slic3r/Utils/PrintRequest.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
+#include <optional>
+#include <utility>
 #include <catch2/catch_all.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/nowide/fstream.hpp>
@@ -706,7 +710,7 @@ TEST_CASE("The multi-machine page's own slot keys reach the older mapping fields
     SECTION("the external spool")
     {
         PrintRequest request  = request_from_slots("dev-p1s", {{255, 0}});
-        request.old_slot_keys = {254};
+        request.slot_keys = {254};
         const auto params = convert(bbl, request);
         REQUIRE(params);
         CHECK(json::parse(params->ams_mapping) == json::array({-1}));
@@ -716,7 +720,7 @@ TEST_CASE("The multi-machine page's own slot keys reach the older mapping fields
     SECTION("a slot nobody picked")
     {
         PrintRequest request  = request_from_slots("dev-p1s", {{-1, -1}});
-        request.old_slot_keys = {0};
+        request.slot_keys = {0};
         const auto params = convert(bbl, request);
         REQUIRE(params);
         CHECK(json::parse(params->ams_mapping) == json::array({0}));
@@ -726,7 +730,7 @@ TEST_CASE("The multi-machine page's own slot keys reach the older mapping fields
     SECTION("a slot picked in its popup")
     {
         PrintRequest request  = request_from_slots("dev-p1s", {{0, 0}});
-        request.old_slot_keys = {2};
+        request.slot_keys = {2};
         const auto params = convert(bbl, request);
         REQUIRE(params);
         CHECK(json::parse(params->ams_mapping) == json::array({2}));
@@ -778,6 +782,94 @@ TEST_CASE("A print start without a slot mapping sends none", "[BambuFilamentIds]
     const auto unmapped = convert(bbl, request_from_slots("dev-never-seen", {{-1, -1}, {-1, -1}}));
     REQUIRE(unmapped);
     CHECK(json::parse(unmapped->ams_mapping) == json::array({-1, -1}));
+}
+
+TEST_CASE("Every field of a print job reaches the plug-in's parameter for it", "[BambuFilamentIds][BambuOutbound]")
+{
+    PrintRequest request;
+    request.connection = PrinterConnection::Cloud;
+    request.options.emplace();
+    request.dev_id = "dev_id";
+    request.dev_name = "dev_name";
+    request.job_name = "job_name";
+    request.local_file = "local_file";
+    request.config_file = "config_file";
+    request.stored_file = "stored_file";
+    request.target_folder = "target_folder";
+    request.access.ip = "access.ip";
+    request.access.user = "access.user";
+    request.access.password = "access.password";
+    request.bambu.preset_name = "bambu.preset_name";
+    request.bambu.comments = "bambu.comments";
+    request.bambu.bed_type = "bambu.bed_type";
+    request.bambu.nozzle_mapping = "bambu.nozzle_mapping";
+    request.bambu.nozzles_info = "bambu.nozzles_info";
+    request.bambu.origin_model_id = "bambu.origin_model_id";
+    request.plate = 11;
+    request.bambu.origin_profile_id = 12;
+    request.bambu.stl_design_id = 13;
+    request.options->bed_leveling = 14;
+    request.options->flow_calibration = 15;
+    request.options->nozzle_offset_calibration = 16;
+    request.options->pressure_advance_mode = 17;
+    SECTION("texts and numbers")
+    {
+        const auto params = to_bambu(request, {});
+        REQUIRE(params);
+        CHECK(params->dev_id == "dev_id");
+        CHECK(params->dev_name == "dev_name");
+        CHECK(params->project_name == "job_name");
+        CHECK(params->filename == "local_file");
+        CHECK(params->config_filename == "config_file");
+        CHECK(params->dst_file == "stored_file");
+        CHECK(params->ftp_folder == "target_folder");
+        CHECK(params->dev_ip == "access.ip");
+        CHECK(params->username == "access.user");
+        CHECK(params->password == "access.password");
+        CHECK(params->preset_name == "bambu.preset_name");
+        CHECK(params->comments == "bambu.comments");
+        CHECK(params->task_bed_type == "bambu.bed_type");
+        CHECK(params->nozzle_mapping == "bambu.nozzle_mapping");
+        CHECK(params->nozzles_info == "bambu.nozzles_info");
+        CHECK(params->origin_model_id == "bambu.origin_model_id");
+        CHECK(params->plate_index == 11);
+        CHECK(params->origin_profile_id == 12);
+        CHECK(params->stl_design_id == 13);
+        CHECK(params->auto_bed_leveling == 14);
+        CHECK(params->auto_flow_cali == 15);
+        CHECK(params->auto_offset_cali == 16);
+        CHECK(params->extruder_cali_manual_mode == 17);
+        CHECK(params->connection_type == "cloud");
+        CHECK(params->print_type == "from_normal");
+        request.origin = JobOrigin::PrinterStorage;
+        CHECK(to_bambu(request, {}).value().print_type == "from_sdcard_view");
+        request.action = JobAction::Store;
+        CHECK(to_bambu(request, {}).value().print_type.empty());
+    }
+    SECTION("each switch sets its own parameter only")
+    {
+        const std::vector<std::pair<bool*, bool BBL::PrintParams::*>> switches{
+            {&request.access.tls_files, &BBL::PrintParams::use_ssl_for_ftp},
+            {&request.access.tls_messages, &BBL::PrintParams::use_ssl_for_mqtt},
+            {&request.options->timelapse, &BBL::PrintParams::task_record_timelapse},
+            {&request.options->timelapse_internal, &BBL::PrintParams::task_timelapse_use_internal},
+            {&request.options->external_change_assist, &BBL::PrintParams::task_ext_change_assist},
+            {&request.bambu.bed_leveling, &BBL::PrintParams::task_bed_leveling},
+            {&request.bambu.flow_cali, &BBL::PrintParams::task_flow_cali},
+            {&request.bambu.vibration_cali, &BBL::PrintParams::task_vibration_cali},
+            {&request.bambu.layer_inspect, &BBL::PrintParams::task_layer_inspect},
+            {&request.bambu.use_ams, &BBL::PrintParams::task_use_ams},
+            {&request.bambu.try_emmc, &BBL::PrintParams::try_emmc_print},
+        };
+        for (const auto& [on, unused] : switches) {
+            *on = true;
+            const auto params = to_bambu(request, {});
+            REQUIRE(params);
+            for (const auto& [other, parameter] : switches)
+                CHECK((*params).*parameter == (other == on));
+            *on = false;
+        }
+    }
 }
 
 TEST_CASE("A start without job options leaves the print type empty", "[BambuFilamentIds][BambuOutbound]")

@@ -8,6 +8,7 @@
     #include <Windows.h>
 #endif
 
+#include "slic3r/Utils/AgentResult.hpp"
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>

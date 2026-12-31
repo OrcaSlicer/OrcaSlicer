@@ -1,4 +1,5 @@
 #include "SendJob.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/PrintRequest.hpp"
 #include <nlohmann/json.hpp>
 #include "bambu_networking.hpp"

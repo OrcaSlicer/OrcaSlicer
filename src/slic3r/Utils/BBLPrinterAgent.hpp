@@ -1,6 +1,7 @@
 #ifndef __BBL_PRINTER_AGENT_HPP__
 #define __BBL_PRINTER_AGENT_HPP__
 
+#include "NetworkTypes.hpp"
 #include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"

@@ -538,8 +538,9 @@ agent carries it out:
 why the LAN one failed, only the last attempt's error is reported, and a job cancelled during the LAN attempt
 never starts in the cloud.
 
-Progress arrives as `JobProgress`, which names the stage, the percentage and the route. It never carries an
-error.
+Progress arrives as `JobProgress`, which names the stage, the percentage and the route. An error is
+not progress: it goes into the result. The limit of printers one task may use is a stage of its own, so it is
+passed on even when it comes with an error code.
 
 A Python agent keeps one method for each path, with Bambu's parameters as `orca.printer_agent.PrintParams`.
 The capability's trampoline picks the method and converts the request.
@@ -562,7 +563,8 @@ number the table does not list is `Unknown` and keeps its value, so a Python age
 own. An agent that knows more than its number says builds the result itself: the agents that upload over
 HTTP return `UploadFailed` with the library's FTP code, and the message does not mention FTP.
 
-`job_error_text()` is the one place that words a job's error for the user, for prints and sends alike.
+`JobErrorText.hpp` words a job's error for the user, for prints and sends alike: `job_error_text()` for a
+result, `reported_error_text()` for an error the agent described itself, and `cloud_print_error_text()` for OrcaCloud's refusals.
 
 ## Klipper printers
 

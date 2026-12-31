@@ -1,4 +1,5 @@
 #include "CrealityPrintAgent.hpp"
+#include "PrintRequest.hpp"
 #include "CrealityPrint.hpp"
 #include "PrintHost.hpp"
 #include "MoonrakerPrinterAgent.hpp"

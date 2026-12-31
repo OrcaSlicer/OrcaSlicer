@@ -1,4 +1,5 @@
 #include "QidiPrinterAgent.hpp"
+#include "PrintRequest.hpp"
 #include "Http.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "IPrinterAgent.hpp"

@@ -1,4 +1,5 @@
 #include "OrcaCloudServiceAgent.hpp"
+#include "NetworkTypes.hpp"
 #include "AgentResult.hpp"
 #include "CloudProvider.hpp"
 #include "Http.hpp"

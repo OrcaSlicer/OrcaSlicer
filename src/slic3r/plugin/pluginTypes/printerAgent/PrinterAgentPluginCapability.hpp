@@ -1,6 +1,7 @@
 #ifndef slic3r_PrinterAgentPluginCapability_hpp_
 #define slic3r_PrinterAgentPluginCapability_hpp_
 
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "../../PythonPluginInterface.hpp"
 
 #include "slic3r/Utils/AgentResult.hpp"

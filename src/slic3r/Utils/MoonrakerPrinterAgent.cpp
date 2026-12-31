@@ -1,4 +1,6 @@
 #include "MoonrakerPrinterAgent.hpp"
+#include "NetworkTypes.hpp"
+#include "PrintRequest.hpp"
 #include "MoonrakerOpcp.hpp"
 #include "MoonrakerWebsocket.hpp"
 #include "MoonrakerFilamentSources.hpp"

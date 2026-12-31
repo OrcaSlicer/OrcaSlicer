@@ -1,4 +1,6 @@
-#include <catch2/catch_all.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <string>
 #include <utility>
@@ -99,6 +101,19 @@ TEST_CASE("An error the agent reports through its callback stays with the result
         CHECK(result.reported->code == -2120);
         CHECK(progress.empty());
     }
+    SECTION("which a percentage above 100, a negative one or the error stage means") {
+        const auto [stage, code, is_error] = GENERATE(table<int, int, bool>({
+            {PrintingStageUpload, 0, false}, {PrintingStageUpload, 100, false}, {PrintingStageUpload, 101, true},
+            {PrintingStageUpload, -1, true}, {PrintingStageERROR, 0, true},
+        }));
+        CAPTURE(stage, code);
+        const AgentResult result = run_reporting_job(on_progress, [stage = stage, code = code](OnUpdateStatusFn update) {
+            update(stage, code, "");
+            return 0;
+        });
+        CHECK(result.reported.has_value() == is_error);
+        CHECK(progress.empty() == is_error);
+    }
     SECTION("while the limit of printers is still told") {
         const AgentResult result = run_reporting_job(on_progress, [](OnUpdateStatusFn update) {
             update(PrintingStageLimit, -1, "");
@@ -138,6 +153,28 @@ TEST_CASE("The text of a failed job names its cause", "[AgentResult]")
         CHECK(says(print_text(code), "Failed to send the print job"));
     }
     CHECK(says(print_text(BAMBU_NETWORK_ERR_FILE_OVER_SIZE, true), "200 MiB"));
+}
+
+TEST_CASE("A print and a stored print say what a send leaves general", "[AgentResult]")
+{
+    const auto [code, words] = GENERATE(table<int, const char*>({
+        {BAMBU_NETOWRK_ERR_PRINT_SP_ENC_FLAG_NOT_READY, "Retrieving printer information"},
+        {ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, "does not support"},
+    }));
+    CAPTURE(code);
+    const AgentResult result = agent_result_from_code(code);
+    CHECK(says(job_error_text(result, JobTextKind::Print, false), words));
+    CHECK(says(job_error_text(result, JobTextKind::PrintStored, false), words));
+    CHECK(says(job_error_text(result, JobTextKind::Send, false), "Failed to send the print job"));
+}
+
+TEST_CASE("The panel words a reported error by its cause", "[AgentResult]")
+{
+    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE, ""}), "too large"));
+    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST, ""}), "Print file not found"));
+    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED, ""}), "via FTP"));
+    CHECK(says(reported_error_text({BAMBU_NETWORK_ERR_FILE_OVER_SIZE, ""}), "Bambu Lab server"));
+    CHECK(says(reported_error_text({-7033, ""}), "Bambu Lab server"));
 }
 
 TEST_CASE("The text of a failed start depends on what the job did before it", "[AgentResult]")

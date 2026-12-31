@@ -1,6 +1,7 @@
 #ifndef PrintJOB_HPP
 #define PrintJOB_HPP
 
+#include <vector>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <cstddef>

@@ -1,6 +1,7 @@
 #ifndef __CREALITY_PRINT_AGENT_HPP__
 #define __CREALITY_PRINT_AGENT_HPP__
 
+#include "PrintRequest.hpp"
 #include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkTypes.hpp"

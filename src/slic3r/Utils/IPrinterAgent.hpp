@@ -1,6 +1,7 @@
 #ifndef __I_PRINTER_AGENT_HPP__
 #define __I_PRINTER_AGENT_HPP__
 
+#include "NetworkTypes.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "AgentResult.hpp"

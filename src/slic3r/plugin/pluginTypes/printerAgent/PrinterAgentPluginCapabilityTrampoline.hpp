@@ -1,6 +1,7 @@
 #ifndef slic3r_PrinterAgentPluginCapabilityTrampoline_hpp_
 #define slic3r_PrinterAgentPluginCapabilityTrampoline_hpp_
 
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "PrinterAgentPluginCapability.hpp"
 #include "PythonAgentResult.hpp"
 #include "PythonPrintParams.hpp"
@@ -217,7 +218,7 @@ public:
         ORCA_PY_AGENT_OVERRIDE(int, set_user_selected_machine, dev_id);
     }
 
-    // A plug-in has one method per path, as it had before the paths were one call.
+    // A plug-in has one method per path.
     AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
     {
         const PrintLegFn lan = [&](const PrintRequest& leg, const JobProgressFn& progress) {

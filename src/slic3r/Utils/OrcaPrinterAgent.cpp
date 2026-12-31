@@ -1,4 +1,6 @@
 #include "OrcaPrinterAgent.hpp"
+#include "NetworkTypes.hpp"
+#include "PrintRequest.hpp"
 
 #include "CloudPrinterConnection.hpp"
 #include "ICloudServiceAgent.hpp"
@@ -162,7 +164,7 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
 
 // A stored name from the project's name, or else the local file's, ending in `ending`. A printer may
 // refuse to start a name with whitespace, ';', '#', '*' or '\' (OPCP 07, The gcodes root), and '/' would
-// make a folder, so each becomes '_'. Must be a pure function of params, so that an upload and its start
+// make a folder, so each becomes '_'. Must be a pure function of its arguments, so that an upload and its start
 // agree.
 std::string stored_name(const PrintRequest& request, const std::string& local_path, const char* ending)
 {
