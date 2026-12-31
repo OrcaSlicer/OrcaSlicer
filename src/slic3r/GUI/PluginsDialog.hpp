@@ -14,6 +14,7 @@
 #include <mutex>
 #include <nlohmann/json_fwd.hpp>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -330,9 +331,9 @@ private:
     PluginSortKey m_plugin_sort_key       = PluginSortKey::None;
     PluginSortOrder m_plugin_sort_order   = PluginSortOrder::Asc;
 
-    // Plugin whose asynchronous activation is in flight, awaited by resolve_pending_activation().
-    // Empty when no activation is pending.
-    std::string m_activating_plugin_key;
+    // Plugins whose asynchronous activation is in flight, awaited by resolve_pending_activation().
+    // A set, because Update all can start several loads at once and they finish in any order.
+    std::set<std::string> m_activating_plugin_keys;
 };
 
 } // namespace GUI

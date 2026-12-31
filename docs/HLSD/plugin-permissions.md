@@ -342,7 +342,11 @@ re-evaluated.
 
 Installing or reinstalling a package resets its permissions, then
 `revoke_plugin_permissions` clears the permission object so the new code must request
-access again. Loading an already installed package preserves the existing sidecar
+access again. Updating an installed cloud plugin also resets them, unless the
+preference "Keep permissions when updating plugins" (off by default) is on: then the stored
+grants are carried over unchanged, and the new code is asked only for what it requests beyond
+them. Either way, the short-lived recursive-delete consents given to the replaced code expire.
+Loading an already installed package preserves the existing sidecar
 grants while updating install metadata, the enabled flag, and capability flags.
 
 The Plugins dialog edits the same sidecar, including while the plugin is loaded or loading.

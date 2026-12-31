@@ -837,28 +837,37 @@ void PluginsDialog::refresh_permissions_if_visible()
 
 void PluginsDialog::resolve_pending_activation()
 {
-    if (m_activating_plugin_key.empty())
+    PluginManager& manager  = PluginManager::instance();
+    bool           resolved = false;
+    for (auto it = m_activating_plugin_keys.begin(); it != m_activating_plugin_keys.end();) {
+        const std::string plugin_key = *it;
+        PluginDescriptor  descriptor;
+        const bool        failed = get_descriptor(plugin_key, descriptor) && descriptor.has_error();
+        const bool        loaded = manager.is_plugin_loaded(plugin_key);
+        // The loader runs the completion callbacks before it frees the load slot, so this can run
+        // while the slot is still held. A load that has already succeeded or failed is finished.
+        if (!failed && !loaded && manager.is_plugin_load_in_progress(plugin_key)) {
+            ++it; // Still loading: keep the "Activating..." message until the load resolves.
+            continue;
+        }
+        it       = m_activating_plugin_keys.erase(it);
+        resolved = true;
+
+        // Mirror the row's status precedence (Error before Activated) so the message matches the list.
+        if (failed)
+            show_status(wxString::Format(_L("Failed to activate \"%s\"."), plugin_display_name(plugin_key)), "error");
+        else if (loaded)
+            show_status(wxString::Format(_L("Activated \"%s\"."), plugin_display_name(plugin_key)), "success");
+        // Otherwise it ended up inactive (toggled off or cancelled mid-load): stay silent.
+    }
+    if (!resolved || !m_activating_plugin_keys.empty())
         return;
-
-    PluginManager& manager = PluginManager::instance();
-    if (manager.is_plugin_load_in_progress(m_activating_plugin_key))
-        return; // Still loading: keep the "Activating..." message until the load resolves.
-
-    const std::string plugin_key = m_activating_plugin_key;
-    m_activating_plugin_key.clear();
-
-    // Mirror the row's status precedence (Error before Activated) so the message matches the list.
-    PluginDescriptor descriptor;
-    if (get_descriptor(plugin_key, descriptor) && descriptor.has_error())
-        show_status(wxString::Format(_L("Failed to activate \"%s\"."), plugin_display_name(plugin_key)), "error");
-    else if (manager.is_plugin_loaded(plugin_key))
-        show_status(wxString::Format(_L("Activated \"%s\"."), plugin_display_name(plugin_key)), "success");
-    // Otherwise it ended up inactive (toggled off or cancelled mid-load): stay silent.
 
     // Loading a plugin activates the main window behind this dialog: a permission prompt is
     // parented to the main window, and a plugin page tab re-selects (and focuses) a notebook page.
     // Without this the dialog ends up buried under the main window and looks closed. Bring it back
-    // so the user stays in the list they activated the plugin from.
+    // so the user stays in the list they activated the plugin from. Wait for the last pending load:
+    // raising earlier could cover the permission prompt of a load that is still running.
     restore_z_order();
 }
 
@@ -1258,8 +1267,7 @@ void PluginsDialog::toggle_plugin(const std::string& plugin_key, bool enabled)
 
     if (!enabled) {
         // A prior activation of this plugin is moot now; drop it so no stale "Activated" arrives later.
-        if (m_activating_plugin_key == plugin_key)
-            m_activating_plugin_key.clear();
+        m_activating_plugin_keys.erase(plugin_key);
         send_plugins();
         show_status(wxString::Format(_L("Deactivated \"%s\"."), plugin_display_name(plugin_key)), "success");
         return;
@@ -1270,7 +1278,7 @@ void PluginsDialog::toggle_plugin(const std::string& plugin_key, bool enabled)
         return;
     // Loading is asynchronous: show a pending message now; resolve_pending_activation() turns it into
     // Activated/Failed once the loader's completion callback runs update_plugin_dialog_ui().
-    m_activating_plugin_key = plugin_key;
+    m_activating_plugin_keys.insert(plugin_key);
     show_status(wxString::Format(_L("Activating \"%s\"..."), plugin_display_name(plugin_key)), "info");
 }
 
@@ -1563,8 +1571,10 @@ void PluginsDialog::update_all_plugins()
     confirm.ShowCheckBox(_L("Also activate the updated plugins"));
     const int rc = confirm.ShowModal();
     restore_z_order();
-    if (rc != wxID_YES)
+    if (rc != wxID_YES) {
+        send_plugins(); // The page disabled the button on click; a fresh list enables it again.
         return;
+    }
     const bool activate = confirm.IsCheckBoxChecked();
 
     BOOST_LOG_TRIVIAL(info) << "Updating " << plugin_keys.size() << " cloud plugins. activate=" << activate;

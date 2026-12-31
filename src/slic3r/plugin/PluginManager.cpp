@@ -1751,6 +1751,8 @@ bool PluginManager::install_plugin_impl(const boost::filesystem::path& filepath,
     if (!plugin_descriptor.plugin_key.empty()) { {
         if (preserved_state == nullptr)
             revoke_plugin_permissions(plugin_descriptor.plugin_key);
+        else // Kept grants stay, but short-lived recursive-delete consents were given to the replaced code.
+            PluginAuditManager::instance().invalidate_recursive_delete_state(plugin_descriptor.plugin_key);
 
         // A prompt queued by the replaced code must not grant a permission the new code never
         // requested: an installed package starts its lifecycle from a clean failure state.
