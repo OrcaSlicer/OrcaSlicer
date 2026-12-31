@@ -628,6 +628,10 @@ TEST_CASE("Cooling follows indented custom tool changes", "[Cooling][Regression]
         { "part_cooling_fan_min_pwm",       0 },
         { "change_filament_gcode",          indentation + "T[next_extruder] S1 L0 D0\n" },
     });
+    // Give both filaments their own configuration column, as real project presets do.
+    // Otherwise the default column mapping resolves filament 2 to filament 1's fan settings.
+    config.set_key_value("filament_self_index", new ConfigOptionInts{1, 2});
+    config.set_key_value("filament_extruder_variant", new ConfigOptionStrings{"Direct Drive Standard", "Direct Drive Standard"});
     std::vector<TriangleMesh> boxes;
     for (int i = 0; i < 2; ++i) {
         TriangleMesh box = make_cube(10., 10., 3.);
