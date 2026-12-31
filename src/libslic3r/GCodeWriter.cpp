@@ -594,9 +594,9 @@ std::string GCodeWriter::set_junction_deviation(double junction_deviation){
 
 std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
 {
-    std::ostringstream gcode;
     if (pa < 0)
-        return gcode.str();
+        return {};
+    std::ostringstream gcode;
     if (m_is_bbl_printers) {
         // SoftFever: set L1000 to use linear model
         gcode << "M900 K" << std::setprecision(4) << pa << " L1000 M10 ; Override pressure advance value\n";
