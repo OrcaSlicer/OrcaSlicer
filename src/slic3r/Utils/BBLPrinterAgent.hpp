@@ -37,9 +37,7 @@ public:
         bool                       per_tool_known           = false;
         bool                       per_tool_commands        = false;
         bool                       cooling_filter_supported = false;
-        bool                       full_pa_calib_table      = false;  // multi-tool or nozzle-rack printers
-        std::size_t                tool_count               = 0;      // 0 until the printer has reported
-        std::string                nozzle_diameter;                  // tool 0's reported nozzle diameter
+        std::size_t                tool_count               = 0;  // 0 until the printer has reported
         std::map<int, std::string> unit_models;               // ams_id -> manifest model
         std::map<int, int>         unit_lane_counts;          // ams_id -> manifest lane_count
         std::set<int>              rack_holder_ids;           // reported additional external holder ids (241-255)

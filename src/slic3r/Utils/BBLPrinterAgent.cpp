@@ -937,16 +937,6 @@ std::string gcode_for_legacy_printer(const json& print, const std::string& comma
     return {};
 }
 
-std::string legacy_nozzle_diameter_string(double diameter)
-{
-    static constexpr std::pair<double, const char*> known[] = {
-        {0.2, "0.2"}, {0.4, "0.4"}, {0.6, "0.6"}, {0.8, "0.8"}};
-    for (const auto& [value, text] : known)
-        if (std::abs(diameter - value) < 1e-3)
-            return text;
-    return {};
-}
-
 // Translates the deterministic OPCP fields of an outgoing print command to Bambu wire form.
 // Calibration rows with a slot pair but no tray_id use the printer's session topology when ctx
 // is provided; stateless callers skip those additions. In strict mode, a pair that cannot be
@@ -972,18 +962,7 @@ OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpc
         }
     }
 
-    if (command == "extrusion_cali_get") {
-        // A single-tool Bambu printer needs the nozzle diameter; only its multi-tool and
-        // nozzle-rack printers take the whole table without one.
-        const bool whole_table = print.contains("filament_id") &&
-                                 raw_string_field(print, "filament_id").value_or("").empty() &&
-                                 !print.contains("nozzle_diameter") && !print.contains("extruder_id") &&
-                                 !print.contains("nozzle_id");
-        if (ctx && whole_table && !ctx->full_pa_calib_table && !ctx->nozzle_diameter.empty()) {
-            print["nozzle_diameter"] = ctx->nozzle_diameter;
-            result.changed           = true;
-        }
-    } else if (command == "ams_change_filament") {
+    if (command == "ams_change_filament") {
         if (print.find("target") == print.end()) {
             const auto ams_id  = read_int_field(print, "ams_id", 0, 255);
             const auto slot_id = read_int_field(print, "slot_id", 0, 255);
@@ -7012,23 +6991,6 @@ BambuToOpcpAdapter::OutgoingContext BambuToOpcpAdapter::outgoing_context(const s
                 }
             }
         }
-        if (const auto device_it = device.last_projection.find("device");
-            device_it != device.last_projection.end() && device_it->is_object()) {
-            if (const auto nozzle_it = device_it->find("nozzle");
-                nozzle_it != device_it->end() && nozzle_it->is_object()) {
-                if (const auto info_it = nozzle_it->find("info");
-                    info_it != nozzle_it->end() && info_it->is_array()) {
-                    for (const json& nozzle : *info_it) {
-                        if (!nozzle.is_object() || read_int_field(nozzle, "id", 0, 63).value_or(0) != 0)
-                            continue;
-                        const auto diameter_it = nozzle.find("diameter");
-                        if (diameter_it != nozzle.end() && diameter_it->is_number())
-                            out.nozzle_diameter = legacy_nozzle_diameter_string(diameter_it->get<double>());
-                        break;
-                    }
-                }
-            }
-        }
     }
     const auto read_cooling_filter_flag = [](const json& manifest) -> std::optional<bool> {
         const auto capabilities_it = manifest.find("capabilities");
@@ -7060,10 +7022,6 @@ BambuToOpcpAdapter::OutgoingContext BambuToOpcpAdapter::outgoing_context(const s
         return out;
     if (const auto tools_it = topology_it->find("tools"); tools_it != topology_it->end() && tools_it->is_array())
         out.tool_count = tools_it->size();
-    out.full_pa_calib_table = out.tool_count > 1;
-    if (const auto racks_it = topology_it->find("nozzle_racks");
-        racks_it != topology_it->end() && racks_it->is_array() && !racks_it->empty())
-        out.full_pa_calib_table = true;
     const auto units_it = topology_it->find("material_units");
     if (units_it == topology_it->end() || !units_it->is_array())
         return out;
@@ -7588,8 +7546,7 @@ int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::st
 
     const std::string command = outgoing_print_command(j);
     const bool calibration = command == "extrusion_cali" || command == "extrusion_cali_set" ||
-                             command == "extrusion_cali_sel" || command == "extrusion_cali_get" ||
-                             command == "flowrate_cali";
+                             command == "extrusion_cali_sel" || command == "flowrate_cali";
     const bool airflow = command == "set_airflow";
     const bool control = command == "set_nozzle_temp" || command == "set_fan" || command == "set_extrusion_length";
     const bool rack = command == "nozzle_rack_move" || command == "nozzle_rack_read" || command == "nozzle_rack_confirm";
