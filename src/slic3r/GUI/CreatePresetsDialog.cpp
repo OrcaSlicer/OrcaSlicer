@@ -4453,8 +4453,6 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     this->SetSizer(m_main_sizer);
     update_preset_tree();
 
-    this->Layout();
-    this->Fit();
     this->CenterOnParent();
     wxGetApp().UpdateDlgDarkUI(this);
 }
