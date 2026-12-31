@@ -1,6 +1,7 @@
 #include "TangoWalls.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -57,6 +58,10 @@ constexpr double min_closed_share = 0.5;
 constexpr double min_room = 1.25;
 // At most so many walls share what does not fit, as measuring for hundreds of them takes long. More are nominal up to there.
 constexpr size_t max_sharing_walls = 10;
+// Two inner walls closer than this share of their width would print over each other, so they join there.
+constexpr double pinch_share = 0.5;
+// The other ends stop this share of the width beside the joined line, which their round ends reach.
+constexpr double beside_share = 0.7;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 coord_t          width_step() { return scaled<coord_t>(0.005); }
 
@@ -2016,6 +2021,36 @@ struct Ring
     }
 };
 
+// The sides of closed walls, and the wall and edge that each belongs to.
+struct RingEdges
+{
+    std::vector<std::pair<size_t, size_t>> owners;
+    coord_t                                widest = 0;
+    AABBTreeLines::LinesDistancer<Line>    sides;
+
+    explicit RingEdges(const std::vector<Ring> &rings)
+    {
+        Lines lines;
+        for (size_t i = 0; i < rings.size(); ++i)
+            for (size_t j = 1; j < rings[i].wall->size(); ++j) {
+                lines.emplace_back(rings[i].wall->junctions[j - 1].p, rings[i].wall->junctions[j].p);
+                owners.emplace_back(i, j - 1);
+                widest = std::max(widest, rings[i].wall->junctions[j].w);
+            }
+        sides = AABBTreeLines::LinesDistancer<Line>(std::move(lines));
+    }
+};
+
+std::vector<Ring> closed_inner_walls(std::vector<VariableWidthLines> &walls)
+{
+    std::vector<Ring> rings;
+    for (VariableWidthLines &lines : walls)
+        for (ExtrusionLine &line : lines)
+            if (line.is_closed && line.inset_idx > 0 && line.size() > 3)
+                rings.emplace_back(line);
+    return rings;
+}
+
 // Where a wall can join another one beside it: the place on each of them, and whether they run in opposite directions there.
 struct Joint
 {
@@ -2027,8 +2062,7 @@ struct Joint
 };
 
 // Finds a joint with a longer wall where both run along each other, as far from the next corner as possible.
-std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, const AABBTreeLines::LinesDistancer<Line> &edges,
-                                const std::vector<std::pair<size_t, size_t>> &owners, coord_t widest)
+std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, const RingEdges &edges)
 {
     const Ring                          &ring = rings[idx];
     std::vector<std::pair<long, double>> places;
@@ -2047,13 +2081,13 @@ std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, cons
         const ExtrusionJunction here = ring.at(place);
         Joint                   joint{ rings.size(), place };
         double                  least = std::numeric_limits<double>::max();
-        for (const size_t line : edges.all_lines_in_radius(here.p, 0.55 * double(here.w + widest)))
-            if (const auto [other, edge] = owners[line]; other > idx) {
+        for (const size_t line : edges.sides.all_lines_in_radius(here.p, 0.55 * double(here.w + edges.widest)))
+            if (const auto [other, edge] = edges.owners[line]; other > idx) {
                 Point nearest;
-                if (const double off = std::sqrt(edges.get_line(line).distance_to_squared(here.p, &nearest)); off < least) {
+                if (const double off = std::sqrt(edges.sides.get_line(line).distance_to_squared(here.p, &nearest)); off < least) {
                     least            = off;
                     joint.host       = other;
-                    joint.host_place = rings[other].places[edge] + distance(edges.get_line(line).a, nearest);
+                    joint.host_place = rings[other].places[edge] + distance(edges.sides.get_line(line).a, nearest);
                 }
             }
         if (joint.host == rings.size())
@@ -2075,6 +2109,218 @@ std::optional<Joint> find_joint(const std::vector<Ring> &rings, size_t idx, cons
         return joint;
     }
     return std::nullopt;
+}
+
+using Junctions = std::vector<ExtrusionJunction>;
+
+double length_of(const Junctions &line)
+{
+    double out = 0.;
+    for (size_t i = 1; i < line.size(); ++i)
+        out += (line[i].p - line[i - 1].p).cast<double>().norm();
+    return out;
+}
+
+// Ends a line at a distance from its start. Returns the rest of it, which starts there.
+Junctions split(Junctions &line, double distance)
+{
+    const auto edge = [&line](size_t i) { return (line[i].p - line[i - 1].p).cast<double>().norm(); };
+    size_t     i    = 1;
+    for (; distance > edge(i) && i + 1 < line.size(); ++i)
+        distance -= edge(i);
+    const ExtrusionJunction a = line[i - 1], b = line[i];
+    const double            t = std::clamp(distance / std::max(1., edge(i)), 0., 1.);
+    const ExtrusionJunction here(Point(a.p + ((b.p - a.p).cast<double>() * t).cast<coord_t>()), coord_t(a.w + std::lround(t * double(b.w - a.w))), coord_t(a.perimeter_index));
+    Junctions               rest(line.begin() + i, line.end());
+    rest.insert(rest.begin(), here);
+    line.erase(line.begin() + i, line.end());
+    line.push_back(here);
+    return rest;
+}
+
+// Where two inner walls, or both sides of one, are too close to print side by side: the nearest points of both.
+struct Pinch
+{
+    double distance;
+    double width;
+    Point  a, b;
+};
+
+std::vector<Pinch> find_pinches(const std::vector<Ring> &rings)
+{
+    const RingEdges    edges(rings);
+    std::vector<Pinch> found;
+    const auto         width_of = [&](size_t edge) {
+        const auto [ring, i] = edges.owners[edge];
+        return 0.5 * double(rings[ring].wall->junctions[i].w + rings[ring].wall->junctions[i + 1].w); };
+    for (size_t i = 0; i < edges.owners.size(); ++i) {
+        const Line      &side = edges.sides.get_line(i);
+        const double     width = width_of(i);
+        const int        cuts  = 1 + int(side.length() / width);
+        std::set<size_t> nearby;
+        for (int cut = 0; cut <= cuts; ++cut)
+            for (const size_t j : edges.sides.all_lines_in_radius(side.a + (side.vector().cast<double>() * (double(cut) / cuts)).cast<coord_t>(), 0.5 * width + pinch_share * double(edges.widest)))
+                if (j > i)
+                    nearby.insert(j);
+        for (const size_t j : nearby) {
+            const Line &other = edges.sides.get_line(j);
+            Pinch       pinch{ std::numeric_limits<double>::max(), 0.5 * (width + width_of(j)) };
+            const auto  add   = [&pinch](const Point &a, const Point &b) {
+                if (const double distance = (b - a).cast<double>().norm(); distance < pinch.distance)
+                    pinch = { distance, pinch.width, a, b }; };
+            Point point;
+            if (side.intersection(other, &point))
+                add(point, point);
+            for (const Point &end : { side.a, side.b }) {
+                other.distance_to_squared(end, &point);
+                add(end, point);
+            }
+            for (const Point &end : { other.a, other.b }) {
+                side.distance_to_squared(end, &point);
+                add(point, end);
+            }
+            if (pinch.distance > pinch_share * pinch.width)
+                continue;
+            const Ring  &ring_a = rings[edges.owners[i].first], &ring_b = rings[edges.owners[j].first];
+            const double a = ring_a.places[edges.owners[i].second] + (pinch.a - side.a).cast<double>().norm();
+            const double b = ring_b.places[edges.owners[j].second] + (pinch.b - other.a).cast<double>().norm();
+            if (&ring_a == &ring_b && std::min(ring_a.ahead(a, b), ring_a.ahead(b, a)) < 3. * pinch.width)
+                continue;
+            // Towards the point of a sharp corner its sides get closer.
+            const double step  = 0.6 * pinch.width;
+            const auto   apart = [&](double from, double to) {
+                return (ring_b.at(b + to).p - ring_a.at(a + from).p).cast<double>().norm() > pinch.distance - 0.02 * pinch.width; };
+            if (apart(-step, -step) && apart(-step, step) && apart(step, -step) && apart(step, step))
+                found.push_back(pinch);
+        }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Pinch &a, const Pinch &b) { return a.distance < b.distance; });
+    std::vector<Pinch> out;
+    for (const Pinch &pinch : found)
+        if (std::none_of(out.begin(), out.end(), [&pinch](const Pinch &other) { return (other.a - pinch.a).cast<double>().norm() < 0.5 * pinch.width; }))
+            out.push_back(pinch);
+    return out;
+}
+
+// Opens the walls at a pinch and joins them to one line that runs through it. The other two ends stop beside that line.
+// Returns whether it did, as there may be too little left of a wall.
+bool join_at(VariableWidthLines &lines, const Pinch &pinch)
+{
+    const double width = pinch.width;
+    // Which walls are there now, as they may have been joined elsewhere, and how far along them.
+    std::vector<std::pair<size_t, double>> places;
+    for (const Point &point : { pinch.a, pinch.b })
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const Junctions &junctions = lines[i].junctions;
+            const double     length    = length_of(junctions);
+            double           start     = 0.;
+            for (size_t j = 1; j < junctions.size(); ++j) {
+                const Line   side(junctions[j - 1].p, junctions[j].p);
+                const double place = start + (point - side.a).cast<double>().norm();
+                const auto   same  = [&](const std::pair<size_t, double> &found) {
+                    const double between = std::abs(found.second - place);
+                    return found.first == i && (between < width || (lines[i].is_closed && length - between < width)); };
+                if (side.distance_to(point) < SCALED_EPSILON && std::none_of(places.begin(), places.end(), same))
+                    places.emplace_back(i, place);
+                start += side.length();
+            }
+        }
+    if (places.size() != 2)
+        return false;
+    std::sort(places.begin(), places.end());
+
+    // The parts of the walls between the cuts.
+    std::vector<Junctions> parts;
+    for (size_t k = 0; k < 2;) {
+        const size_t idx = places[k].first, first = parts.size();
+        Junctions    line = lines[idx].junctions;
+        for (double cut = 0.; k < 2 && places[k].first == idx; cut = places[k++].second) {
+            Junctions rest = split(line, places[k].second - cut);
+            parts.push_back(std::move(line));
+            line = std::move(rest);
+        }
+        if (lines[idx].is_closed) {
+            // The last one goes on with the first, maybe with another width.
+            Junctions &start = parts[first];
+            line.insert(line.end(), start.begin() + (line.back().w == start.front().w ? 1 : 0), start.end());
+            start = std::move(line);
+        } else
+            parts.push_back(std::move(line));
+    }
+
+    // The ends of the parts at the pinch, with points along the first three widths.
+    struct End
+    {
+        size_t part;
+        bool   back;
+        Points way;
+    };
+    const double     step   = 0.05 * width;
+    const Point      middle = (pinch.a + pinch.b) / 2;
+    std::vector<End> ends;
+    for (size_t i = 0; i < parts.size(); ++i)
+        for (const bool back : { false, true })
+            if (((back ? parts[i].back() : parts[i].front()).p - middle).cast<double>().norm() < 0.5 * pinch.distance + SCALED_EPSILON) {
+                Junctions part = parts[i];
+                if (length_of(part) < 7. * width)
+                    return false;
+                if (back)
+                    std::reverse(part.begin(), part.end());
+                split(part, 3. * width);
+                Polyline way;
+                for (const ExtrusionJunction &junction : part)
+                    way.append(junction.p);
+                ends.push_back({ i, back, way.equally_spaced_points(step) });
+            }
+    if (ends.size() != 4)
+        return false;
+    // The two of different parts that run on straightest are joined.
+    const auto            direction = [&middle](const End &end) { return Vec2d((end.way[20] - middle).cast<double>().normalized()); };
+    std::array<size_t, 4> best{};
+    double                least = 2.;
+    for (std::array<size_t, 4> order : { std::array<size_t, 4>{ 0, 1, 2, 3 }, { 0, 2, 1, 3 }, { 0, 3, 1, 2 }, { 1, 2, 0, 3 }, { 1, 3, 0, 2 }, { 2, 3, 0, 1 } })
+        if (const double cos = direction(ends[order[0]]).dot(direction(ends[order[1]])); ends[order[0]].part != ends[order[1]].part && cos < least) {
+            least = cos;
+            best  = order;
+        }
+    const End &from = ends[best[0]], &to = ends[best[1]];
+    Points     through(from.way.rbegin(), from.way.rend() - 1);
+    through.push_back(middle);
+    through.insert(through.end(), to.way.begin() + 1, to.way.end());
+    const Lines joined = Polyline(through).lines();
+    for (const size_t i : { best[2], best[3] }) {
+        const Points &way    = ends[i].way;
+        const auto    beside = std::find_if(way.begin(), way.end(), [&](const Point &point) {
+            return std::all_of(joined.begin(), joined.end(), [&](const Line &line) { return line.distance_to(point) > beside_share * width; }); });
+        if (beside == way.end())
+            return false;
+        if (const double distance = step * double(beside - way.begin()); distance > 0.) {
+            Junctions &part = parts[ends[i].part];
+            if (ends[i].back)
+                split(part, length_of(part) - distance);
+            else
+                part = split(part, distance);
+        }
+    }
+    Junctions &line = parts[from.part], &rest = parts[to.part];
+    if (! from.back)
+        std::reverse(line.begin(), line.end());
+    if (to.back)
+        std::reverse(rest.begin(), rest.end());
+    line.back().p = middle;
+    line.insert(line.end(), rest.begin() + 1, rest.end());
+    parts.erase(parts.begin() + to.part);
+
+    const size_t depth = std::min(lines[places[0].first].inset_idx, lines[places[1].first].inset_idx);
+    lines.erase(lines.begin() + places[1].first);
+    if (places[0].first != places[1].first)
+        lines.erase(lines.begin() + places[0].first);
+    for (Junctions &part : parts) {
+        separate_steps(part);
+        lines.emplace_back(depth, false);
+        lines.back().junctions = std::move(part);
+    }
+    return true;
 }
 
 // Shapes the corners of the walls around the inner corners of an outline.
@@ -2610,32 +2856,17 @@ TangoWalls generate_tango_walls(const ExPolygons &outline, const TangoWallsParam
 
 void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
 {
-    std::vector<Ring> rings;
-    coord_t           widest = 0;
-    for (VariableWidthLines &lines : walls)
-        for (ExtrusionLine &line : lines)
-            if (line.is_closed && line.inset_idx > 0 && line.size() > 3) {
-                rings.emplace_back(line);
-                for (const ExtrusionJunction &junction : line.junctions)
-                    widest = std::max(widest, junction.w);
-            }
+    std::vector<Ring> rings = closed_inner_walls(walls);
     std::stable_sort(rings.begin(), rings.end(), [](const Ring &a, const Ring &b) { return a.length() < b.length(); });
     if (rings.size() < 2 || rings.front().length() >= min_length)
         return;
 
-    Lines                                  sides;
-    std::vector<std::pair<size_t, size_t>> owners;
-    for (size_t i = 0; i < rings.size(); ++i)
-        for (size_t j = 1; j < rings[i].wall->size(); ++j) {
-            sides.emplace_back(rings[i].wall->junctions[j - 1].p, rings[i].wall->junctions[j].p);
-            owners.emplace_back(i, j - 1);
-        }
-    const AABBTreeLines::LinesDistancer<Line> edges(std::move(sides));
+    const RingEdges edges(rings);
     // A wall joins longer ones only, so all that join it have done so before.
     for (size_t i = 0; i < rings.size(); ++i) {
         Ring &ring = rings[i];
         if (ring.total < min_length)
-            if (const std::optional<Joint> joint = find_joint(rings, i, edges, owners, widest)) {
+            if (const std::optional<Joint> joint = find_joint(rings, i, edges)) {
                 Ring                          &host = rings[joint->host];
                 // Both walls leave out a stretch as long as the links between them are wide, so what they fill stays the same.
                 const double                   half = 0.5 * double(joint->width);
@@ -2664,6 +2895,26 @@ void join_short_walls(std::vector<VariableWidthLines> &walls, double min_length)
     }
     for (VariableWidthLines &lines : walls)
         lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ExtrusionLine &line) { return line.empty(); }), lines.end());
+}
+
+void join_pinched_walls(std::vector<VariableWidthLines> &walls)
+{
+    const std::vector<Pinch> pinches = find_pinches(closed_inner_walls(walls));
+    if (pinches.empty())
+        return;
+    const auto         closed = [](const ExtrusionLine &line) { return line.is_closed && line.inset_idx > 0; };
+    VariableWidthLines inner;
+    for (const VariableWidthLines &lines : walls)
+        std::copy_if(lines.begin(), lines.end(), std::back_inserter(inner), closed);
+    bool any = false;
+    for (const Pinch &pinch : pinches)
+        any |= join_at(inner, pinch);
+    if (! any)
+        return;
+    for (VariableWidthLines &lines : walls)
+        lines.erase(std::remove_if(lines.begin(), lines.end(), closed), lines.end());
+    for (ExtrusionLine &line : inner)
+        walls[std::min(line.inset_idx, walls.size() - 1)].emplace_back(std::move(line));
 }
 
 void shape_inner_corners(std::vector<VariableWidthLines> &walls, ExPolygons &inner_area, ExPolygons &gaps, const ExPolygons &outline, const TangoCorners &corners, const TangoWallsParams &params)

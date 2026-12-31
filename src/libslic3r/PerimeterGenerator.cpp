@@ -3252,6 +3252,8 @@ void PerimeterGenerator::process_arachne()
                     remove_short_inner_walls(perimeters, infill_contour, min_length, perimeter_spacing, *lower_slices, *upper_slices);
                 join_short_walls(perimeters, min_length);
             }
+            if (tango)
+                join_pinched_walls(perimeters);
 
             loop_number = int(perimeters.size()) - 1;
 

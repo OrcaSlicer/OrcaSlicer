@@ -1633,6 +1633,54 @@ TEST_CASE("Tango walls print the same area once they are joined", "[TangoWalls]"
     });
 }
 
+TEST_CASE("Tango joins two inner walls whose corners meet, so that one line runs through", "[TangoWalls]")
+{
+    // Two diamonds side by side. Their corners overlap, touch, or leave room for both walls.
+    auto [apart, joined] = GENERATE(table<double, bool>({ { -0.1, true }, { 0., true }, { 0.1, true }, { 0.4, false } }));
+    CAPTURE(apart);
+    const auto diamond = [](double center) {
+        Arachne::ExtrusionLine line(1, false);
+        line.is_closed = true;
+        for (const Vec2d &point : { Vec2d(center - 3., 0.), Vec2d(center, 3.), Vec2d(center + 3., 0.), Vec2d(center, -3.), Vec2d(center - 3., 0.) })
+            line.junctions.emplace_back(Point::new_scale(point), scaled<coord_t>(0.4), 1);
+        return line;
+    };
+    TangoWalls walls;
+    walls.walls = { {}, { diamond(0.), diamond(6. + apart) } };
+    const auto   overlap = [&walls] { return extruded_area(walls) - area_mm2(union_ex(printed(walls))); };
+    const double before  = overlap(), length = 4. * std::sqrt(18.);
+    join_pinched_walls(walls.walls);
+
+    REQUIRE(wall_count(walls) == (joined ? 1 : 2));
+    for_each_wall(walls, [joined = joined](const Arachne::ExtrusionLine &wall) { CHECK(wall.is_closed != joined); });
+    if (! joined)
+        return;
+    CHECK(overlap() < before - 0.08);
+    // Only the two ends beside the joint are left out.
+    CHECK(unscaled(double(walls.walls[1].front().getLength())) > 2. * length - 1.);
+}
+
+TEST_CASE("Tango prints one line through a neck with room for only one inner wall", "[TangoWalls]")
+{
+    // Two rooms with a short neck between them, where the inner walls of both sides ran over each other.
+    const double thickness = GENERATE(1.14, 1.16, 1.2);
+    CAPTURE(thickness);
+    const double     low = 3. - 0.5 * thickness, high = 3. + 0.5 * thickness;
+    const ExPolygons part{ ExPolygon(Polygon::new_scale({ { 0., 0. }, { 5., 0. }, { 6., low }, { 7., 0. }, { 12., 0. }, { 12., 6. }, { 7., 6. }, { 6., high }, { 5., 6. }, { 0., 6. } })) };
+    TangoWallsParams params = default_params();
+    params.wall_count       = 2;
+    TangoWalls   walls   = generate_tango_walls(part, params);
+    const auto   overlap = [&walls] { return extruded_area(walls) - area_mm2(union_ex(printed(walls))); };
+    const double before = overlap(), open = open_area(walls, part);
+    join_pinched_walls(walls.walls);
+
+    REQUIRE(walls.walls[1].size() == 1);
+    CHECK_FALSE(walls.walls[1].front().is_closed);
+    CHECK(overlap() < before - 0.15);
+    CHECK(open_area(walls, part) < open + 0.15);
+    CHECK(length_outside(walls, part) < 0.01);
+}
+
 TEST_CASE("Tango finds the rooms too small for infill", "[TangoWalls]")
 {
     TangoWallsParams params  = default_params();

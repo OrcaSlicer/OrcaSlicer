@@ -78,6 +78,9 @@ void shape_inner_corners(std::vector<Arachne::VariableWidthLines> &walls, ExPoly
 // Joins each closed inner wall shorter than a length to a longer one beside it, which then turns aside and runs around it on its way.
 void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double min_length);
 
+// Joins the closed inner walls that would print over each other where a part has room for only one of them, so that one line runs through there.
+void join_pinched_walls(std::vector<Arachne::VariableWidthLines> &walls);
+
 // Lines of gap fill for a gap, straight through its joints and up to its ends. A gap hardly longer than wide gets none.
 ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits);
 

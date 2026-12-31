@@ -22,10 +22,11 @@ extrusions. Its settings:
 | `tango_short_inner_walls` | Whether the shorter ones are combined with a longer one or removed |
 
 `TangoWalls.cpp` holds the geometry: `generate_tango_walls()` takes an outline and returns the walls, the area
-inside them and the gaps that are left. `shape_inner_corners()` can round their corners, and `join_short_walls()` makes
-one path of the short inner walls and the longer ones beside them. `PerimeterGenerator::process_arachne()` does the rest
-for both variable width generators: wall order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise
-outer wall and infill overlap. The walls therefore come out as `Arachne::ExtrusionLine`s, with contours clockwise and
+inside them and the gaps that are left. `shape_inner_corners()` can round their corners, `join_short_walls()` makes
+one path of the short inner walls and the longer ones beside them, and `join_pinched_walls()` joins those that would
+print over each other. `PerimeterGenerator::process_arachne()` does the rest for both variable width generators: wall
+order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise outer wall and infill overlap. The walls
+therefore come out as `Arachne::ExtrusionLine`s, with contours clockwise and
 holes counterclockwise. An open wall of this generator starts at its nearer end, to save travel, unless that end
 overhangs. Spiral vase uses the classic generator, whatever the setting.
 
@@ -229,6 +230,21 @@ longer wall is beside them. `PerimeterGenerator` does this before the joining, a
   hole would have nothing beside it.
 - **On top and bottom surfaces** they stay too, as the empty space would show.
 - The walls that stay are joined as usual.
+
+## Joining walls at a pinch
+
+In a neck that is a little too thin for the inner walls of both sides, or where two bars meet at a corner, two loops or
+both sides of one come so close that they would print over each other. `join_pinched_walls()` opens them there and joins
+two of the four ends, so that one line runs through the neck. It is the last step, on the finished walls.
+
+- **Which places.** Those where two inner walls are closer than half of their width. The sides of a sharp corner come
+  as close, but only towards its point, so it is not such a place.
+- **Which ends.** The two that go straight on are joined in the middle of the neck, if that does not close a part of the
+  wall into a loop of its own. The other two stop beside the joined line, where their round ends reach it.
+- **The result.** Two loops become one line, which saves a travel move. A single loop opens. A wall that is open already
+  is cut in two at the next pinch.
+- **What stays.** A pinch stays as it is if a piece shorter than about 7 line widths would be left. So does a stretch
+  where both walls run close to each other for more than three widths. The outer wall takes no part.
 
 ## Measuring the thickness
 
