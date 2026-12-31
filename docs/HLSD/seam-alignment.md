@@ -123,10 +123,13 @@ members of the permitted set without expanding it to unrelated walls.
 
 Each layer builds an AABB tree of contour bounds once. Nearby-contour queries,
 fast bounds matching, material containment and boundary proximity use this index
-before applying their exact predicates. Query results are sorted by the
-original contour index, preserving deterministic tie-breaking. Index construction
+before applying their exact predicates. Continuation candidates are sorted by the
+original contour index, preserving deterministic tie-breaking; containment and
+proximity do not depend on the order. Index construction
 checks cancellation between layers. The index avoids scanning unrelated contours
-for each seed; overlapping global bounds can still require many exact checks.
+for each seed. Each contour also stores the bounds of every run of consecutive
+edges. An exact check tests all of these bounds, then reads only the edges near its
+point, or along its ray for material containment.
 
 Only closed extrusion loops provide a reliable boundary role. Open paths and
 collection fallbacks retain unknown geometry rather than deriving a physical role
@@ -174,7 +177,9 @@ the case. A nonempty geometric set is never
 expanded because its contours are occupied or fail later seam preference checks.
 
 Correspondence queries are cached per source vertex, direction and search radius
-for alternative string starts. Geometry construction and the seed loop check
+for alternative string starts. Alternative starts that join the same path also share
+its steps from layer to layer. These are kept only until a string is finalized, since
+a step depends on which perimeters are finalized. Geometry construction and the seed loop check
 cancellation to keep large multi-island objects interruptible. Correspondence does not alter candidate
 preference weights or their tolerance.
 
