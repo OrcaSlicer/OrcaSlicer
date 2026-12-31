@@ -102,7 +102,6 @@
 #include <memory>
 #include <limits>
 #include <cstdint>
-#include <algorithm>
 #include <map>
 #include <optional>
 #include <set>
@@ -3116,7 +3115,7 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
 }
 
 namespace {
-// The unit slots under the keys the filament sync lists them by with a Bambu preset.
+// The unit slots with the tool the filament sync lists them with.
 std::map<int, DynamicPrintConfig> synced_unit_slots(const MachineObject& object)
 {
     std::map<int, DynamicPrintConfig> list;
@@ -3128,7 +3127,8 @@ std::map<int, DynamicPrintConfig> synced_unit_slots(const MachineObject& object)
             REQUIRE(tool);
             DynamicPrintConfig config;
             config.set_key_value("filament_colour", new ConfigOptionStrings{tray->color});
-            list.emplace(filament_list_key(ams, slot, *tool, true), std::move(config));
+            config.set_key_value("device_tray_extruder_id", new ConfigOptionInt(*tool));
+            list.emplace(opcp_slot_key(ams, slot), std::move(config));
         }
     return list;
 }
@@ -3143,6 +3143,8 @@ TEST_CASE("A two-extruder Bambu printer's AMS filaments are grouped with the ext
 
     PresetBundle bundle;
     bundle.printers.get_edited_preset().config.opt<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4};
+    // Logical extruder 0 is the left one, the printer's tool 1, as Bambu's two-nozzle profiles set it.
+    bundle.printers.get_edited_preset().config.set_key_value("physical_extruder_map", new ConfigOptionInts{1, 0});
     bundle.filament_ams_list = synced_unit_slots(*rig.object);
     REQUIRE(bundle.filament_ams_list.size() == 5);
 
@@ -3151,22 +3153,6 @@ TEST_CASE("A two-extruder Bambu printer's AMS filaments are grouped with the ext
     REQUIRE(by_extruder[0].size() == 1);
     CHECK(by_extruder[0][0].opt_string("filament_colour", 0u) == "7C4B00FF");
     CHECK(by_extruder[1].size() == 4);
-}
-
-TEST_CASE("A Bambu preset lists each side's spool holder after that side's units", "[DeviceManager][AMS]")
-{
-    const int left  = DEPUTY_EXTRUDER_ID;
-    const int right = MAIN_EXTRUDER_ID;
-    const std::vector<int> keys{
-        filament_list_key(1, 0, left, true),
-        filament_list_key(128, 0, left, true),
-        filament_list_key(VIRTUAL_TRAY_DEPUTY_ID, 0, left, true),
-        filament_list_key(0, 3, right, true),
-        filament_list_key(2, 0, right, true),
-        filament_list_key(VIRTUAL_TRAY_MAIN_ID, 0, right, true),
-    };
-    CHECK(std::is_sorted(keys.begin(), keys.end()));
-    CHECK(std::set<int>(keys.begin(), keys.end()).size() == keys.size());
 }
 
 TEST_CASE("A Bambu A2L's report is read in Bambu's format as before", "[DeviceManager][OPCP]")

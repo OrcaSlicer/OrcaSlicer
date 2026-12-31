@@ -478,6 +478,9 @@ public:
     void set_vendor_to_validate(std::string vendor) { vendor_to_validate = vendor; }
 
     std::vector<std::vector<DynamicPrintConfig>> get_extruder_filament_info() const;
+    // The 0-based extruders a filament_ams_list slot feeds: those physical_extruder_map gives its device
+    // tool to. Empty when the slot names no tool, or one no extruder uses.
+    std::vector<int> get_ams_slot_extruders(const DynamicPrintConfig &slot) const;
 
     // Re-orders a generic printer's external (virtual) spools in a device filament list so that the
     // ascending map key order, which Sidebar::load_ams_list() and its consumers follow, runs from the

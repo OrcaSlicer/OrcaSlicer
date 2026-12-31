@@ -617,7 +617,11 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
         // When a filament track switch is installed and calibrated, every AMS filament is reachable
         // from both extruders, so present one deduplicated group instead of the Left/Right split.
         bool fila_switch_ready = wxGetApp().sidebar().is_fila_switch_ready();
-        bool dual_extruder   = (m_preset_bundle->filament_ams_list.begin()->first & 0x10000) == 0;
+        const auto feeds_right = [this](const DynamicPrintConfig &slot) {
+            return m_preset_bundle->get_ams_slot_extruders(slot) == std::vector<int>{1};
+        };
+        bool dual_extruder   = m_preset_bundle->get_printer_extruder_count() > 1 &&
+                               !feeds_right(m_preset_bundle->filament_ams_list.begin()->second);
         if (fila_switch_ready)
             set_label_marker(Append(_L("AMS filaments"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         else
@@ -638,7 +642,7 @@ bool PresetComboBox::add_ams_filaments(std::string selected, bool alias_name)
         std::set<std::pair<std::string, std::string>> added_filaments;
 
         for (auto &entry : m_preset_bundle->filament_ams_list) {
-            if (!fila_switch_ready && dual_extruder && (entry.first & 0x10000)) {
+            if (!fila_switch_ready && dual_extruder && feeds_right(entry.second)) {
                 dual_extruder = false;
                 set_label_marker(Append(_L("Right filaments"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
             }
