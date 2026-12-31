@@ -774,8 +774,8 @@ static void adjust_dialog_in_screen(DPIDialog* dialog) {
     if (pos_x != dialog_x || pos_y != dialog_y) { dialog->SetPosition(wxPoint(dialog_x, dialog_y)); }
 }
 
-// Resizes the list to fit its content (up to `limit`), then refits the dialog. A list that would make the dialog taller
-// than the screen is shortened to what the screen leaves for it. limit.y = -1 means no limit other than the screen.
+// Resizes the list to fit its content (up to `limit`), then refits the dialog. A list that would make the dialog larger
+// than the screen is shrunk to what the screen leaves for it. limit.y = -1 means no limit other than the screen.
 static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize limit)
 {
     dialog->Freeze();
@@ -785,16 +785,17 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
         if (wxSizer *sizer = child->GetSizer())
             sizer->SetSizeHints(child);
 
-    // The list only adds to the dialog height once the dialog is laid out and the list is not on a hidden page
+    // The list only adds to the dialog size once the dialog is laid out and the list is not on a hidden page
     bool counts_in_dialog = dialog->GetSizer() != nullptr;
     for (wxWindow *w = list; w && w != dialog; w = w->GetParent())
         counts_in_dialog = counts_in_dialog && w->IsShown();
 
-    const int max_dialog_height = wxGetDisplaySize().GetHeight() - dialog->FromDIP(112);
+    const wxSize max_dialog_size = wxGetDisplaySize() - dialog->FromDIP(wxSize(40, 112));
     if (limit.y < 0)
-        limit.y = max_dialog_height;
+        limit.y = max_dialog_size.y;
 
-    for (int pass = 0; pass < 2; ++pass) {
+    // Up to three passes: a scrollbar added for one direction takes room in the other
+    for (int pass = 0; pass < 3; ++pass) {
         // Room for a scrollbar is added only when that scrollbar will show
         wxSize size = list->GetSizer()->GetMinSize();
         if (size.y > limit.y) size.x += std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, list));
@@ -812,11 +813,12 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
         dialog->Layout();
         dialog->Fit();
 
-        // Too tall for the screen: give the list what the rest of the dialog leaves and size it once more
-        const int overflow = dialog->GetSize().GetHeight() - max_dialog_height;
-        if (!counts_in_dialog || overflow <= 0)
+        // Too large for the screen: give the list what the rest of the dialog leaves and size it once more
+        const wxSize overflow = dialog->GetSize() - max_dialog_size;
+        if (!counts_in_dialog || (overflow.x <= 0 && overflow.y <= 0))
             break;
-        limit.y = std::max(dialog->FromDIP(100), size.y - overflow);
+        if (overflow.x > 0) limit.x = std::max(dialog->FromDIP(300), size.x - overflow.x);
+        if (overflow.y > 0) limit.y = std::max(dialog->FromDIP(100), size.y - overflow.y);
     }
 
     dialog->Refresh();
