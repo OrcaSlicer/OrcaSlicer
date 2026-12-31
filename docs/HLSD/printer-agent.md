@@ -912,12 +912,12 @@ is higher. The agent reports the boolean as false once the printer no longer has
 `MoonrakerPrinterAgent` reads `min` from the heater's section of Klipper's configuration on connecting,
 since Klipper refuses a lower target.
 
-An agent for a printer with heated filament boxes whose target temperature is set directly, such as the
-Qidi Box, can report them in the optional `print.filament_box_heaters` array of
-`{ "id", "temp", "target", "max" }` objects, one per box, with integer values. The Device tab shows a
-temperature control for the first one below the chamber's while it is reported, and sends
-`{ "print": { "command": "set_filament_box_temp", "id": <id>, "temp": <target> } }`, where 0 turns the
-heater off. `QidiPrinterAgent` reports only the first Qidi Box.
+A Printer with heated filament boxes whose target temperature is set directly, such as the Qidi Box,
+reports them in the OPCP status field `print.filament_box_heaters` as `{ "id", "temp", "target", "max" }`
+objects, one per box, with integer values, and the Device tab sets a target with OPCP
+`print.set_filament_box_temp`. The Device tab shows a temperature control for the first one below the
+chamber's while it is reported; a target of 0 turns the heater off. `QidiPrinterAgent` reports only the
+first Qidi Box.
 
 An agent for a printer with several toolheads that are not a Bambu `DevExtderSystem`, such as a Klipper
 toolchanger, can report them in the optional `print.toolheads` object, which `DevAgentToolheads` parses

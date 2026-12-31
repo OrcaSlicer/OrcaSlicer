@@ -270,6 +270,14 @@ json set_chamber_temp(int sequence_id, int temp)
     return j;
 }
 
+json set_filament_box_temp(int sequence_id, int id, int temp)
+{
+    json j             = command("print", "set_filament_box_temp", sequence_id);
+    j["print"]["id"]   = id;
+    j["print"]["temp"] = temp;
+    return j;
+}
+
 json select_extruder(int sequence_id, int extruder_index)
 {
     json j                       = command("print", "select_extruder", sequence_id);

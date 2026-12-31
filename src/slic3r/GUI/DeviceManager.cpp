@@ -2158,12 +2158,7 @@ int MachineObject::command_set_chamber(int temp)
 
 int MachineObject::command_set_filament_box(int id, int temp)
 {
-    json j;
-    j["print"]["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
-    j["print"]["command"]     = "set_filament_box_temp";
-    j["print"]["id"]          = id;
-    j["print"]["temp"]        = temp;
-
+    json j = OPCP::print::set_filament_box_temp(MachineObject::m_sequence_id++, id, temp);
     return this->publish_json(j, 1);
 }
 

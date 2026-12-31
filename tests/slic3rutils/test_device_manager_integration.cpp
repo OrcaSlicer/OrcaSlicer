@@ -2086,6 +2086,7 @@ TEST_CASE("Each device-layer command publishes its established JSON", "[DeviceMa
         {"set_nozzle_temp", [](MachineObject& m) { return m.command_set_nozzle_new(1, 215); }, R"(1 {"print":{"command":"set_nozzle_temp","extruder_index":1,"sequence_id":"#","target_temp":215}})"},
         {"refresh_nozzle", [](MachineObject& m) { return m.command_refresh_nozzle(); }, R"(1 {"print":{"command":"refresh_nozzle","sequence_id":"#"}})", [](MachineObject& m) { report_capabilities(m, R"({"flags":{"support_refresh_nozzle":true}})"); }},
         {"set_ctt", [](MachineObject& m) { return m.command_set_chamber(45); }, R"(1 {"print":{"command":"set_ctt","ctt_val":45,"sequence_id":"#"}})"},
+        {"set_filament_box_temp", [](MachineObject& m) { return m.command_set_filament_box(0, 50); }, R"(1 {"print":{"command":"set_filament_box_temp","id":0,"sequence_id":"#","temp":50}})"},
         {"set_airflow cooling filter", [](MachineObject& m) {
              REQUIRE(m.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_airflow_control":true,"support_cooling_filter":true}}}})") == 0);
              REQUIRE(m.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"sequence_id":"1","device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling","manual_parts":[],"off_parts":[]},{"mode":"heating","manual_parts":[],"off_parts":[]}]}}}})") == 0);

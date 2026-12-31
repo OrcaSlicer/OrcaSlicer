@@ -76,6 +76,7 @@ TEST_CASE("A printer agent's filament box heaters are read from the status repor
     // An entry of the wrong shape is left out, without its neighbours
     const auto heaters = parse(R"({"filament_box_heaters": [
         {"id": 0, "temp": 27, "target": 50, "max": 65}, {"id": 1, "temp": 27, "target": 50}, 3,
+        {"id": -1, "temp": 32, "target": 0, "max": 60},
         {"id": 2, "temp": 30, "target": 0, "max": 70}]})");
     REQUIRE(heaters.size() == 2);
     CHECK(heaters[0].id == 0);

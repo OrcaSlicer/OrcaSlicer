@@ -213,7 +213,7 @@ public:
     static int speed_level_for_factor(double speed_factor);
     // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
     static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
-    // Whether the agent takes this command ("print.set_fan") at all, whatever the printer has.
+    // Whether the agent takes this command ("print.set_filament_box_temp") at all, whatever the printer has.
     bool supports_command(const std::string& /*dev_id*/, const std::string& command) const override
     {
         return (command == "print.set_filament_box_temp" && !filament_box_heaters().empty()) ||
