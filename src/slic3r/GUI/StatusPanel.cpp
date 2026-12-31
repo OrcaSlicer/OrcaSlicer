@@ -5616,6 +5616,9 @@ void StatusPanel::on_filament_extrusion_cali(wxCommandEvent &event)
 
 void StatusPanel::on_filament_edit(wxCommandEvent &event)
 {
+    // clicks can queue several edit events before the dialog opens
+    if (m_filament_setting_dlg && m_filament_setting_dlg->IsShown()) return;
+
     // update params
     if (!m_filament_setting_dlg) m_filament_setting_dlg = new AMSMaterialsSetting((wxWindow *) this, wxID_ANY);
 
@@ -5686,6 +5689,9 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
 
 void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 {
+    // clicks can queue several edit events before the dialog opens
+    if (m_filament_setting_dlg && m_filament_setting_dlg->IsShown()) return;
+
     // update params
     if (!m_filament_setting_dlg) m_filament_setting_dlg = new AMSMaterialsSetting((wxWindow*)this, wxID_ANY);
 
