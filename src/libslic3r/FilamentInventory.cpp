@@ -234,6 +234,17 @@ static bool within_color_cutoff(float dist)
     return dist == std::numeric_limits<float>::max() || dist <= kMaxFamilyColorDistance;
 }
 
+static bool feeds_toolhead(const PhysicalFilament& slot, int toolhead_1based)
+{
+    return toolhead_1based <= 0 || slot.extruder < 0 || slot.extruder + 1 == toolhead_1based;
+}
+
+bool slot_feeds_planned_toolhead(const PhysicalFilament& slot, int filament_1based, const std::vector<int>& planned_toolheads)
+{
+    return filament_1based < 1 || size_t(filament_1based) > planned_toolheads.size() ||
+           feeds_toolhead(slot, planned_toolheads[size_t(filament_1based) - 1]);
+}
+
 std::vector<int> auto_map_filaments(const std::vector<ProjectFilamentInfo>& project, const FilamentInventory& inventory)
 {
     std::vector<int> result(project.size(), -1);
@@ -245,7 +256,7 @@ std::vector<int> auto_map_filaments(const std::vector<ProjectFilamentInfo>& proj
             const PhysicalFilament* best        = nullptr;
             bool                    best_vendor = false;
             for (const PhysicalFilament& pf : inventory.slots) {
-                if (pf.empty())
+                if (pf.empty() || !feeds_toolhead(pf, project[i].toolhead))
                     continue;
                 const float dist = auto_map_color_distance(project[i].color, pf.color);
                 if (!eligible(pf, dist))
@@ -303,7 +314,8 @@ std::vector<int> compute_physical_map_proposal(
     const std::vector<std::string>& filament_vendors,
     const std::vector<std::string>& filament_presets,
     const std::vector<int>&         plate_filaments,
-    const FilamentInventory&        inventory)
+    const FilamentInventory&        inventory,
+    const std::vector<int>&         planned_toolheads)
 {
     std::vector<ProjectFilamentInfo> project(filament_colors.size());
     for (size_t i = 0; i < project.size(); ++i) {
@@ -311,6 +323,7 @@ std::vector<int> compute_physical_map_proposal(
         project[i].type   = i < filament_types.size() ? filament_types[i] : std::string();
         project[i].vendor = i < filament_vendors.size() ? filament_vendors[i] : std::string();
         project[i].preset = i < filament_presets.size() ? filament_presets[i] : std::string();
+        project[i].toolhead = i < planned_toolheads.size() ? planned_toolheads[i] : 0;
     }
     const std::vector<int> auto_result = auto_map_filaments(project, inventory);
 

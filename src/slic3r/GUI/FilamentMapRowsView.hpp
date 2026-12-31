@@ -31,12 +31,13 @@ class ThumbnailPanel;
 class FilamentMapRowsView : public wxPanel
 {
 public:
-    // plate_filaments: 1-based ids. on_state_changed(all rows assigned) fires on every change; the
+    // plate_filaments: 1-based ids. planned_toolheads: see slot_feeds_planned_toolhead(). on_state_changed(all rows assigned) fires on every change; the
     // best size changes with it.
     FilamentMapRowsView(wxWindow*                 parent,
                         const std::vector<int>&   plate_filaments,
                         const FilamentInventory&  inventory,
                         size_t                    tool_count,
+                        const std::vector<int>&   planned_toolheads,
                         std::function<void(bool)> on_state_changed);
 
     // Call once, on OK; also records the picks as loaded filaments if the offer was accepted.
@@ -69,6 +70,7 @@ private:
     std::vector<int>         m_plate_filaments;
     FilamentInventory        m_inventory;
     size_t                   m_tool_count{0};
+    std::vector<int>         m_planned_toolheads;
 
     std::vector<int>         m_filament_map;
     std::vector<std::string> m_filament_color;
@@ -88,6 +90,7 @@ public:
                           const std::vector<int>&  plate_filaments,
                           const FilamentInventory& inventory,
                           size_t                   tool_count,
+                          const std::vector<int>&  planned_toolheads,
                           const wxString&          title);
 
     // Valid after wxID_OK.
@@ -100,7 +103,11 @@ private:
 
 // Orca: send-time mapping proposed from the inventory alone, ignoring stored maps.
 // std::nullopt means the user cancelled and the send must abort.
-std::optional<std::vector<int>> collect_device_map_table_for_send(wxWindow* parent, const std::vector<int>& plate_filaments, const wxString& title);
+std::optional<std::vector<int>> collect_device_map_table_for_send(wxWindow* parent, const std::vector<int>& plate_filaments,
+                                                                  const std::vector<int>& planned_toolheads, const wxString& title);
+
+// Shown where the printer no longer holds the plate's filaments on the toolheads it was sliced for.
+wxString printer_filaments_changed_message();
 
 // Orca: re-keys per-project-slot picks onto the g-code's emitted tool numbers, using the
 // compaction the plate was sliced with. Only tools up to the highest one the plate prints are keyed.

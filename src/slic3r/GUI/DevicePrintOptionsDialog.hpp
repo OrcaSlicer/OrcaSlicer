@@ -24,6 +24,7 @@ class DevicePrintOptionsDialog : public PrintHostSendDialog
 {
 public:
     // plate_filaments: 1-based used filament ids for the plate; empty when there is nothing to map.
+    // planned_toolheads: Print::planned_toolheads() of the plate.
     // mapping_undeliverable_reason: non-empty when the host cannot deliver a filament map; Print is
     //   then disabled and the reason shown.
     DevicePrintOptionsDialog(const boost::filesystem::path& path,
@@ -35,6 +36,7 @@ public:
                              DevicePrintSpec                spec,
                              std::string                    printer_preset_name,
                              std::vector<int>               plate_filaments,
+                             std::vector<int>               planned_toolheads,
                              wxString                       mapping_undeliverable_reason);
 
     void init() override;
@@ -51,6 +53,7 @@ private:
     DevicePrintSpec  m_spec;
     std::string      m_printer_preset_name;
     std::vector<int> m_plate_filaments;
+    std::vector<int> m_planned_toolheads;
     wxString         m_mapping_undeliverable_reason;
 
     std::map<std::string, std::string> m_options;

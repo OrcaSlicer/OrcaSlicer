@@ -39,11 +39,13 @@ DevicePrintOptionsDialog::DevicePrintOptionsDialog(const boost::filesystem::path
                                                    DevicePrintSpec                spec,
                                                    std::string                    printer_preset_name,
                                                    std::vector<int>               plate_filaments,
+                                                   std::vector<int>               planned_toolheads,
                                                    wxString                       mapping_undeliverable_reason)
     : PrintHostSendDialog(path, post_actions, groups, storage_paths, storage_names, switch_to_device_tab)
     , m_spec(std::move(spec))
     , m_printer_preset_name(std::move(printer_preset_name))
     , m_plate_filaments(std::move(plate_filaments))
+    , m_planned_toolheads(std::move(planned_toolheads))
     , m_mapping_undeliverable_reason(std::move(mapping_undeliverable_reason))
 {}
 
@@ -61,7 +63,7 @@ void DevicePrintOptionsDialog::init()
 
         content_sizer->AddSpacer(VERT_SPACING);
         m_rows_view = new FilamentMapRowsView(this, m_plate_filaments, live_inventory,
-                                              addressable_tool_count_of(active_printer_session().profile()),
+                                              addressable_tool_count_of(active_printer_session().profile()), m_planned_toolheads,
                                               [this](bool all_assigned) {
                                                   if (m_print_btn)
                                                       m_print_btn->Enable(all_assigned && m_mapping_undeliverable_reason.IsEmpty());

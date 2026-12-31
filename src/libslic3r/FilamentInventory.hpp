@@ -81,14 +81,15 @@ bool inventory_all_unset(const FilamentInventory& inv);
 bool type_compatible(const std::string& project_type, const std::string& slot_type);
 
 // The mapping dialog's proposal, one entry per plate_filaments entry: the physical filament id
-// auto_map_filaments picks for it, 0 when none.
+// auto_map_filaments picks for it, 0 when none. planned_toolheads: see slot_feeds_planned_toolhead.
 std::vector<int> compute_physical_map_proposal(
     const std::vector<std::string>& filament_colors,
     const std::vector<std::string>& filament_types,
     const std::vector<std::string>& filament_vendors,
     const std::vector<std::string>& filament_presets,
     const std::vector<int>&         plate_filaments,
-    const FilamentInventory&        inventory);
+    const FilamentInventory&        inventory,
+    const std::vector<int>&         planned_toolheads = {});
 
 struct ProjectFilamentInfo
 {
@@ -96,7 +97,13 @@ struct ProjectFilamentInfo
     std::string color;  // "#RRGGBB" or "#RRGGBBAA"; empty = unknown
     std::string vendor;
     std::string preset; // exact filament preset name; empty = unknown
+    int         toolhead = 0; // 1-based toolhead the slot must feed; 0 = any
 };
+
+// Whether filament_1based may print from `slot`. planned_toolheads: the 1-based toolhead each project
+// filament is sliced for (Print::planned_toolheads()); a slot of another toolhead would print with a
+// nozzle, and swap filament with a flush, the slice did not plan for. A filament or slot with no known toolhead passes.
+bool slot_feeds_planned_toolhead(const PhysicalFilament& slot, int filament_1based, const std::vector<int>& planned_toolheads);
 
 // The physical id per project filament, -1 when unresolved. Resolves each by priority: (1) the
 // color-nearest slot with the same preset; (2) the color-nearest type_compatible slot, tie-broken by

@@ -148,7 +148,8 @@ namespace Slic3r
         }
     }
 
-    int DevMappingUtil::ams_filament_mapping(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::vector<FilamentInfo>& result, std::vector<bool> map_opt, std::vector<int> exclude_id, bool nozzle_has_ams_then_ignore_ext)
+    int DevMappingUtil::ams_filament_mapping(const MachineObject* obj, const std::vector<FilamentInfo>& filaments, std::vector<FilamentInfo>& result, std::vector<bool> map_opt, std::vector<int> exclude_id, bool nozzle_has_ams_then_ignore_ext,
+                                             const std::vector<int>& planned_toolheads)
     {
         if (filaments.empty())
             return -1;
@@ -156,6 +157,7 @@ namespace Slic3r
         /////////////////////////
         // Step 1: collect filaments in machine
         std::map<int, FilamentInfo> tray_filaments; // tray_index : tray_color
+        std::map<int, int> tray_toolheads; // tray_index : 1-based toolhead, where the printer reports it
         bool  left_nozzle_has_ams = false, right_nozzle_has_ams = false;
 
         const auto& ams_list = obj->GetFilaSystem()->GetAmsList();
@@ -204,6 +206,8 @@ namespace Slic3r
                     if (tray_index == exclude_id[i])
                         continue;
                 }
+                if (tray->second->extruder >= 0)
+                    tray_toolheads[tray_index] = tray->second->extruder + 1;
                 // push
                 FilamentInfo info;
                 if (tray->second->is_tray_info_ready())
@@ -292,6 +296,12 @@ namespace Slic3r
                     if (c.Alpha() != tray_c.Alpha())
                         val.distance = 999999;
                     val.is_type_match = true;
+                }
+                const int planned = filaments[i].id >= 0 && size_t(filaments[i].id) < planned_toolheads.size() ? planned_toolheads[filaments[i].id] : 0;
+                if (const auto fed = tray_toolheads.find(tray->first); planned > 0 && fed != tray_toolheads.end() && fed->second != planned)
+                {
+                    val.distance = 999999;
+                    val.is_type_match = false;
                 }
                 ::sprintf(buffer, "  %6.0f", val.distance);
                 line += std::string(buffer);

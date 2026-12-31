@@ -29,7 +29,8 @@ public:
                          const std::vector<std::string> &filament_names,
                          const std::vector<int>         &plate_filaments,
                          const FilamentInventory        &inventory,
-                         size_t                          tool_count);
+                         size_t                          tool_count,
+                         const std::vector<int>         &planned_toolheads);
 
     // proposal: per plate filament, the physical id (0 = unassigned). Proposed rows get the
     // auto-matched badge. Fires no wxEVT_INVALID_MANUAL_MAP.
@@ -82,6 +83,7 @@ private:
     // One option per tool: the inventory's slots, padded with empty ones up to the tool count.
     std::vector<SlotGridSlot> m_options;
     std::vector<int>          m_option_ids; // physical id per option, 0 = nothing recorded
+    std::vector<int>          m_planned_toolheads; // see slot_feeds_planned_toolhead()
     // The inventory records nothing, so rows pick bare tools (see inventory_all_unset).
     bool                      m_bootstrap_mode{false};
     size_t                    m_filament_count;

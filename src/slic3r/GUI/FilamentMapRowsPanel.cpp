@@ -117,9 +117,11 @@ FilamentMapRowsPanel::FilamentMapRowsPanel(wxWindow                       *paren
                                            const std::vector<std::string> &filament_names,
                                            const std::vector<int>         &plate_filaments,
                                            const FilamentInventory        &inventory,
-                                           size_t                          tool_count)
+                                           size_t                          tool_count,
+                                           const std::vector<int>         &planned_toolheads)
     : wxPanel(parent)
     , m_filament_types(filament_types)
+    , m_planned_toolheads(planned_toolheads)
     , m_filament_count(filament_colors.size())
     , m_tool_count(tool_count)
 {
@@ -209,6 +211,14 @@ std::vector<SlotGridSlot> FilamentMapRowsPanel::PickerRows(const Row &row, bool 
     std::vector<SlotGridSlot> rows = m_options;
     for (size_t i = 0; i < rows.size(); ++i) {
         SlotGridSlot     &r         = rows[i];
+        PhysicalFilament  slot;
+        slot.extruder = r.extruder;
+        if (!slot_feeds_planned_toolhead(slot, row.filament_id, m_planned_toolheads)) {
+            r.disabled = true;
+            r.checked  = (int) i == row.selected_index;
+            r.tooltip  = _L("This slot feeds another toolhead than the one the plate is sliced for.");
+            continue;
+        }
         const std::string slot_type = into_u8(r.type);
         r.checked  = (int) i == row.selected_index;
         r.disabled = !allow_bare_pick && m_option_ids[i] <= 0;

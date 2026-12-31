@@ -39,6 +39,7 @@
 #include "format.hpp"
 #include "ActivePrinterSession.hpp"
 #include "FilamentMapRowsView.hpp"        // collect_device_map_table_for_send (device-owned mapping)
+#include "FilamentInventoryStore.hpp"
 #include "SlotGridPanel.hpp"
 #include "libslic3r/PrintConfig.hpp"      // FilamentMappingProtocol
 
@@ -1195,10 +1196,25 @@ void print_ams_mapping_result(std::vector<FilamentInfo>& result)
     }
 }
 
+std::vector<int> SelectMachineDialog::planned_toolheads(MachineObject *obj_) const
+{
+    if (m_print_type != PrintFromType::FROM_NORMAL || !obj_ || !obj_->GetFilaSystem() || !obj_->GetFilaSystem()->IsAllToolchanger())
+        return {};
+    PartPlate   *plate = m_plater->get_partplate_list().get_curr_plate();
+    const Print *print = plate != nullptr ? plate->fff_print() : nullptr;
+    return print != nullptr ? print->planned_toolheads() : std::vector<int>();
+}
+
 bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
 {
     if (!obj_) return false;
     if (!obj_->HasAms()) { use_ams = false;} /*STUDIO-11971*/
+    // The slot picker and the check at send read the stored inventory; match from the same report.
+    if (m_print_type == PrintFromType::FROM_NORMAL && obj_ == active_printer_session().live_machine() && obj_->GetFilaSystem() &&
+        obj_->GetFilaSystem()->IsAllToolchanger()) {
+        FilamentInventories store;
+        sync_filament_inventory_from_printer(store, load_active_printer_inventory(store), /*fetch=*/false);
+    }
     obj_->get_ams_colors(m_cur_colors_in_thumbnail);
     // try color and type mapping
 
@@ -1296,7 +1312,8 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
             map_opt[1] = false;
             map_opt[3] = true;
         }
-        filament_result = DevMappingUtil::ams_filament_mapping(obj_, m_filaments, m_ams_mapping_result, map_opt);
+        // A toolchanger's slot has to feed the toolhead the plate is sliced for.
+        filament_result = DevMappingUtil::ams_filament_mapping(obj_, m_filaments, m_ams_mapping_result, map_opt, {}, false, planned_toolheads(obj_));
         //auto_supply_with_ext(obj_->vt_slot);
     }
 
@@ -3924,8 +3941,25 @@ void SelectMachineDialog::on_send_print()
                 m_status_bar->set_status_text(_L("Pick a printer slot for every filament on this plate."));
                 return;
             }
+            // A fresh report: spools may have moved, or lanes been rewired, since the slots were picked.
+            FilamentInventories     store;
+            FilamentInventory      &inventory = load_active_printer_inventory(store);
+            const FilamentInventory picked_from = inventory;
+            sync_filament_inventory_from_printer(store, inventory);
+            const std::vector<int> planned = part_plate->fff_print() ? part_plate->fff_print()->planned_toolheads() : std::vector<int>();
+            for (int filament : plate_filaments) {
+                const size_t slot = size_t(device_map_table[filament - 1] - 1);
+                const bool   same_spool = slot < inventory.slots.size() && slot < picked_from.slots.size() &&
+                                        inventory.slots[slot].type == picked_from.slots[slot].type && inventory.slots[slot].color == picked_from.slots[slot].color;
+                if (!same_spool || !slot_feeds_planned_toolhead(inventory.slots[slot], filament, planned)) {
+                    m_status_bar->set_status_text(printer_filaments_changed_message());
+                    return;
+                }
+            }
         } else {
-            auto picked = collect_device_map_table_for_send(this, plate_filaments, _L("Map filaments to tools"));
+            auto picked = collect_device_map_table_for_send(this, plate_filaments,
+                                                            part_plate && part_plate->fff_print() ? part_plate->fff_print()->planned_toolheads() : std::vector<int>(),
+                                                            _L("Map filaments to tools"));
             if (!picked.has_value()) {
                 BOOST_LOG_TRIVIAL(info) << "print_job: filament map dialog canceled for send";
                 m_status_bar->set_status_text(task_canceled_text);
@@ -6170,7 +6204,7 @@ void SelectMachineDialog::reset_and_sync_ams_list()
                 for (const FilamentInfo &f : m_ams_mapping_result)
                     if (f.id == extruder)
                         current_slot = f.tray_id;
-                m_slot_picker->PopupForFilament(this, item, extruder, current_slot);
+                m_slot_picker->PopupForFilament(this, item, extruder, current_slot, planned_toolheads(obj_));
                 return;
             }
             m_mapping_popup.set_show_type(get_filament_mapping_show_type(obj_, extruder));

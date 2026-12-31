@@ -512,3 +512,19 @@ TEST_CASE("type_compatible matches exact types and small families only", "[Filam
     CHECK_FALSE(type_compatible("", "PLA"));
     CHECK_FALSE(type_compatible("PLA", ""));
 }
+
+TEST_CASE("Where lanes fix the toolheads, auto-map stays on the toolhead a filament is sliced for", "[FilamentInventory][AutoMap]") {
+    FilamentInventory inv;
+    inv.slots = {{1, "#FF0000", "PLA"}, {2, "#0000FF", "PLA"}, {3, "#FF0000", "PLA"}, {4, "#0000FF", "PLA"}};
+    for (size_t i = 0; i < inv.slots.size(); ++i)
+        inv.slots[i].extruder = int(i) / 2; // lanes 1-2 feed toolhead 1, lanes 3-4 toolhead 2
+    const std::vector<std::string> colors(4, "#FF0000"), types(4, "PLA");
+
+    CHECK(compute_physical_map_proposal(colors, types, {}, {}, {1, 4}, inv, {1, 1, 2, 2}) == std::vector<int>{1, 3});
+    // Without a plan the nearest colour wins wherever it is.
+    CHECK(compute_physical_map_proposal(colors, types, {}, {}, {1, 4}, inv) == std::vector<int>{1, 1});
+
+    CHECK_FALSE(slot_feeds_planned_toolhead(inv.slots[0], 4, {1, 1, 2, 2}));
+    CHECK(slot_feeds_planned_toolhead(inv.slots[3], 4, {1, 1, 2, 2}));
+    CHECK(slot_feeds_planned_toolhead(PhysicalFilament(), 4, {1, 1, 2, 2})); // unknown toolhead
+}

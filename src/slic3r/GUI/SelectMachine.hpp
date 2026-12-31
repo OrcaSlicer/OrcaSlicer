@@ -541,6 +541,8 @@ public:
     void set_print_type(PrintFromType type) {m_print_type = type;};
     bool Show(bool show) override;
     void show_init();
+    // Print::planned_toolheads() of the current plate, where obj_ reports the toolhead of each slot.
+    std::vector<int> planned_toolheads(MachineObject *obj_) const;
     bool do_ams_mapping(MachineObject *obj_,bool use_ams);
     bool get_ams_mapping_result(std::string& mapping_array_str, std::string& mapping_array_str2, std::string& ams_mapping_info) const;
     bool build_nozzles_info(std::string& nozzles_info);

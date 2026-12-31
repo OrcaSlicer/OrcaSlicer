@@ -465,7 +465,8 @@ void SlotPickPopup::PopupBelow(wxWindow* anchor)
     });
 }
 
-void SlotPickPopup::PopupForFilament(wxWindow* owner, wxWindow* anchor, int filament_id, int current_slot)
+void SlotPickPopup::PopupForFilament(wxWindow* owner, wxWindow* anchor, int filament_id, int current_slot,
+                                     const std::vector<int>& planned_toolheads)
 {
     if (IsShown())
         return;
@@ -476,6 +477,10 @@ void SlotPickPopup::PopupForFilament(wxWindow* owner, wxWindow* anchor, int fila
         // Slot i == global tray i (build_ams_payload).
         rows[i].disabled = rows[i].empty;
         rows[i].checked  = int(i) == current_slot;
+        if (i < inventory.slots.size() && !slot_feeds_planned_toolhead(inventory.slots[i], filament_id + 1, planned_toolheads)) {
+            rows[i].disabled = true;
+            rows[i].tooltip  = _L("This slot feeds another toolhead than the one the plate is sliced for.");
+        }
     }
     const std::vector<PhysicalFilament> slots = inventory.slots;
     Rebuild(rows, [owner, filament_id, slots](size_t i) {

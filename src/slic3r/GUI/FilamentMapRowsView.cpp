@@ -52,11 +52,13 @@ FilamentMapRowsView::FilamentMapRowsView(wxWindow                 *parent,
                                          const std::vector<int>   &plate_filaments,
                                          const FilamentInventory  &inventory,
                                          size_t                    tool_count,
+                                         const std::vector<int>   &planned_toolheads,
                                          std::function<void(bool)> on_state_changed)
     : wxPanel(parent, wxID_ANY)
     , m_plate_filaments(plate_filaments)
     , m_inventory(inventory)
     , m_tool_count(tool_count)
+    , m_planned_toolheads(planned_toolheads)
     , m_on_state_changed(std::move(on_state_changed))
 {
     SetBackgroundColour(*wxWHITE);
@@ -74,9 +76,9 @@ FilamentMapRowsView::FilamentMapRowsView(wxWindow                 *parent,
 
     m_inventory_was_all_unset = inventory_all_unset(m_inventory);
     m_rows_panel = new FilamentMapRowsPanel(this, m_filament_color, m_filament_type, m_filament_names, m_plate_filaments,
-                                            m_inventory, m_tool_count);
+                                            m_inventory, m_tool_count, m_planned_toolheads);
     m_rows_panel->ApplyProposal(compute_physical_map_proposal(m_filament_color, m_filament_type, m_filament_vendor,
-                                                              m_filament_preset, m_plate_filaments, m_inventory));
+                                                              m_filament_preset, m_plate_filaments, m_inventory, m_planned_toolheads));
     m_rows_panel->Bind(wxEVT_INVALID_MANUAL_MAP, [this](wxCommandEvent &event) {
         seed_status();
         event.Skip();
@@ -220,6 +222,10 @@ void FilamentMapRowsView::update_mismatch_warning()
         if (id > 0) ++counts[id];
 
     wxString warning;
+    for (int f : m_plate_filaments)
+        if (!m_inventory_was_all_unset && size_t(f) <= m_planned_toolheads.size() && m_planned_toolheads[f - 1] > 0 &&
+            size_t(f) <= physical_map.size() && physical_map[f - 1] <= 0)
+            warning = printer_filaments_changed_message();
     for (size_t i = 0; i < physical_map.size() && warning.empty(); ++i) {
         int id = physical_map[i];
         if (id <= 0 || counts[id] < 2) continue;
@@ -318,7 +324,7 @@ void FilamentMapRowsView::update_preview()
 void FilamentMapRowsView::apply_automatic()
 {
     m_rows_panel->ApplyProposal(compute_physical_map_proposal(m_filament_color, m_filament_type, m_filament_vendor,
-                                                              m_filament_preset, m_plate_filaments, m_inventory));
+                                                              m_filament_preset, m_plate_filaments, m_inventory, m_planned_toolheads));
     seed_status();
 }
 
@@ -354,6 +360,7 @@ FilamentMapRowsDialog::FilamentMapRowsDialog(wxWindow                *parent,
                                              const std::vector<int>  &plate_filaments,
                                              const FilamentInventory &inventory,
                                              size_t                   tool_count,
+                                             const std::vector<int>  &planned_toolheads,
                                              const wxString          &title)
     : wxDialog(parent, wxID_ANY, title, wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
 {
@@ -364,7 +371,7 @@ FilamentMapRowsDialog::FilamentMapRowsDialog(wxWindow                *parent,
     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
     main_sizer->AddSpacer(FromDIP(20));
 
-    m_view = new FilamentMapRowsView(this, plate_filaments, inventory, tool_count, [this](bool all_assigned) {
+    m_view = new FilamentMapRowsView(this, plate_filaments, inventory, tool_count, planned_toolheads, [this](bool all_assigned) {
         if (m_ok_btn)
             m_ok_btn->Enable(all_assigned);
         Layout();
@@ -393,16 +400,23 @@ FilamentMapRowsDialog::FilamentMapRowsDialog(wxWindow                *parent,
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
-std::optional<std::vector<int>> collect_device_map_table_for_send(wxWindow* parent, const std::vector<int>& plate_filaments, const wxString& title)
+std::optional<std::vector<int>> collect_device_map_table_for_send(wxWindow* parent, const std::vector<int>& plate_filaments,
+                                                                  const std::vector<int>& planned_toolheads, const wxString& title)
 {
     FilamentInventories     store;
     const size_t            tool_count = addressable_tool_count_of(active_printer_session().profile());
-    const FilamentInventory inventory  = load_active_printer_inventory(store);
+    FilamentInventory&      inventory  = load_active_printer_inventory(store);
+    sync_filament_inventory_from_printer(store, inventory);
 
-    FilamentMapRowsDialog dlg(parent, plate_filaments, inventory, tool_count, title);
+    FilamentMapRowsDialog dlg(parent, plate_filaments, inventory, tool_count, planned_toolheads, title);
     if (dlg.ShowModal() != wxID_OK)
         return std::nullopt;
     return dlg.GetFilamentMaps();
+}
+
+wxString printer_filaments_changed_message()
+{
+    return _L("The printer's filaments have changed since this plate was sliced. Sync filaments and slice again.");
 }
 
 std::vector<int> device_wire_filament_map(const FilamentCompaction& compaction, const std::vector<int>& filaments_1based,

@@ -21387,6 +21387,8 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool up
         const int  device_plate_idx  = plate_idx == PLATE_ALL_IDX ? get_partplate_list().get_curr_plate_index() : resolved_plate_idx;
         PartPlate* device_plate      = get_partplate_list().get_plate(device_plate_idx);
         const std::vector<int> device_plate_filaments = device_plate ? device_plate->get_device_filaments() : std::vector<int>();
+        const std::vector<int> device_planned_toolheads = device_plate && device_plate->fff_print() ?
+                                                              device_plate->fff_print()->planned_toolheads() : std::vector<int>();
 
         std::unique_ptr<PrintHostSendDialog> pDlg;
         DevicePrintOptionsDialog*            device_dlg = nullptr;
@@ -21402,7 +21404,7 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn, bool up
                                                                     config->get_bool("open_device_tab_post_upload"),
                                                                     device_spec,
                                                                     preset_bundle->printers.get_edited_preset().name,
-                                                                    device_plate_filaments, undeliverable);
+                                                                    device_plate_filaments, device_planned_toolheads, undeliverable);
             device_dlg = owned.get();
             pDlg       = std::move(owned);
         } else if (host_type == htElegooLink) {
