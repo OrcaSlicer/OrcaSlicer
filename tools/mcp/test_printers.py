@@ -404,8 +404,7 @@ def create_nozzle(client, printer, diameter, vendor, templates):
     # Loads the vendor's profiles, which can outlast the call.
     run(client, "widget_set_value", target={"ref": widgets(r"\[(\w+)\] combo", dialog)[0]}, value=vendor)
     for name in templates:
-        box = widgets(rf"\[(\w+)\] toggle .*name={re.escape(name)} \[", dialog)[0]
-        client.call("widget_set_value", target={"ref": box}, value=True)
+        client.call("widget_set_value", target={"name": name, "within": dialog}, value=True)
     client.call("widget_click", target={"label": "Create", "within": dialog})
 
     def created():
