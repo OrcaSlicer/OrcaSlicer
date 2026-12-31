@@ -1927,8 +1927,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             // wrote -- physical, translated by GCodeWriter::set_temperature -- not the logical
             // id the temperature lookups above use. Matching on the logical id would leave the
             // blocking M109 in place and silently defeat the tower interface temperature.
-            // (The sibling scan further down reads WipeTower2 output, whose set_extruder_temp
-            // emits no T at all, so it is deliberately left alone.)
+            // The sibling scan below also uses physical heater ids for WipeTower2 output.
             const int heater_id = imex_physical_heater_for(
                 gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
             const std::string t_token = " T" + std::to_string(heater_id);
@@ -1985,7 +1984,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         }
 
         if (toolchange_temp_override > 0 && interface_temp > 0) {
-            const std::string t_token = " T" + std::to_string(new_extruder_id);
+            const int heater_id = imex_physical_heater_for(
+                gcodegen.config().is_imex.value, gcodegen.config().physical_extruder_map, new_extruder_id);
+            const std::string t_token = " T" + std::to_string(heater_id);
             std::string out;
             out.reserve(tcr_rotated_gcode.size());
             size_t pos = 0;
@@ -9895,7 +9896,7 @@ static float overhang_fan_overlap_threshold(int overhang_fan_threshold)
 
 static bool overhang_fan_active(float overlap, int overhang_fan_threshold, ExtrusionRole role)
 {
-    if (role == erBridgeInfill || role == erOverhangPerimeter)
+    if (role == erOverhangPerimeter)
         return true;
     if (overhang_fan_threshold == Overhang_threshold_none)
         return is_external_perimeter(role);
@@ -10566,8 +10567,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     const bool need_overhang_detection = NOZZLE_CONFIG(enable_overhang_speed) ||
         (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers);
 
-    if (need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() &&
-        (is_bridge(path.role()) || is_perimeter(path.role()))) {
+    // ORCA: Only walls are overhangs. Bridge infill spans a gap between its anchors at the bridge speed, so its lines are
+    // not measured against the layer below, which would split them and slow them down wherever they pass near its edge.
+    if (need_overhang_detection && !path_on_first_layer && !object_layer_over_raft() && is_perimeter(path.role())) {
             const double ref_speed = overhang_ref_speed();
             
             // Keep the legacy curve intact when mild-overhang slowdown is disabled.
@@ -10584,8 +10586,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                  overhang_speed(NOZZLE_CONFIG(overhang_4_4_speed)),
                  FloatOrPercent{FEATURE_SPEED(bridge, _mm3_per_mm), false}});
             const bool slow_curled_perimeters = NOZZLE_CONFIG(slowdown_for_curled_perimeters);
-            // Bridge infill keeps the bridge speed for its fully unsupported middle.
-            if (slow_curled_perimeters && path.role() != erBridgeInfill)
+            if (slow_curled_perimeters)
                 dynamic_overhang_speeds.values.back() = dynamic_overhang_speeds.values[4];
 
             const double mild_overhang_speed = NOZZLE_CONFIG(overhang_0_4_speed).get_abs_value(ref_speed);
@@ -10598,16 +10599,15 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             }
 
             // ORCA: Lets the path be split where the overhang fan switches, not only where the speed changes.
-            // Bridges and overhang perimeters are cooled regardless of overlap.
+            // Overhang perimeters are cooled regardless of overlap.
             float fan_overlap_threshold = -1.f;
-            if (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erBridgeInfill &&
-                path.role() != erOverhangPerimeter)
+            if (FILAMENT_CONFIG(enable_overhang_bridge_fan) && m_enable_cooling_markers && path.role() != erOverhangPerimeter)
                 fan_overlap_threshold = overhang_fan_overlap_threshold(FILAMENT_CONFIG(overhang_fan_threshold));
 
             // ORCA: Overhang speeds above the wall speed only speed up when the user allows it, so profiles and projects
             // that set them keep printing at the wall speed. Only paths printed at the wall speed itself are sped up:
             // scarf seams, and walls whose speed small perimeters, slow-down layers or resonance avoidance changed, keep
-            // the speed those settings chose. The estimator leaves bridges and overhang walls at their own speed.
+            // the speed those settings chose. The estimator leaves overhang walls at their own speed.
             const bool allow_speedup = NOZZLE_CONFIG(enable_overhang_speed) && NOZZLE_CONFIG(allow_overhang_speedup) &&
                 sloped == nullptr && std::abs(speed - ref_speed) <= EPSILON;
             const double volumetric_speed = max_volumetric_speed > 0 ? max_volumetric_speed / _mm3_per_mm :

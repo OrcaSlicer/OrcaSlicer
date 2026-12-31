@@ -4,6 +4,9 @@
 ///|/
 #include "ViewerImpl.hpp"
 #include "../include/GCodeInputData.hpp"
+#ifndef ENABLE_OPENGL_ES
+#include "SegmentCulling.hpp"
+#endif // ENABLE_OPENGL_ES
 #include "Shaders.hpp"
 #include "ShadersES.hpp"
 #include "OpenGLUtils.hpp"
@@ -302,6 +305,7 @@ static void delete_buffers(unsigned int& id)
 // ORCA: the opaque depth, then the accumulated colors of the translucent segments, see render_translucent().
 // Past the units render_segments() and the shadow map take.
 static constexpr int TRANSLUCENT_TEXTURE_UNIT = 5;
+#endif // ENABLE_OPENGL_ES
 
 // ORCA: the source with a #define after its #version line
 static std::string with_define(const char* source, const char* define)
@@ -310,7 +314,6 @@ static std::string with_define(const char* source, const char* define)
     const size_t body = src.find('\n') + 1;
     return src.substr(0, body) + "#define " + define + "\n" + src.substr(body);
 }
-#endif // ENABLE_OPENGL_ES
 
 static const std::array<Color, size_t(EGCodeExtrusionRole::COUNT)> DEFAULT_EXTRUSION_ROLES_COLORS = { {
     { 230, 179, 179 }, // None
@@ -787,6 +790,26 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
     clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
 }
 
+void ViewerImpl::ShadedSegmentsUniforms::init(unsigned int shader_id)
+{
+    SegmentsUniforms::init(shader_id);
+    shadow_map       = glGetUniformLocation(shader_id, "shadow_map");
+    shadow_light_vp  = glGetUniformLocation(shader_id, "shadow_light_vp");
+    shadow_intensity = glGetUniformLocation(shader_id, "shadow_intensity");
+    shadow_map_texel = glGetUniformLocation(shader_id, "shadow_map_texel");
+    exposure         = glGetUniformLocation(shader_id, "exposure");
+    saturation       = glGetUniformLocation(shader_id, "saturation");
+    light_top_dir    = glGetUniformLocation(shader_id, "light_top_dir");
+    gloss            = glGetUniformLocation(shader_id, "gloss_strength");
+    layer_colors.init(shader_id);
+#ifndef ENABLE_OPENGL_ES
+    oit_pass        = glGetUniformLocation(shader_id, "oit_pass");
+    opaque_depth    = glGetUniformLocation(shader_id, "opaque_depth");
+    front_depth     = glGetUniformLocation(shader_id, "front_depth");
+    oit_depth_range = glGetUniformLocation(shader_id, "oit_depth_range");
+#endif // ENABLE_OPENGL_ES
+}
+
 void ViewerImpl::init(const std::string& opengl_context_version)
 {
     if (m_initialized)
@@ -805,14 +828,17 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     }
 
     // segments shader
+    // ORCA: section view - a separate program, as writing gl_FragDepth turns off the early depth test
 #ifdef ENABLE_OPENGL_ES
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader_ES, Segments_Fragment_Shader_ES);
+    const std::string section_vs = with_define(Segments_Vertex_Shader_ES, "SECTION_VIEW");
+    const std::string section_fs = with_define(Segments_Fragment_Shader_ES, "SECTION_VIEW");
+    m_segments_section_shader_id = init_shader("segments_section", section_vs.c_str(), section_fs.c_str());
 #else
     m_segments_shader_id = init_shader("segments", Segments_Vertex_Shader, Segments_Fragment_Shader, { "fragment_color", "oit_reveal", "oit_front" });
-    m_uni_segments_oit_pass_id        = glGetUniformLocation(m_segments_shader_id, "oit_pass");
-    m_uni_segments_opaque_depth_id    = glGetUniformLocation(m_segments_shader_id, "opaque_depth");
-    m_uni_segments_front_depth_id     = glGetUniformLocation(m_segments_shader_id, "front_depth");
-    m_uni_segments_oit_depth_range_id = glGetUniformLocation(m_segments_shader_id, "oit_depth_range");
+    const std::string section_vs = with_define(Segments_Vertex_Shader, "SECTION_VIEW");
+    const std::string section_fs = with_define(Segments_Fragment_Shader, "SECTION_VIEW");
+    m_segments_section_shader_id = init_shader("segments_section", section_vs.c_str(), section_fs.c_str(), { "fragment_color", "oit_reveal", "oit_front" });
     m_translucent_composite_shader_id = init_shader("translucent_composite", Translucent_Composite_Vertex_Shader, Translucent_Composite_Fragment_Shader);
     m_uni_translucent_composite_accum_tex_id  = glGetUniformLocation(m_translucent_composite_shader_id, "accum_tex");
     m_uni_translucent_composite_reveal_tex_id = glGetUniformLocation(m_translucent_composite_shader_id, "reveal_tex");
@@ -826,16 +852,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
 #endif // ENABLE_OPENGL_ES
 
     m_uni_segments.init(m_segments_shader_id);
-    // ORCA: realistic view
-    m_uni_segments_shadow_map_id             = glGetUniformLocation(m_segments_shader_id, "shadow_map");
-    m_uni_segments_shadow_light_vp_id        = glGetUniformLocation(m_segments_shader_id, "shadow_light_vp");
-    m_uni_segments_shadow_intensity_id       = glGetUniformLocation(m_segments_shader_id, "shadow_intensity");
-    m_uni_segments_shadow_map_texel_id       = glGetUniformLocation(m_segments_shader_id, "shadow_map_texel");
-    m_uni_segments_exposure_id               = glGetUniformLocation(m_segments_shader_id, "exposure");
-    m_uni_segments_saturation_id             = glGetUniformLocation(m_segments_shader_id, "saturation");
-    m_uni_segments_light_top_dir_id          = glGetUniformLocation(m_segments_shader_id, "light_top_dir");
-    m_uni_segments_gloss_id                  = glGetUniformLocation(m_segments_shader_id, "gloss_strength");
-    m_uni_segments_layer_colors.init(m_segments_shader_id);
+    m_uni_segments_section.init(m_segments_section_shader_id);
     glcheck();
     assert(m_uni_segments.view_matrix != -1 &&
            m_uni_segments.projection_matrix != -1 &&
@@ -859,6 +876,9 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     glcheck();
 
     m_segment_template.init();
+#ifndef ENABLE_OPENGL_ES
+    m_segment_culling.init(init_shader("segments_box", Segments_Box_Vertex_Shader, Segments_Box_Fragment_Shader));
+#endif // ENABLE_OPENGL_ES
 
     // options shader
 #ifdef ENABLE_OPENGL_ES
@@ -875,6 +895,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     m_uni_options_segment_index_tex_id      = glGetUniformLocation(m_options_shader_id, "segment_index_tex");
     // ORCA: section view
     m_uni_options_clipping_plane_id         = glGetUniformLocation(m_options_shader_id, "clipping_plane");
+    m_uni_options_first_instance_id         = glGetUniformLocation(m_options_shader_id, "first_instance");
     m_uni_options_layer_colors.init(m_options_shader_id);
     glcheck();
     assert(m_uni_options_view_matrix_id != -1 &&
@@ -949,6 +970,10 @@ void ViewerImpl::shutdown()
         glsafe(glDeleteProgram(m_segments_shader_id));
         m_segments_shader_id = 0;
     }
+    if (m_segments_section_shader_id != 0) {
+        glsafe(glDeleteProgram(m_segments_section_shader_id));
+        m_segments_section_shader_id = 0;
+    }
     if (m_segments_caster_shader_id != 0) {
         glsafe(glDeleteProgram(m_segments_caster_shader_id));
         m_segments_caster_shader_id = 0;
@@ -958,6 +983,7 @@ void ViewerImpl::shutdown()
         m_segments_caster_vao_id = 0;
     }
 #ifndef ENABLE_OPENGL_ES
+    m_segment_culling.shutdown();
     if (m_translucent_composite_shader_id != 0) {
         glsafe(glDeleteProgram(m_translucent_composite_shader_id));
         m_translucent_composite_shader_id = 0;
@@ -1001,8 +1027,13 @@ void ViewerImpl::reset()
 #ifdef ENABLE_OPENGL_ES
     m_texture_data.reset();
 #else
-    m_enabled_segments_count = 0;
-    m_enabled_options_count = 0;
+    std::vector<uint32_t>().swap(m_enabled_segments);
+    m_enabled_opaque_segments_count = 0;
+    std::vector<uint32_t>().swap(m_enabled_options);
+    m_visible_opaque_segments = { 0, 0 };
+    m_visible_translucent_segments = { 0, 0 };
+    m_visible_options = { 0, 0 };
+    m_segment_culling.reset();
     m_enabled_segments_reduced_count = 0;
     m_enabled_segments_reduced_translucent_count = 0;
     m_enabled_options_reduced_count = 0;
@@ -1115,7 +1146,7 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
             // ORCA: Set bias for wipes and options to avoid z-fighting
             float bias = 0.0f;
             if (v.is_wipe())
-                bias = 0.05f;
+                bias = WIPES_BIAS;
             else if (v.is_option())
                 bias = 0.1f;
 
@@ -1318,25 +1349,8 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
     update_enabled_entities();
 }
 
-void ViewerImpl::update_enabled_entities()
+Interval ViewerImpl::get_drawn_vertices_range() const
 {
-    if (m_vertices.empty())
-        return;
-
-    std::vector<uint32_t> enabled_segments;
-    std::vector<uint32_t> enabled_options;
-#ifndef ENABLE_OPENGL_ES
-    // the reduced set is filled by the same walk, so switching to it costs no rebuild. Whatever the
-    // mode leaves out, the layers at the bottom and top of the visible range are kept whole: they
-    // are the surfaces the range cuts open
-    const EReducedDetailMode reduced_mode = m_settings.reduced_detail_mode;
-    const bool build_reduced = reduced_mode != EReducedDetailMode::Off;
-    const bool hide_infill = m_settings.reduced_detail_hide_infill;
-    std::vector<uint32_t> enabled_segments_reduced;
-    std::vector<uint32_t> enabled_options_reduced;
-    const Interval& layers_range = m_layers.get_view_range();
-    const Interval whole_layers = build_reduced ? get_reduced_detail_whole_layers() : Interval{ 0, 0 };
-#endif // ENABLE_OPENGL_ES
     Interval range = m_view_range.get_visible();
 
     // when top layer only visualization is enabled, we need to render
@@ -1355,6 +1369,22 @@ void ViewerImpl::update_enabled_entities()
         if (layers_range[0] > 0 && layers_range[0] == layers_range[1])
             --range[0];
     }
+    return range;
+}
+
+void ViewerImpl::update_enabled_entities()
+{
+    if (m_vertices.empty())
+        return;
+
+    std::vector<uint32_t> enabled_segments;
+    std::vector<uint32_t> enabled_options;
+#ifdef ENABLE_OPENGL_ES
+    const Interval range = get_drawn_vertices_range();
+#else
+    // ORCA: the whole print, of which update_enabled_range() finds the part to draw
+    const Interval range = { 0, m_vertices.size() };
+#endif // ENABLE_OPENGL_ES
 
     for (size_t i = range[0]; i < range[1]; ++i) {
         const PathVertex& v = m_vertices[i];
@@ -1384,38 +1414,23 @@ void ViewerImpl::update_enabled_entities()
             enabled_options.push_back(static_cast<uint32_t>(i));
         else
             enabled_segments.push_back(static_cast<uint32_t>(i));
-
-#ifndef ENABLE_OPENGL_ES
-        if (build_reduced) {
-            const bool end_layer = (v.layer_id >= layers_range[0] && v.layer_id <= whole_layers[0]) ||
-                                   (v.layer_id >= whole_layers[1] && v.layer_id <= layers_range[1]);
-            if (keep_in_reduced_set(reduced_mode, hide_infill, v, end_layer))
-                (v.is_option() ? enabled_options_reduced : enabled_segments_reduced).push_back(static_cast<uint32_t>(i));
-        }
-#endif // ENABLE_OPENGL_ES
     }
 
     // ORCA: so that each pass of render() draws only its own segments, in print order
-    m_enabled_translucent_segments_count = 0;
 #ifdef ENABLE_OPENGL_ES
+    m_enabled_translucent_segments_count = 0;
     m_texture_data.set_enabled_segments(enabled_segments, m_vertices_colors, m_has_translucent_colors);
     for (size_t i = 0; i < m_texture_data.get_count(); ++i)
         m_enabled_translucent_segments_count += m_texture_data.get_enabled_translucent_segments_count(i);
     m_texture_data.set_enabled_options(enabled_options);
+    m_settings.update_enabled_range = false;
 #else
-    m_enabled_segments_reduced_translucent_count = 0;
+    m_enabled_opaque_segments_count = enabled_segments.size();
     if (m_has_translucent_colors) {
-        const auto is_opaque = [this](uint32_t id) { return m_vertices_colors[id][3] == 255; };
-        const auto translucent_begin = std::stable_partition(enabled_segments.begin(), enabled_segments.end(), is_opaque);
-        m_enabled_translucent_segments_count = static_cast<size_t>(std::distance(translucent_begin, enabled_segments.end()));
-        if (build_reduced) {
-            const auto reduced_translucent_begin = std::stable_partition(enabled_segments_reduced.begin(), enabled_segments_reduced.end(), is_opaque);
-            m_enabled_segments_reduced_translucent_count = static_cast<size_t>(std::distance(reduced_translucent_begin, enabled_segments_reduced.end()));
-        }
+        const auto translucent_begin = std::stable_partition(enabled_segments.begin(), enabled_segments.end(),
+            [this](uint32_t id) { return m_vertices_colors[id][3] == 255; });
+        m_enabled_opaque_segments_count = static_cast<size_t>(std::distance(enabled_segments.begin(), translucent_begin));
     }
-
-    m_enabled_segments_count = enabled_segments.size();
-    m_enabled_options_count = enabled_options.size();
 
     m_enabled_segments_tex_size = enabled_segments.size() * sizeof(uint32_t);
     m_enabled_options_tex_size = enabled_options.size() * sizeof(uint32_t);
@@ -1423,18 +1438,78 @@ void ViewerImpl::update_enabled_entities()
     // update gpu buffer for enabled segments
     assert(m_enabled_segments_buf_id > 0);
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_segments_buf_id));
-    if (!enabled_segments.empty())
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, enabled_segments.size() * sizeof(uint32_t), enabled_segments.data(), GL_STATIC_DRAW));
-    else
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, 0, nullptr, GL_STATIC_DRAW));
+    glsafe(glBufferData(GL_TEXTURE_BUFFER, m_enabled_segments_tex_size, enabled_segments.empty() ? nullptr : enabled_segments.data(), GL_STATIC_DRAW));
 
     // update gpu buffer for enabled options
     assert(m_enabled_options_buf_id > 0);
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_enabled_options_buf_id));
-    if (!enabled_options.empty())
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, enabled_options.size() * sizeof(uint32_t), enabled_options.data(), GL_STATIC_DRAW));
-    else
-        glsafe(glBufferData(GL_TEXTURE_BUFFER, 0, nullptr, GL_STATIC_DRAW));
+    glsafe(glBufferData(GL_TEXTURE_BUFFER, m_enabled_options_tex_size, enabled_options.empty() ? nullptr : enabled_options.data(), GL_STATIC_DRAW));
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
+
+    // of the previous list
+    m_segment_culling.reset();
+
+    // their growth may have reserved up to twice their size
+    enabled_segments.shrink_to_fit();
+    enabled_options.shrink_to_fit();
+    m_enabled_segments = std::move(enabled_segments);
+    m_enabled_options = std::move(enabled_options);
+    update_enabled_range();
+#endif // ENABLE_OPENGL_ES
+
+    m_settings.update_enabled_entities = false;
+}
+
+void ViewerImpl::update_enabled_range()
+{
+#ifdef ENABLE_OPENGL_ES
+    update_enabled_entities();
+#else
+    if (m_vertices.empty())
+        return;
+
+    const Interval range = get_drawn_vertices_range();
+    // the part of the indices between first and last that refer to the vertices in the range
+    auto in_range = [&range](const std::vector<uint32_t>& ids, size_t first, size_t last) -> IndexRange {
+        const auto begin = std::lower_bound(ids.begin() + first, ids.begin() + last, range[0]);
+        const auto end = std::lower_bound(begin, ids.begin() + last, range[1]);
+        return { static_cast<size_t>(begin - ids.begin()), static_cast<size_t>(end - begin) };
+    };
+    m_visible_opaque_segments = in_range(m_enabled_segments, 0, m_enabled_opaque_segments_count);
+    m_visible_translucent_segments = in_range(m_enabled_segments, m_enabled_opaque_segments_count, m_enabled_segments.size());
+    m_visible_options = in_range(m_enabled_options, 0, m_enabled_options.size());
+    m_enabled_translucent_segments_count = m_visible_translucent_segments[1];
+
+    // made only once needed, as it takes longer than listing the segments
+    if (!m_segment_culling.has_chunks() && SegmentCulling::is_worth_it(std::max(m_visible_opaque_segments[1], m_visible_translucent_segments[1])))
+        m_segment_culling.set_chunks(make_segment_chunks(m_enabled_segments, m_enabled_opaque_segments_count, m_vertices, m_travels_radius, m_wipes_radius));
+
+    // The reduced set is made along with the ranges, so switching to it costs no rebuild. Whatever the
+    // mode leaves out, the layers at the bottom and top of the visible range are kept whole: they
+    // are the surfaces the range cuts open
+    const EReducedDetailMode reduced_mode = m_settings.reduced_detail_mode;
+    std::vector<uint32_t> enabled_segments_reduced;
+    std::vector<uint32_t> enabled_options_reduced;
+    m_enabled_segments_reduced_translucent_count = 0;
+    if (reduced_mode != EReducedDetailMode::Off) {
+        const bool hide_infill = m_settings.reduced_detail_hide_infill;
+        const Interval& layers_range = m_layers.get_view_range();
+        const Interval whole_layers = get_reduced_detail_whole_layers();
+        auto keep = [&](const std::vector<uint32_t>& ids, const IndexRange& part, std::vector<uint32_t>& kept) {
+            for (size_t i = part[0]; i < part[0] + part[1]; ++i) {
+                const PathVertex& v = m_vertices[ids[i]];
+                const bool end_layer = (v.layer_id >= layers_range[0] && v.layer_id <= whole_layers[0]) ||
+                                       (v.layer_id >= whole_layers[1] && v.layer_id <= layers_range[1]);
+                if (keep_in_reduced_set(reduced_mode, hide_infill, v, end_layer))
+                    kept.push_back(ids[i]);
+            }
+        };
+        keep(m_enabled_segments, m_visible_opaque_segments, enabled_segments_reduced);
+        const size_t opaque_count = enabled_segments_reduced.size();
+        keep(m_enabled_segments, m_visible_translucent_segments, enabled_segments_reduced);
+        m_enabled_segments_reduced_translucent_count = enabled_segments_reduced.size() - opaque_count;
+        keep(m_enabled_options, m_visible_options, enabled_options_reduced);
+    }
 
     m_enabled_segments_reduced_count = enabled_segments_reduced.size();
     m_enabled_options_reduced_count = enabled_options_reduced.size();
@@ -1454,9 +1529,9 @@ void ViewerImpl::update_enabled_entities()
                         enabled_options_reduced.empty() ? nullptr : enabled_options_reduced.data(), GL_STATIC_DRAW));
 
     glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
-#endif // ENABLE_OPENGL_ES
 
-    m_settings.update_enabled_entities = false;
+    m_settings.update_enabled_range = false;
+#endif // ENABLE_OPENGL_ES
 }
 
 void ViewerImpl::update_colors_texture()
@@ -1568,6 +1643,8 @@ void ViewerImpl::apply_pending_updates()
 
     if (m_settings.update_enabled_entities)
         update_enabled_entities();
+    else if (m_settings.update_enabled_range)
+        update_enabled_range();
 }
 
 void ViewerImpl::render(const Mat4x4& view_matrix, const Mat4x4& projection_matrix)
@@ -1674,7 +1751,7 @@ void ViewerImpl::set_layers_view_range(Interval::value_type min, Interval::value
     // force immediate update of the full range
     update_view_full_range();
     m_view_range.set_visible(m_view_range.get_enabled());
-    m_settings.update_enabled_entities = true;
+    m_settings.update_enabled_range = true;
 }
 
 void ViewerImpl::toggle_top_layer_only_view_range()
@@ -1682,7 +1759,7 @@ void ViewerImpl::toggle_top_layer_only_view_range()
     m_settings.top_layer_only_view_range = !m_settings.top_layer_only_view_range;
     update_view_full_range();
     m_view_range.set_visible(m_view_range.get_enabled());
-    m_settings.update_enabled_entities = true;
+    m_settings.update_enabled_range = true;
 }
 
 // ORCA: enable/disable darkening of the layers the layer slider is not scrubbed to
@@ -1831,7 +1908,7 @@ void ViewerImpl::set_view_visible_range(Interval::value_type min, Interval::valu
     // when calling m_view_range.set_visible()
     update_view_full_range();
     m_view_range.set_visible(min, max);
-    update_enabled_entities();
+    m_settings.update_enabled_range = true;
 }
 
 float ViewerImpl::get_estimated_time_at(size_t id) const
@@ -2127,12 +2204,16 @@ void ViewerImpl::set_travels_radius(float radius)
 {
     m_travels_radius = std::clamp(radius, MIN_TRAVELS_RADIUS_MM, MAX_TRAVELS_RADIUS_MM);
     update_heights_widths();
+    // ORCA: for the boxes around the segments
+    m_settings.update_enabled_entities = true;
 }
 
 void ViewerImpl::set_wipes_radius(float radius)
 {
     m_wipes_radius = std::clamp(radius, MIN_WIPES_RADIUS_MM, MAX_WIPES_RADIUS_MM);
     update_heights_widths();
+    // ORCA: for the boxes around the segments
+    m_settings.update_enabled_entities = true;
 }
 
 size_t ViewerImpl::get_used_cpu_memory() const
@@ -2145,6 +2226,11 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += sizeof(m_options_colors);
     ret += STDVEC_MEMSIZE(m_vertices, PathVertex);
     ret += STDVEC_MEMSIZE(m_vertices_colors, ColorWithAlpha);
+#ifndef ENABLE_OPENGL_ES
+    ret += STDVEC_MEMSIZE(m_enabled_segments, uint32_t);
+    ret += STDVEC_MEMSIZE(m_enabled_options, uint32_t);
+    ret += m_segment_culling.size_in_bytes_cpu();
+#endif // ENABLE_OPENGL_ES
     for (const std::vector<float>& times : m_layer_start_times)
         ret += STDVEC_MEMSIZE(times, float);
     ret += STDVEC_MEMSIZE(m_layer_first_vertex, uint32_t);
@@ -2194,6 +2280,7 @@ size_t ViewerImpl::get_used_gpu_memory() const
     ret += m_enabled_segments_reduced_tex_size;
     ret += m_enabled_options_reduced_tex_size;
     ret += m_translucent_targets.size_in_bytes();
+    ret += m_segment_culling.size_in_bytes_gpu();
 #endif // ENABLE_OPENGL_ES
     return ret;
 }
@@ -2420,15 +2507,19 @@ void ViewerImpl::update_heights_widths()
 
 void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projection_matrix, const Vec3& camera_position, bool translucent)
 {
+    // ORCA: section view - the translucent segments write no depth, so a discard is safe in their passes
+    const bool section = !translucent && (m_clipping_plane[0] != 0.0f || m_clipping_plane[1] != 0.0f || m_clipping_plane[2] != 0.0f);
+    ShadedSegmentsUniforms& shaded_uni = section ? m_uni_segments_section : m_uni_segments;
+    const unsigned int shaded_shader_id = section ? m_segments_section_shader_id : m_segments_shader_id;
     // ORCA: realistic view. The shadow caster pass draws depth only, as does the first order independent pass.
 #ifndef ENABLE_OPENGL_ES
     const bool depth_only = m_translucent_pass == 1;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : m_uni_segments;
+    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : depth_only ? m_segments_depth_shader_id : shaded_shader_id;
+    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : depth_only ? m_uni_segments_depth : shaded_uni;
 #else
     const bool depth_only = false;
-    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : m_segments_shader_id;
-    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : m_uni_segments;
+    const unsigned int shader_id = m_rendering_shadow_casters ? m_segments_caster_shader_id : shaded_shader_id;
+    const SegmentsUniforms& uni = m_rendering_shadow_casters ? m_uni_segments_caster : shaded_uni;
 #endif // ENABLE_OPENGL_ES
     if (shader_id == 0)
         return;
@@ -2437,7 +2528,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     if (m_texture_data.get_enabled_segments_count() == 0)
 #else
     const ActiveSet segments = active_segments();
-    if (segments.count == 0)
+    if (segments.opaque[1] + segments.translucent[1] == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
@@ -2468,20 +2559,20 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 #endif // ENABLE_OPENGL_ES
     if (!m_rendering_shadow_casters && !depth_only) {
         // ORCA: realistic view
-        glsafe(glUniform1i(m_uni_segments_shadow_map_id, m_shadow_map_texture_unit));
-        glsafe(glUniformMatrix4fv(m_uni_segments_shadow_light_vp_id, 1, GL_FALSE, m_shadow_light_vp.data()));
-        glsafe(glUniform1f(m_uni_segments_shadow_intensity_id, m_shadow_intensity));
-        glsafe(glUniform1f(m_uni_segments_shadow_map_texel_id, m_shadow_map_texel));
-        glsafe(glUniform1f(m_uni_segments_exposure_id, m_exposure));
-        glsafe(glUniform1f(m_uni_segments_saturation_id, m_saturation));
-        glsafe(glUniform3fv(m_uni_segments_light_top_dir_id, 1, m_light_top_dir.data()));
-        glsafe(glUniform1f(m_uni_segments_gloss_id, m_gloss ? 0.6f : 0.0f));
-        set_layer_colors(m_uni_segments_layer_colors);
+        glsafe(glUniform1i(shaded_uni.shadow_map, m_shadow_map_texture_unit));
+        glsafe(glUniformMatrix4fv(shaded_uni.shadow_light_vp, 1, GL_FALSE, m_shadow_light_vp.data()));
+        glsafe(glUniform1f(shaded_uni.shadow_intensity, m_shadow_intensity));
+        glsafe(glUniform1f(shaded_uni.shadow_map_texel, m_shadow_map_texel));
+        glsafe(glUniform1f(shaded_uni.exposure, m_exposure));
+        glsafe(glUniform1f(shaded_uni.saturation, m_saturation));
+        glsafe(glUniform3fv(shaded_uni.light_top_dir, 1, m_light_top_dir.data()));
+        glsafe(glUniform1f(shaded_uni.gloss, m_gloss ? 0.6f : 0.0f));
+        set_layer_colors(shaded_uni.layer_colors);
 #ifndef ENABLE_OPENGL_ES
-        glsafe(glUniform1i(m_uni_segments_oit_pass_id, m_translucent_pass));
-        glsafe(glUniform1i(m_uni_segments_opaque_depth_id, TRANSLUCENT_TEXTURE_UNIT));
-        glsafe(glUniform1i(m_uni_segments_front_depth_id, TRANSLUCENT_TEXTURE_UNIT + 1));
-        glsafe(glUniform2fv(m_uni_segments_oit_depth_range_id, 1, m_oit_depth_range.data()));
+        glsafe(glUniform1i(shaded_uni.oit_pass, m_translucent_pass));
+        glsafe(glUniform1i(shaded_uni.opaque_depth, TRANSLUCENT_TEXTURE_UNIT));
+        glsafe(glUniform1i(shaded_uni.front_depth, TRANSLUCENT_TEXTURE_UNIT + 1));
+        glsafe(glUniform2fv(shaded_uni.oit_depth_range, 1, m_oit_depth_range.data()));
 #endif // ENABLE_OPENGL_ES
     }
 
@@ -2511,25 +2602,22 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 
     glsafe(glDisable(GL_CULL_FACE));
 
-    // ORCA: of the count enabled segments, the last translucent_count are the translucent ones
-    auto draw = [this, &uni, translucent](size_t count, size_t translucent_count) {
-        const size_t first = translucent ? count - translucent_count : 0;
-        if (!m_rendering_shadow_casters)
-            count = translucent ? translucent_count : count - translucent_count;
+    int curr_vertex_array = 0;
+    glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
+    const unsigned int vertex_array = m_rendering_shadow_casters ? m_segments_caster_vao_id : m_segment_template.get_vao_id();
+    glsafe(glBindVertexArray(vertex_array));
+
+    // ORCA: draws count of the enabled segments, from first on
+    auto draw = [this, &uni](size_t first, size_t count) {
         if (count == 0)
             return;
         glsafe(glUniform1i(uni.instances_count, static_cast<int>(count)));
         glsafe(glUniform1i(uni.first_instance, static_cast<int>(first)));
-        if (!m_rendering_shadow_casters) {
-            m_segment_template.render(count);
-            return;
-        }
         // ORCA: realistic view. 6 vertices per caster ribbon.
-        int curr_vertex_array = 0;
-        glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
-        glsafe(glBindVertexArray(m_segments_caster_vao_id));
-        glsafe(glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(6 * count)));
-        glsafe(glBindVertexArray(curr_vertex_array));
+        if (m_rendering_shadow_casters)
+            glsafe(glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(6 * count)));
+        else
+            m_segment_template.render(count);
     };
 
 #ifdef ENABLE_OPENGL_ES
@@ -2550,7 +2638,14 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         glsafe(glBindTexture(GL_TEXTURE_2D, m_texture_data.get_colors_tex_id(i).first));
         glsafe(glActiveTexture(GL_TEXTURE3));
         glsafe(glBindTexture(GL_TEXTURE_2D, id));
-        draw(count, m_texture_data.get_enabled_translucent_segments_count(i));
+        // the last ones are the translucent ones
+        const size_t opaque_count = count - m_texture_data.get_enabled_translucent_segments_count(i);
+        if (m_rendering_shadow_casters)
+            draw(0, count);
+        else if (translucent)
+            draw(opaque_count, count - opaque_count);
+        else
+            draw(0, opaque_count);
     }
 #else
     std::array<int, 4> curr_bound_texture = { 0, 0, 0, 0 };
@@ -2573,9 +2668,21 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     glsafe(glBindTexture(GL_TEXTURE_BUFFER, segments.tex_id));
     glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, segments.buf_id));
 
-    draw(segments.count, segments.translucent_count);
+    // ORCA: blending needs the segments behind others too; of the rest, the hidden ones are left out
+    auto draw_range = [&](const IndexRange& range, SegmentCulling::EView view) {
+        if (translucent || use_reduced_set() || !SegmentCulling::is_worth_it(range[1])) {
+            draw(range[0], range[1]);
+            return;
+        }
+        m_segment_culling.render({ view, view_matrix, projection_matrix, m_clipping_plane, range, reverse_order, shader_id, vertex_array, draw });
+    };
+    if (!translucent)
+        draw_range(segments.opaque, m_rendering_shadow_casters ? SegmentCulling::EView::Light : SegmentCulling::EView::Camera);
+    if (translucent || m_rendering_shadow_casters)
+        draw_range(segments.translucent, SegmentCulling::EView::LightTranslucent);
 #endif // ENABLE_OPENGL_ES
 
+    glsafe(glBindVertexArray(curr_vertex_array));
     if (curr_cull_face)
         glsafe(glEnable(GL_CULL_FACE));
     if (translucent) {
@@ -2609,7 +2716,7 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
     if (m_texture_data.get_enabled_options_count() == 0)
 #else
     const ActiveSet options = active_options();
-    if (options.count == 0)
+    if (options.opaque[1] == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
@@ -2672,7 +2779,8 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
     glsafe(glBindTexture(GL_TEXTURE_BUFFER, options.tex_id));
     glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, options.buf_id));
 
-    m_option_template.render(options.count);
+    glsafe(glUniform1i(m_uni_options_first_instance_id, static_cast<int>(options.opaque[0])));
+    m_option_template.render(options.opaque[1]);
 #endif // ENABLE_OPENGL_ES
 
     if (!curr_cull_face)
@@ -2776,7 +2884,7 @@ void ViewerImpl::render_translucent(const Mat4x4& view_matrix, const Mat4x4& pro
 #ifdef ENABLE_OPENGL_ES
     if (m_enabled_translucent_segments_count == 0)
 #else
-    if (active_segments().translucent_count == 0)
+    if (active_segments().translucent[1] == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
