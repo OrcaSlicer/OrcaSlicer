@@ -776,7 +776,8 @@ static void adjust_dialog_in_screen(DPIDialog* dialog) {
     if (pos_x != dialog_x || pos_y != dialog_y) { dialog->SetPosition(wxPoint(dialog_x, dialog_y)); }
 }
 
-// Resizes the list to fit its content (up to `limit`), then refits the dialog. limit.y = -1 uses the available screen height.
+// Resizes the list to fit its content (up to `limit`), then refits the dialog. A list that would make the dialog taller
+// than the screen is shortened to what the screen leaves for it. limit.y = -1 means no limit other than the screen.
 static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize limit)
 {
     dialog->Freeze();
@@ -786,27 +787,40 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
         if (wxSizer *sizer = child->GetSizer())
             sizer->SetSizeHints(child);
 
-    if (limit.y < 0) {
-        const int rest_of_dialog = dialog->GetSize().GetHeight() - list->GetSize().GetHeight() + dialog->FromDIP(12);
-        limit.y = wxGetDisplaySize().GetHeight() - dialog->FromDIP(100) - rest_of_dialog;
+    // The list only adds to the dialog height once the dialog is laid out and the list is not on a hidden page
+    bool counts_in_dialog = dialog->GetSizer() != nullptr;
+    for (wxWindow *w = list; w && w != dialog; w = w->GetParent())
+        counts_in_dialog = counts_in_dialog && w->IsShown();
+
+    const int max_dialog_height = wxGetDisplaySize().GetHeight() - dialog->FromDIP(112);
+    if (limit.y < 0)
+        limit.y = max_dialog_height;
+
+    for (int pass = 0; pass < 2; ++pass) {
+        // Room for a scrollbar is added only when that scrollbar will show
+        wxSize size = list->GetSizer()->GetMinSize();
+        if (size.y > limit.y) size.x += std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, list));
+        if (size.x > limit.x) size.y += std::max(0, wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, list));
+        size.DecTo(limit);
+        list->SetMinSize(size);
+        list->SetMaxSize(size);
+        list->SetSize(size);
+
+        // The same goes for a page between the list and the dialog
+        for (wxWindow *page = list->GetParent(); page && page != dialog; page = page->GetParent())
+            if (wxSizer *sizer = page->GetSizer())
+                sizer->SetSizeHints(page);
+
+        dialog->Layout();
+        dialog->Fit();
+
+        // Too tall for the screen: give the list what the rest of the dialog leaves and size it once more
+        const int overflow = dialog->GetSize().GetHeight() - max_dialog_height;
+        if (!counts_in_dialog || overflow <= 0)
+            break;
+        limit.y = std::max(dialog->FromDIP(100), size.y - overflow);
     }
 
-    // Room for a scrollbar is added only when that scrollbar will show
-    wxSize size = list->GetSizer()->GetMinSize();
-    if (size.y > limit.y) size.x += std::max(0, wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, list));
-    if (size.x > limit.x) size.y += std::max(0, wxSystemSettings::GetMetric(wxSYS_HSCROLL_Y, list));
-    size.DecTo(limit);
-    list->SetMinSize(size);
-    list->SetMaxSize(size);
-    list->SetSize(size);
-
-    // The same goes for a page between the list and the dialog
-    for (wxWindow *page = list->GetParent(); page && page != dialog; page = page->GetParent())
-        if (wxSizer *sizer = page->GetSizer())
-            sizer->SetSizeHints(page);
-
-    dialog->Layout();
-    dialog->Fit();
     dialog->Refresh();
     adjust_dialog_in_screen(dialog);
     dialog->Thaw();
@@ -2969,9 +2983,7 @@ void CreatePrinterPresetDialog::show_page2()
     m_step_2->SetBitmap(create_scaled_bitmap("step_2", nullptr, FromDIP(20)));
     m_page2->Show();
     m_page1->Hide();
-    Refresh();
-    Layout();
-    Fit();
+    update_preset_list_size(); // the lists were filled while this page was hidden, size them now that they count
 }
 
 bool CreatePrinterPresetDialog::data_init()
@@ -4456,9 +4468,9 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     m_main_sizer->Add(content_sizer          , 0, wxEXPAND | wxALL, FromDIP(15));
     m_main_sizer->Add(create_dialog_buttons(), 0, wxEXPAND | wxALL, FromDIP(5));
 
+    this->SetSizer(m_main_sizer);
     update_preset_tree();
 
-    this->SetSizer(m_main_sizer);
     this->Layout();
     this->Fit();
     this->CenterOnParent();
