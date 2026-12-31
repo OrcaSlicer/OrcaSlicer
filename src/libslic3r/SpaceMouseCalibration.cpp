@@ -154,9 +154,6 @@ double mean_of(const std::vector<Raw>& samples, int r)
 
 SolveResult solve(const Recording& rec)
 {
-    if (rec.rest.size() < static_cast<size_t>(MinRestSamples))
-        return {std::nullopt, Error::NoRest, -1};
-
     const RestStats st = rest_stats(rec.rest);
 
     bool all_skipped = true;
@@ -457,7 +454,7 @@ void Wizard::feed(const Raw& raw, double now)
 
 void Wizard::back()
 {
-    if (m_stage != Stage::Motion || m_step <= 0)
+    if (!can_back())
         return;
     int p = m_step - 1;
     if (m_rec.skipped[p / 2]) {
@@ -493,13 +490,46 @@ void Wizard::skip_axis()
     m_window_closed  = false;
     m_quiet          = false;
     m_early_releases = 0;
-    if (m_step >= StepCount) {
-        m_result = solve(m_rec);
-        m_stage  = m_result.calibration ? Stage::Review : Stage::Failed;
-    }
+    if (m_redo_axis >= 0 || m_step >= StepCount)
+        finish();
 }
 
-void Wizard::restart() { clear(); }
+bool Wizard::can_redo() const
+{
+    return m_stage == Stage::Failed && (m_result.error == Error::NoResponse || m_result.error == Error::NotRecorded);
+}
+
+bool Wizard::can_back() const
+{
+    if (m_stage != Stage::Motion)
+        return false;
+    // In a redo the earlier motions are not touched, so there is nothing to go back to at its first step.
+    return m_step > (m_redo_axis >= 0 ? 2 * m_redo_axis : 0);
+}
+
+// Redo only the motion that failed: its two steps are dropped and measured again, everything else is kept.
+void Wizard::redo()
+{
+    if (! can_redo())
+        return;
+    const int c = m_result.error == Error::NoResponse ? m_result.index : m_result.index / 2;
+    if (c < 0 || c >= AxisCount)
+        return;
+    for (int k = 0; k < 2; ++k) {
+        m_rec.held[2 * c + k].clear();
+        m_rec.after_release[2 * c + k].clear();
+    }
+    m_rec.skipped[c] = false;
+    m_result         = SolveResult{};
+    m_redo_axis      = c;
+    m_stage          = Stage::Motion;
+    m_step           = 2 * c;
+    m_phase          = Phase::Waiting;
+    m_window_closed  = false;
+    m_quiet          = false;
+    m_early_releases = 0;
+}
+
 bool Wizard::can_confirm() const
 {
     switch (m_stage) {
@@ -536,7 +566,6 @@ bool Wizard::confirm(double now)
         m_window_closed  = false;
         m_quiet          = false;
         m_early_releases = 0;
-        m_window_closed  = false;
     } else {
         advance();
     }
@@ -568,6 +597,7 @@ void Wizard::clear()
     m_window_closed  = false;
     m_quiet          = false;
     m_step           = 0;
+    m_redo_axis      = -1;
     m_early_releases = 0;
     m_t0             = 0.;
     m_t_hold         = 0.;
@@ -591,10 +621,16 @@ void Wizard::advance()
     m_phase          = Phase::Waiting;
     m_window_closed  = false;
     m_quiet          = false;
-    if (m_step >= StepCount) {
-        m_result = solve(m_rec);
-        m_stage  = m_result.calibration ? Stage::Review : Stage::Failed;
-    }
+    // A redo ends after its own two steps: the later motions are already recorded.
+    if (m_step >= StepCount || (m_redo_axis >= 0 && m_step / 2 != m_redo_axis))
+        finish();
+}
+
+void Wizard::finish()
+{
+    m_redo_axis = -1;
+    m_result    = solve(m_rec);
+    m_stage     = m_result.calibration ? Stage::Review : Stage::Failed;
 }
 
 }} // namespace Slic3r::SpaceMouseCalibration

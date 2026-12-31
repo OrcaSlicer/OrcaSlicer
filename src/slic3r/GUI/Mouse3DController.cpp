@@ -812,6 +812,11 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
         L("Twist the cap clockwise, hold it there, then let go."),
         L("Twist the cap counterclockwise, hold it there, then let go.")
     };
+    // The six motions, by name, for the messages about one of them.
+    static const char* const motion_names[6] = {
+        L("Slide right and left"), L("Pull and push"), L("Press and lift"),
+        L("Tilt toward and away"), L("Tilt left and right"), L("Twist")
+    };
     // Axis identifiers, not translated.
     static const char* const names[6] = { "X", "Y", "Z", "Rx", "Ry", "Rz" };
 
@@ -866,7 +871,10 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
                     if (result.error == SpaceMouseCalibration::Error::NotRecorded && index >= 0 && index < SpaceMouseCalibration::StepCount)
                         imgui.text_wrapped(format_wxstr(_L("Motion %1% was not recorded. Please try again."), index + 1), imgui.scaled(22.f));
                     else if (result.error == SpaceMouseCalibration::Error::NoResponse && index >= 0 && index < 6)
-                        imgui.text_wrapped(format_wxstr(_L("Axis %1% did not respond enough. Please try again with larger motions, or skip that axis."), names[index]), imgui.scaled(22.f));
+                        imgui.text_wrapped(
+                            format_wxstr(_L("\"%1%\" did not respond enough. Redo it with larger movements, or skip it."),
+                                         _(motion_names[index])),
+                            imgui.scaled(22.f));
                     else if (result.error == SpaceMouseCalibration::Error::AllSkipped)
                         imgui.text_wrapped(_L("All axes were skipped. There is nothing to calibrate."), imgui.scaled(22.f));
                     else
@@ -930,7 +938,7 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
                 m_wizard->confirm(now);
             imgui.disabled_end();
             ImGui::SameLine();
-            imgui.disabled_begin(m_wizard->step() == 0);
+            imgui.disabled_begin(!m_wizard->can_back());
             if (imgui.button(_L_CONTEXT("Back", "Navigation")))
                 m_wizard->back();
             imgui.disabled_end();
@@ -943,6 +951,11 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
                 m_wizard->confirm(now);
             imgui.disabled_end();
         } else if (stage == SpaceMouseCalibration::Stage::Review || stage == SpaceMouseCalibration::Stage::Failed) {
+            if (stage == SpaceMouseCalibration::Stage::Failed && m_wizard->can_redo()) {
+                if (imgui.button(_L("Redo this motion")))
+                    m_wizard->redo();
+                ImGui::SameLine();
+            }
             if (imgui.button(_L("Start over")))
                 m_wizard->start(now);
         }

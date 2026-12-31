@@ -415,15 +415,6 @@ TEST_CASE("The dead zone follows the resting hand, bounded by the full scale", "
         CHECK(res.calibration->axes[c].dead_zone == expected);
 }
 
-TEST_CASE("Too short a rest is an error", "[SpaceMouseCalibration][Solve]")
-{
-    Recording rec = record(SynthDevice{});
-    rec.rest.resize(5);
-    const SolveResult res = solve(rec);
-    CHECK(res.error == Error::NoRest);
-    CHECK_FALSE(res.calibration.has_value());
-}
-
 TEST_CASE("A missing motion is reported by step", "[SpaceMouseCalibration][Solve]")
 {
     Recording rec = record(SynthDevice{});
@@ -615,7 +606,7 @@ TEST_CASE("A hand left resting after the motion counts as release", "[SpaceMouse
     CHECK(wiz.early_releases() == 0);
 }
 
-TEST_CASE("A failed solve shows the error and restart returns to the intro", "[SpaceMouseCalibration][Wizard]")
+TEST_CASE("A failed solve shows the error and start over measures the rest again", "[SpaceMouseCalibration][Wizard]")
 {
     SynthDevice dev;
     dev.span_pos[5] = dev.span_neg[5] = 3; // above the hold threshold, below twice the rest wander
@@ -629,8 +620,104 @@ TEST_CASE("A failed solve shows the error and restart returns to the intro", "[S
     REQUIRE(wiz.stage() == Stage::Failed);
     CHECK(wiz.result().error == Error::NoResponse);
     CHECK(wiz.result().index == 5);
-    wiz.restart();
+    wiz.start(0.);
+    CHECK(wiz.stage() == Stage::Rest);
+}
+
+namespace {
+
+// Runs a whole wizard on a device whose Z motion is too weak, so that it ends in Failed with index 2.
+Wizard wizard_with_weak_z(Timeline& tl)
+{
+    SynthDevice weak;
+    weak.span_pos[2] = weak.span_neg[2] = 3;
+    tl.prelude(weak, 0);
+    for (int s = 0; s < StepCount; ++s)
+        tl.step(weak, s);
+    Wizard wiz;
+    wiz.start(0.);
+    feed_all(wiz, tl);
+    return wiz;
+}
+
+} // namespace
+
+TEST_CASE("A failed motion can be redone on its own", "[SpaceMouseCalibration][Wizard]")
+{
+    Timeline tl;
+    Wizard wiz = wizard_with_weak_z(tl);
+    REQUIRE(wiz.stage() == Stage::Failed);
+    REQUIRE(wiz.result().error == Error::NoResponse);
+    REQUIRE(wiz.result().index == 2);
+    REQUIRE(wiz.can_redo());
+
+    wiz.redo();
+    REQUIRE(wiz.stage() == Stage::Motion);
+    CHECK(wiz.step() == 4);
+    CHECK_FALSE(wiz.can_confirm());
+    CHECK_FALSE(wiz.can_back()); // the other motions are done
+
+    const SynthDevice dev;
+    Timeline again;
+    again.tick = int(tl.samples.size());
+    again.step(dev, 4);
+    feed_all(wiz, again);
+    REQUIRE(wiz.step() == 5);
+    CHECK(wiz.can_back());
+    wiz.back();
+    CHECK(wiz.step() == 4);
+    wiz.back();
+    CHECK(wiz.step() == 4);
+
+    Timeline both;
+    both.tick = int(tl.samples.size() + again.samples.size());
+    both.step(dev, 4);
+    both.step(dev, 5);
+    feed_all(wiz, both);
+    REQUIRE(wiz.stage() == Stage::Review);
+    REQUIRE(wiz.result().calibration.has_value());
+    for (int r = 0; r < 6; ++r)
+        CHECK(wiz.result().calibration->axes[r].calibrated());
+}
+
+TEST_CASE("Skipping the redone motion finishes the calibration without it", "[SpaceMouseCalibration][Wizard]")
+{
+    Timeline tl;
+    Wizard wiz = wizard_with_weak_z(tl);
+    REQUIRE(wiz.can_redo());
+    wiz.redo();
+    wiz.skip_axis();
+    REQUIRE(wiz.stage() == Stage::Review);
+    REQUIRE(wiz.result().calibration.has_value());
+    CHECK_FALSE(wiz.result().calibration->axes[2].calibrated());
+    CHECK(wiz.result().calibration->axes[3].calibrated());
+
+    // A new run after a redo goes through all the motions again.
+    wiz.start(0.);
+    const SynthDevice dev;
+    Timeline full;
+    full.prelude(dev);
+    for (int s = 0; s < StepCount; ++s)
+        full.step(dev, s);
+    std::vector<int> steps;
+    feed_all(wiz, full, 0, &steps);
+    CHECK(steps.size() == size_t(StepCount));
+    CHECK(wiz.stage() == Stage::Review);
+}
+
+TEST_CASE("Only a failed motion can be redone", "[SpaceMouseCalibration][Wizard]")
+{
+    Wizard wiz;
+    CHECK_FALSE(wiz.can_redo());
+    wiz.redo();
     CHECK(wiz.stage() == Stage::Intro);
+    wiz.start(0.);
+    for (int i = 0; i <= 160; ++i)
+        wiz.feed(Raw{i % 2 != 0 ? 200 : -200, 0, 0, 0, 0, 0}, i * 0.01);
+    REQUIRE(wiz.result().error == Error::NotStill);
+    CHECK_FALSE(wiz.can_redo());
+    wiz.redo();
+    CHECK(wiz.stage() == Stage::Failed);
 }
 
 TEST_CASE("An axis moving during the rest stage fails the wizard", "[SpaceMouseCalibration][Wizard]")

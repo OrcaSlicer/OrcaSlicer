@@ -15,7 +15,8 @@ namespace Slic3r { namespace SpaceMouseCalibration {
 // the negative one: +X slide right, +Y pull toward you, +Z press down, +Rx tilt toward you, +Ry tilt left, +Rz twist clockwise.
 constexpr int AxisCount       = 6;
 constexpr int StepCount       = 12;
-constexpr double FullScale    = 350.;           // device units of a full deflection, Mouse3DController divides by this
+constexpr double FullScale    = 350.;           // scale of the soft entry curve: correct() works a full deflection out as this,
+                                               // then scales it to the mean measured range
 constexpr double Knee         = 18.;            // soft-entry length, output units
 constexpr double MaxOutput    = 2. * FullScale; // clamp for readings past full deflection
 constexpr int MaxFullRatio    = 12;             // weakest full scale >= strongest / 12
@@ -55,7 +56,7 @@ struct Recording
     std::array<std::vector<Raw>, StepCount> after_release; // samples after release that were not held out
     std::array<bool, AxisCount> skipped{};                 // motion axes the user skipped
 };
-enum class Error { None, NoRest, NotStill, NotRecorded, NoResponse, AllSkipped };
+enum class Error { None, NotStill, NotRecorded, NoResponse, AllSkipped };
 // index: step (NotRecorded) or motion axis (NoResponse)
 struct SolveResult
 {
@@ -63,7 +64,7 @@ struct SolveResult
     Error error{Error::None};
     int index{-1};
 };
-SolveResult solve(const Recording& rec);
+SolveResult solve(const Recording& rec); // rec.rest: the readings of the rest stage, at least MinRestSamples
 
 struct RestStats
 { std::array<double, AxisCount> mean{}, wander{}; };   // per RAW axis
@@ -76,9 +77,11 @@ class Wizard
 public:
     void start(double now);                // Intro -> Rest (also from Failed/Review: clears everything first)
     void feed(const Raw& raw, double now); // call every frame with the latest latched reading; measures, never advances
-    void back();                           // Motion only, step > 0
+    void back();                           // Motion only, when can_back()
     void skip_axis();                      // Motion only: skips both directions of axis step()/2
-    void restart();                        // -> Intro, clears everything
+    bool can_redo() const;                 // Failed with NoResponse/NotRecorded: only that motion is measured again
+    void redo();                           // back to Motion at the first step of the failed motion; no-op when !can_redo()
+    bool can_back() const;                 // whether back() would do anything
     bool can_confirm() const;              // the current stage has a finished measurement that Confirm would accept
     bool confirm(double now);              // accepts it and moves on; false (and no change) when !can_confirm()
     Stage stage() const;
@@ -94,10 +97,12 @@ private:
     enum class Phase { Waiting, Held, After };
     void clear();
     void advance();
+    void finish(); // solves and shows Review or Failed
 
     Stage m_stage{Stage::Intro};
     Phase m_phase{Phase::Waiting};
     int m_step{0};
+    int m_redo_axis{-1};       // motion axis being redone, -1 outside a redo
     bool m_window_closed{false}; // Rest/Touch: the measuring time is over; After: the settling time is over
     bool m_quiet{false};         // After: the cap came back to rest, so moving again is a new try
     int m_early_releases{0};
