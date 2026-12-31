@@ -1887,8 +1887,8 @@ void InputIpAddressDialog::workerThreadFunc(std::string str_ip, std::string str_
         if (!detect)
             result = -3;
         else
-            result = m_bind_agent ? m_bind_agent->bind_detect(str_ip, "secure", detectData)
-                                  : wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData);
+            result = m_bind_agent ? m_bind_agent->bind_detect(str_ip, "secure", detectData).native_code
+                                  : wxGetApp().getAgent()->bind_detect(str_ip, "secure", detectData).native_code;
     } else {
         result = 0;
         detectData.model_id = model_id;

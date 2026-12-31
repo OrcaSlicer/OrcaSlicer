@@ -31,13 +31,13 @@ public:
     RecordingAgent() : MoonrakerPrinterAgent("") {}
     int         connections = 0;
     std::string port;
-    int connect_printer(const PrinterConnectionParams& params) override
+    AgentResult connect_printer(const PrinterConnectionParams& params) override
     {
         ++connections;
         port = params.port;
-        return 0;
+        return {};
     }
-    int disconnect_printer() override { return 0; }
+    AgentResult disconnect_printer() override { return {}; }
 };
 
 } // namespace

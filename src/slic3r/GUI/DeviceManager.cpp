@@ -2290,7 +2290,7 @@ int MachineObject::command_ams_change_filament(bool load, std::string ams_id, st
 {
     if (!printer_supports_command("print.ams_change_filament")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_change_filament: printer agent does not support the command";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     }
 
     // OPCP names the slot by its pair and the tool in extruder_id; an unload is slot_id 255 on the tool
@@ -2323,7 +2323,7 @@ int MachineObject::command_ams_user_settings(bool start_read_opt, bool tray_read
 {
     if (!printer_supports_command("print.ams_user_setting")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_user_settings: printer agent does not support the command";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     }
     json j = OPCP::print::ams_user_setting(MachineObject::m_sequence_id++, start_read_opt, tray_read_opt, remain_flag);
     const int rc = this->publish_json(j);
@@ -2340,7 +2340,7 @@ int MachineObject::command_ams_calibrate(int ams_id)
 {
     if (!m_agent) return -1;
     if (!m_agent->owns_agent(printer_agent_id))
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     return command_with_dialog(m_agent->command_ams_calibrate(get_dev_id(), ams_id, MachineObject::m_sequence_id++, is_lan_mode_printer()));
 }
 
@@ -2380,7 +2380,7 @@ int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::s
 {
     if (!printer_supports_command("print.ams_filament_setting")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_filament_settings: printer agent does not support slot metadata updates";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     }
 
     int tag_tray_id = 0;
@@ -2422,7 +2422,7 @@ int MachineObject::command_ams_refresh_rfid(int ams_id, int slot_id)
     if (!m_agent) return -1;
     if (!printer_supports_command("print.ams_get_rfid")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_refresh_rfid: printer agent does not support the command";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     }
     return command_with_dialog(m_agent->command_ams_refresh_rfid(get_dev_id(), ams_id, slot_id, MachineObject::m_sequence_id++, is_lan_mode_printer()));
 }
@@ -2431,7 +2431,7 @@ int MachineObject::command_get_auto_nozzle_mapping(const json& request, int sequ
 {
     if (!m_agent) return -1;
     if (!m_agent->owns_agent(printer_agent_id))
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     return command_with_dialog(m_agent->command_get_auto_nozzle_mapping(get_dev_id(), request, sequence_id, is_lan_mode_printer()));
 }
 
@@ -2439,14 +2439,14 @@ int MachineObject::command_ams_switch_firmware(int firmware_idx, int sequence_id
 {
     if (!m_agent) return -1;
     if (!m_agent->owns_agent(printer_agent_id))
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     return command_with_dialog(m_agent->command_ams_switch_firmware(get_dev_id(), firmware_idx, sequence_id, is_lan_mode_printer(), out_request));
 }
 
 int MachineObject::command_start_camera()
 {
     if (!m_agent) return -1;
-    return m_agent->command_start_camera(get_dev_id());
+    return m_agent->command_start_camera(get_dev_id()).native_code;
 }
 
 
@@ -2454,7 +2454,7 @@ int MachineObject::command_ams_control(std::string action)
 {
     if (!printer_supports_command("print.ams_control")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_control: printer agent does not support the command";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     }
     if (action == "resume" && check_resume_condition()) return 0;
 
@@ -2470,7 +2470,7 @@ int MachineObject::command_ams_drying_stop()
 {
     if (!printer_supports_command("print.auto_stop_ams_dry")) {
         BOOST_LOG_TRIVIAL(warning) << "command_ams_drying_stop: printer agent does not support the command";
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     }
     json j = OPCP::print::auto_stop_ams_dry(MachineObject::m_sequence_id++);
     return this->publish_json(j);
@@ -2899,7 +2899,7 @@ int MachineObject::command_xcam_control(std::string module_name, bool on_off, st
 int MachineObject::command_ack_proceed(const json& proceed) {
     if (!m_agent) return -1;
     if (!m_agent->owns_agent(printer_agent_id))
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     return command_with_dialog(m_agent->command_ack_proceed(get_dev_id(), proceed, is_lan_mode_printer()));
 }
 
@@ -2939,7 +2939,7 @@ int MachineObject::command_dont_remind_next_time(const json& mqtt_guard_json)
 {
     if (!m_agent) return -1;
     if (!m_agent->owns_agent(printer_agent_id))
-        return command_with_dialog(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+        return command_with_dialog(agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED));
     return command_with_dialog(m_agent->command_dont_remind_next_time(get_dev_id(), mqtt_guard_json, is_lan_mode_printer()));
 }
 
@@ -3305,7 +3305,7 @@ int MachineObject::connect()
                 use_ssl,
                 ca_file
             };
-            return m_agent->connect_printer(params);
+            return m_agent->connect_printer(params).native_code;
         } catch (...) {
             ;
         }
@@ -3316,7 +3316,7 @@ int MachineObject::connect()
 int MachineObject::disconnect()
 {
     if (m_agent) {
-        const int result = m_agent->disconnect_printer();
+        const int result = m_agent->disconnect_printer().native_code;
         if (result == 0)
             set_online_state(false);
         return result;
@@ -3447,7 +3447,7 @@ int MachineObject::cloud_publish_json(std::string json_str, int qos, int flag)
 {
     int result = -1;
     if (m_agent)
-        result = m_agent->send_message(get_dev_id(), json_str, qos, flag);
+        result = m_agent->send_message(get_dev_id(), json_str, qos, flag).native_code;
 
     return result;
 }
@@ -3456,7 +3456,7 @@ int MachineObject::local_publish_json(std::string json_str, int qos, int flag)
 {
     int result = -1;
     if (m_agent) {
-        result = m_agent->send_message_to_printer(get_dev_id(), json_str, qos, flag);
+        result = m_agent->send_message_to_printer(get_dev_id(), json_str, qos, flag).native_code;
     }
     return result;
 }
@@ -7618,13 +7618,13 @@ bool MachineObject::HasAms() const
     return m_fila_system->HasAms();
 }
 
-int MachineObject::command_with_dialog(int cmd_result)
+int MachineObject::command_with_dialog(const AgentResult& result)
 {
     if (!m_agent)
         return -1;
-    if (cmd_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED || cmd_result == ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE)
-        show_unsupported_dlg(cmd_result);
-    return cmd_result;
+    if (result.error == AgentError::NotSupported || result.error == AgentError::CapabilityMissing)
+        show_unsupported_dlg(result.native_code);
+    return result.native_code;
 }
 
 void change_the_opacity(wxColour& colour)

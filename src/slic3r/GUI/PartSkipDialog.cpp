@@ -480,7 +480,7 @@ void PartSkipDialog::DownloadOpcpPartsFile()
             read_pick();
         else
             report_failure(result);
-    });
+    }).native_code;
     if (sent != BAMBU_NETWORK_SUCCESS)
         report_failure(sent);
 }

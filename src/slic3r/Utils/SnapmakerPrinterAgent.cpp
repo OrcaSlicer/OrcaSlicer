@@ -1,4 +1,5 @@
 #include "SnapmakerPrinterAgent.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
@@ -32,12 +33,12 @@ T safe_at(const std::vector<T>& vec, int index, const T& fallback)
 
 SnapmakerPrinterAgent::SnapmakerPrinterAgent(std::string log_dir) : MoonrakerPrinterAgent(std::move(log_dir)) {}
 
-int SnapmakerPrinterAgent::command_start_camera(std::string dev_id)
+AgentResult SnapmakerPrinterAgent::command_start_camera(std::string dev_id)
 {
     (void) dev_id;
     // The Device tab opened the camera: keep the stock picture current while it is shown
     m_camera_watched = std::chrono::steady_clock::now().time_since_epoch().count();
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 AgentInfo SnapmakerPrinterAgent::get_agent_info_static()

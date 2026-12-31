@@ -46,21 +46,21 @@ public:
 
     // File bridge overrides. Batch operations stay inherited (unsupported/false), so the typed
     // AgentFileBackend uses its sequential fallback for this capability.
-    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
-                           PrinterFileListFn callback) final override;
-    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                   PrinterFileThumbnailFn callback) final override;
-    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
-                          PrinterFileChunkFn chunk, PrinterFileReadFn done) final override;
-    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                            PrinterFileDeleteFn callback) final override;
-    int get_printer_file_metadata(const std::string& dev_id, const std::string& path,
-                                  PrinterFileMetadataFn callback) final override;
-    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) final override;
-    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
-                          PrinterFileChangeFn callback) final override;
-    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) final override;
-    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) final override;
+    AgentResult list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                   PrinterFileListFn callback) final override;
+    AgentResult get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                           PrinterFileThumbnailFn callback) final override;
+    AgentResult read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                  PrinterFileChunkFn chunk, PrinterFileReadFn done) final override;
+    AgentResult delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                    PrinterFileDeleteFn callback) final override;
+    AgentResult get_printer_file_metadata(const std::string& dev_id, const std::string& path,
+                                          PrinterFileMetadataFn callback) final override;
+    AgentResult read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) final override;
+    AgentResult move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
+                                  PrinterFileChangeFn callback) final override;
+    AgentResult make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) final override;
+    AgentResult remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) final override;
 
     // Host wiring, used by PluginLoader and the file bridge.
     void set_file_runtime_self(const std::shared_ptr<PrinterAgentPluginCapability>& self);
@@ -71,11 +71,11 @@ public:
 
     AgentInfo get_agent_info() override = 0;
 
-    int connect_printer(const PrinterConnectionParams& params) override                                                                 = 0;
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override                                              = 0;
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override                                   = 0;
+    AgentResult connect_printer(const PrinterConnectionParams& params) override = 0;
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override = 0;
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override = 0;
     bool start_discovery(bool start, bool sending) override                                                                             = 0;
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override                                            = 0;
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override = 0;
     std::string get_user_selected_machine() override                                                                                    = 0;
     int set_user_selected_machine(std::string dev_id) override                                                                          = 0;
     AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override = 0;

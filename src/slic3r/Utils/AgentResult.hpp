@@ -75,7 +75,7 @@ struct CloudRefusal
     std::string   name; // the Cloud's code word, such as PRINT_JOB_REPLACED
 };
 
-struct [[nodiscard]] AgentResult
+struct AgentResult
 {
     AgentError error = AgentError::NoError;
     // What the agent's own protocol returned. The error panel shows it, and users quote it.

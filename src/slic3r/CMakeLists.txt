@@ -901,6 +901,7 @@ set(SLIC3R_GUI_SOURCES
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp
     plugin/pluginTypes/printerAgent/PythonPrintParams.cpp
+    plugin/pluginTypes/printerAgent/PythonAgentResult.hpp
     plugin/pluginTypes/printerAgent/PythonPrintParams.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.hpp

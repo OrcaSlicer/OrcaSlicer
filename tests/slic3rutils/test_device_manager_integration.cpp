@@ -186,29 +186,29 @@ public:
     bool discovering{false};
     OnMsgArrivedFn discovery_callback;
 
-    int send_message(std::string dev_id, std::string json_str, int qos, int) override
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int) override
     {
         sent.emplace_back(qos, json_str);
         last_message = json_str;
         published_device = std::move(dev_id);
         published_message = json::parse(json_str);
-        return reply;
+        return agent_result_from_code(reply);
     }
 
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override
     {
         return send_message(std::move(dev_id), std::move(json_str), qos, flag);
     }
 
-    int connect_printer(const PrinterConnectionParams& params) override
+    AgentResult connect_printer(const PrinterConnectionParams& params) override
     {
         ++connects;
         connected_ca_file = params.ca_file;
-        return 0;
+        return {};
     }
     int connects{0};
 
-    int disconnect_printer() override
+    AgentResult disconnect_printer() override
     {
         ++disconnects;
         return OrcaPrinterAgent::disconnect_printer();

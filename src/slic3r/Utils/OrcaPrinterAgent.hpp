@@ -55,38 +55,38 @@ public:
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
     std::string get_printer_web_url(const std::string& dev_id) const override;
-    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
-                           PrinterFileListFn callback) override;
-    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                   PrinterFileThumbnailFn callback) override;
-    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
-                          PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
-    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback) override;
+    AgentResult list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                   PrinterFileListFn callback) override;
+    AgentResult get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                           PrinterFileThumbnailFn callback) override;
+    AgentResult read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                  PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
+    AgentResult delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback) override;
     bool supports_files_batch(const std::string& dev_id) const override;
-    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
-                             PrinterFileDeleteBatchFn callback) override;
-    int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
-    int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
-                                        PrinterFileMetadataBatchFn callback) override;
-    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
-    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback) override;
-    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
-    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    AgentResult delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                     PrinterFileDeleteBatchFn callback) override;
+    AgentResult get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
+    AgentResult get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                                PrinterFileMetadataBatchFn callback) override;
+    AgentResult read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
+    AgentResult move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback) override;
+    AgentResult make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    AgentResult remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
 
     // Communication
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     bool supports_command(const std::string& dev_id, const std::string& command) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
-    int connect_printer(const PrinterConnectionParams& params) override;
-    int disconnect_printer() override;
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult connect_printer(const PrinterConnectionParams& params) override;
+    AgentResult disconnect_printer() override;
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
 
     // Discovery
     bool start_discovery(bool start, bool sending) override;
     bool discovers_on_lan() const override { return true; }
 
     // Binding
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
     // OrcaSonar is paired out of band (orcasonar setup on the printer), so there is no
     // in-app binding and no Cloud ticket. Both report failure instead of the interface
     // default's silent success, which produced a sign-in URL with an empty ticket.
@@ -126,24 +126,24 @@ public:
     int set_on_relay_error_fn(OnRelayErrorFn fn) override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
 
-    int command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode) override;
-    int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
-    int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
-    int command_start_camera(std::string dev_id) override;
-    int command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode) override;
-    int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override;
-    int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode) override;
-    int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode) override;
-    int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override;
-    int command_axis_control(std::string dev_id,
-                             std::string axis,
-                             double unit,
-                             double input_val,
-                             int speed,
-                             bool is_core_xy,
-                             bool supports_mqtt_axis_control,
-                             int sequence_id,
-                             bool lan_mode) override;
+    AgentResult command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_start_camera(std::string dev_id) override;
+    AgentResult command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode) override;
+    AgentResult command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode) override;
+    AgentResult command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override;
+    AgentResult command_axis_control(std::string dev_id,
+                                     std::string axis,
+                                     double unit,
+                                     double input_val,
+                                     int speed,
+                                     bool is_core_xy,
+                                     bool supports_mqtt_axis_control,
+                                     int sequence_id,
+                                     bool lan_mode) override;
 
     // Test-only: drive emit_connect_sequence directly (no socket).
     void run_connect_sequence_for_test(const std::string& dev_id)

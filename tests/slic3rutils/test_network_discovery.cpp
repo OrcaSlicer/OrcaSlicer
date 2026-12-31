@@ -47,10 +47,10 @@ public:
         return 0;
     }
 
-    int disconnect_printer() override
+    AgentResult disconnect_printer() override
     {
         ++disconnects;
-        return 0;
+        return {};
     }
 
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override

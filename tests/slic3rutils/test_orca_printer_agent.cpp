@@ -709,7 +709,7 @@ TEST_CASE("OrcaPrinterAgent gates the filament commands on the manifest's flags 
 TEST_CASE("OrcaPrinterAgent records the active LAN camera's orientation", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
     Probe agent("/tmp");
-    REQUIRE(agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-cam", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-cam", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""}).native_code == BAMBU_NETWORK_SUCCESS);
 
     bool flip_horizontal = false;
     bool flip_vertical   = false;
@@ -830,7 +830,7 @@ TEST_CASE("OrcaPrinterAgent records a Cloud printer's camera orientation", "[Orc
 TEST_CASE("OrcaPrinterAgent plays the first stream it knows from ipcam.streams", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
     Probe agent("/tmp");
-    REQUIRE(agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-stream", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-stream", "127.0.0.1:" + std::to_string(broker.port()), "", "orcasonar", "code", false, ""}).native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_camera_stream_mode() == Slic3r::CameraStreamMode::none);
 
     agent.deliver_to_sink(
@@ -947,7 +947,7 @@ TEST_CASE("A printer stored with an https address connects over plain ws", "[Orc
     OrcaPrinterAgent           agent("/tmp");
     log.attach(agent);
     REQUIRE(agent.connect_printer(Slic3r::PrinterConnectionParams{"dev-1", "https://127.0.0.1:" + std::to_string(broker.port()), "",
-                                                                  "orcasonar", "code", /*use_ssl=*/true, ""}) == BAMBU_NETWORK_SUCCESS);
+                                                                  "orcasonar", "code", /*use_ssl=*/true, ""}).native_code == BAMBU_NETWORK_SUCCESS);
     REQUIRE(log.wait(Slic3r::ConnectStatusOk, 1));
     CHECK(broker.wait_subscribed("device/dev-1/report"));
     agent.disconnect_printer();
@@ -1340,15 +1340,15 @@ TEST_CASE("a file sent to the printer's storage is named as the printer stores i
 TEST_CASE("file requests for a printer without a session report it unsupported", "[OrcaPrinterAgent]") {
     OrcaPrinterAgent agent("/tmp"); // no LAN session and no Cloud selection
     int list_result = 0, thumbnail_result = 0, delete_result = 0, metadata_result = 0, project_result = 0;
-    CHECK(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { list_result = result; }) ==
+    CHECK(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { list_result = result; }).native_code ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.get_printer_file_thumbnail("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode", [&](int result, std::string) { thumbnail_result = result; }) ==
+    CHECK(agent.get_printer_file_thumbnail("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode", [&](int result, std::string) { thumbnail_result = result; }).native_code ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.delete_printer_file("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode", [&](int result) { delete_result = result; }) ==
+    CHECK(agent.delete_printer_file("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode", [&](int result) { delete_result = result; }).native_code ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.get_printer_file_metadata("dev-1", "Cube.gcode", [&](int result, Slic3r::PrinterFileMetadata) { metadata_result = result; }) ==
+    CHECK(agent.get_printer_file_metadata("dev-1", "Cube.gcode", [&](int result, Slic3r::PrinterFileMetadata) { metadata_result = result; }).native_code ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.read_project_file("dev-1", "Metadata/slice_info.config", [&](int result, std::string) { project_result = result; }) ==
+    CHECK(agent.read_project_file("dev-1", "Metadata/slice_info.config", [&](int result, std::string) { project_result = result; }).native_code ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     // Each callback has run once, with the same result.
     CHECK(list_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
@@ -1360,9 +1360,9 @@ TEST_CASE("file requests for a printer without a session report it unsupported",
     // Without a session the storage changes are not sent, and say so once.
     std::vector<Slic3r::PrinterFileChange> changes;
     const auto record = [&](Slic3r::PrinterFileChange change) { changes.push_back(change); };
-    CHECK(agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode", record) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.make_printer_directory("dev-1", "archive", record) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.remove_printer_directory("dev-1", "archive", record) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode", record).native_code == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.make_printer_directory("dev-1", "archive", record).native_code == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.remove_printer_directory("dev-1", "archive", record).native_code == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     REQUIRE(changes.size() == 3);
     for (const Slic3r::PrinterFileChange& change : changes) {
         CHECK_FALSE(change.answered);
@@ -1661,15 +1661,15 @@ TEST_CASE("the running job's picture is that of the plate that runs", "[OrcaPrin
     {
         using OrcaPrinterAgent::OrcaPrinterAgent;
         std::vector<std::string> asked;
-        int read_project_file(const std::string&, const std::string& rel_path, Slic3r::PrinterProjectFileFn) override
+        Slic3r::AgentResult read_project_file(const std::string&, const std::string& rel_path, Slic3r::PrinterProjectFileFn) override
         {
             asked.push_back("project " + rel_path);
-            return BAMBU_NETWORK_SUCCESS;
+            return {};
         }
-        int get_printer_file_thumbnail(const std::string&, Slic3r::PrinterFileRoot, const std::string& path, Slic3r::PrinterFileThumbnailFn) override
+        Slic3r::AgentResult get_printer_file_thumbnail(const std::string&, Slic3r::PrinterFileRoot, const std::string& path, Slic3r::PrinterFileThumbnailFn) override
         {
             asked.push_back("file " + path);
-            return BAMBU_NETWORK_SUCCESS;
+            return {};
         }
     };
     const auto           agent = std::make_shared<Asked>("/tmp");
@@ -1699,7 +1699,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool truncated) {
             list_truncated = truncated;
             listed.set_value({result, std::move(files)});
-        }) == BAMBU_NETWORK_SUCCESS);
+        }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(
             broker, "list",
             {{"result", 0}, {"root", "gcodes"}, {"path", ""}, {"truncated", true},
@@ -1725,7 +1725,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         std::promise<std::pair<int, std::vector<Slic3r::PrinterFileEntry>>> listed;
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::Timelapse, "", 0, [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
             listed.set_value({result, std::move(files)});
-        }) == BAMBU_NETWORK_SUCCESS);
+        }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(
             broker, "list",
             {{"result", 0}, {"root", "timelapse"}, {"path", ""}, {"truncated", false},
@@ -1743,7 +1743,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         std::promise<std::vector<Slic3r::PrinterFileEntry>> listed;
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "archive", 2, [&](int, std::vector<Slic3r::PrinterFileEntry> files, bool) {
             listed.set_value(std::move(files));
-        }) == BAMBU_NETWORK_SUCCESS);
+        }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(
             broker, "list",
             {{"result", 0}, {"root", "gcodes"}, {"path", "archive"}, {"truncated", false},
@@ -1772,7 +1772,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         };
 
         const auto [made_request, made] = change("mkdir", {{"result", 0}, {"path", "archive/2026"}}, [&](Slic3r::PrinterFileChangeFn done) {
-            return agent.make_printer_directory("dev-1", "archive/2026", done);
+            return agent.make_printer_directory("dev-1", "archive/2026", done).native_code;
         });
         CHECK(made_request.value("root", "") == "gcodes");
         CHECK(made_request.value("path", "") == "archive/2026");
@@ -1781,7 +1781,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
 
         const auto [moved_request, moved] = change("move", {{"result", 0}, {"path", "Cube.gcode"}, {"to", "archive/Cube.gcode"}},
                                           [&](Slic3r::PrinterFileChangeFn done) {
-                                              return agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode", done);
+                                              return agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode", done).native_code;
                                           });
         CHECK(moved_request.value("root", "") == "gcodes");
         CHECK(moved_request.value("path", "") == "Cube.gcode");
@@ -1789,7 +1789,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         CHECK(moved.result == 0);
 
         const auto [removed_request, removed] = change("rmdir", {{"result", -19}, {"reason", "directory not empty"}}, [&](Slic3r::PrinterFileChangeFn done) {
-            return agent.remove_printer_directory("dev-1", "archive", done);
+            return agent.remove_printer_directory("dev-1", "archive", done).native_code;
         });
         CHECK(removed_request.value("path", "") == "archive");
         CHECK(removed.answered);
@@ -1802,7 +1802,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         std::promise<std::pair<int, Slic3r::PrinterFileMetadata>> read;
         REQUIRE(agent.get_printer_file_metadata("dev-1", "Cube.gcode", [&](int result, Slic3r::PrinterFileMetadata meta) {
             read.set_value({result, meta});
-        }) == BAMBU_NETWORK_SUCCESS);
+        }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(
             broker, "metadata",
             {{"result", 0}, {"path", "Cube.gcode"}, {"size", 1834512}, {"modified", 1763012345},
@@ -1819,7 +1819,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
     SECTION("files.delete, refused by the printer") {
         std::promise<int> deleted;
         REQUIRE(agent.delete_printer_file("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode",
-                                          [&](int result) { deleted.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+                                          [&](int result) { deleted.set_value(result); }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(broker, "delete",
                                                            {{"result", -19}, {"reason", "a job is loaded"}});
         CHECK(request.value("root", "") == "gcodes");
@@ -1833,7 +1833,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
     SECTION("files.delete of a timelapse video names its root") {
         std::promise<int> deleted;
         REQUIRE(agent.delete_printer_file("dev-1", Slic3r::PrinterFileRoot::Timelapse, "2026-12-10_cube.mp4",
-                                          [&](int result) { deleted.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+                                          [&](int result) { deleted.set_value(result); }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(broker, "delete", {{"result", 0}, {"path", "2026-12-10_cube.mp4"}});
         CHECK(request.value("root", "") == "timelapse");
         CHECK(request.value("path", "") == "2026-12-10_cube.mp4");
@@ -1862,7 +1862,7 @@ TEST_CASE("batch files commands send paths when the manifest reports support_fil
 
     std::promise<Slic3r::PrinterFileDeleteOutcome> deleted;
     REQUIRE(agent.delete_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, {"Cube.gcode", "parts/lid.gcode"},
-                                       [&](const Slic3r::PrinterFileDeleteOutcome& outcome) { deleted.set_value(outcome); }) == BAMBU_NETWORK_SUCCESS);
+                                       [&](const Slic3r::PrinterFileDeleteOutcome& outcome) { deleted.set_value(outcome); }).native_code == BAMBU_NETWORK_SUCCESS);
     const nlohmann::json delete_request = answer_file_command(
         broker, "delete", {{"result", -19}, {"reason", "not deleted: parts/lid.gcode (a job is loaded)"}, {"failed", {"parts/lid.gcode"}}});
     CHECK(delete_request.value("root", "") == "gcodes");
@@ -1876,7 +1876,7 @@ TEST_CASE("batch files commands send paths when the manifest reports support_fil
 
     std::promise<Slic3r::PrinterFileMetadataBatch> metadata;
     REQUIRE(agent.get_printer_file_metadata_batch("dev-1", Slic3r::PrinterFileRoot::GCodes, {"Cube.gcode", "box.gcode.3mf"},
-                                                  [&](const Slic3r::PrinterFileMetadataBatch& outcome) { metadata.set_value(outcome); }) == BAMBU_NETWORK_SUCCESS);
+                                                  [&](const Slic3r::PrinterFileMetadataBatch& outcome) { metadata.set_value(outcome); }).native_code == BAMBU_NETWORK_SUCCESS);
     const nlohmann::json metadata_request = answer_file_command(
         broker, "metadata",
         {{"result", -19},
@@ -1914,7 +1914,7 @@ TEST_CASE("a files reply must match its pending device and sequence and only the
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
                                          [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
                                              listed.set_value({result, std::move(files)});
-                                         }) == BAMBU_NETWORK_SUCCESS);
+                                         }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = wait_for_file_command(broker, "list");
         REQUIRE(request.is_object());
         const std::string sequence_id = request["sequence_id"].get<std::string>();
@@ -1943,7 +1943,7 @@ TEST_CASE("a files reply must match its pending device and sequence and only the
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
                                          [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
                                              listed.set_value({result, std::move(files)});
-                                         }) == BAMBU_NETWORK_SUCCESS);
+                                         }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = wait_for_file_command(broker, "list");
         REQUIRE(request.is_object());
         const std::string sequence_id = request["sequence_id"].get<std::string>();
@@ -1990,7 +1990,7 @@ TEST_CASE("only a rejected file reply or a nonzero err_code is forwarded as a re
     SECTION("a plain success is consumed without a diagnostic") {
         std::promise<int> listed;
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
-                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }).native_code ==
                 BAMBU_NETWORK_SUCCESS);
         deliver_list({{"result", 0}, {"root", "gcodes"}, {"path", ""}, {"entries", nlohmann::json::array()}, {"truncated", false}});
         auto result = listed.get_future();
@@ -2002,7 +2002,7 @@ TEST_CASE("only a rejected file reply or a nonzero err_code is forwarded as a re
     SECTION("a success with a nonzero err_code stays a success and is forwarded") {
         std::promise<int> listed;
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
-                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }).native_code ==
                 BAMBU_NETWORK_SUCCESS);
         deliver_list({{"result", 0}, {"err_code", 50348044}, {"root", "gcodes"}, {"path", ""}, {"entries", nlohmann::json::array()},
                       {"truncated", false}});
@@ -2016,7 +2016,7 @@ TEST_CASE("only a rejected file reply or a nonzero err_code is forwarded as a re
     SECTION("a rejection is forwarded and reported as a request failure") {
         std::promise<int> listed;
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
-                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }).native_code ==
                 BAMBU_NETWORK_SUCCESS);
         deliver_list({{"result", -19}, {"reason", "no such folder"}});
         auto result = listed.get_future();
@@ -2031,7 +2031,7 @@ TEST_CASE("only a rejected file reply or a nonzero err_code is forwarded as a re
     SECTION("a malformed reply is consumed and reported as an invalid result") {
         std::promise<int> listed;
         REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
-                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }).native_code ==
                 BAMBU_NETWORK_SUCCESS);
         deliver_list({{"result", "success"}});
         auto result = listed.get_future();
@@ -2050,7 +2050,7 @@ TEST_CASE("a file command still waiting when its session ends fails at once", "[
     connect_session(broker, agent, log);
 
     std::promise<int> listed;
-    REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+    REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }).native_code ==
             BAMBU_NETWORK_SUCCESS);
     for (int i = 0; i < 150 && file_commands(broker).empty(); ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -2346,7 +2346,7 @@ TEST_CASE("connect_printer wires up a LAN Config", "[OrcaPrinterAgent][.integrat
     Slic3r::PrinterConnectionParams params{
         "dev-1", "10.255.255.1", "", "orcasonar", "code", false, ""
     };
-    const int rc = agent.connect_printer(params);
+    const int rc = agent.connect_printer(params).native_code;
     CHECK(rc == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.lan_connection_target() == "ws://10.255.255.1:8280/mqtt");
     CHECK(agent.get_printer_web_url("dev-1") == "http://10.255.255.1");
@@ -2362,7 +2362,7 @@ TEST_CASE("connect_printer uses the separately supplied port", "[OrcaPrinterAgen
     Slic3r::PrinterConnectionParams params{
         "dev-1", "10.255.255.1", "9999", "orcasonar", "code", false, ""
     };
-    const int rc = agent.connect_printer(params);
+    const int rc = agent.connect_printer(params).native_code;
     CHECK(rc == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.lan_connection_target() == "ws://10.255.255.1:9999/mqtt");
     CHECK(agent.get_printer_web_url("dev-1") == "http://10.255.255.1");
@@ -2374,7 +2374,7 @@ TEST_CASE("An Orca printer's web address uses the default HTTP port for its LAN 
     Slic3r::PrinterConnectionParams params{
         "dev-1", "[::1]", "9999", "orcasonar", "code", true, ""
     };
-    REQUIRE(agent.connect_printer(params) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.connect_printer(params).native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("dev-1") == "http://[::1]");
     CHECK(agent.get_printer_web_url("dev-2").empty());
     REQUIRE(agent.set_user_selected_machine("dev-1") == BAMBU_NETWORK_SUCCESS);
@@ -2774,13 +2774,13 @@ TEST_CASE("a cloud printer's files need an OrcaSonar that serves them", "[OrcaPr
     // The Cloud is asked once for what the printer can do, not for each file.
     for (int i = 0; i < 2; ++i) {
         std::promise<int> read;
-        REQUIRE(rig.agent.read_project_file("dev-1", "Metadata/slice_info.config", [&](int result, std::string) { read.set_value(result); }) ==
+        REQUIRE(rig.agent.read_project_file("dev-1", "Metadata/slice_info.config", [&](int result, std::string) { read.set_value(result); }).native_code ==
                 BAMBU_NETWORK_SUCCESS);
         CHECK(read.get_future().get() == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
     }
     std::promise<int> done;
     REQUIRE(rig.agent.read_printer_file("dev-1", Slic3r::PrinterFileRoot::Timelapse, "video_1.mp4", 100, [](std::uint64_t, std::string) { return true; },
-                                        [&](int result) { done.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+                                        [&](int result) { done.set_value(result); }).native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(done.get_future().get() == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
     CHECK(rig.api.requests().size() == 1);
 }
@@ -2890,7 +2890,7 @@ TEST_CASE("the storage commands go out on the cloud session as on the LAN's", "[
         REQUIRE(rig.agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "archive", 2,
                                              [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
                                                  listed.set_value({result, files.size()});
-                                             }) == BAMBU_NETWORK_SUCCESS);
+                                             }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(
             rig.relay, "list",
             {{"result", 0}, {"root", "gcodes"}, {"path", "archive"}, {"truncated", false},
@@ -2906,7 +2906,7 @@ TEST_CASE("the storage commands go out on the cloud session as on the LAN's", "[
     SECTION("files.move") {
         std::promise<Slic3r::PrinterFileChange> moved;
         REQUIRE(rig.agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode",
-                                            [&](Slic3r::PrinterFileChange change) { moved.set_value(change); }) == BAMBU_NETWORK_SUCCESS);
+                                            [&](Slic3r::PrinterFileChange change) { moved.set_value(change); }).native_code == BAMBU_NETWORK_SUCCESS);
         const nlohmann::json request = answer_file_command(rig.relay, "move", {{"result", 0}});
         CHECK(request.value("to", "") == "archive/Cube.gcode");
         auto result = moved.get_future();
@@ -2919,7 +2919,7 @@ TEST_CASE("the storage commands go out on the cloud session as on the LAN's", "[
     SECTION("a command the Cloud refuses fails at once") {
         std::promise<int> deleted;
         REQUIRE(rig.agent.delete_printer_file("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode",
-                                              [&](int result) { deleted.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+                                              [&](int result) { deleted.set_value(result); }).native_code == BAMBU_NETWORK_SUCCESS);
         answer_file_command(rig.relay, "delete", {{"result", "fail"}, {"relay_code", "connector_offline"}, {"reason", "offline"}});
         auto result = deleted.get_future();
         // Well before the 15 s a reply is waited for.
@@ -3004,9 +3004,9 @@ TEST_CASE("connect_server does not start an MQTT socket", "[OrcaCloud]") {
 
 TEST_CASE("send_message* reject when there is no connection", "[OrcaPrinterAgent]") {
     OrcaPrinterAgent agent("/tmp");   // no cloud agent, no LAN connection
-    CHECK(agent.send_message("d", "{}", 0, 0)            == BAMBU_NETWORK_ERR_INVALID_HANDLE);
-    CHECK(agent.send_message_to_printer("d", "{}", 0, 0) == BAMBU_NETWORK_ERR_INVALID_HANDLE);
-    CHECK(agent.send_message("", "{}", 0, 0)             == BAMBU_NETWORK_ERR_INVALID_HANDLE);   // empty dev_id
+    CHECK(agent.send_message("d", "{}", 0, 0).native_code            == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(agent.send_message_to_printer("d", "{}", 0, 0).native_code == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(agent.send_message("", "{}", 0, 0).native_code             == BAMBU_NETWORK_ERR_INVALID_HANDLE);   // empty dev_id
 }
 
 TEST_CASE("send_message_to_printer publishes on the LAN connection", "[OrcaPrinterAgent]") {
@@ -3018,7 +3018,7 @@ TEST_CASE("send_message_to_printer publishes on the LAN connection", "[OrcaPrint
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     REQUIRE(broker.connect_count() >= 1);
 
-    CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0)
+    CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0).native_code
           == BAMBU_NETWORK_SUCCESS);
 
     // on_connected also publishes 3 requests; poll until "pause" specifically shows up.
@@ -3186,9 +3186,9 @@ TEST_CASE("a LAN session refuses a command for another printer", "[OrcaPrinterAg
 
     // The session belongs to dev-1. Publishing dev-2's command through it would land in
     // dev-1's request topic, so it must be refused instead of queued.
-    CHECK(agent.send_message_to_printer("dev-2", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0)
+    CHECK(agent.send_message_to_printer("dev-2", R"({"print":{"command":"pause","sequence_id":"20007"}})", 0, 0).native_code
           == BAMBU_NETWORK_ERR_INVALID_HANDLE);
-    CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20008"}})", 0, 0)
+    CHECK(agent.send_message_to_printer("dev-1", R"({"print":{"command":"pause","sequence_id":"20008"}})", 0, 0).native_code
           == BAMBU_NETWORK_SUCCESS);
 
     agent.disconnect_printer();
@@ -3292,10 +3292,10 @@ std::vector<nlohmann::json> published_commands(const std::function<void(Probe&)>
 TEST_CASE("an RFID read names the slot by its pair", "[OrcaPrinterAgent]") {
     const auto commands = published_commands(
         [](Probe& agent) {
-            CHECK(agent.command_ams_refresh_rfid("dev-1", 1, 5, 20031, /*lan_mode=*/true) == BAMBU_NETWORK_SUCCESS);
+            CHECK(agent.command_ams_refresh_rfid("dev-1", 1, 5, 20031, /*lan_mode=*/true).native_code == BAMBU_NETWORK_SUCCESS);
             // A negative id is a flat index or no slot at all: refused.
-            CHECK(agent.command_ams_refresh_rfid("dev-1", -1, 6, 20032, /*lan_mode=*/true) == BAMBU_NETWORK_ERR_INVALID_HANDLE);
-            CHECK(agent.command_ams_refresh_rfid("dev-1", 1, -2, 20033, /*lan_mode=*/true) == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+            CHECK(agent.command_ams_refresh_rfid("dev-1", -1, 6, 20032, /*lan_mode=*/true).native_code == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+            CHECK(agent.command_ams_refresh_rfid("dev-1", 1, -2, 20033, /*lan_mode=*/true).native_code == BAMBU_NETWORK_ERR_INVALID_HANDLE);
         },
         1);
     REQUIRE(commands.size() == 1);
@@ -3311,7 +3311,7 @@ TEST_CASE("the Device tab's controls reach an Orca printer as OPCP's named comma
             agent.command_set_nozzle("dev-1", 215, 20043, true);
             agent.command_axis_control("dev-1", "Y", 1.0, -10.0, 3000, /*is_core_xy=*/true, false, 20045, true);
             // Extruding is print.set_extrusion_length; xyz_ctrl takes no E.
-            CHECK(agent.command_axis_control("dev-1", "E", 1.0, 10.0, 900, true, false, 20046, true) == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+            CHECK(agent.command_axis_control("dev-1", "E", 1.0, 10.0, 900, true, false, 20046, true).native_code == BAMBU_NETWORK_ERR_INVALID_HANDLE);
             // The sign is the move's along the axis in G-code coordinates, whatever the kinematics.
             agent.command_axis_control("dev-1", "Y", 1.0, 10.0, 3000, /*is_core_xy=*/false, false, 20047, true);
         },

@@ -240,7 +240,7 @@ public:
     /**
      * Publish a JSON command to a printer through cloud relay.
      */
-    virtual int send_message(std::string dev_id, std::string json_str, int qos, int flag) = 0;
+    virtual AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) = 0;
 
     // Capability queries are per-device because one agent may own many printers.
     // Legacy agents keep their existing behavior unless they override these.
@@ -278,37 +278,36 @@ public:
     // why: gcode is firmware dialect, not a waist concept - commands whose body is Bambu-dialect
     // gcode live on the agent that speaks it; the default is an honest refusal that MachineObject's
     // publish funnel turns into a dialog.
-    virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual AgentResult command_ams_refresh_rfid(std::string, int, int, int, bool)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
     /**
      * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
      * draws no refresh button on the slots of a printer that cannot.
      */
     virtual bool supports_ams_slot_refresh() const { return true; }
-    virtual int command_ams_calibrate(std::string, int, int, bool)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
-    virtual int command_ams_select_tray(std::string, std::string, int, bool)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
-    virtual int command_get_auto_nozzle_mapping(std::string, const nlohmann::json&, int, bool)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
-    virtual int command_ams_switch_firmware(std::string, int, int, bool, nlohmann::json* = nullptr)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
-    virtual int command_ack_proceed(std::string, const nlohmann::json&, bool)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
-    virtual int command_dont_remind_next_time(std::string, const nlohmann::json&, bool)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
-    virtual int command_start_camera(std::string)
-    { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    virtual AgentResult command_ams_calibrate(std::string, int, int, bool)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
+    virtual AgentResult command_ams_select_tray(std::string, std::string, int, bool)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
+    virtual AgentResult command_get_auto_nozzle_mapping(std::string, const nlohmann::json&, int, bool)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
+    virtual AgentResult command_ams_switch_firmware(std::string, int, int, bool, nlohmann::json* = nullptr)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
+    virtual AgentResult command_ack_proceed(std::string, const nlohmann::json&, bool)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
+    virtual AgentResult command_dont_remind_next_time(std::string, const nlohmann::json&, bool)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
+    virtual AgentResult command_start_camera(std::string)
+    { return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED); }
 
 private:
-    int publish_command_json(std::string dev_id, const nlohmann::json& j, bool lan_mode)
+    AgentResult publish_command_json(std::string dev_id, const nlohmann::json& j, bool lan_mode)
     {
-        return lan_mode ? send_message_to_printer(dev_id, j.dump(), 0, 0)
-                         : send_message(dev_id, j.dump(), 0, 0);
+        return lan_mode ? send_message_to_printer(dev_id, j.dump(), 0, 0) : send_message(dev_id, j.dump(), 0, 0);
     }
 
 public:
-    virtual int command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode)
+    virtual AgentResult command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode)
     {
         nlohmann::json j;
         j["print"]["command"]     = "gcode_line";
@@ -316,7 +315,7 @@ public:
         j["print"]["sequence_id"] = std::to_string(sequence_id);
         return publish_command_json(dev_id, j, lan_mode);
     }
-    virtual int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode)
+    virtual AgentResult command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode)
     {
         nlohmann::json j;
         j["print"]["command"]     = "gcode_line";
@@ -324,7 +323,7 @@ public:
         j["print"]["sequence_id"] = std::to_string(sequence_id);
         return publish_command_json(dev_id, j, lan_mode);
     }
-    virtual int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode)
+    virtual AgentResult command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode)
     {
         nlohmann::json j;
         j["print"]["sequence_id"] = std::to_string(sequence_id);
@@ -336,7 +335,7 @@ public:
         }
         return publish_command_json(dev_id, j, lan_mode);
     }
-    virtual int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode)
+    virtual AgentResult command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode)
     {
         nlohmann::json j;
         j["print"]["sequence_id"] = std::to_string(sequence_id);
@@ -349,7 +348,7 @@ public:
         }
         return publish_command_json(dev_id, j, lan_mode);
     }
-    virtual int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
+    virtual AgentResult command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
     {
         nlohmann::json j;
         j["print"]["command"]     = "gcode_line";
@@ -358,8 +357,8 @@ public:
         return publish_command_json(dev_id, j, lan_mode);
     }
 
-    virtual int command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
-                                      bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
+    virtual AgentResult command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+                                             bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
     {
         (void) supports_mqtt_axis_control;
 
@@ -375,7 +374,7 @@ public:
         } else if (axis == "E") {
             gcode = (boost::format("M83 \nG0 %1%%2% F%3%\n") % axis % value_str % speed).str();
         } else {
-            return -1;
+            return agent_result_from_code(-1);
         }
 
         nlohmann::json j;
@@ -394,17 +393,17 @@ public:
     /**
      * Establish a direct LAN connection to a printer.
      */
-    virtual int connect_printer(const PrinterConnectionParams& params) = 0;
+    virtual AgentResult connect_printer(const PrinterConnectionParams& params) = 0;
 
     /**
      * Tear down the active LAN printer connection.
      */
-    virtual int disconnect_printer() = 0;
+    virtual AgentResult disconnect_printer() = 0;
 
     /**
      * Send a JSON command to a LAN printer (bypassing cloud).
      */
-    virtual int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) = 0;
+    virtual AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) = 0;
 
     // ========================================================================
     // Certificates
@@ -454,7 +453,7 @@ public:
      * Perform binding detection/handshake on a LAN printer.
      * Set detect.model_id only from a printer-reported model, never from a preset.
      */
-    virtual int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) = 0;
+    virtual AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) = 0;
 
     /**
      * Execute the multi-stage printer binding workflow.
@@ -528,22 +527,22 @@ public:
     /**
      * Subscribe to a logical module (for example app- or tunnel-scoped streams).
      */
-    virtual int start_subscribe(std::string module) { (void) module; return BAMBU_NETWORK_SUCCESS; }
+    virtual AgentResult start_subscribe(std::string module) { (void) module; return {}; }
 
     /**
      * Stop listening to a formerly subscribed module.
      */
-    virtual int stop_subscribe(std::string module) { (void) module; return BAMBU_NETWORK_SUCCESS; }
+    virtual AgentResult stop_subscribe(std::string module) { (void) module; return {}; }
 
     /**
      * Subscribe to push streams for specific device identifiers.
      */
-    virtual int add_subscribe(std::vector<std::string> dev_list) { (void) dev_list; return BAMBU_NETWORK_SUCCESS; }
+    virtual AgentResult add_subscribe(std::vector<std::string> dev_list) { (void) dev_list; return {}; }
 
     /**
      * Remove device-level subscriptions.
      */
-    virtual int del_subscribe(std::vector<std::string> dev_list) { (void) dev_list; return BAMBU_NETWORK_SUCCESS; }
+    virtual AgentResult del_subscribe(std::vector<std::string> dev_list) { (void) dev_list; return {}; }
 
     // ========================================================================
     // Print Job Operations
@@ -551,17 +550,17 @@ public:
     /**
      * Upload `request`'s file and print it, the way request.path says.
      */
-    virtual AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    [[nodiscard]] virtual AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
      * Upload `request`'s file to the printer's storage without printing it.
      */
-    virtual AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) = 0;
+    [[nodiscard]] virtual AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) = 0;
 
     /**
      * Print request.stored_file, which is already on the printer.
      */
-    virtual AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) = 0;
+    [[nodiscard]] virtual AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) = 0;
 
     // Opt in to a user-selected, storage-relative directory in PrintRequest::target_folder.
     // An empty directory means the storage root. Existing agents keep their previous behavior.

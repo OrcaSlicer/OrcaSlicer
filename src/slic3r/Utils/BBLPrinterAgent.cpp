@@ -8272,7 +8272,7 @@ void BBLPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud)
 // Communication
 // ============================================================================
 
-int BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
     if (ams_id == -1) {
@@ -8290,7 +8290,7 @@ int BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, in
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
     j["print"]                = request;
@@ -8299,7 +8299,7 @@ int BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const n
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode,
+AgentResult BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode,
                                                  nlohmann::json* out_request)
 {
     nlohmann::json j;
@@ -8312,10 +8312,10 @@ int BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmwar
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
 {
     if (!proceed.is_object() || !proceed.contains("command") || proceed["command"].empty())
-        return -1;
+        return agent_result_from_code(-1);
     nlohmann::json print = proceed;
     print["err_code"]    = 0;
     if (print.contains("err_ignored"))
@@ -8334,10 +8334,10 @@ int BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::jso
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
+AgentResult BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
 {
     if (!mqtt_guard_json.contains("command") || !mqtt_guard_json.contains("err_index") || mqtt_guard_json["err_index"].empty())
-        return -1;
+        return agent_result_from_code(-1);
     try {
         nlohmann::json print;
         print["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
@@ -8362,11 +8362,11 @@ int BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlo
         return publish(dev_id, j, lan_mode, 1);
     } catch (const nlohmann::json::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "JSON parsing error in command_dont_remind_next_time: " << e.what();
-        return -1;
+        return agent_result_from_code(-1);
     }
 }
 
-int BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     const std::string gcode = (boost::format("M620 C%1% \n") % ams_id).str();
     nlohmann::json j;
@@ -8376,7 +8376,7 @@ int BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int s
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode)
 {
     const std::string gcode = (boost::format("M620 P%1% \n") % tray_id).str();
     nlohmann::json j;
@@ -8386,8 +8386,8 @@ int BBLPrinterAgent::command_ams_select_tray(std::string dev_id, std::string tra
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
-                                           bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+                                                  bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
     j["print"]["sequence_id"] = std::to_string(sequence_id);
@@ -8421,7 +8421,7 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     } else if (axis == "E") {
         gcode = (boost::format("M83 \nG0 %1%%2% F%3%\n") % axis % value_str % speed).str();
     } else {
-        return -1;
+        return agent_result_from_code(-1);
     }
 
     j["print"]["command"] = "gcode_line";
@@ -8429,21 +8429,21 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos)
+AgentResult BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos)
 {
-    const int rtn = lan_mode ? send_message_to_printer(dev_id, j.dump(), qos, 0) : send_message(dev_id, j.dump(), qos, 0);
-    if (rtn == 0) {
-        BOOST_LOG_TRIVIAL(info) << "publish_json: " << j.dump() << " code: " << rtn;
+    const AgentResult result = lan_mode ? send_message_to_printer(dev_id, j.dump(), qos, 0) : send_message(dev_id, j.dump(), qos, 0);
+    if (result.native_code == 0) {
+        BOOST_LOG_TRIVIAL(info) << "publish_json: " << j.dump() << " code: " << result.native_code;
     } else {
-        BOOST_LOG_TRIVIAL(error) << "publish_json: " << j.dump() << " code: " << rtn;
+        BOOST_LOG_TRIVIAL(error) << "publish_json: " << j.dump() << " code: " << result.native_code;
     }
-    return rtn;
+    return result;
 }
 
-int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
     if (const int prepare_rc = prepare_outgoing_payload(dev_id, json_str); prepare_rc != 0)
-        return prepare_rc;
+        return agent_result_from_code(prepare_rc);
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message();
@@ -8454,21 +8454,21 @@ int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int 
         switch (plugin.network_abi()) {
         case NetworkAbi::Legacy: {
             auto legacy_func = as_abi<func_send_message_legacy>(func);
-            return PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
-                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_code(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
+                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
         }
         case NetworkAbi::V0203:
         case NetworkAbi::Current:
-            return PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
-                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
+                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
         default:
-            return -1;
+            return agent_result_from_code(-1);
         }
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
+AgentResult BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 {
     if (m_opcp_adapter && !params.dev_id.empty()) {
         // A new connection starts a fresh per-device session; stale messages from the old
@@ -8502,16 +8502,16 @@ int BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 #endif
     if (func && agent) {
         trust_ca_file(params.dev_id, params.ca_file);
-        return PRINTER_COMM_RESULT(func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt),
+        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt),
                                    comm_call("connect_printer",
                                              {{"dev_id", params.dev_id},
                                               {"host", params.host},
                                               {"username", params.username},
                                               {"password", params.password},
                                               {"use_ssl", use_ssl_for_mqtt}},
-                                             rc));
+                                             rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 std::string BBLPrinterAgent::cert_dir_with_cas(const std::string& bundled_dir, const std::string& out_dir, const std::set<std::string>& extra_cas)
@@ -8559,7 +8559,7 @@ std::string BBLPrinterAgent::cert_dir_with_cas(const std::string& bundled_dir, c
     return out_dir;
 }
 
-int BBLPrinterAgent::disconnect_printer()
+AgentResult BBLPrinterAgent::disconnect_printer()
 {
     if (m_opcp_adapter) {
         m_opcp_adapter->end_transport_connection("lan");
@@ -8585,15 +8585,15 @@ int BBLPrinterAgent::disconnect_printer()
     auto agent = plugin.get_agent();
     auto func = plugin.get_disconnect_printer();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent), comm_call("disconnect_printer", json::object(), rc));
+        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent), comm_call("disconnect_printer", json::object(), rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
     if (const int prepare_rc = prepare_outgoing_payload(dev_id, json_str); prepare_rc != 0)
-        return prepare_rc;
+        return agent_result_from_code(prepare_rc);
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message_to_printer();
@@ -8602,18 +8602,18 @@ int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string jso
         switch (plugin.network_abi()) {
         case NetworkAbi::Legacy: {
             auto legacy_func = as_abi<func_send_message_to_printer_legacy>(func);
-            return PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
-                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_code(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
+                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
         }
         case NetworkAbi::V0203:
         case NetworkAbi::Current:
-            return PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
-                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
+                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
         default:
-            return -1;
+            return agent_result_from_code(-1);
         }
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 // ============================================================================
@@ -8679,7 +8679,7 @@ int BBLPrinterAgent::ping_bind(std::string ping_code)
     return -1;
 }
 
-int BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
+AgentResult BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
@@ -8697,9 +8697,9 @@ int BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detec
                                                          rc));
         if (result == 0 && m_opcp_adapter && !detect.dev_id.empty())
             m_opcp_adapter->set_device_identity(detect.dev_id, detect.model_id);
-        return result;
+        return agent_result_from_code(result);
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn)
@@ -8856,40 +8856,40 @@ int BBLPrinterAgent::set_user_selected_machine(std::string dev_id)
 // Subscriptions
 // ============================================================================
 
-int BBLPrinterAgent::start_subscribe(std::string module)
+AgentResult BBLPrinterAgent::start_subscribe(std::string module)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_start_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, module), comm_call("start_subscribe", {{"module", module}}, rc));
+        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, module), comm_call("start_subscribe", {{"module", module}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::stop_subscribe(std::string module)
+AgentResult BBLPrinterAgent::stop_subscribe(std::string module)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_stop_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, module), comm_call("stop_subscribe", {{"module", module}}, rc));
+        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, module), comm_call("stop_subscribe", {{"module", module}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
+AgentResult BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_add_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("add_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc));
+        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("add_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
+AgentResult BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
 {
     if (m_opcp_adapter)
         for (const std::string& dev_id : dev_list)
@@ -8913,9 +8913,9 @@ int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
     auto agent = plugin.get_agent();
     auto func = plugin.get_del_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("del_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc));
+        return agent_result_from_code(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("del_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 // ============================================================================

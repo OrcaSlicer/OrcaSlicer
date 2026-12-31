@@ -1148,7 +1148,7 @@ void MediaFilePanel::printStoredFile(size_t index)
             wxGetApp().CallAfter([answer = std::move(answer), result, meta = std::move(meta)]() mutable {
                 answer(result, std::move(meta));
             });
-        });
+        }).native_code;
     if (sent != BAMBU_NETWORK_SUCCESS && m_print_plates_pending) {
         m_print_plates_pending = false;
         MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
@@ -1746,7 +1746,7 @@ void MediaFilePanel::createFolder()
         return;
     const std::string path = PrinterFileSystem::JoinPath(fs->GetDirectory(), dlg.value());
     changeStorage("files.mkdir", [this, path](IPrinterAgent& agent, PrinterFileChangeFn done) {
-        return agent.make_printer_directory(m_machine, path, std::move(done));
+        return agent.make_printer_directory(m_machine, path, std::move(done)).native_code;
     });
 }
 
@@ -1763,7 +1763,7 @@ void MediaFilePanel::deleteFolder(size_t index)
     if (dlg.ShowModal() != wxID_YES)
         return;
     changeStorage("files.rmdir", [this, path](IPrinterAgent& agent, PrinterFileChangeFn done) {
-        return agent.remove_printer_directory(m_machine, path, std::move(done));
+        return agent.remove_printer_directory(m_machine, path, std::move(done)).native_code;
     });
 }
 
@@ -1778,7 +1778,7 @@ void MediaFilePanel::moveFile(size_t index)
         return;
     const std::string to = dlg.value();
     changeStorage("files.move", [this, path, to](IPrinterAgent& agent, PrinterFileChangeFn done) {
-        return agent.move_printer_file(m_machine, path, to, std::move(done));
+        return agent.move_printer_file(m_machine, path, to, std::move(done)).native_code;
     });
 }
 

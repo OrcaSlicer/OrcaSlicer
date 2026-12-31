@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
@@ -26,7 +27,7 @@ public:
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
 
-    int command_start_camera(std::string dev_id) override;
+    AgentResult command_start_camera(std::string dev_id) override;
 
     // Records that the Device tab is showing the camera, which keeps the stock firmware's picture current
     std::string get_camera_url() const override;

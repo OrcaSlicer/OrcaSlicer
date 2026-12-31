@@ -1460,7 +1460,7 @@ TEST_CASE("Binding another address does not reuse the connected printer's identi
     agent.device_info.version    = "01.02.03";
 
     detectResult detect;
-    REQUIRE(agent.bind_detect("192.168.1.23", "secure", detect) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.bind_detect("192.168.1.23", "secure", detect).native_code == BAMBU_NETWORK_SUCCESS);
 
     CHECK(detect.dev_id == "192.168.1.23");
     CHECK(detect.dev_name == "192.168.1.23");
@@ -1483,7 +1483,7 @@ TEST_CASE("A binding address is normalized like a preset's print host", "[Moonra
 
     DiscoveryAgent agent("");
     detectResult detect;
-    REQUIRE(agent.bind_detect(entered, "secure", detect) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.bind_detect(entered, "secure", detect).native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(detect.dev_id == expected);
 }
 
@@ -1497,7 +1497,7 @@ TEST_CASE("Binding the connected address does not reuse cached metadata", "[Moon
     agent.device_info.version  = "01.02.03";
 
     detectResult detect;
-    REQUIRE(agent.bind_detect("http://192.168.1.23:7125/printer", "secure", detect) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.bind_detect("http://192.168.1.23:7125/printer", "secure", detect).native_code == BAMBU_NETWORK_SUCCESS);
 
     CHECK(detect.dev_id == "192.168.1.23:7125");
     CHECK(detect.dev_name == "192.168.1.23:7125");
@@ -1531,7 +1531,7 @@ TEST_CASE("A Moonraker printer's web address includes its configured port", "[Mo
     agent.device_info.dev_ip = "[fe80::1]";
     CHECK(agent.get_printer_web_url("192.168.1.23:7125") == "https://[fe80::1]:7125");
 
-    REQUIRE(agent.disconnect_printer() == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.disconnect_printer().native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("192.168.1.23:7125").empty());
 }
 
@@ -3240,7 +3240,7 @@ struct CommandFixture : DeviceFixture<>
     int send(const char* category, nlohmann::json body, const std::string& dev_id = "printer")
     {
         body["sequence_id"] = std::to_string(++sequence_id);
-        return agent->send_message_to_printer(dev_id, nlohmann::json{{category, body}}.dump(), 0, 0);
+        return agent->send_message_to_printer(dev_id, nlohmann::json{{category, body}}.dump(), 0, 0).native_code;
     }
 
     // What answered the request with this sequence_id, so far.
@@ -3544,7 +3544,7 @@ TEST_CASE("Pushall gets no report of a printer that is not there", "[MoonrakerPr
     const auto is_reported = [&f] {
         f.queue.run_pending();
         f.inbox.clear();
-        CHECK(f.agent->send_message_to_printer("printer", R"({"pushing": {"command": "pushall", "sequence_id": "1"}})", 0, 0) ==
+        CHECK(f.agent->send_message_to_printer("printer", R"({"pushing": {"command": "pushall", "sequence_id": "1"}})", 0, 0).native_code ==
               BAMBU_NETWORK_SUCCESS);
         f.queue.run_pending();
         return !f.inbox.empty();
@@ -3638,7 +3638,7 @@ TEST_CASE("A command is answered although its agent is gone", "[MoonrakerPrinter
     nlohmann::json request       = LIGHT_ON;
     request["sequence_id"]       = "1";
     const nlohmann::json message = {{"system", request}};
-    REQUIRE(agent->send_message_to_printer("printer", message.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->send_message_to_printer("printer", message.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
     REQUIRE(printer.wait_for_stalled_request());
     agent.reset();
     printer.release();
@@ -3658,7 +3658,7 @@ TEST_CASE("A print action the agent has no time left for is answered as not sent
     agent->set_printer(printer.base_url());
     const auto send = [&agent](int sequence_id, const char* command) {
         const nlohmann::json request = {{"print", {{"command", command}, {"sequence_id", std::to_string(sequence_id)}}}};
-        return agent->send_message_to_printer("printer", request.dump(), 0, 0);
+        return agent->send_message_to_printer("printer", request.dump(), 0, 0).native_code;
     };
 
     printer.stall(PAUSE_PRINT);
@@ -4223,7 +4223,7 @@ TEST_CASE("The Device tab switches the chamber LED with every channel, or the ch
     const auto  light = [&](CommandAgent& agent, const nlohmann::json& system) {
         nlohmann::json request = {{"system", system}};
         request["system"]["command"] = "ledctrl";
-        return agent.send_message("printer", request.dump(), 0, 0);
+        return agent.send_message("printer", request.dump(), 0, 0).native_code;
     };
 
     CommandAgent agent(printer, "led chamber");
@@ -4462,7 +4462,7 @@ TEST_CASE("The Snapmaker agent switches the U1's cavity LED as the chamber light
     FakePrinter  printer(Behavior::AnswersPings);
     CommandAgent agent(printer, SnapmakerPrinterAgent::CHAMBER_LIGHT);
     const nlohmann::json request = {{"system", {{"command", "ledctrl"}, {"led_node", "chamber_light"}, {"led_mode", "on"}}}};
-    CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_LED LED=cavity_led RED=1 GREEN=1 BLUE=1 WHITE=1"));
 
     const nlohmann::json status = {{"led cavity_led", {{"color_data", {{0, 0, 0, 1}}}}}};
@@ -4500,7 +4500,7 @@ TEST_CASE("The Device tab sets a Qidi printer's chamber and Box heaters up to 65
     FakePrinter printer(Behavior::AnswersPings);
     const auto  set = [&](MoonrakerPrinterAgent& agent, const nlohmann::json& temp) {
         // The chamber's command has no id, and ignores this one
-        return agent.send_message("printer", nlohmann::json{{"print", {{"command", heater.command}, {"id", 0}, {heater.field, temp}}}}.dump(), 0, 0);
+        return agent.send_message("printer", nlohmann::json{{"print", {{"command", heater.command}, {"id", 0}, {heater.field, temp}}}}.dump(), 0, 0).native_code;
     };
     const std::string& script = heater.script;
 
@@ -4536,11 +4536,11 @@ TEST_CASE("The Device tab sets only a filament box heater the agent has", "[Qidi
     FakePrinter     printer(Behavior::AnswersPings);
     QidiHeaterAgent agent(printer);
     nlohmann::json  request = {{"print", {{"command", "set_filament_box_temp"}, {"temp", 50}}}};
-    CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
     for (const nlohmann::json& id : {nlohmann::json(1), nlohmann::json(-1), nlohmann::json("0")}) {
         CAPTURE(id.dump());
         request["print"]["id"] = id;
-        CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
     CHECK(printer.script().empty());
 }
@@ -4559,7 +4559,7 @@ TEST_CASE("A chamber target below the printer's own minimum is refused", "[QidiP
     REQUIRE(printer.wait_for_ready_connections(1));
 
     const auto set = [&](int temp) {
-        return agent.send_message("printer", nlohmann::json{{"print", {{"command", "set_ctt"}, {"ctt_val", temp}}}}.dump(), 0, 0);
+        return agent.send_message("printer", nlohmann::json{{"print", {{"command", "set_ctt"}, {"ctt_val", temp}}}}.dump(), 0, 0).native_code;
     };
     CHECK(set(44) == BAMBU_NETWORK_ERR_INVALID_RESULT);
     CHECK(set(1) == BAMBU_NETWORK_ERR_INVALID_RESULT);
@@ -4889,7 +4889,7 @@ TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent]
 
     // An agent that has found no box it can command hides the slot refresh button, which would
     // only answer "not supported".
-    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true).native_code == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK_FALSE(creality.supports_ams_slot_refresh());
     CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
 }
@@ -5131,7 +5131,7 @@ TEST_CASE("The toolhead selector reaches the printer as T<n>", "[MoonrakerPrinte
         nlohmann::json request = {{"print", {{"command", "select_extruder"}, {"sequence_id", "1"}}}};
         if (!index.is_null())
             request["print"]["extruder_index"] = index;
-        return agent.send_message("printer", request.dump(), 0, 0);
+        return agent.send_message("printer", request.dump(), 0, 0).native_code;
     };
     // The switch has ended once the agent reports it so, which it does after the printer answered
     const auto wait_for_switch = [&] {
@@ -5161,7 +5161,7 @@ TEST_CASE("A toolhead's target temperature reaches its own heater", "[MoonrakerP
     CommandAgent agent(printer, "");
     const auto   set_temp = [&](int index, int temp) {
         return agent.send_message(
-            "printer", nlohmann::json{{"print", {{"command", "set_nozzle_temp"}, {"extruder_index", index}, {"target_temp", temp}}}}.dump(), 0, 0);
+            "printer", nlohmann::json{{"print", {{"command", "set_nozzle_temp"}, {"extruder_index", index}, {"target_temp", temp}}}}.dump(), 0, 0).native_code;
     };
 
     CHECK(set_temp(0, 210) == BAMBU_NETWORK_SUCCESS);
@@ -5241,7 +5241,7 @@ TEST_CASE("A toolhead switch the printer answers after the agent left it changes
         CommandAgent     agent(printer, "");
         std::atomic<int> reports{0};
         agent.set_on_local_message_fn([&](std::string, std::string) { ++reports; });
-        CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+        CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
         REQUIRE(printer.wait_for_http_requests(1));
         CHECK(agent.tool_select_tracker.next_state() == ES_SWITCHING);
         const int reported = reports.load();
@@ -5256,7 +5256,7 @@ TEST_CASE("A toolhead switch the printer answers after the agent left it changes
     {
         {
             CommandAgent agent(printer, "");
-            CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+            CHECK(agent.send_message("printer", request.dump(), 0, 0).native_code == BAMBU_NETWORK_SUCCESS);
             REQUIRE(printer.wait_for_http_requests(1));
         }
         // Without the guard the callback would use the destroyed agent; an address sanitizer build reports it

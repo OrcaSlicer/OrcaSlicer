@@ -386,7 +386,7 @@ file degrades to identity with a log line rather than failing.
 
 | Boundary | Where it translates |
 | --- | --- |
-| Everything the agent sends | `BBLPrinterAgent::send_message` and `send_message_to_printer`, plus `PrintParams::ams_mapping_info` in `prepare_print_mapping`, called by `dispatch_start` — the funnel all five `start_*` calls share |
+| Everything the agent sends | `BBLPrinterAgent::send_message` and `send_message_to_printer`, plus the filament ids of a print job in `to_bambu`, which fills the plug-in's parameters for every print call |
 | Everything the agent receives | `set_on_message_fn` and `set_on_local_message_fn` wrap their callback, so `MachineObject::parse_json` and everything downstream see our ids only |
 | 3mf export | `Plater::export_3mf` writes Bambu's ids into `slice_info.config`, gated on `preset_bundle.is_bbl_vendor()` — the printer reads that file and knows only its own catalog, and no other vendor's export is affected. The CLI has its own writer in `OrcaSlicer.cpp`; it does the same, gated on the `printer_model` prefix that already decides `Print::is_BBL_printer()` for that run |
 | Project ingest | `Plater::priv::load_files` reverse-maps the project's `filament_ids` before the bundle ingests them, so a project saved by an older Orca or by BambuStudio still resolves the same presets |

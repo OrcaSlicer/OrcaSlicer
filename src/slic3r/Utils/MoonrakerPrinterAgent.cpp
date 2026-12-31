@@ -736,25 +736,25 @@ void MoonrakerPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> 
     m_cloud_agent = cloud;
 }
 
-int MoonrakerPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult MoonrakerPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
     (void) qos;
     (void) flag;
-    return handle_request(dev_id, json_str);
+    return agent_result_from_code(handle_request(dev_id, json_str));
 }
 
-int MoonrakerPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult MoonrakerPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
     (void) qos;
     (void) flag;
-    return handle_request(dev_id, json_str);
+    return agent_result_from_code(handle_request(dev_id, json_str));
 }
 
-int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params)
+AgentResult MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 {
     if (params.dev_id.empty() || params.host.empty()) {
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: connect_printer missing dev_id or dev_ip";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_HANDLE);
     }
     ConnectionSettings connection;
     uint64_t gen;
@@ -812,10 +812,10 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         });
     }
 
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
-int MoonrakerPrinterAgent::disconnect_printer()
+AgentResult MoonrakerPrinterAgent::disconnect_printer()
 {
     std::thread previous_connect_thread;
     {
@@ -850,7 +850,7 @@ int MoonrakerPrinterAgent::disconnect_printer()
         m_identified_device.clear();
     }
     drop_queued_commands();
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 void MoonrakerPrinterAgent::wait_for_running_callback() const
@@ -867,7 +867,7 @@ bool MoonrakerPrinterAgent::start_discovery(bool start, bool sending)
     return true;
 }
 
-int MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
+AgentResult MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
 {
     (void) sec_link;
 
@@ -886,7 +886,7 @@ int MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link,
     detect.connect_type = "lan";
     detect.bind_state   = "free";
 
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 int MoonrakerPrinterAgent::set_server_callback(OnServerErrFn fn)

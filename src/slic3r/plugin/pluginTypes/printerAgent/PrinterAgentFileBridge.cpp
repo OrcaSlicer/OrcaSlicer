@@ -1151,114 +1151,114 @@ PrinterAgentPluginCapability::~PrinterAgentPluginCapability()
     PrinterAgentFileRuntime::instance().forget_capability(static_cast<PluginCapabilityInterface*>(this));
 }
 
-int PrinterAgentPluginCapability::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                                     std::size_t offset, PrinterFileListFn callback)
+AgentResult PrinterAgentPluginCapability::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                             std::size_t offset, PrinterFileListFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     if (const int status = check_file_dispatch(*this, PrinterFileHook::List, true, capability); status != 0) {
         if (callback)
             callback(status, {}, false);
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<ListJob>(capability, dev_id, root, path, offset, callback);
     const int status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(status, {}, false);
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root,
-                                                             const std::string& path, PrinterFileThumbnailFn callback)
+AgentResult PrinterAgentPluginCapability::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root,
+                                                                     const std::string& path, PrinterFileThumbnailFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     if (const int status = check_file_dispatch(*this, PrinterFileHook::Thumbnail, true, capability); status != 0) {
         if (callback)
             callback(status, {});
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<ThumbnailJob>(capability, dev_id, root, path, callback);
     const int status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(status, {});
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                                    std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done)
+AgentResult PrinterAgentPluginCapability::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                            std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     if (const int status = check_file_dispatch(*this, PrinterFileHook::Read, false, capability); status != 0)
-        return status;
+        return agent_result_from_code(status);
     auto job = std::make_shared<ReadFileJob>(capability, dev_id, root, path, size, std::move(chunk), std::move(done));
     const int status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
-    return status == 0 ? 0 : status;
+    return agent_result_from_code(status);
 }
 
-int PrinterAgentPluginCapability::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                                      PrinterFileDeleteFn callback)
+AgentResult PrinterAgentPluginCapability::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                              PrinterFileDeleteFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     if (const int status = check_file_dispatch(*this, PrinterFileHook::Delete, true, capability); status != 0) {
         if (callback)
             callback(status);
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<DeleteJob>(capability, dev_id, root, path, callback);
     const int status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(status);
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::get_printer_file_metadata(const std::string& dev_id, const std::string& path,
-                                                            PrinterFileMetadataFn callback)
+AgentResult PrinterAgentPluginCapability::get_printer_file_metadata(const std::string& dev_id, const std::string& path,
+                                                                    PrinterFileMetadataFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     if (const int status = check_file_dispatch(*this, PrinterFileHook::Metadata, true, capability); status != 0) {
         if (callback)
             callback(status, PrinterFileMetadata{});
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<MetadataJob>(capability, dev_id, path, callback);
     const int status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(status, PrinterFileMetadata{});
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::read_project_file(const std::string& dev_id, const std::string& rel_path,
-                                                    PrinterProjectFileFn callback)
+AgentResult PrinterAgentPluginCapability::read_project_file(const std::string& dev_id, const std::string& rel_path,
+                                                            PrinterProjectFileFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     if (const int status = check_file_dispatch(*this, PrinterFileHook::ReadProject, true, capability); status != 0) {
         if (callback)
             callback(status, {});
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<ReadProjectJob>(capability, dev_id, rel_path, callback);
     const int status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(status, {});
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
-                                                    PrinterFileChangeFn callback)
+AgentResult PrinterAgentPluginCapability::move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
+                                                            PrinterFileChangeFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     int status = check_file_dispatch(*this, PrinterFileHook::Move, true, capability);
@@ -1267,20 +1267,20 @@ int PrinterAgentPluginCapability::move_printer_file(const std::string& dev_id, c
     if (status != 0) {
         if (callback)
             callback(failed_change(status));
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<ChangeJob>(capability, ChangeJob::Kind::Move, dev_id, path, to, callback);
     status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(failed_change(status));
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::make_printer_directory(const std::string& dev_id, const std::string& path,
-                                                         PrinterFileChangeFn callback)
+AgentResult PrinterAgentPluginCapability::make_printer_directory(const std::string& dev_id, const std::string& path,
+                                                                 PrinterFileChangeFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     int status = check_file_dispatch(*this, PrinterFileHook::Mkdir, true, capability);
@@ -1289,20 +1289,20 @@ int PrinterAgentPluginCapability::make_printer_directory(const std::string& dev_
     if (status != 0) {
         if (callback)
             callback(failed_change(status));
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<ChangeJob>(capability, ChangeJob::Kind::Mkdir, dev_id, path, std::string(), callback);
     status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(failed_change(status));
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
-int PrinterAgentPluginCapability::remove_printer_directory(const std::string& dev_id, const std::string& path,
-                                                           PrinterFileChangeFn callback)
+AgentResult PrinterAgentPluginCapability::remove_printer_directory(const std::string& dev_id, const std::string& path,
+                                                                   PrinterFileChangeFn callback)
 {
     std::shared_ptr<PrinterAgentPluginCapability> capability;
     int status = check_file_dispatch(*this, PrinterFileHook::Rmdir, true, capability);
@@ -1311,16 +1311,16 @@ int PrinterAgentPluginCapability::remove_printer_directory(const std::string& de
     if (status != 0) {
         if (callback)
             callback(failed_change(status));
-        return status;
+        return agent_result_from_code(status);
     }
     auto job = std::make_shared<ChangeJob>(capability, ChangeJob::Kind::Rmdir, dev_id, path, std::string(), callback);
     status = submit_status(PrinterAgentFileRuntime::instance().submit(job));
     if (status != 0) {
         if (callback)
             callback(failed_change(status));
-        return status;
+        return agent_result_from_code(status);
     }
-    return 0;
+    return {};
 }
 
 } // namespace Slic3r

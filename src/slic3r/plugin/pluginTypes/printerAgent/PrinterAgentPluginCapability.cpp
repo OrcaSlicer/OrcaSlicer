@@ -1,4 +1,5 @@
 #include "PrinterAgentPluginCapability.hpp"
+#include "PythonAgentResult.hpp"
 #include "PythonPrintParams.hpp"
 #include "PrinterAgentPluginCapabilityTrampoline.hpp"
 #include "PrinterAgentFileRuntime.hpp"

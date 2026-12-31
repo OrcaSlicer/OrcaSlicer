@@ -2,6 +2,7 @@
 #define slic3r_PrinterAgentPluginCapabilityTrampoline_hpp_
 
 #include "PrinterAgentPluginCapability.hpp"
+#include "PythonAgentResult.hpp"
 #include "PythonPrintParams.hpp"
 #include "PrinterAgentFileRuntime.hpp"
 #include "../../PyPluginTrampoline.hpp"
@@ -71,6 +72,8 @@ template<typename T> T printer_agent_failure()
 {
     if constexpr (std::is_same_v<T, int>)
         return -1;
+    else if constexpr (std::is_same_v<T, AgentResult>)
+        return agent_result_from_code(-1);
     else if constexpr (!std::is_void_v<T>)
         return T{};
 }
@@ -106,12 +109,12 @@ public:
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::vector<int>, tool_display_order, dev_id, tool_count);
     }
 
-    int connect_printer(const PrinterConnectionParams& params) override
+    AgentResult connect_printer(const PrinterConnectionParams& params) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, connect_printer, params);
+        ORCA_PY_AGENT_OVERRIDE(AgentResult, connect_printer, params);
     }
 
-    int disconnect_printer() override
+    AgentResult disconnect_printer() override
     {
         // Cancel cooperative file transfers, but never join the worker from disconnect.
         ::Slic3r::PrinterAgentFileRuntime::instance().cancel(static_cast<::Slic3r::PluginCapabilityInterface*>(this),
@@ -119,72 +122,72 @@ public:
         // While the app closes, the UI thread waits here; a plugin that never returns would keep it
         // open, so the call gets a deadline and is left running past it.
         if (!PluginManager::instance().is_shutting_down())
-            return python_disconnect_printer();
-        return disconnect_printer_at_shutdown();
+            return agent_result_from_code(python_disconnect_printer());
+        return agent_result_from_code(disconnect_printer_at_shutdown());
     }
 
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, send_message, dev_id, json_str, qos, flag);
+        ORCA_PY_AGENT_OVERRIDE(AgentResult, send_message, dev_id, json_str, qos, flag);
     }
 
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, send_message_to_printer, dev_id, json_str, qos, flag);
+        ORCA_PY_AGENT_OVERRIDE(AgentResult, send_message_to_printer, dev_id, json_str, qos, flag);
     }
 
-    int command_ams_refresh_rfid(std::string dev_id, int ams_id,int slot_id, int sequence_id, bool lan_mode) override
+    AgentResult command_ams_refresh_rfid(std::string dev_id, int ams_id,int slot_id, int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_ams_refresh_rfid, dev_id, ams_id, slot_id, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_ams_refresh_rfid, dev_id, ams_id, slot_id, sequence_id, lan_mode);
     }
 
-    int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override
+    AgentResult command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_ams_calibrate, dev_id, ams_id, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_ams_calibrate, dev_id, ams_id, sequence_id, lan_mode);
     }
 
-    int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override
+    AgentResult command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_ams_select_tray, dev_id, tray_id, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_ams_select_tray, dev_id, tray_id, sequence_id, lan_mode);
     }
 
-    int command_start_camera(std::string dev_id) override
+    AgentResult command_start_camera(std::string dev_id) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_start_camera, dev_id);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_start_camera, dev_id);
     }
 
-    int command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode) override
+    AgentResult command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_xyz_abs, dev_id, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_xyz_abs, dev_id, sequence_id, lan_mode);
     }
 
-    int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override
+    AgentResult command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_auto_leveling, dev_id, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_auto_leveling, dev_id, sequence_id, lan_mode);
     }
 
-    int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing,
-                        int sequence_id, bool lan_mode) override
+    AgentResult command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing,
+                                int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_go_home, dev_id, is_printing, supports_mqtt_homing, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_go_home, dev_id, is_printing, supports_mqtt_homing, sequence_id, lan_mode);
     }
 
-    int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl,
-                        int sequence_id, bool lan_mode) override
+    AgentResult command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl,
+                                int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_set_bed, dev_id, temp, supports_mqtt_bed_ctrl, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_set_bed, dev_id, temp, supports_mqtt_bed_ctrl, sequence_id, lan_mode);
     }
 
-    int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override
+    AgentResult command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_set_nozzle, dev_id, temp, sequence_id, lan_mode);
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_set_nozzle, dev_id, temp, sequence_id, lan_mode);
     }
 
-    int command_axis_control(std::string dev_id, std::string axis, double unit, double input_val,
-                             int speed, bool is_core_xy, bool supports_mqtt_axis_control,
-                             int sequence_id, bool lan_mode) override
+    AgentResult command_axis_control(std::string dev_id, std::string axis, double unit, double input_val,
+                                     int speed, bool is_core_xy, bool supports_mqtt_axis_control,
+                                     int sequence_id, bool lan_mode) override
     {
-        ORCA_PY_AGENT_OVERRIDE_DEFAULT(int, command_axis_control, dev_id, axis, unit, input_val, speed,
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(AgentResult, command_axis_control, dev_id, axis, unit, input_val, speed,
                                        is_core_xy, supports_mqtt_axis_control, sequence_id, lan_mode);
     }
 
@@ -198,10 +201,10 @@ public:
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(bool, discovers_on_lan);
     }
 
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override
     {
         // Passed as a pointer: pybind11 copies a reference argument, so the plugin's writes would be lost.
-        ORCA_PY_AGENT_OVERRIDE(int, bind_detect, dev_ip, sec_link, &detect);
+        ORCA_PY_AGENT_OVERRIDE(AgentResult, bind_detect, dev_ip, sec_link, &detect);
     }
 
     std::string get_user_selected_machine() override

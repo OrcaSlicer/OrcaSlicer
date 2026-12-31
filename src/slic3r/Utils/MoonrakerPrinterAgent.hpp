@@ -88,16 +88,16 @@ public:
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override;
 
     // Communication
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
-    int connect_printer(const PrinterConnectionParams& params) override;
-    int disconnect_printer() override;
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult connect_printer(const PrinterConnectionParams& params) override;
+    AgentResult disconnect_printer() override;
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
 
     // Discovery
     bool start_discovery(bool start, bool sending) override;
 
     // Binding
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
     int set_server_callback(OnServerErrFn fn) override;
 
     // Machine Selection

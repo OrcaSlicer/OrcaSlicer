@@ -2107,7 +2107,7 @@ bool GUI_App::hot_reload_network_plugin()
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": Phase 3 - stopping operations";
         // Every discovering agent runs its own scan, not only the live one.
         m_agent->stop_all_discovery();
-        int disconnect_result = m_agent->disconnect_printer();
+        int disconnect_result = m_agent->disconnect_printer().native_code;
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": discovery stopped, disconnect_result=" << disconnect_result;
 
         // Phase 4: Wait for idle with state verification
