@@ -133,12 +133,20 @@ template<class V, class F> void cad_fields_expr(V& v, F& f)
     v(f.expr);
 }
 
+template<class V, class F> void cad_fields_wall_pattern(V& v, F& f)
+{
+    v(f.wp_face); v(f.wp_style); v(f.wp_first_side); v(f.wp_corner_start); v(f.wp_corner_end);
+    v(f.wp_base_h); v(f.wp_top_h); v(f.wp_amplitude); v(f.wp_wavelength);
+    v(f.wp_rx); v(f.wp_ry); v(f.wp_mouth); v(f.wp_depth); v(f.wp_pitch);
+    v(f.wp_ramp); v(f.wp_post); v(f.wp_taper); v(f.wp_ear_r); v(f.wp_ear_h);
+}
+
 // Group ids, as written to the recipe. NEVER renumber or reuse one.
 enum CadGroupId : uint16_t {
     GroupSketch = 1, GroupImport, GroupExtrude, GroupDressup, GroupHoleThread, GroupShellDraft,
     GroupRevolveSweepLoft, GroupPattern, GroupDatum, GroupBooleanCutMirror, GroupHelixXfThicken,
-    GroupProjectRibMate, GroupSheetMetal, GroupExpr,
-    GroupLast = GroupExpr
+    GroupProjectRibMate, GroupSheetMetal, GroupExpr, GroupWallPattern,
+    GroupLast = GroupWallPattern
 };
 
 // Run `v` over the fields of group `id`; false for an id this build does not know.
@@ -159,6 +167,7 @@ template<class V, class F> bool cad_fields_of_group(uint16_t id, V& v, F& f)
     case GroupProjectRibMate:   cad_fields_project_rib_mate(v, f); return true;
     case GroupSheetMetal:       cad_fields_sheet_metal(v, f);      return true;
     case GroupExpr:             cad_fields_expr(v, f);             return true;
+    case GroupWallPattern:      cad_fields_wall_pattern(v, f);     return true;
     }
     return false;
 }

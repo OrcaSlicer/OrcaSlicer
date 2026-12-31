@@ -1285,6 +1285,7 @@ every argument, its default and its range are in the command's schema.
 | `solid_shell` | Hollow a body to a wall thickness, inward | `thickness`; `face` to leave open |
 | `solid_draft` | Taper a face by an angle about its base | `face`, `angle` |
 | `solid_delete_face` | Remove faces and heal the gap | `body`, `faces` |
+| `solid_wall_pattern` | Turn a long straight wall into a sinusoidal or recessed-omega wall that warps less | `face`, `pattern`: sine, l3, r1; `base_h`, `top_h` and every dimension of the pattern |
 | `solid_boolean` | Join two bodies, cut one from the other, or keep their overlap | `operation`: join, cut, intersect, required in a call that runs; `target`, `tool`, `keep_tool` |
 | `solid_split` | Split a body with a plane, or along the plane of a face | `plane`, `offset`, `flip`; or `face`; `keep_upper`, `keep_lower` |
 | `solid_sheet_base` | A flat plate of the sheet thickness from a closed sketch, as a new body | `sketch`, `flip` |
@@ -1324,7 +1325,8 @@ every argument, its default and its range are in the command's schema.
 | `body_describe` | A body's faces and edges, with ids, kinds and geometry, filtered and paged; its vertices on request | `body`; filters by kind, direction, extreme and convexity; `adjacency`; `vertices`; `before`: a feature, for the body as it stood just before it |
 | `body_mass_properties` | Volume, surface area, centre of mass, inertia | `body` |
 | `design_show_dimensions` | Draw the dimensions of the selected body over the viewport, or hide them | `show` |
-| `body_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with an optional trial turn | `body`, `overhang_angle`, `rotate` |
+| `body_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with notes on what would print badly and an optional trial turn | `body`, `overhang_angle`, `rotate` |
+| `design_show_print_check` | Pin the print check's notes on a body over the viewport, or close them | `body`, `show` |
 | `body_section` | The cross-section of a body at a base plane through the world origin, as contours | `body`, `plane`, `offset` |
 | `body_compare` | Compare a body with another body or a STEP file: volume, bounding box, centroid, surface deviation | `body`, `reference` |
 
@@ -1532,10 +1534,10 @@ The line between the first two is between geometry and state. Geometry is what t
 lie, which the call chose, even where a modeling step could make it fit; state is what the Design tab tracks apart
 from the geometry (whether an object exists, is shown or has a shape, a feature's place in the list, what is open or
 selected), which a call cannot choose. A failed call leaves the design as it was, so `replay_export` leaves it out.
-That holds for argument errors and for a rebuild the engine rejects alike. Twenty-one commands instead report a
+That holds for argument errors and for a rebuild the engine rejects alike. Twenty-two commands instead report a
 rejected rebuild in their reply, `ok` false or `error` not empty, after the same rollback, so such a call is journaled
 and replays the same rejection: `body_transform`, `solid_boolean`, `construct_axis`, `construct_coordinate_system`,
-`solid_delete_face`, `solid_draft`, `feature_set_expression`, `design_import_mesh`, `design_import_step`,
+`solid_delete_face`, `solid_draft`, `solid_wall_pattern`, `feature_set_expression`, `design_import_mesh`, `design_import_step`,
 `solid_mirror`, `solid_rib`, `design_set_variable`, `solid_shell`, `sketch_blend_curve`, `sketch_finish`,
 `sketch_project` and the five `surface_` commands (`ok_false` in the tool block); their replies that are no error
 carry no `"ok": true` and no empty `"error"`, which would say nothing more. Each says so in its description, and
@@ -1605,6 +1607,7 @@ opens that item's tool for a person, as a pick of the item does; any other call 
 | `solid_fillet` | model | Fillet `{}` |
 | `solid_chamfer` | model | Chamfer `{}` |
 | `solid_draft` | model | Draft `{}` |
+| `solid_wall_pattern` | model | Wall pattern `{}` |
 | `surface_offset` | model | Surface Offset `{}` |
 | `solid_pattern` | model | Linear pattern `{"type": "linear"}`; Circular pattern `{"type": "circular"}` |
 | `solid_mirror` | model | Mirror `{}` |

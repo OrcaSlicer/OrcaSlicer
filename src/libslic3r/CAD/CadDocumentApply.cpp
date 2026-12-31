@@ -95,6 +95,7 @@ void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
     case CadFeatureType::Thread: apply_thread(result, have_body, f); break;
     case CadFeatureType::Shell: apply_shell(result, have_body, f); break;
     case CadFeatureType::Draft: apply_draft(result, have_body, f); break;
+    case CadFeatureType::WallPattern: apply_wall_pattern(result, have_body, f); break;
     case CadFeatureType::DeleteFace: apply_delete_face(result, have_body, f); break;
     case CadFeatureType::Plane: case CadFeatureType::Cut: case CadFeatureType::Mirror: case CadFeatureType::Axis:
     case CadFeatureType::CoordSys: case CadFeatureType::Transform: case CadFeatureType::Thicken: case CadFeatureType::ThickenSurface:

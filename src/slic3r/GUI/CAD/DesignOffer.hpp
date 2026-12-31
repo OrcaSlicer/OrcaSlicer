@@ -580,6 +580,40 @@ static const DesignTool kDesignTools[] = {
      "ered 5 degrees\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":10,\"height\":20,\"width\":20}},"
      "{\"tool\":\"body_describe\",\"args\":{\"body\":0,\"direction\":[1,0,0]}},{\"tool\":\"solid_draft\",\"args\":{\"an"
      "gle\":5,\"body\":0,\"face\":1,\"generation\":{\"from_call\":1,\"key\":\"generation\"}}}]}],\"ids\":true}", nullptr, nullptr, "Solid", false, nullptr},
+    {"solid_wall_pattern", L_CONTEXT("Wall pattern", "Design"), 7, nullptr, "btn:wallpattern", L("Pick a long face of the wall"), 0x00000002u, 1, 0, false, false, nullptr, "design_wall_pattern", L("Sine wave or omega voids on a long straight wall, against warping"), false, CadAccess::Change, true,
+     "{\"summary\":\"Turn a long straight wall into a sinusoidal or recessed-omega wall that warps less.\""
+     ",\"details\":\"The wall keeps its place; the pattern follows later changes of its size. warnings li"
+     "sts the inputs outside what was printed and measured. Print it with 1 wall loop: every test used"
+     " one.\",\"params\":[{\"name\":\"face\",\"type\":\"integer\",\"description\":\"a long face of a straight wall ("
+     "body_describe)\"},{\"name\":\"pattern\",\"type\":\"string\",\"default\":\"l3\",\"enum\":[\"sine\",\"l3\",\"r1\"],\"des"
+     "cription\":\"sinusoidal wall, or recessed omega voids (l3; r1 is softer)\"},{\"name\":\"body\",\"type\":\""
+     "integer\",\"default\":-1,\"description\":\"target body; omit for the last body\"},{\"name\":\"base_h\",\"typ"
+     "e\":\"number\",\"unit\":\"mm\",\"default\":0,\"min\":0,\"description\":\"straight band at the bottom, 0 = none"
+     "\"},{\"name\":\"top_h\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0,\"min\":0,\"description\":\"straight band "
+     "at the top, 0 = none\"},{\"name\":\"amplitude\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0,\"min\":0,\"desc"
+     "ription\":\"sine amplitude; 0 derives it from the wall\"},{\"name\":\"wavelength\",\"type\":\"number\",\"uni"
+     "t\":\"mm\",\"default\":0,\"min\":0,\"description\":\"sine wavelength; 0 derives it from the amplitude\"},{\""
+     "name\":\"ramp\",\"type\":\"number\",\"unit\":\"mm\",\"default\":3,\"min\":0,\"description\":\"sine: height over wh"
+     "ich the amplitude grows beside a band\"},{\"name\":\"rx\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0,\"mi"
+     "n\":0,\"description\":\"omega void radius along the wall; 0 = preset\"},{\"name\":\"ry\",\"type\":\"number\","
+     "\"unit\":\"mm\",\"default\":0,\"min\":0,\"description\":\"omega void radius across the wall; 0 = preset\"},{"
+     "\"name\":\"mouth\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0,\"min\":0,\"description\":\"omega mouth width;"
+     " 0 = preset\"},{\"name\":\"depth\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0,\"min\":0,\"description\":\"ome"
+     "ga void depth from its face; 0 = preset\"},{\"name\":\"pitch\",\"type\":\"number\",\"unit\":\"mm\",\"default\":"
+     "0,\"min\":0,\"description\":\"distance between consecutive voids; 0 = preset\"},{\"name\":\"opposite_firs"
+     "t\",\"type\":\"boolean\",\"default\":false,\"description\":\"the first void opens on the opposite face of "
+     "the picked one; at a corner, on the inner face\"},{\"name\":\"corner_start\",\"type\":\"boolean\",\"defaul"
+     "t\":false,\"description\":\"treat the start as a corner: post, taper, mouse ears (real corners are f"
+     "ound by themselves)\"},{\"name\":\"corner_end\",\"type\":\"boolean\",\"default\":false,\"description\":\"the s"
+     "ame at its end\"},{\"name\":\"post\",\"type\":\"number\",\"unit\":\"mm\",\"default\":10,\"min\":0,\"description\":\""
+     "straight length beside a corner\"},{\"name\":\"taper\",\"type\":\"number\",\"unit\":\"mm\",\"default\":10,\"min\""
+     ":0,\"description\":\"sine: length over which the amplitude grows after the post\"},{\"name\":\"ear_r\",\""
+     "type\":\"number\",\"unit\":\"mm\",\"default\":8,\"min\":0,\"description\":\"mouse ear radius, 0 = none\"},{\"nam"
+     "e\":\"ear_h\",\"type\":\"number\",\"unit\":\"mm\",\"default\":0.2,\"min\":0,\"description\":\"mouse ear height\"}],"
+     "\"examples\":[{\"title\":\"A 120 x 10 x 40 wall with omega voids\",\"calls\":[{\"tool\":\"solid_extrude\",\"a"
+     "rgs\":{\"distance\":40,\"height\":10,\"width\":120}},{\"tool\":\"body_describe\",\"args\":{\"body\":0,\"directio"
+     "n\":[0,-1,0]}},{\"tool\":\"solid_wall_pattern\",\"args\":{\"body\":0,\"face\":0,\"pattern\":\"l3\",\"generation\""
+     ":{\"from_call\":1,\"key\":\"generation\"}}}]}],\"ids\":true}", nullptr, nullptr, "Solid", false, nullptr},
     {"surface_offset", L_CONTEXT("Surface Offset", "Design"), 3, nullptr, "fly:surface#4", L("Surface Offset needs a surface body — make one with a Surface tool first"), 0x00000100u, 0, 0, true, false, nullptr, "design_offset", L("Offset a sheet body's shell by a signed distance"), false, CadAccess::Change, true,
      "{\"summary\":\"Offset a sheet body by a signed distance -> another sheet body.\",\"details\":\"A positi"
      "ve offset moves each face along its normal, the one body_describe gives, and a negative one agai"
@@ -1740,13 +1774,26 @@ static const DesignTool kDesignTools[] = {
      "erhangs; a flat face at the lowest z is bed contact instead. rotate tries an orientation first. "
      "overhang_levels lists up to six, largest first, z above the lowest point and min/max in world x,"
      " y. Reply: body, height_mm, footprint_mm, bed_contact_mm2, overhang_mm2, overhang_pct, overhang_"
-     "angle, overhang_levels, solids, warnings.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0"
-     ",\"min\":0,\"description\":\"body index (design_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\","
-     "\"unit\":\"deg\",\"default\":45,\"exclusive_min\":0,\"max\":90,\"description\":\"from vertical\"},{\"name\":\"rot"
-     "ate\",\"type\":\"array\",\"default\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn about the b"
-     "ody's centre, X then Y then Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"cal"
-     "ls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_print_c"
-     "heck\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
+     "angle, overhang_levels, solids, warnings, notes. notes lists what would print badly, each {kind,"
+     " severity (warning or suggestion), text}, at (a point on the body) where it has a place and, whe"
+     "re something was measured, value and limit: in mm, unless the kind says otherwise. Kinds, warnin"
+     "gs: long_bridge (span, bridge limit), horizontal_hole (diameter), warp_risk (footprint, limit), "
+     "mesh_integrity, knife_edge (wedge and limit in degrees), floating_part (gap), bed_adhesion (narr"
+     "owest side or, in mm2, contact area), steep_chamfer (lean from vertical and limit, degrees), thi"
+     "n_wall (thickness, two line widths), thin_text (glyph area lost and limit, %), tight_pair (gap, "
+     "clearance), exceeds_bed (the side that does not fit, the bed's). Suggestions: sacrificial_layer "
+     "(span, bridge limit), small_overhang (span, limit), orientation, elephant_foot, shelf_underside,"
+     " vertical_edge, inside_vertical_edge, base_corner, slender_peg (diameter), curve_axis (degrees f"
+     "rom Z), wall_pattern (length and limit; `face` can take solid_wall_pattern), fillet_from_below. "
+     "They are judged with the line width, bridge length, support threshold angle, elephant foot compe"
+     "nsation and build volume of the presets in force. design_show_print_check pins them on the body."
+     "\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"description\":\"body index (desig"
+     "n_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\",\"unit\":\"deg\",\"default\":null,\"exclusive_mi"
+     "n\":0,\"max\":90,\"description\":\"from vertical, for the overhang figures and the notes; without it, "
+     "the print preset's support threshold angle\"},{\"name\":\"rotate\",\"type\":\"array\",\"default\":null,\"des"
+     "cription\":\"[rx, ry, rz] degrees, a trial turn about the body's centre, X then Y then Z\"}],\"examp"
+     "les\":[{\"title\":\"A plate's bed contact and overhangs\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"d"
+     "istance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_print_check\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
     {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
      "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"
@@ -1902,8 +1949,20 @@ static const DesignTool kDesignTools[] = {
      "mensions, or hide them\"}],\"examples\":[{\"title\":\"A plate dimensioned, then not\",\"calls\":[{\"tool\":"
      "\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_show_dimensions\",\""
      "args\":{\"show\":true}},{\"tool\":\"design_show_dimensions\",\"args\":{\"show\":false}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
+    {"design_show_print_check", L_CONTEXT("Show print check", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Ui, false,
+     "{\"summary\":\"Pin the print check's notes on a body in the Design tab, or close them.\",\"details\":\""
+     "The notes body_print_check gives for the body as it lies, judged with the presets in force, draw"
+     "n on it with the faces concerned tinted, and listed in a corner of the view. They follow the des"
+     "ign's edits and close when the body is deleted or hidden. It changes no document and no history."
+     " Showing them where there is no such body on show is refused (precondition). `show` left out is "
+     "true. Reply: shown, body.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"descri"
+     "ption\":\"body index (design_describe)\"},{\"name\":\"show\",\"type\":\"boolean\",\"default\":true,\"descripti"
+     "on\":\"pin the notes, or close them\"}],\"examples\":[{\"title\":\"A plate's notes shown, then closed\",\""
+     "calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"design_sh"
+     "ow_print_check\",\"args\":{\"show\":true}},{\"tool\":\"design_show_print_check\",\"args\":{\"show\":false}}]}"
+     "],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
 };
-static const int kDesignToolCount = 141;
+static const int kDesignToolCount = 143;
 
 }} // namespace Slic3r::GUI
 

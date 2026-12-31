@@ -210,6 +210,28 @@ json feature_card(const CadFeature& f, const Vec3d& origin)
         ref("shell_face", f.shell_face);
         ref("target_body", f.target_body);
         break;
+    case T::WallPattern:
+        num("wp_base_h", f.wp_base_h, 0, 100000);
+        num("wp_top_h", f.wp_top_h, 0, 100000);
+        num("wp_amplitude", f.wp_amplitude, 0, 100000);
+        num("wp_wavelength", f.wp_wavelength, 0, 100000);
+        num("wp_ramp", f.wp_ramp, 0, 100000);
+        num("wp_rx", f.wp_rx, 0, 100000);
+        num("wp_ry", f.wp_ry, 0, 100000);
+        num("wp_mouth", f.wp_mouth, 0, 100000);
+        num("wp_depth", f.wp_depth, 0, 100000);
+        num("wp_pitch", f.wp_pitch, 0, 100000);
+        num("wp_post", f.wp_post, 0, 100000);
+        num("wp_taper", f.wp_taper, 0, 100000);
+        num("wp_ear_r", f.wp_ear_r, 0, 100000);
+        num("wp_ear_h", f.wp_ear_h, 0, 100000);
+        edit("wp_style", f.wp_style);
+        edit("wp_first_side", f.wp_first_side);
+        edit("wp_corner_start", f.wp_corner_start);
+        edit("wp_corner_end", f.wp_corner_end);
+        ref("wp_face", f.wp_face);
+        ref("target_body", f.target_body);
+        break;
     case T::Draft:
         num("draft_angle", f.draft_angle, -89, 89);
         ref("draft_face", f.draft_face);
@@ -453,6 +475,10 @@ void set_card_choice(CadFeature& f, const std::string& k, const json& v, const V
     if (k == "xf_copy")              return flag(f.xf_copy);
     if (k == "mate_flip")            return flag(f.mate_flip);
     if (k == "pattern_dir")          return choice(f.pattern_dir, 1);
+    if (k == "wp_style")             return choice(f.wp_style, 2);
+    if (k == "wp_first_side")        return choice(f.wp_first_side, 1);
+    if (k == "wp_corner_start")      return flag(f.wp_corner_start);
+    if (k == "wp_corner_end")        return flag(f.wp_corner_end);
     if (k == "revolve_axis") {
         // Choosing the plane's X or Y axis on the card drops a sketch line chosen as the axis.
         choice(f.revolve_axis, 1);
@@ -1045,6 +1071,7 @@ std::vector<std::string> ref_names(CadFeatureType t)
     case T::Chamfer:        return {"edges", "face_group", "target_body"};
     case T::Shell:          return {"shell_face", "target_body"};
     case T::Draft:          return {"draft_face", "target_body"};
+    case T::WallPattern:    return {"wp_face", "target_body"};
     case T::Thicken:        return {"thicken_face", "target_body"};
     case T::DeleteFace:     return {"delete_faces", "target_body"};
     case T::Plane:
@@ -1320,6 +1347,7 @@ void apply_model_refs(CadFeature& g, const json& refs, const RefReader& r)
         if (g.shell_face < -1) throw std::runtime_error("shell_face must be a face id from body_describe, or -1 for a closed hollow");
     }
     if (given("draft_face")) g.draft_face = r.id_list("draft_face", refs["draft_face"], false).front();
+    if (given("wp_face")) g.wp_face = r.id_list("wp_face", refs["wp_face"], false).front();
     if (given("thicken_face")) g.thicken_face = r.id_list("thicken_face", refs["thicken_face"], false).front();
     if (given("delete_faces")) {
         if (!refs["delete_faces"].is_array()) throw std::runtime_error("delete_faces must be a list of face ids from body_describe");
@@ -1334,6 +1362,7 @@ void apply_model_refs(CadFeature& g, const json& refs, const RefReader& r)
         r.on_body(g.dressup_edge_ids(), r.target(shown), true);
     if (g.type == T::Shell && (retarget || given("shell_face")) && g.shell_face >= 0) r.on_body({g.shell_face}, r.target(shown), false);
     if (g.type == T::Draft && (retarget || given("draft_face"))) r.on_body({g.draft_face}, r.target(shown), false);
+    if (g.type == T::WallPattern && (retarget || given("wp_face"))) r.on_body({g.wp_face}, r.target(shown), false);
     if (g.type == T::Thicken && (retarget || given("thicken_face"))) r.on_body({g.thicken_face}, r.target(shown), false);
     if (g.type == T::DeleteFace && (retarget || given("delete_faces"))) r.on_body(g.delete_faces, r.target(shown), false);
 }

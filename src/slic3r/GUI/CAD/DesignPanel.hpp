@@ -7,6 +7,7 @@
 #include <utility>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <wx/accel.h>
@@ -63,6 +64,9 @@ class DesignTextDialog;
 class DesignRowList;
 
 class DesignCanvas;
+class DesignPrintCheck;
+class DesignWallPatternCard;
+struct Camera;
 
 // What design_select selects in the model at rest (DesignPanel::mcp_select()), by the kind of click that would
 // select it: a body (its row of the Bodies list), a face, an edge set or a vertex of `body` (a click in the view;
@@ -153,6 +157,10 @@ public:
     // draws them (design_show_dimensions). Returns whether they are shown now; the quotes counted are what is drawn.
     // Refuses, drawing nothing, to show them where the design has no body.
     bool mcp_show_dimensions(bool show, std::string& why, int* count = nullptr);
+    // The print check's notes pinned on body `body` in the view until closed; they follow the design's edits. False, with
+    // `why`, where there is no view or no such body. `show` false closes it.
+    bool mcp_show_print_check(bool show, int body, std::string& why);
+    PrintCheck::Options mcp_print_check_options() const;   // from the printer and print presets in force
     // View state of body b that the recipe does not hold: whether its eye in the Bodies list is
     // on, and whether the Move gizmo, Place on Face or body_place placed it away from where the
     // recipe builds it (Commit and STEP export send it where it is shown).
@@ -311,7 +319,7 @@ public:
     Transform3d mcp_body_placement(int body) const;
 
 private:
-    enum class Tool { None, Sketch, Extrude, Dressup, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Boolean, Cut, Insert, Axis, CoordSys, SurfaceExtrude, SurfaceRevolve, SurfaceLoft, SurfaceFill, SurfaceOffset, ThickenSurface, Transform, Mirror, Thicken, Rib, Project, DeleteFace, Helix, Mate };
+    enum class Tool { None, Sketch, Extrude, Dressup, Hole, Thread, Shell, Revolve, Sweep, Pattern, Plane, Loft, Draft, Boolean, Cut, Insert, Axis, CoordSys, SurfaceExtrude, SurfaceRevolve, SurfaceLoft, SurfaceFill, SurfaceOffset, ThickenSurface, Transform, Mirror, Thicken, Rib, Project, DeleteFace, Helix, Mate, WallPattern };
     // Which numeric fields an expression can be bound to, per feature type. A member rather
     // than a file-static helper so Tool — 32 values of purely internal card state — does not
     // have to become part of this panel's public API just to be named in a signature.
@@ -367,6 +375,11 @@ private:
     void reset_plane_refs();                 // clear captured refs (fresh Plane add)
     void on_add_shell();
     void on_add_draft();
+    void on_add_wall_pattern();
+    void open_wall_pattern(int body, int face);   // the card, on a picked wall face (-1: the current pick)
+    void update_wall_pattern_info(const std::vector<std::string>& warnings, bool ok);
+    void reveal_wall_pattern();    // on a new card or look: the wall from above
+    void restore_wall_view();      // the view from before, unless the user has moved it since
     void on_add_boolean();
     void on_add_cut();              // commit a plane Cut (split-by-plane)
     void on_add_axis();
@@ -398,6 +411,8 @@ private:
     void on_add_mate();
     void on_check_interference();
     void on_mass_properties();          // read-only report on the selected solid; edits nothing
+    void on_print_check();              // the print check of the selected body, drawn on the part; edits nothing
+    std::unique_ptr<DesignPrintCheck> m_print_check;   // made at the first check
     // Fill m_bool_target / m_bool_tool / m_cut_target. as_of_feature < 0 = current bodies (add);
     // >= 0 = the bodies as they existed just before that feature index (Boolean re-edit, so a
     // consumed tool body still appears and its saved selection round-trips).
@@ -706,6 +721,11 @@ private:
     wxSizer*  m_box_plane{nullptr};
     wxSizer*  m_box_loft{nullptr};
     wxSizer*  m_box_draft{nullptr};
+    wxSizer*  m_box_wall_pattern{nullptr};
+    std::unique_ptr<DesignWallPatternCard> m_wall_pattern;
+    struct WallView;                          // the view from before the pattern was shown
+    std::shared_ptr<WallView> m_wall_view;
+    int                       m_wall_look_shown{-1};
     wxSizer*  m_box_boolean{nullptr};
     wxSizer*  m_box_cut{nullptr};
     wxSizer*  m_box_axis{nullptr};
@@ -782,6 +802,7 @@ private:
     wxStaticText* m_hdr_plane{nullptr};
     wxStaticText* m_hdr_loft{nullptr};
     wxStaticText* m_hdr_draft{nullptr};
+    wxStaticText* m_hdr_wall_pattern{nullptr};
     wxStaticText* m_hdr_boolean{nullptr};
     wxStaticText* m_hdr_cut{nullptr};
     wxStaticText* m_hdr_axis{nullptr};

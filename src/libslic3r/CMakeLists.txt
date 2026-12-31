@@ -631,6 +631,7 @@ if (SLIC3R_CAD)
             CAD/Quotes.cpp
             CAD/Quotes.hpp
             CAD/PrintCheck.cpp
+            CAD/PrintNotes.cpp
             CAD/PrintCheck.hpp
             CAD/SketchEngine.cpp
             CAD/SketchEngine.hpp
@@ -656,6 +657,8 @@ if (SLIC3R_CAD)
             CAD/CadDocumentSketch.cpp
             CAD/CadDocumentSwept.cpp
             CAD/CadDocumentDressUp.cpp
+            CAD/WallPattern.cpp
+            CAD/WallPattern.hpp
             CAD/CadDocumentHole.cpp
             CAD/CadDocumentPattern.cpp
             CAD/CadDocumentBodyOps.cpp
