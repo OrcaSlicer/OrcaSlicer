@@ -114,16 +114,16 @@ wxString PrePrintChecker::get_pre_state_msg(PrintDialogStatus status)
     case PrintStatusConnectingServer: return _L("Connecting to server...");
     case PrintStatusReading: return _L("Synchronizing device information...");
     case PrintStatusReadingTimeout: return _L("Synchronizing device information timed out.");
-    case PrintStatusModeNotFDM: return _L("Cannot send a print job when the printer is not at FDM mode.");
+    case PrintStatusModeNotFDM: return _L("Cannot send a print job when the printer is not in FDM mode.");
     case PrintStatusInUpgrading: return _L("Cannot send a print job while the printer is updating firmware.");
     case PrintStatusInSystemPrinting: return _L("The printer is executing instructions. Please restart printing after it ends.");
     case PrintStatusInPrinting: return _L("The printer is busy with another print job.");
     case PrintStatusAmsOnSettingup: return _L("AMS is setting up. Please try again later.");
     case PrintStatusAmsMappingInvalid: return _L("Not all filaments used in slicing are mapped to the printer. Please check the mapping of filaments.");
-    case PrintStatusAmsMappingMixInvalid: return _L("Please do not mix-use the Ext with AMS.");
+    case PrintStatusAmsMappingMixInvalid: return _L("Please do not mix the Ext with AMS.");
     case PrintStatusNozzleDataInvalid: return _L("Invalid nozzle information, please refresh or manually set nozzle information.");
     case PrintStatusLanModeNoSdcard: return _L("Storage needs to be inserted before printing via LAN.");
-    case PrintStatusLanModeSDcardNotAvailable: return _L("Storage is in abnormal state or is in read-only mode.");
+    case PrintStatusLanModeSDcardNotAvailable: return _L("Storage is in an abnormal state or is in read-only mode.");
     case PrintStatusNoSdcard: return _L("Insert storage or free up space before printing.");
     case PrintStatusNeedForceUpgrading: return _L("Cannot send the print job to a printer whose firmware must be updated.");
     case PrintStatusNeedConsistencyUpgrading: return _L("Cannot send the print job to a printer whose firmware must be updated.");
@@ -132,7 +132,7 @@ wxString PrePrintChecker::get_pre_state_msg(PrintDialogStatus status)
     case PrintStatusOptionalPrinterModel: return _L("The selected printer model could not be identified, so compatibility with the print file configuration cannot be verified. Please verify the printer preset before sending.");
     case PrintStatusMixAmsAndVtSlotWarning: return _L("You have selected both external and AMS filaments for an extruder. You will need to manually switch the external filament during printing.");
     case PrintStatusTPUUnsupportAutoCali: return _L("TPU 90A/TPU 85A is too soft and does not support automatic Flow Dynamics calibration.");
-    case PrintStatusWarningKvalueNotUsed: return _L("Set dynamic flow calibration to 'OFF' to enable custom dynamic flow value.");
+    case PrintStatusWarningKvalueNotUsed: return _L("Set dynamic flow calibration to 'OFF' to enable a custom dynamic flow value.");
     case PrintStatusNotSupportedPrintAll: return _L("This printer does not support printing all plates.");
     // Orca: %s-parameterized so the real per-printer max color count can be filled in by the caller
     // (SelectMachine formats it via get_pre_state_msg before add()); default templates keep the wording.

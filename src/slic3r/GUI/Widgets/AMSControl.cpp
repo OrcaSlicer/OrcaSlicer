@@ -1525,7 +1525,7 @@ void AMSControl::ShowFilamentTip(bool hasams)
     //m_simplebook_right->SetSelection(0);
     if (hasams) {
         m_tip_right_top->Show();
-        m_tip_load_info->SetLabelText(_L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament."));
+        m_tip_load_info->SetLabelText(_L("Choose an AMS slot then press the \"Load\" or \"Unload\" button to automatically load or unload filament."));
     } else {
         // m_tip_load_info->SetLabelText(_L("Before loading, please make sure the filament is pushed into toolhead."));
         m_tip_right_top->Hide();
@@ -1746,7 +1746,7 @@ void AMSControl::on_filament_load(wxCommandEvent &event)
     const auto& filament_id = get_filament_id(m_current_ams, GetCurrentCan(m_current_ams));
     if (filament_id.empty())
     {
-        MessageDialog msg_dlg(nullptr, _L("Filament type is unknown which is required to perform this action. Please set target filament's informations."),
+        MessageDialog msg_dlg(nullptr, _L("Filament type is unknown, which is required to perform this action. Please set target filament's information."),
                               wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;

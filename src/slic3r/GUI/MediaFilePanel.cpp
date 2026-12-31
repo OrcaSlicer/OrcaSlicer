@@ -501,7 +501,7 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
     m_waiting_enable = false;
     if (!m_local_proto && !m_remote_proto) {
         m_waiting_support = true;
-        m_image_grid->SetStatus(m_bmp_failed, _L("Browsing file in storage is not supported in current firmware. Please update the printer firmware."));
+        m_image_grid->SetStatus(m_bmp_failed, _L("Browsing files in storage is not supported in the current firmware. Please update the printer firmware."));
         fs->SetUrl("0");
         return;
     }
@@ -535,7 +535,7 @@ void MediaFilePanel::fetchUrl(boost::weak_ptr<PrinterFileSystem> wfs)
         return;
     }
     if (m_lan_mode) {
-        m_image_grid->SetStatus(m_bmp_failed, _L("Browsing file in storage is not supported in LAN Only Mode."));
+        m_image_grid->SetStatus(m_bmp_failed, _L("Browsing files in storage is not supported in LAN Only Mode."));
         fs->SetUrl("0");
         return;
     }
@@ -587,8 +587,8 @@ void MediaFilePanel::doAction(size_t index, int action)
     if (action == 0) {
         if (index == -1) {
             MessageDialog dlg(this,
-                wxString::Format(_L_PLURAL("You are going to delete %u file from printer. Are you sure to continue?",
-                                                         "You are going to delete %u files from printer. Are you sure to continue?", fs->GetSelectCount()),
+                wxString::Format(_L_PLURAL("You are going to delete %u file from printer. Are you sure you want to continue?",
+                                                         "You are going to delete %u files from printer. Are you sure you want to continue?", fs->GetSelectCount()),
                                                fs->GetSelectCount()),
                 _L("Delete files"), wxYES_NO | wxICON_WARNING);
             if (dlg.ShowModal() != wxID_YES)

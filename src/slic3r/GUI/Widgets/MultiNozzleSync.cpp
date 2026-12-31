@@ -168,8 +168,8 @@ ManualNozzleCountDialog::ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeT
             Layout();
             Fit();
         } else if ((total_count == 0 && force_no_zero) || total_count > max_nozzle_count) {
-            const wxString error_tip = total_count == 0 ? _L("Error: Can not set both nozzle count to zero.")
-                                                        : wxString::Format(_L("Error: Nozzle count can not exceed %d."), max_nozzle_count);
+            const wxString error_tip = total_count == 0 ? _L("Error: Cannot set both nozzle counts to zero.")
+                                                        : wxString::Format(_L("Error: Nozzle count cannot exceed %d."), max_nozzle_count);
             m_error_label->SetLabel(error_tip);
             m_error_label->Wrap(content->GetSize().x);
             m_error_label->Show();

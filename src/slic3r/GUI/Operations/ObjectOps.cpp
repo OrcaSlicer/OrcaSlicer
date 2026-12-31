@@ -82,7 +82,7 @@ std::optional<Refusal> cut_refusal(const Model& model, const Targets& doomed)
         if (owner.is_cut() && (volume.is_model_part() || volume.is_negative_volume()))
             return Refusal{RefusalKind::Precondition, "cut_object",
                            L("This action will break a cut correspondence.\nAfter that, model consistency can't be guaranteed.\n\nTo "
-                             "manipulate with solid parts or negative volumes you have to invalidate cut information first.")};
+                             "manipulate solid parts or negative volumes you have to invalidate cut information first.")};
     }
     return std::nullopt;
 }

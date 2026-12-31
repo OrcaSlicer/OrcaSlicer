@@ -96,7 +96,7 @@ public:
             m_smart_filament_checkbox->SetValue(opt->value);
         m_smart_filament_checkbox->Bind(wxEVT_TOGGLEBUTTON, &SmartFilamentPanel::on_smart_filament_checkbox, this);
 
-        auto *label = new Label(this, _L("Enable smart filament assign: Assign one filament to multiple nozzles to maximize savings"));
+        auto *label = new Label(this, _L("Enable smart filament assignment: Assign one filament to multiple nozzles to maximize savings"));
         label->SetFont(Label::Body_12);
 
         // Orca: dropped the vendor "Learn more" tracking link (no Orca help page for this feature).

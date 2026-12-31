@@ -544,7 +544,7 @@ void MediaPlayCtrl::Play()
     if (m_lan_proto <= LiveviewLocal::LVL_Disable && (m_lan_mode || !m_remote_proto)) {
         Stop(m_lan_proto == LiveviewLocal::LVL_None
             ? _L("A problem occurred. Please update the printer firmware and try again.")
-            : _L("LAN Only Liveview is off. Please turn on the liveview on printer screen."));
+            : _L("LAN Only Liveview is off. Please turn on the liveview on the printer screen."));
         return;
     }
 
@@ -808,7 +808,7 @@ void MediaPlayCtrl::ToggleStream()
         bool need_install = false;
         if (!start_stream_service(&need_install)) {
             if (!need_install) return;
-            auto res = MessageDialog(this->GetParent(), _L("Virtual Camera Tools is required for this task!\nDo you want to install them?"), _L("Info"),
+            auto res = MessageDialog(this->GetParent(), _L("Virtual Camera Tools are required for this task!\nDo you want to install them?"), _L("Info"),
                                     wxOK | wxCANCEL).ShowModal();
             if (res == wxID_OK) {
                 // download tools
@@ -883,7 +883,7 @@ void MediaPlayCtrl::ToggleStream()
         CallAfter([this, m, url] {
             if (m != m_machine) return;
             if (url.empty() || !boost::algorithm::starts_with(url, "bambu:///")) {
-                MessageDialog(this->GetParent(), wxString::Format(_L("Virtual camera initialize failed (%s)!"), url.empty() ? _L("Network unreachable") : from_u8(url)), _L("Information"),
+                MessageDialog(this->GetParent(), wxString::Format(_L("Virtual camera initialization failed (%s)!"), url.empty() ? _L("Network unreachable") : from_u8(url)), _L("Information"),
                               wxICON_INFORMATION)
                     .ShowModal();
                 return;

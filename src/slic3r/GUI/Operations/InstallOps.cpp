@@ -716,7 +716,7 @@ Outcome<Done> apply_install_set(const InstallSet& set, PresetChanges changes)
     bool keep_changes = false;
     if (enabled_vendors != old_enabled_vendors || enabled_filaments != old_enabled_filaments) {
         if (changes == PresetChanges::Ask) {
-            const wxString header  = _L("The configuration package is changed in previous Config Guide");
+            const wxString header  = _L("The configuration package was changed in the previous Config Guide");
             const wxString caption = _L("Configuration package changed");
             if (!app.check_and_keep_current_preset_changes(caption, header, ActionButtons::KEEP | ActionButtons::SAVE, &keep_changes))
                 return Refusal{RefusalKind::Precondition, "selection_cancelled",

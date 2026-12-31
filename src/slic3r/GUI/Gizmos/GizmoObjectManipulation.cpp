@@ -1241,8 +1241,8 @@ void GizmoObjectManipulation::do_render_rotate_window(ImGuiWrapper *imgui_wrappe
     if (reset_button(imgui_wrapper, m_show_clear_rotation)) // ORCA reserve icon space to prevent changes on layout
         reset_rotation_value(true);
     if (m_show_clear_rotation && ImGui::IsItemHovered()) {
-        float tooltip_size = imgui_wrapper->calc_text_size(_L("Reset current rotation to the value when open the rotation tool.")).x + 3 * space_size;
-        imgui_wrapper->tooltip(_u8L("Reset current rotation to the value when open the rotation tool."), tooltip_size);
+        float tooltip_size = imgui_wrapper->calc_text_size(_L("Reset current rotation to the value when opening the rotation tool.")).x + 3 * space_size;
+        imgui_wrapper->tooltip(_u8L("Reset current rotation to the value when opening the rotation tool."), tooltip_size);
     }
 
     // send focus to m_glcanvas

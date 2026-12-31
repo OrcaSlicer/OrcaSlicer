@@ -407,7 +407,7 @@ public:
     // Bounding box is used to align the object infill patterns, and to calculate attractor for the rear seam.
     // The bounding box may not be quite snug.
     BoundingBox                  bounding_box() const   { return BoundingBox(Point(- m_size.x() / 2, - m_size.y() / 2), Point(m_size.x() / 2, m_size.y() / 2)); }
-    // Height is used for slicing, for sorting the objects by height for sequential printing and for checking vertical clearence in sequential print mode.
+    // Height is used for slicing, for sorting the objects by height for sequential printing and for checking vertical clearance in sequential print mode.
     // The height is snug.
     coord_t 				     height() const         { return m_size.z(); }
     double                      max_z() const         { return m_max_z; }
@@ -476,8 +476,8 @@ public:
     const Layer*    get_layer_at_bottomz(coordf_t bottom_z, coordf_t epsilon) const;
     Layer*          get_layer_at_bottomz(coordf_t bottom_z, coordf_t epsilon);
 
-    // Get the first layer approximately bellow print_z.
-    const Layer*	get_first_layer_bellow_printz(coordf_t print_z, coordf_t epsilon) const;
+    // Get the first layer approximately below print_z.
+    const Layer*	get_first_layer_below_printz(coordf_t print_z, coordf_t epsilon) const;
 
     // print_z: top of the layer; slice_z: center of the layer.
     Layer*          add_layer(int id, coordf_t height, coordf_t print_z, coordf_t slice_z);

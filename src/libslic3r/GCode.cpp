@@ -8725,7 +8725,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         } else if (filament_count_tmp == 1) {
         } // Not applicable to flush matrix situations
         else { // flush_volumes_matrix value count error?
-            throw Slic3r::SlicingError(_(L("Flush volumes matrix do not match to the correct size!")));
+            throw Slic3r::SlicingError(_(L("Flush volumes matrix does not match the correct size!")));
         }
     }
     // filament_map_2 (the per-filament (extruder x volume-type) slot map) is computed during apply /

@@ -852,7 +852,7 @@ static void generic_exception_handle()
      	BOOST_LOG_TRIVIAL(error) << boost::format("Uncaught exception: %1%") % ex.what();
         	flush_logs();
         wxString errmsg = _L("OrcaSlicer will terminate because of a localization error. "
-                             "It will be appreciated if you report the specific scenario this issue happened.");
+                             "It will be appreciated if you report the specific scenario in which this issue happened.");
         wxMessageBox(errmsg + "\n\n" + wxString(ex.what()), _L("Critical error"), wxOK | wxICON_ERROR);
         std::terminate();
         //throw;
@@ -2335,7 +2335,7 @@ void GUI_App::init_networking_callbacks()
                     // Involuntary: the desktop lost its session on its own. Leave the webview's
                     // own session alone (guide §8).
                     this->request_user_logout(provider, /*user_initiated=*/false);
-                    MessageDialog msg_dlg(nullptr, _L("Login information expired. Please login again."), "", wxAPPLY | wxOK);
+                    MessageDialog msg_dlg(nullptr, _L("Login information expired. Please log in again."), "", wxAPPLY | wxOK);
                     if (msg_dlg.ShowModal() == wxOK) {
                         return;
                     }
@@ -6063,7 +6063,7 @@ void GUI_App::request_project_download(std::string project_id)
 void GUI_App::request_open_project(std::string project_id)
 {
     if (plater()->is_background_process_slicing()) {
-        Slic3r::GUI::show_info(nullptr, _L("new or open project file is not allowed during the slicing process!"), _L("Open Project"));
+        Slic3r::GUI::show_info(nullptr, _L("New or open project file is not allowed during the slicing process!"), _L("Open Project"));
         return;
     }
 
@@ -6153,7 +6153,7 @@ void GUI_App::on_http_error(wxCommandEvent &evt)
                     this->request_user_logout(provider, /*user_initiated=*/false);
 
                     if (!m_show_http_error_msgdlg) {
-                        MessageDialog msg_dlg(nullptr, _L("Login information expired. Please login again."), "", wxAPPLY | wxOK);
+                        MessageDialog msg_dlg(nullptr, _L("Login information expired. Please log in again."), "", wxAPPLY | wxOK);
                         m_show_http_error_msgdlg = true;
                         auto modal_result        = msg_dlg.ShowModal();
                         if (modal_result == wxOK || modal_result == wxCLOSE) {
@@ -8491,7 +8491,7 @@ void GUI_App::sync_preset(Preset* preset, bool force)
             dialog_notified = true;
             if (mainframe == nullptr)
                 return;
-            auto msg = _L("The number of user presets cached in the cloud has exceeded the upper limit, newly created user presets can only be used locally.");
+            auto msg = _L("The number of user presets cached in the cloud has exceeded the upper limit; newly created user presets can only be used locally.");
             MessageDialog(mainframe, msg, _L("Sync user presets"), wxICON_WARNING | wxOK).ShowModal();
         });
         return; // this error not need hold, and should not hold
