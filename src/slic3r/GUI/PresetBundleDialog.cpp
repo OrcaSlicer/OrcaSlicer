@@ -71,7 +71,9 @@ PresetBundleDialog::~PresetBundleDialog()
 
 void PresetBundleDialog::OnFSWatch(wxFileSystemWatcherEvent& e)
 {
+    const GUI_App::SelectedPrinter previous_printer = wxGetApp().selected_printer_before_reload();
     GUI::wxGetApp().preset_bundle->load_presets(*app_config, ForwardCompatibilitySubstitutionRule::EnableSilentDisableSystem);
+    wxGetApp().on_printer_preset_replaced(previous_printer);
     wxGetApp().mainframe->update_side_preset_ui();
 
     // ListBundles();
