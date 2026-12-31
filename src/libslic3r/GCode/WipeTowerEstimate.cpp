@@ -20,6 +20,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 #include "libslic3r/clonable_ptr.hpp"
@@ -82,7 +83,7 @@ Polygon estimate_wipe_tower_first_layer_outline(const ConfigBase &config, WipeTo
     return WipeTower2::cone_base_polygon(width, depth, height, cone ? cone_angle->getFloat() : 0.);
 }
 
-WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_slots, double layer_height, double max_object_height)
+WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeTowerType tower_type, const std::vector<unsigned int> &filament_slots, double layer_height, double max_object_height, double process_height)
 {
     WipeTowerFootprint footprint;
     footprint.height = max_object_height;
@@ -123,6 +124,8 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
 
     // Both planners size every layer, so the tower has to fit its thinnest one: the first layer
     // when it is printed thinner than the rest.
+    if (process_height <= EPSILON)
+        process_height = layer_height;
     const double first_layer_height = opt_float("initial_layer_print_height");
     if (first_layer_height > EPSILON)
         layer_height = std::min(layer_height, first_layer_height);
@@ -153,6 +156,37 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // matrix of every configured slot, nonzero even when a single one of them is used.
     if (filaments_cnt < 2 && !need_wipe_tower)
         return footprint;
+
+    std::pair<float, float> regions{};
+    const auto *heights = floats_of("extruder_layer_height");
+    if (!type1 && filaments_cnt > 1 && !opt_bool("single_extruder_multi_material") && heights &&
+        std::any_of(heights->values.begin(), heights->values.end(), [](double h) { return h > 0.; })) {
+        if (const auto *resolved = dynamic_cast<const PrintConfig *>(&config)) {
+            regions = WipeTower2::estimate_tool_regions(*resolved, filament_ids, process_height, max_object_height);
+        } else {
+            // Placement may still have multiple variant rows per filament. Select the
+            // same ramming settings as Print::apply before indexing them by filament.
+            PrintConfig printer;
+            printer.apply(config, true);
+            if (const auto *full = dynamic_cast<const DynamicPrintConfig *>(&config); full && full->has_multi_variant_filament()) {
+                DynamicPrintConfig variants;
+                std::set<std::string> keys{"filament_multitool_ramming", "filament_multitool_ramming_volume", "filament_multitool_ramming_flow"};
+                variants.apply_only(config, {"filament_map", "filament_volume_map", "extruder_type", "nozzle_volume_type",
+                                             "filament_self_index", "filament_extruder_variant"}, true);
+                const t_config_option_keys settings(keys.begin(), keys.end());
+                variants.apply_only(config, settings, true);
+                normalize_filament_values_to_variants(variants);
+                int extruders = 1;
+                full->support_different_extruders(extruders);
+                std::vector<std::vector<NozzleVolumeType>> volumes;
+                const int slots = full->get_extruder_nozzle_volume_count(extruders, volumes);
+                variants.update_values_to_printer_extruders_for_multiple_filaments(
+                    variants, extruders, slots, keys, "filament_self_index", "filament_extruder_variant");
+                printer.apply_only(variants, settings, true);
+            }
+            regions = WipeTower2::estimate_tool_regions(printer, filament_ids, process_height, max_object_height);
+        }
+    }
 
     // A tower printed for one of the reasons above has no tool change to purge for; both
     // planners give it the idle depth below and nothing more.
@@ -205,7 +239,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     // With nothing to purge, plan_tower_new sizes the tower for wrapping detection or the
     // stability minimum; WipeTower2 only knows the latter.
     const double idle_depth = (type1 && wrapping && !smooth_timelapse) ? WipeTower::get_wrapping_detection_depth() : min_depth;
-    if (rib_wall) {
+    if (regions.second > EPSILON) {
+        if (rib_wall)
+            footprint.width = footprint.depth = WipeTower::rib_footprint_side(regions.first, regions.second, float(rib_width),
+                                                                              float(extra_rib_length), float(max_object_height));
+        else {
+            footprint.width = regions.first;
+            footprint.depth = regions.second;
+        }
+    } else if (rib_wall) {
         // Both planners square the tower to the purge area and extend the ribs, not the body,
         // below the stability minimum.
         double side;
