@@ -5,7 +5,7 @@
 #include "MsgDialog.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/Button.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/BBLNetworkVersions.hpp"
 #include <string>
 #include <vector>
 #include <wx/collpane.h>

@@ -1,8 +1,10 @@
 #ifndef __CREALITY_PRINT_AGENT_HPP__
 #define __CREALITY_PRINT_AGENT_HPP__
 
+#include "PrintRequest.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
 #include <map>
@@ -67,7 +69,7 @@ public:
                       const std::string& directory,
                       const std::string& base_url,
                       const std::string& api_key,
-                      OnUpdateStatusFn update_fn,
+                      JobProgressFn update_fn,
                       WasCancelledFn cancel_fn) override;
     // The port Moonraker is reached on: the entered one, or the stock K2 port when a K2 is
     // given a bare address over http. Other Creality models keep the entered port.
@@ -75,10 +77,10 @@ public:
     // A bare address names Creality's own web server; a K2 has Moonraker on another port.
     bool init_device_info(const PrinterConnectionParams& params) override;
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket.
-    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+    bool print_uploaded_file(const PrintRequest& request, const std::string& filename) override;
 
     // The colorMatch_n entries of a print start, which tell the firmware the CFS slot each tool feeds from.
-    static std::map<std::string, std::string> color_matches(const std::string& ams_mapping_info);
+    static std::map<std::string, std::string> color_matches(const PrintRequest& request);
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.

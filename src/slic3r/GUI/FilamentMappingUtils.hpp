@@ -1,9 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <string>
 #include <vector>
-
-#include <nlohmann/json.hpp>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -11,6 +10,7 @@
 #include "DeviceManager.hpp"
 #include "DeviceCore/DevFilaSwitch.h"
 #include "DeviceCore/ToolDisplayOrder.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -25,40 +25,20 @@ inline bool switch_blocks_external_spool(MachineObject* obj, int tool)
     return !a || !b || *a == tool || *b == tool;
 }
 
-// True when the normalized ams_mapping2 carries any entry the agent's serializer
-// would put on the wire: every integer pair except the {255,255} unmatched
-// sentinel, external slots ({255,0}/{254,0}) included. This mirrors
-// OrcaPrinterAgent::build_filament_mapping exactly, so the GUI gate and the
-// agent gate agree; a mismatch lets an entry reach the agent and be refused late
-// with a generic publish error instead of the designed message.
-inline bool has_engaged_filament_mapping(const std::string& ams_mapping2)
+// True when a filament has a slot, an external spool's included: the entries the Orca agent would send
+// (OrcaPrinterAgent::build_filament_mapping), so the GUI gate and the agent gate agree.
+inline bool has_engaged_filament_mapping(const std::vector<FilamentAssignment>& filaments)
 {
-    const nlohmann::json mapping = nlohmann::json::parse(ams_mapping2, nullptr, false);
-    if (mapping.is_discarded() || !mapping.is_array())
-        return false;
-    for (const auto& entry : mapping) {
-        if (!entry.is_object())
-            continue;
-        const auto ams_id_it  = entry.find("ams_id");
-        const auto slot_id_it = entry.find("slot_id");
-        if (ams_id_it == entry.end() || slot_id_it == entry.end())
-            continue;
-        if (!ams_id_it->is_number_integer() || !slot_id_it->is_number_integer())
-            continue;
-        if (ams_id_it->get<int>() == 255 && slot_id_it->get<int>() == 255)
-            continue; // unmatched/unused sentinel: the serializer drops it
-        return true;
-    }
-    return false;
+    return std::any_of(filaments.begin(), filaments.end(), [](const FilamentAssignment& filament) { return filament.slot.has_value(); });
 }
 
 // A device with no AMS units has a single source: the external spool. OrcaSlicer's
 // auto-mapping force-selects it for every filament (DevMapping.cpp), but that is not
 // a lane choice: keep it out of the send gate and off print.gcode_file.
-inline void drop_forced_external_selection(bool device_has_ams, std::string& ams_mapping2)
+inline void drop_forced_external_selection(bool device_has_ams, std::vector<FilamentAssignment>& filaments)
 {
     if (!device_has_ams)
-        ams_mapping2.clear();
+        filaments.clear();
 }
 
 // The device tool of each of a printer preset's logical tools: its physical_extruder_map, completed
@@ -137,12 +117,12 @@ inline bool has_any_mapped_target(const std::vector<FilamentInfo>& result)
 // Refusal reason for a printer agent that serializes lane selection into
 // print.gcode_file's per-print filament_mapping field.
 enum class MappingSendError {
-    none,        // no refusal; ams_mapping2 is normalized for send
+    none,        // no refusal; the mapping is normalized for send
     unsupported, // a mapping is engaged but the connector did not advertise it
     incomplete,  // a used filament has no target while others do
 };
 
-// Applies the send-time mapping policy and normalizes ams_mapping2 in place.
+// Applies the send-time mapping policy and normalizes the mapping in place.
 // Agents that do not speak filament_mapping keep their legacy payload untouched.
 // An OPCP start carries the mapping the print dialog shows, automatic or picked:
 // one entry per used filament, never a map that covers only some of them
@@ -152,7 +132,7 @@ enum class MappingSendError {
 // `has_user_selection` says whether the user picked a different slot for at least
 // one filament.
 inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
-                                                          std::string& ams_mapping2,
+                                                          std::vector<FilamentAssignment>& filaments,
                                                           const std::vector<FilamentInfo>& mapping_result,
                                                           bool has_user_selection = true)
 {
@@ -162,17 +142,16 @@ inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
     // A device with no AMS units has one source per tool, its external spool:
     // auto-mapping force-selects it, which is not a lane choice. Drop it before
     // the capability gate so it cannot refuse a print nobody mapped.
-    drop_forced_external_selection(obj->HasAms(), ams_mapping2);
+    drop_forced_external_selection(obj->HasAms(), filaments);
 
-    if (!has_user_selection && (ams_mapping2.empty() || !printer_supports_per_print_mapping(obj))) {
-        // Clear the whole serialized map instead of emitting sentinel entries: an
-        // empty string is what makes the agent omit the field, not an array that
-        // happens to contain only {255,255}.
-        ams_mapping2.clear();
+    if (!has_user_selection && (filaments.empty() || !printer_supports_per_print_mapping(obj))) {
+        // Clear the whole mapping instead of sending unmapped entries: an empty one is what
+        // makes the agent omit the field.
+        filaments.clear();
         return MappingSendError::none;
     }
 
-    if (!printer_supports_per_print_mapping(obj) && has_engaged_filament_mapping(ams_mapping2))
+    if (!printer_supports_per_print_mapping(obj) && has_engaged_filament_mapping(filaments))
         return MappingSendError::unsupported;
     if (has_any_mapped_target(mapping_result) && has_used_filament_without_target(mapping_result))
         return MappingSendError::incomplete;

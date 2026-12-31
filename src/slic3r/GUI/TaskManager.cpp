@@ -1,6 +1,7 @@
 #include "TaskManager.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "libslic3r/Thread.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "nlohmann/json.hpp"
@@ -12,7 +13,8 @@
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/NotificationManager.hpp"
-#include "slic3r/Utils/OrcaCloudPrintError.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
+#include "slic3r/GUI/Jobs/JobErrorText.hpp"
 
 #include <cassert>
 #include <boost/log/trivial.hpp>
@@ -84,24 +86,26 @@ TaskState parse_task_status(int status)
 
 int TaskStateInfo::g_task_info_id = 0;
 
-TaskStateInfo::TaskStateInfo(PrintParams param)
+TaskStateInfo::TaskStateInfo(PrintRequest request)
     : m_state(TaskState::TS_PENDING)
-    , m_params(param)
+    , m_request(std::move(request))
     , m_sending_percent(0)
     , m_state_changed_fn(nullptr)
     , m_cancel(false)
 {
     task_info_id = ++TaskStateInfo::g_task_info_id;
 
-    this->set_task_name(param.project_name);
-    this->set_device_name(param.dev_name);
+    this->set_task_name(m_request.job_name);
+    this->set_device_name(m_request.dev_name);
 
     cancel_fn = [this]() {
         return m_cancel;
     };
-    update_status_fn = [this](int stage, int code, std::string msg) {
+    update_status_fn = [this](const JobProgress& progress) {
+        const int stage = static_cast<int>(progress.stage);
+        const int code  = progress.percent;
 
-        if (stage == PrintingStageLimit)
+        if (progress.stage == JobStage::Limit)
         {
             //limit
             //wxCommandEvent event(EVT_MULTI_SEND_LIMIT);
@@ -111,37 +115,7 @@ TaskStateInfo::TaskStateInfo(PrintParams param)
             });
         }
 
-        // An Orca Cloud refusal arrives as a marked PrintingStageERROR payload. Other
-        // agents also use this stage with their own codes, so only the marked format is
-        // interpreted. The notification is queued to the GUI thread; the regular
-        // single-printer path reports through PrintJob, and this path is the
-        // multi-printer one, so the same failure is never shown twice.
-        if (stage == PrintingStageERROR) {
-            if (const auto marked = OrcaCloudPrintError::parse(msg)) {
-                const std::string dev_id      = m_params.dev_id;
-                const std::string device_name = m_params.dev_name.empty() ? m_params.dev_id : m_params.dev_name;
-                GUI::wxGetApp().CallAfter([dev_id, device_name, refusal = *marked] {
-                    if (GUI::wxGetApp().is_closing())
-                        return;
-                    DeviceManager* manager = GUI::wxGetApp().getDeviceManager();
-                    MachineObject* obj     = manager ? manager->get_my_machine(dev_id) : nullptr;
-                    const wxString error   = GUI::cloud_print_error_text(obj, refusal.code, refusal.http_status, refusal.name);
-                    // TRN: A Cloud print-job request failed on a named printer. %1% is the
-                    // printer name, %2% is the error text, which includes its full code.
-                    const wxString text = GUI::format_wxstr(_L("Print job failed on %1%: %2%"), wxString::FromUTF8(device_name), error);
-                    if (GUI::Plater* plater = GUI::wxGetApp().plater()) {
-                        if (GUI::NotificationManager* notifications = plater->get_notification_manager()) {
-                            notifications->push_notification(GUI::NotificationType::CustomNotification,
-                                                             GUI::NotificationManager::NotificationLevel::ErrorNotificationLevel,
-                                                             text.utf8_string());
-                        }
-                    }
-                });
-                return;
-            }
-        }
-
-        const int StagePercentPoint[(int)PrintingStageFinished + 1] = {
+        const int StagePercentPoint[static_cast<int>(JobStage::Finished) + 1] = {
                 10,    // PrintingStageCreate
                 25,    // PrintingStageUpload
                 70,    // PrintingStageWaiting
@@ -150,13 +124,13 @@ TaskStateInfo::TaskStateInfo(PrintParams param)
                 95,    // PrintingStageFinished
                 100    // PrintingStageFinished
         };
-        BOOST_LOG_TRIVIAL(trace) << "task_manager: update task, " << m_params.dev_id << ", stage = " << stage << "code = " << code;
+        BOOST_LOG_TRIVIAL(trace) << "task_manager: update task, " << m_request.dev_id << ", stage = " << stage << "code = " << code;
         // update current percnet
         int curr_percent = 0;
-        if (stage >= 0 && stage <= (int)PrintingStageFinished) {
+        if (stage >= 0 && stage <= static_cast<int>(JobStage::Finished)) {
             curr_percent = StagePercentPoint[stage];
-            if ((stage == SendingPrintJobStage::PrintingStageUpload
-                || stage == SendingPrintJobStage::PrintingStageRecord)
+            if ((progress.stage == JobStage::Upload
+                || progress.stage == JobStage::Record)
                 && (code > 0 && code <= 100)) {
                 curr_percent = (StagePercentPoint[stage + 1] - StagePercentPoint[stage]) * code / 100 + StagePercentPoint[stage];
                 BOOST_LOG_TRIVIAL(trace) << "task_manager: percent = " << curr_percent;
@@ -213,15 +187,15 @@ void TaskManager::set_agent(NetworkAgent* agent)
 }
 
 
-int TaskManager::start_print(const std::vector<PrintParams>& params, TaskSettings* settings)
+int TaskManager::start_print(const std::vector<PrintRequest>& requests, TaskSettings* settings)
 {
-    BOOST_LOG_TRIVIAL(info) << "task_manager: start_print size = " << params.size();
+    BOOST_LOG_TRIVIAL(info) << "task_manager: start_print size = " << requests.size();
     TaskManager::MaxSendingAtSameTime = settings->max_sending_at_same_time;
     TaskManager::SendingInterval = settings->sending_interval;
     m_map_mutex.lock();
     TaskGroup task_group(*settings);
-    task_group.tasks.reserve(params.size());
-    for (auto it = params.begin(); it != params.end(); it++) {
+    task_group.tasks.reserve(requests.size());
+    for (auto it = requests.begin(); it != requests.end(); it++) {
         TaskStateInfo* new_item = new TaskStateInfo(*it);
         task_group.append(new_item);
     }
@@ -230,30 +204,55 @@ int TaskManager::start_print(const std::vector<PrintParams>& params, TaskSetting
     return 0;
 }
 
-static int start_print_test(PrintParams& params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+// The single-printer path reports a refusal through PrintJob; here the printers are many, so each one's is
+// a notification that names it.
+static void notify_cloud_refusal(const PrintRequest& request, const CloudRefusal& refusal)
+{
+    const std::string dev_id      = request.dev_id;
+    const std::string device_name = request.dev_name.empty() ? request.dev_id : request.dev_name;
+    GUI::wxGetApp().CallAfter([dev_id, device_name, refusal] {
+        if (GUI::wxGetApp().is_closing())
+            return;
+        DeviceManager* manager = GUI::wxGetApp().getDeviceManager();
+        MachineObject* obj     = manager ? manager->get_my_machine(dev_id) : nullptr;
+        const wxString error   = GUI::cloud_print_error_text(obj, refusal);
+        // TRN: A Cloud print-job request failed on a named printer. %1% is the
+        // printer name, %2% is the error text, which includes its full code.
+        const wxString text = GUI::format_wxstr(_L("Print job failed on %1%: %2%"), wxString::FromUTF8(device_name), error);
+        if (GUI::Plater* plater = GUI::wxGetApp().plater()) {
+            if (GUI::NotificationManager* notifications = plater->get_notification_manager()) {
+                notifications->push_notification(GUI::NotificationType::CustomNotification,
+                                                 GUI::NotificationManager::NotificationLevel::ErrorNotificationLevel,
+                                                 text.utf8_string());
+            }
+        }
+    });
+}
+
+static AgentResult start_print_test(PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     int tick = 2;
     for (int i = 0; i < 100 * tick; i++) {
         boost::this_thread::sleep_for(boost::chrono::milliseconds(100));
         if (cancel_fn) {
             if (cancel_fn()) {
-                return -1;
+                return agent_result_from_code(-1);
             }
         }
         if (i == tick) {
-            if (update_fn) update_fn(PrintingStageCreate, 0, "");
+            if (update_fn) update_fn({JobStage::Create, 0, ""});
         }
         if (i >= 20 * tick && i <= 70 * tick) {
             int percent = (i - 20 * tick) * 2 / tick;
-            if (update_fn) update_fn(PrintingStageUpload, percent, "");
+            if (update_fn) update_fn({JobStage::Upload, percent, ""});
         }
 
         if (i == 80 * tick)
-            if (update_fn) update_fn(PrintingStageSending, 0, "");
+            if (update_fn) update_fn({JobStage::Sending, 0, ""});
         if (i == 99 * tick)
-            if (update_fn) update_fn(PrintingStageFinished, 0, "");
+            if (update_fn) update_fn({JobStage::Finished, 0, ""});
     }
-    return 0;
+    return {};
 }
 
 int TaskManager::schedule(TaskStateInfo* task)
@@ -267,20 +266,20 @@ int TaskManager::schedule(TaskStateInfo* task)
     assert(task->state() == TaskState::TS_PENDING);
     task->set_state(TaskState::TS_SENDING);
 
-    BOOST_LOG_TRIVIAL(trace) << "task_manager: schedule a task to dev_id = " << task->params().dev_id;
+    BOOST_LOG_TRIVIAL(trace) << "task_manager: schedule a task to dev_id = " << task->request().dev_id;
     boost::thread* new_sending_thread = new boost::thread();
     *new_sending_thread = Slic3r::create_thread(
         [this, task] {
             // Keep both lifecycle callbacks on this per-task worker thread. Plugin observers can
             // therefore associate Started and Finished for one task with a single execution context.
             LifecycleEventContext start_ctx;
-            start_ctx.name = task->params().project_name;
-            start_ctx.device_id = task->params().dev_id;
+            start_ctx.name = task->request().job_name;
+            start_ctx.device_id = task->request().dev_id;
             start_ctx.job_id = std::to_string(task->task_info_id);
             start_ctx.source = "task_manager";
             fire_lifecycle_event(LifecycleEvent::PrintJobStarted, start_ctx);
 
-            int result = -1;
+            AgentResult result = agent_result_from_code(-1);
             NetworkAgent* agent = m_agent;
             if (!agent) {
                 BOOST_LOG_TRIVIAL(trace) << "task_manager: NetworkAgent is nullptr";
@@ -288,19 +287,23 @@ int TaskManager::schedule(TaskStateInfo* task)
             else {
                 assert(agent);
                 try {
+                    PrintRequest request = task->get_request();
+                    request.path         = JobPath::Cloud;
 // DEBUG FOR TEST
 #if 0
-                    result = start_print_test(task->get_params(), task->update_status_fn, task->cancel_fn, task->wait_fn);
+                    result = start_print_test(request, task->update_status_fn, task->cancel_fn, task->wait_fn);
 #else
-                    result = agent->start_print(task->get_params(), task->update_status_fn, task->cancel_fn, task->wait_fn);
+                    result = agent->print(request, task->update_status_fn, task->cancel_fn, task->wait_fn);
 #endif
                 } catch (const std::exception& ex) {
-                    BOOST_LOG_TRIVIAL(error) << "task_manager: start_print threw: " << ex.what();
+                    BOOST_LOG_TRIVIAL(error) << "task_manager: the print job threw: " << ex.what();
                 } catch (...) {
-                    BOOST_LOG_TRIVIAL(error) << "task_manager: start_print threw an unknown exception";
+                    BOOST_LOG_TRIVIAL(error) << "task_manager: the print job threw an unknown exception";
                 }
             }
-            if (result == 0) {
+            if (!result.ok() && result.cloud)
+                notify_cloud_refusal(task->request(), *result.cloud);
+            if (result.ok()) {
                 last_sent_timestamp = std::chrono::system_clock::now();
                 task->set_sent_time(last_sent_timestamp);
                 task->set_state(TaskState::TS_SEND_COMPLETED);
@@ -314,13 +317,13 @@ int TaskManager::schedule(TaskStateInfo* task)
             }
 
             LifecycleEventContext finish_ctx;
-            finish_ctx.name = task->params().project_name;
-            finish_ctx.device_id = task->params().dev_id;
+            finish_ctx.name = task->request().job_name;
+            finish_ctx.device_id = task->request().dev_id;
             finish_ctx.job_id = std::to_string(task->task_info_id);
             finish_ctx.source = "task_manager";
-            finish_ctx.code = result == 0 ? LifecycleEvtCode::Ok :
+            finish_ctx.code = result.ok() ? LifecycleEvtCode::Ok :
                 (task->is_canceled() ? LifecycleEvtCode::Warn : LifecycleEvtCode::Error);
-            finish_ctx.msg = result == 0 ? "" : (task->is_canceled() ? "cancelled" : "failed");
+            finish_ctx.msg = result.ok() ? "" : (task->is_canceled() ? "cancelled" : "failed");
             fire_lifecycle_event(LifecycleEvent::PrintJobFinished, finish_ctx);
      
             /* remove from sending task list */
@@ -438,7 +441,7 @@ std::map<std::string, TaskStateInfo> TaskManager::get_task_list(int curr_page, i
                     if (hit.contains("deviceName"))
                         task_info.set_device_name(hit["deviceName"].get<std::string>());
                     if (hit.contains("deviceId"))
-                        task_info.params().dev_id = hit["deviceId"].get<std::string>();
+                        task_info.request().dev_id = hit["deviceId"].get<std::string>();
                     if (hit.contains("id"))
                         task_info.set_job_id(std::to_string(hit["id"].get<int64_t>()));
                     if (hit.contains("status"))
@@ -469,7 +472,7 @@ TaskState TaskManager::query_task_state(std::string dev_id)
     m_map_mutex.lock();
     for (auto& task_group : m_cache_map) {
         for (auto it = task_group.tasks.begin(); it != task_group.tasks.end(); it++) {
-            if ((*it)->params().dev_id == dev_id) {
+            if ((*it)->request().dev_id == dev_id) {
                 if ((*it)->state() == TS_SENDING) {
                     m_map_mutex.unlock();
                     return TS_SENDING;

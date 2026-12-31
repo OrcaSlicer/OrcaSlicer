@@ -1,3 +1,4 @@
+#include "slic3r/Utils/AgentResult.hpp"
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -13,7 +14,7 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -47,10 +48,10 @@ public:
         return 0;
     }
 
-    int disconnect_printer() override
+    AgentResult disconnect_printer() override
     {
         ++disconnects;
-        return 0;
+        return {};
     }
 
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override

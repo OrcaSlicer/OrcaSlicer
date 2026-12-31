@@ -3,9 +3,10 @@
 #include "catch2/matchers/catch_matchers.hpp"
 #include <libslic3r/CommonDefs.hpp>
 #include <slic3r/GUI/PrePrintChecker.hpp>
+#include "slic3r/Utils/PrintRequest.hpp"
 #include <libslic3r/calib.hpp>
 #include <slic3r/GUI/DeviceCore/DevFirmware.h>
-#include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/AgentResult.hpp>
 #ifdef WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -76,7 +77,7 @@
 #include "slic3r/Utils/BBLPrinterAgent.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/json_diff.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
 #include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
@@ -108,6 +109,7 @@
 #include <set>
 #include <tuple>
 #include <string>
+#include <initializer_list>
 #include <utility>
 #include <vector>
 
@@ -184,29 +186,29 @@ public:
     bool discovering{false};
     OnMsgArrivedFn discovery_callback;
 
-    int send_message(std::string dev_id, std::string json_str, int qos, int) override
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int) override
     {
         sent.emplace_back(qos, json_str);
         last_message = json_str;
         published_device = std::move(dev_id);
         published_message = json::parse(json_str);
-        return reply;
+        return agent_result_from_code(reply);
     }
 
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override
     {
         return send_message(std::move(dev_id), std::move(json_str), qos, flag);
     }
 
-    int connect_printer(const PrinterConnectionParams& params) override
+    AgentResult connect_printer(const PrinterConnectionParams& params) override
     {
         ++connects;
         connected_ca_file = params.ca_file;
-        return 0;
+        return {};
     }
     int connects{0};
 
-    int disconnect_printer() override
+    AgentResult disconnect_printer() override
     {
         ++disconnects;
         return OrcaPrinterAgent::disconnect_printer();
@@ -1126,6 +1128,19 @@ TEST_CASE("Network agent rejects capability queries for a different device owner
     CHECK_FALSE(other_under_orca.printer_uses_filament_mapping());
 }
 
+namespace {
+// One filament per entry; an empty entry is a filament without a slot.
+std::vector<FilamentAssignment> mapped(std::initializer_list<std::optional<FilamentSlot>> slots)
+{
+    std::vector<FilamentAssignment> filaments;
+    for (const auto& slot : slots) {
+        filaments.emplace_back();
+        filaments.back().slot = slot;
+    }
+    return filaments;
+}
+} // namespace
+
 // Send-time mapping policy belongs to the printer agent's dialect, not to an
 // agent id: the Orca dialect gets the no-AMS normalization plus both refusals.
 TEST_CASE("Per-print mapping send policy follows the owning agent's dialect", "[DeviceManager][integration]")
@@ -1137,29 +1152,29 @@ TEST_CASE("Per-print mapping send policy follows the owning agent's dialect", "[
 
     // No AMS: the auto-selected external spool is dropped before the capability
     // gate, so it cannot refuse a print nobody mapped.
-    std::string external_only = R"([{"ams_id":255,"slot_id":0}])";
+    std::vector<FilamentAssignment> external_only = mapped({FilamentSlot{255, 0}});
     CHECK(prepare_filament_mapping_for_send(&obj, external_only, {}) == MappingSendError::none);
     CHECK(external_only.empty());
 
     // An AMS makes that a real target, but nothing advertised the capability yet.
     obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
-    std::string mapped = R"([{"ams_id":0,"slot_id":0}])";
-    CHECK(prepare_filament_mapping_for_send(&obj, mapped, {}) == MappingSendError::unsupported);
-    CHECK(mapped == R"([{"ams_id":0,"slot_id":0}])"); // the refusal leaves it intact
+    std::vector<FilamentAssignment> chosen = mapped({FilamentSlot{0, 0}});
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {}) == MappingSendError::unsupported);
+    CHECK(json::parse(filament_slots_json(chosen)) == json::parse(R"([{"ams_id":0,"slot_id":0}])")); // the refusal leaves it intact
 
     // Once the connector advertises the capability the mapping passes the gate.
     orca_agent->deliver_to_sink(obj.get_dev_id(),
                         R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_filament_mapping":true}}}})",
                         false);
     CHECK(obj.printer_supports_feature("filament_mapping"));
-    CHECK(prepare_filament_mapping_for_send(&obj, mapped, {}) == MappingSendError::none);
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {}) == MappingSendError::none);
 
     // An unrecorded owner still sends through the active agent, so it takes
     // that agent's dialect too rather than falling back to the legacy payload.
     MachineObject unowned(nullptr, &network, "test", "orca-unowned", "127.0.0.1");
     CHECK(unowned.printer_agent_id.empty());
     CHECK(unowned.printer_uses_filament_mapping());
-    std::string unowned_external = R"([{"ams_id":255,"slot_id":0}])";
+    std::vector<FilamentAssignment> unowned_external = mapped({FilamentSlot{255, 0}});
     CHECK(prepare_filament_mapping_for_send(&unowned, unowned_external, {}) == MappingSendError::none);
     CHECK(unowned_external.empty()); // the Orca normalization ran
 
@@ -1168,7 +1183,7 @@ TEST_CASE("Per-print mapping send policy follows the owning agent's dialect", "[
     mapped_entry.ams_id = "0";
     mapped_entry.slot_id = "0";
     FilamentInfo unmapped_entry;
-    CHECK(prepare_filament_mapping_for_send(&obj, mapped, {mapped_entry, unmapped_entry}) ==
+    CHECK(prepare_filament_mapping_for_send(&obj, chosen, {mapped_entry, unmapped_entry}) ==
           MappingSendError::incomplete);
 }
 
@@ -1184,10 +1199,10 @@ TEST_CASE("A legacy printer agent keeps its mapping payload untouched", "[Device
     mapped_entry.slot_id = "0";
     FilamentInfo unmapped_entry;
 
-    std::string external_only = R"([{"ams_id":255,"slot_id":0}])";
+    std::vector<FilamentAssignment> external_only = mapped({FilamentSlot{255, 0}});
     CHECK(prepare_filament_mapping_for_send(&obj, external_only, {mapped_entry, unmapped_entry}) ==
           MappingSendError::none);
-    CHECK(external_only == R"([{"ams_id":255,"slot_id":0}])");
+    CHECK(json::parse(filament_slots_json(external_only)) == json::parse(R"([{"ams_id":255,"slot_id":0}])"));
 }
 
 namespace {
@@ -1220,15 +1235,15 @@ TEST_CASE("An OPCP printer with a box that takes a mapping gets the automatic on
     using Slic3r::GUI::sends_automatic_filament_mapping;
     FilamentInfo first;  first.ams_id  = "0"; first.slot_id  = "4";
     FilamentInfo second; second.ams_id = "0"; second.slot_id = "1";
-    const std::string automatic_map = R"([{"ams_id":0,"slot_id":4,"extruder_id":0},{"ams_id":0,"slot_id":1,"extruder_id":0}])";
+    const std::vector<FilamentAssignment> automatic_map = mapped({FilamentSlot{0, 4, 0}, FilamentSlot{0, 1, 0}});
 
     const bool lan = GENERATE(true, false);
     MappingRig rig(lan, /*has_box=*/true);
     CHECK(sends_automatic_filament_mapping(&rig.obj));
-    std::string automatic = automatic_map;
+    std::vector<FilamentAssignment> automatic = automatic_map;
     CHECK(prepare_filament_mapping_for_send(&rig.obj, automatic, {first, second}, /*has_user_selection=*/false) ==
           MappingSendError::none);
-    CHECK(automatic == automatic_map);
+    CHECK(filament_slots_json(automatic) == filament_slots_json(automatic_map));
 }
 
 TEST_CASE("An automatic mapping is left out where the printer takes none, and a picked one is refused there",
@@ -1236,20 +1251,20 @@ TEST_CASE("An automatic mapping is left out where the printer takes none, and a 
 {
     using Slic3r::GUI::sends_automatic_filament_mapping;
     FilamentInfo first; first.ams_id = "0"; first.slot_id = "0";
-    const std::string map = R"([{"ams_id":0,"slot_id":0}])";
+    const std::vector<FilamentAssignment> map = mapped({FilamentSlot{0, 0}});
 
     const bool lan = GENERATE(true, false);
     MappingRig rig(lan, /*has_box=*/true, /*takes_mapping=*/false);
     CHECK_FALSE(sends_automatic_filament_mapping(&rig.obj));
 
-    std::string automatic = map;
+    std::vector<FilamentAssignment> automatic = map;
     CHECK(prepare_filament_mapping_for_send(&rig.obj, automatic, {first}, /*has_user_selection=*/false) == MappingSendError::none);
     CHECK(automatic.empty());
 
     // A slot the user picked is refused rather than dropped.
-    std::string chosen = map;
+    std::vector<FilamentAssignment> chosen = map;
     CHECK(prepare_filament_mapping_for_send(&rig.obj, chosen, {first}, /*has_user_selection=*/true) == MappingSendError::unsupported);
-    CHECK(chosen == map);
+    CHECK(filament_slots_json(chosen) == filament_slots_json(map));
 }
 
 TEST_CASE("A printer with no box gets no mapping, automatic or picked", "[DeviceManager][integration]")
@@ -1261,7 +1276,7 @@ TEST_CASE("A printer with no box gets no mapping, automatic or picked", "[Device
     FilamentInfo holder; holder.ams_id = "251"; holder.slot_id = "0";
 
     const bool picked = GENERATE(false, true);
-    std::string map = R"([{"ams_id":255,"slot_id":0,"extruder_id":0},{"ams_id":251,"slot_id":0,"extruder_id":4}])";
+    std::vector<FilamentAssignment> map = mapped({FilamentSlot{255, 0, 0}, FilamentSlot{251, 0, 4}});
     CHECK(prepare_filament_mapping_for_send(&rig.obj, map, {holder, holder}, picked) == MappingSendError::none);
     CHECK(map.empty());
 }
@@ -1278,7 +1293,7 @@ TEST_CASE("A calibration print names the tool of each slot on an OPCP printer wi
     holder.slot_id     = 0;
     holder.extruder_id = 1;
 
-    CHECK(json::parse(GUI::CalibUtils::calibration_filament_mapping(&rig.obj, {lane, holder})) ==
+    CHECK(json::parse(filament_slots_json(GUI::CalibUtils::calibration_filament_mapping(&rig.obj, {lane, holder}))) ==
           json::parse(R"([{"ams_id":0,"slot_id":2,"extruder_id":0},{"ams_id":254,"slot_id":0,"extruder_id":1}])"));
 }
 
@@ -1305,23 +1320,24 @@ TEST_CASE("A Bambu calibration print keeps its slot mapping", "[DeviceManager][i
     holder.ams_id  = 255;
     holder.slot_id = 0;
 
-    CHECK(GUI::CalibUtils::calibration_filament_mapping(&obj, {lane}) == R"([{"ams_id":0, "slot_id":2}])");
-    CHECK(GUI::CalibUtils::calibration_filament_mapping(&obj, {lane, holder}) ==
-          R"([{"ams_id":0, "slot_id":2},{"ams_id":255, "slot_id":0}])");
+    CHECK(json::parse(filament_slots_json(GUI::CalibUtils::calibration_filament_mapping(&obj, {lane}))) ==
+          json::parse(R"([{"ams_id":0, "slot_id":2}])"));
+    CHECK(json::parse(filament_slots_json(GUI::CalibUtils::calibration_filament_mapping(&obj, {lane, holder}))) ==
+          json::parse(R"([{"ams_id":0, "slot_id":2},{"ams_id":255, "slot_id":0}])"));
 }
 
 TEST_CASE("A mapping that leaves a used filament without a slot is refused, automatic or picked",
           "[DeviceManager][integration]")
 {
     MappingRig rig(/*lan=*/true, /*has_box=*/true);
-    FilamentInfo mapped;   mapped.ams_id = "0"; mapped.slot_id = "0";
+    FilamentInfo on_slot;  on_slot.ams_id = "0"; on_slot.slot_id = "0";
     FilamentInfo unmapped;
 
     const bool picked = GENERATE(false, true);
-    const std::string partial = R"([{"ams_id":0,"slot_id":0},{"ams_id":255,"slot_id":255}])";
-    std::string map = partial;
-    CHECK(prepare_filament_mapping_for_send(&rig.obj, map, {mapped, unmapped}, picked) == MappingSendError::incomplete);
-    CHECK(map == partial);
+    const std::vector<FilamentAssignment> partial = mapped({FilamentSlot{0, 0}, std::nullopt});
+    std::vector<FilamentAssignment> map = partial;
+    CHECK(prepare_filament_mapping_for_send(&rig.obj, map, {on_slot, unmapped}, picked) == MappingSendError::incomplete);
+    CHECK(filament_slots_json(map) == filament_slots_json(partial));
 }
 
 // Unused filaments stay in the dialog's list as the unmatched sentinel; with no used filament on a
@@ -1331,23 +1347,23 @@ TEST_CASE("A mapping with no used filament on a slot puts no filament_mapping on
     using Slic3r::GUI::has_engaged_filament_mapping;
     MappingRig rig(/*lan=*/true, /*has_box=*/true);
 
-    std::string sentinels = R"([{"ams_id":255,"slot_id":255},{"ams_id":255,"slot_id":255}])";
+    std::vector<FilamentAssignment> sentinels = mapped({std::nullopt, std::nullopt});
     CHECK(prepare_filament_mapping_for_send(&rig.obj, sentinels, {}, /*has_user_selection=*/false) == MappingSendError::none);
     CHECK_FALSE(has_engaged_filament_mapping(sentinels));
 }
 
 // A legacy agent never speaks the per-print dialect, so the new decision is inert
-// for it: the mapping string is sent exactly as before.
+// for it: the mapping is sent exactly as before.
 TEST_CASE("A legacy printer keeps its mapping when no slot is marked as changed", "[DeviceManager][integration]")
 {
     NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>("bbl"));
     MachineObject obj(nullptr, &network, "test", "bbl-unmarked-mapping", "127.0.0.1");
     obj.printer_agent_id = "bbl";
 
-    std::string payload = R"([{"ams_id":0,"slot_id":0}])";
+    std::vector<FilamentAssignment> payload = mapped({FilamentSlot{0, 0}});
     CHECK(prepare_filament_mapping_for_send(&obj, payload, {}, /*has_user_selection=*/false) ==
           MappingSendError::none);
-    CHECK(payload == R"([{"ams_id":0,"slot_id":0}])");
+    CHECK(json::parse(filament_slots_json(payload)) == json::parse(R"([{"ams_id":0,"slot_id":0}])"));
 }
 
 // Only an actually different target is a user choice. Opening the picker or

@@ -23,6 +23,7 @@
 #include "nlohmann/json.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "slic3r/Utils/json_diff.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "boost/bimap/bimap.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/Utils.hpp"
@@ -1388,7 +1389,7 @@ private:
     void apply_manifest_info(const nlohmann::json& info);
     bool parse_version_info(const nlohmann::json& info);
     bool apply_advertised_printer_model(const std::string& reported_model, const char* source);
-    int command_with_dialog(int cmd_result);
+    int command_with_dialog(const AgentResult& result);
     // Shared canonical OPCP status/device readers.
     void parse_status_additional(const nlohmann::json& jj);
     void parse_device_additional(const nlohmann::json& device);

@@ -1,9 +1,10 @@
 #include "SendMultiMachinePage.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "TaskManager.hpp"
 #include "I18N.hpp"
 
 #include "GUI_App.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "MainFrame.hpp"
 #include "Widgets/RadioBox.hpp"
 #include <wx/event.h>
@@ -16,6 +17,7 @@
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/AmsMappingPopup.hpp"
 #include "slic3r/GUI/MultiTaskManagerPage.hpp"
+#include <optional>
 #include <map>
 #include <string>
 #include <vector>
@@ -515,9 +517,10 @@ void SendMultiMachinePage::refresh_user_device()
     Fit();
 }
 
-PrintParams SendMultiMachinePage::request_params(MachineObject* obj)
+PrintRequest SendMultiMachinePage::print_request(MachineObject* obj)
 {
-    PrintParams params;
+    PrintRequest request;
+    JobOptions&  options = request.options.emplace();
 
     //get all setting
     bool bed_leveling = app_config->get("print", "bed_leveling") == "1" ? true : false;
@@ -559,73 +562,31 @@ PrintParams SendMultiMachinePage::request_params(MachineObject* obj)
     else
         curr_plate_idx = m_plater->get_partplate_list().get_curr_plate_index() + 1;
 
-    params.dev_ip = obj->get_dev_ip();
-    params.dev_id = obj->get_dev_id();
-    params.dev_name = obj->get_dev_name();
-    params.ftp_folder = obj->get_ftp_folder();
-    params.connection_type = obj->connection_type();
-    params.print_type = "from_normal";
-    params.filename =  job_data._3mf_path.string();
-    params.config_filename = job_data._3mf_config_path.string();
-    params.plate_index = curr_plate_idx;
-    params.task_bed_leveling = bed_leveling;
-    params.task_flow_cali = flow_cali;
-    params.task_vibration_cali = false;
-    params.task_layer_inspect = true;
-    params.task_record_timelapse = timelapse;
-    params.task_ext_change_assist = false;
+    request.access.ip              = obj->get_dev_ip();
+    request.dev_id                 = obj->get_dev_id();
+    request.dev_name               = obj->get_dev_name();
+    request.target_folder          = obj->get_ftp_folder();
+    request.connection             = printer_connection(obj->connection_type());
+    request.local_file             = job_data._3mf_path.string();
+    request.config_file            = job_data._3mf_config_path.string();
+    request.plate                  = curr_plate_idx;
+    request.bambu.bed_leveling     = bed_leveling;
+    request.bambu.flow_cali        = flow_cali;
+    request.bambu.vibration_cali   = false;
+    request.bambu.layer_inspect    = true;
+    options.timelapse              = timelapse;
+    options.external_change_assist = false;
 
-    if (use_ams) {
-        std::string ams_array;
-        std::string ams_array2;
-        std::string mapping_info;
-        get_ams_mapping_result(ams_array, ams_array2, mapping_info, obj);
-        params.ams_mapping = ams_array;
-        params.ams_mapping2 = ams_array2;
-        params.ams_mapping_info = mapping_info;
-    }
-    else {
-        std::string temp;
-        std::string ams_array;
-        std::string ams_array2;
-        std::string mapping_info;
+    if (use_ams)
+        map_filaments(request, obj);
+    else
+        map_filaments_to_external_spool(request);
 
-        // change to old version
-        for(auto &info : m_ams_mapping_result){
-            info.tray_id = VIRTUAL_TRAY_DEPUTY_ID;
-            info.ams_id = VIRTUAL_AMS_DEPUTY_ID_STR;
-            info.slot_id = "0";
-        }
-        get_ams_mapping_result(ams_array, temp, mapping_info);
-
-        // change to new version
-        for(auto &info : m_ams_mapping_result){
-            info.tray_id = VIRTUAL_TRAY_DEPUTY_ID;
-            info.ams_id = VIRTUAL_AMS_MAIN_ID_STR;
-            info.slot_id = "0";
-        }
-        temp.clear();
-        mapping_info.clear();
-        get_ams_mapping_result(temp, ams_array2, mapping_info);
-
-        // restore
-        for(auto &info : m_ams_mapping_result){
-            info.tray_id = 0;
-            info.ams_id = "";
-            info.slot_id = "";
-        }
-
-        params.ams_mapping = ams_array;
-        params.ams_mapping2 = ams_array2;
-        params.ams_mapping_info = mapping_info;
-    }
-
-    params.connection_type = obj->connection_type();
-    params.task_use_ams = use_ams;
+    request.bambu.use_ams = use_ams;
 
     PartPlate* curr_plate = m_plater->get_partplate_list().get_curr_plate();
     if (curr_plate) {
-        params.task_bed_type = bed_type_to_gcode_string( curr_plate->get_bed_type(true));
+        request.bambu.bed_type = bed_type_to_gcode_string( curr_plate->get_bed_type(true));
     }
 
     wxString filename;
@@ -645,137 +606,79 @@ PrintParams SendMultiMachinePage::request_params(MachineObject* obj)
         if (filename.empty()) filename = _L("Untitled");
     }
 
-    if (params.preset_name.empty()) { params.preset_name = wxString::Format("%s_plate_%d", filename, m_print_plate_idx).ToStdString(); }
-    if (params.project_name.empty()) { params.project_name = filename.ToUTF8(); }
+    if (request.bambu.preset_name.empty()) { request.bambu.preset_name = wxString::Format("%s_plate_%d", filename, m_print_plate_idx).ToStdString(); }
+    if (request.job_name.empty()) { request.job_name = filename.ToUTF8(); }
 
 
 
-    // check access code and ip address
-    if (obj->connection_type() == "lan") {
-        /*params.dev_id = m_dev_id;
-        params.project_name = "verify_job";
-        params.filename = job_data._temp_path.string();
-        params.connection_type = this->connection_type;
-
-        result = m_agent->start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr);
-        if (result != 0) {
-            BOOST_LOG_TRIVIAL(error) << "access code is invalid";
-            m_enter_ip_address_fun_fail();
-            m_job_finished = true;
-            return;
-        }
-
-        params.project_name = "";
-        params.filename = "";*/
-    }
-    else {
-        if (params.dev_ip.empty())
-            params.comments = "no_ip";
+    if (obj->connection_type() != "lan") {
+        if (request.access.ip.empty())
+            request.bambu.comments = "no_ip";
         else if (obj->is_support_cloud_print_only)
-            params.comments = "low_version";
+            request.bambu.comments = "low_version";
         else if (obj->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD)
-            params.comments = "no_sdcard";
-        else if (params.password.empty())
-            params.comments = "no_password";
+            request.bambu.comments = "no_sdcard";
+        else if (request.access.password.empty())
+            request.bambu.comments = "no_password";
     }
 
-    return params;
+    return request;
 }
 
-bool SendMultiMachinePage::get_ams_mapping_result(std::string &mapping_array_str, std::string &mapping_array_str2, std::string &ams_mapping_info,
-                                                  const MachineObject* obj)
+void SendMultiMachinePage::map_filaments(PrintRequest& request, const MachineObject* obj)
 {
-    if (m_ams_mapping_result.empty()) return false;
+    if (std::all_of(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [](const FilamentInfo& f) { return f.tray_id == -1; }))
+        return;
 
-    bool valid_mapping_result = true;
-    int  invalid_count        = 0;
-    for (int i = 0; i < m_ams_mapping_result.size(); i++) {
-        if (m_ams_mapping_result[i].tray_id == -1) {
-            valid_mapping_result = false;
-            invalid_count++;
+    PartPlate* plate = wxGetApp().plater() ? wxGetApp().plater()->get_partplate_list().get_curr_plate() : nullptr;
+    if (!plate)
+        BOOST_LOG_TRIVIAL(error) << "map_filaments: no current plate";
+    const std::vector<int> filament_maps = plate ? plate->get_filament_maps() : std::vector<int>();
+
+    // The printer is told the tool that prints each mapped filament (OPCP 06, Per-print filament mapping).
+    const int              tool_count = obj ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
+    const std::vector<int> tool_map   = tool_count > 1 ? device_tool_map(wxGetApp().preset_bundle->full_config()) : std::vector<int>();
+
+    PresetBundle& presets = *wxGetApp().preset_bundle;
+    request.filaments.assign(presets.filament_presets.size(), {});
+    // The popup picks by tray and leaves the slot at 0/0, and a filament nobody picked is on tray 0
+    // without a slot, so the two ways to name a slot differ here.
+    request.slot_keys.assign(presets.filament_presets.size(), -1);
+    for (size_t k = 0; k < m_ams_mapping_result.size(); k++) {
+        const FilamentInfo& mapped = m_ams_mapping_result[k];
+        if (mapped.id < 0 || static_cast<size_t>(mapped.id) >= request.filaments.size())
+            continue;
+        const size_t        index    = static_cast<size_t>(mapped.id);
+        FilamentAssignment& filament = request.filaments[index];
+        request.slot_keys[index] = mapped.tray_id;
+        if (const int ams_id = mapped.get_ams_id(), slot_id = mapped.get_slot_id(); ams_id >= 0 && slot_id >= 0 && slot_id != 0xff) {
+            filament.slot = FilamentSlot{ams_id, slot_id, std::nullopt};
+            if (const int tool = obj ? filament_device_tool(filament_maps, tool_map, mapped.id, tool_count) : -1; tool >= 0)
+                filament.slot->tool = tool;
         }
+        filament.type         = m_filaments[k].type;
+        filament.source_color = m_filaments[k].color;
+        filament.target_color = mapped.color;
+        filament.nozzle_id    = 0;
+        if (const Preset* preset = presets.filaments.find_preset(presets.filament_presets[index]))
+            filament.filament_id = preset->filament_id;
     }
+}
 
-    if (invalid_count == m_ams_mapping_result.size()) {
-        return false;
-    } else {
-        json mapping_v0_json   = json::array();
-        json mapping_v1_json   = json::array();
-        json mapping_info_json = json::array();
-
-        /* get filament maps */
-        std::vector<int> filament_maps;
-        Plater *         plater = wxGetApp().plater();
-        if (plater) {
-            PartPlate *curr_plate = plater->get_partplate_list().get_curr_plate();
-            if (curr_plate) {
-                filament_maps = curr_plate->get_filament_maps();
-            } else {
-                BOOST_LOG_TRIVIAL(error) << "get_ams_mapping_result, curr_plate is nullptr";
-            }
-        } else {
-            BOOST_LOG_TRIVIAL(error) << "get_ams_mapping_result, plater is nullptr";
-        }
-
-        // The printer is told the tool that prints each mapped filament.
-        const int              tool_count = obj ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
-        const std::vector<int> tool_map   = tool_count > 1 ? device_tool_map(wxGetApp().preset_bundle->full_config()) : std::vector<int>();
-        for (int i = 0; i < wxGetApp().preset_bundle->filament_presets.size(); i++) {
-            int  tray_id = -1;
-            json mapping_item_v1;
-            mapping_item_v1["ams_id"]  = 0xff;
-            mapping_item_v1["slot_id"] = 0xff;
-            json mapping_item;
-            mapping_item["ams"]          = tray_id;
-            mapping_item["targetColor"]  = "";
-            mapping_item["filamentId"]   = "";
-            mapping_item["filamentType"] = "";
-            for (int k = 0; k < m_ams_mapping_result.size(); k++) {
-                if (m_ams_mapping_result[k].id == i) {
-                    tray_id                      = m_ams_mapping_result[k].tray_id;
-                    mapping_item["ams"]          = tray_id;
-                    mapping_item["filamentType"] = m_filaments[k].type;
-                    if (i >= 0 && i < wxGetApp().preset_bundle->filament_presets.size()) {
-                        auto it = wxGetApp().preset_bundle->filaments.find_preset(wxGetApp().preset_bundle->filament_presets[i]);
-                        if (it != nullptr) { mapping_item["filamentId"] = it->filament_id; }
-                    }
-                    /* nozzle id */
-                    mapping_item["nozzleId"] = 0;
-
-                    // convert #RRGGBB to RRGGBBAA
-                    mapping_item["sourceColor"] = m_filaments[k].color;
-                    mapping_item["targetColor"] = m_ams_mapping_result[k].color;
-                    if (tray_id == VIRTUAL_TRAY_MAIN_ID || tray_id == VIRTUAL_TRAY_DEPUTY_ID) { tray_id = -1; }
-
-                    /*new ams mapping data*/
-                    try {
-                        if (m_ams_mapping_result[k].ams_id.empty() || m_ams_mapping_result[k].slot_id.empty()) { // invalid case
-                            mapping_item_v1["ams_id"]  = VIRTUAL_TRAY_MAIN_ID;
-                            mapping_item_v1["slot_id"] = VIRTUAL_TRAY_MAIN_ID;
-                        } else {
-                            mapping_item_v1["ams_id"]  = std::stoi(m_ams_mapping_result[k].ams_id);
-                            mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
-                            // The printer is told the tool that prints the filament (OPCP 06,
-                            // Per-print filament mapping).
-                            if (obj) {
-                                if (const int tool = filament_device_tool(filament_maps, tool_map, i, tool_count); tool >= 0)
-                                    mapping_item_v1["extruder_id"] = tool;
-                            }
-                        }
-                    } catch (...) {}
-                }
-            }
-            mapping_v0_json.push_back(tray_id);
-            mapping_v1_json.push_back(mapping_item_v1);
-            mapping_info_json.push_back(mapping_item);
-        }
-
-        mapping_array_str  = mapping_v0_json.dump();
-        mapping_array_str2 = mapping_v1_json.dump();
-        ams_mapping_info   = mapping_info_json.dump();
-        return valid_mapping_result;
+void SendMultiMachinePage::map_filaments_to_external_spool(PrintRequest& request)
+{
+    // The newer mapping knows the main spool holder by 255, the older ones by 254.
+    for (auto& info : m_ams_mapping_result) {
+        info.tray_id = VIRTUAL_TRAY_DEPUTY_ID;
+        info.ams_id  = VIRTUAL_AMS_MAIN_ID_STR;
+        info.slot_id = "0";
     }
-    return true;
+    map_filaments(request, nullptr);
+    for (auto& info : m_ams_mapping_result) {
+        info.tray_id = 0;
+        info.ams_id  = "";
+        info.slot_id = "";
+    }
 }
 
 // Mapping helpers live in FilamentMappingUtils.hpp, shared with SelectMachine.
@@ -819,7 +722,7 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
     }
 
 
-    std::vector<PrintParams> print_params;
+    std::vector<PrintRequest> requests;
 
     for (auto it = m_device_items.begin(); it != m_device_items.end(); ++it) {
         auto obj = it->second->get_obj();
@@ -827,8 +730,8 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
         if (obj && obj->is_online() && !obj->can_abort() && !obj->is_in_upgrading() && it->second->get_state_selected() == 1 && it->second->state_printable <= 2) {
 
             if (!wxGetApp().is_blocking_printing(obj)) {
-                PrintParams params = request_params(obj);
-                switch (prepare_filament_mapping_for_send(obj, params.ams_mapping2, m_ams_mapping_result)) {
+                PrintRequest request = print_request(obj);
+                switch (prepare_filament_mapping_for_send(obj, request.filaments, m_ams_mapping_result)) {
                 case MappingSendError::unsupported:
                 {
                     BOOST_LOG_TRIVIAL(warning) << "SendMultiMachinePage: connector does not advertise filament_mapping; refusing mapped print for "
@@ -852,13 +755,13 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
                                                << obj->get_dev_id();
                     return;
                 }
-                print_params.push_back(params);
+                requests.push_back(request);
             }
         }
     }
 
 
-    if (print_params.size() <= 0) {
+    if (requests.size() <= 0) {
         MessageDialog msg_wingow(nullptr, _L("There is no device available to send printing."), "", wxICON_WARNING | wxOK);
         msg_wingow.ShowModal();
         return;
@@ -891,7 +794,7 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
 
 
 
-           wxGetApp().getTaskManager()->start_print(print_params, &settings);
+           wxGetApp().getTaskManager()->start_print(requests, &settings);
        }
        catch (...)
        {}

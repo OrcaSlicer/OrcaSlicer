@@ -7,7 +7,7 @@
 #include "Widgets/DialogButtons.hpp"
 #include "BitmapCache.hpp"
 #include "wxExtensions.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/BBLNetworkVersions.hpp"
 
 #include <string>
 #include "slic3r/GUI/GUI_Utils.hpp"

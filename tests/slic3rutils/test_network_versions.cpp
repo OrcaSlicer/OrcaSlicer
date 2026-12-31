@@ -8,7 +8,7 @@
 #include <cstddef>
 
 #include <catch2/catch_test_macros.hpp>
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/BBLNetworkVersions.hpp"
 
 #include "plugin_test_utils.hpp"
 

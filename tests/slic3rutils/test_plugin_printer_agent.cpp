@@ -1,10 +1,11 @@
+#include <optional>
 #include <catch2/catch_all.hpp>
 
 #include "catch2/catch_message.hpp"
 #include "catch2/matchers/catch_matchers.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include <cstddef>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -13,9 +14,12 @@
 #include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp>
 #include <slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/PrintRequest.hpp>
 
+#include <nlohmann/json.hpp>
 #include <pybind11/embed.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/stl.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -38,6 +42,7 @@
 #include <pybind11/cast.h>
 
 namespace py = pybind11;
+using json   = nlohmann::json;
 using namespace Slic3r;
 
 namespace {
@@ -96,13 +101,13 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK(agent.get_agent_info().id.empty());
     CHECK_NOTHROW(agent.initialize_error_lookup("dev", "model", "en", false));
     CHECK_FALSE(agent.lookup_error(PrinterErrorQuery{}).has_value());
-    CHECK(agent.disconnect_printer() == -1);
+    CHECK(agent.disconnect_printer().native_code == -1);
     CHECK_FALSE(agent.start_discovery(true, false));
     CHECK(agent.get_user_selected_machine().empty());
     CHECK(agent.get_filament_sync_mode() == FilamentSyncMode::none);
     CHECK_FALSE(agent.supports_upload_directories());
     CHECK_NOTHROW(agent.install_device_cert("dev", true));
-    CHECK(agent.start_local_print(PrintParams{}, nullptr, nullptr) == -1);
+    CHECK(agent.print(PrintRequest{}, nullptr, nullptr, nullptr).native_code == -1);
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
     CHECK(agent.get_printer_web_url("dev").empty());
@@ -484,7 +489,7 @@ ListResult call_list(IPrinterAgent& agent, Dispatcher& dispatcher, const std::st
     const int sent = agent.list_printer_files("dev-1", root, path, offset,
                                               [sink](int result, std::vector<PrinterFileEntry> files, bool truncated) {
                                                   sink->set(ListResult{result, std::move(files), truncated});
-                                              });
+                                              }).native_code;
     REQUIRE(sent == 0);
     return drain_call(dispatcher, *sink);
 }
@@ -501,7 +506,7 @@ ImageResult call_thumbnail(IPrinterAgent& agent, Dispatcher& dispatcher, Printer
     const int sent = agent.get_printer_file_thumbnail("dev-1", root, path,
                                                       [sink](int result, std::string image) {
                                                           sink->set(ImageResult{result, std::move(image)});
-                                                      });
+                                                      }).native_code;
     REQUIRE(sent == 0);
     return drain_call(dispatcher, *sink);
 }
@@ -518,7 +523,7 @@ MetadataResult call_metadata(IPrinterAgent& agent, Dispatcher& dispatcher, const
     const int sent = agent.get_printer_file_metadata("dev-1", path,
                                                      [sink](int result, PrinterFileMetadata meta) {
                                                          sink->set(MetadataResult{result, std::move(meta)});
-                                                     });
+                                                     }).native_code;
     REQUIRE(sent == 0);
     return drain_call(dispatcher, *sink);
 }
@@ -527,7 +532,7 @@ int call_delete(IPrinterAgent& agent, Dispatcher& dispatcher, const std::string&
                 PrinterFileRoot root = PrinterFileRoot::GCodes)
 {
     auto sink = std::make_shared<OneShot<int>>();
-    const int sent = agent.delete_printer_file("dev-1", root, path, [sink](int result) { sink->set(result); });
+    const int sent = agent.delete_printer_file("dev-1", root, path, [sink](int result) { sink->set(result); }).native_code;
     REQUIRE(sent == 0);
     return drain_call(dispatcher, *sink);
 }
@@ -544,7 +549,7 @@ ProjectResult call_read_project(IPrinterAgent& agent, Dispatcher& dispatcher, co
     const int sent = agent.read_project_file("dev-1", rel_path,
                                              [sink](int result, std::string bytes) {
                                                  sink->set(ProjectResult{result, std::move(bytes)});
-                                             });
+                                             }).native_code;
     REQUIRE(sent == 0);
     return drain_call(dispatcher, *sink);
 }
@@ -602,7 +607,7 @@ void read_and_wait(IPrinterAgent& agent, const std::string& path, std::uint64_t 
                                              [&state](std::uint64_t offset, std::string data) {
                                                  return state.on_chunk(offset, std::move(data));
                                              },
-                                             [&state](int result) { state.on_done(result); });
+                                             [&state](int result) { state.on_done(result); }).native_code;
     REQUIRE(sent == 0);
     bool ready = false;
     {
@@ -719,6 +724,195 @@ struct ReleaseBlockingJob
 
 } // namespace
 
+TEST_CASE("A Python agent receives a print job in the documented fields", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent(
+        "    def start_print(self, params, update_fn, cancel_fn, wait_fn):\n"
+        "        self.job = {name: getattr(params, name) for name in dir(params) if not name.startswith('_')}\n"
+        "        return 0\n");
+
+    PrintRequest request;
+    request.dev_id        = "dev";
+    request.dev_name      = "Printer";
+    request.connection    = PrinterConnection::Cloud;
+    request.path          = JobPath::Cloud;
+    request.local_file    = "/tmp/job.3mf";
+    request.config_file   = "/tmp/config.3mf";
+    request.job_name      = "Cube";
+    request.target_folder = "jobs";
+    request.plate         = 3;
+    request.access        = {"10.0.0.2", "bblp", "secret", true, false};
+    request.options.emplace();
+    request.options->timelapse                 = true;
+    request.options->external_change_assist    = true;
+    request.options->bed_leveling              = 2;
+    request.options->flow_calibration          = 1;
+    request.options->nozzle_offset_calibration = 2;
+    request.bambu.preset_name       = "0.20mm";
+    request.bambu.comments          = "no_ip";
+    request.bambu.bed_type          = "hot_plate";
+    request.bambu.nozzle_mapping    = "{}";
+    request.bambu.nozzles_info      = "[]";
+    request.bambu.origin_profile_id = 11;
+    request.bambu.stl_design_id     = 12;
+    request.bambu.origin_model_id   = "model";
+    request.bambu.bed_leveling      = true;
+    request.bambu.flow_cali         = true;
+    request.bambu.layer_inspect     = true;
+    request.bambu.use_ams           = true;
+    request.bambu.try_emmc          = true;
+    for (const auto& slot : {std::pair{0, 2}, std::pair{1, 3}, std::pair{128, 0}, std::pair{255, 0}, std::pair{-1, -1}}) {
+        FilamentAssignment filament;
+        if (slot.first >= 0)
+            filament.slot = FilamentSlot{slot.first, slot.second, std::nullopt};
+        filament.type = "PLA";
+        request.filaments.push_back(filament);
+    }
+    request.filaments[0].filament_id  = "GFL99";
+    request.filaments[0].target_color = "FF0000FF";
+    request.filaments[0].source_color = "FF0000";
+    request.filaments[0].nozzle_id    = 1;
+
+    REQUIRE(agent->print(request, nullptr, nullptr, nullptr).native_code == 0);
+    const py::dict job  = agent.instance.attr("job");
+    const auto     text = [&job](const char* name) { return job[name].cast<std::string>(); };
+    const auto     flag = [&job](const char* name) { return job[name].cast<bool>(); };
+    const auto     number = [&job](const char* name) { return job[name].cast<int>(); };
+
+    CHECK(job.size() == 41);
+    CHECK(text("dev_id") == "dev");
+    CHECK(text("dev_name") == "Printer");
+    CHECK(text("connection_type") == "cloud");
+    CHECK(text("filename") == "/tmp/job.3mf");
+    CHECK(text("config_filename") == "/tmp/config.3mf");
+    CHECK(text("project_name") == "Cube");
+    CHECK(text("ftp_folder") == "jobs");
+    CHECK(text("dst_file").empty());
+    CHECK(text("task_name").empty());
+    CHECK(text("ftp_file").empty());
+    CHECK(text("ftp_file_md5").empty());
+    CHECK(text("extra_options").empty());
+    CHECK(number("plate_index") == 3);
+    CHECK(text("dev_ip") == "10.0.0.2");
+    CHECK(text("username") == "bblp");
+    CHECK(text("password") == "secret");
+    CHECK(flag("use_ssl_for_ftp"));
+    CHECK_FALSE(flag("use_ssl_for_mqtt"));
+    CHECK(text("print_type") == "from_normal");
+    CHECK(flag("task_record_timelapse"));
+    CHECK(flag("task_ext_change_assist"));
+    CHECK(number("auto_bed_leveling") == 2);
+    CHECK(number("auto_flow_cali") == 1);
+    CHECK(number("auto_offset_cali") == 2);
+    CHECK(text("preset_name") == "0.20mm");
+    CHECK(text("comments") == "no_ip");
+    CHECK(text("task_bed_type") == "hot_plate");
+    CHECK(text("nozzle_mapping") == "{}");
+    CHECK(text("nozzles_info") == "[]");
+    CHECK(number("origin_profile_id") == 11);
+    CHECK(number("stl_design_id") == 12);
+    CHECK(text("origin_model_id") == "model");
+    CHECK(flag("task_bed_leveling"));
+    CHECK(flag("task_flow_cali"));
+    CHECK_FALSE(flag("task_vibration_cali"));
+    CHECK(flag("task_layer_inspect"));
+    CHECK(flag("task_use_ams"));
+    CHECK(flag("try_emmc_print"));
+
+    // The tray index counts through the four-lane units; an AMS HT and an external spool have their own.
+    CHECK(json::parse(text("ams_mapping")) == json::array({2, 7, 128, -1, -1}));
+    const json slots = json::parse(text("ams_mapping2"));
+    CHECK(slots.at(1) == json({{"ams_id", 1}, {"slot_id", 3}}));
+    CHECK(slots.at(3) == json({{"ams_id", 255}, {"slot_id", 0}}));
+    CHECK(slots.at(4) == json({{"ams_id", 255}, {"slot_id", 255}}));
+    const json info = json::parse(text("ams_mapping_info"));
+    CHECK(info.at(0) == json({{"ams", 2}, {"sourceColor", "FF0000"}, {"targetColor", "FF0000FF"}, {"filamentId", "GFL99"},
+                              {"filamentType", "PLA"}, {"nozzleId", 1}}));
+    CHECK(info.at(1).at("ams") == 7);
+    CHECK(info.at(3).at("ams") == 255);
+    CHECK(info.at(4).at("ams") == -1);
+    CHECK_FALSE(info.at(4).contains("sourceColor"));
+}
+
+TEST_CASE("A Python agent that calls the base print method gets the failure value", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    PrintRequest request;
+    request.path      = JobPath::Cloud;
+    const Agent agent = make_agent("    def start_print(self, params, update_fn, cancel_fn, wait_fn):\n"
+                                   "        return super().start_print(params, update_fn, cancel_fn, wait_fn)\n");
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).native_code == -1);
+}
+
+TEST_CASE("Each path of a job reaches its own method of a Python agent", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent("    calls = []\n"
+                                   "    def start_local_print(self, params, update_fn, cancel_fn): return self.called('lan', params)\n"
+                                   "    def start_print(self, params, update_fn, cancel_fn, wait_fn): return self.called('cloud', params)\n"
+                                   "    def start_send_gcode_to_sdcard(self, params, update_fn, cancel_fn, wait_fn): return self.called('send', params)\n"
+                                   "    def start_sdcard_print(self, params, update_fn, cancel_fn): return self.called('stored', params)\n"
+                                   "    def start_local_print_with_record(self, params, update_fn, cancel_fn, wait_fn):\n"
+                                   "        self.called('record', params)\n"
+                                   "        return -2030\n"
+                                   "    def called(self, name, params):\n"
+                                   "        self.calls.append((name + ' ' + params.comments).strip())\n"
+                                   "        return 0\n");
+    const auto calls = [&agent] {
+        const auto made = agent.instance.attr("calls").cast<std::vector<std::string>>();
+        agent.instance.attr("calls").attr("clear")();
+        return made;
+    };
+    PrintRequest request;
+    CHECK(agent->send(request, nullptr, nullptr).ok());
+    CHECK(agent->print_stored(request, nullptr, nullptr).ok());
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).ok());
+    CHECK(calls() == std::vector<std::string>{"send", "stored", "lan"});
+    request.path = JobPath::Cloud;
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).ok());
+    CHECK(calls() == std::vector<std::string>{"cloud"});
+    request.path = JobPath::LanWithRecord;
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).native_code == -2030);
+    CHECK(calls() == std::vector<std::string>{"record"});
+    request.path = JobPath::LanThenCloud;
+    CHECK(agent->print(request, nullptr, nullptr, nullptr).ok());
+    CHECK(calls() == std::vector<std::string>{"record", "cloud failed(-2030)"});
+}
+
+TEST_CASE("An error a Python agent reports keeps its own code and words", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn):\n"
+                                   "        update_fn(1, 50, 'half')\n"
+                                   "        update_fn(7, -7033, 'worker error')\n"
+                                   "        return -7033\n");
+    int               percent = 0;
+    const AgentResult result  = agent->print(PrintRequest{}, [&percent](const JobProgress& progress) { percent = progress.percent; }, nullptr, nullptr);
+    CHECK(percent == 50);
+    CHECK(result.error == AgentError::Unknown);
+    CHECK(result.native_code == -7033);
+    REQUIRE(result.reported.has_value());
+    CHECK(result.reported->code == -7033);
+    CHECK(result.reported->message == "worker error");
+}
+
 TEST_CASE("A printer agent operation that raises answers like a missing agent", "[PluginPrinterAgent][Python]")
 {
     ScopedPluginManager plugin_system; // declared first: destroyed last
@@ -760,9 +954,34 @@ TEST_CASE("A printer agent uses IPrinterAgent defaults for omitted commands", "[
     REQUIRE(agent.agent);
 
     CHECK_FALSE(agent->supports_upload_directories());
-    CHECK(agent->command_xyz_abs("dev", 1, false) == 7);
-    CHECK(agent->command_set_nozzle("dev", 200, 2, true) == 8);
-    CHECK(agent->command_ams_refresh_rfid("dev", -1, 0, 3, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent->command_xyz_abs("dev", 1, false).native_code == 7);
+    CHECK(agent->command_set_nozzle("dev", 200, 2, true).native_code == 8);
+    CHECK(agent->command_ams_refresh_rfid("dev", -1, 0, 3, false).native_code == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+TEST_CASE("Python sees the result of a printer command as a number", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto agent = make_agent("    def send_message(self, dev_id, json_str, qos, flag): return -7033\n"
+                            "    def command_go_home(self, *args):\n"
+                            "        self.base = super().command_go_home(*args)\n"
+                            "        return self.base\n"
+                            "    def command_start_camera(self, dev_id): return super().command_start_camera(dev_id)\n"
+                            "    def command_auto_leveling(self, *args): return None\n");
+    REQUIRE(agent.agent);
+
+    const AgentResult home = agent->command_go_home("dev", false, false, 1, false);
+    CHECK(home.error == AgentError::Unknown);
+    CHECK(home.native_code == -7033);
+    CHECK(py::isinstance<py::int_>(agent.instance.attr("base")));
+    CHECK(agent.instance.attr("base").cast<int>() == -7033);
+    CHECK(agent->command_start_camera("dev").error == AgentError::NotSupported);
+    // An override that forgets to return a value failed.
+    CHECK_FALSE(agent->command_auto_leveling("dev", 2, false).ok());
 }
 
 TEST_CASE("A printer agent operation returning the wrong type answers like a missing agent", "[PluginPrinterAgent][Python]")
@@ -821,7 +1040,7 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     REQUIRE(error_info->buttons->size() == 2);
     CHECK((*error_info->buttons)[0] == 5);
     CHECK((*error_info->buttons)[1] == 11);
-    CHECK(agent->disconnect_printer() == 7);
+    CHECK(agent->disconnect_printer().native_code == 7);
     CHECK(agent->start_discovery(true, false));
     CHECK(agent->get_user_selected_machine() == "machine");
     CHECK(agent->get_filament_sync_mode() == FilamentSyncMode::pull);
@@ -830,7 +1049,7 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     CHECK(agent->get_printer_admin_url("printer") == "http://printer/admin");
     CHECK(agent->request_bind_ticket(&ticket) == 3);
     CHECK(ticket == "ticket");
-    CHECK(agent->bind_detect("192.168.0.2", "secure", detect) == 0);
+    CHECK(agent->bind_detect("192.168.0.2", "secure", detect).native_code == 0);
     CHECK(detect.dev_id == "192.168.0.2");
 }
 
@@ -860,8 +1079,8 @@ TEST_CASE("A printer agent's disconnect_printer is not waited for past its deadl
         // once as the live agent and once from the agent cache.
         py::gil_scoped_release nogil;
         const auto start = std::chrono::steady_clock::now();
-        first            = agent->disconnect_printer();
-        second           = agent->disconnect_printer();
+        first            = agent->disconnect_printer().native_code;
+        second           = agent->disconnect_printer().native_code;
         waited           = std::chrono::steady_clock::now() - start;
     }
     CHECK(first == -1);
@@ -894,7 +1113,7 @@ TEST_CASE("A printer agent's disconnect_printer still answers while the app clos
     int result = 0;
     {
         py::gil_scoped_release nogil;
-        result = agent->disconnect_printer();
+        result = agent->disconnect_printer().native_code;
     }
     CHECK(result == 5);
 }
@@ -918,7 +1137,7 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
         "dev-1", PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<PrinterFileEntry>, bool) {
             list_result = result;
             ++list_calls;
-        });
+        }).native_code;
     CHECK(list_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(list_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(list_calls == 1);
@@ -929,7 +1148,7 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
         "dev-1", PrinterFileRoot::GCodes, "cube.gcode", [&](int result, std::string) {
             thumbnail_result = result;
             ++thumbnail_calls;
-        });
+        }).native_code;
     CHECK(thumbnail_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(thumbnail_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(thumbnail_calls == 1);
@@ -942,7 +1161,7 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
             ++chunk_calls;
             return true;
         },
-        [&](int) { ++done_calls; });
+        [&](int) { ++done_calls; }).native_code;
     CHECK(read_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(chunk_calls == 0);
     CHECK(done_calls == 0);
@@ -953,7 +1172,7 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
         "dev-1", PrinterFileRoot::GCodes, "cube.gcode", [&](int result) {
             delete_result = result;
             ++delete_calls;
-        });
+        }).native_code;
     CHECK(delete_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(delete_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(delete_calls == 1);
@@ -964,7 +1183,7 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
         "dev-1", "cube.gcode", [&](int result, PrinterFileMetadata) {
             metadata_result = result;
             ++metadata_calls;
-        });
+        }).native_code;
     CHECK(metadata_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(metadata_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(metadata_calls == 1);
@@ -975,7 +1194,7 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
         "dev-1", "Metadata/slice_info.config", [&](int result, std::string) {
             project_result = result;
             ++project_calls;
-        });
+        }).native_code;
     CHECK(project_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(project_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(project_calls == 1);
@@ -996,19 +1215,19 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
         CHECK(change.err_code == 0u);
     };
     check_unsupported_change("move", [&](PrinterFileChangeFn callback) {
-        return agent->move_printer_file("dev-1", "a.gcode", "b.gcode", std::move(callback));
+        return agent->move_printer_file("dev-1", "a.gcode", "b.gcode", std::move(callback)).native_code;
     });
     check_unsupported_change("mkdir", [&](PrinterFileChangeFn callback) {
-        return agent->make_printer_directory("dev-1", "folder", std::move(callback));
+        return agent->make_printer_directory("dev-1", "folder", std::move(callback)).native_code;
     });
     check_unsupported_change("rmdir", [&](PrinterFileChangeFn callback) {
-        return agent->remove_printer_directory("dev-1", "folder", std::move(callback));
+        return agent->remove_printer_directory("dev-1", "folder", std::move(callback)).native_code;
     });
 
     CHECK_FALSE(agent->supports_files_batch("dev-1"));
     int batch_calls = 0;
     const int batch_sent = agent->delete_printer_files(
-        "dev-1", PrinterFileRoot::GCodes, {"a.gcode"}, [&](const PrinterFileDeleteOutcome&) { ++batch_calls; });
+        "dev-1", PrinterFileRoot::GCodes, {"a.gcode"}, [&](const PrinterFileDeleteOutcome&) { ++batch_calls; }).native_code;
     CHECK(batch_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(batch_calls == 0);
 }
@@ -1151,7 +1370,7 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
     CHECK_FALSE(empty.truncated);
 
     const ListResult failure = call_list(*agent.agent, dispatcher, "fail");
-    CHECK(failure.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(failure.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(failure.files.empty());
     CHECK_FALSE(failure.truncated);
 
@@ -1172,7 +1391,7 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
     for (const char* path : invalid_paths) {
         CAPTURE(path);
         const ListResult invalid = call_list(*agent.agent, dispatcher, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
         CHECK(invalid.files.empty());
         CHECK_FALSE(invalid.truncated);
     }
@@ -1206,7 +1425,7 @@ TEST_CASE("A printer agent thumbnail hook preserves binary bytes and rejects mal
     CHECK(none_result.image.empty());
 
     const ImageResult missing = call_thumbnail(*agent.agent, dispatcher, PrinterFileRoot::GCodes, "missing");
-    CHECK(missing.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(missing.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(missing.image.empty());
 
     const ImageResult video = call_thumbnail(*agent.agent, dispatcher, PrinterFileRoot::Timelapse, "video.mp4");
@@ -1216,7 +1435,7 @@ TEST_CASE("A printer agent thumbnail hook preserves binary bytes and rejects mal
     for (const char* path : {"bad_str", "bad_bytearray", "bad_status", "short_tuple"}) {
         CAPTURE(path);
         const ImageResult invalid = call_thumbnail(*agent.agent, dispatcher, PrinterFileRoot::GCodes, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
         CHECK(invalid.image.empty());
     }
 }
@@ -1241,17 +1460,17 @@ TEST_CASE("A printer agent metadata hook returns fields and rejects invalid meta
     CHECK(cube.meta.plates == std::vector<int>{1, 2});
 
     const MetadataResult none = call_metadata(*agent.agent, dispatcher, "none");
-    CHECK(none.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(none.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const MetadataResult error_none = call_metadata(*agent.agent, dispatcher, "error_none");
-    CHECK(error_none.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(error_none.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(error_none.meta.estimated_time == 0);
 
     for (const char* path : {"bad_object", "negative_time", "negative_filament", "nan_filament", "bad_plates",
                              "zero_plate", "short_tuple"}) {
         CAPTURE(path);
         const MetadataResult invalid = call_metadata(*agent.agent, dispatcher, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     }
 }
 
@@ -1289,7 +1508,7 @@ TEST_CASE("A printer agent read ranges deliver chunks and errors on the worker t
 
     ReadState eof;
     read_and_wait(*agent.agent, "eof", 5, eof);
-    CHECK(eof.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(eof.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(eof.bytes == "ab");
     CHECK(eof.probe_offsets == std::vector<std::uint64_t>{0, 2});
     CHECK(eof.chunk_offsets == std::vector<std::uint64_t>{0});
@@ -1298,7 +1517,7 @@ TEST_CASE("A printer agent read ranges deliver chunks and errors on the worker t
 
     ReadState oversized;
     read_and_wait(*agent.agent, "big", 2, oversized);
-    CHECK(oversized.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(oversized.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(oversized.bytes.empty());
     CHECK(oversized.done_calls == 1);
     CHECK(oversized.done_thread != submitting_thread);
@@ -1316,15 +1535,15 @@ TEST_CASE("A printer agent read ranges deliver chunks and errors on the worker t
     CHECK(binary.chunk_thread == binary.done_thread);
 
     const std::pair<const char*, int> failing[] = {
-        {"missing", BAMBU_NETWORK_ERR_FILE_NOT_EXIST},
-        {"timeout", BAMBU_NETWORK_ERR_TIMEOUT},
+        {"missing", ORCA_NETWORK_ERR_FILE_NOT_EXIST},
+        {"timeout", ORCA_NETWORK_ERR_TIMEOUT},
         {"notimpl", ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED},
-        {"connection", BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
-        {"other", BAMBU_NETWORK_ERR_INVALID_HANDLE},
-        {"bad_status", BAMBU_NETWORK_ERR_INVALID_RESULT},
-        {"bad_payload", BAMBU_NETWORK_ERR_INVALID_RESULT},
-        {"bad_coroutine", BAMBU_NETWORK_ERR_INVALID_RESULT},
-        {"short_tuple", BAMBU_NETWORK_ERR_INVALID_RESULT},
+        {"connection", ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
+        {"other", ORCA_NETWORK_ERR_INVALID_HANDLE},
+        {"bad_status", ORCA_NETWORK_ERR_INVALID_RESULT},
+        {"bad_payload", ORCA_NETWORK_ERR_INVALID_RESULT},
+        {"bad_coroutine", ORCA_NETWORK_ERR_INVALID_RESULT},
+        {"short_tuple", ORCA_NETWORK_ERR_INVALID_RESULT},
     };
     for (const auto& [path, expected] : failing) {
         CAPTURE(path);
@@ -1350,16 +1569,16 @@ TEST_CASE("A printer agent deletes files, reads project files, and maps Python e
     set_main_dispatcher(*agent.agent, dispatcher);
 
     CHECK(call_delete(*agent.agent, dispatcher, "ok.gcode") == 0);
-    CHECK(call_delete(*agent.agent, dispatcher, "refuse") == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
-    CHECK(call_delete(*agent.agent, dispatcher, "bool") == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(call_delete(*agent.agent, dispatcher, "positive") == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(call_delete(*agent.agent, dispatcher, "refuse") == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(call_delete(*agent.agent, dispatcher, "bool") == ORCA_NETWORK_ERR_INVALID_RESULT);
+    CHECK(call_delete(*agent.agent, dispatcher, "positive") == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const std::pair<const char*, int> exceptions[] = {
-        {"missing", BAMBU_NETWORK_ERR_FILE_NOT_EXIST},
-        {"timeout", BAMBU_NETWORK_ERR_TIMEOUT},
+        {"missing", ORCA_NETWORK_ERR_FILE_NOT_EXIST},
+        {"timeout", ORCA_NETWORK_ERR_TIMEOUT},
         {"notimpl", ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED},
-        {"connection", BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
-        {"other", BAMBU_NETWORK_ERR_INVALID_HANDLE},
+        {"connection", ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED},
+        {"other", ORCA_NETWORK_ERR_INVALID_HANDLE},
     };
     for (const auto& [path, expected] : exceptions) {
         CAPTURE(path);
@@ -1375,13 +1594,13 @@ TEST_CASE("A printer agent deletes files, reads project files, and maps Python e
     CHECK(project.bytes == expected_binary);
 
     const ProjectResult missing = call_read_project(*agent.agent, dispatcher, "missing");
-    CHECK(missing.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(missing.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(missing.bytes.empty());
 
     for (const char* path : {"bad", "short_tuple"}) {
         CAPTURE(path);
         const ProjectResult invalid = call_read_project(*agent.agent, dispatcher, path);
-        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(invalid.result == ORCA_NETWORK_ERR_INVALID_RESULT);
         CHECK(invalid.bytes.empty());
     }
 }
@@ -1402,7 +1621,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
         auto sink = std::make_shared<OneShot<PrinterFileChange>>();
         const int sent = agent->move_printer_file("dev-1", path, "to.gcode", [sink](PrinterFileChange change) {
             sink->set(std::move(change));
-        });
+        }).native_code;
         REQUIRE(sent == 0);
         return drain_call(dispatcher, *sink);
     };
@@ -1410,7 +1629,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
         auto sink = std::make_shared<OneShot<PrinterFileChange>>();
         const int sent = agent->make_printer_directory("dev-1", path, [sink](PrinterFileChange change) {
             sink->set(std::move(change));
-        });
+        }).native_code;
         REQUIRE(sent == 0);
         return drain_call(dispatcher, *sink);
     };
@@ -1418,7 +1637,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
         auto sink = std::make_shared<OneShot<PrinterFileChange>>();
         const int sent = agent->remove_printer_directory("dev-1", path, [sink](PrinterFileChange change) {
             sink->set(std::move(change));
-        });
+        }).native_code;
         REQUIRE(sent == 0);
         return drain_call(dispatcher, *sink);
     };
@@ -1431,7 +1650,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
 
     const PrinterFileChange refused_move = move("refused");
     CHECK(refused_move.answered);
-    CHECK(refused_move.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    CHECK(refused_move.result == ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     CHECK(refused_move.reason == "no entry");
 
     const PrinterFileChange unanswered = move("unanswered");
@@ -1440,22 +1659,22 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
 
     const PrinterFileChange bad_move = move("bad");
     CHECK_FALSE(bad_move.answered);
-    CHECK(bad_move.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(bad_move.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const PrinterFileChange inconsistent = move("inconsistent");
     CHECK_FALSE(inconsistent.answered);
-    CHECK(inconsistent.result == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(inconsistent.result == ORCA_NETWORK_ERR_INVALID_HANDLE);
 
     const PrinterFileChange made = mkdir("folder");
     CHECK(made.answered);
     CHECK(made.result == 0);
     const PrinterFileChange refused_mkdir = mkdir("refused");
     CHECK(refused_mkdir.answered);
-    CHECK(refused_mkdir.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(refused_mkdir.result == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(refused_mkdir.reason == "exists");
     const PrinterFileChange bad_mkdir = mkdir("bad");
     CHECK_FALSE(bad_mkdir.answered);
-    CHECK(bad_mkdir.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(bad_mkdir.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 
     const PrinterFileChange removed = rmdir("folder");
     CHECK(removed.answered);
@@ -1465,7 +1684,7 @@ TEST_CASE("A printer agent validates storage change objects and refusals", "[Plu
     CHECK(refused_rmdir.result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     const PrinterFileChange bad_rmdir = rmdir("bad");
     CHECK_FALSE(bad_rmdir.answered);
-    CHECK(bad_rmdir.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(bad_rmdir.result == ORCA_NETWORK_ERR_INVALID_RESULT);
 }
 
 TEST_CASE("A printer agent rejects unsafe storage mutation paths before reaching Python", "[PluginPrinterAgent][Python]")
@@ -1501,26 +1720,26 @@ TEST_CASE("A printer agent rejects unsafe storage mutation paths before reaching
             change = std::move(value);
             ++calls;
         });
-        CHECK(sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        CHECK(sent == ORCA_NETWORK_ERR_INVALID_HANDLE);
         CHECK(calls == 1);
         CHECK_FALSE(change.answered);
-        CHECK(change.result == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        CHECK(change.result == ORCA_NETWORK_ERR_INVALID_HANDLE);
     };
 
     const char* const bad_paths[] = {"../escape.gcode", "/absolute.gcode", "C:drive.gcode", "NUL",
                                      "bad\\path", "dir//file", ".", ""};
     for (const char* bad : bad_paths) {
         expect_rejected(bad, [&](PrinterFileChangeFn callback) {
-            return agent->move_printer_file("dev-1", "ok.gcode", bad, std::move(callback));
+            return agent->move_printer_file("dev-1", "ok.gcode", bad, std::move(callback)).native_code;
         });
         expect_rejected(bad, [&](PrinterFileChangeFn callback) {
-            return agent->move_printer_file("dev-1", bad, "ok.gcode", std::move(callback));
+            return agent->move_printer_file("dev-1", bad, "ok.gcode", std::move(callback)).native_code;
         });
         expect_rejected(bad, [&](PrinterFileChangeFn callback) {
-            return agent->make_printer_directory("dev-1", bad, std::move(callback));
+            return agent->make_printer_directory("dev-1", bad, std::move(callback)).native_code;
         });
         expect_rejected(bad, [&](PrinterFileChangeFn callback) {
-            return agent->remove_printer_directory("dev-1", bad, std::move(callback));
+            return agent->remove_printer_directory("dev-1", bad, std::move(callback)).native_code;
         });
     }
     CHECK(agent.instance.attr("calls").cast<int>() == 0);
@@ -1542,7 +1761,7 @@ TEST_CASE("A printer agent file callback is dispatched through the main queue an
     auto sink = std::make_shared<OneShot<int>>();
     const int sent = agent->delete_printer_file("dev-1", PrinterFileRoot::GCodes, "ok.gcode", [sink](int result) {
         sink->set(result);
-    });
+    }).native_code;
     REQUIRE(sent == 0);
     CHECK(sink->call_count() == 0);
 
@@ -1574,7 +1793,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
     auto sink = std::make_shared<OneShot<int>>();
     const int sent = agent->delete_printer_file("dev-1", PrinterFileRoot::GCodes, "ok.gcode", [sink](int result) {
         sink->set(result);
-    });
+    }).native_code;
     REQUIRE(sent == 0);
     wait_for_dispatcher(first);
     REQUIRE(first.size() == 1);
@@ -1589,7 +1808,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
         CHECK(sink->call_count() == 0);
         REQUIRE(second.run_one());
         CHECK(sink->call_count() == 1);
-        CHECK(sink->get() == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(sink->get() == ORCA_NETWORK_ERR_CANCELED);
         CHECK(first.size() == 0);
         CHECK(second.size() == 0);
     }
@@ -1598,7 +1817,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
         clear_main_dispatcher(*agent.agent);
         // Headless fallback delivers the claimed cancellation inline.
         CHECK(sink->call_count() == 1);
-        CHECK(sink->get() == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(sink->get() == ORCA_NETWORK_ERR_CANCELED);
         REQUIRE(first.run_one());
         CHECK(sink->call_count() == 1);
         CHECK_FALSE(PrinterAgentFileRuntime::instance().has_valid_dispatcher(iface));
@@ -1608,7 +1827,7 @@ TEST_CASE("Invalidating a printer agent file dispatcher settles pending callback
         PrinterAgentFileRuntime::instance().reset();
         // Headless fallback delivers the claimed cancellation inline.
         CHECK(sink->call_count() == 1);
-        CHECK(sink->get() == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(sink->get() == ORCA_NETWORK_ERR_CANCELED);
         REQUIRE(first.run_one());
         CHECK(sink->call_count() == 1);
         CHECK_FALSE(PrinterAgentFileRuntime::instance().has_valid_dispatcher(iface));
@@ -1662,9 +1881,9 @@ TEST_CASE("A disabled printer agent rejects file dispatch synchronously", "[Plug
         "dev-1", PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<PrinterFileEntry>, bool) {
             list_result = result;
             ++list_calls;
-        });
-    CHECK(list_sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
-    CHECK(list_result == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        }).native_code;
+    CHECK(list_sent == ORCA_NETWORK_ERR_INVALID_HANDLE);
+    CHECK(list_result == ORCA_NETWORK_ERR_INVALID_HANDLE);
     CHECK(list_calls == 1);
 
     int chunk_calls = 0;
@@ -1675,8 +1894,8 @@ TEST_CASE("A disabled printer agent rejects file dispatch synchronously", "[Plug
             ++chunk_calls;
             return true;
         },
-        [&](int) { ++done_calls; });
-    CHECK(read_sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
+        [&](int) { ++done_calls; }).native_code;
+    CHECK(read_sent == ORCA_NETWORK_ERR_INVALID_HANDLE);
     CHECK(chunk_calls == 0);
     CHECK(done_calls == 0);
 }
@@ -1722,12 +1941,12 @@ TEST_CASE("A queued file operation rejected by the bounded queue answers synchro
         "dev-1", PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<PrinterFileEntry>, bool) {
             list_result = result;
             ++list_calls;
-        });
-    CHECK(list_sent == BAMBU_NETWORK_ERR_SEND_MSG_FAILED);
-    CHECK(list_result == BAMBU_NETWORK_ERR_SEND_MSG_FAILED);
+        }).native_code;
+    CHECK(list_sent == ORCA_NETWORK_ERR_SEND_MSG_FAILED);
+    CHECK(list_result == ORCA_NETWORK_ERR_SEND_MSG_FAILED);
     CHECK(list_calls == 1);
 
-    PrinterAgentFileRuntime::instance().cancel(iface, BAMBU_NETWORK_ERR_CANCELED);
+    PrinterAgentFileRuntime::instance().cancel(iface, ORCA_NETWORK_ERR_CANCELED);
     blocked->release();
     bool drained = false;
     {
@@ -1777,11 +1996,11 @@ TEST_CASE("A queued read cancelled before it starts reports done on the worker t
     const int sent = agent->read_printer_file(
         "dev-1", PrinterFileRoot::GCodes, "queued.gcode", 1,
         [state](std::uint64_t offset, std::string bytes) { return state->on_chunk(offset, std::move(bytes)); },
-        [state](int result) { state->on_done(result); });
+        [state](int result) { state->on_done(result); }).native_code;
     REQUIRE(sent == 0);
     CHECK(state->done_calls == 0);
 
-    PrinterAgentFileRuntime::instance().cancel(iface, BAMBU_NETWORK_ERR_CANCELED);
+    PrinterAgentFileRuntime::instance().cancel(iface, ORCA_NETWORK_ERR_CANCELED);
     blocked->release();
     bool ready = false;
     {
@@ -1789,7 +2008,7 @@ TEST_CASE("A queued read cancelled before it starts reports done on the worker t
         ready = state->wait();
     }
     REQUIRE(ready);
-    CHECK(state->result == BAMBU_NETWORK_ERR_CANCELED);
+    CHECK(state->result == ORCA_NETWORK_ERR_CANCELED);
     CHECK(state->done_calls == 1);
     CHECK(state->chunk_calls == 0);
     CHECK(state->done_thread == blocked->worker());

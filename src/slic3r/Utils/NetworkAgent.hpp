@@ -1,8 +1,10 @@
 #ifndef __NETWORK_Agent_HPP__
 #define __NETWORK_Agent_HPP__
 
+#include "PrintRequest.hpp"
 #include "CloudProvider.hpp"
-#include "bambu_networking.hpp"
+#include "AgentResult.hpp"
+#include "NetworkTypes.hpp"
 
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -192,7 +194,7 @@ public:
     int set_on_local_message_fn(OnMessageFn fn);
     int set_on_relay_error_fn(OnRelayErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag);
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag);
     bool owns_agent(const std::string& expected_agent_id) const;
     bool supports_command(const std::string& expected_agent_id, const std::string& dev_id, const std::string& command) const;
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
@@ -205,46 +207,44 @@ public:
     // canonical status, replies or logs.
     bool get_private_transport_state(const std::string& expected_agent_id, const std::string& dev_id,
                                      PrinterPrivateTransportState& out) const;
-    int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
-    int command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode);
-    int command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr);
-    int command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode);
-    int command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode);
+    AgentResult command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
+    AgentResult command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode);
+    AgentResult command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr);
+    AgentResult command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode);
+    AgentResult command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode);
     bool supports_ams_slot_refresh() const;
-    int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
-    int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);
-    int command_start_camera(std::string dev_id);
-    int command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode);
-    int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode);
-    int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode);
-    int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode);
-    int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode);
-    int command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
-                              bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode);
-    int connect_printer(const PrinterConnectionParams& params);
-    int disconnect_printer();
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag);
+    AgentResult command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
+    AgentResult command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);
+    AgentResult command_start_camera(std::string dev_id);
+    AgentResult command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode);
+    AgentResult command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode);
+    AgentResult command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode);
+    AgentResult command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode);
+    AgentResult command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode);
+    AgentResult command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+                                     bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode);
+    AgentResult connect_printer(const PrinterConnectionParams& params);
+    AgentResult disconnect_printer();
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag);
     std::string default_lan_username() const;
     int check_cert();
     void install_device_cert(std::string dev_id, bool lan_only);
     bool start_discovery(bool start, bool sending);
     int ping_bind(std::string ping_code);
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect);
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect);
     int bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn);
     int unbind(std::string dev_id);
     std::string get_user_selected_machine();
     int set_user_selected_machine(std::string dev_id);
-    int start_subscribe(std::string module);
-    int stop_subscribe(std::string module);
-    int add_subscribe(std::vector<std::string> dev_list);
-    int del_subscribe(std::vector<std::string> dev_list);
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
-    int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    AgentResult start_subscribe(std::string module);
+    AgentResult stop_subscribe(std::string module);
+    AgentResult add_subscribe(std::vector<std::string> dev_list);
+    AgentResult del_subscribe(std::vector<std::string> dev_list);
+    [[nodiscard]] AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn);
+    [[nodiscard]] AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn);
+    [[nodiscard]] AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn);
     // The printer agent's IPrinterAgent::stored_file_name(); params.project_name without one.
-    std::string stored_file_name(const PrintParams& params) const;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
+    std::string stored_file_name(const PrintRequest& request) const;
     FilamentSyncMode get_filament_sync_mode() const;
     bool requires_upload_check() const;
     bool needs_status_pull_before_ready() const;
@@ -260,17 +260,17 @@ public:
     std::string from_orca_filament_id(const std::string& orca_filament_id) const;
     int request_bind_ticket(std::string* ticket);
     int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback);
-    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset, PrinterFileListFn callback);
-    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileThumbnailFn callback);
-    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
-                          PrinterFileChunkFn chunk, PrinterFileReadFn done);
-    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
-    int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
-    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
+    AgentResult list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset, PrinterFileListFn callback);
+    AgentResult get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileThumbnailFn callback);
+    AgentResult read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                  PrinterFileChunkFn chunk, PrinterFileReadFn done);
+    AgentResult delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
+    AgentResult get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
+    AgentResult read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
     // The picture of the running job, whose status names the file `gcode_file` and the plate `plate`. A
     // project's is that of the plate that runs, from the project the job was started from: the picture of the
     // stored file shows the first plate it has G-code for, and the file may have been replaced since.
-    int get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate, PrinterFileThumbnailFn callback);
+    AgentResult get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate, PrinterFileThumbnailFn callback);
 
 private:
     struct PrinterCallbacks {

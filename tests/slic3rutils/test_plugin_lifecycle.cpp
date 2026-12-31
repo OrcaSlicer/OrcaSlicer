@@ -14,7 +14,7 @@
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
-#include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/AgentResult.hpp>
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
@@ -664,7 +664,7 @@ TEST_CASE("A printer-agent plugin registers and deregisters with its lifecycle",
         "dev-1", PrinterFileRoot::GCodes, "", 0, [&](int result, std::vector<PrinterFileEntry>, bool) {
             list_result = result;
             ++list_calls;
-        });
+        }).native_code;
     CHECK(list_sent == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(list_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(list_calls == 1);
@@ -696,7 +696,7 @@ TEST_CASE("Unloading a printer-agent plugin with active file work cancels and dr
     const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
     REQUIRE(printer_agent);
     REQUIRE(printer_agent->list_printer_files("dev-1", PrinterFileRoot::GCodes, "", 0,
-                                              [](int, std::vector<PrinterFileEntry>, bool) {}) == 0);
+                                              [](int, std::vector<PrinterFileEntry>, bool) {}).native_code == 0);
 
     GilSafePythonObject agent_class;
     bool                started = false;
@@ -738,7 +738,7 @@ TEST_CASE("Disabling a printer-agent capability cancels its active file work", "
     const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
     REQUIRE(printer_agent);
     REQUIRE(printer_agent->list_printer_files("dev-1", PrinterFileRoot::GCodes, "", 0,
-                                              [](int, std::vector<PrinterFileEntry>, bool) {}) == 0);
+                                              [](int, std::vector<PrinterFileEntry>, bool) {}).native_code == 0);
 
     GilSafePythonObject agent_class;
     bool                started = false;
@@ -780,7 +780,7 @@ TEST_CASE("Unloading a disabled printer-agent capability notifies its active fil
     const auto printer_agent = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(capabilities.front());
     REQUIRE(printer_agent);
     REQUIRE(printer_agent->list_printer_files("dev-1", PrinterFileRoot::GCodes, "", 0,
-                                              [](int, std::vector<PrinterFileEntry>, bool) {}) == 0);
+                                              [](int, std::vector<PrinterFileEntry>, bool) {}).native_code == 0);
 
     GilSafePythonObject agent_class;
     bool                started = false;
@@ -839,14 +839,14 @@ TEST_CASE("A printer agent whose plugin unloaded answers without reaching Python
     CHECK_FALSE(capability->is_unloading());
     CHECK(agent->get_agent_info().id == "lifecycle-test-agent");
     CHECK(agent->discovers_on_lan());
-    CHECK(agent->disconnect_printer() == 0);
+    CHECK(agent->disconnect_printer().native_code == 0);
 
     REQUIRE(manager.unload_plugin("LifecycleTestAgent"));
     CHECK(capability->is_unloading());
     // Answered with the no-agent value instead of calling into the released module.
     CHECK(agent->get_agent_info().id.empty());
     CHECK_FALSE(agent->discovers_on_lan());
-    CHECK(agent->disconnect_printer() == -1);
+    CHECK(agent->disconnect_printer().native_code == -1);
 }
 
 TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner", "[PluginLifecycle][Python]")
@@ -1007,7 +1007,7 @@ TEST_CASE("Re-registering a printer-agent capability disconnects only an agent t
 
     NetworkAgentFactory::register_python_printer_agent(plugin_key, capabilities.front()->name());
     // The count includes this call: a selected agent was disconnected once by the re-registration.
-    CHECK(agent->disconnect_printer() == (selected ? 2 : 1));
+    CHECK(agent->disconnect_printer().native_code == (selected ? 2 : 1));
 
     manager.unload_plugin(plugin_key);
     NetworkAgentFactory::clear_printer_agent_cache();

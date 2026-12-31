@@ -1,9 +1,11 @@
 #ifndef __MOONRAKER_PRINTER_AGENT_HPP__
 #define __MOONRAKER_PRINTER_AGENT_HPP__
 
+#include "PrintRequest.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "MoonrakerOpcp.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -87,16 +89,16 @@ public:
     void set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud) override;
 
     // Communication
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
-    int connect_printer(const PrinterConnectionParams& params) override;
-    int disconnect_printer() override;
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult connect_printer(const PrinterConnectionParams& params) override;
+    AgentResult disconnect_printer() override;
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
 
     // Discovery
     bool start_discovery(bool start, bool sending) override;
 
     // Binding
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
     int set_server_callback(OnServerErrFn fn) override;
 
     // Machine Selection
@@ -109,11 +111,9 @@ public:
     bool supports_upload_directories() const override { return true; }
     // The real upload goes over HTTP and reports a wrong address or API key itself
     bool requires_upload_check() const override { return false; }
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -383,7 +383,7 @@ protected:
                                    std::string&                 error,
                                    const std::function<bool()>& cancelled) const;
     // Starts the print of a file already uploaded to the gcodes root
-    virtual bool print_uploaded_file(const PrintParams& params, const std::string& filename);
+    virtual bool print_uploaded_file(const PrintRequest& request, const std::string& filename);
     // The device manager's device with this id, null when it has none. For the main thread.
     virtual MachineObject* find_device(const std::string& dev_id) const;
     // Whether the printer prints a .gcode.3mf bundle as is (its use_3mf option)
@@ -590,7 +590,7 @@ private:
     // File upload
     virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
                       const std::string& directory, const std::string& base_url, const std::string& api_key,
-                      OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
+                      JobProgressFn update_fn, WasCancelledFn cancel_fn);
 
     // Connection thread management
     void perform_connection_async(const std::string& dev_id,

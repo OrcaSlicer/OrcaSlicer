@@ -1,5 +1,6 @@
 #pragma once
 #include "libslic3r/calib.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "../GUI/DeviceManager.hpp"
 #include "../GUI/DeviceCore/DevNozzleSystem.h"
 #include "../GUI/Jobs/PrintJob.hpp"
@@ -124,7 +125,7 @@ public:
     // Bambu printer takes each slot's {ams_id, slot_id}. An OPCP start also names the tool that
     // prints each filament, and carries no mapping to a printer that reports no box, where the tool
     // numbers decide (OPCP 06, Per-print filament mapping).
-    static std::string calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos);
+    static std::vector<FilamentAssignment> calibration_filament_mapping(const MachineObject* obj, const std::vector<CalibInfo>& calib_infos);
 
 private:
     static bool process_and_store_3mf(Model* model, const DynamicPrintConfig& full_config, const Calib_Params& params, wxString& error_message);

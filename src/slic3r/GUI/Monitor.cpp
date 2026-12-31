@@ -1,7 +1,7 @@
 #include "Tab.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/AppConfig.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/BBLNetworkVersions.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"

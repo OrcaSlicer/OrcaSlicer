@@ -1,12 +1,15 @@
 #include "PrinterAgentPluginCapability.hpp"
+#include "PythonAgentResult.hpp"
+#include "PythonPrintParams.hpp"
 #include "PrinterAgentPluginCapabilityTrampoline.hpp"
 #include "PrinterAgentFileRuntime.hpp"
 
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
+#include <boost/log/trivial.hpp>
 #include <pybind11/cast.h>
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -27,6 +30,17 @@ namespace py = pybind11;
 namespace Slic3r {
 
 namespace {
+
+// The base's print methods. Python reaches them only through super() or on an agent that lacks the method:
+// the host calls the overrides.
+template<typename... Callbacks>
+int start_without_override(PrinterAgentPluginCapability&, const PythonPrintParams&, Callbacks...)
+{
+    BOOST_LOG_TRIVIAL(error) << "Printer agent plugin: a print method is not implemented";
+    return -1;
+}
+constexpr auto START         = &start_without_override<OnUpdateStatusFn, WasCancelledFn>;
+constexpr auto START_WAITING = &start_without_override<OnUpdateStatusFn, WasCancelledFn, OnWaitFn>;
 
 std::string strict_type_name(py::handle object)
 {
@@ -409,90 +423,91 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
                        "\"lan\" for a printer in LAN-only mode, \"cloud\" for one in cloud mode (the host then asks\n"
                        "the user to switch it to LAN only).");
 
-    py::class_<PrintParams>(printer_agent_module, "PrintParams",
+    py::class_<PythonPrintParams>(printer_agent_module, "PrintParams",
                             "A print or send job, passed to the PrinterAgentBase start_* methods. A send job sets\n"
                             "fewer fields than a print job; the print options hold no meaningful value there.")
         .def(py::init<>())
-        .def_readwrite("dev_id", &PrintParams::dev_id, "Device id of the target printer.")
-        .def_readwrite("task_name", &PrintParams::task_name, "Task name. The host leaves it empty.")
-        .def_readwrite("project_name", &PrintParams::project_name,
+        .def_readwrite("dev_id", &PythonPrintParams::dev_id, "Device id of the target printer.")
+        .def_readwrite("task_name", &PythonPrintParams::task_name, "Task name. The host leaves it empty.")
+        .def_readwrite("project_name", &PythonPrintParams::project_name,
                        "Job name for the printer: the project or model name for a print, \"<project>.gcode.3mf\"\n"
                        "for a send, and \"verify_job\" for the connection check (see start_send_gcode_to_sdcard()).")
-        .def_readwrite("preset_name", &PrintParams::preset_name,
+        .def_readwrite("preset_name", &PythonPrintParams::preset_name,
                        "Name of the print profile for the job record, or \"<project>_plate_<n>\" when none is known.")
-        .def_readwrite("filename", &PrintParams::filename,
+        .def_readwrite("filename", &PythonPrintParams::filename,
                        "Local path of the file to send: a .3mf holding the sliced plate's G-code, or a small\n"
                        "temporary file for the connection check.")
-        .def_readwrite("config_filename", &PrintParams::config_filename,
+        .def_readwrite("config_filename", &PythonPrintParams::config_filename,
                        "Local path of a .3mf holding only the project's configuration.")
-        .def_readwrite("plate_index", &PrintParams::plate_index,
+        .def_readwrite("plate_index", &PythonPrintParams::plate_index,
                        "1-based number of the plate to print, whose G-code is inside filename.")
-        .def_readwrite("ftp_folder", &PrintParams::ftp_folder,
+        .def_readwrite("ftp_folder", &PythonPrintParams::ftp_folder,
                        "For agents opting into supports_upload_directories(), the relative directory from the user's job name;\n"
                        "empty means the storage root. Otherwise, the printer model's configured folder, if any.")
-        .def_readwrite("ftp_file", &PrintParams::ftp_file, "The host leaves it empty.")
-        .def_readwrite("ftp_file_md5", &PrintParams::ftp_file_md5, "The host leaves it empty.")
-        .def_readwrite("nozzle_mapping", &PrintParams::nozzle_mapping,
+        .def_readwrite("ftp_file", &PythonPrintParams::ftp_file, "The host leaves it empty.")
+        .def_readwrite("ftp_file_md5", &PythonPrintParams::ftp_file_md5, "The host leaves it empty.")
+        .def_readwrite("nozzle_mapping", &PythonPrintParams::nozzle_mapping,
                        "JSON nozzle mapping for printers with several nozzles; empty otherwise.")
-        .def_readwrite("ams_mapping", &PrintParams::ams_mapping,
+        .def_readwrite("ams_mapping", &PythonPrintParams::ams_mapping,
                        "JSON array with one entry per project filament: the printer tray index it prints from, or -1\n"
                        "when it has none or uses an external spool.")
-        .def_readwrite("ams_mapping2", &PrintParams::ams_mapping2,
+        .def_readwrite("ams_mapping2", &PythonPrintParams::ams_mapping2,
                        "JSON array with one {\"ams_id\": int, \"slot_id\": int} object per project filament; both are\n"
                        "255 when the filament is not mapped.")
-        .def_readwrite("ams_mapping_info", &PrintParams::ams_mapping_info,
-                       "JSON array with one object per project filament, holding ams (tray index or -1),\n"
+        .def_readwrite("ams_mapping_info", &PythonPrintParams::ams_mapping_info,
+                       "JSON array with one object per project filament, holding ams (tray index, -1 when not\n"
+                       "mapped, or 254 or 255 for an external spool),\n"
                        "sourceColor, targetColor, filamentId, filamentType and nozzleId.")
-        .def_readwrite("nozzles_info", &PrintParams::nozzles_info,
+        .def_readwrite("nozzles_info", &PythonPrintParams::nozzles_info,
                        "JSON array describing the printer's nozzles; filled only for two-nozzle printers.")
-        .def_readwrite("connection_type", &PrintParams::connection_type,
+        .def_readwrite("connection_type", &PythonPrintParams::connection_type,
                        "\"lan\" for a printer in LAN-only mode, \"cloud\" otherwise.")
-        .def_readwrite("comments", &PrintParams::comments,
+        .def_readwrite("comments", &PythonPrintParams::comments,
                        "Note the host sets on the cloud print path saying why a LAN send was not used or failed,\n"
                        "e.g. \"no_ip\", \"low_version\", \"no_sdcard\", \"no_password\", \"upload_failed\" or\n"
                        "\"failed(<code>)\".")
-        .def_readwrite("origin_profile_id", &PrintParams::origin_profile_id,
+        .def_readwrite("origin_profile_id", &PythonPrintParams::origin_profile_id,
                        "Designer profile id from the project's 3MF metadata, or 0.")
-        .def_readwrite("stl_design_id", &PrintParams::stl_design_id,
+        .def_readwrite("stl_design_id", &PythonPrintParams::stl_design_id,
                        "Online model library design id of the project's model, or 0.")
-        .def_readwrite("origin_model_id", &PrintParams::origin_model_id,
+        .def_readwrite("origin_model_id", &PythonPrintParams::origin_model_id,
                        "Designer model id from the project's 3MF metadata, or empty.")
-        .def_readwrite("print_type", &PrintParams::print_type,
+        .def_readwrite("print_type", &PythonPrintParams::print_type,
                        "\"from_normal\" for a sliced project, \"from_sdcard_view\" for a file already on the\n"
                        "printer's storage.")
-        .def_readwrite("dst_file", &PrintParams::dst_file,
+        .def_readwrite("dst_file", &PythonPrintParams::dst_file,
                        "Path of the file on the printer's storage when print_type is \"from_sdcard_view\".")
-        .def_readwrite("dev_name", &PrintParams::dev_name,
+        .def_readwrite("dev_name", &PythonPrintParams::dev_name,
                        "Printer display name. Set only for jobs sent to several printers at once.")
-        .def_readwrite("dev_ip", &PrintParams::dev_ip, "IP address of the printer.")
-        .def_readwrite("use_ssl_for_ftp", &PrintParams::use_ssl_for_ftp, "Whether the file upload should use TLS.")
-        .def_readwrite("use_ssl_for_mqtt", &PrintParams::use_ssl_for_mqtt,
+        .def_readwrite("dev_ip", &PythonPrintParams::dev_ip, "IP address of the printer.")
+        .def_readwrite("use_ssl_for_ftp", &PythonPrintParams::use_ssl_for_ftp, "Whether the file upload should use TLS.")
+        .def_readwrite("use_ssl_for_mqtt", &PythonPrintParams::use_ssl_for_mqtt,
                        "Whether the printer's LAN message connection should use TLS.")
-        .def_readwrite("username", &PrintParams::username,
+        .def_readwrite("username", &PythonPrintParams::username,
                        "LAN user name. The host takes it from the agent's default LAN user name, which is empty for a\n"
                        "plugin agent.")
-        .def_readwrite("password", &PrintParams::password, "The access code stored for the printer.")
-        .def_readwrite("task_bed_leveling", &PrintParams::task_bed_leveling, "Level the bed before printing.")
-        .def_readwrite("task_flow_cali", &PrintParams::task_flow_cali, "Run flow dynamics calibration before printing.")
-        .def_readwrite("task_vibration_cali", &PrintParams::task_vibration_cali,
+        .def_readwrite("password", &PythonPrintParams::password, "The access code stored for the printer.")
+        .def_readwrite("task_bed_leveling", &PythonPrintParams::task_bed_leveling, "Level the bed before printing.")
+        .def_readwrite("task_flow_cali", &PythonPrintParams::task_flow_cali, "Run flow dynamics calibration before printing.")
+        .def_readwrite("task_vibration_cali", &PythonPrintParams::task_vibration_cali,
                        "Run vibration compensation calibration before printing.")
-        .def_readwrite("task_layer_inspect", &PrintParams::task_layer_inspect, "Inspect the first layer.")
-        .def_readwrite("task_record_timelapse", &PrintParams::task_record_timelapse, "Record a timelapse.")
-        .def_readwrite("task_use_ams", &PrintParams::task_use_ams,
+        .def_readwrite("task_layer_inspect", &PythonPrintParams::task_layer_inspect, "Inspect the first layer.")
+        .def_readwrite("task_record_timelapse", &PythonPrintParams::task_record_timelapse, "Record a timelapse.")
+        .def_readwrite("task_use_ams", &PythonPrintParams::task_use_ams,
                        "Feed filament from the AMS rather than an external spool.")
-        .def_readwrite("task_bed_type", &PrintParams::task_bed_type,
+        .def_readwrite("task_bed_type", &PythonPrintParams::task_bed_type,
                        "Plate type: \"cool_plate\", \"textured_cool_plate\", \"eng_plate\", \"hot_plate\",\n"
                        "\"textured_plate\", \"supertack_plate\" or \"unknown\".")
-        .def_readwrite("extra_options", &PrintParams::extra_options, "The host leaves it empty.")
-        .def_readwrite("auto_bed_leveling", &PrintParams::auto_bed_leveling,
+        .def_readwrite("extra_options", &PythonPrintParams::extra_options, "The host leaves it empty.")
+        .def_readwrite("auto_bed_leveling", &PythonPrintParams::auto_bed_leveling,
                        "Bed leveling choice: 0 off, 1 on, 2 auto.")
-        .def_readwrite("auto_flow_cali", &PrintParams::auto_flow_cali,
+        .def_readwrite("auto_flow_cali", &PythonPrintParams::auto_flow_cali,
                        "Flow dynamics calibration choice: 0 off, 1 on, 2 auto.")
-        .def_readwrite("auto_offset_cali", &PrintParams::auto_offset_cali,
+        .def_readwrite("auto_offset_cali", &PythonPrintParams::auto_offset_cali,
                        "Nozzle offset calibration choice: 0 off, 1 on, 2 auto.")
-        .def_readwrite("task_ext_change_assist", &PrintParams::task_ext_change_assist,
+        .def_readwrite("task_ext_change_assist", &PythonPrintParams::task_ext_change_assist,
                        "The user changes the external spool by hand for a multi-color print.")
-        .def_readwrite("try_emmc_print", &PrintParams::try_emmc_print,
+        .def_readwrite("try_emmc_print", &PythonPrintParams::try_emmc_print,
                        "Send the job to the printer's internal (eMMC) storage rather than its SD card.");
 
     py::class_<PrinterConnectionParams>(printer_agent_module, "PrinterConnectionParams",
@@ -707,13 +722,13 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("set_user_selected_machine", &PrinterAgentPluginCapability::set_user_selected_machine, py::arg("dev_id"),
              "Required. Called with the device id of the printer the user selects, or \"\" to clear the\n"
              "selection. Store it for get_user_selected_machine() and return 0.")
-        .def("start_send_gcode_to_sdcard", &PrinterAgentPluginCapability::start_send_gcode_to_sdcard,
+        .def("start_send_gcode_to_sdcard", START_WAITING,
              py::arg("params"), py::arg("update_fn"), py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Upload params.filename to the printer's storage without starting it. Before a LAN\n"
              "print or send, the host also calls it as a connection check, with project_name \"verify_job\", a\n"
              "small temporary file and None for all three callables; return 0 when that upload works. See\n"
              "start_print() for the callables and the return value.")
-        .def("start_local_print", &PrinterAgentPluginCapability::start_local_print, py::arg("params"),
+        .def("start_local_print", START, py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
              "start_print() for the callables and the return value.")
@@ -762,7 +777,7 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "finished, code 0 or a negative error code. Return 0 on success.")
         .def("unbind", &PrinterAgentPluginCapability::unbind, py::arg("dev_id"),
              "Required. Remove the printer from the signed-in account. Return 0 on success.")
-        .def("start_print", &PrinterAgentPluginCapability::start_print, py::arg("params"), py::arg("update_fn"),
+        .def("start_print", START_WAITING, py::arg("params"), py::arg("update_fn"),
              py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Start a print through the cloud, for a printer that is not in LAN-only mode. params is a\n"
              "PrintParams. Report progress by calling update_fn(stage, code, msg): stage 0 create, 1 upload,\n"
@@ -771,12 +786,12 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              "cancelled; return -18 then. wait_fn(stage, job_info_json) waits until the printer has taken the\n"
              "job and returns True. Any callable may be None. Return 0 on success or a negative error code,\n"
              "e.g. -14 file not found, -4020 LAN upload failed, -5010 upload to storage failed.")
-        .def("start_local_print_with_record", &PrinterAgentPluginCapability::start_local_print_with_record,
+        .def("start_local_print_with_record", START_WAITING,
              py::arg("params"), py::arg("update_fn"), py::arg("cancel_fn"), py::arg("wait_fn"),
              "Required. Upload the job over the LAN to a printer that is not in LAN-only mode and start it, also\n"
              "recording it with the cloud. After a negative result the host normally falls back to start_print().\n"
              "See start_print() for the arguments and the return value.")
-        .def("start_sdcard_print", &PrinterAgentPluginCapability::start_sdcard_print, py::arg("params"),
+        .def("start_sdcard_print", START, py::arg("params"),
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Print a file already on the printer's storage, named by params.dst_file. See\n"
              "start_print() for the callables and the return value.");

@@ -1,4 +1,6 @@
 #include "MediaFilePanel.h"
+#include "slic3r/Utils/AgentResult.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "IPrinterAgent.hpp"
 #include "IPrinterFileOperations.hpp"
 #include "ImageGrid.h"
@@ -19,7 +21,7 @@
 #include "Widgets/TextInput.hpp"
 #include "Printer/PrinterFileSystem.h"
 #include "format.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "MsgDialog.hpp"
 #include "Widgets/ProgressDialog.hpp"
 #include <cstddef>
@@ -1123,7 +1125,7 @@ void MediaFilePanel::printStoredFile(size_t index)
         m_print_plates_pending = false;
         if (m_machine != machine)
             return;
-        if (result != BAMBU_NETWORK_SUCCESS) {
+        if (result != ORCA_NETWORK_SUCCESS) {
             MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
             return;
         }
@@ -1146,8 +1148,8 @@ void MediaFilePanel::printStoredFile(size_t index)
             wxGetApp().CallAfter([answer = std::move(answer), result, meta = std::move(meta)]() mutable {
                 answer(result, std::move(meta));
             });
-        });
-    if (sent != BAMBU_NETWORK_SUCCESS && m_print_plates_pending) {
+        }).native_code;
+    if (sent != ORCA_NETWORK_SUCCESS && m_print_plates_pending) {
         m_print_plates_pending = false;
         MessageDialog(this, _L("Failed to fetch model information from printer."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
     }
@@ -1194,13 +1196,14 @@ void MediaFilePanel::sendStoredPrint(const std::string& path, int plate)
     MachineObject* obj     = devices ? devices->get_selected_machine() : nullptr;
     if (!obj || obj->get_dev_id() != m_machine)
         return;
-    PrintParams params;
-    params.dev_id          = m_machine;
-    params.dst_file        = path;
-    params.plate_index     = plate;
-    params.connection_type = obj->connection_type();
+    PrintRequest request;
+    request.dev_id      = m_machine;
+    request.origin      = JobOrigin::PrinterStorage;
+    request.stored_file = path;
+    request.plate       = plate;
+    request.connection  = printer_connection(obj->connection_type());
     NetworkAgent* agent = wxGetApp().getAgent();
-    if (!agent || agent->start_sdcard_print(params, {}, {}) != BAMBU_NETWORK_SUCCESS)
+    if (!agent || !agent->print_stored(request, {}, {}).ok())
         MessageDialog(this, _L("Failed to start the print job."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
 }
 
@@ -1743,7 +1746,7 @@ void MediaFilePanel::createFolder()
         return;
     const std::string path = PrinterFileSystem::JoinPath(fs->GetDirectory(), dlg.value());
     changeStorage("files.mkdir", [this, path](IPrinterAgent& agent, PrinterFileChangeFn done) {
-        return agent.make_printer_directory(m_machine, path, std::move(done));
+        return agent.make_printer_directory(m_machine, path, std::move(done)).native_code;
     });
 }
 
@@ -1760,7 +1763,7 @@ void MediaFilePanel::deleteFolder(size_t index)
     if (dlg.ShowModal() != wxID_YES)
         return;
     changeStorage("files.rmdir", [this, path](IPrinterAgent& agent, PrinterFileChangeFn done) {
-        return agent.remove_printer_directory(m_machine, path, std::move(done));
+        return agent.remove_printer_directory(m_machine, path, std::move(done)).native_code;
     });
 }
 
@@ -1775,7 +1778,7 @@ void MediaFilePanel::moveFile(size_t index)
         return;
     const std::string to = dlg.value();
     changeStorage("files.move", [this, path, to](IPrinterAgent& agent, PrinterFileChangeFn done) {
-        return agent.move_printer_file(m_machine, path, to, std::move(done));
+        return agent.move_printer_file(m_machine, path, to, std::move(done)).native_code;
     });
 }
 

@@ -1,5 +1,5 @@
 #include "SideTools.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include <wx/colour.h>
 #include <wx/dcclient.h>
 #include <wx/dc.h>
@@ -460,10 +460,10 @@ void SideTools::update_connect_err_info(int code, wxString desc, wxString info)
     m_st_txt_error_desc->SetLabelText(desc);
     m_st_txt_extra_info->SetLabelText(info);
 
-    if (code == BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED) {
+    if (code == ORCA_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED) {
         m_link_network_state->Hide();
     }
-    else if (code == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED) {
+    else if (code == ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED) {
         m_link_network_state->Show();
     }
 }
@@ -515,13 +515,13 @@ void SideTools::show_status(int status)
     if (((status & (int)MonitorStatus::MONITOR_DISCONNECTED) != 0) || ((status & (int)MonitorStatus::MONITOR_DISCONNECTED_SERVER) != 0)) {
         if ((status & (int)MonitorStatus::MONITOR_DISCONNECTED_SERVER)) {
             m_hyperlink->SetLabel(_L("Failed to connect to the server"));
-            update_connect_err_info(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
+            update_connect_err_info(ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
                 _L("Failed to connect to cloud service"),
                 _L("Please click on the hyperlink above to view the cloud service status"));
         }
         else {
             m_hyperlink->SetLabel(_L("Failed to connect to the printer"));
-            update_connect_err_info(BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED,
+            update_connect_err_info(ORCA_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED,
                 _L("Connection to printer failed"),
                 _L("Please check the network connection of the printer and Orca."));
         }

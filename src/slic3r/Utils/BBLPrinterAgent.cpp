@@ -1,10 +1,17 @@
 #include "BBLPrinterAgent.hpp"
+#include "NetworkTypes.hpp"
 #include "BBLNetworkPlugin.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "OPCPCommands.hpp"
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
+#include "BBLPrintRequest.hpp"
+#include "BBLResultCodes.hpp"
+#include "LanThenCloud.hpp"
+#include "PrintRequest.hpp"
+#include "BBLNetworkVersions.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BambuFilamentIds.hpp"
 #include "libslic3r/Utils.hpp"
@@ -232,7 +239,7 @@ OnWaitFn comm_wrap(const char* entry, const std::string& dev_id, OnWaitFn fn)
 
 // Records a print job's params and routes its progress callbacks through the capture. Returns
 // the device id, since the dispatch moves out of `params`.
-std::string comm_print_job(const char* entry, const PrintParams& p, OnUpdateStatusFn& update_fn, OnWaitFn* wait_fn = nullptr)
+std::string comm_print_job(const char* entry, const BBL::PrintParams& p, OnUpdateStatusFn& update_fn, OnWaitFn* wait_fn = nullptr)
 {
     PrinterCommLogger::instance().log_event("printjob", entry,
                                             {{"dev_id", p.dev_id},
@@ -7571,72 +7578,120 @@ int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::st
     return 0;
 }
 
-int BBLPrinterAgent::prepare_print_mapping(PrintParams& params) const
+namespace {
+
+std::optional<int> bambu_tray_id(int key, const BambuToOpcpAdapter::OutgoingContext& ctx)
 {
-    json mapping = json::parse(params.ams_mapping, nullptr, false);
-    json info    = json::parse(params.ams_mapping_info, nullptr, false);
-
-    BambuToOpcpAdapter::OutgoingContext ctx;
-    if (m_opcp_adapter)
-        ctx = m_opcp_adapter->outgoing_context(params.dev_id);
-
-    const auto tray_id = [&ctx](const json& value) -> std::optional<int> {
-        const int key = value.get<int>();
-        // A spool holder (241-255) is keyed by its id alone, see opcp_slot_key().
-        if (key < 0 || (key >= 241 && key <= 255))
-            return key;
-        const int ams_id  = key >> 8;
-        const int slot_id = key & 0xFF;
-        // After a reconnect a print can start before the next full report. An AMS (units 0-3) and an AMS HT
-        // (128 and up) have the same tray ids whatever that report says; the other units' depend on their type.
-        if (!ctx.has_topology) {
-            if (ams_id <= 3 && slot_id <= 3)
-                return 4 * ams_id + slot_id;
-            if (ams_id >= 128 && ams_id < 153 && slot_id == 0)
-                return ams_id;
-        }
-        return resolve_calibration_tray_id(ams_id, slot_id, ctx);
-    };
-    const auto refuse = [&params](const json& value) {
-        BOOST_LOG_TRIVIAL(error) << "BBLPrinterAgent: cannot start the print, dev_id=" << params.dev_id
-                                 << " did not report slot " << value;
-        return -1;
-    };
-
-    if (mapping.is_array()) {
-        for (json& value : mapping) {
-            if (!value.is_number_integer())
-                continue;
-            std::optional<int> id = tray_id(value);
-            if (id == 254 || id == 255) {
-                // Each kind of print start has its own name for the external spool: a sent plate, the only one with
-                // an ams_mapping_info, says -1; a file on the printer the holder's id; a calibration its tray id.
-                if (info.is_array())
-                    id = -1;
-                else if (params.print_type != "from_sdcard_view")
-                    id = resolve_calibration_tray_id(*id, 0, ctx);
-            }
-            if (!id)
-                return refuse(value);
-            value = *id;
-        }
+    // A spool holder (241-255) is keyed by its id alone, see opcp_slot_key().
+    if (key < 0 || (key >= 241 && key <= 255))
+        return key;
+    const int ams_id  = key >> 8;
+    const int slot_id = key & 0xFF;
+    // After a reconnect a print can start before the next full report. An AMS (units 0-3) and an AMS HT
+    // (128 and up) have the same tray ids whatever that report says; the other units' depend on their type.
+    if (!ctx.has_topology) {
+        if (ams_id <= 3 && slot_id <= 3)
+            return 4 * ams_id + slot_id;
+        if (ams_id >= 128 && ams_id < 153 && slot_id == 0)
+            return ams_id;
     }
-    if (info.is_array()) {
-        for (json& item : info) {
-            const auto ams = item.is_object() ? item.find("ams") : item.end();
-            if (ams == item.end() || !ams->is_number_integer())
-                continue;
-            const std::optional<int> id = tray_id(*ams);
-            if (!id)
-                return refuse(*ams);
-            *ams = *id;
-        }
+    return resolve_calibration_tray_id(ams_id, slot_id, ctx);
+}
+
+// Each kind of print start has its own name for the external spool: a sent plate says -1, a file on the
+// printer the holder's id, a calibration its tray id.
+std::optional<int> bambu_external_spool(int holder, JobOrigin origin, const BambuToOpcpAdapter::OutgoingContext& ctx)
+{
+    switch (origin) {
+    case JobOrigin::SlicedPlate: return -1;
+    case JobOrigin::PrinterStorage: return holder;
+    case JobOrigin::Calibration: return resolve_calibration_tray_id(holder, 0, ctx);
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<BBL::PrintParams> to_bambu(const PrintRequest& request, const BambuToOpcpAdapter::OutgoingContext& ctx)
+{
+    BBL::PrintParams params;
+    params.dev_id           = request.dev_id;
+    params.dev_name         = request.dev_name;
+    params.project_name     = request.action == JobAction::ConnectionCheck ? "verify_job" : request.job_name;
+    params.filename         = request.local_file;
+    params.config_filename  = request.config_file;
+    params.dst_file         = request.stored_file;
+    params.ftp_folder       = request.target_folder;
+    params.plate_index      = request.plate;
+    params.dev_ip           = request.access.ip;
+    params.username         = request.access.user;
+    params.password         = request.access.password;
+    params.use_ssl_for_ftp  = request.access.tls_files;
+    params.use_ssl_for_mqtt = request.access.tls_messages;
+    if (request.connection != PrinterConnection::Unknown)
+        params.connection_type = request.connection == PrinterConnection::Lan ? "lan" : "cloud";
+
+    if (request.options) {
+        const JobOptions& options = *request.options;
+        if (request.action == JobAction::Print)
+            params.print_type = request.origin == JobOrigin::PrinterStorage ? "from_sdcard_view" : "from_normal";
+        params.task_record_timelapse       = options.timelapse;
+        params.task_timelapse_use_internal = options.timelapse_internal;
+        params.task_ext_change_assist      = options.external_change_assist;
+        params.auto_bed_leveling           = options.bed_leveling;
+        params.auto_flow_cali              = options.flow_calibration;
+        params.auto_offset_cali            = options.nozzle_offset_calibration;
+        params.extruder_cali_manual_mode   = options.pressure_advance_mode;
     }
 
-    if (mapping.is_array())
-        params.ams_mapping = mapping.dump();
-    params.ams_mapping_info = from_orca_payload(info.is_array() ? info.dump() : std::move(params.ams_mapping_info));
-    return 0;
+    const BambuJobExtras& extras = request.bambu;
+    params.preset_name         = extras.preset_name;
+    params.comments            = extras.comments;
+    params.task_bed_type       = extras.bed_type;
+    params.nozzle_mapping      = extras.nozzle_mapping;
+    params.nozzles_info        = extras.nozzles_info;
+    params.origin_profile_id   = extras.origin_profile_id;
+    params.stl_design_id       = extras.stl_design_id;
+    params.origin_model_id     = extras.origin_model_id;
+    params.task_bed_leveling   = extras.bed_leveling;
+    params.task_flow_cali      = extras.flow_cali;
+    params.task_vibration_cali = extras.vibration_cali;
+    params.task_layer_inspect  = extras.layer_inspect;
+    params.task_use_ams        = extras.use_ams;
+    params.try_emmc_print      = extras.try_emmc;
+
+    if (request.filaments.empty())
+        return params;
+
+    nlohmann::json trays = nlohmann::json::array();
+    nlohmann::json info  = nlohmann::json::array();
+    for (size_t i = 0; i < request.filaments.size(); ++i) {
+        const int                key  = filament_slot_key(request, i);
+        const std::optional<int> tray = bambu_tray_id(key, ctx);
+        const std::optional<int> sent = tray == 254 || tray == 255 ? bambu_external_spool(*tray, request.origin, ctx) : tray;
+        if (!sent) {
+            BOOST_LOG_TRIVIAL(error) << "BBLPrinterAgent: cannot start the print, dev_id=" << request.dev_id
+                                     << " did not report slot " << key;
+            return std::nullopt;
+        }
+        trays.push_back(*sent);
+
+        const FilamentAssignment& filament = request.filaments[i];
+        nlohmann::json item{{"ams", *tray},
+                            {"targetColor", filament.target_color},
+                            {"filamentId", filament.filament_id},
+                            {"filamentType", filament.type}};
+        if (filament.source_color)
+            item["sourceColor"] = *filament.source_color;
+        if (filament.nozzle_id)
+            item["nozzleId"] = *filament.nozzle_id;
+        info.push_back(std::move(item));
+    }
+    params.ams_mapping  = trays.dump();
+    params.ams_mapping2 = filament_slots_json(request.filaments);
+    if (request.origin == JobOrigin::SlicedPlate)
+        params.ams_mapping_info = BBLPrinterAgent::from_orca_payload(info.dump());
+    return params;
 }
 
 namespace {
@@ -8219,7 +8274,7 @@ void BBLPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud)
 // Communication
 // ============================================================================
 
-int BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
     if (ams_id == -1) {
@@ -8237,7 +8292,7 @@ int BBLPrinterAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, in
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
     j["print"]                = request;
@@ -8246,7 +8301,7 @@ int BBLPrinterAgent::command_get_auto_nozzle_mapping(std::string dev_id, const n
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode,
+AgentResult BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode,
                                                  nlohmann::json* out_request)
 {
     nlohmann::json j;
@@ -8259,10 +8314,10 @@ int BBLPrinterAgent::command_ams_switch_firmware(std::string dev_id, int firmwar
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
 {
     if (!proceed.is_object() || !proceed.contains("command") || proceed["command"].empty())
-        return -1;
+        return agent_result_from_code(-1);
     nlohmann::json print = proceed;
     print["err_code"]    = 0;
     if (print.contains("err_ignored"))
@@ -8281,10 +8336,10 @@ int BBLPrinterAgent::command_ack_proceed(std::string dev_id, const nlohmann::jso
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
+AgentResult BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
 {
     if (!mqtt_guard_json.contains("command") || !mqtt_guard_json.contains("err_index") || mqtt_guard_json["err_index"].empty())
-        return -1;
+        return agent_result_from_code(-1);
     try {
         nlohmann::json print;
         print["sequence_id"] = std::to_string(MachineObject::m_sequence_id++);
@@ -8309,11 +8364,11 @@ int BBLPrinterAgent::command_dont_remind_next_time(std::string dev_id, const nlo
         return publish(dev_id, j, lan_mode, 1);
     } catch (const nlohmann::json::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "JSON parsing error in command_dont_remind_next_time: " << e.what();
-        return -1;
+        return agent_result_from_code(-1);
     }
 }
 
-int BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     const std::string gcode = (boost::format("M620 C%1% \n") % ams_id).str();
     nlohmann::json j;
@@ -8323,7 +8378,7 @@ int BBLPrinterAgent::command_ams_calibrate(std::string dev_id, int ams_id, int s
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode)
 {
     const std::string gcode = (boost::format("M620 P%1% \n") % tray_id).str();
     nlohmann::json j;
@@ -8333,8 +8388,8 @@ int BBLPrinterAgent::command_ams_select_tray(std::string dev_id, std::string tra
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
-                                           bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
+AgentResult BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+                                                  bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
 {
     nlohmann::json j;
     j["print"]["sequence_id"] = std::to_string(sequence_id);
@@ -8368,7 +8423,7 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     } else if (axis == "E") {
         gcode = (boost::format("M83 \nG0 %1%%2% F%3%\n") % axis % value_str % speed).str();
     } else {
-        return -1;
+        return agent_result_from_code(-1);
     }
 
     j["print"]["command"] = "gcode_line";
@@ -8376,21 +8431,21 @@ int BBLPrinterAgent::command_axis_control(std::string dev_id, std::string axis, 
     return publish(dev_id, j, lan_mode);
 }
 
-int BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos)
+AgentResult BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos)
 {
-    const int rtn = lan_mode ? send_message_to_printer(dev_id, j.dump(), qos, 0) : send_message(dev_id, j.dump(), qos, 0);
-    if (rtn == 0) {
-        BOOST_LOG_TRIVIAL(info) << "publish_json: " << j.dump() << " code: " << rtn;
+    const AgentResult result = lan_mode ? send_message_to_printer(dev_id, j.dump(), qos, 0) : send_message(dev_id, j.dump(), qos, 0);
+    if (result.native_code == 0) {
+        BOOST_LOG_TRIVIAL(info) << "publish_json: " << j.dump() << " code: " << result.native_code;
     } else {
-        BOOST_LOG_TRIVIAL(error) << "publish_json: " << j.dump() << " code: " << rtn;
+        BOOST_LOG_TRIVIAL(error) << "publish_json: " << j.dump() << " code: " << result.native_code;
     }
-    return rtn;
+    return result;
 }
 
-int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
     if (const int prepare_rc = prepare_outgoing_payload(dev_id, json_str); prepare_rc != 0)
-        return prepare_rc;
+        return agent_result_from_code(prepare_rc);
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message();
@@ -8401,21 +8456,21 @@ int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int 
         switch (plugin.network_abi()) {
         case NetworkAbi::Legacy: {
             auto legacy_func = as_abi<func_send_message_legacy>(func);
-            return PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
-                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
+                                        comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
         }
         case NetworkAbi::V0203:
         case NetworkAbi::Current:
-            return PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
-                                       comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
+                                        comm_mqtt_send("cloud-mqtt", sent_dev_id, sent_json, qos, rc)));
         default:
-            return -1;
+            return agent_result_from_code(-1);
         }
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
+AgentResult BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 {
     if (m_opcp_adapter && !params.dev_id.empty()) {
         // A new connection starts a fresh per-device session; stale messages from the old
@@ -8449,16 +8504,16 @@ int BBLPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 #endif
     if (func && agent) {
         trust_ca_file(params.dev_id, params.ca_file);
-        return PRINTER_COMM_RESULT(func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt),
-                                   comm_call("connect_printer",
-                                             {{"dev_id", params.dev_id},
-                                              {"host", params.host},
-                                              {"username", params.username},
-                                              {"password", params.password},
-                                              {"use_ssl", use_ssl_for_mqtt}},
-                                             rc));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, params.dev_id, params.host, params.username, params.password, use_ssl_for_mqtt),
+                                    comm_call("connect_printer",
+                                              {{"dev_id", params.dev_id},
+                                               {"host", params.host},
+                                               {"username", params.username},
+                                               {"password", params.password},
+                                               {"use_ssl", use_ssl_for_mqtt}},
+                                              rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 std::string BBLPrinterAgent::cert_dir_with_cas(const std::string& bundled_dir, const std::string& out_dir, const std::set<std::string>& extra_cas)
@@ -8506,7 +8561,7 @@ std::string BBLPrinterAgent::cert_dir_with_cas(const std::string& bundled_dir, c
     return out_dir;
 }
 
-int BBLPrinterAgent::disconnect_printer()
+AgentResult BBLPrinterAgent::disconnect_printer()
 {
     if (m_opcp_adapter) {
         m_opcp_adapter->end_transport_connection("lan");
@@ -8532,15 +8587,15 @@ int BBLPrinterAgent::disconnect_printer()
     auto agent = plugin.get_agent();
     auto func = plugin.get_disconnect_printer();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent), comm_call("disconnect_printer", json::object(), rc));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent), comm_call("disconnect_printer", json::object(), rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
     if (const int prepare_rc = prepare_outgoing_payload(dev_id, json_str); prepare_rc != 0)
-        return prepare_rc;
+        return agent_result_from_code(prepare_rc);
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message_to_printer();
@@ -8549,18 +8604,18 @@ int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string jso
         switch (plugin.network_abi()) {
         case NetworkAbi::Legacy: {
             auto legacy_func = as_abi<func_send_message_to_printer_legacy>(func);
-            return PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
-                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(legacy_func(agent, std::move(dev_id), std::move(json_str), qos),
+                                        comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
         }
         case NetworkAbi::V0203:
         case NetworkAbi::Current:
-            return PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
-                                       comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc));
+            return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, std::move(dev_id), std::move(json_str), qos, flag),
+                                        comm_mqtt_send("lan-mqtt", sent_dev_id, sent_json, qos, rc)));
         default:
-            return -1;
+            return agent_result_from_code(-1);
         }
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 // ============================================================================
@@ -8626,7 +8681,7 @@ int BBLPrinterAgent::ping_bind(std::string ping_code)
     return -1;
 }
 
-int BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
+AgentResult BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
@@ -8644,9 +8699,9 @@ int BBLPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detec
                                                          rc));
         if (result == 0 && m_opcp_adapter && !detect.dev_id.empty())
             m_opcp_adapter->set_device_identity(detect.dev_id, detect.model_id);
-        return result;
+        return agent_result_from_bambu(result);
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn)
@@ -8664,6 +8719,10 @@ int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string de
                                                               {"timezone", timezone},
                                                               {"improved", improved}});
                      update_fn = comm_wrap("bind", dev_id, update_fn));
+    if (update_fn)
+        update_fn = [update_fn = std::move(update_fn)](int stage, int code, std::string message) {
+            update_fn(stage, orca_code_from_bambu(code), std::move(message));
+        };
     if (func && agent) {
         // dev_model was added in 02.08.01. Passing it to a plug-in that takes the 7-argument
         // form shifts every following argument, so the older generations get the older call.
@@ -8671,12 +8730,12 @@ int BBLPrinterAgent::bind(std::string dev_ip, std::string dev_id, std::string de
         case NetworkAbi::Legacy:
         case NetworkAbi::V0203: {
             auto older_func = as_abi<func_bind_pre0208>(func);
-            return PRINTER_COMM_RESULT(older_func(agent, dev_ip, dev_id, sec_link, timezone, improved, update_fn),
-                                       comm_call("bind.result", {{"dev_id", dev_id}}, rc));
+            return orca_code_from_bambu(PRINTER_COMM_RESULT(older_func(agent, dev_ip, dev_id, sec_link, timezone, improved, update_fn),
+                                                            comm_call("bind.result", {{"dev_id", dev_id}}, rc)));
         }
         case NetworkAbi::Current:
-            return PRINTER_COMM_RESULT(func(agent, dev_ip, dev_id, dev_model, sec_link, timezone, improved, update_fn),
-                                       comm_call("bind.result", {{"dev_id", dev_id}}, rc));
+            return orca_code_from_bambu(PRINTER_COMM_RESULT(func(agent, dev_ip, dev_id, dev_model, sec_link, timezone, improved, update_fn),
+                                                            comm_call("bind.result", {{"dev_id", dev_id}}, rc)));
         default:
             return -1;
         }
@@ -8803,40 +8862,40 @@ int BBLPrinterAgent::set_user_selected_machine(std::string dev_id)
 // Subscriptions
 // ============================================================================
 
-int BBLPrinterAgent::start_subscribe(std::string module)
+AgentResult BBLPrinterAgent::start_subscribe(std::string module)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_start_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, module), comm_call("start_subscribe", {{"module", module}}, rc));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, module), comm_call("start_subscribe", {{"module", module}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::stop_subscribe(std::string module)
+AgentResult BBLPrinterAgent::stop_subscribe(std::string module)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_stop_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, module), comm_call("stop_subscribe", {{"module", module}}, rc));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, module), comm_call("stop_subscribe", {{"module", module}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
+AgentResult BBLPrinterAgent::add_subscribe(std::vector<std::string> dev_list)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_add_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("add_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("add_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
+AgentResult BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
 {
     if (m_opcp_adapter)
         for (const std::string& dev_id : dev_list)
@@ -8860,9 +8919,9 @@ int BBLPrinterAgent::del_subscribe(std::vector<std::string> dev_list)
     auto agent = plugin.get_agent();
     auto func = plugin.get_del_subscribe();
     if (func && agent) {
-        return PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("del_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc));
+        return agent_result_from_bambu(PRINTER_COMM_RESULT(func(agent, dev_list), comm_call("del_subscribe", {{"count", dev_list.size()}, {"dev_list", dev_list}}, rc)));
     }
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 // ============================================================================
@@ -8885,14 +8944,12 @@ namespace {
 // in one step: as_legacy()/as_0203() move out of `params` and their prvalue result lands in
 // the by-value ABI argument without another copy; the Current arm moves `params` outright.
 template <typename LegacyFn, typename Fn0203, typename CurrentFn, typename... CallbackFns>
-int dispatch_start(const BBLPrinterAgent& printer_agent, CurrentFn func, PrintParams& params, const CallbackFns&... callbacks)
+int dispatch_start(CurrentFn func, BBL::PrintParams& params, const CallbackFns&... callbacks)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     if (!func || !agent)
         return -1;
-    if (const int rc = printer_agent.prepare_print_mapping(params); rc < 0)
-        return rc;
     switch (plugin.network_abi()) {
     case NetworkAbi::Legacy:
         return as_abi<LegacyFn>(func)(agent, BBLNetworkPlugin::as_legacy(params), callbacks...);
@@ -8907,57 +8964,100 @@ int dispatch_start(const BBLPrinterAgent& printer_agent, CurrentFn func, PrintPa
 
 } // namespace
 
-int BBLPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+std::optional<BBL::PrintParams> BBLPrinterAgent::plugin_params(const PrintRequest& request) const
 {
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_print", params, update_fn, &wait_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_print_legacy, func_start_print_0203>(
-                                   *this, BBLNetworkPlugin::instance().get_start_print(), params, update_fn, cancel_fn, wait_fn)),
-                               comm_call("start_print.result", {{"dev_id", job_dev_id}}, rc));
+    return to_bambu(request, m_opcp_adapter ? m_opcp_adapter->outgoing_context(request.dev_id) : BambuToOpcpAdapter::OutgoingContext{});
 }
 
-int BBLPrinterAgent::start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print_with_record", params, update_fn, &wait_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_with_record_legacy, func_start_local_print_with_record_0203>(
-                                   *this, BBLNetworkPlugin::instance().get_start_local_print_with_record(), params, update_fn, cancel_fn, wait_fn)),
-                               comm_call("start_local_print_with_record.result", {{"dev_id", job_dev_id}}, rc));
-}
-
-int BBLPrinterAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
-{
-    // dispatch_start() moves out of `params`, so snapshot the diagnostic fields first;
-    // logging them after the call would print empty strings.
-    const bool        try_emmc_print = params.try_emmc_print;
-    const std::string dev_ip         = params.dev_ip;
-    const std::string dev_id         = params.dev_id;
-    PRINTER_COMM_LOG(comm_print_job("start_send_gcode_to_sdcard", params, update_fn, &wait_fn));
-
-    int result = dispatch_start<func_start_send_gcode_to_sdcard_legacy, func_start_send_gcode_to_sdcard_0203>(
-        *this, BBLNetworkPlugin::instance().get_start_send_gcode_to_sdcard(), params, update_fn, cancel_fn, wait_fn);
-    if (result != 0) {
-        BOOST_LOG_TRIVIAL(error) << "start_send_gcode_to_sdcard failed: result=" << result
-            << ", try_emmc_print=" << try_emmc_print
-            << ", legacy_mode=" << BBLNetworkPlugin::instance().use_legacy_network()
-            << ", dev_ip=" << dev_ip << ", dev_id=" << dev_id;
+    const PrintLegFn with_record = [&](const PrintRequest& leg, const JobProgressFn& progress) {
+        return print_over_lan_with_record(leg, progress, cancel_fn, wait_fn);
+    };
+    const PrintLegFn cloud = [&](const PrintRequest& leg, const JobProgressFn& progress) {
+        return print_through_cloud(leg, progress, cancel_fn, wait_fn);
+    };
+    switch (request.path) {
+    case JobPath::Lan: return print_over_lan(request, progress_fn, cancel_fn);
+    case JobPath::Cloud: return cloud(request, progress_on_route(progress_fn, JobRoute::Cloud));
+    case JobPath::LanWithRecord: return with_record(request, progress_fn);
+    case JobPath::LanThenCloud: return run_lan_then_cloud(request, progress_fn, cancel_fn, with_record, cloud);
     }
-    PRINTER_COMM_LOG(comm_call("start_send_gcode_to_sdcard.result", {{"dev_id", dev_id}}, result));
-    return result;
+    return agent_result_from_code(-1);
 }
 
-int BBLPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult BBLPrinterAgent::print_through_cloud(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn, OnWaitFn wait_fn)
 {
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print", params, update_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_legacy, func_start_local_print_0203>(
-                                   *this, BBLNetworkPlugin::instance().get_start_local_print(), params, update_fn, cancel_fn)),
-                               comm_call("start_local_print.result", {{"dev_id", job_dev_id}}, rc));
+    std::optional<BBL::PrintParams> params = plugin_params(request);
+    if (!params)
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_print", *params, update_fn, &wait_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_print_legacy, func_start_print_0203>(
+                                       BBLNetworkPlugin::instance().get_start_print(), *params, update_fn, cancel_fn, wait_fn)),
+                                   comm_call("start_print.result", {{"dev_id", job_dev_id}}, rc));
+    });
 }
 
-int BBLPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult BBLPrinterAgent::print_over_lan_with_record(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn, OnWaitFn wait_fn)
 {
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_sdcard_print", params, update_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_sdcard_print_legacy, func_start_sdcard_print_0203>(
-                                   *this, BBLNetworkPlugin::instance().get_start_sdcard_print(), params, update_fn, cancel_fn)),
-                               comm_call("start_sdcard_print.result", {{"dev_id", job_dev_id}}, rc));
+    std::optional<BBL::PrintParams> params = plugin_params(request);
+    if (!params)
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print_with_record", *params, update_fn, &wait_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_with_record_legacy, func_start_local_print_with_record_0203>(
+                                       BBLNetworkPlugin::instance().get_start_local_print_with_record(), *params, update_fn, cancel_fn, wait_fn)),
+                                   comm_call("start_local_print_with_record.result", {{"dev_id", job_dev_id}}, rc));
+    });
+}
+
+AgentResult BBLPrinterAgent::send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
+{
+    OnWaitFn wait_fn; // empty: the plug-in starts nothing it would wait for
+    std::optional<BBL::PrintParams> params = plugin_params(request);
+    if (!params)
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(comm_print_job("start_send_gcode_to_sdcard", *params, update_fn, &wait_fn));
+
+        int result = dispatch_start<func_start_send_gcode_to_sdcard_legacy, func_start_send_gcode_to_sdcard_0203>(
+            BBLNetworkPlugin::instance().get_start_send_gcode_to_sdcard(), *params, update_fn, cancel_fn, wait_fn);
+        if (result != 0) {
+            BOOST_LOG_TRIVIAL(error) << "start_send_gcode_to_sdcard failed: result=" << result
+                << ", try_emmc_print=" << request.bambu.try_emmc
+                << ", legacy_mode=" << BBLNetworkPlugin::instance().use_legacy_network()
+                << ", dev_ip=" << request.access.ip << ", dev_id=" << request.dev_id;
+        }
+        PRINTER_COMM_LOG(comm_call("start_send_gcode_to_sdcard.result", {{"dev_id", request.dev_id}}, result));
+        return result;
+    });
+}
+
+AgentResult BBLPrinterAgent::print_over_lan(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn)
+{
+    std::optional<BBL::PrintParams> params = plugin_params(request);
+    if (!params)
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print", *params, update_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_legacy, func_start_local_print_0203>(
+                                       BBLNetworkPlugin::instance().get_start_local_print(), *params, update_fn, cancel_fn)),
+                                   comm_call("start_local_print.result", {{"dev_id", job_dev_id}}, rc));
+    });
+}
+
+AgentResult BBLPrinterAgent::print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
+{
+    std::optional<BBL::PrintParams> params = plugin_params(request);
+    if (!params)
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_sdcard_print", *params, update_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_sdcard_print_legacy, func_start_sdcard_print_0203>(
+                                       BBLNetworkPlugin::instance().get_start_sdcard_print(), *params, update_fn, cancel_fn)),
+                                   comm_call("start_sdcard_print.result", {{"dev_id", job_dev_id}}, rc));
+    });
 }
 
 // ============================================================================

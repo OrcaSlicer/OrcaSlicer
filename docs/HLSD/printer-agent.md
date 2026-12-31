@@ -277,7 +277,7 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - LAN connection, discovery, binding, and certificates;
 - printer subscriptions and callbacks;
 - per-device capability queries (`supports_command`, `supports_feature`);
-- print operations;
+- print operations ([Print jobs](#print-jobs));
 - printer file listing and thumbnails, in the G-code or the timelapse root, metadata, deletion, and
   reading a file a range at a time;
 - filament synchronization;
@@ -296,6 +296,10 @@ tool. An empty result leaves the order unspecified. The GUI uses identity order 
 and the Bambu two-tool convention when the corresponding agent is unavailable. Invalid permutations
 are rejected. This order controls presentation, not the preset's `physical_extruder_map`, which
 routes logical tools to physical tools.
+
+A call that asks something of the printer answers with an `AgentResult`
+([Results and errors](#results-and-errors)). Registering a callback, binding a printer to an account and
+the queries keep plain values.
 
 #### Cameras
 
@@ -503,6 +507,72 @@ the agent's choice; Python printer agents implement them through the storage hoo
 
 A build with the `ORCA_PRINTER_COMM_LOG` option, which is on by default, records what every agent
 exchanges with printers and clouds; see [Printer communication capture](printer-comm-log.md).
+
+## Print jobs
+
+A job describes what it wants in a `PrintRequest`: the file, the plate, the printer's address and access
+code, the filament slot of each filament, and the options of the print. The type is Orca's own. Each agent
+turns it into what its printer or its library understands, so a field that one vendor needs reaches no other
+agent's code. `BambuJobExtras` holds what only the Bambu library reads, and `to_bambu()` is the one place
+that fills its parameters. The filament slots are typed: an agent writes its own form of the mapping from
+them.
+
+`IPrinterAgent` has three print operations:
+
+- `print()` uploads the file and prints it, the way `PrintRequest::path` says;
+- `send()` only stores it on the printer, and with `JobAction::ConnectionCheck` tests the address and access
+  code with a small file;
+- `print_stored()` prints a file the printer already has.
+
+`PrintJob` picks the path from what it knows about the printer, its storage and the user's settings, and the
+agent carries it out:
+
+| `JobPath` | Meaning | Bambu and Python agents | Orca agent | Klipper agents |
+| --- | --- | --- | --- | --- |
+| `Lan` | Over the LAN | Yes | Yes | Yes |
+| `Cloud` | Through the cloud | Yes | Yes | Not supported |
+| `LanWithRecord` | Over the LAN, recorded by the cloud | Yes | Not supported | Not supported |
+| `LanThenCloud` | `LanWithRecord`, then `Cloud` when it fails | Yes | Same as `Cloud` | Not supported |
+
+`run_lan_then_cloud()` holds the last path's rules for the agents that have both. The cloud attempt is told
+why the LAN one failed, only the last attempt's error is reported, and a job cancelled during the LAN attempt
+never starts in the cloud.
+
+Progress arrives as `JobProgress`, which names the stage, the percentage and the route. An error is
+not progress: it goes into the result. The limit of printers one task may use is a stage of its own, so it is
+passed on even when it comes with an error code.
+
+A Python agent keeps one method for each path, with Bambu's parameters as `orca.printer_agent.PrintParams`.
+The capability's trampoline picks the method and converts the request.
+
+## Results and errors
+
+`AgentResult` says what went wrong in Orca's terms and keeps what the printer's side said:
+
+- `error` is an `AgentError`, such as `AccessDenied` or `StorageFull`. Code that decides something on a
+  failure reads this.
+- `native_code` is the number the agent's own protocol or library returned. The error panel and the logs show
+  it, so that a user can quote it.
+- `reported` is an error the agent described while it worked, with the printer's own words. A job can succeed
+  and still have one; it is then only logged.
+- `cloud` is OrcaCloud's refusal: its code word, numeric code and HTTP status.
+
+`agent_result_from_code()` turns one of Orca's codes (`ORCA_NETWORK_*`) into a result. Zero and above is a
+success. A negative number it does not know is `Unknown` and keeps its value, so a Python agent can return a
+code of its own.
+
+The Bambu library's codes (`BAMBU_NETWORK_*`) stay on the Bambu side, behind `BBLResultCodes.hpp`. The one
+exception is `run_lan_then_cloud()`, which tells Bambu's cloud that the LAN upload failed.
+`orca_code_from_bambu()` translates those that Orca has a code for, and `agent_result_from_bambu()` also knows
+the library's own print errors, such as each step of a cloud print. Codes that mean the same have the same
+number on both sides, because users quote them and Python agents return them; the Python boundary therefore
+reads a result the way the Bambu agent does.
+
+An agent that knows more than its number says builds the result itself: the agents that upload over
+HTTP return `UploadFailed` with the number of a failed FTP upload, and the message does not mention FTP.
+
+`JobErrorText.hpp` words a job's error for the user, for prints and sends alike: `job_error_text()` for a
+result, `reported_error_text()` for an error the agent described itself, and `cloud_print_error_text()` for OrcaCloud's refusals.
 
 ## Klipper printers
 
@@ -970,8 +1040,9 @@ account services device-scoped while preserving the current one-LAN-agent/one-pr
 The printer-agent boundary intentionally preserves several existing application contracts:
 
 - OPCP is the shared representation of commands and reports, and only the agents know another one;
-- existing network status codes are reused, with Orca-specific unsupported/capability errors added
-  in the Orca-reserved range;
+- existing network status codes are kept as the native code of a result, with Orca's own errors in the
+  Orca-reserved range;
+- Python agents exchange plain integers and Bambu's print parameters with the host;
 - `MachineObject` remains the shared device-state model;
 - preset and local-machine data retain compatibility with the existing agent-selection behavior;
 - Python plugins use the existing capability and pybind11 registration system.
@@ -983,6 +1054,13 @@ and the agent refuses the commands it cannot carry.
 ## Main implementation locations
 
 - [`IPrinterAgent`](../../src/slic3r/Utils/IPrinterAgent.hpp) — printer-agent contract and generic command defaults
+- [`PrintRequest`](../../src/slic3r/Utils/PrintRequest.hpp) and
+  [`run_lan_then_cloud`](../../src/slic3r/Utils/LanThenCloud.hpp) — what a print job asks for, and its fallback
+- [`AgentResult`](../../src/slic3r/Utils/AgentResult.hpp) and
+  [its table of codes](../../src/slic3r/Utils/AgentResult.cpp) — results, progress and errors
+- [`BBLResultCodes`](../../src/slic3r/Utils/BBLResultCodes.hpp) — the Bambu library's codes in Orca's terms
+- [`job_error_text`](../../src/slic3r/GUI/Jobs/JobErrorText.hpp) — a job's error in words
+- [`BBLPrintRequest`](../../src/slic3r/Utils/BBLPrintRequest.hpp) — a request as the Bambu library's parameters
 - [`ICloudServiceAgent`](../../src/slic3r/Utils/ICloudServiceAgent.hpp) — cloud service and per-device
   cloud camera contract
 - [`NetworkAgent`](../../src/slic3r/Utils/NetworkAgent.hpp) — façade and dispatch between active agents

@@ -1,4 +1,5 @@
 #include "NetworkAgent.hpp"
+#include "PrintRequest.hpp"
 
 #include <cstddef>
 #include <map>
@@ -8,7 +9,7 @@
 #include <exception>
 #include <functional>
 #include "IPrinterFileOperations.hpp"
-#include "PrinterAgentErrors.hpp"
+#include "AgentResult.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
@@ -23,7 +24,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 
 namespace Slic3r {
 
@@ -981,11 +982,11 @@ int NetworkAgent::set_server_callback(OnServerErrFn fn)
     return -1;
 }
 
-int NetworkAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult NetworkAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
     if (m_printer_agent)
         return m_printer_agent->send_message(dev_id, json_str, qos, flag);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 bool NetworkAgent::owns_agent(const std::string& expected_agent_id) const
@@ -1041,39 +1042,39 @@ bool NetworkAgent::get_private_transport_state(const std::string& expected_agent
     return m_printer_agent->get_private_transport_state(dev_id, out);
 }
 
-int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_ams_refresh_rfid(dev_id, ams_id, slot_id, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_get_auto_nozzle_mapping(dev_id, request, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request)
+AgentResult NetworkAgent::command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request)
 {
     if (m_printer_agent)
         return m_printer_agent->command_ams_switch_firmware(dev_id, firmware_idx, sequence_id, lan_mode, out_request);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
+AgentResult NetworkAgent::command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_ack_proceed(dev_id, proceed, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
+AgentResult NetworkAgent::command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_dont_remind_next_time(dev_id, mqtt_guard_json, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 bool NetworkAgent::supports_ams_slot_refresh() const
@@ -1083,89 +1084,89 @@ bool NetworkAgent::supports_ams_slot_refresh() const
     return true;
 }
 
-int NetworkAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_ams_calibrate(dev_id, ams_id, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_ams_select_tray(dev_id, tray_id, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_start_camera(std::string dev_id)
+AgentResult NetworkAgent::command_start_camera(std::string dev_id)
 {
     if (m_printer_agent)
         return m_printer_agent->command_start_camera(dev_id);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_xyz_abs(dev_id, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_auto_leveling(dev_id, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_go_home(dev_id, is_printing, supports_mqtt_homing, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_set_bed(dev_id, temp, supports_mqtt_bed_ctrl, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_set_nozzle(dev_id, temp, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
-                                        bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
+AgentResult NetworkAgent::command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+                                               bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)
         return m_printer_agent->command_axis_control(dev_id, axis, unit, input_val, speed, is_core_xy, supports_mqtt_axis_control, sequence_id, lan_mode);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::connect_printer(const PrinterConnectionParams& params)
+AgentResult NetworkAgent::connect_printer(const PrinterConnectionParams& params)
 {
     if (m_printer_agent)
         return m_printer_agent->connect_printer(params);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::disconnect_printer()
+AgentResult NetworkAgent::disconnect_printer()
 {
     if (m_printer_agent)
         return m_printer_agent->disconnect_printer();
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult NetworkAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
     if (m_printer_agent)
         return m_printer_agent->send_message_to_printer(dev_id, json_str, qos, flag);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 std::string NetworkAgent::default_lan_username() const
@@ -1202,11 +1203,11 @@ int NetworkAgent::ping_bind(std::string ping_code)
     return -1;
 }
 
-int NetworkAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
+AgentResult NetworkAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
 {
     if (m_printer_agent)
         return m_printer_agent->bind_detect(dev_ip, sec_link, detect);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 int NetworkAgent::bind(
@@ -1244,84 +1245,65 @@ int NetworkAgent::set_user_selected_machine(std::string dev_id)
     return -1;
 }
 
-int NetworkAgent::start_subscribe(std::string module)
+AgentResult NetworkAgent::start_subscribe(std::string module)
 {
     if (m_printer_agent)
         return m_printer_agent->start_subscribe(std::move(module));
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::stop_subscribe(std::string module)
+AgentResult NetworkAgent::stop_subscribe(std::string module)
 {
     if (m_printer_agent)
         return m_printer_agent->stop_subscribe(std::move(module));
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::add_subscribe(std::vector<std::string> dev_list)
+AgentResult NetworkAgent::add_subscribe(std::vector<std::string> dev_list)
 {
     BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::add_subscribe: count=" << dev_list.size()
                             << " printer_agent=" << (m_printer_agent ? m_printer_agent->get_agent_info().id : "<null>");
     if (m_printer_agent) {
-        const int result = m_printer_agent->add_subscribe(std::move(dev_list));
-        BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::add_subscribe: result=" << result;
+        const AgentResult result = m_printer_agent->add_subscribe(std::move(dev_list));
+        BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::add_subscribe: result=" << result.native_code;
         return result;
     }
     BOOST_LOG_TRIVIAL(warning) << "NetworkAgent::add_subscribe: no printer agent";
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::del_subscribe(std::vector<std::string> dev_list)
+AgentResult NetworkAgent::del_subscribe(std::vector<std::string> dev_list)
 {
     BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::del_subscribe: count=" << dev_list.size()
                             << " printer_agent=" << (m_printer_agent ? m_printer_agent->get_agent_info().id : "<null>");
     if (m_printer_agent) {
-        const int result = m_printer_agent->del_subscribe(std::move(dev_list));
-        BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::del_subscribe: result=" << result;
+        const AgentResult result = m_printer_agent->del_subscribe(std::move(dev_list));
+        BOOST_LOG_TRIVIAL(trace) << "NetworkAgent::del_subscribe: result=" << result.native_code;
         return result;
     }
     BOOST_LOG_TRIVIAL(warning) << "NetworkAgent::del_subscribe: no printer agent";
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult NetworkAgent::print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
-    if (m_printer_agent)
-        return m_printer_agent->start_print(params, update_fn, cancel_fn, wait_fn);
-    return -1;
+    return m_printer_agent ? m_printer_agent->print(request, std::move(progress_fn), std::move(cancel_fn), std::move(wait_fn)) :
+                             agent_result_from_code(-1);
 }
 
-int NetworkAgent::start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult NetworkAgent::send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
 {
-    if (m_printer_agent)
-        return m_printer_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
-    return -1;
+    return m_printer_agent ? m_printer_agent->send(request, std::move(progress_fn), std::move(cancel_fn)) : agent_result_from_code(-1);
 }
 
-int NetworkAgent::start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult NetworkAgent::print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
 {
-    if (m_printer_agent)
-        return m_printer_agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, wait_fn);
-    return -1;
+    return m_printer_agent ? m_printer_agent->print_stored(request, std::move(progress_fn), std::move(cancel_fn)) : agent_result_from_code(-1);
 }
 
-std::string NetworkAgent::stored_file_name(const PrintParams& params) const
+std::string NetworkAgent::stored_file_name(const PrintRequest& request) const
 {
-    return m_printer_agent ? m_printer_agent->stored_file_name(params) : params.project_name;
-}
-
-int NetworkAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
-{
-    if (m_printer_agent)
-        return m_printer_agent->start_local_print(params, update_fn, cancel_fn);
-    return -1;
-}
-
-int NetworkAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
-{
-    if (m_printer_agent)
-        return m_printer_agent->start_sdcard_print(params, update_fn, cancel_fn);
-    return -1;
+    return m_printer_agent ? m_printer_agent->stored_file_name(request) : request.job_name;
 }
 
 FilamentSyncMode NetworkAgent::get_filament_sync_mode() const
@@ -1430,53 +1412,53 @@ int NetworkAgent::get_hms_snapshot(std::string dev_id, std::string file_name, st
     return -1;
 }
 
-int NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
-                                     PrinterFileListFn callback)
+AgentResult NetworkAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                             PrinterFileListFn callback)
 {
     if (m_printer_agent)
         return m_printer_agent->list_printer_files(dev_id, root, path, offset, callback);
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-int NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                             PrinterFileThumbnailFn callback)
+AgentResult NetworkAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                     PrinterFileThumbnailFn callback)
 {
     if (m_printer_agent)
         return m_printer_agent->get_printer_file_thumbnail(dev_id, root, path, callback);
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-int NetworkAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
-                                    PrinterFileChunkFn chunk, PrinterFileReadFn done)
+AgentResult NetworkAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                            PrinterFileChunkFn chunk, PrinterFileReadFn done)
 {
     if (m_printer_agent)
         return m_printer_agent->read_printer_file(dev_id, root, path, size, std::move(chunk), std::move(done));
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-int NetworkAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
+AgentResult NetworkAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
 {
     if (m_printer_agent)
         return m_printer_agent->delete_printer_file(dev_id, root, path, callback);
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-int NetworkAgent::get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
+AgentResult NetworkAgent::get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
 {
     if (m_printer_agent)
         return m_printer_agent->get_printer_file_metadata(dev_id, path, callback);
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-int NetworkAgent::read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
+AgentResult NetworkAgent::read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
 {
     if (m_printer_agent)
         return m_printer_agent->read_project_file(dev_id, rel_path, callback);
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-int NetworkAgent::get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate,
-                                          PrinterFileThumbnailFn callback)
+AgentResult NetworkAgent::get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate,
+                                                  PrinterFileThumbnailFn callback)
 {
     if (plate > 0 && boost::algorithm::iends_with(gcode_file, ".3mf"))
         return read_project_file(dev_id, "Metadata/plate_" + std::to_string(plate) + ".png", callback);

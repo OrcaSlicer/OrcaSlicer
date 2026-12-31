@@ -1,11 +1,11 @@
 #include "OrcaCloudServiceAgent.hpp"
+#include "NetworkTypes.hpp"
+#include "AgentResult.hpp"
 #include "CloudProvider.hpp"
 #include "Http.hpp"
 #include "CloudPrinterConnection.hpp"
-#include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudSignalingChannel.hpp"
 #include "OrcaMqttConnection.hpp"
-#include "bambu_networking.hpp"
 #include "ICloudServiceAgent.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
@@ -140,11 +140,28 @@ static const char* cloud_upload_content_type(const std::string& path)
     return boost::iends_with(path, ".3mf") ? "model/3mf" : "text/x.gcode";
 }
 
-// An HTTP answer is a refusal, not a connection failure. The OPCP code and message
-// travel through CloudRequestError; the result only says how far the request got.
+// An HTTP answer is a refusal, not a connection failure. What the Cloud said
+// about it goes into AgentResult::cloud; this number only says how far the request got.
 static int cloud_http_failure_result(unsigned int http_code)
 {
-    return http_code != 0 ? BAMBU_NETWORK_ERR_INVALID_RESULT : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return http_code != 0 ? ORCA_NETWORK_ERR_INVALID_RESULT : ORCA_NETWORK_ERR_CONNECT_FAILED;
+}
+
+// The result of a print-job request the Cloud did not accept. Without an HTTP answer it is no refusal.
+static AgentResult cloud_refusal_result(CloudRequestError error)
+{
+    AgentResult result = agent_result_from_code(cloud_http_failure_result(error.http_code));
+    if (error.http_code != 0)
+        result.cloud = CloudRefusal{error.code, error.http_code, std::move(error.name)};
+    return result;
+}
+
+// Whether `text` has the form of the Cloud's code words: 1 to 64 upper-case letters, digits and underscores.
+static bool is_cloud_code_word(const std::string& text)
+{
+    return !text.empty() && text.size() <= 64 && std::all_of(text.begin(), text.end(), [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    });
 }
 
 constexpr const char* ORCA_CLOUD_LOGIN_PATH = "/orcaslicer-login";
@@ -657,7 +674,7 @@ bool OrcaCloudServiceAgent::get_use_encrypted_token_file() const { return m_use_
 // ICloudServiceAgent - Lifecycle Methods
 // ============================================================================
 
-int OrcaCloudServiceAgent::init_log() { return BAMBU_NETWORK_SUCCESS; }
+int OrcaCloudServiceAgent::init_log() { return ORCA_NETWORK_SUCCESS; }
 
 int OrcaCloudServiceAgent::set_config_dir(std::string cfg_dir)
 {
@@ -665,7 +682,7 @@ int OrcaCloudServiceAgent::set_config_dir(std::string cfg_dir)
     wxFileName fallback(wxString::FromUTF8(cfg_dir.c_str()), secret_constants::USER_SECRET_FILENAME);
     fallback.MakeAbsolute();
     secret_fallback_path = fallback.GetFullPath().ToStdString();
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::set_cert_file(std::string folder, std::string filename)
@@ -673,13 +690,13 @@ int OrcaCloudServiceAgent::set_cert_file(std::string folder, std::string filenam
     // Not used by OrcaCloudServiceAgent (OAuth doesn't need client certs)
     (void) folder;
     (void) filename;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::set_country_code(std::string code)
 {
     country_code = code;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 /// Decode a saved user session or a refresh token.
@@ -749,7 +766,7 @@ int OrcaCloudServiceAgent::start()
         }
     }
 
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 // ============================================================================
@@ -813,7 +830,7 @@ int OrcaCloudServiceAgent::change_user(std::string user_info)
         if (command == "user_login") {
             if (!tree.contains("data") || !tree["data"].is_object()) {
                 BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: WebView login payload missing data field";
-                return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+                return ORCA_NETWORK_ERR_INVALID_HANDLE;
             }
             const auto& data  = tree["data"];
             std::string state = safe_str(data, "state");
@@ -823,7 +840,7 @@ int OrcaCloudServiceAgent::change_user(std::string user_info)
             if (!auth_code.empty()) {
                 std::string session_payload;
                 if (!exchange_auth_code(auth_code, state, session_payload)) {
-                    return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+                    return ORCA_NETWORK_ERR_INVALID_HANDLE;
                 }
                 // Recursively process the session payload (contains access_token, user, etc.)
                 return change_user(session_payload);
@@ -833,13 +850,13 @@ int OrcaCloudServiceAgent::change_user(std::string user_info)
             const auto expected_state = pkce_bundle.state;
             if (!expected_state.empty() && state != expected_state) {
                 BOOST_LOG_TRIVIAL(warning) << "[auth] event=login result=failure reason=state_mismatch";
-                return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+                return ORCA_NETWORK_ERR_INVALID_HANDLE;
             }
 
             // Direct token flow (tokens already obtained by WebView)
             bool success = set_user_session(data);
             BOOST_LOG_TRIVIAL(info) << "[auth] event=login result=" << (success ? "success" : "failure") << " source=webview";
-            return success ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_INVALID_HANDLE;
+            return success ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_INVALID_HANDLE;
         }
 
         // Orca cloud session payload (default flow)
@@ -861,15 +878,15 @@ int OrcaCloudServiceAgent::change_user(std::string user_info)
         }
 
         if (session_node) {
-            return set_user_session(*session_node) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_INVALID_HANDLE;
+            return set_user_session(*session_node) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_INVALID_HANDLE;
         }
 
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: Username/password login is disabled. Use the Orca cloud PKCE flow.";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
 
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: change_user exception - " << e.what();
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return ORCA_NETWORK_ERR_INVALID_RESULT;
     }
 }
 
@@ -900,9 +917,9 @@ int OrcaCloudServiceAgent::user_logout(bool request)
             }
 
             int result = http_post_auth(auth_constants::LOGOUT_PATH, logout_req.dump(), &response, &http_code) ?
-                             BAMBU_NETWORK_SUCCESS :
-                             BAMBU_NETWORK_ERR_INVALID_HANDLE;
-            if (result != BAMBU_NETWORK_SUCCESS || http_code >= 400) {
+                             ORCA_NETWORK_SUCCESS :
+                             ORCA_NETWORK_ERR_INVALID_HANDLE;
+            if (result != ORCA_NETWORK_SUCCESS || http_code >= 400) {
                 BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: Orca cloud logout request failed - http_code=" << http_code;
             }
         }
@@ -911,7 +928,7 @@ int OrcaCloudServiceAgent::user_logout(bool request)
     // An explicit logout also wipes the backend the token storage option is not using, so a token
     // stranded by switching that option cannot sign the account back in later.
     clear_session(/*all_backends=*/request);
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 std::string OrcaCloudServiceAgent::get_user_id()
@@ -1093,13 +1110,13 @@ int OrcaCloudServiceAgent::connect_server()
         }
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: connect_server requires a logged-in user";
         invoke_server_connected_callback(-1, 401);
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
 
     // connect_server() remains a REST health probe. The long-lived fleet MQTT socket
     // is started lazily by set_user_selected_machine -> configure_selected_printer_mqtt;
     // subscriptions queued before that point are replayed when it starts.
-    return run_health_check(nullptr) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+    return run_health_check(nullptr) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
 }
 
 bool OrcaCloudServiceAgent::is_server_connected()
@@ -1118,10 +1135,10 @@ bool OrcaCloudServiceAgent::is_server_connected()
 int OrcaCloudServiceAgent::refresh_connection()
 {
     if (health_check_stopped.load())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return ORCA_NETWORK_ERR_CANCELED;
     bool expected = false;
     if (!health_check_running.compare_exchange_strong(expected, true))
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     if (health_check_thread.joinable())
         health_check_thread.join(); // the previous check is done; only its thread exit is left
     try {
@@ -1138,9 +1155,9 @@ int OrcaCloudServiceAgent::refresh_connection()
         // std::system_error, or std::bad_alloc for the callable: leave the next tick free to retry.
         health_check_running.store(false);
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: cannot start health check";
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        return ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
     }
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 void OrcaCloudServiceAgent::stop_health_check()
@@ -1153,13 +1170,13 @@ void OrcaCloudServiceAgent::stop_health_check()
 int OrcaCloudServiceAgent::start_subscribe(std::string module)
 {
     (void) module;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::stop_subscribe(std::string module)
 {
     (void) module;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::add_subscribe(std::vector<std::string> dev_list)
@@ -1168,13 +1185,13 @@ int OrcaCloudServiceAgent::add_subscribe(std::vector<std::string> dev_list)
                             << " logged_in=" << is_user_login() << " mqtt_connection=" << (mqtt_connection ? "set" : "null");
     if (!is_user_login() || !mqtt_connection) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: add_subscribe rejected because cloud is not ready";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
     bool queued = true;
     for (const std::string& dev_id : dev_list)
         queued = mqtt_connection->subscribe(dev_id) && queued;
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: add_subscribe queued=" << queued;
-    return queued ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return queued ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::del_subscribe(std::vector<std::string> dev_list)
@@ -1183,13 +1200,13 @@ int OrcaCloudServiceAgent::del_subscribe(std::vector<std::string> dev_list)
                             << " logged_in=" << is_user_login() << " mqtt_connection=" << (mqtt_connection ? "set" : "null");
     if (!is_user_login() || !mqtt_connection) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: del_subscribe rejected because cloud is not ready";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
     bool queued = true;
     for (const std::string& dev_id : dev_list)
         queued = mqtt_connection->unsubscribe(dev_id) && queued;
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: del_subscribe queued=" << queued;
-    return queued ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return queued ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::configure_selected_printer_mqtt(const std::string& dev_id,
@@ -1199,7 +1216,7 @@ int OrcaCloudServiceAgent::configure_selected_printer_mqtt(const std::string& de
     if (!ensure_token_fresh("configure_selected_printer_mqtt"))
     {
         BOOST_LOG_TRIVIAL(warning) << "ensure_token_fresh returned false";
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        return ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
     }
 
     OrcaMqttConnection::Config cfg;
@@ -1219,7 +1236,7 @@ int OrcaCloudServiceAgent::configure_selected_printer_mqtt(const std::string& de
 
     if (mqtt_connection->is_running()) {
         BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: fleet MQTT connection already running";
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: configuring fleet MQTT endpoint=" << cfg.url;
@@ -1232,7 +1249,7 @@ int OrcaCloudServiceAgent::configure_selected_printer_mqtt(const std::string& de
         [this](const std::string& id, const std::string& payload) { deliver_cloud_message(id, payload); },
         std::move(state_handler));
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: fleet MQTT start returned=" << ok;
-    return ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+    return ok ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
 }
 
 void OrcaCloudServiceAgent::teardown_selected_printer_mqtt()
@@ -1269,7 +1286,7 @@ int OrcaCloudServiceAgent::set_printer_status_callback(OnMessageFn fn)
     std::lock_guard<std::mutex> lock(callback_mutex);
     printer_status_callback = std::move(fn);
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: printer status callback=" << (printer_status_callback ? "set" : "clear");
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::post_cloud_request(const std::string& path,
@@ -1329,8 +1346,8 @@ int OrcaCloudServiceAgent::post_cloud_request(const std::string& path,
     if (http_code)
         *http_code = res.status;
 
-    return (res.success && res.status >= 200 && res.status < 300) ? BAMBU_NETWORK_SUCCESS
-                                                                  : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return (res.success && res.status >= 200 && res.status < 300) ? ORCA_NETWORK_SUCCESS
+                                                                  : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const std::string& body, CloudRequestError* error)
@@ -1342,14 +1359,14 @@ int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const
                             << " body_bytes=" << body.size() << " logged_in=" << is_user_login();
     if (dev_id.empty() || !is_user_login()) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: send_printer_command rejected";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
 
     const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + dev_id + "/commands";
     std::string  response;
     unsigned int http_code = 0;
     int          result    = post_cloud_request(path, body, &response, &http_code);
-    const bool   failed    = result != BAMBU_NETWORK_SUCCESS || http_code < 200 || http_code >= 300;
+    const bool   failed    = result != ORCA_NETWORK_SUCCESS || http_code < 200 || http_code >= 300;
     if (failed && error) {
         error->http_code = http_code;
         parse_cloud_request_error(response, error);
@@ -1361,7 +1378,7 @@ int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const
     // callback, which the GUI treats as a preset sync conflict; only a surviving 401
     // reaches it, for logout. The reply's OPCP code is what makes the failure actionable,
     // so it rides the out parameter instead.
-    return failed ? cloud_http_failure_result(http_code) : BAMBU_NETWORK_SUCCESS;
+    return failed ? cloud_http_failure_result(http_code) : ORCA_NETWORK_SUCCESS;
 }
 
 bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, CloudRequestError* error)
@@ -1393,7 +1410,7 @@ bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, C
         if (number < 0 || number > 0xFFFFFFFFll)
             return false;
         code = static_cast<uint32_t>(number);
-    } else if (code_it->is_string() && OrcaCloudPrintError::is_name(code_it->get<std::string>())) {
+    } else if (code_it->is_string() && is_cloud_code_word(code_it->get<std::string>())) {
         name = code_it->get<std::string>();
     } else {
         return false;
@@ -1409,32 +1426,28 @@ bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, C
     return true;
 }
 
-int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
-                                                  const std::string& local_gcode_path,
-                                                  const std::string& filename,
-                                                  std::string* job_id,
-                                                  OnUpdateStatusFn update_fn,
-                                                  WasCancelledFn cancel_fn,
-                                                  CloudRequestError* error)
+AgentResult OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
+                                                          const std::string& local_gcode_path,
+                                                          const std::string& filename,
+                                                          std::string* job_id,
+                                                          JobProgressFn update_fn,
+                                                          WasCancelledFn cancel_fn)
 {
-    if (error)
-        *error = CloudRequestError{};
-
     if (dev_id.empty() || local_gcode_path.empty() || filename.empty() || !is_user_login())
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_HANDLE);
     if (cancel_fn && cancel_fn())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
 
     // The Cloud would take the whole upload before refusing it for its size.
     boost::system::error_code size_ec;
     const boost::uintmax_t    file_size = boost::filesystem::file_size(local_gcode_path, size_ec);
     if (size_ec) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: cannot stat the print file: " << size_ec.message();
-        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        return agent_result_from_code(ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     }
     if (file_size > ORCA_CLOUD_PRINT_JOB_MAX_BYTES) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: the print file is too large for the Cloud: " << file_size << " bytes";
-        return BAMBU_NETWORK_ERR_FILE_OVER_SIZE;
+        return agent_result_from_code(ORCA_NETWORK_ERR_FILE_OVER_SIZE);
     }
 
     // Step 1: POST print-jobs/uploads with the name the printer stores the file as -> a
@@ -1443,7 +1456,7 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
     std::string response;
     unsigned int http_code = 0;
     int result = post_cloud_request(uploads_path, nlohmann::json{{"filename", filename}}.dump(), &response, &http_code);
-    if (result != BAMBU_NETWORK_SUCCESS || http_code < 200 || http_code >= 300) {
+    if (result != ORCA_NETWORK_SUCCESS || http_code < 200 || http_code >= 300) {
         CloudRequestError upload_error;
         upload_error.http_code = http_code;
         parse_cloud_request_error(response, &upload_error);
@@ -1453,14 +1466,12 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
         if (http_code == 503 &&
             (upload_error.name == PRINT_JOB_UPLOAD_NOT_CONFIGURED || upload_error.code == OPCP_PRINT_JOB_UPLOAD_NOT_CONFIGURED)) {
             BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: pre-signed print-job upload unavailable; using the single-request route";
-            return upload_gcode_single_request(dev_id, local_gcode_path, filename, job_id, update_fn, cancel_fn, error);
+            return upload_gcode_single_request(dev_id, local_gcode_path, filename, job_id, update_fn, cancel_fn);
         }
 
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: print-jobs/uploads failed http_code=" << http_code
                                    << " code=" << upload_error.code << " name=" << upload_error.name;
-        if (error)
-            *error = std::move(upload_error);
-        return cloud_http_failure_result(http_code);
+        return cloud_refusal_result(std::move(upload_error));
     }
 
     std::string                        upload_job_id;
@@ -1476,15 +1487,15 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
                     upload_headers[name] = value.get<std::string>();
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: failed to parse print-jobs/uploads response: " << e.what();
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_RESULT);
     }
     if (upload_job_id.empty() || upload_url.empty()) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: print-jobs/uploads response missing job_id/upload_url";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_RESULT);
     }
 
     if (cancel_fn && cancel_fn())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
 
     // Step 2: PUT the G-code straight to R2 with the one-time URL from step 1. This
     // is a scoped, PUT-only, short-TTL capability with no bearer token of its own,
@@ -1515,7 +1526,7 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
             }
             if (update_fn && progress.ultotal > 0) {
                 const int percent = static_cast<int>((progress.ulnow * 100) / progress.ultotal);
-                update_fn(PrintingStageUpload, percent, "Uploading...");
+                update_fn({JobStage::Upload, percent, "Uploading..."});
             }
         })
         .on_complete([&](std::string, unsigned status) { put_status = status; })
@@ -1526,31 +1537,29 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
         .perform_sync();
 
     if (canceled)
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
     if (put_status < 200 || put_status >= 300) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: R2 upload failed status=" << put_status << " error=" << put_error;
-        if (error)
-            error->http_code = put_status;
-        return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+        AgentResult failed{AgentError::UploadFailed, ORCA_NETWORK_ERR_SEND_UPLOAD_FAILED};
+        if (put_status != 0)
+            failed.cloud = CloudRefusal{0, put_status, {}};
+        return failed;
     }
 
     if (job_id)
         *job_id = std::move(upload_job_id);
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
-int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id,
-                                                       const std::string& local_gcode_path,
-                                                       const std::string& filename,
-                                                       std::string* job_id,
-                                                       OnUpdateStatusFn update_fn,
-                                                       WasCancelledFn cancel_fn,
-                                                       CloudRequestError* error)
+AgentResult OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id,
+                                                               const std::string& local_gcode_path,
+                                                               const std::string& filename,
+                                                               std::string* job_id,
+                                                               JobProgressFn update_fn,
+                                                               WasCancelledFn cancel_fn)
 {
-    if (error)
-        *error = CloudRequestError{};
     if (cancel_fn && cancel_fn())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
 
     // One POST stores the file without dispatching it (stage=false&start=false), so the
     // caller's /start still decides when and how the print begins.
@@ -1585,7 +1594,7 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
                     }
                     if (update_fn && progress.ultotal > 0) {
                         const int percent = static_cast<int>((progress.ulnow * 100) / progress.ultotal);
-                        update_fn(PrintingStageUpload, percent, "Uploading...");
+                        update_fn({JobStage::Upload, percent, "Uploading..."});
                     }
                 })
                 .on_complete([&](std::string body, unsigned status) {
@@ -1614,16 +1623,14 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
         invoke_http_error_callback(res.status, res.body);
 
     if (canceled)
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
     if (!res.success || res.status < 200 || res.status >= 300) {
         CloudRequestError upload_error;
         upload_error.http_code = res.status;
         parse_cloud_request_error(res.body, &upload_error);
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: single-request print-job upload failed http_code=" << res.status
                                    << " code=" << upload_error.code << " name=" << upload_error.name;
-        if (error)
-            *error = std::move(upload_error);
-        return cloud_http_failure_result(res.status);
+        return cloud_refusal_result(std::move(upload_error));
     }
 
     std::string uploaded_job_id;
@@ -1632,31 +1639,28 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
         uploaded_job_id = j.value("job_id", "");
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: failed to parse single-request upload response: " << e.what();
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_RESULT);
     }
     if (uploaded_job_id.empty()) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: single-request upload response missing job_id";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_RESULT);
     }
 
     if (job_id)
         *job_id = std::move(uploaded_job_id);
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
-int OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
-                                                 const std::string& job_id,
-                                                 const std::string& filename,
-                                                 std::string* sequence_id,
-                                                 CloudRequestError* error)
+AgentResult OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
+                                                         const std::string& job_id,
+                                                         const std::string& filename,
+                                                         std::string* sequence_id)
 {
-    if (error)
-        *error = CloudRequestError{};
     if (sequence_id)
         sequence_id->clear();
 
     if (dev_id.empty() || job_id.empty() || filename.empty() || !is_user_login())
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_HANDLE);
 
     const nlohmann::json body{{"filename", filename}, {"start", false}};
     const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + Http::url_encode(dev_id) + "/print-jobs/" +
@@ -1664,23 +1668,21 @@ int OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
     std::string response;
     unsigned int http_code = 0;
     const int result = post_cloud_request(path, body.dump(), &response, &http_code);
-    if (result != BAMBU_NETWORK_SUCCESS || http_code < 200 || http_code >= 300) {
+    if (result != ORCA_NETWORK_SUCCESS || http_code < 200 || http_code >= 300) {
         CloudRequestError start_error;
         start_error.http_code = http_code;
         parse_cloud_request_error(response, &start_error);
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: print-jobs/" << job_id << "/start failed http_code=" << http_code
                                    << " code=" << start_error.code << " name=" << start_error.name;
-        if (error)
-            *error = std::move(start_error);
         // post_cloud_request never raises a 409 through the generic callback, which the GUI
         // would read as a preset sync conflict: PRINT_JOB_REPLACED, PROJECT_FILE_UNSUPPORTED and
-        // CONNECTOR_OFFLINE are print-job outcomes, reported through `error` instead.
-        return cloud_http_failure_result(http_code);
+        // CONNECTOR_OFFLINE are print-job outcomes, reported in the result instead.
+        return cloud_refusal_result(std::move(start_error));
     }
 
     // `accepted: true` means the command reached the printer, not that the file is stored: the
     // printer answers later under the sequence_id. Anything else is not an acceptance and must not
-    // be reported as a sent job. There is no HTTP refusal here, so the error carries no status for
+    // be reported as a sent job. There is no HTTP refusal here, so the result carries no status for
     // the caller to display as one.
     const nlohmann::json accepted = nlohmann::json::parse(response, nullptr, false);
     const std::string command_id = accepted.is_object() ? get_json_string_field(accepted, "sequence_id") : std::string();
@@ -1688,11 +1690,11 @@ int OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
         !accepted["accepted"].get<bool>() || command_id.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: print-jobs/" << job_id
                                    << "/start did not acknowledge acceptance";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_RESULT);
     }
     if (sequence_id)
         *sequence_id = command_id;
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 void OrcaCloudServiceAgent::enable_multi_machine(bool enable)
@@ -1708,11 +1710,11 @@ void OrcaCloudServiceAgent::enable_multi_machine(bool enable)
 int OrcaCloudServiceAgent::get_user_presets(std::map<std::string, std::map<std::string, std::string>>* user_presets)
 {
     if (!user_presets)
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
 
     if (!is_user_login()) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: Not logged in";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return ORCA_NETWORK_ERR_INVALID_HANDLE;
     }
 
     bool success = false;
@@ -1782,7 +1784,7 @@ int OrcaCloudServiceAgent::get_user_presets(std::map<std::string, std::map<std::
         sync_state = saved_state;
     }
 
-    return success ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED;
+    return success ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED;
 }
 
 std::string OrcaCloudServiceAgent::request_setting_id(std::string name,
@@ -1870,7 +1872,7 @@ int OrcaCloudServiceAgent::put_setting(std::string setting_id, std::string name,
         if (values_map && result.new_updated_time != 0) {
             (*values_map)[IOT_JSON_KEY_UPDATED_TIME] = std::to_string(result.new_updated_time);
         }
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     if (result.http_code == 409) {
@@ -1883,7 +1885,7 @@ int OrcaCloudServiceAgent::put_setting(std::string setting_id, std::string name,
     }
 
     BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: put_setting failed - " << result.error_message;
-    return BAMBU_NETWORK_ERR_PUT_SETTING_FAILED;
+    return ORCA_NETWORK_ERR_PUT_SETTING_FAILED;
 }
 
 int OrcaCloudServiceAgent::get_setting_list(std::string bundle_version, ProgressFn pro_fn, WasCancelledFn cancel_fn)
@@ -1982,7 +1984,7 @@ int OrcaCloudServiceAgent::get_setting_list2(std::string bundle_version, CheckFn
 
     sync_pull(on_success, on_error);
 
-    return success ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED;
+    return success ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED;
 }
 
 int OrcaCloudServiceAgent::delete_setting(std::string setting_id) { return delete_setting_as({}, setting_id); }
@@ -1993,7 +1995,7 @@ int OrcaCloudServiceAgent::delete_setting_as(const std::string& user_id, const s
     // nothing in the cloud, so there is nothing to delete and no request to send.
     if (!is_uuid(setting_id)) {
         BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: delete_setting skipped, not a cloud profile id: " << setting_id;
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     std::string path = std::string(ORCA_SYNC_DELETE_PATH) + "?resource=" + ORCA_SYNC_PROFILE_TABLE + "&id=" + setting_id;
@@ -2006,10 +2008,10 @@ int OrcaCloudServiceAgent::delete_setting_as(const std::string& user_id, const s
     // gateway itself answered it: {"status":"failed"} means this account owns no profile with this id.
     // Anything else, a network failure included, is worth another attempt.
     if (http_code == 200 || http_code == 204)
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     if (http_code == 404 && get_json_string_field(json::parse(response, nullptr, false), "status") == "failed")
-        return BAMBU_NETWORK_SUCCESS;
-    return BAMBU_NETWORK_ERR_DEL_SETTING_FAILED;
+        return ORCA_NETWORK_SUCCESS;
+    return ORCA_NETWORK_ERR_DEL_SETTING_FAILED;
 }
 
 // ============================================================================
@@ -2037,11 +2039,11 @@ int OrcaCloudServiceAgent::sync_pull(std::function<void(const SyncPullResponse&)
         result = http_get(path, &response, &http_code);
     }
 
-    if (result != BAMBU_NETWORK_SUCCESS || (http_code != 200 && http_code != 304)) {
+    if (result != ORCA_NETWORK_SUCCESS || (http_code != 200 && http_code != 304)) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: sync_pull failed - http_code=" << http_code << " - path=" << path;
         if (on_error)
             on_error(http_code, response);
-        return BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED;
+        return ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED;
     }
 
     if (http_code == 304) {
@@ -2049,7 +2051,7 @@ int OrcaCloudServiceAgent::sync_pull(std::function<void(const SyncPullResponse&)
             SyncPullResponse empty_response;
             on_success(empty_response);
         }
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
     }
 
     try {
@@ -2079,13 +2081,13 @@ int OrcaCloudServiceAgent::sync_pull(std::function<void(const SyncPullResponse&)
 
         if (on_success)
             on_success(resp);
-        return BAMBU_NETWORK_SUCCESS;
+        return ORCA_NETWORK_SUCCESS;
 
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: sync_pull parse error - " << e.what();
         if (on_error)
             on_error(http_code, e.what());
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return ORCA_NETWORK_ERR_INVALID_RESULT;
     }
 }
 
@@ -2952,7 +2954,7 @@ int OrcaCloudServiceAgent::http_get(const std::string& path, std::string* respon
         invoke_http_error_callback(res.status, res.body);
     }
 
-    return (res.success && !suppress) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return (res.success && !suppress) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::http_post(const std::string& path,
@@ -3021,7 +3023,7 @@ int OrcaCloudServiceAgent::http_post(const std::string& path,
         invoke_http_error_callback(res.status, res.body);
     }
 
-    return (res.success && !suppress) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return (res.success && !suppress) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::http_put(const std::string& path, const std::string& body, std::string* response_body, unsigned int* http_code)
@@ -3083,7 +3085,7 @@ int OrcaCloudServiceAgent::http_put(const std::string& path, const std::string& 
         invoke_http_error_callback(res.status, res.body);
     }
 
-    return (res.success && !suppress) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return (res.success && !suppress) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::http_delete(const std::string& path, std::string* response_body, unsigned int* http_code, const std::string& required_user_id)
@@ -3151,14 +3153,14 @@ int OrcaCloudServiceAgent::http_delete(const std::string& path, std::string* res
 
     if (wrong_account) {
         BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: DELETE " << path << " not sent, the session no longer belongs to the requesting account";
-        return BAMBU_NETWORK_ERR_CONNECT_FAILED;
+        return ORCA_NETWORK_ERR_CONNECT_FAILED;
     }
 
     if (!suppress && (!res.success || res.status >= 400)) {
         invoke_http_error_callback(res.status, res.body);
     }
 
-    return (res.success && !suppress) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return (res.success && !suppress) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 bool OrcaCloudServiceAgent::http_post_token(const std::string& body,
@@ -3409,28 +3411,28 @@ int OrcaCloudServiceAgent::set_on_server_connected_fn(AppOnServerConnectedFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_server_connected_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::set_on_http_error_fn(AppOnHttpErrorFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_http_error_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::set_get_country_code_fn(GetCountryCodeFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     get_country_code_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     queue_on_main_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 // ============================================================================
@@ -3444,7 +3446,7 @@ int OrcaCloudServiceAgent::get_my_message(int type, int after, int limit, unsign
         *http_code = 200;
     if (http_body)
         *http_body = "[]";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::check_user_task_report(int* task_id, bool* printable)
@@ -3454,7 +3456,7 @@ int OrcaCloudServiceAgent::check_user_task_report(int* task_id, bool* printable)
         *task_id = 0;
     if (printable)
         *printable = false;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::string* http_body)
@@ -3468,7 +3470,7 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
 
     if (result != 0 || code != 200) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: get_user_print_info failed - http_code=" << code << ", response=" << response;
-        return result != 0 ? result : BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED;
+        return result != 0 ? result : ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED;
     }
 
     BOOST_LOG_TRIVIAL(trace) << "OrcaCloudServiceAgent: get_user_print_info fetched - http_code=" << code << ", response=" << response;
@@ -3527,10 +3529,10 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
                                   << ", devices=" << devices.dump();
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: get_user_print_info parse exception - " << e.what();
-        return BAMBU_NETWORK_ERR_GET_SETTING_LIST_FAILED;
+        return ORCA_NETWORK_ERR_GET_SETTING_LIST_FAILED;
     }
 
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_user_tasks(TaskQueryParams params, std::string* http_body)
@@ -3538,7 +3540,7 @@ int OrcaCloudServiceAgent::get_user_tasks(TaskQueryParams params, std::string* h
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_user_tasks (stub)";
     if (http_body)
         *http_body = "[]";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_printer_firmware(std::string dev_id, unsigned* http_code, std::string* http_body)
@@ -3548,7 +3550,7 @@ int OrcaCloudServiceAgent::get_printer_firmware(std::string dev_id, unsigned* ht
         *http_code = 200;
     if (http_body)
         *http_body = "{}";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_task_plate_index(std::string task_id, int* plate_index)
@@ -3556,7 +3558,7 @@ int OrcaCloudServiceAgent::get_task_plate_index(std::string task_id, int* plate_
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_task_plate_index (stub)";
     if (plate_index)
         *plate_index = 0;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_user_info(int* identifier)
@@ -3564,7 +3566,7 @@ int OrcaCloudServiceAgent::get_user_info(int* identifier)
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_user_info (stub)";
     if (identifier)
         *identifier = 0;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_subtask_info(std::string subtask_id, std::string* task_json, unsigned int* http_code, std::string* http_body)
@@ -3576,7 +3578,7 @@ int OrcaCloudServiceAgent::get_subtask_info(std::string subtask_id, std::string*
         *http_code = 200;
     if (http_body)
         *http_body = "{}";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_slice_info(std::string project_id, std::string profile_id, int plate_index, std::string* slice_json)
@@ -3584,7 +3586,7 @@ int OrcaCloudServiceAgent::get_slice_info(std::string project_id, std::string pr
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_slice_info (stub)";
     if (slice_json)
         *slice_json = "{}";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::query_bind_status(std::vector<std::string> query_list, unsigned int* http_code, std::string* http_body)
@@ -3594,13 +3596,13 @@ int OrcaCloudServiceAgent::query_bind_status(std::vector<std::string> query_list
         *http_code = 200;
     if (http_body)
         *http_body = "{}";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::modify_printer_name(std::string dev_id, std::string dev_name)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: modify_printer_name (stub)";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_camera_url(std::string dev_id, std::function<void(std::string)> callback)
@@ -3608,7 +3610,7 @@ int OrcaCloudServiceAgent::get_camera_url(std::string dev_id, std::function<void
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_camera_url (stub)";
     if (callback)
         callback("");
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 std::shared_ptr<CloudPrinterConnection> OrcaCloudServiceAgent::get_printer_connection(const std::string& dev_id)
@@ -3739,7 +3741,7 @@ std::optional<bool> OrcaCloudServiceAgent::printer_serves_files(const std::strin
     const int    result = http_get(std::string(ORCA_CLOUD_PRINTER) + "/" + Http::url_encode(dev_id) + "/status", &response, &http_code, {}, nullptr,
                                    PRINTER_CAPABILITIES_TIMEOUT_S, /*report_http_error=*/false);
     const nlohmann::json printer = nlohmann::json::parse(response, nullptr, false);
-    if (result != BAMBU_NETWORK_SUCCESS || http_code != 200 || !printer.is_object()) {
+    if (result != ORCA_NETWORK_SUCCESS || http_code != 200 || !printer.is_object()) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: no capabilities for dev_id=" << dev_id << " http_code=" << http_code;
         return std::nullopt;
     }
@@ -3753,13 +3755,13 @@ int OrcaCloudServiceAgent::get_design_staffpick(int offset, int limit, std::func
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_design_staffpick (stub)";
     if (callback)
         callback("[]");
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::start_publish(PublishParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, std::string* out)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: start_publish (stub)";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_model_publish_url(std::string* url)
@@ -3767,13 +3769,13 @@ int OrcaCloudServiceAgent::get_model_publish_url(std::string* url)
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_model_publish_url (stub)";
     if (url)
         *url = "";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_subtask(BBLModelTask* task, OnGetSubTaskFn getsub_fn)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_subtask (stub)";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_model_mall_home_url(std::string* url)
@@ -3781,7 +3783,7 @@ int OrcaCloudServiceAgent::get_model_mall_home_url(std::string* url)
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_model_mall_home_url (stub)";
     if (url)
         *url = "";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_model_mall_detail_url(std::string* url, std::string id)
@@ -3789,7 +3791,7 @@ int OrcaCloudServiceAgent::get_model_mall_detail_url(std::string* url, std::stri
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_model_mall_detail_url (stub)";
     if (url)
         *url = "";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_my_profile(std::string token, unsigned int* http_code, std::string* http_body)
@@ -3799,7 +3801,7 @@ int OrcaCloudServiceAgent::get_my_profile(std::string token, unsigned int* http_
         *http_code = 200;
     if (http_body)
         *http_body = "{}";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_my_token(std::string ticket, unsigned int* http_code, std::string* http_body)
@@ -3816,38 +3818,38 @@ int OrcaCloudServiceAgent::track_enable(bool enable)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     enable_track = enable;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::track_remove_files()
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: track_remove_files (stub)";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::track_event(std::string evt_key, std::string content)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: track_event (stub) - " << evt_key;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::track_header(std::string header)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: track_header (stub)";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::track_update_property(std::string name, std::string value, std::string type)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: track_update_property (stub) - " << name;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::track_get_property(std::string name, std::string& value, std::string type)
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: track_get_property (stub) - " << name;
     value = "";
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 bool OrcaCloudServiceAgent::get_track_enable()
@@ -3861,7 +3863,7 @@ int OrcaCloudServiceAgent::put_model_mall_rating(
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: put_model_mall_rating (stub)";
     http_code = 200;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_oss_config(std::string& config, std::string country_code, unsigned int& http_code, std::string& http_error)
@@ -3869,7 +3871,7 @@ int OrcaCloudServiceAgent::get_oss_config(std::string& config, std::string count
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_oss_config (stub)";
     config    = "{}";
     http_code = 200;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::put_rating_picture_oss(
@@ -3877,7 +3879,7 @@ int OrcaCloudServiceAgent::put_rating_picture_oss(
 {
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: put_rating_picture_oss (stub)";
     http_code = 200;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_model_mall_rating_result(int job_id,
@@ -3888,7 +3890,7 @@ int OrcaCloudServiceAgent::get_model_mall_rating_result(int job_id,
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_model_mall_rating_result (stub)";
     rating_result = "{}";
     http_code     = 200;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 std::string OrcaCloudServiceAgent::get_cloud_service_host()
@@ -4048,7 +4050,7 @@ int OrcaCloudServiceAgent::request_web_session_handoff(std::string& token_hash, 
         error_code = handoff_error_code(res.body);
     }
 
-    return (res.success && res.status == 200) ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+    return (res.success && res.status == 200) ? ORCA_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CONNECT_FAILED;
 }
 
 int OrcaCloudServiceAgent::get_mw_user_preference(std::function<void(std::string)> callback)
@@ -4056,7 +4058,7 @@ int OrcaCloudServiceAgent::get_mw_user_preference(std::function<void(std::string
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_mw_user_preference (stub)";
     if (callback)
         callback("{}");
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int OrcaCloudServiceAgent::get_mw_user_4ulist(int seed, int limit, std::function<void(std::string)> callback)
@@ -4064,7 +4066,7 @@ int OrcaCloudServiceAgent::get_mw_user_4ulist(int seed, int limit, std::function
     BOOST_LOG_TRIVIAL(debug) << "OrcaCloudServiceAgent: get_mw_user_4ulist (stub)";
     if (callback)
         callback("[]");
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 std::string OrcaCloudServiceAgent::get_version() { return "OrcaCloudServiceAgent 1.0.0"; }
@@ -4079,7 +4081,7 @@ bool OrcaCloudServiceAgent::unsubscribe_bundle(const std::string& bundle_id)
     std::string response;
     unsigned int http_code = 0;
 
-    return http_delete(path, &response, &http_code) == BAMBU_NETWORK_SUCCESS;
+    return http_delete(path, &response, &http_code) == ORCA_NETWORK_SUCCESS;
 }
 
 std::string OrcaCloudServiceAgent::get_bundle_url(const std::string& bundle_id) const

@@ -2,7 +2,10 @@
 #define slic3r_TaskManager_hpp_
 
 #include "DeviceManager.hpp"
-#include "bambu_networking.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "NetworkTypes.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <boost/date_time/posix_time/posix_time.hpp>
@@ -45,7 +48,7 @@ public:
     static int g_task_info_id;
     typedef std::function<void(TaskState state, int percent)> StateChangedFn;
 
-    TaskStateInfo(const PrintParams param);
+    TaskStateInfo(const PrintRequest request);
 
     TaskStateInfo() {
         task_info_id = ++TaskStateInfo::g_task_info_id;
@@ -59,9 +62,9 @@ public:
             m_state_changed_fn(m_state, m_sending_percent);
         }
     }
-    PrintParams get_params() { return m_params; }
+    PrintRequest get_request() { return m_request; }
 
-    PrintParams& params() { return m_params; }
+    PrintRequest& request() { return m_request; }
 
     std::string get_job_id(){return profile_id;}
 
@@ -109,7 +112,7 @@ public:
     /* sending timelapse */
     std::chrono::system_clock::time_point sent_time;
     WasCancelledFn    cancel_fn;
-    OnUpdateStatusFn  update_status_fn;
+    JobProgressFn     update_status_fn;
     OnWaitFn          wait_fn;
     std::string       thumbnail_url;
     std::string       start_time;
@@ -121,7 +124,7 @@ private:
     TaskState         m_state;
     std::string       m_task_name;
     std::string       m_device_name;
-    PrintParams  m_params;
+    PrintRequest  m_request;
     int               m_sending_percent;
     std::string       m_job_id;
     StateChangedFn    m_state_changed_fn;
@@ -161,7 +164,7 @@ public:
 
     void set_agent(NetworkAgent* agent);
 
-    int start_print(const std::vector<PrintParams>& params, TaskSettings* settings = nullptr);
+    int start_print(const std::vector<PrintRequest>& requests, TaskSettings* settings = nullptr);
 
     static void set_max_send_at_same_time(int count);
 

@@ -18,9 +18,9 @@
 #include "MainFrame.hpp"
 
 #include "MsgDialog.hpp"
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include "slic3r/Utils/Http.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "DeviceErrorDialog.hpp"
 
 #include "RecenterDialog.hpp"
@@ -5368,7 +5368,7 @@ void StatusPanel::read_cloud_job_picture(MachineObject *obj)
         if (current.expired())
             return;
         m_job_picture_read.reset();
-        if (result != BAMBU_NETWORK_SUCCESS && result != BAMBU_NETWORK_ERR_FILE_NOT_EXIST && result != ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED) {
+        if (result != ORCA_NETWORK_SUCCESS && result != ORCA_NETWORK_ERR_FILE_NOT_EXIST && result != ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED) {
             m_job_picture_next_try = std::chrono::steady_clock::now() + std::chrono::seconds(15);
             return;
         }
@@ -7249,19 +7249,19 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
                         m_upload_status_code = StatusCode::UPLOAD_IMG_FAILED;
                         ++it;
                         break;
-                    case BAMBU_NETWORK_ERR_PARSE_CONFIG_FAILED:
+                    case ORCA_NETWORK_ERR_PARSE_CONFIG_FAILED:
                         // TRN %s is the path of an image file.
                         error_info += wxString::Format(_L("%s upload config parse failed"), need_upload.second) + "\n\n";
                         m_upload_status_code = StatusCode::UPLOAD_IMG_FAILED;
                         ++it;
                         break;
-                    case BAMBU_NETWORK_ERR_NO_CORRESPONDING_BUCKET:
+                    case ORCA_NETWORK_ERR_NO_CORRESPONDING_BUCKET:
                         // TRN %s is the path of an image file.
                         error_info += wxString::Format(_L("%s: No corresponding storage bucket"), need_upload.second) + "\n\n";
                         m_upload_status_code = StatusCode::UPLOAD_IMG_FAILED;
                         ++it;
                         break;
-                    case BAMBU_NETWORK_ERR_OPEN_FILE_FAILED:
+                    case ORCA_NETWORK_ERR_OPEN_FILE_FAILED:
                         // TRN %s is the path of an image file.
                         error_info += wxString::Format(_L("%s cannot be opened"), need_upload.second) + "\n\n";
                         m_upload_status_code = StatusCode::UPLOAD_IMG_FAILED;
@@ -7290,7 +7290,7 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
             MessageDialog *dlg_info;
             switch (ret) {
             case 0: EndModal(wxID_OK); break;
-            case BAMBU_NETWORK_ERR_GET_RATING_ID_FAILED:
+            case ORCA_NETWORK_ERR_GET_RATING_ID_FAILED:
                 dlg_info = new MessageDialog(this, _L("Synchronizing the printing results. Please retry a few seconds later."), wxString(_L("info")), wxOK | wxCENTER);
                 dlg_info->ShowModal();
                 delete dlg_info;

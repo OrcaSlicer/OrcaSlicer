@@ -1,6 +1,7 @@
 #ifndef PrintJOB_HPP
 #define PrintJOB_HPP
 
+#include <vector>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <cstddef>
@@ -11,6 +12,7 @@
 #include <wx/string.h>
 #include <exception>
 #include "libslic3r/PrintConfig.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "Job.hpp"
 #include "slic3r/GUI/DeviceCore/DevStorage.h" 
 
@@ -20,16 +22,6 @@ class MachineObject;
 namespace GUI {
 
 class Plater;
-
-// Text for a refused Orca Cloud print job: what the Cloud's code word `name` means to the user, the
-// catalogue message with the full eight-digit OPCP code, or the HTTP status when neither is known. A
-// payload with neither a code nor a status is not a refusal and gets the generic send text.
-wxString cloud_print_error_text(const MachineObject* obj, uint32_t code, unsigned http_status, const std::string& name = {});
-
-// Message from the separate legacy Cloud-only catalogue for a numeric Cloud code, or
-// nullopt when the code is not a legacy Cloud code in that catalogue. This catalogue
-// is kept apart from the current OPCP device-condition catalogue.
-std::optional<std::string> legacy_cloud_error_message(uint32_t code);
 
 #define PRINT_JOB_SENDING_TIMEOUT   25
 
@@ -83,9 +75,7 @@ public:
     std::string m_access_code;
     std::string task_bed_type;
     std::string task_nozzle_mapping;
-    std::string task_ams_mapping;
-    std::string task_ams_mapping2;
-    std::string task_ams_mapping_info;
+    std::vector<FilamentAssignment> task_filaments;
     std::string task_nozzles_info;
     std::string connection_type;
     std::string m_print_type;
@@ -161,14 +151,6 @@ public:
     void set_calibration_job_target_id(int job_target_id) { m_calibration_job_target_id = job_target_id; }
 
 };
-
-// What the print and send jobs tell the user when a file did not reach the printer for a cause they can
-// act on (ORCA_NETWORK_ERR_UPLOAD_*, ORCA_NETWORK_ERR_CLOUD_FETCH_*); empty for any other result.
-std::string upload_refusal_message(int result);
-
-// What the print and send jobs show while a printer downloads the uploaded file from OrcaCloud, with the
-// percentage it reported, or 0 without one.
-std::string cloud_print_fetch_text(int percent);
 
 }} // namespace Slic3r::GUI
 

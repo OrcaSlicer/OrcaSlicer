@@ -3,6 +3,7 @@ add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
     mcp_test_utils.hpp
     test_bambu_filament_ids.cpp
+    test_bambu_print_params.cpp
     test_bbl_cert_dir.cpp
     test_bed_exclusion_fields.cpp
     test_cloud_delete_queue.cpp
@@ -45,6 +46,8 @@ add_executable(${_TEST_NAME}_tests
     bambu_reports.hpp
     moonraker_agent_access.hpp
     test_agent_file_backend.cpp
+    test_agent_result.cpp
+    test_lan_then_cloud.cpp
     test_web_media_controller.cpp
     test_media_ctrl3.cpp
     test_part_plate.cpp

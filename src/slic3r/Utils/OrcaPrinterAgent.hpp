@@ -1,6 +1,8 @@
 #ifndef __ORCA_PRINTER_AGENT_HPP__
 #define __ORCA_PRINTER_AGENT_HPP__
 
+#include "PrintRequest.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "IPrinterFileOperations.hpp"
 #include "ICloudServiceAgent.hpp"
@@ -12,7 +14,7 @@
 #include <cstdint>
 #include <functional>
 #include <nlohmann/json.hpp>
-#include "bambu_networking.hpp"
+#include "NetworkTypes.hpp"
 #include <string>
 #include <mutex>
 #include <memory>
@@ -54,38 +56,38 @@ public:
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
     std::string get_printer_web_url(const std::string& dev_id) const override;
-    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
-                           PrinterFileListFn callback) override;
-    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                   PrinterFileThumbnailFn callback) override;
-    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
-                          PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
-    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback) override;
+    AgentResult list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                   PrinterFileListFn callback) override;
+    AgentResult get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                           PrinterFileThumbnailFn callback) override;
+    AgentResult read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                  PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
+    AgentResult delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback) override;
     bool supports_files_batch(const std::string& dev_id) const override;
-    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
-                             PrinterFileDeleteBatchFn callback) override;
-    int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
-    int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
-                                        PrinterFileMetadataBatchFn callback) override;
-    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
-    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback) override;
-    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
-    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    AgentResult delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                     PrinterFileDeleteBatchFn callback) override;
+    AgentResult get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
+    AgentResult get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                                PrinterFileMetadataBatchFn callback) override;
+    AgentResult read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
+    AgentResult move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback) override;
+    AgentResult make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    AgentResult remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
 
     // Communication
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     bool supports_command(const std::string& dev_id, const std::string& command) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
-    int connect_printer(const PrinterConnectionParams& params) override;
-    int disconnect_printer() override;
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult connect_printer(const PrinterConnectionParams& params) override;
+    AgentResult disconnect_printer() override;
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
 
     // Discovery
     bool start_discovery(bool start, bool sending) override;
     bool discovers_on_lan() const override { return true; }
 
     // Binding
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
     // OrcaSonar is paired out of band (orcasonar setup on the printer), so there is no
     // in-app binding and no Cloud ticket. Both report failure instead of the interface
     // default's silent success, which produced a sign-in URL with an empty ticket.
@@ -108,15 +110,11 @@ public:
     AgentInfo get_agent_info() override { return get_agent_info_static(); }
 
     // Print Job Operations
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    // Unimplemented on OrcaSonar: reports a non-success result so callers fall back to
-    // start_print() instead of treating the missing send as success.
-    int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    // The G-code's name under the printer's gcodes root, which start_sdcard_print() starts too.
-    std::string stored_file_name(const PrintParams& params) const override;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
+    // The G-code's name under the printer's gcodes root, which print_stored() starts too.
+    std::string stored_file_name(const PrintRequest& request) const override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -129,24 +127,24 @@ public:
     int set_on_relay_error_fn(OnRelayErrorFn fn) override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
 
-    int command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode) override;
-    int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
-    int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
-    int command_start_camera(std::string dev_id) override;
-    int command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode) override;
-    int command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override;
-    int command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode) override;
-    int command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode) override;
-    int command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override;
-    int command_axis_control(std::string dev_id,
-                             std::string axis,
-                             double unit,
-                             double input_val,
-                             int speed,
-                             bool is_core_xy,
-                             bool supports_mqtt_axis_control,
-                             int sequence_id,
-                             bool lan_mode) override;
+    AgentResult command_ams_refresh_rfid(std::string dev_id, int ams_id, int tray_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_start_camera(std::string dev_id) override;
+    AgentResult command_xyz_abs(std::string dev_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_auto_leveling(std::string dev_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_go_home(std::string dev_id, bool is_printing, bool supports_mqtt_homing, int sequence_id, bool lan_mode) override;
+    AgentResult command_set_bed(std::string dev_id, int temp, bool supports_mqtt_bed_ctrl, int sequence_id, bool lan_mode) override;
+    AgentResult command_set_nozzle(std::string dev_id, int temp, int sequence_id, bool lan_mode) override;
+    AgentResult command_axis_control(std::string dev_id,
+                                     std::string axis,
+                                     double unit,
+                                     double input_val,
+                                     int speed,
+                                     bool is_core_xy,
+                                     bool supports_mqtt_axis_control,
+                                     int sequence_id,
+                                     bool lan_mode) override;
 
     // Test-only: drive emit_connect_sequence directly (no socket).
     void run_connect_sequence_for_test(const std::string& dev_id)
@@ -206,10 +204,9 @@ protected:
     // protected static for the Probe.
     static bool parse_ssdp_answer(const std::string& datagram, const std::string& sender_ip, nlohmann::json& machine);
 
-    // Pure serializer for PrintParams::ams_mapping2 -> print.gcode_file.filament_mapping.
-    // Entries are re-keyed by their array position; {255,255} is dropped. Empty when the
-    // input is empty, malformed, or has no usable entries. protected static for the test Probe.
-    static nlohmann::json build_filament_mapping(const std::string& ams_mapping2);
+    // Pure serializer for PrintRequest::filaments -> print.gcode_file.filament_mapping.
+    // Entries are keyed by their position; an unmapped filament has none. protected static for the test Probe.
+    static nlohmann::json build_filament_mapping(const std::vector<FilamentAssignment>& filaments);
 
     // Pure builders for the two print starts (OPCP 07, Starting a print): print.gcode_file for a plain
     // G-code, and print.project_file for the 1-based `plate` of a sliced project, named by its G-code in
@@ -223,7 +220,7 @@ protected:
                                                      const nlohmann::json& filament_mapping,
                                                      const nlohmann::json& job_options = nlohmann::json::object());
     // The job options a print carries to the printer `dev_id` (OPCP 07, Job options). protected for the Probe.
-    nlohmann::json job_options(const std::string& dev_id, const PrintParams& params) const;
+    nlohmann::json job_options(const std::string& dev_id, const PrintRequest& request) const;
 
     // The files.* command `command` with its request fields, numbered `sequence_id` (OPCP 07,
     // File commands and transfers). protected static for the Probe.
@@ -240,7 +237,7 @@ protected:
     static bool parse_files_list_answer(const nlohmann::json& answer, std::vector<PrinterFileEntry>& files, bool* truncated = nullptr);
     // What a request for a picture or a project's file returns: `not_sent` when it never went out, otherwise by
     // the answer's HTTP `status`. A refusal that asking again would not change, as of a file the printer does
-    // not have, is BAMBU_NETWORK_ERR_FILE_NOT_EXIST, unlike a printer that could not be reached or is busy.
+    // not have, is ORCA_NETWORK_ERR_FILE_NOT_EXIST, unlike a printer that could not be reached or is busy.
     static int small_file_result(int not_sent, unsigned status);
     // Reads `path_and_query` from the file API at `origin`, `range_bytes` at a time: what
     // read_printer_file runs over a LAN session.
@@ -302,10 +299,10 @@ protected:
     // True once the LAN session for dev_id is connected; while it is down, cuts its reconnect
     // backoff short. False on timeout, on cancel, or when the session was closed or now
     // belongs to another printer. protected for the test Probe.
-    bool wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, OnUpdateStatusFn update_fn,
+    bool wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, JobProgressFn update_fn,
                               WasCancelledFn cancel_fn);
     // The same for the account's Cloud session, which serves every Cloud printer.
-    bool wait_for_cloud_session(std::chrono::seconds limit, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    bool wait_for_cloud_session(std::chrono::seconds limit, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // How long a printer that downloads a job may go without a word before it is asked for the file.
     std::chrono::milliseconds m_cloud_fetch_silence{30000};
     // Shared post-connect sequence: SUBSCRIBE, then pushing.pushall,
@@ -367,10 +364,10 @@ private:
     // Downloads `path_and_query`, one of OPCP's download requests, from dev_id on a detached worker that
     // holds no `this`: over HTTP from its live LAN session, or on the WebRTC connection to it while it is
     // selected through the Cloud. `done` runs once with the answer on the UI thread (the worker when no
-    // queue is set). Returns BAMBU_NETWORK_SUCCESS when it was handed on; otherwise `done` never runs.
+    // queue is set). Returns ORCA_NETWORK_SUCCESS when it was handed on; otherwise `done` never runs.
     int dispatch_file_request(const std::string& dev_id, const std::string& path_and_query,
                               std::function<void(const OrcaFileApiAnswer&)> done);
-    // Fills `target` and `queue` for a file request to dev_id; BAMBU_NETWORK_SUCCESS when the
+    // Fills `target` and `queue` for a file request to dev_id; ORCA_NETWORK_SUCCESS when the
     // printer can be reached for one.
     int resolve_file_target(const std::string& dev_id, OrcaFileApiTarget& target, QueueOnMainFn& queue);
 
@@ -381,9 +378,9 @@ private:
     // Runs the files.* command `command` with `fields` for dev_id, on the session that reaches it.
     // `done` runs once, on the UI thread (the waiting worker when no queue is set), with the
     // operation's result (success, ORCA_NETWORK_ERR_REQUEST_FAILED when the printer refused it,
-    // BAMBU_NETWORK_ERR_INVALID_RESULT for a malformed reply, or a connection failure when no
+    // ORCA_NETWORK_ERR_INVALID_RESULT for a malformed reply, or a connection failure when no
     // reply came) and its answer when it succeeded; `what` names the operation in the log.
-    // Returns BAMBU_NETWORK_SUCCESS when it was sent; otherwise `done` never runs.
+    // Returns ORCA_NETWORK_SUCCESS when it was sent; otherwise `done` never runs.
     int dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
                               std::function<void(int, std::optional<nlohmann::json>)> done);
     // The same on the given session, waiting for the reply on this thread: the result and the answer.
@@ -405,23 +402,24 @@ private:
     // Reads the free space of dev_id's `gcodes` root with files.space, waiting for its LAN session
     // when it is reconnecting. False when there is no session, the command fails or its reply is
     // malformed.
-    bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, OnUpdateStatusFn update_fn,
+    bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, JobProgressFn update_fn,
                          WasCancelledFn cancel_fn);
 
-    // start_print without letting the printer go at its end.
-    int print_through_cloud(PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
-    // start_sdcard_print, which also gives the sequence_id its command went out with.
-    int start_stored_file(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
-                          std::string& sequence_id);
+    AgentResult print_over_lan(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
+    // The caller lets the printer go at the end, with release_cloud_printer().
+    AgentResult print_through_cloud(PrintRequest request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
+    // print_stored, which also gives the sequence_id its command went out with.
+    AgentResult start_stored_file(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn,
+                                  std::string& sequence_id);
     // Has the manifest of a Cloud printer that is not the selected one, waiting for it a while.
-    void await_cloud_manifest(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    void await_cloud_manifest(const std::string& dev_id, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // Ends what a job has kept of a Cloud printer that is not the selected one: its subscription and manifest.
     void release_cloud_printer(const std::string& dev_id);
     // Puts the job's file on a printer reached through the Cloud, under the name a LAN upload gives it:
     // uploads it to the Cloud, has the printer download it, and waits until the printer says it has.
-    int store_through_cloud(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    AgentResult store_through_cloud(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // Has the account's Cloud session up and subscribed to dev_id's reports.
-    bool watch_cloud_printer(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    bool watch_cloud_printer(const std::string& dev_id, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // What a Cloud printer's `gcodes` root holds under `name`; `known` is false when it did not say.
     struct StoredFile
     {
@@ -434,7 +432,7 @@ private:
 
     // Waits until the session `live_session` returns is connected, cutting its reconnect backoff short.
     static bool wait_for_session(const std::function<std::shared_ptr<OrcaMqttConnection>()>& live_session, std::chrono::seconds limit,
-                                 const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+                                 const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // What the account's Cloud session does as it connects and drops.
     OrcaMqttConnection::StateHandler make_cloud_state_handler();
 

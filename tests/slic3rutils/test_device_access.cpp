@@ -8,6 +8,7 @@
     #include <Windows.h>
 #endif
 
+#include "slic3r/Utils/AgentResult.hpp"
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -31,13 +32,13 @@ public:
     RecordingAgent() : MoonrakerPrinterAgent("") {}
     int         connections = 0;
     std::string port;
-    int connect_printer(const PrinterConnectionParams& params) override
+    AgentResult connect_printer(const PrinterConnectionParams& params) override
     {
         ++connections;
         port = params.port;
-        return 0;
+        return {};
     }
-    int disconnect_printer() override { return 0; }
+    AgentResult disconnect_printer() override { return {}; }
 };
 
 } // namespace

@@ -1,4 +1,6 @@
 #include "MoonrakerPrinterAgent.hpp"
+#include "NetworkTypes.hpp"
+#include "PrintRequest.hpp"
 #include "MoonrakerOpcp.hpp"
 #include "MoonrakerWebsocket.hpp"
 #include "MoonrakerFilamentSources.hpp"
@@ -9,8 +11,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgent.hpp"
 #include "NetworkAgentFactory.hpp"
-#include "PrinterAgentErrors.hpp"
-#include "bambu_networking.hpp"
+#include "AgentResult.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -274,7 +275,7 @@ bool extract_plate_gcode(const std::string& archive_path, int plate_index, const
 class UploadFile
 {
 public:
-    UploadFile(const std::string& path, const Slic3r::PrintParams& params, bool printer_accepts_3mf) : m_source(path), m_path(path)
+    UploadFile(const std::string& path, const Slic3r::PrintRequest& request, bool printer_accepts_3mf) : m_source(path), m_path(path)
     {
         if (!boost::iends_with(path, ".3mf"))
             return;
@@ -294,8 +295,8 @@ public:
         }
         m_extracted = temp_dir / name;
         // plate_index is read only for a bundle, because the verify uploads leave it unset
-        if (!extract_plate_gcode(path, params.plate_index, m_extracted)) {
-            BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: no G-code for plate " << params.plate_index << " in " << path;
+        if (!extract_plate_gcode(path, request.plate, m_extracted)) {
+            BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: no G-code for plate " << request.plate << " in " << path;
             return;
         }
         m_path   = m_extracted.string();
@@ -736,25 +737,25 @@ void MoonrakerPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> 
     m_cloud_agent = cloud;
 }
 
-int MoonrakerPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult MoonrakerPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
     (void) qos;
     (void) flag;
-    return handle_request(dev_id, json_str);
+    return agent_result_from_code(handle_request(dev_id, json_str));
 }
 
-int MoonrakerPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
+AgentResult MoonrakerPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
     (void) qos;
     (void) flag;
-    return handle_request(dev_id, json_str);
+    return agent_result_from_code(handle_request(dev_id, json_str));
 }
 
-int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params)
+AgentResult MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params)
 {
     if (params.dev_id.empty() || params.host.empty()) {
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: connect_printer missing dev_id or dev_ip";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return agent_result_from_code(ORCA_NETWORK_ERR_INVALID_HANDLE);
     }
     ConnectionSettings connection;
     uint64_t gen;
@@ -812,10 +813,10 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         });
     }
 
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
-int MoonrakerPrinterAgent::disconnect_printer()
+AgentResult MoonrakerPrinterAgent::disconnect_printer()
 {
     std::thread previous_connect_thread;
     {
@@ -850,7 +851,7 @@ int MoonrakerPrinterAgent::disconnect_printer()
         m_identified_device.clear();
     }
     drop_queued_commands();
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 void MoonrakerPrinterAgent::wait_for_running_callback() const
@@ -867,7 +868,7 @@ bool MoonrakerPrinterAgent::start_discovery(bool start, bool sending)
     return true;
 }
 
-int MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
+AgentResult MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect)
 {
     (void) sec_link;
 
@@ -886,14 +887,14 @@ int MoonrakerPrinterAgent::bind_detect(std::string dev_ip, std::string sec_link,
     detect.connect_type = "lan";
     detect.bind_state   = "free";
 
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 int MoonrakerPrinterAgent::set_server_callback(OnServerErrFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_server_err_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 std::string MoonrakerPrinterAgent::get_user_selected_machine()
@@ -906,7 +907,7 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     selected_machine = dev_id;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
@@ -924,115 +925,96 @@ std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id
            (device_info.port.empty() ? "" : ":" + device_info.port);
 }
 
-int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult MoonrakerPrinterAgent::send(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
 {
-    // Moonraker has no cloud print path; report honestly instead of a false success
-    // (the LAN path goes through start_local_print).
-    (void) params;
-    (void) update_fn;
-    (void) cancel_fn;
-    (void) wait_fn;
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-}
-
-int MoonrakerPrinterAgent::start_local_print_with_record(PrintParams      params,
-                                                         OnUpdateStatusFn update_fn,
-                                                         WasCancelledFn   cancel_fn,
-                                                         OnWaitFn         wait_fn)
-{
-    // No record/cloud variant for Moonraker; the LAN path goes through start_local_print.
-    (void) params;
-    (void) update_fn;
-    (void) cancel_fn;
-    (void) wait_fn;
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-}
-
-int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
-                                                      OnUpdateStatusFn update_fn,
-                                                      WasCancelledFn   cancel_fn,
-                                                      OnWaitFn         wait_fn)
-{
-    (void) wait_fn;
     const ConnectionSettings connection = get_connection_settings();
 
     if (update_fn)
-        update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
+        update_fn({JobStage::Create, 0, _u8L("Preparing...")});
 
-    UploadFile file(params.filename, params, accepts_3mf());
+    UploadFile file(request.local_file, request, accepts_3mf());
     if (!file.ok()) {
-        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        return agent_result_from_code(ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     }
 
     // Upload only, don't start print
-    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), directory,
+    const std::string directory = supports_upload_directories() ? request.target_folder : std::string{};
+    if (!upload_gcode(file.path(), file.upload_name(request.job_name), directory,
                       connection.base_url, connection.api_key, update_fn, cancel_fn)) {
-        return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+        return {AgentError::UploadFailed, ORCA_NETWORK_ERR_SEND_UPLOAD_FAILED};
     }
 
     if (update_fn)
-        update_fn(PrintingStageFinished, 100, _u8L("File uploaded"));
-    return BAMBU_NETWORK_SUCCESS;
+        update_fn({JobStage::Finished, 100, _u8L("File uploaded")});
+    return {};
 }
 
-int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult MoonrakerPrinterAgent::print(const PrintRequest& request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
 {
+    // Moonraker has no cloud, neither to print through nor to record a print.
+    if (request.path != JobPath::Lan)
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+
     const ConnectionSettings connection = get_connection_settings();
     if (update_fn)
-        update_fn(PrintingStageCreate, 0, _u8L("Preparing..."));
+        update_fn({JobStage::Create, 0, _u8L("Preparing...")});
 
     // Check cancellation
     if (cancel_fn && cancel_fn()) {
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
     }
     // Determine the G-code file to upload
-    // params.filename may be .3mf, params.dst_file contains actual G-code
-    std::string gcode_path = params.filename;
-    if (!params.dst_file.empty()) {
-        gcode_path = params.dst_file;
+    // request.local_file may be .3mf, request.stored_file contains actual G-code
+    std::string gcode_path = request.local_file;
+    if (!request.stored_file.empty()) {
+        gcode_path = request.stored_file;
     }
 
     namespace fs = boost::filesystem;
     fs::path source_path(gcode_path);
     if (!fs::exists(source_path)) {
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: G-code file does not exist: " << gcode_path;
-        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        return agent_result_from_code(ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     }
 
-    UploadFile file(gcode_path, params, accepts_3mf());
+    UploadFile file(gcode_path, request, accepts_3mf());
     if (!file.ok()) {
-        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        return agent_result_from_code(ORCA_NETWORK_ERR_FILE_NOT_EXIST);
     }
 
-    const std::string upload_filename = file.upload_name(params.project_name);
-    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
+    const std::string upload_filename = file.upload_name(request.job_name);
+    const std::string directory = supports_upload_directories() ? request.target_folder : std::string{};
 
     // Upload file
     if (update_fn)
-        update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
+        update_fn({JobStage::Upload, 0, _u8L("Uploading G-code...")});
     if (!upload_gcode(file.path(), upload_filename, directory, connection.base_url, connection.api_key, update_fn, cancel_fn)) {
-        return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
+        return {AgentError::UploadFailed, ORCA_NETWORK_ERR_PRINT_UPLOAD_FAILED};
     }
 
     // Check cancellation
     if (cancel_fn && cancel_fn()) {
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CANCELED);
     }
 
     if (update_fn)
-        update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
+        update_fn({JobStage::Sending, 0, _u8L("Starting print...")});
     const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
-    if (!print_uploaded_file(params, remote_path)) {
-        return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
+    if (!print_uploaded_file(request, remote_path)) {
+        return agent_result_from_code(ORCA_NETWORK_ERR_PRINT_START_FAILED);
     }
 
     if (update_fn)
-        update_fn(PrintingStageFinished, 100, _u8L("Print started"));
-    return BAMBU_NETWORK_SUCCESS;
+        update_fn({JobStage::Finished, 100, _u8L("Print started")});
+    return {};
 }
 
-bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
+AgentResult MoonrakerPrinterAgent::print_stored(const PrintRequest& /*request*/, JobProgressFn /*update_fn*/, WasCancelledFn /*cancel_fn*/)
+{
+    return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+bool MoonrakerPrinterAgent::print_uploaded_file(const PrintRequest& /*request*/, const std::string& filename)
 {
     // Let Moonraker handle print startup, including printer-specific preparation.
     const ConnectionSettings connection = get_connection_settings();
@@ -1047,72 +1029,62 @@ bool MoonrakerPrinterAgent::accepts_3mf() const
     return use_3mf != nullptr && use_3mf->value;
 }
 
-int MoonrakerPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
-{
-    // Printing a file straight from the printer's storage is not implemented; say so
-    // instead of reporting success for a no-op.
-    (void) params;
-    (void) update_fn;
-    (void) cancel_fn;
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-}
-
 int MoonrakerPrinterAgent::set_on_ssdp_msg_fn(OnMsgArrivedFn fn)
 {
     {
         std::lock_guard<std::recursive_mutex> lock(state_mutex);
         on_ssdp_msg_fn = fn;
     }
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_on_printer_connected_fn(OnPrinterConnectedFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_printer_connected_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_on_subscribe_failure_fn(GetSubscribeFailureFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_subscribe_failure_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_on_message_fn(OnMessageFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_message_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_on_user_message_fn(OnMessageFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_user_message_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_on_local_connect_fn(OnLocalConnectedFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_local_connect_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     on_local_message_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 {
     std::lock_guard<std::recursive_mutex> lock(state_mutex);
     queue_on_main_fn = fn;
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 void MoonrakerPrinterAgent::commit_slots(bool apply_inline, std::vector<AmsTrayData> trays, std::optional<AmsTrayData> external_spool,
@@ -2564,7 +2536,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
     const auto request = nlohmann::json::parse(json_str, nullptr, false);
     if (request.is_discarded()) {
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Invalid JSON request";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return ORCA_NETWORK_ERR_INVALID_RESULT;
     }
 
     const ConnectionSettings action_connection = get_connection_settings();
@@ -2590,12 +2562,12 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
                 send_gcode_async(action_connection, "SET_PIN PIN=" + name + " VALUE=" + level, {});
             else
                 send_gcode_async(action_connection, "SET_LED LED=" + name + " RED=" + level + " GREEN=" + level + " BLUE=" + level + " WHITE=" + level, {});
-            return BAMBU_NETWORK_SUCCESS;
+            return ORCA_NETWORK_SUCCESS;
         }
         if (no_state) {
             if (node == "chamber_light")
                 return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-            return BAMBU_NETWORK_SUCCESS;
+            return ORCA_NETWORK_SUCCESS;
         }
     }
     if (no_state && request.contains("print") && request["print"].contains("command") &&
@@ -2608,7 +2580,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
                                                  : 0;
             const std::string heater = extruder_idx == 0 ? "extruder" : "extruder" + std::to_string(extruder_idx);
             send_gcode_async(action_connection, "SET_HEATER_TEMPERATURE HEATER=" + heater + " TARGET=" + std::to_string(temp), {});
-            return BAMBU_NETWORK_SUCCESS;
+            return ORCA_NETWORK_SUCCESS;
         }
         if (cmd == "select_extruder") {
             const auto& print = request.at("print");
@@ -2616,7 +2588,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
             if (index == print.end() || !index->is_number_integer() ||
                 index->get<long long>() < 0 ||
                 index->get<long long>() >= MAX_TOOLHEADS)
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+                return ORCA_NETWORK_ERR_INVALID_RESULT;
             const int      toolhead = index->get<int>();
             const uint64_t selected = tool_select_tracker.start();
             dispatch_status(dev_id);
@@ -2628,7 +2600,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
                                  tool_select_tracker.finish(selected, outcome.kind == Outcome::accepted);
                                  dispatch_status(dev_id);
                              });
-            return BAMBU_NETWORK_SUCCESS;
+            return ORCA_NETWORK_SUCCESS;
         }
     }
 
@@ -2713,7 +2685,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     case Kind::invalid:
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: missing or wrong field in " << command_name(request);
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return ORCA_NETWORK_ERR_INVALID_RESULT;
     case Kind::done: break;
     case Kind::refuse: router.deliver(MoonrakerOpcp::reply(request, OPCP_REJECTED, action.reason).dump()); break;
     case Kind::gcode: {
@@ -2782,7 +2754,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         });
         break;
     }
-    return BAMBU_NETWORK_SUCCESS;
+    return ORCA_NETWORK_SUCCESS;
 }
 
 bool MoonrakerPrinterAgent::init_device_info(const PrinterConnectionParams& params)
@@ -4984,7 +4956,7 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
                                          const std::string& directory,
                                          const std::string& base_url,
                                          const std::string& api_key,
-                                         OnUpdateStatusFn   update_fn,
+                                         JobProgressFn   update_fn,
                                          WasCancelledFn     cancel_fn)
 {
     namespace fs = boost::filesystem;
@@ -5054,10 +5026,10 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
                 result = false;
                 return;
             }
-            // Report progress via OnUpdateStatusFn
+            // Report progress via JobProgressFn
             if (update_fn && progress.ultotal > 0) {
                 int percent = static_cast<int>((progress.ulnow * 100) / progress.ultotal);
-                update_fn(PrintingStageUpload, percent, _u8L("Uploading..."));
+                update_fn({JobStage::Upload, percent, _u8L("Uploading...")});
             }
         })
         .perform_sync();
@@ -5114,7 +5086,7 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
 {
     auto is_stale = [&]() { return generation != connect_generation.load(); };
 
-    int         result                 = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
+    int         result                 = ORCA_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     std::string error_msg;
     bool        initial_status_queried = false;
 
@@ -5235,15 +5207,15 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
 #endif
 
         // Success!
-        result = BAMBU_NETWORK_SUCCESS;
+        result = ORCA_NETWORK_SUCCESS;
 
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Connection exception: " << e.what();
         error_msg = std::string("exception: ") + e.what();
-        result    = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
+        result    = ORCA_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     }
 
-    if (result == BAMBU_NETWORK_SUCCESS) {
+    if (result == ORCA_NETWORK_SUCCESS) {
         // Under connect_mutex, so a superseded connection never reports itself connected
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
         if (!is_stale()) {
@@ -5278,7 +5250,7 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
             }
             BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: connect_printer completed - dev_id=" << dev_id;
         }
-    } else if (result != BAMBU_NETWORK_ERR_CANCELED) {
+    } else if (result != ORCA_NETWORK_ERR_CANCELED) {
         // Orca todo: revist here, for now don't send error, this is set current MachineObject to null
         // dispatch_local_connect(ConnectStatusFailed, dev_id, error_msg);
     }

@@ -2,7 +2,7 @@
 #define slic3r_PrinterAgentFileRuntime_hpp_
 
 #include "slic3r/plugin/PythonPluginInterface.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -75,7 +75,7 @@ private:
     mutable std::mutex       mutex;
     bool                     claimed   = false;
     bool                     delivered = false;
-    int                      result    = BAMBU_NETWORK_ERR_CANCELED;
+    int                      result    = ORCA_NETWORK_ERR_CANCELED;
     std::function<void(int)> deliver;
 };
 
@@ -99,7 +99,7 @@ public:
     bool                                          needs_main_dispatcher = false;
 
     std::atomic<bool> cancelled{false};
-    int               cancel_result = BAMBU_NETWORK_ERR_CANCELED;
+    int               cancel_result = ORCA_NETWORK_ERR_CANCELED;
 
     // Dispatcher snapshot taken under the runtime lock when the job is queued.
     std::shared_ptr<PrinterAgentFileDispatcher> dispatcher;
@@ -144,7 +144,7 @@ public:
     // ownership is released on this thread, and their native cancelled completion runs on the
     // worker without invoking Python. An active job checks the flag before and after Python
     // calls. Never blocks waiting for Python to unwind.
-    void cancel(const PluginCapabilityInterface* capability, int result = BAMBU_NETWORK_ERR_CANCELED);
+    void cancel(const PluginCapabilityInterface* capability, int result = ORCA_NETWORK_ERR_CANCELED);
     bool has_active_work(const PluginCapabilityInterface* capability) const;
 
     // Removes the capability's captured dispatcher and cancels any work; used after unload or

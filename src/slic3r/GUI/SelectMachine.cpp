@@ -1,4 +1,5 @@
 #include "SelectMachine.hpp"
+#include "slic3r/Utils/PrintRequest.hpp"
 #include "I18N.hpp"
 
 #include "libslic3r/Utils.hpp"
@@ -1440,22 +1441,16 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
 
     if (filament_result == 0) {
         print_ams_mapping_result(m_ams_mapping_result);
-        std::string ams_array;
-        std::string ams_array2;
-        std::string mapping_info;
-        get_ams_mapping_result(obj_, ams_array, ams_array2, mapping_info);
-        if (ams_array.empty()) {
+        const std::vector<FilamentAssignment> filaments = filament_assignments(obj_);
+        if (filaments.empty()) {
             reset_ams_material();
             if (m_print_type == FROM_NORMAL) {
                 updata_thumbnail_data_after_connected_printer(); // FIX:update cur plate thumbnail
             }
-            BOOST_LOG_TRIVIAL(info) << "ams_mapping_array=[]";
         } else {
             sync_ams_mapping_result(m_ams_mapping_result);
-            BOOST_LOG_TRIVIAL(info) << "ams_mapping_array=" << ams_array;
-            BOOST_LOG_TRIVIAL(info) << "ams_mapping_array2=" << ams_array2;
-            BOOST_LOG_TRIVIAL(info) << "ams_mapping_info=" << mapping_info;
         }
+        BOOST_LOG_TRIVIAL(info) << "filament slots=" << filament_slots_json(filaments);
         return DevMappingUtil::is_valid_mapping_result(obj_, m_ams_mapping_result);
     } else {
         // do not support ams mapping try to use order mapping
@@ -1479,137 +1474,62 @@ std::vector<int> SelectMachineDialog::print_device_tool_map() const
     return m_print_type == FROM_NORMAL ? device_tool_map(wxGetApp().preset_bundle->full_config()) : device_tool_map(m_required_data_config);
 }
 
-bool SelectMachineDialog::get_ams_mapping_result(const MachineObject* obj, std::string &mapping_array_str, std::string& mapping_array_str2, std::string &ams_mapping_info) const
+// One entry per filament of the project, or of the stored file; empty when none has a slot.
+std::vector<FilamentAssignment> SelectMachineDialog::filament_assignments(const MachineObject* obj) const
 {
-    if (m_ams_mapping_result.empty())
-        return false;
+    if (std::all_of(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [](const FilamentInfo& f) { return f.tray_id == -1; }))
+        return {};
 
     // The printer is told the tool that prints each mapped filament (OPCP 06, Per-print
-    // filament mapping). Only slot 0xFF marks an unmapped filament: (255, 0) is tool 0's spool holder.
+    // filament mapping).
     const int              tool_count = obj && obj->GetExtderSystem() ? obj->GetExtderSystem()->GetTotalExtderCount() : 0;
     const std::vector<int> tool_map   = tool_count > 1 ? print_device_tool_map() : std::vector<int>();
-    auto add_opcp_tool = [&](json& item, int filament_id) {
-        if (!obj || item.value("slot_id", 0xff) == 0xff)
-            return;
-        if (const int tool = filament_device_tool(nozzle_display_map(), tool_map, filament_id, tool_count); tool >= 0)
-            item["extruder_id"] = tool;
+    const auto slot_of = [&](const FilamentInfo& mapped) -> std::optional<FilamentSlot> {
+        const int ams_id  = mapped.get_ams_id();
+        const int slot_id = mapped.get_slot_id();
+        if (mapped.tray_id == -1 || ams_id < 0 || slot_id < 0 || slot_id == 0xff)
+            return std::nullopt;
+        FilamentSlot slot{ams_id, slot_id, std::nullopt};
+        if (const int tool = obj ? filament_device_tool(nozzle_display_map(), tool_map, mapped.id, tool_count) : -1; tool >= 0)
+            slot.tool = tool;
+        return slot;
     };
 
-    bool valid_mapping_result = true;
-    int invalid_count = 0;
-    for (int i = 0; i < m_ams_mapping_result.size(); i++) {
-        if (m_ams_mapping_result[i].tray_id == -1) {
-            valid_mapping_result = false;
-            invalid_count++;
-        }
+    if (m_print_type == FROM_SDCARD_VIEW) {
+        std::vector<FilamentAssignment> filaments(m_filaments_map.size());
+        for (const FilamentInfo& mapped : m_ams_mapping_result)
+            if (mapped.id >= 0 && static_cast<size_t>(mapped.id) < filaments.size())
+                filaments[mapped.id].slot = slot_of(mapped);
+        return filaments;
     }
 
-    if (invalid_count == m_ams_mapping_result.size()) {
-        return false;
-    } else {
-        if (m_print_type == FROM_NORMAL) {
-            json mapping_v0_json   = json::array();
-            json mapping_v1_json   = json::array();
-            json mapping_info_json = json::array();
+    PartPlate* plate = wxGetApp().plater() ? wxGetApp().plater()->get_partplate_list().get_curr_plate() : nullptr;
+    if (!plate)
+        BOOST_LOG_TRIVIAL(error) << "filament_assignments: no current plate";
+    const std::vector<int> filament_maps = plate ? plate->get_filament_maps() : std::vector<int>();
 
-            /* get filament maps */
-            std::vector<int> filament_maps;
-            Plater *         plater = wxGetApp().plater();
-            if (plater) {
-                PartPlate *curr_plate = plater->get_partplate_list().get_curr_plate();
-                if (curr_plate) {
-                    filament_maps = curr_plate->get_filament_maps();
-                } else {
-                    BOOST_LOG_TRIVIAL(error) << "get_ams_mapping_result, curr_plate is nullptr";
-                }
-            } else {
-                BOOST_LOG_TRIVIAL(error) << "get_ams_mapping_result, plater is nullptr";
-            }
-
-            for (int i = 0; i < wxGetApp().preset_bundle->filament_presets.size(); i++) {
-                int  tray_id = -1;
-                json mapping_item_v1;
-                mapping_item_v1["ams_id"]  = 0xff;
-                mapping_item_v1["slot_id"] = 0xff;
-                json mapping_item;
-                mapping_item["ams"]          = tray_id;
-                mapping_item["targetColor"]  = "";
-                mapping_item["filamentId"]   = "";
-                mapping_item["filamentType"] = "";
-                for (int k = 0; k < m_ams_mapping_result.size(); k++) {
-                    if (m_ams_mapping_result[k].id == i) {
-                        tray_id                      = m_ams_mapping_result[k].tray_id;
-                        mapping_item["ams"]          = tray_id;
-                        const auto filament = std::find_if(m_filaments.begin(), m_filaments.end(),
-                                                           [i](const FilamentInfo& f) { return f.id == i; });
-                        if (filament != m_filaments.end()) {
-                            mapping_item["filamentType"] = filament->type;
-                            mapping_item["sourceColor"] = filament->color;
-                        }
-                        if (i >= 0 && i < wxGetApp().preset_bundle->filament_presets.size()) {
-                            auto it = wxGetApp().preset_bundle->filaments.find_preset(wxGetApp().preset_bundle->filament_presets[i]);
-                            if (it != nullptr) { mapping_item["filamentId"] = it->filament_id; }
-                        }
-                        /* nozzle id; a generic printer's third and later toolheads have no BBL task id */
-                        if (i >= 0 && i < filament_maps.size()) {
-                            const int task_nozzle_id = convert_filament_map_nozzle_id_to_task_nozzle_id(filament_maps[i]);
-                            if (task_nozzle_id >= 0)
-                                mapping_item["nozzleId"] = task_nozzle_id;
-                        }
-                        // convert #RRGGBB to RRGGBBAA
-                        mapping_item["targetColor"] = m_ams_mapping_result[k].color;
-                        /*new ams mapping data*/
-                        try {
-                            if (m_ams_mapping_result[k].ams_id.empty() || m_ams_mapping_result[k].slot_id.empty()) { // invalid case
-                                mapping_item_v1["ams_id"]  = VIRTUAL_TRAY_MAIN_ID;
-                                mapping_item_v1["slot_id"] = VIRTUAL_TRAY_MAIN_ID;
-                            } else {
-                                mapping_item_v1["ams_id"]  = std::stoi(m_ams_mapping_result[k].ams_id);
-                                mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
-                            }
-                        } catch (...) {}
-                        add_opcp_tool(mapping_item_v1, i);
-                    }
-                }
-                mapping_v0_json.push_back(tray_id);
-                mapping_v1_json.push_back(mapping_item_v1);
-                mapping_info_json.push_back(mapping_item);
-            }
-
-            mapping_array_str  = mapping_v0_json.dump();
-            mapping_array_str2 = mapping_v1_json.dump();
-            ams_mapping_info   = mapping_info_json.dump();
-            return valid_mapping_result;
-        } else if(m_print_type == FROM_SDCARD_VIEW){
-            json mapping_v0_json   = json::array();
-            json mapping_v1_json   = json::array();
-
-            for (int  i = 0; i < m_filaments_map.size(); i++) {
-                int mapping_result = -1;
-                json mapping_item_v1;
-                mapping_item_v1["ams_id"]  = 0xff;
-                mapping_item_v1["slot_id"] = 0xff;
-
-                try {
-                    for (int k = 0; k < m_ams_mapping_result.size(); k++) {
-                        if (m_ams_mapping_result[k].id == i) {
-                            mapping_result = m_ams_mapping_result[k].tray_id;
-                            mapping_item_v1["ams_id"]  = std::stoi(m_ams_mapping_result[k].ams_id);
-                            mapping_item_v1["slot_id"] = std::stoi(m_ams_mapping_result[k].slot_id);
-                            add_opcp_tool(mapping_item_v1, i);
-                        }
-                    }
-                } catch (...) {}
-
-                mapping_v0_json.push_back(mapping_result);
-                mapping_v1_json.push_back(mapping_item_v1);
-                mapping_array_str  = mapping_v0_json.dump();
-                mapping_array_str2 = mapping_v1_json.dump();
-            }
-            return true;
+    PresetBundle&                   presets = *wxGetApp().preset_bundle;
+    std::vector<FilamentAssignment> filaments(presets.filament_presets.size());
+    for (const FilamentInfo& mapped : m_ams_mapping_result) {
+        if (mapped.id < 0 || static_cast<size_t>(mapped.id) >= filaments.size())
+            continue;
+        const size_t        index    = static_cast<size_t>(mapped.id);
+        FilamentAssignment& filament = filaments[index];
+        filament.slot                = slot_of(mapped);
+        filament.target_color        = mapped.color;
+        const auto source = std::find_if(m_filaments.begin(), m_filaments.end(), [&](const FilamentInfo& f) { return f.id == mapped.id; });
+        if (source != m_filaments.end()) {
+            filament.type         = source->type;
+            filament.source_color = source->color;
         }
+        if (const Preset* preset = presets.filaments.find_preset(presets.filament_presets[index]))
+            filament.filament_id = preset->filament_id;
+        // A generic printer's third and later toolheads have no BBL task id.
+        if (index < filament_maps.size())
+            if (const int task_nozzle_id = convert_filament_map_nozzle_id_to_task_nozzle_id(filament_maps[index]); task_nozzle_id >= 0)
+                filament.nozzle_id = task_nozzle_id;
     }
-    return true;
+    return filaments;
 }
 
 bool SelectMachineDialog::build_nozzles_info(std::string& nozzles_info)
@@ -4030,15 +3950,11 @@ void SelectMachineDialog::on_send_print()
     m_status_bar->enable_cancel_button();
 
     // get ams_mapping_result
-    std::string ams_mapping_array;
-    std::string ams_mapping_array2;
-    std::string ams_mapping_info;
-
-    get_ams_mapping_result(obj_, ams_mapping_array,ams_mapping_array2, ams_mapping_info);
+    std::vector<FilamentAssignment> filaments = filament_assignments(obj_);
 
     // The policy lives in FilamentMappingUtils.hpp; this dialog only differs
     // from the multi-device page in how it reports a refusal.
-    switch (prepare_filament_mapping_for_send(obj_, ams_mapping_array2, m_ams_mapping_result,
+    switch (prepare_filament_mapping_for_send(obj_, filaments, m_ams_mapping_result,
                                               m_filament_mapping_manually_changed)) {
     case MappingSendError::unsupported:
         BOOST_LOG_TRIVIAL(warning) << "print_job: connector does not advertise filament_mapping; refusing mapped print";
@@ -4138,9 +4054,7 @@ void SelectMachineDialog::on_send_print()
         }
     }
 
-    m_print_job->task_ams_mapping      = ams_mapping_array;
-    m_print_job->task_ams_mapping2     = ams_mapping_array2;
-    m_print_job->task_ams_mapping_info = ams_mapping_info;
+    m_print_job->task_filaments = std::move(filaments);
     // Print-dispatch nozzle mapping (H2C hotend rack): attach ONLY when a mapping result exists.
     // For every non-rack printer (X1/P1/A1/H2S/H2D) the mapping json is empty, so task_nozzle_mapping
     // stays absent and the print payload is unchanged.

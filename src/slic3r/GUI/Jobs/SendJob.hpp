@@ -43,7 +43,6 @@ public:
     std::string m_dev_ip;
     std::string m_access_code;
     std::string task_bed_type;
-	std::string task_ams_mapping;
 	std::string connection_type;
 
     bool        m_local_use_ssl_for_ftp{true};

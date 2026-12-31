@@ -100,7 +100,7 @@
 #include "Widgets/StaticBox.hpp"
 #include "Widgets/RadioGroup.hpp"
 #include "Shortcuts.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/BBLNetworkVersions.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "NetworkPluginDialog.hpp"
 #include "DownloadProgressDialog.hpp"

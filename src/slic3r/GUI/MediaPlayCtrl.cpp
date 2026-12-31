@@ -549,7 +549,7 @@ void MediaPlayCtrl::Play()
         if (!is_webrtc && printer_agent) {
             boost::unique_lock lock(m_mutex);
             m_tasks.push_back({"<run>", nullptr, [printer_agent, dev_id = m_machine] {
-                                   const int ret = printer_agent->command_start_camera(dev_id);
+                                   const int ret = printer_agent->command_start_camera(dev_id).native_code;
                                    if (ret == 0)
                                        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: the printer started its camera";
                                    else if (ret == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED)

@@ -1,8 +1,11 @@
 #ifndef __BBL_PRINTER_AGENT_HPP__
 #define __BBL_PRINTER_AGENT_HPP__
 
+#include "NetworkTypes.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "PrintRequest.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -102,20 +105,20 @@ public:
     // ========================================================================
 
     // Communication
-    int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
-    int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode) override;
-    int command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode) override;
-    int command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr) override;
-    int command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode) override;
-    int command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode) override;
-    int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
-    int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
-    int command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
+    AgentResult send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_get_auto_nozzle_mapping(std::string dev_id, const nlohmann::json& request, int sequence_id, bool lan_mode) override;
+    AgentResult command_ams_switch_firmware(std::string dev_id, int firmware_idx, int sequence_id, bool lan_mode, nlohmann::json* out_request = nullptr) override;
+    AgentResult command_ack_proceed(std::string dev_id, const nlohmann::json& proceed, bool lan_mode) override;
+    AgentResult command_dont_remind_next_time(std::string dev_id, const nlohmann::json& mqtt_guard_json, bool lan_mode) override;
+    AgentResult command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode) override;
+    AgentResult command_axis_control(std::string dev_id, std::string axis, double unit, double input_val, int speed,
                               bool is_core_xy, bool supports_mqtt_axis_control, int sequence_id, bool lan_mode) override;
     std::string default_lan_username() const override { return "bblp"; }
-    int connect_printer(const PrinterConnectionParams& params) override;
-    int disconnect_printer() override;
-    int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
+    AgentResult connect_printer(const PrinterConnectionParams& params) override;
+    AgentResult disconnect_printer() override;
+    AgentResult send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;
 
     // Certificates
     int check_cert() override;
@@ -127,7 +130,7 @@ public:
 
     // Binding
     int ping_bind(std::string ping_code) override;
-    int bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
+    AgentResult bind_detect(std::string dev_ip, std::string sec_link, detectResult& detect) override;
     int bind(std::string dev_ip, std::string dev_id, std::string dev_model, std::string sec_link, std::string timezone, bool improved, OnUpdateStatusFn update_fn) override;
     int unbind(std::string dev_id) override;
     int request_bind_ticket(std::string* ticket) override;
@@ -153,10 +156,10 @@ public:
     int set_user_selected_machine(std::string dev_id) override;
 
     // Subscriptions
-    int start_subscribe(std::string module) override;
-    int stop_subscribe(std::string module) override;
-    int add_subscribe(std::vector<std::string> dev_list) override;
-    int del_subscribe(std::vector<std::string> dev_list) override;
+    AgentResult start_subscribe(std::string module) override;
+    AgentResult stop_subscribe(std::string module) override;
+    AgentResult add_subscribe(std::vector<std::string> dev_list) override;
+    AgentResult del_subscribe(std::vector<std::string> dev_list) override;
 
     /**
      * Get agent information.
@@ -171,11 +174,9 @@ public:
      }
 
     // Print Job Operations
-    int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult send(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
+    AgentResult print_stored(const PrintRequest& request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -232,11 +233,6 @@ public:
     // and the payload must not be sent.
     int prepare_outgoing_payload(const std::string& dev_id, std::string& json_text) const;
 
-    // Turns the slot numbers of a print start, OPCP slot keys, into the tray ids Bambu's plug-in and
-    // firmware expect. Returns a negative value and leaves `params` unchanged when a slot's tray id
-    // cannot be told from what the printer reported, so that a print never starts from the wrong slot.
-    int prepare_print_mapping(PrintParams& params) const;
-
     // The per-session vendor-to-OPCP translation boundary and its lifecycle entry points.
     std::shared_ptr<BambuToOpcpAdapter> opcp_adapter() const { return m_opcp_adapter; }
     BambuToOpcpAdapter::IngestResult ingest_opcp(const std::string& dev_id, const std::string& transport, std::string json_text,
@@ -261,7 +257,7 @@ public:
 
 private:
     // why: the lan/cloud DECISION stays machine-side; keep this mechanical branch in sync with publish_json.
-    int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos = 0);
+    AgentResult publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos = 0);
 
     struct BblErrorLookupState;
     void install_cloud_message_callback();
@@ -271,6 +267,11 @@ private:
     void install_ssdp_callback();
 
     std::unique_ptr<BblErrorLookupState> m_error_lookup;
+    std::optional<BBL::PrintParams> plugin_params(const PrintRequest& request) const;
+    AgentResult print_over_lan(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn);
+    AgentResult print_over_lan_with_record(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn, OnWaitFn wait_fn);
+    AgentResult print_through_cloud(const PrintRequest& request, const JobProgressFn& progress_fn, const WasCancelledFn& cancel_fn, OnWaitFn wait_fn);
+
     std::shared_ptr<BambuToOpcpAdapter>  m_opcp_adapter;
     std::shared_ptr<CallbackOwnership>   m_callback_ownership;
 };

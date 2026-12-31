@@ -1135,7 +1135,7 @@ namespace Slic3r
             dev_list.push_back(it->first);
             BOOST_LOG_TRIVIAL(trace) << "add_user_subscribe: " << it->first;
         }
-        const int result = m_agent->add_subscribe(dev_list);
+        const int result = m_agent->add_subscribe(dev_list).native_code;
         BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: add_user_subscribe count=" << dev_list.size()
                                 << " result=" << result;
     }
@@ -1150,7 +1150,7 @@ namespace Slic3r
             dev_list.push_back(it->first);
             BOOST_LOG_TRIVIAL(trace) << "del_user_subscribe: " << it->first;
         }
-        const int result = m_agent->del_subscribe(dev_list);
+        const int result = m_agent->del_subscribe(dev_list).native_code;
         BOOST_LOG_TRIVIAL(trace) << "Orca diagnostic: del_user_subscribe count=" << dev_list.size()
                                 << " result=" << result;
     }

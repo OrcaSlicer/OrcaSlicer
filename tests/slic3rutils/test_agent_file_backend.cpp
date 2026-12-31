@@ -5,7 +5,7 @@
 #include <slic3r/GUI/Printer/IPrinterFileBackend.hpp>
 #include <slic3r/GUI/Printer/PrinterFileSystem.h>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
-#include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/AgentResult.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -138,26 +138,26 @@ public:
     std::vector<std::pair<PrinterFileRoot, std::string>> deleted;
     std::vector<DeleteBatchCall>                       delete_batches;
 
-    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+    AgentResult list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
                            PrinterFileListFn callback) override
     {
         last_dev_id = dev_id;
         if (refuse)
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+            return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
         listed.emplace_back(root, path);
         offsets.push_back(offset);
         if (list_defer) {
             pending_list = std::move(callback);
-            return list_return;
+            return agent_result_from_code(list_return);
         }
         const std::vector<PrinterFileEntry>& all = entries(root, path);
         if (offset >= fail_from) {
             callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {}, false);
-            return list_return;
+            return agent_result_from_code(list_return);
         }
         if (page == 0) {
             callback(0, all, truncated);
-            return list_return;
+            return agent_result_from_code(list_return);
         }
         std::size_t from = ignore_offset ? 0 : std::min(offset, all.size());
         if (overlap != 0 && from > 0)
@@ -166,10 +166,10 @@ public:
         using Difference     = std::vector<PrinterFileEntry>::difference_type;
         callback(0, std::vector<PrinterFileEntry>(all.begin() + static_cast<Difference>(from), all.begin() + static_cast<Difference>(to)),
                  to < all.size());
-        return list_return;
+        return agent_result_from_code(list_return);
     }
 
-    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+    AgentResult get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
                                    PrinterFileThumbnailFn callback) override
     {
         last_dev_id = dev_id;
@@ -185,10 +185,10 @@ public:
         }
         if (thumbnail_invoke)
             callback(result, std::move(image));
-        return thumbnail_return;
+        return agent_result_from_code(thumbnail_return);
     }
 
-    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+    AgentResult read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
                           PrinterFileChunkFn chunk, PrinterFileReadFn done) override
     {
         last_dev_id = dev_id;
@@ -197,10 +197,10 @@ public:
         if (read_defer) {
             pending_chunk = std::move(chunk);
             pending_done  = std::move(done);
-            return read_return;
+            return agent_result_from_code(read_return);
         }
         if (!read_invoke)
-            return read_return;
+            return agent_result_from_code(read_return);
         const auto it = contents.find(path);
         const std::string empty;
         const std::string& bytes = it == contents.end() ? empty : it->second;
@@ -211,39 +211,39 @@ public:
                 break;
             if (!chunk(offset, bytes.substr(static_cast<std::size_t>(offset), count))) {
                 done(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-                return read_return;
+                return agent_result_from_code(read_return);
             }
         }
         int result = 0;
         if (const auto r = read_done_results.find(path); r != read_done_results.end())
             result = r->second;
         done(result);
-        return read_return;
+        return agent_result_from_code(read_return);
     }
 
-    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+    AgentResult delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
                             PrinterFileDeleteFn callback) override
     {
         last_dev_id = dev_id;
         deleted.emplace_back(root, path);
         if (!delete_invoke)
-            return delete_return;
+            return agent_result_from_code(delete_return);
         int result = 0;
         if (const auto it = delete_results.find(path); it != delete_results.end())
             result = it->second;
         callback(result);
-        return delete_return;
+        return agent_result_from_code(delete_return);
     }
 
     bool supports_files_batch(const std::string&) const override { return batch; }
 
-    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+    AgentResult delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
                              PrinterFileDeleteBatchFn callback) override
     {
         last_dev_id = dev_id;
         delete_batches.push_back(DeleteBatchCall{root, paths});
         if (delete_batch_dispatch_fail)
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+            return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
         PrinterFileDeleteOutcome outcome;
         outcome.answered = true;
         outcome.result   = 0;
@@ -255,10 +255,10 @@ public:
             outcome.reason = "refused";
         }
         callback(outcome);
-        return delete_batch_return;
+        return agent_result_from_code(delete_batch_return);
     }
 
-    int get_printer_file_metadata(const std::string& dev_id, const std::string& path,
+    AgentResult get_printer_file_metadata(const std::string& dev_id, const std::string& path,
                                   PrinterFileMetadataFn callback) override
     {
         last_dev_id = dev_id;
@@ -268,10 +268,10 @@ public:
             result = it->second;
         if (metadata_invoke)
             callback(result, metadata_for(path));
-        return metadata_return;
+        return agent_result_from_code(metadata_return);
     }
 
-    int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+    AgentResult get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
                                         PrinterFileMetadataBatchFn callback) override
     {
         last_dev_id = dev_id;
@@ -298,7 +298,7 @@ public:
             outcome.results.push_back(extra);
         if (metadata_batch_invoke)
             callback(outcome);
-        return metadata_batch_return;
+        return agent_result_from_code(metadata_batch_return);
     }
 
 private:

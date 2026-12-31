@@ -816,7 +816,7 @@ void LocalTaskManagerPage::refresh_user_device(bool clear)
             mtitem->task_obj = task_state_info;
             mtitem->m_project_name = wxString::FromUTF8(task_state_info->get_task_name());
             mtitem->m_dev_name = wxString::FromUTF8(task_state_info->get_device_name());
-            mtitem->m_dev_id = task_state_info->params().dev_id;
+            mtitem->m_dev_id = task_state_info->request().dev_id;
             mtitem->m_send_time = task_state_info->get_sent_time();
             mtitem->state_local_task = task_state_info->state();
 
@@ -1280,8 +1280,8 @@ void CloudTaskManagerPage::refresh_user_device(bool clear)
             TaskStateInfo task_state_info = it->second;
             MachineObject* machine_obj  = nullptr;
 
-            if (user_machine.count(task_state_info.params().dev_id)) {
-                machine_obj = user_machine[task_state_info.params().dev_id];
+            if (user_machine.count(task_state_info.request().dev_id)) {
+                machine_obj = user_machine[task_state_info.request().dev_id];
             }
 
             MultiTaskItem* mtitem = new MultiTaskItem(m_task_list, machine_obj, 1);
@@ -1289,7 +1289,7 @@ void CloudTaskManagerPage::refresh_user_device(bool clear)
             mtitem->m_job_id = task_state_info.get_job_id();
             mtitem->m_project_name = wxString::FromUTF8(task_state_info.get_task_name());
             mtitem->m_dev_name = wxString::FromUTF8(task_state_info.get_device_name());
-            mtitem->m_dev_id = task_state_info.params().dev_id;
+            mtitem->m_dev_id = task_state_info.request().dev_id;
 
             mtitem->m_send_time = utc_time_to_date(task_state_info.start_time);
 

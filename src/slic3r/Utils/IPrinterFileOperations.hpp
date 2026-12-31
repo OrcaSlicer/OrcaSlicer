@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PrinterAgentErrors.hpp"
+#include "AgentResult.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -119,44 +119,44 @@ public:
      * and from the `offset`-th entry, delivered asynchronously via callback. Agents without a file
      * listing report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
-                                   PrinterFileListFn callback)
+    virtual AgentResult list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                                           PrinterFileListFn callback)
     {
         (void) dev_id; (void) root; (void) path; (void) offset; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
      * Fetch one file's picture, delivered asynchronously via callback: empty for a file without one, and
-     * BAMBU_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without thumbnail support
+     * ORCA_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without thumbnail support
      * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                           PrinterFileThumbnailFn callback)
+    virtual AgentResult get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                                   PrinterFileThumbnailFn callback)
     {
         (void) dev_id; (void) root; (void) path; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
      * Read one file of the printer, `size` bytes as its listing gives, a range at a time.
      * Agents without file transfers report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
-                                  PrinterFileChunkFn chunk, PrinterFileReadFn done)
+    virtual AgentResult read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                                          PrinterFileChunkFn chunk, PrinterFileReadFn done)
     {
         (void) dev_id; (void) root; (void) path; (void) size; (void) chunk; (void) done;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
      * Delete one file of the printer, delivered asynchronously via callback.
      * Agents without file deletion report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
+    virtual AgentResult delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback)
     {
         (void) dev_id; (void) root; (void) path; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
@@ -174,11 +174,11 @@ public:
      * asynchronously via callback. Agents without batch deletion report
      * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
-                                     PrinterFileDeleteBatchFn callback)
+    virtual AgentResult delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                             PrinterFileDeleteBatchFn callback)
     {
         (void) dev_id; (void) root; (void) paths; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
@@ -186,10 +186,10 @@ public:
      * delivered asynchronously via callback. Agents without metadata support
      * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
+    virtual AgentResult get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
@@ -197,23 +197,23 @@ public:
      * delivered asynchronously via callback. Agents without batch metadata report
      * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
-                                                PrinterFileMetadataBatchFn callback)
+    virtual AgentResult get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                                        PrinterFileMetadataBatchFn callback)
     {
         (void) dev_id; (void) root; (void) paths; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
      * Read the file `rel_path` inside the project the printer's running job was started from, such as
      * "Metadata/slice_info.config", delivered asynchronously via callback:
-     * BAMBU_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without it report
+     * ORCA_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without it report
      * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
-    virtual int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
+    virtual AgentResult read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
     {
         (void) dev_id; (void) rel_path; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 
     /**
@@ -221,20 +221,20 @@ public:
      * rename the file `path` to `to`, make the directory `path`, or remove the empty directory `path`.
      * Agents without the command report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, and so does the callback.
      */
-    virtual int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback)
+    virtual AgentResult move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback)
     {
         (void) dev_id; (void) path; (void) to; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
-    virtual int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
+    virtual AgentResult make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
-    virtual int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
+    virtual AgentResult remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
-        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        return agent_result_from_code(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     }
 };
 

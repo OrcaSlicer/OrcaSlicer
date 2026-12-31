@@ -470,6 +470,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/OrientJob.cpp
     GUI/Jobs/OrientJob.hpp
     GUI/Jobs/PlaterWorker.hpp
+    GUI/Jobs/JobErrorText.cpp
+    GUI/Jobs/JobErrorText.hpp
     GUI/Jobs/PrintJob.cpp
     GUI/Jobs/PrintJob.hpp
     GUI/Jobs/ProgressIndicator.hpp
@@ -898,6 +900,9 @@ set(SLIC3R_GUI_SOURCES
     plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp
+    plugin/pluginTypes/printerAgent/PythonPrintParams.cpp
+    plugin/pluginTypes/printerAgent/PythonAgentResult.hpp
+    plugin/pluginTypes/printerAgent/PythonPrintParams.hpp
     plugin/pluginTypes/printerAgent/PrinterAgentPluginCapabilityTrampoline.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.hpp
     plugin/pluginTypes/pages/PagesPluginCapability.cpp
@@ -922,6 +927,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/AstroBox.cpp
     Utils/AstroBox.hpp
     Utils/bambu_networking.hpp
+    Utils/BBLNetworkVersions.hpp
     Utils/Bonjour.cpp
     Utils/Bonjour.hpp
     Utils/MeshInspect.cpp
@@ -974,6 +980,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/json_diff.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
+    Utils/NetworkTypes.hpp
     Utils/NetworkAgent.cpp
     Utils/NetworkAgent.hpp
     Utils/NetworkAgentFactory.hpp
@@ -981,11 +988,18 @@ set(SLIC3R_GUI_SOURCES
     Utils/ICloudServiceAgent.hpp
     Utils/IPrinterAgent.hpp
     Utils/IPrinterFileOperations.hpp
-    Utils/PrinterAgentErrors.hpp
+    Utils/AgentResult.cpp
+    Utils/AgentResult.hpp
+    Utils/BBLResultCodes.cpp
+    Utils/BBLResultCodes.hpp
+    Utils/LanThenCloud.cpp
+    Utils/LanThenCloud.hpp
+    Utils/PrintRequest.cpp
+    Utils/PrintRequest.hpp
+    Utils/BBLPrintRequest.hpp
     Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp
-    Utils/OrcaCloudPrintError.hpp
     Utils/OrcaMqttConnection.cpp
     Utils/OrcaMqttConnection.hpp
     Utils/OPCPCommands.cpp

@@ -1,6 +1,6 @@
 #include "IPrinterFileBackend.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 
 #include <openssl/evp.h>
 
@@ -286,7 +286,7 @@ void list_page(const StatePtr& state, files::RequestId sequence, PrinterFileRoot
                 return;
             }
             answer_listing(state, sequence, root, listing->entries, truncated);
-        });
+        }).native_code;
     if (sent != 0 && !once->exchange(true)) {
         if (offset == 0)
             state->reply(sequence, files::ERROR_PIPE, OwnedBody{files::Listing{}});
@@ -350,7 +350,7 @@ void answer_pictures(const StatePtr& state, files::RequestId sequence,
     };
     const PrinterFileRoot root = state->find(path).root;
     const int sent = state->agent->get_printer_file_thumbnail(state->dev_id, root, path,
-        [complete](int result, std::string image) { complete(result, std::move(image)); });
+        [complete](int result, std::string image) { complete(result, std::move(image)); }).native_code;
     if (sent != 0)
         complete(sent, std::string());
 }
@@ -415,7 +415,7 @@ void request_zip_metadata(const StatePtr& state, files::RequestId sequence, cons
         else
             answer_zip_metadata(state, sequence, metadata);
     };
-    const int sent = state->agent->get_printer_file_metadata_batch(state->dev_id, PrinterFileRoot::GCodes, *pending, finish);
+    const int sent = state->agent->get_printer_file_metadata_batch(state->dev_id, PrinterFileRoot::GCodes, *pending, finish).native_code;
     if (sent != 0) {
         PrinterFileMetadataBatch outcome;
         outcome.request_result = files::ERROR_PIPE;
@@ -463,7 +463,7 @@ void answer_metadata_part(const StatePtr& state, files::RequestId sequence,
             answer_metadata_part(state, sequence, files, index + 1);
     };
     const int sent = state->agent->get_printer_file_metadata(state->dev_id, path,
-        [finish](int result, PrinterFileMetadata meta) { finish(result, std::move(meta)); });
+        [finish](int result, PrinterFileMetadata meta) { finish(result, std::move(meta)); }).native_code;
     if (sent != 0)
         finish(sent, PrinterFileMetadata{});
 }
@@ -488,7 +488,7 @@ void dispatch_fetch_model(const StatePtr& state, files::RequestId sequence, cons
         state->reply(sequence, files::SUCCESS, OwnedBody{std::move(model)});
     };
     const int sent = state->agent->get_printer_file_metadata(state->dev_id, path,
-        [finish](int result, PrinterFileMetadata meta) { finish(result, std::move(meta)); });
+        [finish](int result, PrinterFileMetadata meta) { finish(result, std::move(meta)); }).native_code;
     if (sent != 0)
         finish(sent, PrinterFileMetadata{});
 }
@@ -548,7 +548,7 @@ void dispatch_download(const StatePtr& state, files::RequestId sequence, const f
         state->reply(sequence, files::SUCCESS, OwnedBody{std::move(chunk)});
     };
     const int sent = state->agent->read_printer_file(state->dev_id, file.root, path, file.size, chunk,
-        [done](int result) { done(result); });
+        [done](int result) { done(result); }).native_code;
     if (sent != 0)
         done(files::ERROR_PIPE);
 }
@@ -607,7 +607,7 @@ void delete_next_group(const std::shared_ptr<DeleteBatch>& batch, std::size_t in
         const int result = outcome.failed.empty() && outcome.result == 0 ? files::SUCCESS : files::ERROR_PIPE;
         delete_next_group(batch, index + 1, failure ? failure : result);
     };
-    const int sent = batch->state->agent->delete_printer_files(batch->state->dev_id, group.first, group.second, next);
+    const int sent = batch->state->agent->delete_printer_files(batch->state->dev_id, group.first, group.second, next).native_code;
     if (sent != 0) {
         PrinterFileDeleteOutcome outcome;
         outcome.answered = false;
@@ -657,7 +657,7 @@ void delete_files_sequential(const StatePtr& state, files::RequestId sequence,
     };
     const PrinterFileRoot root = state->find(path).root;
     const int sent = state->agent->delete_printer_file(state->dev_id, root, path,
-        [next](int result) { next(result); });
+        [next](int result) { next(result); }).native_code;
     if (sent != 0)
         next(sent);
 }

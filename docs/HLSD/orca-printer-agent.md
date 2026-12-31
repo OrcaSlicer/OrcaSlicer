@@ -1049,7 +1049,8 @@ A store-only send is the same without the start, and its notice names the file a
 
 ### A Cloud print
 
-A printer selected through the Cloud gets the same file under the same name and the same start command. Only
+OrcaSonar cannot record a LAN print in the Cloud, so a job that would try that first goes through the Cloud at
+once. A printer selected through the Cloud gets the same file under the same name and the same start command. Only
 the way the file travels differs: it goes to the Cloud, and the Printer downloads it from there.
 
 1. **Upload.** `POST /print-jobs/uploads` with the file's name answers a job id, a pre-signed URL and the

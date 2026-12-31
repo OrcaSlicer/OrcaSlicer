@@ -41,9 +41,9 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/ICloudServiceAgent.hpp"
-#include "slic3r/Utils/OrcaCloudPrintError.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "slic3r/Utils/OrcaCloudServiceAgent.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
+#include "slic3r/Utils/NetworkTypes.hpp"
 #include "orca_cloud_test_utils.hpp"
 #include "test_utils.hpp"
 #include <nlohmann/json.hpp>
@@ -534,7 +534,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Refreshing the server connection returns b
     server.set_mode(LoopbackServer::Mode::Silent);
 
     const auto start = std::chrono::steady_clock::now();
-    CHECK(agent->refresh_connection() == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->refresh_connection() == ORCA_NETWORK_SUCCESS);
     // A synchronous check would wait for the request's 30 s timeout.
     CHECK(std::chrono::steady_clock::now() - start < 2s);
 
@@ -588,7 +588,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Stopping the health check cancels the requ
     agent->stop_health_check();
     // Well under the request's 30 s timeout.
     CHECK(std::chrono::steady_clock::now() - start < 5s);
-    CHECK(agent->refresh_connection() == BAMBU_NETWORK_ERR_CANCELED);
+    CHECK(agent->refresh_connection() == ORCA_NETWORK_ERR_CANCELED);
 
     std::lock_guard<std::mutex> lock(log.mutex);
     CHECK(log.connected.empty());
@@ -600,11 +600,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "Connecting to the server reports the resul
 {
     sign_in("test-user");
     server.set_mode(LoopbackServer::Mode::Ok);
-    CHECK(agent->connect_server() == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->connect_server() == ORCA_NETWORK_SUCCESS);
     CHECK(agent->is_server_connected());
 
     server.set_mode(LoopbackServer::Mode::Unavailable);
-    CHECK(agent->connect_server() == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+    CHECK(agent->connect_server() == ORCA_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
     CHECK_FALSE(agent->is_server_connected());
 }
 
@@ -639,7 +639,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "The health check does no token work", "[Or
 
     REQUIRE(start_check(1));
     REQUIRE(log.wait_for_connected(1));
-    CHECK(agent->connect_server() == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->connect_server() == ORCA_NETWORK_SUCCESS);
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 2);
@@ -661,7 +661,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A token request made while start() refresh
                                            {"user_id", "test-user-id"}}.dump());
     server.set_mode(LoopbackServer::Mode::Session);
 
-    REQUIRE(agent->start() == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->start() == ORCA_NETWORK_SUCCESS);
     CHECK(agent->ensure_token_fresh("test"));
     CHECK(agent->get_access_token() == access_token);
 
@@ -699,7 +699,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Deleting a profile succeeds once the cloud
     }));
     server.set_reply(status, body);
 
-    CHECK(agent->delete_setting(PROFILE_ID) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting(PROFILE_ID) == ORCA_NETWORK_SUCCESS);
     const auto requests = server.requests();
     REQUIRE(requests.size() == 1);
     CHECK(boost::starts_with(requests[0].request_line, std::string("DELETE /api/v1/sync/delete?resource=profiles&id=") + PROFILE_ID));
@@ -720,7 +720,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Deleting a profile fails on any other answ
     }));
     server.set_reply(status, body);
 
-    CHECK(agent->delete_setting(PROFILE_ID) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting(PROFILE_ID) != ORCA_NETWORK_SUCCESS);
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "Deleting an id that can't name a cloud profile succeeds without a request", "[OrcaCloudServiceAgent]")
@@ -728,7 +728,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "Deleting an id that can't name a cloud pro
     // A system preset's 16-character id, an older short one, and an empty id.
     const std::string id = GENERATE(as<std::string>{}, "RcBNzytWgwRrwXXz", "OGFSA04", "");
 
-    CHECK(agent->delete_setting(id) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting(id) == ORCA_NETWORK_SUCCESS);
     CHECK(server.requests().empty());
 }
 
@@ -736,7 +736,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A delete that can't reach the server fails
 {
     agent->set_api_base_url(closed_port_url());
 
-    CHECK(agent->delete_setting(PROFILE_ID) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting(PROFILE_ID) != ORCA_NETWORK_SUCCESS);
     CHECK(log.http_errors == std::vector<unsigned>{0});
 }
 
@@ -745,10 +745,10 @@ TEST_CASE_METHOD(HealthCheckFixture, "A delete goes out only while the session b
     sign_in("A");
     server.set_reply("204 No Content", "");
 
-    CHECK(agent->delete_setting_as("B", PROFILE_ID) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting_as("B", PROFILE_ID) != ORCA_NETWORK_SUCCESS);
     CHECK(server.requests().empty());
 
-    CHECK(agent->delete_setting_as("A", PROFILE_ID) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting_as("A", PROFILE_ID) == ORCA_NETWORK_SUCCESS);
     CHECK(server.requests().size() == 1);
 }
 
@@ -762,7 +762,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A delete is not retried after a 401 when t
     agent->set_auth_base_url(auth_server.url());
     server.set_reply("401 Unauthorized", R"({"error":"unauthorized"})");
 
-    CHECK(agent->delete_setting_as("A", PROFILE_ID) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent->delete_setting_as("A", PROFILE_ID) != ORCA_NETWORK_SUCCESS);
     CHECK(server.requests().size() == 1);
     CHECK(agent->get_user_id() == "B");
 }
@@ -953,7 +953,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A session with no saved sync state pulls w
 
     sign_in("user-a");
     server.set_reply("200 OK", R"({"upserts":[],"deletes":[],"next_cursor":0})");
-    REQUIRE(agent->get_setting_list2("", nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_setting_list2("", nullptr, nullptr, nullptr) == ORCA_NETWORK_SUCCESS);
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 1);
@@ -964,7 +964,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A pull answered 304 keeps the sync state i
 {
     sign_in("user-a");
     server.set_reply("304 Not Modified", "");
-    REQUIRE(agent->get_setting_list2("", nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_setting_list2("", nullptr, nullptr, nullptr) == ORCA_NETWORK_SUCCESS);
 
     // Nothing changed, so there is still no cursor and none is written for the next session.
     CHECK(agent->get_sync_state().last_sync_timestamp == 0);
@@ -1088,11 +1088,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print upload names the file and pu
     };
     server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_SUCCESS);
     CHECK(job_id == "job-1");
-    CHECK(error.code == 0);
+    CHECK_FALSE(result.cloud.has_value());
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 2);
@@ -1106,7 +1106,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print upload names the file and pu
     CHECK(requests[1].body == GCODE_BODY);
 }
 
-TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cloud's code and message", "[OrcaCloudServiceAgent]")
+TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cloud's code", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");
     const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
@@ -1119,14 +1119,30 @@ TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cl
     }));
     server.set_reply(status, body);
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(error.name == expected_name);
-    CHECK(error.code == expected_code);
-    CHECK(error.message == expected_message);
-    CHECK(error.http_code == expected_http);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == expected_name);
+    CHECK(result.cloud->code == expected_code);
+    CHECK(result.cloud->http_status == expected_http);
     CHECK(server.requests().size() == 1);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A file that the Cloud's storage refuses is a failed upload with the storage's HTTP status", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+    const nlohmann::json upload = {{"job_id", "job-1"}, {"upload_url", server.url() + "/upload?sig=x"}};
+    server.set_replies({{"200 OK", upload.dump()}, {"403 Forbidden", ""}});
+
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.error == AgentError::UploadFailed);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->http_status == 403);
+    CHECK(result.cloud->code == 0);
+    CHECK(job_id.empty());
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "A cloud print request that never reaches the server is a connection failure", "[OrcaCloudServiceAgent]")
@@ -1135,11 +1151,10 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print request that never reaches t
     const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
     agent->set_api_base_url(closed_port_url());
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_CONNECT_FAILED);
-    CHECK(error.code == 0);
-    CHECK(error.http_code == 0);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_CONNECT_FAILED);
+    CHECK_FALSE(result.cloud.has_value());
     CHECK(server.requests().empty());
 }
 
@@ -1156,11 +1171,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "An unavailable pre-signed upload falls bac
         {"200 OK", R"({"job_id":"job-fallback","filename":"My cube.gcode","size":28})"},
     });
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_SUCCESS);
     CHECK(job_id == "job-fallback");
-    CHECK(error.code == 0);
+    CHECK_FALSE(result.cloud.has_value());
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 2);
@@ -1186,9 +1201,9 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud sliced project uploads as a .gcode
     };
     server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_SUCCESS);
     CHECK(job_id == "job-1");
     {
         const auto requests = server.requests();
@@ -1204,7 +1219,8 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud sliced project uploads as a .gcode
         {"200 OK", R"({"job_id":"job-project","filename":"Cube.gcode.3mf","size":17})"},
     });
     job_id.clear();
-    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    const AgentResult again = agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr);
+    CHECK(again.native_code == ORCA_NETWORK_SUCCESS);
     CHECK(job_id == "job-project");
 
     const auto requests = server.requests();
@@ -1224,17 +1240,15 @@ TEST_CASE_METHOD(HealthCheckFixture, "A print file over the Cloud's size limit i
     { fs::ofstream out(oversized); }
     fs::resize_file(oversized, 209715201); // one byte over the 200 MiB limit
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", oversized.string(), "Oversized.gcode", &job_id, nullptr, nullptr, &error) ==
-          BAMBU_NETWORK_ERR_FILE_OVER_SIZE);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", oversized.string(), "Oversized.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_FILE_OVER_SIZE);
     CHECK(job_id.empty());
-    CHECK(error.code == 0);
-    CHECK(error.http_code == 0);
+    CHECK_FALSE(result.cloud.has_value());
     CHECK(server.requests().empty());
 }
 
-TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the Cloud's code and message", "[OrcaCloudServiceAgent]")
+TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the Cloud's code", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");
     const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
@@ -1244,14 +1258,14 @@ TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the
         {"413 Payload Too Large", R"({"error":{"code":"PAYLOAD_TOO_LARGE","message":"the uploaded G-code is over 200 MiB"}})"},
     });
 
-    std::string       job_id = "unchanged";
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    std::string job_id = "unchanged";
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(job_id == "unchanged");
-    CHECK(error.name == "PAYLOAD_TOO_LARGE");
-    CHECK(error.code == 0);
-    CHECK(error.message == "the uploaded G-code is over 200 MiB");
-    CHECK(error.http_code == 413);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == "PAYLOAD_TOO_LARGE");
+    CHECK(result.cloud->code == 0);
+    CHECK(result.cloud->http_status == 413);
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job starts nothing and returns the command's sequence_id", "[OrcaCloudServiceAgent]")
@@ -1259,11 +1273,10 @@ TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job starts nothing a
     sign_in("A");
     server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode.3mf","size":28})");
 
-    CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode.3mf", &sequence_id, &error) == BAMBU_NETWORK_SUCCESS);
-    CHECK(error.code == 0);
-    CHECK(error.name.empty());
+    std::string sequence_id;
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode.3mf", &sequence_id);
+    CHECK(result.native_code == ORCA_NETWORK_SUCCESS);
+    CHECK_FALSE(result.cloud.has_value());
     CHECK(sequence_id == "2004211337");
 
     const auto requests = server.requests();
@@ -1287,13 +1300,12 @@ TEST_CASE_METHOD(HealthCheckFixture, "The Cloud must accept a store and name its
         R"(not json)");
     server.set_reply("200 OK", body);
 
-    CloudRequestError error;
-    std::string       sequence_id = "stale";
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    std::string sequence_id = "stale";
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(sequence_id.empty());
     // A malformed success is not an HTTP refusal; the caller gets the generic send text.
-    CHECK(error.code == 0);
-    CHECK(error.http_code == 0);
+    CHECK_FALSE(result.cloud.has_value());
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job reports a 409 as a print-job outcome, not a preset conflict", "[OrcaCloudServiceAgent]")
@@ -1302,12 +1314,12 @@ TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job reports a 409 as
     const std::string name = GENERATE(as<std::string>{}, "PRINT_JOB_REPLACED", "PROJECT_FILE_UNSUPPORTED", "CONNECTOR_OFFLINE");
     server.set_reply("409 Conflict", nlohmann::json{{"error", {{"code", name}, {"message", "refused"}}}}.dump());
 
-    CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(error.name == name);
-    CHECK(error.message == "refused");
-    CHECK(error.http_code == 409);
+    std::string sequence_id;
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == name);
+    CHECK(result.cloud->http_status == 409);
     // The generic HTTP-error callback would show this as a preset sync conflict.
     CHECK(log.http_errors.empty());
 }
@@ -1318,7 +1330,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud command answered 409 reports its O
     server.set_reply("409 Conflict", R"({"error":{"code":2264940555,"message":"the printer has no cloud session"}})");
 
     CloudRequestError error;
-    CHECK(agent->send_printer_command("dev-1", R"({"print":{"command":"pause"}})", &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    CHECK(agent->send_printer_command("dev-1", R"({"print":{"command":"pause"}})", &error) == ORCA_NETWORK_ERR_INVALID_RESULT);
     CHECK(error.code == 2264940555u);
     CHECK(error.message == "the printer has no cloud session");
     CHECK(error.http_code == 409);
@@ -1349,13 +1361,13 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print-job failure reports only a c
 
     server.set_reply("400 Bad Request", reply);
 
-    CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(error.name == expected_name);
-    CHECK(error.code == expected_code);
-    CHECK(error.message == expected_message);
-    CHECK(error.http_code == 400);
+    std::string sequence_id;
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id);
+    CHECK(result.native_code == ORCA_NETWORK_ERR_INVALID_RESULT);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == expected_name);
+    CHECK(result.cloud->code == expected_code);
+    CHECK(result.cloud->http_status == 400);
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from the relay, not the status checkpoint", "[OrcaCloudServiceAgent]")
@@ -1377,7 +1389,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
 
     unsigned int http_code = 0;
     std::string  body;
-    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == ORCA_NETWORK_SUCCESS);
     CHECK(http_code == 200);
 
     std::map<std::string, nlohmann::json> by_id;
@@ -1413,7 +1425,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation comes
 
     unsigned int http_code = 0;
     std::string  body;
-    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == ORCA_NETWORK_SUCCESS);
     CHECK(http_code == 200);
 
     bool flip_horizontal = false;
@@ -1447,7 +1459,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation clear
 
     unsigned int http_code = 0;
     std::string  body;
-    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == ORCA_NETWORK_SUCCESS);
     bool flip_horizontal = false;
     bool flip_vertical   = false;
     int  rotation        = 0;
@@ -1464,7 +1476,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation clear
              "status_snapshot": {"status": {"connection": {"state": "online"}}}}
         ]
     })");
-    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == ORCA_NETWORK_SUCCESS);
     CHECK_FALSE(agent->printer_camera_orientation("printer-1", flip_horizontal, flip_vertical, rotation));
 
     // The printer's own status endpoint also fills the orientation.
@@ -1499,7 +1511,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model
 
     unsigned int http_code = 0;
     std::string  body;
-    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == ORCA_NETWORK_SUCCESS);
 
     std::map<std::string, std::string> model_of;
     const nlohmann::json               devices = nlohmann::json::parse(body)["devices"];
@@ -1512,62 +1524,4 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model
                           {"name-only", "(none)"},
                           {"neither", "(none)"},
                       });
-}
-
-TEST_CASE("An Orca Cloud print error marker round-trips the full unsigned code", "[OrcaCloudServiceAgent]")
-{
-    const std::string encoded = OrcaCloudPrintError::encode(0x80004005u, 409);
-    CHECK(encoded == "orca-cloud-opcp:v1:code=80004005;status=409");
-
-    const auto marked = OrcaCloudPrintError::parse(encoded);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0x80004005u);
-    CHECK(marked->http_status == 409);
-}
-
-TEST_CASE("An Orca Cloud print error marker can carry only an HTTP status", "[OrcaCloudServiceAgent]")
-{
-    const std::string encoded = OrcaCloudPrintError::encode(0, 503);
-    CHECK(encoded == "orca-cloud-opcp:v1:code=00000000;status=503");
-
-    const auto marked = OrcaCloudPrintError::parse(encoded);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0);
-    CHECK(marked->http_status == 503);
-}
-
-TEST_CASE("An Orca Cloud print error marker carries the Cloud's code word", "[OrcaCloudServiceAgent]")
-{
-    const std::string encoded = OrcaCloudPrintError::encode(0, 409, "PRINT_JOB_REPLACED");
-    CHECK(encoded == "orca-cloud-opcp:v1:code=00000000;status=409;name=PRINT_JOB_REPLACED");
-
-    const auto marked = OrcaCloudPrintError::parse(encoded);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0);
-    CHECK(marked->http_status == 409);
-    CHECK(marked->name == "PRINT_JOB_REPLACED");
-
-    // Anything but a code word is left out, so the marker keeps its exact form.
-    CHECK(OrcaCloudPrintError::encode(0, 409, "no; such=word") == OrcaCloudPrintError::encode(0, 409));
-}
-
-TEST_CASE("Only an exact Orca Cloud print error marker is parsed", "[OrcaCloudServiceAgent]")
-{
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409;name=").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409;name=lower").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;name=BUSY;status=409").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("Print started").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400;status=409").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400G;status=409").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400a;status=409").has_value()); // encoder emits uppercase
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=40x").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409x").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=1000").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=000").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=00000000;status=0").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409 ").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("vendor: code=80004005;status=409").has_value());
 }
