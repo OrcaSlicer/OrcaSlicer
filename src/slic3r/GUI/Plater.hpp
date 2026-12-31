@@ -446,7 +446,8 @@ public:
     int new_project(Ops::Prompts prompts = Ops::Prompts::Ask, bool silent = false, const wxString& project_name = wxString(),
                     bool reload_presets = true);
     // BBS: save & backup
-    // True when the project was replaced and the file loaded; false when it was cancelled or loaded nothing.
+    // True when the project was replaced and the file loaded (objects, a Design-tab model, or a sliced .gcode.3mf
+    // shown in Preview); false when it was cancelled or loaded nothing.
     // `replaced`, when given, tells whether the current project was closed: a false return with it set means the
     // load failed after the current project was already gone.
     bool load_project(wxString const & filename = "", wxString const & originfile = "-", bool* replaced = nullptr);

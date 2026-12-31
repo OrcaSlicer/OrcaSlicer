@@ -17042,7 +17042,9 @@ bool Plater::load_project(wxString const& filename2,
     sidebar().set_flushing_volume_warning(has_modify);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
-    return loaded;
+    // A sliced .gcode.3mf has no objects but opens in Preview: load_files() sets m_exported_file only once its G-code
+    // has loaded, after replace_project() cleared it.
+    return loaded || m_exported_file;
 }
 
 // BBS: save logic
