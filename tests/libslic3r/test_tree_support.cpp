@@ -1531,6 +1531,59 @@ TEST_CASE("Organic trees near the bed move no farther a layer than their walls p
     CHECK(settings(0.2, 0.42, 90.).foot_move_increase() == 0);
 }
 
+TEST_CASE("Organic branches lean by the branch angle and what their radius grows by a layer", "[TreeSupport][Radius]")
+{
+    using namespace Slic3r;
+    using namespace Slic3r::TreeSupport3D;
+    // The settings at a layer height, a line width, a branch angle and a tip diameter, with branches 1 mm across that
+    // widen by 5 degrees below their tips and more on the foot layers over the bed.
+    const LayerIndex foot = 10;
+    const auto settings = [](const double layer, const double line, const double angle, const double tip) {
+        TreeSupportSettings result{};
+        result.support_line_width               = scaled<coord_t>(line);
+        result.maximum_move_distance            = angle < 90. ?
+            coord_t(std::tan(angle * M_PI / 180.) * scaled<double>(layer)) : std::numeric_limits<coord_t>::max();
+        result.branch_radius                    = scaled<coord_t>(0.5);
+        result.min_radius                       = scaled<coord_t>(tip / 2.);
+        result.tip_layers                       = size_t(std::max(1., 0.5 / layer));
+        result.branch_radius_increase_per_layer = std::tan(5. * M_PI / 180.) * scaled<double>(layer);
+        result.bp_radius_increase_per_layer     = 0.8 * scaled<double>(layer);
+        result.layer_start_bp_radius            = foot;
+        return result;
+    };
+    const auto lean = [](const TreeSupportSettings &from, const LayerIndex layer) {
+        return unscaled<double>(from.branch_lean(layer));
+    };
+    const double move = 0.02 * std::tan(40. * M_PI / 180.);
+    // The tip widens from 0.5 to 1 mm over 25 layers of 0.02 mm, a hundredth of a millimetre of the radius a layer.
+    const TreeSupportSettings fine = settings(0.02, 0.22, 40., 0.5);
+    CHECK_THAT(lean(fine, foot), Catch::Matchers::WithinAbs(move + 0.01, 1e-5));
+    // As wide as the branch, the tip does not widen, and the branch below it does by its own angle.
+    const TreeSupportSettings straight = settings(0.02, 0.22, 40., 1.);
+    CHECK_THAT(lean(straight, foot), Catch::Matchers::WithinAbs(move + 0.02 * std::tan(5. * M_PI / 180.), 1e-5));
+    // Where a foot may widen, a branch leans by its growth as well.
+    for (const LayerIndex layer : { 0, 9 }) {
+        CAPTURE(layer);
+        CHECK_THAT(lean(fine, layer), Catch::Matchers::WithinAbs(move + 0.01 + 0.016, 1e-5));
+    }
+    // Nowhere does the radius grow by more a layer than what the lean leaves for it.
+    for (const TreeSupportSettings &tree : { fine, straight })
+        for (size_t layer = 0; layer < 60; ++ layer) {
+            CAPTURE(layer);
+            const coord_t growth = tree.getRadius(layer + 1) - tree.getRadius(layer);
+            CHECK(growth <= tree.branch_lean(foot) - tree.maximum_move_distance + 1);
+        }
+    // Layers 0.2 mm and lines 0.42 mm: no more than half a line, or the branch angle where that moves a branch by more.
+    for (const LayerIndex layer : { LayerIndex(0), foot }) {
+        CAPTURE(layer);
+        CHECK(settings(0.2, 0.42, 40., 0.5).branch_lean(layer) == scaled<coord_t>(0.21));
+        for (const double angle : { 70., 90. }) {
+            const TreeSupportSettings steep = settings(0.2, 0.42, angle, 0.5);
+            CHECK(steep.branch_lean(layer) == steep.maximum_move_distance);
+        }
+    }
+}
+
 // A tree is not given a base wider than it is tall, as in PrusaSlicer.
 TEST_CASE("Organic base cone of a short tree is limited by its height", "[TreeSupport][Radius]")
 {
@@ -3734,11 +3787,13 @@ TEST_CASE("Organic bodies widen going up by half a line a layer at most", "[Tree
     // layer, another body beside the model top it may stand on, one with a sliver narrower than a line below the room,
     // an island in the air from layer 6, which a crumb check is for, and a body left room by 1 mm on two sides at its
     // corner. A branch angle moving a branch by less than half a line a layer limits the body over the model top where
-    // it may not stand on it.
+    // it may not stand on it, and so does what the branches lean where that is more, here on the lower layers, but none
+    // over half a line.
     const bool   model_roots = GENERATE(false, true);
     const double move        = GENERATE(0.11, 0.05);
-    CAPTURE(model_roots, move);
-    const size_t num_layers = 12, jump = 4;
+    const double branch_lean = GENERATE(0., 0.03, 0.08, 0.2);
+    CAPTURE(model_roots, move, branch_lean);
+    const size_t num_layers = 12, jump = 4, straight_from = 8;
     const double step = 0.11, line_width = 0.22;
     std::vector<SupportGeneratorLayer> storage(num_layers);
     std::vector<Polygons> roofs(num_layers + 1), model(num_layers + 1);
@@ -3759,7 +3814,9 @@ TEST_CASE("Organic bodies widen going up by half a line a layer at most", "[Tree
         bodies[i] = &layer;
     }
     model[jump - 1] = { rect(10., 2., 14., 3.) };
-    organic_limit_body_growth(bodies, roofs, model, model_roots, scaled<coord_t>(line_width), scaled<coord_t>(move));
+    organic_limit_body_growth(bodies, roofs, model, model_roots, scaled<coord_t>(line_width), scaled<coord_t>(move),
+        true, {}, {}, {}, {}, {},
+        [branch_lean](const size_t i) { return scaled<coord_t>(i < straight_from ? branch_lean : 0.); });
     for (size_t i = 0; i < num_layers; ++ i) {
         CAPTURE(i);
         const Polygons &body = storage[i].polygons;
@@ -3769,9 +3826,14 @@ TEST_CASE("Organic bodies widen going up by half a line a layer at most", "[Tree
         CHECK_FALSE(contains(body, Point::new_scale(2., edge + 0.01)));
         // The branch leans within the step.
         CHECK(contains(body, Point::new_scale(7.99 + 0.05 * double(i), 1.)));
-        // Over the model top a body stands on it where it may, and widens by the branch angle where it may not.
+        // Over the model top a body stands on it where it may, and widens as the branches lean where it may not.
         if (i >= jump) {
-            const double over_model = model_roots ? 3. : 2. + move * double(i + 1 - jump);
+            double over_model = 3.;
+            if (! model_roots) {
+                over_model = 2.;
+                for (size_t k = jump; k <= i; ++ k)
+                    over_model += std::min(step, std::max(move, k < straight_from ? branch_lean : 0.));
+            }
             CHECK(contains(body, Point::new_scale(12., over_model - 0.01)));
             CHECK_FALSE(contains(body, Point::new_scale(12., over_model + 0.01)));
         }

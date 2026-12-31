@@ -4765,30 +4765,30 @@ static Polygons organic_close_cracks(Polygons parts, const Polygons &standing, c
 }
 
 // A wall prints over the wall below it by half a line at most, as a wall leaning more curls up at fine layers, and a
-// branch moves by the branch angle. The bodies keep their distance from the model on each layer alone, so where the
-// model narrows going up, a body would move into the room it leaves at once, by any distance, its walls standing on
-// nothing over the model or the gap around it. Going up, each body standing on the layer below keeps within a step of
-// what it stands on there, which the walls then reach a step a layer. A part of a body narrower than a line prints no
-// wall, a bead along its middle at most, see organic_body_middles(), which a body standing on it reaches from only as
-// told at limit below. Half a 0.22 mm line a layer is 80 degrees from the vertical at 0.02 mm layers, where walls so
-// stacked lean out over nothing: over the room the model leaves, where the support may not rest on it, a body widens by
-// the branch angle only, as the trees lean. Elsewhere it keeps half a line, as the branches of a tree splitting going
-// up move apart by more than the branch angle, and cut, would leave their tops in the air. Where the support may rest
-// on the model, a body stands on the model under it, see organic_model_under(), where model_under gives it: the model
-// of the collision holds the gaps around the model and the support blockers, which hold nothing up. Where it may not
-// rest on the model, a part over the room it leaves touching neither the layer below nor its roofs stands on nothing,
-// as the bottom of a branch the model cut short does, and so does all that stands on it alone up to where it joins a
-// body standing on something. That is dropped, as the paths would leave it out layer by layer up to there, see
-// remove_floating_support_crumbs(), and print the layer that joins it over nothing. A column of such parts holding a
-// roof of its own, or the model over it with no interface between, or with a top a roof beside it widens to, or going
-// on up past the layers checked, is kept. In a hollow body standing on the layer below, a crack narrower than a line,
-// most of it beside what the limit cut off and over what the layer below prints, is closed up to where it ends going
-// up, see organic_close_cracks().
+// branch leans by TreeSupportSettings::branch_lean(). The bodies keep their distance from the model on each layer
+// alone, so where the model narrows going up, a body would move into the room it leaves at once, by any distance, its
+// walls standing on nothing over the model or the gap around it. Going up, each body standing on the layer below keeps
+// within a step of what it stands on there, which the walls then reach a step a layer. A part of a body narrower than a
+// line prints no wall, a bead along its middle at most, see organic_body_middles(), which a body standing on it reaches
+// from only as told at limit below. Half a 0.22 mm line a layer is 80 degrees from the vertical at 0.02 mm layers,
+// where walls so stacked lean out over nothing: over the room the model leaves, where the support may not rest on it, a
+// body widens only by lean, as far as the branches lean: by less, a leaning branch would lose the leading side of its
+// body layer by layer. Elsewhere it keeps half a line, as the branches of a tree splitting going up move apart by more
+// than that, and cut, would leave their tops in the air. Where the support may rest on the model, a body stands on the
+// model under it, see organic_model_under(), where model_under gives it: the model of the collision holds the gaps
+// around the model and the support blockers, which hold nothing up. Where it may not rest on the model, a part over the
+// room it leaves touching neither the layer below nor its roofs stands on nothing, as the bottom of a branch the model
+// cut short does, and so does all that stands on it alone up to where it joins a body standing on something. That is
+// dropped, as the paths would leave it out layer by layer up to there, see remove_floating_support_crumbs(), and print
+// the layer that joins it over nothing. A column of such parts holding a roof of its own, or the model over it with no
+// interface between, or with a top a roof beside it widens to, or going on up past the layers checked, is kept. In a
+// hollow body standing on the layer below, a crack narrower than a line, most of it beside what the limit cut off and
+// over what the layer below prints, is closed up to where it ends going up, see organic_close_cracks().
 void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const bool on_model, const coord_t line_width, const coord_t move,
     const bool hollow, const std::vector<Polygons> &model_near, const std::function<void()> &throw_on_cancel,
     const std::function<Polygons(size_t, const BoundingBox &)> &model_under, const std::function<void(size_t)> &before,
-    const std::function<void(size_t)> &after)
+    const std::function<void(size_t)> &after, const std::function<coord_t(size_t)> &lean)
 {
     assert(bodies.size() == roofs.size() && bodies.size() == model.size());
     assert(model_near.empty() || model_near.size() == model.size());
@@ -4860,6 +4860,8 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
             }
             NearPolygons near;
             near.append(std::move(ground));
+            // How far a body of this layer widens over the room the model leaves.
+            const coord_t room_step = lean ? std::max(lean(i), move) : move;
             // Round: a mitered corner would reach out by up to three steps. A body standing on a column kept, or on a
             // part standing on nothing and a strip, reaches from what of the layer below prints a bead as well: a strip
             // at least half a line wide in a hollow body, see organic_body_middles(), which the footing leaves out with
@@ -4868,13 +4870,13 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
                 const bool     wider = strips && hollow;
                 const Polygons from  = wider ?
                     union_(near.polygons, organic_printed(below->polygons, 0.25f * float(line_width))) : near.polygons;
-                const Polygons over = move < step ?
+                const Polygons over = room_step < step ?
                     ClipperUtils::clip_clipper_polygons_with_subject_bbox(shadow, get_extents(parts)) : Polygons();
                 Polygons       reach, too_far;
                 tbb::parallel_invoke([&] { reach = ground_reach && ! wider ? *ground_reach : step_out(from); },
                     [&] {
                         if (! over.empty())
-                            too_far = diff(over, offset(from, float(move), jtRound, scaled<double>(0.005)));
+                            too_far = diff(over, offset(from, float(room_step), jtRound, scaled<double>(0.005)));
                     });
                 return intersection(parts, over.empty() ? reach : diff(reach, too_far));
             };
@@ -5196,7 +5198,8 @@ void organic_limit_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::v
     const std::vector<Polygons> &model, const bool on_model, const coord_t line_width, const coord_t move,
     const coord_t step, const coord_t first_layer_expansion, const std::vector<Polygons> &model_near,
     const std::function<void()> &throw_on_cancel,
-    const std::function<Polygons(size_t, const BoundingBox &)> &model_under, OrganicWholeBodies *whole)
+    const std::function<Polygons(size_t, const BoundingBox &)> &model_under, OrganicWholeBodies *whole,
+    const std::function<coord_t(size_t)> &lean)
 {
     const coord_t                     whole_move = organic_whole_move(move, line_width);
     std::optional<OrganicWholeBodies> here;
@@ -5215,7 +5218,7 @@ void organic_limit_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::v
         next = i + 1;
     };
     organic_limit_body_growth(bodies, roofs, model, on_model, line_width, move, true, model_near, throw_on_cancel,
-        model_under, ground, narrow);
+        model_under, ground, narrow, lean);
     while (next < bodies.size()) {
         if (throw_on_cancel)
             throw_on_cancel();
@@ -8813,12 +8816,13 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                 const bool flange = volumes.m_belt_floor.empty() && slicing_params.raft_layers() == 0 &&
                     ! print_object.layers().empty();
                 // The model of the first layer, the gap the flange keeps from it, and how far going up the layers above
-                // come nearer to the model again, see organic_keep_off_first_layer_gap().
+                // come nearer to the model again, see organic_keep_off_first_layer_gap(): as fast as the limit of the
+                // growth lets a body follow on any layer, so without the lean near the bed.
                 const Polygons first_model = flange ? to_polygons(print_object.layers().front()->lslices) : Polygons();
                 const coord_t  first_gap   = flange ? scaled<coord_t>(support_params.gap_xy_first_layer) : 0;
                 const coord_t  gap_rate    = config.support_rests_on_model ?
                     std::max(config.support_line_width / 2, config.maximum_move_distance) :
-                    config.maximum_move_distance;
+                    config.branch_lean(config.layer_start_bp_radius);
                 // The holes are filled beside the roofs, and the bodies kept whole follow going down, but for the
                 // lowest layers, which wait for the gap of the first one.
                 std::optional<OrganicWholeBodies> whole;
@@ -8922,17 +8926,18 @@ static void generate_support_areas(Print &print, TreeSupport* tree_support, cons
                 if (volumes.m_belt_floor.empty()) {
                     const std::vector<Polygons> &near_model =
                         config.support_rests_on_model ? no_model_near : model_near_of;
+                    const auto lean = [&config](const size_t i) { return config.branch_lean(LayerIndex(i)); };
                     if (hollow) {
                         organic_limit_hollow_bodies(bodies, roofs, model_of, config.support_rests_on_model,
                             config.support_line_width, config.maximum_move_distance,
                             organic_wall_step(config.layer_height, config.support_line_width,
                                 config.maximum_move_distance),
-                            first_layer_expansion, near_model, throw_on_cancel, model_under, &*whole);
+                            first_layer_expansion, near_model, throw_on_cancel, model_under, &*whole, lean);
                         whole.reset();
                     } else
                         organic_limit_body_growth(bodies, roofs, model_of, config.support_rests_on_model,
                             config.support_line_width, config.maximum_move_distance, false, near_model,
-                            throw_on_cancel, model_under);
+                            throw_on_cancel, model_under, {}, {}, lean);
                 }
                 throw_on_cancel();
                 // Where the bodies print in the place of the contacts.

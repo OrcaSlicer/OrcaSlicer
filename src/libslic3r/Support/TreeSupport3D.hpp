@@ -533,17 +533,18 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
 
 // Keep each body that stands on the layer below within half a line_width, or move where that is more, of what it stands
 // on there going up: the body below but its parts narrower than line_width, the roofs, and the model where the support
-// may rest on it, on_model: model_under of that layer where it is set, see organic_model_under(), else its model.
-// Where it may not, over the model of any layer below within move. A body standing on none of
-// them is left as it is, but where the support may not rest on the model, a part over the model of a layer below
-// touching neither the layer below nor its roofs is dropped with all that stands on it alone, unless that holds a roof
-// of its own or the model over it, or goes on up past the layers of bodies. A body over such a part and a strip of the
-// layer below reaches from the strip where it prints a bead, half a line wide at least, in a hollow body only. In a
-// hollow body standing on the layer below, a crack narrower than line_width, most of it within half of it of what the
-// limit cuts off and over what the layer below prints, is closed, off the model and the roofs of the layer, and so is a
-// crack going up that overlaps one closed on the layer below, cut or not. Only a crack with a part printing a bead on
-// one side of it alone is closed, see organic_close_cracks(). bodies, roofs and model hold their layers as for
-// organic_widen_bodies_under_roofs().
+// may rest on it, on_model: model_under of that layer where it is set, see organic_model_under(), else its model. Where
+// it may not, over the model of any layer below within move, or within lean of the layer, if set, where that is more:
+// how far the branches lean from it to the layer below, see TreeSupportSettings::branch_lean(). That is no farther than
+// elsewhere. A body standing on none of them is left as it is, but where the support may not rest on the model, a part
+// over the model of a layer below touching neither the layer below nor its roofs is dropped with all that stands on it
+// alone, unless that holds a roof of its own or the model over it, or goes on up past the layers of bodies. A body over
+// such a part and a strip of the layer below reaches from the strip where it prints a bead, half a line wide at least,
+// in a hollow body only. In a hollow body standing on the layer below, a crack narrower than line_width, most of it
+// within half of it of what the limit cuts off and over what the layer below prints, is closed, off the model and the
+// roofs of the layer, and so is a crack going up that overlaps one closed on the layer below, cut or not. Only a crack
+// with a part printing a bead on one side of it alone is closed, see organic_close_cracks(). bodies, roofs and model
+// hold their layers as for organic_widen_bodies_under_roofs().
 // model_near holds them as model does, with the least gap the branches keep from it, which tells a ledge over a part
 // from the wall below it; empty, model does. throw_on_cancel, if set, is called at each layer. before, if set, is
 // called for each layer from 1 up in turn, to make its body ready, reading no body but it and the one below, and after
@@ -553,7 +554,8 @@ void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vec
     const std::vector<Polygons> &model, bool on_model, coord_t line_width, coord_t move, bool hollow = true,
     const std::vector<Polygons> &model_near = {}, const std::function<void()> &throw_on_cancel = {},
     const std::function<Polygons(size_t, const BoundingBox &)> &model_under = {},
-    const std::function<void(size_t)> &before = {}, const std::function<void(size_t)> &after = {});
+    const std::function<void(size_t)> &before = {}, const std::function<void(size_t)> &after = {},
+    const std::function<coord_t(size_t)> &lean = {});
 
 // Keep each hollow body that goes on over a body of the layer below whole there but for a band of step along its outline,
 // away from the model and the roofs of its own layer. A body ending with an inside, wider than one and a half lines of
@@ -563,14 +565,15 @@ void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vec
     const std::vector<Polygons> &model, coord_t step, coord_t line_width,
     const std::function<void()> &throw_on_cancel = {});
 
-// The three above on hollow bodies in turn: kept whole by organic_whole_move(), limited in growth, and limited in
-// shrinking by step. Going up, each follows a few layers after the one before it, side by side. whole, if set, holds
-// what is kept whole of these bodies as far down as it was found already.
+// The three above on hollow bodies in turn: kept whole by organic_whole_move(), limited in growth, by lean as well, and
+// limited in shrinking by step. Going up, each follows a few layers after the one before it, side by side. whole, if
+// set, holds what is kept whole of these bodies as far down as it was found already.
 void organic_limit_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, bool on_model, coord_t line_width, coord_t move, coord_t step,
     coord_t first_layer_expansion, const std::vector<Polygons> &model_near = {},
     const std::function<void()> &throw_on_cancel = {},
-    const std::function<Polygons(size_t, const BoundingBox &)> &model_under = {}, OrganicWholeBodies *whole = nullptr);
+    const std::function<Polygons(size_t, const BoundingBox &)> &model_under = {}, OrganicWholeBodies *whole = nullptr,
+    const std::function<coord_t(size_t)> &lean = {});
 
 // Whether layers of layer_height are fine for walls of line_width: lower than a sixth of a line, where a wall over the
 // wall below by half a line leans out over nothing by far more than 45 degrees, 80 degrees at 0.02 mm layers and

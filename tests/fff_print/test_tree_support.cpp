@@ -2144,11 +2144,12 @@ TEST_CASE("Organic supports retain contacts under a horn whatever another horn f
     CHECK(under(20., 0., 3.));
 }
 
-TEST_CASE("Organic bodies widen going up by the branch angle where the model narrows", "[TreeSupport][Organic][Regression]")
+TEST_CASE("Organic bodies widen going up as the branches lean where the model narrows", "[TreeSupport][Organic][Regression]")
 {
-    // A block on the bed under a pad, 3 mm narrower from 3 mm up, leaves the bodies beside it room going up. The branch
-    // angle of 40 degrees moves a branch by 0.034 mm a layer at 0.04 mm layers, less than half a line: a body widening
-    // by more stacks its walls into a shelf over the gap below.
+    // A block on the bed under a pad, 3 mm narrower from 3 mm up, leaves the bodies beside it room going up. A branch
+    // leans by 0.05 mm a layer at 0.04 mm layers, 0.034 mm by the branch angle of 40 degrees and 0.016 mm by the growth
+    // of its tip, less than half a line: a body widening by half a line stacks its walls into a shelf over the gap
+    // below.
     organic_tdd::Fixture input{"narrowing-model", {{50., 100., 8., 8.}}};
     TriangleMesh base = make_cube(6., 8., 3.);
     base.translate(44., 96., 0.);
@@ -2156,8 +2157,11 @@ TEST_CASE("Organic bodies widen going up by the branch angle where the model nar
     TriangleMesh neck = make_cube(3., 8., 2.);
     neck.translate(44., 96., 3.);
     input.extra_solids.push_back(std::move(neck));
+    // No feet, with which a branch leans by more near the bed.
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"tree_support_branch_angle_organic", 40.}, {"tree_support_initial_layer_diameter", 2.}});
     Print print;
-    REQUIRE_FALSE(organic_tdd::process(input, "hollow", print).empty());
+    REQUIRE_FALSE(organic_tdd::process(input, "hollow", print, &overrides).empty());
     const PrintObject &object = *print.objects().front();
     const double       move   = organic_tdd::layer_height * std::tan(40. * PI / 180.);
     // Over the block below the neck.
@@ -2170,14 +2174,93 @@ TEST_CASE("Organic bodies widen going up by the branch angle where the model nar
             std::abs(layers[i]->print_z - layers[i - 1]->print_z - organic_tdd::layer_height) > EPSILON)
             continue;
         ++ checked;
-        // Beyond the move and the simplification of the outlines, which may give a rounded corner back its point. A sliver
-        // thinner than a fifth of a line prints nothing.
+        // Beyond the branch angle and the simplification of the outlines, which may give a rounded corner back its
+        // point. A sliver thinner than a fifth of a line, as the growth of the tip leaves, prints nothing.
         const Polygons over = diff(intersection(to_polygons(layers[i]->support_islands), Polygons{ room }),
             offset(to_polygons(layers[i - 1]->support_islands), scaled<float>(move + 0.01)));
         CAPTURE(layers[i]->print_z);
         CHECK(opening(over, scaled<float>(0.1 * organic_tdd::line_width)).empty());
     }
     CHECK(checked > 0);
+}
+
+TEST_CASE("Organic branches leaning over a ramp keep their width going up", "[TreeSupport][Organic][Regression]")
+{
+    // A small pad 5 mm up over a ramp that rises from the bed at 45 degrees, with support from the bed only: the branch
+    // under the pad leans along the ramp, over the room the ramp leaves going up. It may lean by more than the branch
+    // angle, by what its tip widens a layer, below the tip as well: at 0.02 mm layers by 53 degrees from the vertical
+    // in place of 40. A body widening by the branch angle only would lose its leading side layer by layer, up to a
+    // crumb. Its foot, set back from the ramp by the first layer gap, comes back under the branch as fast.
+    const char *base = GENERATE("hollow", "rectilinear");
+    CAPTURE(base);
+    const double         radius = .4, layer_height = .02, angle = 40.;
+    organic_tdd::Fixture input{"ramp", {{50., 104., .6, .6, 5.}}};
+    std::vector<Vec3f>   ramp;
+    for (const float x : {44.f, 56.f})
+        for (const Vec2f &p : {Vec2f(100.f, 0.f), Vec2f(107.f, 0.f), Vec2f(107.f, 4.5f), Vec2f(104.5f, 4.5f)})
+            ramp.emplace_back(x, p.x(), p.y());
+    input.extra_solids.emplace_back(its_convex_hull(ramp));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"layer_height", layer_height}, {"tree_support_branch_angle_organic", angle},
+        {"tree_support_branch_diameter_organic", 2. * radius}, {"tree_support_tip_diameter", radius},
+        {"tree_support_initial_layer_diameter", 2. * radius}, {"support_object_first_layer_gap", 1.5}});
+    Print print;
+    REQUIRE_FALSE(organic_tdd::process(input, base, print, &overrides).empty());
+    const PrintObject &object = *print.objects().front();
+    size_t             checked = 0;
+    for (const SupportLayer *layer : object.support_layers()) {
+        // Over the first layers and below the tip, where the branch is as wide as it is set to but for the chords it is
+        // drawn with.
+        if (layer->print_z < .3 || layer->print_z > 4.4)
+            continue;
+        ++ checked;
+        CAPTURE(layer->print_z);
+        CHECK(area(layer->support_islands) >= .9 * PI * sqr(scaled<double>(radius)));
+    }
+    CHECK(checked > 200);
+    // The side of the foot facing the ramp, over the first layers.
+    const auto edge = [&object](const size_t idx) {
+        return unscaled<double>(get_extents(object.support_layers()[idx]->support_islands).max.y());
+    };
+    const size_t rise = 5;
+    REQUIRE(object.support_layers().size() > rise);
+    CHECK(edge(rise) - edge(0) > 1.3 * double(rise) * layer_height * std::tan(angle * PI / 180.));
+    // Nothing of the support stands on nothing, and it warns of nothing.
+    CHECK(floating_support_islands(object, 0.).empty());
+    CHECK(object.step_state_with_warnings(posSupportMaterial).warnings.empty());
+}
+
+TEST_CASE("Organic bodies near the bed follow their branches over the model", "[TreeSupport][Organic][Regression]")
+{
+    // A small pad 3.2 mm up over a block 0.6 mm high, with support from the bed only: the branch under the pad stands
+    // beside the block and leans over it right from its top. Near the bed, where feet widen, a branch leans by the
+    // growth of a foot as well, here by 0.035 mm a layer in place of 0.019 mm, and its body goes with it.
+    const char *base = GENERATE("hollow", "rectilinear");
+    CAPTURE(base);
+    const double         layer_height = .02, angle = 40., top = .6;
+    organic_tdd::Fixture input{"low-block", {{50., 101.8, .6, .6, 3.2}}};
+    TriangleMesh         block = make_cube(12., 12., top);
+    block.translate(44., 100., 0.);
+    input.extra_solids.push_back(std::move(block));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"layer_height", layer_height}, {"tree_support_branch_angle_organic", angle},
+        {"tree_support_branch_diameter_organic", 2.}, {"tree_support_tip_diameter", 1.8},
+        {"tree_support_initial_layer_diameter", 7.5}});
+    Print print;
+    REQUIRE_FALSE(organic_tdd::process(input, base, print, &overrides).empty());
+    const PrintObject &object = *print.objects().front();
+    // The side of the body over the block, by height.
+    const auto edge = [&object, layer_height](const double print_z) {
+        for (const SupportLayer *layer : object.support_layers())
+            if (std::abs(layer->print_z - print_z) < .25 * layer_height)
+                return unscaled<double>(get_extents(layer->support_islands).max.y());
+        FAIL("No support layer at " << print_z);
+        return 0.;
+    };
+    const int rise = 10;
+    CHECK(edge(top + rise * layer_height) - edge(top) > 1.5 * rise * layer_height * std::tan(angle * PI / 180.));
+    CHECK(floating_support_islands(object, 0.).empty());
+    CHECK(object.step_state_with_warnings(posSupportMaterial).warnings.empty());
 }
 
 TEST_CASE("Organic hollow bodies narrow going up by a layer height a layer at most at fine layers", "[TreeSupport][Organic][Regression]")
@@ -3898,7 +3981,7 @@ TEST_CASE("Organic roofs low over the bed keep off the first layer gap of the fl
     using namespace organic_tdd;
     // A ledge 0.26 mm over the bed along a wall standing on it, wide enough for a roof of its own down to the first
     // layer. The flange of a wide pad beside it takes in that roof, and keeps a gap of 0.6 mm from the wall, wider than
-    // the XY distance: the roofs over it keep off the gap but for what the branch angle lets them reach over it, where
+    // the XY distance: the roofs over it keep off the gap but for what a branch leans over it a layer, where
     // over a roof on the bed only the XY distance would keep them from the wall.
     Fixture input{"ledge_by_flange", {{50., 100., 2., 4., 0.26}, {56., 100., 10., 10., 2.}}};
     TriangleMesh wall = make_cube(3., 6., 3.);
@@ -4539,7 +4622,7 @@ TEST_CASE("Organic roofs keep off the first layer gap over a roof on the bed too
 TEST_CASE("Organic supports in a hole narrower than the first layer gap leaves stand on the bed", "[TreeSupport][Organic][Regression]")
 {
     // A frame round a hole 5 mm square under a lid. The gap of the first layer, 3 mm, takes in the whole hole, and is
-    // crossed by the reach of the support only 3.6 mm up: the support in the hole ends below that or above it. Its foot
+    // crossed by the reach of the support only 2.4 mm up: the support in the hole ends below that or above it. Its foot
     // prints on the bed, off the frame by half a line, and nothing of the support starts in the air.
     using namespace organic_tdd;
     const double height = GENERATE(1., 5.);

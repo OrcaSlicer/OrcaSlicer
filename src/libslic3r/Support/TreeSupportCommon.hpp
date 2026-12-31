@@ -612,6 +612,19 @@ public:
         return std::min(coord_t(bp_radius_increase_per_layer), std::max(support_line_width / 2, maximum_move_distance) - maximum_move_distance);
     }
 
+    // How far a branch leans from layer_idx to the layer below: by the move of the branch angle, by what its radius
+    // grows a layer, which it may move by even where the radius does not grow, and near the bed by
+    // foot_move_increase(), see increase_areas_one_layer(). No more than the step a body grows by a layer, half a line
+    // or the move of the branch angle where that is more.
+    [[nodiscard]] coord_t branch_lean(LayerIndex layer_idx) const
+    {
+        const double growth = std::max(double(branch_radius - min_radius) / double(tip_layers),
+            branch_radius_increase_per_layer);
+        const coord_t foot = layer_start_bp_radius > layer_idx ? foot_move_increase() : 0;
+        return maximum_move_distance + std::min(coord_t(growth) + foot,
+            std::max(support_line_width / 2, maximum_move_distance) - maximum_move_distance);
+    }
+
     // Ported from PrusaSlicer: the base of a low tree is not wider than the tree is tall.
     [[nodiscard]] inline coord_t recommendedMinRadius(LayerIndex layer_idx, LayerIndex dtt) const
     {

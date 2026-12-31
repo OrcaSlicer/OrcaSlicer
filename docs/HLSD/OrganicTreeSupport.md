@@ -1035,13 +1035,18 @@ tree may rest on it, not the gaps around the model nor the support blockers. It
 reaches the room a step a layer. Half a 0.22 mm line a layer is 80° from the
 vertical at 0.02 mm layers, where walls so stacked lean out over nothing, so
 where the support may not rest on the model, a body widens over the model of
-the layers below by the branch angle only, as the trees lean. Elsewhere it
-keeps half a line: the branches of a tree splitting going up move apart by more
-than the branch angle, and cut, would leave their tops in the air; at fine
-layers a top so left leaning out is reached from below, as told further on. A
-body standing on none of them is left to the checks below, but where the
-support may not rest
-on the model, a part over the model of the layers below that touches neither
+the layers below only as far as the branches lean a layer: by the branch angle,
+by what the radius of a branch grows, which a tree may move by even where its
+radius does not grow, and near the bed by the growth of a foot. That is 53° at
+0.02 mm layers, a branch angle of 40° and tips widening from 0.5 to 1 mm, and
+65° near the bed. Held to the branch angle, the body of a branch leaning along a
+ramp would lose its leading side layer by layer, down to a crumb under its
+contact. Elsewhere a body keeps half a line: the branches of a tree splitting
+going up move apart by more than they lean, and cut, would leave their tops in
+the air; at fine layers a top so left leaning out is reached from below, as told
+further on. A body standing on none of them is left to the checks below, but
+where the support may not rest on the model, a part over the model of the layers
+below that touches neither
 the layer below nor its roofs stands on nothing at all, as the bottom of a
 branch that the model cut short does. Up to where it joins a body that stands
 on something, the paths would leave it out layer by layer and print the layer
@@ -1089,7 +1094,7 @@ layers the beads of the second layer would print over the gap, over nothing. So
 the first layer is cut by the gap before the bodies are limited. Going up, the
 bodies and the roofs of each layer above keep within reach of the support of the
 layer below over the gap, its bodies without their parts narrower than a line:
-the move of the branch angle a layer, as a body widens over the room the model
+the lean of a branch away from the bed, as a body widens over the room the model
 leaves, or as far as a body reaches from what it stands on where the support may
 rest on the model. They come back to the model as that reach crosses the gap.
 The roofs of the first layer stand on the bed and are not cut, but a part of one
@@ -1137,7 +1142,7 @@ any of them stays, as a dome over it would start its walls over nothing.
 At the same fine layers and lines a hollow body still widens going up by half a
 line a layer, 80°, where the limit lets it regrow after a cut and where it stands
 on a strip narrower than a line, which prints no wall; on the side of a flare its
-body leans to, it widens by the lean and the step of the flare together, 59° at
+body leans to, it widens by the branch angle and the step of the flare, 59° at
 0.02 mm layers and a branch angle of 40°. So once the flares are made, under
 each top of a hollow body that stands farther than the step, a layer height or
 the move of the branch angle where that is more, from the walls below it, a
