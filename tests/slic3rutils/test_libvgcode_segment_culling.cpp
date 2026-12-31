@@ -1,4 +1,5 @@
 // The chunks the G-code preview splits the toolpaths into, to leave out the ones hidden behind others.
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
