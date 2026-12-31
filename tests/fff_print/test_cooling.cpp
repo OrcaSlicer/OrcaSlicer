@@ -414,8 +414,10 @@ TEST_CASE("External bridge fan control", "[Cooling]")
         float value;
         if (boost::starts_with(line.raw(), ";TYPE:"))
             role = line.raw().substr(6);
-        else if (role == "Bridge" && line.cmd_is("M106") && line.has_value('S', value))
+        else if (role == "Bridge" && line.cmd_is("M106") && line.has_value('S', value)) {
             fan = value;
+            self.quit_parsing();
+        }
     });
     REQUIRE(fan==204);
 
@@ -430,8 +432,10 @@ TEST_CASE("External bridge fan control", "[Cooling]")
         float value;
         if (boost::starts_with(line.raw(), ";TYPE:"))
             role = line.raw().substr(6);
-        else if (role == "Bridge" && line.cmd_is("M106") && line.has_value('S', value))
+        else if (role == "Bridge" && line.cmd_is("M106") && line.has_value('S', value)) {
             fan = value;
+            self.quit_parsing();
+        }
     });
     REQUIRE(fan == 153);
 }
