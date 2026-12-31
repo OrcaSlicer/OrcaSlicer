@@ -1,6 +1,7 @@
 #ifndef __CREALITY_PRINT_AGENT_HPP__
 #define __CREALITY_PRINT_AGENT_HPP__
 
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkTypes.hpp"
 #include "MoonrakerPrinterAgent.hpp"
@@ -67,7 +68,7 @@ public:
                       const std::string& directory,
                       const std::string& base_url,
                       const std::string& api_key,
-                      OnUpdateStatusFn update_fn,
+                      JobProgressFn update_fn,
                       WasCancelledFn cancel_fn) override;
     // The port Moonraker is reached on: the entered one, or the stock K2 port when a K2 is
     // given a bare address over http. Other Creality models keep the entered port.

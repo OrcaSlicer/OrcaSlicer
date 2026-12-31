@@ -8,6 +8,7 @@
 #include <boost/beast/core.hpp>
 #include <boost/beast/ssl.hpp>
 #include <boost/beast/websocket.hpp>
+#include "AgentResult.hpp"
 #include "NetworkTypes.hpp"
 #include <cstdlib>
 #include "libslic3r/ProjectTask.hpp"
@@ -283,25 +284,23 @@ public:
     // Uploads the print file through the Cloud as `filename`, the name the printer is to store it
     // under, and returns the job id a later store_cloud_print_job() has the printer download. Uses the
     // pre-signed PUT, and the single-request POST when the Cloud answers that pre-signed uploads are
-    // unavailable. `error` receives the code and message of a failed answer on either route.
-    int upload_gcode_via_cloud(const std::string& dev_id,
-                               const std::string& local_gcode_path,
-                               const std::string& filename,
-                               std::string* job_id,
-                               OnUpdateStatusFn update_fn,
-                               WasCancelledFn cancel_fn,
-                               CloudRequestError* error = nullptr);
+    // unavailable. The result carries the Cloud's refusal on either route.
+    AgentResult upload_gcode_via_cloud(const std::string& dev_id,
+                                       const std::string& local_gcode_path,
+                                       const std::string& filename,
+                                       std::string* job_id,
+                                       JobProgressFn update_fn,
+                                       WasCancelledFn cancel_fn);
 
     // Has the printer download the uploaded job and store it as `filename`, the name it was uploaded
     // with, without starting it: the caller starts it with the command it sends on the LAN. Success means
     // the command reached the printer. The printer's answer comes later, on its report topic, under the
-    // `sequence_id` this returns. `error` receives the code, message and status of a failed answer: 409
+    // `sequence_id` this returns. The result carries the Cloud's refusal: 409
     // PRINT_JOB_REPLACED and PROJECT_FILE_UNSUPPORTED are outcomes of this call, not preset sync conflicts.
-    int store_cloud_print_job(const std::string& dev_id,
-                              const std::string& job_id,
-                              const std::string& filename,
-                              std::string* sequence_id,
-                              CloudRequestError* error = nullptr);
+    AgentResult store_cloud_print_job(const std::string& dev_id,
+                                      const std::string& job_id,
+                                      const std::string& filename,
+                                      std::string* sequence_id);
 
     // ========================================================================
     // ICloudServiceAgent Interface Implementation - Settings Synchronization
@@ -571,13 +570,12 @@ private:
     static bool parse_cloud_request_error(const std::string& body, CloudRequestError* error);
     // The fallback route: one POST with the raw file, storing the job without starting it.
     // A later store_cloud_print_job() dispatches it like a pre-signed upload.
-    int upload_gcode_single_request(const std::string& dev_id,
-                                    const std::string& local_gcode_path,
-                                    const std::string& filename,
-                                    std::string* job_id,
-                                    OnUpdateStatusFn update_fn,
-                                    WasCancelledFn cancel_fn,
-                                    CloudRequestError* error);
+    AgentResult upload_gcode_single_request(const std::string& dev_id,
+                                            const std::string& local_gcode_path,
+                                            const std::string& filename,
+                                            std::string* job_id,
+                                            JobProgressFn update_fn,
+                                            WasCancelledFn cancel_fn);
 
     // The agent's 401 policy: refresh even an unexpired token, and once more after 500 ms on a
     // transient failure. still_needed, when given, is asked before each attempt; false means the

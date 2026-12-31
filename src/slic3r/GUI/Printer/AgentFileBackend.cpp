@@ -1,6 +1,6 @@
 #include "IPrinterFileBackend.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 
 #include <openssl/evp.h>
 

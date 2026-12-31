@@ -1,8 +1,8 @@
 #include "OrcaCloudServiceAgent.hpp"
+#include "AgentResult.hpp"
 #include "CloudProvider.hpp"
 #include "Http.hpp"
 #include "CloudPrinterConnection.hpp"
-#include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudSignalingChannel.hpp"
 #include "OrcaMqttConnection.hpp"
 #include "bambu_networking.hpp"
@@ -140,11 +140,28 @@ static const char* cloud_upload_content_type(const std::string& path)
     return boost::iends_with(path, ".3mf") ? "model/3mf" : "text/x.gcode";
 }
 
-// An HTTP answer is a refusal, not a connection failure. The OPCP code and message
-// travel through CloudRequestError; the result only says how far the request got.
+// An HTTP answer is a refusal, not a connection failure. What the Cloud said
+// about it goes into AgentResult::cloud; this number only says how far the request got.
 static int cloud_http_failure_result(unsigned int http_code)
 {
     return http_code != 0 ? BAMBU_NETWORK_ERR_INVALID_RESULT : BAMBU_NETWORK_ERR_CONNECT_FAILED;
+}
+
+// The result of a print-job request the Cloud did not accept. Without an HTTP answer it is no refusal.
+static AgentResult cloud_refusal_result(CloudRequestError error)
+{
+    AgentResult result = agent_result_from_code(cloud_http_failure_result(error.http_code));
+    if (error.http_code != 0)
+        result.cloud = CloudRefusal{error.code, error.http_code, std::move(error.name)};
+    return result;
+}
+
+// Whether `text` has the form of the Cloud's code words: 1 to 64 upper-case letters, digits and underscores.
+static bool is_cloud_code_word(const std::string& text)
+{
+    return !text.empty() && text.size() <= 64 && std::all_of(text.begin(), text.end(), [](char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+    });
 }
 
 constexpr const char* ORCA_CLOUD_LOGIN_PATH = "/orcaslicer-login";
@@ -1393,7 +1410,7 @@ bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, C
         if (number < 0 || number > 0xFFFFFFFFll)
             return false;
         code = static_cast<uint32_t>(number);
-    } else if (code_it->is_string() && OrcaCloudPrintError::is_name(code_it->get<std::string>())) {
+    } else if (code_it->is_string() && is_cloud_code_word(code_it->get<std::string>())) {
         name = code_it->get<std::string>();
     } else {
         return false;
@@ -1409,32 +1426,28 @@ bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, C
     return true;
 }
 
-int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
-                                                  const std::string& local_gcode_path,
-                                                  const std::string& filename,
-                                                  std::string* job_id,
-                                                  OnUpdateStatusFn update_fn,
-                                                  WasCancelledFn cancel_fn,
-                                                  CloudRequestError* error)
+AgentResult OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
+                                                          const std::string& local_gcode_path,
+                                                          const std::string& filename,
+                                                          std::string* job_id,
+                                                          JobProgressFn update_fn,
+                                                          WasCancelledFn cancel_fn)
 {
-    if (error)
-        *error = CloudRequestError{};
-
     if (dev_id.empty() || local_gcode_path.empty() || filename.empty() || !is_user_login())
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_HANDLE);
     if (cancel_fn && cancel_fn())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
 
     // The Cloud would take the whole upload before refusing it for its size.
     boost::system::error_code size_ec;
     const boost::uintmax_t    file_size = boost::filesystem::file_size(local_gcode_path, size_ec);
     if (size_ec) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: cannot stat the print file: " << size_ec.message();
-        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
     }
     if (file_size > ORCA_CLOUD_PRINT_JOB_MAX_BYTES) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: the print file is too large for the Cloud: " << file_size << " bytes";
-        return BAMBU_NETWORK_ERR_FILE_OVER_SIZE;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_FILE_OVER_SIZE);
     }
 
     // Step 1: POST print-jobs/uploads with the name the printer stores the file as -> a
@@ -1453,14 +1466,12 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
         if (http_code == 503 &&
             (upload_error.name == PRINT_JOB_UPLOAD_NOT_CONFIGURED || upload_error.code == OPCP_PRINT_JOB_UPLOAD_NOT_CONFIGURED)) {
             BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: pre-signed print-job upload unavailable; using the single-request route";
-            return upload_gcode_single_request(dev_id, local_gcode_path, filename, job_id, update_fn, cancel_fn, error);
+            return upload_gcode_single_request(dev_id, local_gcode_path, filename, job_id, update_fn, cancel_fn);
         }
 
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: print-jobs/uploads failed http_code=" << http_code
                                    << " code=" << upload_error.code << " name=" << upload_error.name;
-        if (error)
-            *error = std::move(upload_error);
-        return cloud_http_failure_result(http_code);
+        return cloud_refusal_result(std::move(upload_error));
     }
 
     std::string                        upload_job_id;
@@ -1476,15 +1487,15 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
                     upload_headers[name] = value.get<std::string>();
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: failed to parse print-jobs/uploads response: " << e.what();
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
     if (upload_job_id.empty() || upload_url.empty()) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: print-jobs/uploads response missing job_id/upload_url";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
 
     if (cancel_fn && cancel_fn())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
 
     // Step 2: PUT the G-code straight to R2 with the one-time URL from step 1. This
     // is a scoped, PUT-only, short-TTL capability with no bearer token of its own,
@@ -1515,7 +1526,7 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
             }
             if (update_fn && progress.ultotal > 0) {
                 const int percent = static_cast<int>((progress.ulnow * 100) / progress.ultotal);
-                update_fn(PrintingStageUpload, percent, "Uploading...");
+                update_fn({JobStage::Upload, percent, "Uploading..."});
             }
         })
         .on_complete([&](std::string, unsigned status) { put_status = status; })
@@ -1526,31 +1537,29 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
         .perform_sync();
 
     if (canceled)
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
     if (put_status < 200 || put_status >= 300) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: R2 upload failed status=" << put_status << " error=" << put_error;
-        if (error)
-            error->http_code = put_status;
-        return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
+        AgentResult failed{AgentError::UploadFailed, BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED};
+        if (put_status != 0)
+            failed.cloud = CloudRefusal{0, put_status, {}};
+        return failed;
     }
 
     if (job_id)
         *job_id = std::move(upload_job_id);
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
-int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id,
-                                                       const std::string& local_gcode_path,
-                                                       const std::string& filename,
-                                                       std::string* job_id,
-                                                       OnUpdateStatusFn update_fn,
-                                                       WasCancelledFn cancel_fn,
-                                                       CloudRequestError* error)
+AgentResult OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id,
+                                                               const std::string& local_gcode_path,
+                                                               const std::string& filename,
+                                                               std::string* job_id,
+                                                               JobProgressFn update_fn,
+                                                               WasCancelledFn cancel_fn)
 {
-    if (error)
-        *error = CloudRequestError{};
     if (cancel_fn && cancel_fn())
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
 
     // One POST stores the file without dispatching it (stage=false&start=false), so the
     // caller's /start still decides when and how the print begins.
@@ -1585,7 +1594,7 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
                     }
                     if (update_fn && progress.ultotal > 0) {
                         const int percent = static_cast<int>((progress.ulnow * 100) / progress.ultotal);
-                        update_fn(PrintingStageUpload, percent, "Uploading...");
+                        update_fn({JobStage::Upload, percent, "Uploading..."});
                     }
                 })
                 .on_complete([&](std::string body, unsigned status) {
@@ -1614,16 +1623,14 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
         invoke_http_error_callback(res.status, res.body);
 
     if (canceled)
-        return BAMBU_NETWORK_ERR_CANCELED;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_CANCELED);
     if (!res.success || res.status < 200 || res.status >= 300) {
         CloudRequestError upload_error;
         upload_error.http_code = res.status;
         parse_cloud_request_error(res.body, &upload_error);
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: single-request print-job upload failed http_code=" << res.status
                                    << " code=" << upload_error.code << " name=" << upload_error.name;
-        if (error)
-            *error = std::move(upload_error);
-        return cloud_http_failure_result(res.status);
+        return cloud_refusal_result(std::move(upload_error));
     }
 
     std::string uploaded_job_id;
@@ -1632,31 +1639,28 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
         uploaded_job_id = j.value("job_id", "");
     } catch (const std::exception& e) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: failed to parse single-request upload response: " << e.what();
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
     if (uploaded_job_id.empty()) {
         BOOST_LOG_TRIVIAL(error) << "OrcaCloudServiceAgent: single-request upload response missing job_id";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
 
     if (job_id)
         *job_id = std::move(uploaded_job_id);
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
-int OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
-                                                 const std::string& job_id,
-                                                 const std::string& filename,
-                                                 std::string* sequence_id,
-                                                 CloudRequestError* error)
+AgentResult OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
+                                                         const std::string& job_id,
+                                                         const std::string& filename,
+                                                         std::string* sequence_id)
 {
-    if (error)
-        *error = CloudRequestError{};
     if (sequence_id)
         sequence_id->clear();
 
     if (dev_id.empty() || job_id.empty() || filename.empty() || !is_user_login())
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_HANDLE);
 
     const nlohmann::json body{{"filename", filename}, {"start", false}};
     const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + Http::url_encode(dev_id) + "/print-jobs/" +
@@ -1670,17 +1674,15 @@ int OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
         parse_cloud_request_error(response, &start_error);
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: print-jobs/" << job_id << "/start failed http_code=" << http_code
                                    << " code=" << start_error.code << " name=" << start_error.name;
-        if (error)
-            *error = std::move(start_error);
         // post_cloud_request never raises a 409 through the generic callback, which the GUI
         // would read as a preset sync conflict: PRINT_JOB_REPLACED, PROJECT_FILE_UNSUPPORTED and
-        // CONNECTOR_OFFLINE are print-job outcomes, reported through `error` instead.
-        return cloud_http_failure_result(http_code);
+        // CONNECTOR_OFFLINE are print-job outcomes, reported in the result instead.
+        return cloud_refusal_result(std::move(start_error));
     }
 
     // `accepted: true` means the command reached the printer, not that the file is stored: the
     // printer answers later under the sequence_id. Anything else is not an acceptance and must not
-    // be reported as a sent job. There is no HTTP refusal here, so the error carries no status for
+    // be reported as a sent job. There is no HTTP refusal here, so the result carries no status for
     // the caller to display as one.
     const nlohmann::json accepted = nlohmann::json::parse(response, nullptr, false);
     const std::string command_id = accepted.is_object() ? get_json_string_field(accepted, "sequence_id") : std::string();
@@ -1688,11 +1690,11 @@ int OrcaCloudServiceAgent::store_cloud_print_job(const std::string& dev_id,
         !accepted["accepted"].get<bool>() || command_id.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: print-jobs/" << job_id
                                    << "/start did not acknowledge acceptance";
-        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+        return agent_result_from_code(BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
     if (sequence_id)
         *sequence_id = command_id;
-    return BAMBU_NETWORK_SUCCESS;
+    return {};
 }
 
 void OrcaCloudServiceAgent::enable_multi_machine(bool enable)

@@ -4,7 +4,7 @@
 #include "catch2/matchers/catch_matchers.hpp"
 #include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include <cstddef>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -105,7 +105,7 @@ void check_answers_like_no_agent(IPrinterAgent& agent)
     CHECK(agent.get_filament_sync_mode() == FilamentSyncMode::none);
     CHECK_FALSE(agent.supports_upload_directories());
     CHECK_NOTHROW(agent.install_device_cert("dev", true));
-    CHECK(agent.start_local_print(PrintRequest{}, nullptr, nullptr) == -1);
+    CHECK(agent.start_local_print(PrintRequest{}, nullptr, nullptr).native_code == -1);
     CHECK(agent.request_bind_ticket(&ticket) == -1);
     CHECK(ticket == "untouched");
     CHECK(agent.get_printer_web_url("dev").empty());
@@ -775,7 +775,7 @@ TEST_CASE("A Python agent receives a print job in the documented fields", "[Plug
     request.filaments[0].source_color = "FF0000";
     request.filaments[0].nozzle_id    = 1;
 
-    REQUIRE(agent->start_print(request, nullptr, nullptr, nullptr) == 0);
+    REQUIRE(agent->start_print(request, nullptr, nullptr, nullptr).native_code == 0);
     const py::dict job  = agent.instance.attr("job");
     const auto     text = [&job](const char* name) { return job[name].cast<std::string>(); };
     const auto     flag = [&job](const char* name) { return job[name].cast<bool>(); };
@@ -845,7 +845,28 @@ TEST_CASE("A Python agent that calls the base print method gets the failure valu
 
     const Agent agent = make_agent("    def start_print(self, params, update_fn, cancel_fn, wait_fn):\n"
                                    "        return super().start_print(params, update_fn, cancel_fn, wait_fn)\n");
-    CHECK(agent->start_print(PrintRequest{}, nullptr, nullptr, nullptr) == -1);
+    CHECK(agent->start_print(PrintRequest{}, nullptr, nullptr, nullptr).native_code == -1);
+}
+
+TEST_CASE("An error a Python agent reports keeps its own code and words", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil; // released before plugin_system's destructor shuts Python down
+
+    const Agent agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn):\n"
+                                   "        update_fn(1, 50, 'half')\n"
+                                   "        update_fn(7, -7033, 'worker error')\n"
+                                   "        return -7033\n");
+    int               percent = 0;
+    const AgentResult result  = agent->start_local_print(PrintRequest{}, [&percent](const JobProgress& progress) { percent = progress.percent; }, nullptr);
+    CHECK(percent == 50);
+    CHECK(result.error == AgentError::Unknown);
+    CHECK(result.native_code == -7033);
+    REQUIRE(result.reported.has_value());
+    CHECK(result.reported->code == -7033);
+    CHECK(result.reported->message == "worker error");
 }
 
 TEST_CASE("A printer agent operation that raises answers like a missing agent", "[PluginPrinterAgent][Python]")

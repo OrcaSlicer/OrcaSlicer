@@ -3,7 +3,7 @@
 
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
-#include "PrinterAgentErrors.hpp"
+#include "AgentResult.hpp"
 #include "PrintRequest.hpp"
 #include "IPrinterFileOperations.hpp"
 #include <string>
@@ -551,17 +551,17 @@ public:
     /**
      * Start a fully managed cloud print.
      */
-    virtual int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual AgentResult start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
      * Start a local print with cloud record.
      */
-    virtual int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
      * Upload gcode to printer's SD card without starting.
      */
-    virtual int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
+    virtual AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     // Opt in to a user-selected, storage-relative directory in PrintRequest::target_folder.
     // An empty directory means the storage root. Existing agents keep their previous behavior.
@@ -577,12 +577,12 @@ public:
     /**
      * Start a LAN-only print.
      */
-    virtual int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
+    virtual AgentResult start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     /**
      * Start a print from printer's SD card.
      */
-    virtual int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
+    virtual AgentResult start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     // ========================================================================
     // Callback Registration

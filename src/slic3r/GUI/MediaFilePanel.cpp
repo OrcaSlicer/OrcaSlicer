@@ -1,4 +1,5 @@
 #include "MediaFilePanel.h"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "slic3r/Utils/PrintRequest.hpp"
 #include "IPrinterAgent.hpp"
 #include "IPrinterFileOperations.hpp"
@@ -1202,7 +1203,7 @@ void MediaFilePanel::sendStoredPrint(const std::string& path, int plate)
     request.plate       = plate;
     request.connection  = printer_connection(obj->connection_type());
     NetworkAgent* agent = wxGetApp().getAgent();
-    if (!agent || agent->start_sdcard_print(request, {}, {}) != BAMBU_NETWORK_SUCCESS)
+    if (!agent || !agent->start_sdcard_print(request, {}, {}).ok())
         MessageDialog(this, _L("Failed to start the print job."), _L("Print file"), wxOK | wxICON_ERROR).ShowModal();
 }
 

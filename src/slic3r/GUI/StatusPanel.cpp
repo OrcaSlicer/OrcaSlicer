@@ -20,7 +20,7 @@
 #include "MsgDialog.hpp"
 #include "NetworkTypes.hpp"
 #include "slic3r/Utils/Http.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "DeviceErrorDialog.hpp"
 
 #include "RecenterDialog.hpp"

@@ -5,7 +5,7 @@
 
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include <pybind11/cast.h>
 #include "slic3r/Utils/NetworkTypes.hpp"
 
@@ -32,16 +32,16 @@ namespace {
 // Python reaches these only through super() or on an agent that lacks the method: the override itself is
 // called with the job it converted. The call ends in the trampoline, which logs the missing method.
 template<auto Method>
-int start_without_override(PrinterAgentPluginCapability& self, const PythonPrintParams&, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+int start_without_override(PrinterAgentPluginCapability& self, const PythonPrintParams&, OnUpdateStatusFn, WasCancelledFn cancel_fn)
 {
-    return (self.*Method)({}, std::move(update_fn), std::move(cancel_fn));
+    return (self.*Method)({}, {}, std::move(cancel_fn)).native_code;
 }
 
 template<auto Method>
-int start_without_override_waiting(PrinterAgentPluginCapability& self, const PythonPrintParams&, OnUpdateStatusFn update_fn,
+int start_without_override_waiting(PrinterAgentPluginCapability& self, const PythonPrintParams&, OnUpdateStatusFn,
                                    WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
-    return (self.*Method)({}, std::move(update_fn), std::move(cancel_fn), std::move(wait_fn));
+    return (self.*Method)({}, {}, std::move(cancel_fn), std::move(wait_fn)).native_code;
 }
 
 } // namespace

@@ -1,6 +1,7 @@
 #ifndef __ORCA_PRINTER_AGENT_HPP__
 #define __ORCA_PRINTER_AGENT_HPP__
 
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "IPrinterFileOperations.hpp"
 #include "ICloudServiceAgent.hpp"
@@ -108,15 +109,15 @@ public:
     AgentInfo get_agent_info() override { return get_agent_info_static(); }
 
     // Print Job Operations
-    int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     // Unimplemented on OrcaSonar: reports a non-success result so callers fall back to
     // start_print() instead of treating the missing send as success.
-    int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     // The G-code's name under the printer's gcodes root, which start_sdcard_print() starts too.
     std::string stored_file_name(const PrintRequest& request) const override;
-    int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;
@@ -301,10 +302,10 @@ protected:
     // True once the LAN session for dev_id is connected; while it is down, cuts its reconnect
     // backoff short. False on timeout, on cancel, or when the session was closed or now
     // belongs to another printer. protected for the test Probe.
-    bool wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, OnUpdateStatusFn update_fn,
+    bool wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, JobProgressFn update_fn,
                               WasCancelledFn cancel_fn);
     // The same for the account's Cloud session, which serves every Cloud printer.
-    bool wait_for_cloud_session(std::chrono::seconds limit, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    bool wait_for_cloud_session(std::chrono::seconds limit, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // How long a printer that downloads a job may go without a word before it is asked for the file.
     std::chrono::milliseconds m_cloud_fetch_silence{30000};
     // Shared post-connect sequence: SUBSCRIBE, then pushing.pushall,
@@ -404,23 +405,23 @@ private:
     // Reads the free space of dev_id's `gcodes` root with files.space, waiting for its LAN session
     // when it is reconnecting. False when there is no session, the command fails or its reply is
     // malformed.
-    bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, OnUpdateStatusFn update_fn,
+    bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, JobProgressFn update_fn,
                          WasCancelledFn cancel_fn);
 
     // start_print without letting the printer go at its end.
-    int print_through_cloud(PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    AgentResult print_through_cloud(PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // start_sdcard_print, which also gives the sequence_id its command went out with.
-    int start_stored_file(const PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
-                          std::string& sequence_id);
+    AgentResult start_stored_file(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn,
+                                  std::string& sequence_id);
     // Has the manifest of a Cloud printer that is not the selected one, waiting for it a while.
-    void await_cloud_manifest(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    void await_cloud_manifest(const std::string& dev_id, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // Ends what a job has kept of a Cloud printer that is not the selected one: its subscription and manifest.
     void release_cloud_printer(const std::string& dev_id);
     // Puts the job's file on a printer reached through the Cloud, under the name a LAN upload gives it:
     // uploads it to the Cloud, has the printer download it, and waits until the printer says it has.
-    int store_through_cloud(const PrintRequest& request, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    AgentResult store_through_cloud(const PrintRequest& request, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // Has the account's Cloud session up and subscribed to dev_id's reports.
-    bool watch_cloud_printer(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    bool watch_cloud_printer(const std::string& dev_id, const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // What a Cloud printer's `gcodes` root holds under `name`; `known` is false when it did not say.
     struct StoredFile
     {
@@ -433,7 +434,7 @@ private:
 
     // Waits until the session `live_session` returns is connected, cutting its reconnect backoff short.
     static bool wait_for_session(const std::function<std::shared_ptr<OrcaMqttConnection>()>& live_session, std::chrono::seconds limit,
-                                 const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+                                 const JobProgressFn& update_fn, const WasCancelledFn& cancel_fn);
     // What the account's Cloud session does as it connects and drops.
     OrcaMqttConnection::StateHandler make_cloud_state_handler();
 

@@ -470,6 +470,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/OrientJob.cpp
     GUI/Jobs/OrientJob.hpp
     GUI/Jobs/PlaterWorker.hpp
+    GUI/Jobs/JobErrorText.cpp
+    GUI/Jobs/JobErrorText.hpp
     GUI/Jobs/PrintJob.cpp
     GUI/Jobs/PrintJob.hpp
     GUI/Jobs/ProgressIndicator.hpp
@@ -985,14 +987,15 @@ set(SLIC3R_GUI_SOURCES
     Utils/ICloudServiceAgent.hpp
     Utils/IPrinterAgent.hpp
     Utils/IPrinterFileOperations.hpp
-    Utils/PrinterAgentErrors.hpp
+    Utils/AgentResult.cpp
+    Utils/AgentResult.hpp
+    Utils/BBLResultCodes.cpp
     Utils/PrintRequest.cpp
     Utils/PrintRequest.hpp
     Utils/BBLPrintRequest.hpp
     Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp
-    Utils/OrcaCloudPrintError.hpp
     Utils/OrcaMqttConnection.cpp
     Utils/OrcaMqttConnection.hpp
     Utils/OPCPCommands.cpp

@@ -1,5 +1,6 @@
 #include "BBLPrinterAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "OPCPCommands.hpp"
@@ -8961,67 +8962,77 @@ std::optional<BBL::PrintParams> BBLPrinterAgent::plugin_params(const PrintReques
     return to_bambu(request, m_opcp_adapter ? m_opcp_adapter->outgoing_context(request.dev_id) : BambuToOpcpAdapter::OutgoingContext{});
 }
 
-int BBLPrinterAgent::start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::start_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
-        return -1;
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_print", *params, update_fn, &wait_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_print_legacy, func_start_print_0203>(
-                                   BBLNetworkPlugin::instance().get_start_print(), *params, update_fn, cancel_fn, wait_fn)),
-                               comm_call("start_print.result", {{"dev_id", job_dev_id}}, rc));
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_print", *params, update_fn, &wait_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_print_legacy, func_start_print_0203>(
+                                       BBLNetworkPlugin::instance().get_start_print(), *params, update_fn, cancel_fn, wait_fn)),
+                                   comm_call("start_print.result", {{"dev_id", job_dev_id}}, rc));
+    });
 }
 
-int BBLPrinterAgent::start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::start_local_print_with_record(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
-        return -1;
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print_with_record", *params, update_fn, &wait_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_with_record_legacy, func_start_local_print_with_record_0203>(
-                                   BBLNetworkPlugin::instance().get_start_local_print_with_record(), *params, update_fn, cancel_fn, wait_fn)),
-                               comm_call("start_local_print_with_record.result", {{"dev_id", job_dev_id}}, rc));
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print_with_record", *params, update_fn, &wait_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_with_record_legacy, func_start_local_print_with_record_0203>(
+                                       BBLNetworkPlugin::instance().get_start_local_print_with_record(), *params, update_fn, cancel_fn, wait_fn)),
+                                   comm_call("start_local_print_with_record.result", {{"dev_id", job_dev_id}}, rc));
+    });
 }
 
-int BBLPrinterAgent::start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult BBLPrinterAgent::start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
-        return -1;
-    PRINTER_COMM_LOG(comm_print_job("start_send_gcode_to_sdcard", *params, update_fn, &wait_fn));
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(comm_print_job("start_send_gcode_to_sdcard", *params, update_fn, &wait_fn));
 
-    int result = dispatch_start<func_start_send_gcode_to_sdcard_legacy, func_start_send_gcode_to_sdcard_0203>(
-        BBLNetworkPlugin::instance().get_start_send_gcode_to_sdcard(), *params, update_fn, cancel_fn, wait_fn);
-    if (result != 0) {
-        BOOST_LOG_TRIVIAL(error) << "start_send_gcode_to_sdcard failed: result=" << result
-            << ", try_emmc_print=" << request.bambu.try_emmc
-            << ", legacy_mode=" << BBLNetworkPlugin::instance().use_legacy_network()
-            << ", dev_ip=" << request.access.ip << ", dev_id=" << request.dev_id;
-    }
-    PRINTER_COMM_LOG(comm_call("start_send_gcode_to_sdcard.result", {{"dev_id", request.dev_id}}, result));
-    return result;
+        int result = dispatch_start<func_start_send_gcode_to_sdcard_legacy, func_start_send_gcode_to_sdcard_0203>(
+            BBLNetworkPlugin::instance().get_start_send_gcode_to_sdcard(), *params, update_fn, cancel_fn, wait_fn);
+        if (result != 0) {
+            BOOST_LOG_TRIVIAL(error) << "start_send_gcode_to_sdcard failed: result=" << result
+                << ", try_emmc_print=" << request.bambu.try_emmc
+                << ", legacy_mode=" << BBLNetworkPlugin::instance().use_legacy_network()
+                << ", dev_ip=" << request.access.ip << ", dev_id=" << request.dev_id;
+        }
+        PRINTER_COMM_LOG(comm_call("start_send_gcode_to_sdcard.result", {{"dev_id", request.dev_id}}, result));
+        return result;
+    });
 }
 
-int BBLPrinterAgent::start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult BBLPrinterAgent::start_local_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
-        return -1;
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print", *params, update_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_legacy, func_start_local_print_0203>(
-                                   BBLNetworkPlugin::instance().get_start_local_print(), *params, update_fn, cancel_fn)),
-                               comm_call("start_local_print.result", {{"dev_id", job_dev_id}}, rc));
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_local_print", *params, update_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_local_print_legacy, func_start_local_print_0203>(
+                                       BBLNetworkPlugin::instance().get_start_local_print(), *params, update_fn, cancel_fn)),
+                                   comm_call("start_local_print.result", {{"dev_id", job_dev_id}}, rc));
+    });
 }
 
-int BBLPrinterAgent::start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult BBLPrinterAgent::start_sdcard_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn)
 {
     std::optional<BBL::PrintParams> params = plugin_params(request);
     if (!params)
-        return -1;
-    PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_sdcard_print", *params, update_fn));
-    return PRINTER_COMM_RESULT((dispatch_start<func_start_sdcard_print_legacy, func_start_sdcard_print_0203>(
-                                   BBLNetworkPlugin::instance().get_start_sdcard_print(), *params, update_fn, cancel_fn)),
-                               comm_call("start_sdcard_print.result", {{"dev_id", job_dev_id}}, rc));
+        return agent_result_from_code(-1);
+    return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+        PRINTER_COMM_LOG(const std::string job_dev_id = comm_print_job("start_sdcard_print", *params, update_fn));
+        return PRINTER_COMM_RESULT((dispatch_start<func_start_sdcard_print_legacy, func_start_sdcard_print_0203>(
+                                       BBLNetworkPlugin::instance().get_start_sdcard_print(), *params, update_fn, cancel_fn)),
+                                   comm_call("start_sdcard_print.result", {{"dev_id", job_dev_id}}, rc));
+    });
 }
 
 // ============================================================================

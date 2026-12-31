@@ -2,6 +2,7 @@
 #include "CrealityPrint.hpp"
 #include "PrintHost.hpp"
 #include "MoonrakerPrinterAgent.hpp"
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -426,7 +427,7 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
                                       const std::string& /*directory*/,
                                       const std::string& /*base_url*/,
                                       const std::string& api_key,
-                                      OnUpdateStatusFn update_fn,
+                                      JobProgressFn update_fn,
                                       WasCancelledFn cancel_fn)
 {
     namespace fs = boost::filesystem;
@@ -458,7 +459,7 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
                 return;
             }
             if (update_fn && progress.ultotal > 0)
-                update_fn(PrintingStageUpload, static_cast<int>((progress.ulnow * 100) / progress.ultotal), _u8L("Uploading..."));
+                update_fn({JobStage::Upload, static_cast<int>((progress.ulnow * 100) / progress.ultotal), _u8L("Uploading...")});
         },
         [&](wxString err) {
             error  = err.ToStdString();

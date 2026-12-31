@@ -6,7 +6,7 @@
 #include <libslic3r/AppConfig.hpp>
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
 #include <slic3r/GUI/HMS.hpp>
-#include <slic3r/GUI/Jobs/PrintJob.hpp>
+#include <slic3r/GUI/Jobs/JobErrorText.hpp>
 #include <slic3r/GUI/OPCPErrorCatalog.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
@@ -1206,12 +1206,12 @@ TEST_CASE("Cloud print errors use the separate legacy Cloud catalogue", "[ErrorL
     CHECK_FALSE(legacy_cloud_error_message(0x03004801u).has_value());
     CHECK_FALSE(legacy_cloud_error_message(0x80009999u).has_value());
 
-    CHECK(cloud_print_error_text(nullptr, 0x8000400Cu, 403).utf8_string() == "legacy cloud dialog (code 8000-400C)");
-    CHECK(cloud_print_error_text(nullptr, 0, 403).utf8_string() == "The Cloud print job was refused (HTTP 403).");
+    CHECK(cloud_print_error_text(nullptr, {0x8000400Cu, 403}).utf8_string() == "legacy cloud dialog (code 8000-400C)");
+    CHECK(cloud_print_error_text(nullptr, {0, 403}).utf8_string() == "The Cloud print job was refused (HTTP 403).");
     // A refusal the Cloud names is explained in words; a name without a text of its own keeps the status.
-    CHECK(cloud_print_error_text(nullptr, 0, 409, "PRINT_JOB_REPLACED").utf8_string().find("same name") != std::string::npos);
-    CHECK(cloud_print_error_text(nullptr, 0, 409, "PROJECT_FILE_UNSUPPORTED").utf8_string().find("Update OrcaSonar") != std::string::npos);
-    CHECK(cloud_print_error_text(nullptr, 0, 409, "SOMETHING_ELSE").utf8_string() == "The Cloud print job was refused (HTTP 409).");
+    CHECK(cloud_print_error_text(nullptr, {0, 409, "PRINT_JOB_REPLACED"}).utf8_string().find("same name") != std::string::npos);
+    CHECK(cloud_print_error_text(nullptr, {0, 409, "PROJECT_FILE_UNSUPPORTED"}).utf8_string().find("Update OrcaSonar") != std::string::npos);
+    CHECK(cloud_print_error_text(nullptr, {0, 409, "SOMETHING_ELSE"}).utf8_string() == "The Cloud print job was refused (HTTP 409).");
 
     // The device/vendor lookup still reads only the current OPCP catalogue.
     HMSQuery query;

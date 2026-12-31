@@ -21,7 +21,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
-#include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/AgentResult.hpp>
 #include "slic3r/Utils/PrintRequest.hpp"
 #include <string>
 #include <string_view>
@@ -3709,7 +3709,7 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
     SECTION("Print plate")
     {
         request.job_name = "Cube";
-        REQUIRE(agent.start_local_print(request, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.start_local_print(request, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed == remote_path);
         CHECK(printer.print_start() == nlohmann::json{{"filename", remote_path}});
         CHECK(printer.script().empty());
@@ -3717,7 +3717,7 @@ TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless
     SECTION("Send to printer")
     {
         request.job_name = "Cube.gcode.3mf";
-        REQUIRE(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed.empty());
         CHECK(printer.print_start().is_null());
         CHECK(printer.script().empty());
@@ -3758,8 +3758,8 @@ TEST_CASE("Moonraker refuses invalid upload directories without contacting the p
     request.plate = 1;
     request.job_name = "Cube";
     request.target_folder = directory;
-    CHECK(agent.start_local_print(request, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
-    CHECK(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK_FALSE(agent.start_local_print(request, nullptr, nullptr).ok());
+    CHECK_FALSE(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr).ok());
     CHECK(printer.upload().empty());
     CHECK(printer.print_start().is_null());
     CHECK(printer.script().empty());
@@ -3779,8 +3779,8 @@ TEST_CASE("Moonraker does not start a file when the requested upload path is not
     request.plate = 1;
     request.job_name = "Cube";
     request.target_folder = "Models/PETG";
-    CHECK(agent.start_local_print(request, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
-    CHECK(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr) != BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.start_local_print(request, nullptr, nullptr).error == AgentError::UploadFailed);
+    CHECK(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr).error == AgentError::UploadFailed);
     CHECK(agent.printed.empty());
     CHECK(printer.print_start().is_null());
     CHECK(printer.script().empty());
@@ -3805,8 +3805,7 @@ TEST_CASE("A bundle without the printed plate's G-code is uploaded only when it 
     request.plate = 2;
     request.job_name = "Cube";
 
-    const int result = agent.start_local_print(request, nullptr, nullptr);
-    CHECK((result == BAMBU_NETWORK_SUCCESS) == uploaded);
+    CHECK(agent.start_local_print(request, nullptr, nullptr).ok() == uploaded);
     CHECK((printer.upload().find("; plate 1") != std::string::npos) == uploaded);
 }
 
@@ -3843,7 +3842,7 @@ TEST_CASE("The job name reaches the print start as a file name the printer can s
     request.plate = 1;
     request.job_name = job_name;
 
-    REQUIRE(agent.start_local_print(request, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(agent.start_local_print(request, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.upload().find("filename=\"" + file_name + "\"") != std::string::npos);
     CHECK(printer.print_start() == nlohmann::json{{"filename", file_name}});
     CHECK(printer.script().empty());
@@ -3863,7 +3862,7 @@ TEST_CASE("A rejected Moonraker print start is reported as a failure", "[Moonrak
     request.plate = 1;
     request.job_name = "Cube";
 
-    CHECK(agent.start_local_print(request, nullptr, nullptr) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+    CHECK(agent.start_local_print(request, nullptr, nullptr).native_code == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
     CHECK(printer.print_start() == nlohmann::json{{"filename", "Cube.gcode"}});
     CHECK(printer.script().empty());
 }
@@ -3888,12 +3887,12 @@ TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job wh
 
     SECTION("Print plate")
     {
-        REQUIRE(agent.start_local_print(request, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.start_local_print(request, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
         CHECK(agent.printed == file_name);
     }
     SECTION("Send to printer")
     {
-        REQUIRE(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr) == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(agent.start_send_gcode_to_sdcard(request, nullptr, nullptr, nullptr).native_code == BAMBU_NETWORK_SUCCESS);
     }
 
     const std::string upload = printer.upload();

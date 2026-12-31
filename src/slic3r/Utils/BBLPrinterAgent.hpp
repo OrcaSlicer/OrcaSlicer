@@ -1,6 +1,7 @@
 #ifndef __BBL_PRINTER_AGENT_HPP__
 #define __BBL_PRINTER_AGENT_HPP__
 
+#include "AgentResult.hpp"
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 #include "PrintRequest.hpp"
@@ -172,11 +173,11 @@ public:
      }
 
     // Print Job Operations
-    int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
-    int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
-    int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
+    AgentResult start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) override;
+    AgentResult start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn) override;
 
     // Callbacks
     int set_on_ssdp_msg_fn(OnMsgArrivedFn fn) override;

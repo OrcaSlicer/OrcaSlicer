@@ -2,7 +2,7 @@
 #include "PrinterAgentFileRuntime.hpp"
 
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
-#include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "slic3r/Utils/NetworkTypes.hpp"
 #include "slic3r/plugin/PluginAuditManager.hpp"
 #include "slic3r/plugin/PyPluginTrampoline.hpp"

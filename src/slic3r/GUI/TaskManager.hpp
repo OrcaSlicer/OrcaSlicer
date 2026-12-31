@@ -2,6 +2,7 @@
 #define slic3r_TaskManager_hpp_
 
 #include "DeviceManager.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "slic3r/Utils/PrintRequest.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "NetworkTypes.hpp"
@@ -111,7 +112,7 @@ public:
     /* sending timelapse */
     std::chrono::system_clock::time_point sent_time;
     WasCancelledFn    cancel_fn;
-    OnUpdateStatusFn  update_status_fn;
+    JobProgressFn     update_status_fn;
     OnWaitFn          wait_fn;
     std::string       thumbnail_url;
     std::string       start_time;

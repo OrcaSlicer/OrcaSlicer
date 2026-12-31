@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PrinterAgentErrors.hpp"
+#include "AgentResult.hpp"
 
 #include <cstddef>
 #include <cstdint>

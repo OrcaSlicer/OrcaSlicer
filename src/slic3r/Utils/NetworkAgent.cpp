@@ -8,7 +8,7 @@
 #include <exception>
 #include <functional>
 #include "IPrinterFileOperations.hpp"
-#include "PrinterAgentErrors.hpp"
+#include "AgentResult.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
@@ -1284,25 +1284,25 @@ int NetworkAgent::del_subscribe(std::vector<std::string> dev_list)
     return -1;
 }
 
-int NetworkAgent::start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult NetworkAgent::start_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     if (m_printer_agent)
         return m_printer_agent->start_print(request, update_fn, cancel_fn, wait_fn);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult NetworkAgent::start_local_print_with_record(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     if (m_printer_agent)
         return m_printer_agent->start_local_print_with_record(request, update_fn, cancel_fn, wait_fn);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
+AgentResult NetworkAgent::start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     if (m_printer_agent)
         return m_printer_agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, wait_fn);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 std::string NetworkAgent::stored_file_name(const PrintRequest& request) const
@@ -1310,18 +1310,18 @@ std::string NetworkAgent::stored_file_name(const PrintRequest& request) const
     return m_printer_agent ? m_printer_agent->stored_file_name(request) : request.job_name;
 }
 
-int NetworkAgent::start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult NetworkAgent::start_local_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)
         return m_printer_agent->start_local_print(request, update_fn, cancel_fn);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
-int NetworkAgent::start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
+AgentResult NetworkAgent::start_sdcard_print(PrintRequest request, JobProgressFn update_fn, WasCancelledFn cancel_fn)
 {
     if (m_printer_agent)
         return m_printer_agent->start_sdcard_print(request, update_fn, cancel_fn);
-    return -1;
+    return agent_result_from_code(-1);
 }
 
 FilamentSyncMode NetworkAgent::get_filament_sync_mode() const

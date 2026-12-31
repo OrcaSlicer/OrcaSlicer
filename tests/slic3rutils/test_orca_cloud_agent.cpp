@@ -41,7 +41,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/ICloudServiceAgent.hpp"
-#include "slic3r/Utils/OrcaCloudPrintError.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "slic3r/Utils/OrcaCloudServiceAgent.hpp"
 #include "slic3r/Utils/NetworkTypes.hpp"
 #include "orca_cloud_test_utils.hpp"
@@ -1088,11 +1088,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print upload names the file and pu
     };
     server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(job_id == "job-1");
-    CHECK(error.code == 0);
+    CHECK_FALSE(result.cloud.has_value());
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 2);
@@ -1106,7 +1106,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print upload names the file and pu
     CHECK(requests[1].body == GCODE_BODY);
 }
 
-TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cloud's code and message", "[OrcaCloudServiceAgent]")
+TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cloud's code", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");
     const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
@@ -1119,14 +1119,30 @@ TEST_CASE_METHOD(HealthCheckFixture, "A pre-signed upload failure reports the Cl
     }));
     server.set_reply(status, body);
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(error.name == expected_name);
-    CHECK(error.code == expected_code);
-    CHECK(error.message == expected_message);
-    CHECK(error.http_code == expected_http);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == expected_name);
+    CHECK(result.cloud->code == expected_code);
+    CHECK(result.cloud->http_status == expected_http);
     CHECK(server.requests().size() == 1);
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A file that the Cloud's storage refuses is a failed upload with the storage's HTTP status", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
+    const nlohmann::json upload = {{"job_id", "job-1"}, {"upload_url", server.url() + "/upload?sig=x"}};
+    server.set_replies({{"200 OK", upload.dump()}, {"403 Forbidden", ""}});
+
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.error == AgentError::UploadFailed);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->http_status == 403);
+    CHECK(result.cloud->code == 0);
+    CHECK(job_id.empty());
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "A cloud print request that never reaches the server is a connection failure", "[OrcaCloudServiceAgent]")
@@ -1135,11 +1151,10 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print request that never reaches t
     const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
     agent->set_api_base_url(closed_port_url());
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_CONNECT_FAILED);
-    CHECK(error.code == 0);
-    CHECK(error.http_code == 0);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_CONNECT_FAILED);
+    CHECK_FALSE(result.cloud.has_value());
     CHECK(server.requests().empty());
 }
 
@@ -1156,11 +1171,11 @@ TEST_CASE_METHOD(HealthCheckFixture, "An unavailable pre-signed upload falls bac
         {"200 OK", R"({"job_id":"job-fallback","filename":"My cube.gcode","size":28})"},
     });
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(job_id == "job-fallback");
-    CHECK(error.code == 0);
+    CHECK_FALSE(result.cloud.has_value());
 
     const auto requests = server.requests();
     REQUIRE(requests.size() == 2);
@@ -1186,9 +1201,9 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud sliced project uploads as a .gcode
     };
     server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(job_id == "job-1");
     {
         const auto requests = server.requests();
@@ -1204,7 +1219,8 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud sliced project uploads as a .gcode
         {"200 OK", R"({"job_id":"job-project","filename":"Cube.gcode.3mf","size":17})"},
     });
     job_id.clear();
-    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    const AgentResult again = agent->upload_gcode_via_cloud("dev-1", project.string(), "Cube.gcode.3mf", &job_id, nullptr, nullptr);
+    CHECK(again.native_code == BAMBU_NETWORK_SUCCESS);
     CHECK(job_id == "job-project");
 
     const auto requests = server.requests();
@@ -1224,17 +1240,15 @@ TEST_CASE_METHOD(HealthCheckFixture, "A print file over the Cloud's size limit i
     { fs::ofstream out(oversized); }
     fs::resize_file(oversized, 209715201); // one byte over the 200 MiB limit
 
-    std::string       job_id;
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", oversized.string(), "Oversized.gcode", &job_id, nullptr, nullptr, &error) ==
-          BAMBU_NETWORK_ERR_FILE_OVER_SIZE);
+    std::string job_id;
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", oversized.string(), "Oversized.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_FILE_OVER_SIZE);
     CHECK(job_id.empty());
-    CHECK(error.code == 0);
-    CHECK(error.http_code == 0);
+    CHECK_FALSE(result.cloud.has_value());
     CHECK(server.requests().empty());
 }
 
-TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the Cloud's code and message", "[OrcaCloudServiceAgent]")
+TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the Cloud's code", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");
     const fs::path gcode = write_gcode_file(dir, "Cube.gcode", GCODE_BODY);
@@ -1244,14 +1258,14 @@ TEST_CASE_METHOD(HealthCheckFixture, "A failed single-request upload reports the
         {"413 Payload Too Large", R"({"error":{"code":"PAYLOAD_TOO_LARGE","message":"the uploaded G-code is over 200 MiB"}})"},
     });
 
-    std::string       job_id = "unchanged";
-    CloudRequestError error;
-    CHECK(agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    std::string job_id = "unchanged";
+    const AgentResult result = agent->upload_gcode_via_cloud("dev-1", gcode.string(), "My cube.gcode", &job_id, nullptr, nullptr);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
     CHECK(job_id == "unchanged");
-    CHECK(error.name == "PAYLOAD_TOO_LARGE");
-    CHECK(error.code == 0);
-    CHECK(error.message == "the uploaded G-code is over 200 MiB");
-    CHECK(error.http_code == 413);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == "PAYLOAD_TOO_LARGE");
+    CHECK(result.cloud->code == 0);
+    CHECK(result.cloud->http_status == 413);
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job starts nothing and returns the command's sequence_id", "[OrcaCloudServiceAgent]")
@@ -1259,11 +1273,10 @@ TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job starts nothing a
     sign_in("A");
     server.set_reply("200 OK", R"({"accepted":true,"job_id":"job-1","sequence_id":"2004211337","filename":"Cube.gcode.3mf","size":28})");
 
-    CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode.3mf", &sequence_id, &error) == BAMBU_NETWORK_SUCCESS);
-    CHECK(error.code == 0);
-    CHECK(error.name.empty());
+    std::string sequence_id;
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode.3mf", &sequence_id);
+    CHECK(result.native_code == BAMBU_NETWORK_SUCCESS);
+    CHECK_FALSE(result.cloud.has_value());
     CHECK(sequence_id == "2004211337");
 
     const auto requests = server.requests();
@@ -1287,13 +1300,12 @@ TEST_CASE_METHOD(HealthCheckFixture, "The Cloud must accept a store and name its
         R"(not json)");
     server.set_reply("200 OK", body);
 
-    CloudRequestError error;
-    std::string       sequence_id = "stale";
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    std::string sequence_id = "stale";
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
     CHECK(sequence_id.empty());
     // A malformed success is not an HTTP refusal; the caller gets the generic send text.
-    CHECK(error.code == 0);
-    CHECK(error.http_code == 0);
+    CHECK_FALSE(result.cloud.has_value());
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job reports a 409 as a print-job outcome, not a preset conflict", "[OrcaCloudServiceAgent]")
@@ -1302,12 +1314,12 @@ TEST_CASE_METHOD(HealthCheckFixture, "Storing a cloud print job reports a 409 as
     const std::string name = GENERATE(as<std::string>{}, "PRINT_JOB_REPLACED", "PROJECT_FILE_UNSUPPORTED", "CONNECTOR_OFFLINE");
     server.set_reply("409 Conflict", nlohmann::json{{"error", {{"code", name}, {"message", "refused"}}}}.dump());
 
-    CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(error.name == name);
-    CHECK(error.message == "refused");
-    CHECK(error.http_code == 409);
+    std::string sequence_id;
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == name);
+    CHECK(result.cloud->http_status == 409);
     // The generic HTTP-error callback would show this as a preset sync conflict.
     CHECK(log.http_errors.empty());
 }
@@ -1349,13 +1361,13 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud print-job failure reports only a c
 
     server.set_reply("400 Bad Request", reply);
 
-    CloudRequestError error;
-    std::string       sequence_id;
-    CHECK(agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id, &error) == BAMBU_NETWORK_ERR_INVALID_RESULT);
-    CHECK(error.name == expected_name);
-    CHECK(error.code == expected_code);
-    CHECK(error.message == expected_message);
-    CHECK(error.http_code == 400);
+    std::string sequence_id;
+    const AgentResult result = agent->store_cloud_print_job("dev-1", "job-1", "Cube.gcode", &sequence_id);
+    CHECK(result.native_code == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    REQUIRE(result.cloud.has_value());
+    CHECK(result.cloud->name == expected_name);
+    CHECK(result.cloud->code == expected_code);
+    CHECK(result.cloud->http_status == 400);
 }
 
 TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from the relay, not the status checkpoint", "[OrcaCloudServiceAgent]")
@@ -1512,62 +1524,4 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model
                           {"name-only", "(none)"},
                           {"neither", "(none)"},
                       });
-}
-
-TEST_CASE("An Orca Cloud print error marker round-trips the full unsigned code", "[OrcaCloudServiceAgent]")
-{
-    const std::string encoded = OrcaCloudPrintError::encode(0x80004005u, 409);
-    CHECK(encoded == "orca-cloud-opcp:v1:code=80004005;status=409");
-
-    const auto marked = OrcaCloudPrintError::parse(encoded);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0x80004005u);
-    CHECK(marked->http_status == 409);
-}
-
-TEST_CASE("An Orca Cloud print error marker can carry only an HTTP status", "[OrcaCloudServiceAgent]")
-{
-    const std::string encoded = OrcaCloudPrintError::encode(0, 503);
-    CHECK(encoded == "orca-cloud-opcp:v1:code=00000000;status=503");
-
-    const auto marked = OrcaCloudPrintError::parse(encoded);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0);
-    CHECK(marked->http_status == 503);
-}
-
-TEST_CASE("An Orca Cloud print error marker carries the Cloud's code word", "[OrcaCloudServiceAgent]")
-{
-    const std::string encoded = OrcaCloudPrintError::encode(0, 409, "PRINT_JOB_REPLACED");
-    CHECK(encoded == "orca-cloud-opcp:v1:code=00000000;status=409;name=PRINT_JOB_REPLACED");
-
-    const auto marked = OrcaCloudPrintError::parse(encoded);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0);
-    CHECK(marked->http_status == 409);
-    CHECK(marked->name == "PRINT_JOB_REPLACED");
-
-    // Anything but a code word is left out, so the marker keeps its exact form.
-    CHECK(OrcaCloudPrintError::encode(0, 409, "no; such=word") == OrcaCloudPrintError::encode(0, 409));
-}
-
-TEST_CASE("Only an exact Orca Cloud print error marker is parsed", "[OrcaCloudServiceAgent]")
-{
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409;name=").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409;name=lower").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;name=BUSY;status=409").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("Print started").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400;status=409").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400G;status=409").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=8000400a;status=409").has_value()); // encoder emits uppercase
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=40x").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409x").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=1000").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=000").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=00000000;status=0").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("orca-cloud-opcp:v1:code=80004005;status=409 ").has_value());
-    CHECK_FALSE(OrcaCloudPrintError::parse("vendor: code=80004005;status=409").has_value());
 }

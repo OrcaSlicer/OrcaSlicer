@@ -14,7 +14,8 @@
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
-#include "slic3r/Utils/OrcaCloudPrintError.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
+#include "JobErrorText.hpp"
 #include "slic3r/GUI/format.hpp"
 #include <slic3r/GUI/Jobs/PrintJob.hpp>
 #include <string>
@@ -36,18 +37,7 @@ namespace GUI {
 
 static auto check_gcode_failed_str = _u8L("Abnormal print file data: please slice again.");
 static auto printjob_cancel_str         = _u8L("Task canceled.");
-static auto timeout_to_upload_str       = _u8L("Upload task timed out. Please check the network status and try again.");
-static auto failed_in_cloud_service_str = _u8L("Cloud service connection failed. Please try again.");
-static auto file_is_not_exists_str      = _u8L("Print file not found; please slice again.");
-static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
-static auto print_canceled_str    = _u8L("Task canceled.");
-static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
-static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
 
-static auto desc_network_error     = _u8L("Check the current status of the Bambu Lab server by clicking on the link above.");
-static auto desc_file_too_large    = _u8L("The size of the print file is too large. Please adjust the file size and try again.");
-static auto desc_fail_not_exist    = _u8L("Print file not found; please slice it again and send it for printing.");
-static auto desc_upload_ftp_failed = _u8L("Failed to upload print file via FTP. Please check the network status and try again.");
 
 static auto sending_over_lan_str   = _u8L("Sending print job over LAN");
 static auto sending_over_cloud_str = _u8L("Sending print job through cloud service");
@@ -129,7 +119,7 @@ void SendJob::process(Ctl &ctl)
     int curr_percent = 10;
     NetworkAgent* agent = wxGetApp().getAgent();
     AppConfig* config = wxGetApp().app_config;
-    int result = -1;
+    AgentResult result = agent_result_from_code(-1);
     std::string http_body;
 
     if (this->connection_type == "lan") {
@@ -163,10 +153,10 @@ void SendJob::process(Ctl &ctl)
         check.local_file          = job_data._temp_path.string();
         check.connection          = printer_connection(this->connection_type);
 
-        int verify_result = agent->start_send_gcode_to_sdcard(check, nullptr, nullptr, nullptr);
-        if (verify_result != 0) {
-            BOOST_LOG_TRIVIAL(error) << "send_job: access code / ip verification failed, result = " << verify_result;
-            if (m_enter_ip_address_fun_fail) m_enter_ip_address_fun_fail(verify_result);
+        const AgentResult verify_result = agent->start_send_gcode_to_sdcard(check, nullptr, nullptr, nullptr);
+        if (!verify_result.ok()) {
+            BOOST_LOG_TRIVIAL(error) << "send_job: access code / ip verification failed, result = " << verify_result.native_code;
+            if (m_enter_ip_address_fun_fail) m_enter_ip_address_fun_fail(verify_result.native_code);
             m_job_finished = true;
             return;
         } else if (!m_check_and_continue) {
@@ -253,7 +243,7 @@ void SendJob::process(Ctl &ctl)
     request.access.tls_messages = m_local_use_ssl;
     std::string msg_text;
 
-    const int StagePercentPoint[(int)PrintingStageFinished + 1] = {
+    const int StagePercentPoint[static_cast<int>(JobStage::Finished) + 1] = {
         20,  // PrintingStageCreate
         30,  // PrintingStageUpload
         99,  // PrintingStageWaiting
@@ -263,43 +253,33 @@ void SendJob::process(Ctl &ctl)
         100  // PrintingStageFinished
     };
 
-    // Whether the agent described a failure itself, with a code and its own detail.
-    bool error_info_reported = false;
-    // Filled by the agent's PrintingStageERROR update when OrcaCloud refused the job.
-    OrcaCloudPrintError::Payload cloud_error;
-
     // An Orca printer selected through the Cloud gets the file as a print job does: by way of OrcaCloud.
     DeviceManager* devices            = wxGetApp().getDeviceManager();
     MachineObject* printer            = devices ? devices->get_my_machine(m_dev_id) : nullptr;
     const bool     through_orca_cloud = printer && printer->effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID && request.connection != PrinterConnection::Lan;
 
-    auto update_fn = [this, &ctl, &error_info_reported, &cloud_error, through_orca_cloud,
-        &msg, &curr_percent, StagePercentPoint](int stage, int code, std::string info) {
-                        if (stage == SendingPrintJobStage::PrintingStageERROR) {
-                            if (const auto marked = OrcaCloudPrintError::parse(info)) {
-                                error_info_reported = true;
-                                cloud_error         = *marked;
-                                return;
-                            }
-                        }
-
-                        if (through_orca_cloud && stage != SendingPrintJobStage::PrintingStageFinished) {
-                            if (stage == SendingPrintJobStage::PrintingStageWaiting)
+    auto update_fn = [this, &ctl, through_orca_cloud,
+        &msg, &curr_percent, StagePercentPoint](const JobProgress& progress) {
+                        const JobStage     stage = progress.stage;
+                        const int          code  = progress.percent;
+                        const std::string& info  = progress.message;
+                        if (through_orca_cloud && stage != JobStage::Finished) {
+                            if (stage == JobStage::Waiting)
                                 msg = cloud_print_fetch_text(code);
-                            else if (stage == SendingPrintJobStage::PrintingStageUpload && code > 0 && code <= 100)
+                            else if (stage == JobStage::Upload && code > 0 && code <= 100)
                                 // TRN: %1% is a percentage, from 1 to 100.
                                 msg = format(_u8L("Sending the file through OrcaCloud: %1%%%"), code);
                             else
                                 msg = _u8L("Sending the file through OrcaCloud");
                         }
-                        else if (stage == SendingPrintJobStage::PrintingStageCreate) {
+                        else if (stage == JobStage::Create) {
                             if (this->connection_type == "lan") {
                                 msg = _u8L("Sending G-code file over LAN");
                             } else {
                                 msg = _u8L("Sending G-code file to SD card");
                             }
                         }
-                        else if (stage == SendingPrintJobStage::PrintingStageUpload) {
+                        else if (stage == JobStage::Upload) {
                             if (code >= 0 && code <= 100 && !info.empty()) {
 							    if (this->connection_type == "lan") {
                                     msg = _u8L("Sending G-code file over LAN");
@@ -312,7 +292,7 @@ void SendJob::process(Ctl &ctl)
                                 }
                             }
                         }
-						else if (stage == SendingPrintJobStage::PrintingStageFinished) {
+						else if (stage == JobStage::Finished) {
                             msg = format(_u8L("Successfully sent. Close current page in %s s"), info);
 						}
 						else {
@@ -325,36 +305,16 @@ void SendJob::process(Ctl &ctl)
 						}
 
                         // update current percnet
-                        if (stage >= 0 && stage <= (int) PrintingStageFinished) {
-                            curr_percent = StagePercentPoint[stage];
-                            if ((stage == SendingPrintJobStage::PrintingStageUpload) &&
+                        const int stage_index = static_cast<int>(stage);
+                        if (stage_index >= 0 && stage_index <= static_cast<int>(JobStage::Finished)) {
+                            curr_percent = StagePercentPoint[stage_index];
+                            if ((stage == JobStage::Upload) &&
                                 (code > 0 && code <= 100)) {
-                                curr_percent = (StagePercentPoint[stage + 1] - StagePercentPoint[stage]) * code / 100 + StagePercentPoint[stage];
+                                curr_percent = (StagePercentPoint[stage_index + 1] - StagePercentPoint[stage_index]) * code / 100 + StagePercentPoint[stage_index];
                             }
                         }
 
-                        //get errors
-                        if (code > 100 || code < 0 || stage == SendingPrintJobStage::PrintingStageERROR) {
-                            error_info_reported = true;
-                            if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE) {
-                                m_plater->update_print_error_info(code, desc_file_too_large, info);
-                            }
-                            else if (code == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || code == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {
-                                m_plater->update_print_error_info(code, desc_fail_not_exist, info);
-                            }
-                            else if (code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || code == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
-                                m_plater->update_print_error_info(code, desc_upload_ftp_failed, info);
-                            }
-                            else if (const std::string refusal = upload_refusal_message(code); !refusal.empty()) {
-                                m_plater->update_print_error_info(code, refusal, info);
-                            }
-                            else {
-                                m_plater->update_print_error_info(code, desc_network_error, info);
-                            }
-                        }
-                        else {
-                            ctl.update_status(curr_percent, msg);
-                        }
+                        ctl.update_status(curr_percent, msg);
                     };
 
     auto cancel_fn = [&ctl]() {
@@ -382,12 +342,12 @@ void SendJob::process(Ctl &ctl)
             BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode to printer";
             ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
             result = agent->start_send_gcode_to_sdcard(request, update_fn, cancel_fn, nullptr);
-            if (result == BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED) {
+            if (result.native_code == BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED) {
                 request.bambu.comments = "upload_failed";
             } else {
-                request.bambu.comments = (boost::format("failed(%1%)") % result).str();
+                request.bambu.comments = (boost::format("failed(%1%)") % result.native_code).str();
             }
-            if (result < 0) {
+            if (!result.ok()) {
                 // try to send with cloud
                 BOOST_LOG_TRIVIAL(info) << "send_job: try to send gcode file to printer";
                 ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
@@ -428,56 +388,26 @@ void SendJob::process(Ctl &ctl)
         return;
     }
 
-    if (result < 0) {
+    if (!result.ok()) {
         curr_percent = -1;
 
-        if (result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_NOT_EXIST || result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_NOT_EXIST) {
-            msg_text = file_is_not_exists_str;
-        }
-        else if (result == BAMBU_NETWORK_ERR_PRINT_SP_FILE_OVER_SIZE || result == BAMBU_NETWORK_ERR_PRINT_WR_FILE_OVER_SIZE) {
-            msg_text = file_over_size_str;
-        }
-        else if (result == BAMBU_NETWORK_ERR_PRINT_WR_CHECK_MD5_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SP_CHECK_MD5_FAILED) {
-            msg_text = failed_in_cloud_service_str;
-        }
-        else if (result == BAMBU_NETWORK_ERR_PRINT_WR_GET_NOTIFICATION_TIMEOUT || result == BAMBU_NETWORK_ERR_PRINT_SP_GET_NOTIFICATION_TIMEOUT) {
-            msg_text = timeout_to_upload_str;
-        }
-        else if (result == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || result == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
-            msg_text = upload_ftp_failed_str;
-        }
-        else if (result == BAMBU_NETWORK_ERR_CANCELED) {
-            msg_text = print_canceled_str;
-        }
-        else if (result == BAMBU_NETWORK_ERR_FILE_OVER_SIZE && through_orca_cloud) {
-            msg_text = cloud_print_error_text(printer, 0, 413, "PAYLOAD_TOO_LARGE").utf8_string();
-        }
-        else if (const std::string refusal = upload_refusal_message(result); !refusal.empty()) {
-            msg_text = refusal;
-        }
-        else {
-            msg_text = send_print_failed_str;
-        }
+        msg_text = job_error_text(result, JobTextKind::Send, through_orca_cloud);
 
-        if (cloud_error.code != 0 || cloud_error.http_status != 0) {
-            // The error texts and the panel are GUI state.
-            ctl.call_on_main_thread([this, &cloud_error, &msg_text] {
+        // Same as PrintJob: the panel reads only what update_print_error_info() stores, on the main thread.
+        ctl.call_on_main_thread([this, &result, &msg_text] {
+            if (result.cloud) {
                 DeviceManager* devices = wxGetApp().getDeviceManager();
-                msg_text = cloud_print_error_text(devices ? devices->get_my_machine(m_dev_id) : nullptr, cloud_error.code,
-                                                  cloud_error.http_status, cloud_error.name)
-                               .utf8_string();
+                msg_text = cloud_print_error_text(devices ? devices->get_my_machine(m_dev_id) : nullptr, *result.cloud).utf8_string();
                 m_plater->update_print_error_info(0, msg_text, "");
-            }).wait();
-        }
-
-        if (result != BAMBU_NETWORK_ERR_CANCELED) {
-            // Same as PrintJob: the panel reads only what update_print_error_info() stores, and an
-            // agent that described the failure has stored more detail than is known here.
-            if (!error_info_reported)
-                ctl.call_on_main_thread([this, result, msg_text] { m_plater->update_print_error_info(result, msg_text, ""); }).wait();
-            ctl.show_error_info(msg_text, result, msg_text, "");
-        }
-        BOOST_LOG_TRIVIAL(error) << "send_job: failed, result = " << result;
+            } else if (result.reported) {
+                m_plater->update_print_error_info(result.reported->code, reported_error_text(*result.reported), result.reported->message);
+            } else if (result.error != AgentError::Cancelled) {
+                m_plater->update_print_error_info(result.native_code, msg_text, "");
+            }
+        }).wait();
+        if (result.error != AgentError::Cancelled)
+            ctl.show_error_info(msg_text, result.native_code, msg_text, "");
+        BOOST_LOG_TRIVIAL(error) << "send_job: failed, result = " << result.native_code;
 
     }
     else {

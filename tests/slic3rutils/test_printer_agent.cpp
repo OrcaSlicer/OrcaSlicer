@@ -23,7 +23,7 @@
 #include <atomic>
 #include <chrono>
 #include <future>
-#include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/AgentResult.hpp>
 #include <slic3r/Utils/NetworkTypes.hpp>
 #include <string>
 #include <thread>

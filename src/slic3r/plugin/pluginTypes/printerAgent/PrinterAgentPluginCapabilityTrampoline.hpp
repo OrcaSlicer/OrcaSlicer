@@ -7,6 +7,7 @@
 #include "../../PyPluginTrampoline.hpp"
 
 #include "IPrinterAgent.hpp"
+#include "slic3r/Utils/AgentResult.hpp"
 #include "slic3r/Utils/NetworkTypes.hpp"
 #include "pybind11/pybind11.h"
 #include <exception>
@@ -212,14 +213,18 @@ public:
         ORCA_PY_AGENT_OVERRIDE(int, set_user_selected_machine, dev_id);
     }
 
-    int start_send_gcode_to_sdcard(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
+    AgentResult start_send_gcode_to_sdcard(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, start_send_gcode_to_sdcard, to_python(request), update_fn, cancel_fn, wait_fn);
+        return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+            ORCA_PY_AGENT_OVERRIDE(int, start_send_gcode_to_sdcard, to_python(request), update_fn, cancel_fn, wait_fn);
+        });
     }
 
-    int start_local_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override
+    AgentResult start_local_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, start_local_print, to_python(request), update_fn, cancel_fn);
+        return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+            ORCA_PY_AGENT_OVERRIDE(int, start_local_print, to_python(request), update_fn, cancel_fn);
+        });
     }
 
     bool supports_upload_directories() const override
@@ -282,19 +287,25 @@ public:
         ORCA_PY_AGENT_OVERRIDE(int, unbind, dev_id);
     }
 
-    int start_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
+    AgentResult start_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, start_print, to_python(request), update_fn, cancel_fn, wait_fn);
+        return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+            ORCA_PY_AGENT_OVERRIDE(int, start_print, to_python(request), update_fn, cancel_fn, wait_fn);
+        });
     }
 
-    int start_local_print_with_record(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
+    AgentResult start_local_print_with_record(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, start_local_print_with_record, to_python(request), update_fn, cancel_fn, wait_fn);
+        return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+            ORCA_PY_AGENT_OVERRIDE(int, start_local_print_with_record, to_python(request), update_fn, cancel_fn, wait_fn);
+        });
     }
 
-    int start_sdcard_print(PrintRequest request, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) override
+    AgentResult start_sdcard_print(PrintRequest request, JobProgressFn progress_fn, WasCancelledFn cancel_fn) override
     {
-        ORCA_PY_AGENT_OVERRIDE(int, start_sdcard_print, to_python(request), update_fn, cancel_fn);
+        return run_reporting_job(progress_fn, [&](OnUpdateStatusFn update_fn) -> int {
+            ORCA_PY_AGENT_OVERRIDE(int, start_sdcard_print, to_python(request), update_fn, cancel_fn);
+        });
     }
 
     int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback) override

@@ -5,7 +5,7 @@
 #include <slic3r/GUI/Printer/IPrinterFileBackend.hpp>
 #include <slic3r/GUI/Printer/PrinterFileSystem.h>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
-#include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/AgentResult.hpp>
 
 #include <algorithm>
 #include <cstddef>
