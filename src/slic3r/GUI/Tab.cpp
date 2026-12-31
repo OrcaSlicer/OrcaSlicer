@@ -2525,7 +2525,10 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             DynamicPrintConfig new_conf = *m_config;
             new_conf.set_key_value("flush_into_infill", new ConfigOptionBool(true));
             m_config_manipulation.apply(m_config, &new_conf);
+            m_flush_into_infill_set_by_priming = true;
         }
+        if (opt_key == "flush_into_infill")
+            m_flush_into_infill_set_by_priming = false;
 
         // Keep this preset's plugin manifest in sync when a plugin picker changes, so full_config() and
         // save_to_json() always find resolved "name;uuid;capability" references and rebuild it nowhere else.
@@ -2674,6 +2677,12 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
     if (opt_key == "enable_prime_tower") {
         auto timelapse_type = m_config->option<ConfigOptionEnum<TimelapseType>>("timelapse_type");
         bool timelapse_enabled = timelapse_type->value == TimelapseType::tlSmooth;
+        // Orca: without a tower a new filament starts on a visible part, so offer to prime into infill instead.
+        // Belt printers do not use this tower.
+        const auto *belt_printer = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("belt_printer");
+        const bool offer_prime_into_infill = !boost::any_cast<bool>(value) && wxGetApp().preset_bundle->filament_presets.size() > 1 &&
+            m_config->opt_float("prime_into_infill_volume") <= 0 && !(belt_printer && belt_printer->value);
+        std::optional<bool> prime_into_infill; // the answer, once a dialog has asked
         if (!boost::any_cast<bool>(value)) {
             // Disabling the prime tower on a multi-nozzle printer degrades quality because nozzle changes rely
             // on it. Gate on any extruder having extruder_max_nozzle_count > 1 so single-nozzle and dual-extruder
@@ -2685,10 +2694,15 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                 std::any_of(max_nozzle_counts_opt->values.begin(), max_nozzle_counts_opt->values.end(),
                             [](int v) { return v > 1 && v != ConfigOptionIntsNullable::nil_value(); });
             if (has_multiple_nozzle) {
-                MessageDialog dlg(wxGetApp().plater(),
+                RichMessageDialog dlg(wxGetApp().plater(),
                     _L("Prime tower is required for nozzle changing. There may be flaws on the model without prime tower. Are you sure you want to disable prime tower?"),
                     _L("Warning"), wxICON_WARNING | wxYES | wxNO);
-                if (dlg.ShowModal() == wxID_NO) {
+                if (offer_prime_into_infill)
+                    dlg.ShowCheckBox(_L("Prime into the objects' infill instead"), true);
+                const int answer = dlg.ShowModal();
+                if (offer_prime_into_infill)
+                    prime_into_infill = answer == wxID_YES && dlg.IsCheckBoxChecked();
+                if (answer == wxID_NO) {
                     DynamicPrintConfig new_conf = *m_config;
                     new_conf.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
                     m_config_manipulation.apply(m_config, &new_conf);
@@ -2732,6 +2746,25 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             }
             wxGetApp().plater()->update();
         }
+        // The dialogs above may have turned the tower back on.
+        if (offer_prime_into_infill && !m_config->opt_bool("enable_prime_tower")) {
+            if (!prime_into_infill) {
+                MessageDialog dlg(wxGetApp().plater(),
+                    _L("Without a prime tower, a new filament starts on a visible part. Prime into the objects' infill instead?"),
+                    _L("Prime into infill"), wxICON_QUESTION | wxYES | wxNO);
+                prime_into_infill = dlg.ShowModal() == wxID_YES;
+            }
+            if (*prime_into_infill) {
+                constexpr double volume = 6.; // mm3
+                DynamicPrintConfig new_conf = *m_config;
+                new_conf.set_key_value("prime_into_infill_volume", new ConfigOptionFloat(volume));
+                new_conf.set_key_value("flush_into_infill", new ConfigOptionBool(true));
+                m_flush_into_infill_set_by_priming |= !m_config->opt_bool("flush_into_infill");
+                m_config_manipulation.apply(m_config, &new_conf);
+            }
+        }
+        if (boost::any_cast<bool>(value))
+            reset_prime_into_infill();
         update_wiping_button_visibility();
     }
 
@@ -2799,6 +2832,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                 DynamicPrintConfig new_conf = *m_config;
                 new_conf.set_key_value("enable_prime_tower", new ConfigOptionBool(true));
                 m_config_manipulation.apply(m_config, &new_conf);
+                reset_prime_into_infill();
                 wxGetApp().plater()->update();
             }
         } else {
@@ -3088,6 +3122,20 @@ void Tab::update_wiping_button_visibility() {
     //     wiping_dialog_button->GetParent()->Layout();
     // }
 
+}
+
+void Tab::reset_prime_into_infill()
+{
+    // A belt printer does not use this tower, so it primes into infill either way.
+    const auto *belt_printer = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionBool>("belt_printer");
+    if (!m_config->opt_bool("enable_prime_tower") || (belt_printer && belt_printer->value))
+        return;
+    DynamicPrintConfig new_conf = *m_config;
+    new_conf.set_key_value("prime_into_infill_volume", new ConfigOptionFloat(0.));
+    // Left on, it would make the tower purge into the infill.
+    if (std::exchange(m_flush_into_infill_set_by_priming, false))
+        new_conf.set_key_value("flush_into_infill", new ConfigOptionBool(false));
+    m_config_manipulation.apply(m_config, &new_conf);
 }
 
 void Tab::activate_option(const std::string& opt_key, const wxString& category)
@@ -7858,6 +7906,7 @@ void Tab::reactive_preset_combo_box()
 void Tab::load_current_preset()
 {
     m_option_state_registry.clear();
+    m_flush_into_infill_set_by_priming = false;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__<<boost::format(": enter, m_type %1%")%Preset::get_type_string(m_type);
     const Preset& preset = m_presets->get_edited_preset();
     std::vector<std::string> prev_variant_list;

@@ -626,6 +626,8 @@ public:
 	virtual void    on_value_change(const std::string& opt_key, const boost::any& value);
 
     void            update_wiping_button_visibility();
+    // Drops what was set to prime into infill without a prime tower, once the tower is on again.
+    void            reset_prime_into_infill();
 	virtual void	activate_option(const std::string& opt_key, const wxString& category);
     void			apply_searcher();
 	void			cache_config_diff(const std::vector<std::string>& selected_options, const DynamicPrintConfig* config = nullptr);
@@ -706,6 +708,8 @@ protected:
     ConfigManipulation m_config_manipulation;
     OptionStateRegistry m_option_state_registry;
     std::string m_last_sparse_infill_rotate_template_value;
+    // Setting a volume to prime into infill turned on flush_into_infill, and the user has not changed it since.
+    bool        m_flush_into_infill_set_by_priming { false };
     ConfigManipulation get_config_manipulation();
     friend class EditGCodeDialog;
     friend class PublishSettingsDialog;

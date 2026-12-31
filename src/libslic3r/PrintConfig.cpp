@@ -9865,7 +9865,7 @@ void PrintConfigDef::init_fff_params()
                      "The rest of an infill island is printed by its own filament when that filament prints on the layer.\n\n"
                      "Infill whose walls are already printed is used first. When it holds too little, as at the start of a layer, "
                      "infill is printed ahead of its walls, except on the first layer. A wall gap keeps that infill from marking the walls.\n\n"
-                     "Setting a volume also turns on Flush into objects' infill.\n\n"
+                     "Setting a volume also turns on Flush into objects' infill. Enabling the prime tower sets the volume back to 0.\n\n"
                      "0 disables this.");
     def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
     def->min = 0;
