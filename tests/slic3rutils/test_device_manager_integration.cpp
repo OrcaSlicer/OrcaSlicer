@@ -4808,6 +4808,50 @@ TEST_CASE("An OPCP pressure-advance table too large for one reply is read once p
     CHECK(bare.agent->sent.size() == 1);
 }
 
+TEST_CASE("An empty pressure-advance table answered as a failure is read as empty", "[DeviceManager][OPCP]")
+{
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, device_fields(opcp_tools(2), opcp_nozzles({{0, 0.4}, {1, 0.4}, {5, 0.6}})));
+        object.cali_version = 3;
+        rig.agent->sent.clear();
+        REQUIRE(object.command_get_opcp_pa_table() == 0);
+        const std::string whole = json::parse(rig.agent->sent.at(0).second).at("print").at("sequence_id");
+        rig.agent->sent.clear();
+        object.last_command_refusal.clear();
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + whole +
+                                               R"(","result":-1,"reason":"Cann't find","filaments":[]}})") == 0);
+        CHECK(object.last_command_refusal.empty());
+        CHECK(object.has_get_pa_calib_tab);
+        CHECK(object.last_cali_version == 3);
+        CHECK(object.pa_calib_tab.empty());
+        CHECK(rig.agent->sent.empty());
+    }
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, device_fields(opcp_tools(2), opcp_nozzles({{0, 0.4}, {1, 0.4}, {5, 0.6}})));
+        object.cali_version = 3;
+        rig.agent->sent.clear();
+        REQUIRE(object.command_get_opcp_pa_table() == 0);
+        const std::string whole = json::parse(rig.agent->sent.at(0).second).at("print").at("sequence_id");
+        rig.agent->sent.clear();
+        pa_table_reply(object, whole, "", R"("result":-1,"reason":"the table is too large for one reply")");
+        REQUIRE(rig.agent->sent.size() == 2);
+        object.last_command_refusal.clear();
+        for (const auto& [qos, message] : rig.agent->sent) {
+            const json print = json::parse(message).at("print");
+            pa_table_reply(object, print.at("sequence_id"), print.at("nozzle_diameter"),
+                           R"("result":-1,"reason":"Cann't find","filaments":[])");
+        }
+        CHECK(object.last_command_refusal.empty());
+        CHECK(object.has_get_pa_calib_tab);
+        CHECK(object.last_cali_version == 3);
+        CHECK(object.pa_calib_tab.empty());
+    }
+}
+
 TEST_CASE("A superseded pressure-advance read stays silent while an awaited one notifies", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;

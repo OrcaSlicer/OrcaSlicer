@@ -3712,6 +3712,14 @@ bool OpcpNoticeState::take_reply(uint32_t code) noexcept
 
 // Supplementary text for a Command-origin dialog opened by a reply's err_code: the
 // integer result and the printer's bounded reason.
+// A Printer with no pressure-advance entries answers a table read -1 with an empty filaments
+// array instead of an empty table; that is the empty table, not a refused read.
+static bool opcp_reply_is_empty_pa_table(const json& reply)
+{
+    const auto filaments = reply.find("filaments");
+    return OPCP::reply_failure(reply) == -1 && filaments != reply.end() && filaments->is_array() && filaments->empty();
+}
+
 static std::string opcp_reply_error_detail(const json& reply, bool for_notification = false)
 {
     std::string detail;
@@ -5054,7 +5062,7 @@ void MachineObject::parse_opcp_command_notices(json& jj, const std::string& comm
     // reads that follow are the answer, not this probe's failure. A reply whose request is no
     // longer awaited was superseded by a newer read and is ignored as well.
     if (command == "extrusion_cali_get" && failure == -1 &&
-        (sequence_id == pa_tab_whole_read || pa_tab_reads.count(sequence_id) == 0))
+        (opcp_reply_is_empty_pa_table(jj) || sequence_id == pa_tab_whole_read || pa_tab_reads.count(sequence_id) == 0))
         told = true;
 
     // print.home refuses while a job runs, for Z while one is paused, and during another homing;
@@ -5820,10 +5828,10 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
         const bool whole = sequence_id == pa_tab_whole_read;
         if (whole)
             pa_tab_whole_read = -1;
-        if (whole && OPCP::reply_failure(jj) == -1) {
+        if (whole && OPCP::reply_failure(jj) == -1 && !opcp_reply_is_empty_pa_table(jj)) {
             pa_tab_by_diameter = true;
             command_get_new_opcp_pa_diameters();
-        } else if (OPCP::reply_succeeded(jj)) {
+        } else if (OPCP::reply_succeeded(jj) || opcp_reply_is_empty_pa_table(jj)) {
             pa_tab_read_succeeded = true;
             last_cali_version     = cali_version;
             // Each entry names its diameter; the reply names one only when the request did.
