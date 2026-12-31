@@ -424,7 +424,7 @@ static wxBoxSizer* create_checkbox(wxWindow* parent, Preset* preset, wxString& p
 
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, preset_name);
     checkbox->SetName(preset_name);  // so automation finds the row by the text beside the box
-    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, preset));
     return sizer;
@@ -436,7 +436,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, std::string &compatible_pri
     const wxString printer_name = wxString::FromUTF8(compatible_printer);
     LabeledCheckBox *checkbox = new LabeledCheckBox(parent, printer_name);
     checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
-    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
     sizer->Add(checkbox, 0, 0, 0);
     ptinter_compatible_filament_preset[checkbox] = std::make_pair(compatible_printer, preset);
     return sizer;
@@ -448,7 +448,7 @@ static wxBoxSizer *create_checkbox(wxWindow *parent, wxString &preset_name, std:
 
     LabeledCheckBox *checkbox = new LabeledCheckBox(parent, preset_name);
     checkbox->SetName(preset_name); // so automation finds the row by the text beside the box
-    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
     sizer->Add(checkbox, 0, 0, 0);
     preset_checkbox.push_back(std::make_pair(checkbox, into_u8(preset_name)));
     return sizer;
@@ -542,7 +542,7 @@ static wxBoxSizer *create_select_filament_preset_checkbox(wxWindow *            
     const wxString printer_name = wxString::FromUTF8(compatible_printer);
     LabeledCheckBox* checkbox = new LabeledCheckBox(parent, printer_name);
     checkbox->SetName(printer_name);  // so automation finds the row by the text beside the box
-    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH));
+    checkbox->Wrap(parent->FromDIP(GRID_CHECKBOX_WRAP_WIDTH), false); // update_dialog_size() lays the list out once
 
     ComboBox *    combobox        = new ComboBox(parent, wxID_ANY, wxEmptyString, wxDefaultPosition, parent->FromDIP(wxSize(250, 24)), 0, nullptr, wxCB_READONLY);
     combobox->SetLabel(_L("Select filament preset"));
