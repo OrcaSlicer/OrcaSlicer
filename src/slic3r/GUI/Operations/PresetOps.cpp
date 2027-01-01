@@ -685,7 +685,8 @@ AmsSyncState ams_sync_state()
     state.selected_printer = into_u8(plater->get_selected_printer_name_in_combox());
     const auto& slots      = wxGetApp().preset_bundle->filament_ams_list;
     state.slots_listed     = !slots.empty();
-    state.printer_answered = printer->is_connected() && printer->m_push_count > 0;
+    // A printer agent that reads the filament system on demand pushes no status; its successful read is its answer.
+    state.printer_answered = (printer->is_connected() && printer->m_push_count > 0) || printer->is_filament_snapshot_ready();
     for (const auto& slot : slots)
         if (!slot.second.opt_string("filament_type", 0u).empty() || slot.second.opt_bool("filament_exist", 0u))
             state.filament_loaded = true;
