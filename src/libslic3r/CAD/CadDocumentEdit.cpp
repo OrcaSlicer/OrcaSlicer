@@ -219,12 +219,12 @@ uint64_t fnv_chain(uint64_t h, const void* data, size_t n)
 }
 
 // A feature's own bytes, under which m_seen_by_feature records what it saw.
-uint64_t feature_key(const CadFeature& f)
+uint64_t feature_key(const CadFeature& f, uint64_t h)
 {
     std::ostringstream o;
-    { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f); }
+    { cereal::BinaryOutputArchive a(o); cad_save_feature(a, f, true); }
     const std::string s = o.str();
-    return fnv_chain(1469598103934665603ull, s.data(), s.size());
+    return fnv_chain(h, s.data(), s.size());
 }
 
 int CadDocument::append_feature(const CadFeature& f0)
