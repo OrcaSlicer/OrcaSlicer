@@ -939,7 +939,7 @@
         "ok_false": false,
         "creates_feature": true,
         "summary": "Drill a hole, simple, counterbored or countersunk, at (x,y) or `at` on a plane.",
-        "details": "type counterbore or countersink seats a screw head: a counterbore sized by cbore_*, a countersink by csink_*, each refused with another type. designation drills a standard clearance hole (ISO 273 / ANSI) and sizes its seat to the standard, in place of diameter. Reply: hole_index, body, x and y in the frame, off_plane with at, frame.",
+        "details": "type counterbore or countersink seats a screw head: a counterbore sized by cbore_*, a countersink by csink_*, each refused with another type. designation drills a standard clearance hole (ISO 273 / ANSI) and sizes its seat to the standard, in place of diameter. The seat is cut from the plane along its normal, not from the surface of the body: to put it on a face, pass that face as plane. Reply: hole_index, body, x and y in the frame, off_plane with at, frame.",
         "params": [
           {"name": "type", "type": "string", "default": "simple", "enum": ["simple", "counterbore", "countersink"], "description": "the hole's seat for a screw head: none, a counterbore or a countersink"},
           {"name": "diameter", "type": "number", "unit": "mm", "default": 5, "exclusive_min": 0, "description": "refused with designation, which gives it"},
