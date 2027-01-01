@@ -2112,7 +2112,7 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Maximum distance to move points in XY to try to achieve a smooth spiral. "
                      "If expressed as a %, it will be computed over nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -2615,7 +2615,7 @@ void PrintConfigDef::init_fff_params()
                      "Values in % are relative to the reference wall speed. Targets above it print faster only with "
                      "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
                      "curled-perimeter slowdown.");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2758,7 +2758,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
                      "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
                      "The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "bridge_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -3344,7 +3344,7 @@ void PrintConfigDef::init_fff_params()
                      "Useful for cases where a bottom surface is interrupted by the part it rests on, such as a plate printed over posts. "
                      "Expanding it lets the bottom or bridge infill run across the posts as one continuous layer, anchored on them.\n"
                      "A bottom surface never grows into a top surface.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -3355,7 +3355,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Using “Bottom surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
                      "This can cause contraction marks on the outer walls.\n"
                      "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;
@@ -9655,7 +9655,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_acceleration", coFloat);
     def->label    = L("Acceleration");
     def->tooltip  = L("The acceleration used for prime tower extrusions. Does not affect the first layer. 0 means using the global default acceleration.");
-    def->sidetext = L("mm/s²");
+    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
     def->mode     = comDevelop;
     def->min      = 0;
     def->set_default_value(new ConfigOptionFloat(0.));
@@ -9672,7 +9672,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_ironing_speed", coFloat);
     def->label    = L("Ironing speed");
     def->tooltip  = L("Speed of prime tower ironing movements");
-    def->sidetext = L("mm/s");
+    def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 1;
     def->max      = 100;
@@ -9690,7 +9690,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_line_width", coFloat);
     def->label    = L("Line width");
     def->tooltip  = L("Line width for prime tower normal wiping paths. 0 means auto-calculated from nozzle diameter.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comDevelop;
     def->min      = 0;
     def->max      = 5;
@@ -9700,7 +9700,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_ramming_line_width", coFloat);
     def->label    = L("Ramming line width");
     def->tooltip  = L("Line width for prime tower nozzle-change (ramming) paths. 0 means using the default mapping table.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comDevelop;
     def->min      = 0;
     def->max      = 5;
@@ -9724,7 +9724,7 @@ void PrintConfigDef::init_fff_params()
                       "length is only the room left between the scrape start and the end of that straight part. "
                       "On a rib prime tower the straight part can be just a few millimeters, in which case the "
                       "travel is much shorter than the value set here.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 0;
     def->max      = 50;
@@ -9752,7 +9752,7 @@ void PrintConfigDef::init_fff_params()
                       "diagonal scrape. The actual descent is clamped so the nozzle stays above the "
                       "wipe tower's brim and first layer (avoids hitting the brim or the bed when the "
                       "tower is still short). Layers with no room left for a descent get no scrape.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 0.1;
     def->max      = 10;
@@ -9762,7 +9762,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_side_scrape_length", coFloat);
     def->label    = L("Side scrape length");
     def->tooltip  = L("Horizontal distance the nozzle travels inward from the prime tower side wall during the diagonal scrape.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 0.1;
     def->max      = 20;
@@ -9776,7 +9776,7 @@ void PrintConfigDef::init_fff_params()
                       "single spot. The number of points is derived from this spacing and the length of the "
                       "straight part of the side wall, so the effective spacing can be smaller than requested "
                       "when the straight part is short.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 0.5;
     def->max      = 50;
@@ -9786,7 +9786,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_side_scrape_speed", coFloat);
     def->label    = L("Side scrape speed");
     def->tooltip  = L("Movement speed of the diagonal side scrape.");
-    def->sidetext = L("mm/s");
+    def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 1;
     def->max      = 2000;
@@ -9799,7 +9799,7 @@ void PrintConfigDef::init_fff_params()
                       "A positive value keeps the scrape outside the wall; the outer wall position is taken as "
                       "the outermost of the current and previous layer walls at the scrape location so the "
                       "scrape never cuts into the tower.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = -2;
     def->max      = 10;
@@ -9809,7 +9809,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("prime_tower_tail_slowdown_volume", coFloat);
     def->label    = L("Tail slowdown volume");
     def->tooltip  = L("Only the final part printed each time before the toolhead leaves the prime tower, measured as this extruded volume, is slowed down by the tail speed factor; the rest keeps the normal tower speed. That trailing part may be the outer wall, a tool-change wipe or infill. Set to 0 to slow down the whole tower path of each visit. Does not affect the first layer.");
-    def->sidetext = L("mm³");
+    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
     def->mode     = comAdvanced;
     def->min      = 0;
     def->set_default_value(new ConfigOptionFloat(10));
