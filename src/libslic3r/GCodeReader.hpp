@@ -237,6 +237,8 @@ private:
             ; // silence -Wempty-body
         return c;
     }
+    // A plus sign is valid G-code, but fast_float does not accept it.
+    static const char*  skip_plus_sign(const char *c)   { return c[0] == '+' && c[1] != '-' ? c + 1 : c; }
     static const char*  axis_pos(const char *raw_str, char axis);
     static const GCodeConfig& default_config();
 
