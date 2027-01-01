@@ -1271,6 +1271,18 @@ public:
     // stitched result. Empty on the static path.
     const std::map<const PrintObject*, ToolOrdering>& sequential_dynamic_orderings() const { return m_sequential_dynamic_orderings; }
 
+    struct PrimeIntoInfillResult
+    {
+        size_t filament_changes = 0;
+        // Changes that primed into anything, and those that found less than the set volume.
+        size_t primed = 0, short_of_volume = 0;
+    };
+    // Without a prime tower: hand the extrusions the flush options allow to the incoming filament
+    // after each filament change, so its first extrusion lands there (prime_into_infill_volume).
+    // `object` is the object the ordering belongs to when printing by object.
+    // Splits the infill as it is, so call it at export, once the infill paths are simplified.
+    PrimeIntoInfillResult plan_prime_into_infill(ToolOrdering &tool_ordering, const PrintObject *object = nullptr) const;
+
     const std::vector<std::vector<DynamicPrintConfig>>& get_extruder_filament_info() const { return m_extruder_filament_info; }
     // Two-phase: the setter only stashes the payload, so Print::apply() can invalidate the grouping
     // steps once the inventory actually changed.

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <algorithm>
 #include <functional>
+#include <limits>
 #include <map>
 #include <tuple>
 #include <set>
@@ -19,13 +20,13 @@
 #include <boost/container/small_vector.hpp>
 #include <vector>
 #include "../CustomGCode.hpp"
+#include "../ExtrusionEntityCollection.hpp"
 #include "../FilamentMixer.hpp"
 #include "../MultiNozzleUtils.hpp"
 #include "../ObjectID.hpp"
 #include "../PrintConfig.hpp"
 
 namespace Slic3r { class ExtrusionEntity; }
-namespace Slic3r { class ExtrusionEntityCollection; }
 namespace Slic3r { enum ExtrusionRole : uint8_t; }
 
 namespace Slic3r {
@@ -34,6 +35,20 @@ class Print;
 class PrintObject;
 class LayerTools;
 class PrintRegion;
+class LayerRegion;
+
+// How WipingExtrusions::mark_wiping_extrusions() marks when the extrusions only prime the incoming filament
+// (Print::plan_prime_into_infill()) instead of taking the purge of a prime tower.
+struct PrimeIntoInfill
+{
+    // Keep the marked sparse infill this far (mm) from the walls of its region.
+    double             wall_gap     = 0.;
+    // Also take infill whose walls are not printed yet.
+    bool               before_walls = false;
+    // Printing by object: mark only this object's copy.
+    const PrintObject *object       = nullptr;
+    int                copy         = -1;
+};
 
 // Object of this class holds information about whether an extrusion is printed immediately
 // after a toolchange (as part of infill/perimeter wiping) or not. One extrusion can be a part
@@ -55,9 +70,28 @@ public:
 
     // This function goes through all infill entities, decides which ones will be used for wiping and
     // marks them by the extruder id. Returns volume that remains to be wiped on the wipe tower:
-    float mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe);
+    // With `prime` an infill island is split, so that only volume_to_wipe of it is marked, see PrimedFill.
+    float mark_wiping_extrusions(const Print& print, unsigned int old_extruder, unsigned int new_extruder, float volume_to_wipe, const PrimeIntoInfill *prime = nullptr);
 
-    void ensure_perimeters_infills_order(const Print& print);
+    // keep_own_filament: an extrusion left unmarked keeps its filament if the layer prints with it.
+    void ensure_perimeters_infills_order(const Print& print, bool keep_own_filament = false);
+
+    // A part of a sparse infill island handed to another filament for one copy of the object.
+    // The island's own override for that copy is PRINTED_AS_PRIMED_FILL: these two collections print instead of it.
+    // The next filament change of the layer can take its part of `rest`, which then moves to a new PrimedFill.
+    struct PrimedFill
+    {
+        unsigned int              extruder;
+        // Printed by `extruder` right after its filament change.
+        ExtrusionEntityCollection primed;
+        // Printed by the island's own filament. Empty if nothing is left or a later PrimedFill has it.
+        ExtrusionEntityCollection rest;
+        // Who prints `primed` and `rest` for each copy, in the encoding of get_extruder_overrides().
+        ExtruderPerCopy           primed_by, rest_by;
+    };
+    static constexpr int32_t PRINTED_AS_PRIMED_FILL = std::numeric_limits<int32_t>::min();
+    // Called from GCode::process_layer(), like get_extruder_overrides(). Null if the entity was not split.
+    const std::vector<PrimedFill>* primed_fills(const ExtrusionEntity* entity, const PrintObject* object) const;
 
     bool is_overriddable(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) const;
     bool is_overriddable_and_mark(const ExtrusionEntityCollection& ee, const PrintConfig& print_config, const PrintObject& object, const PrintRegion& region) {
@@ -100,11 +134,16 @@ private:
 
     // This function is called from mark_wiping_extrusions and sets extruder that it should be printed with (-1 .. as usual)
     void set_extruder_override(const ExtrusionEntity* entity, const PrintObject* object, size_t copy_id, int extruder, size_t num_of_copies);
+    // Hands `volume` of the infill island, or what an earlier filament change left of it, to new_extruder.
+    // Returns the volume handed over: less if the island holds less, more if it can't be split there.
+    float mark_primed_fill(const ExtrusionEntityCollection& fill, const LayerRegion& layerm, const PrintObject* object, size_t copy_id, size_t num_of_copies,
+                           unsigned int new_extruder, float volume, double wall_gap);
     // BBS
     void set_support_extruder_override(const PrintObject* object, size_t copy_id, int extruder, size_t num_of_copies);
     void set_support_interface_extruder_override(const PrintObject* object, size_t copy_id, int extruder, size_t num_of_copies);
 
     std::map<std::tuple<const ExtrusionEntity*, const PrintObject *>, ExtruderPerCopy> entity_map;  // to keep track of who prints what
+    std::map<std::tuple<const ExtrusionEntity*, const PrintObject *>, std::vector<PrimedFill>> primed_fill_map;
     // BBS
     std::map<const PrintObject*, int> support_map;
     std::map<const PrintObject*, int> support_intf_map;
@@ -160,6 +199,11 @@ public:
 
     bool is_extruder_order(unsigned int a, unsigned int b) const;
     bool has_extruder(unsigned int extruder) const { return std::find(this->extruders.begin(), this->extruders.end(), extruder) != this->extruders.end(); }
+    // The filament the extrusions are assigned to prints on this layer.
+    bool has_own_filament(const ExtrusionEntityCollection &extrusions, const PrintRegion &region) const { return this->has_extruder(this->extruder(extrusions, region)); }
+
+    // The filaments of the region's outer and inner walls print on this layer before `filament`.
+    bool walls_print_before(const PrintRegion &region, unsigned int filament) const;
 
     // Return a zero based extruder from the region, or extruder_override if overriden.
     unsigned int wall_extruder_id(const PrintRegion &region) const;
