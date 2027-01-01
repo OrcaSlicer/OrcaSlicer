@@ -92,6 +92,35 @@ static std::time_t local_instant(int year, int month, int day, int hour, int min
     return std::mktime(&tm);
 }
 
+TEST_CASE("Print times keep the units that G-code readers parse", "[Timeutils]") {
+    CHECK(Slic3r::get_time_dhms(0.5f) == "0.500000s");
+    CHECK(Slic3r::get_time_dhms(59.f) == "59s");
+    CHECK(Slic3r::get_time_dhms(60.f) == "1m 0s");
+    CHECK(Slic3r::get_time_dhms(3723.f) == "1h 2m 3s");
+    CHECK(Slic3r::get_time_dhms(86400.f) == "1d 0h 0m 0s");
+
+    CHECK(Slic3r::get_bbl_time_dhms(3723.f) == "1h2m3s");
+    CHECK(Slic3r::get_bbl_monitor_time_dhm(59.f) == "0m");
+    CHECK(Slic3r::get_bbl_monitor_time_dhm(-120.f).empty());
+}
+
+TEST_CASE("Short print times round to full minutes from an hour on", "[Timeutils]") {
+    CHECK(Slic3r::get_short_time_dhms(0.f) == "0s");
+    CHECK(Slic3r::get_short_time_dhms(0.5f) == "<1s");
+    CHECK(Slic3r::get_short_time_dhms(754.f) == "12m34s");
+    CHECK(Slic3r::get_short_time_dhms(3600.f + 29.f) == "1h0m");
+    CHECK(Slic3r::get_short_time_dhms(3600.f + 30.f) == "1h1m");
+    CHECK(Slic3r::get_short_time_dhms(86400.f - 1.f) == "1d0h0m");
+}
+
+TEST_CASE("Print times take translated units", "[Timeutils]") {
+    const Slic3r::TimeUnits units{"T", "Std", "min", "Sek"};
+    CHECK(Slic3r::get_time_dhms(93784.f, units) == "1T 2Std 3min 4Sek");
+    CHECK(Slic3r::get_bbl_time_dhms(184.f, units) == "3min4Sek");
+    CHECK(Slic3r::get_short_time_dhms(0.5f, units) == "<1Sek");
+    CHECK(Slic3r::get_bbl_monitor_time_dhm(0.f, units) == "0min");
+}
+
 TEST_CASE("The print end time follows the clock format and carries the days it is away", "[Timeutils]") {
     // Mid-July and New Year's Eve: no time zone changes its clocks in the days that follow, so the
     // expected times hold in whichever zone the test runs.

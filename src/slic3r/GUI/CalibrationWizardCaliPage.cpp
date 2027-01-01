@@ -21,6 +21,7 @@
 #include <cassert>
 #include <string>
 #include "slic3r/GUI/GUI.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/Utils.hpp"
 #include <wx/panel.h>
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -602,13 +603,13 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
 void CalibrationCaliPage::update_basic_print_data(bool def, float weight, int prediction)
 {
     if (def) {
-        wxString str_prediction = wxString::Format("%s", get_bbl_time_dhms(prediction));
+        wxString str_prediction = from_u8(get_bbl_time_dhms(prediction, localized_time_units()));
         wxString str_weight = wxString::Format("%.2fg", weight);
 
         m_printing_panel->show_priting_use_info(true, str_prediction, str_weight);
     }
     else {
-        m_printing_panel->show_priting_use_info(false, "0m", "0g");
+        m_printing_panel->show_priting_use_info(false, from_u8(get_bbl_monitor_time_dhm(0, localized_time_units())), "0g");
     }
 }
 

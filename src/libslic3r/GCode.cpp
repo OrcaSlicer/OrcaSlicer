@@ -2670,8 +2670,9 @@ namespace DoExport {
         const GCodeProcessorResult& result = processor.get_result();
         double normal_print_time = result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time;
         print_statistics.estimated_normal_print_time = get_short_time_dhms(normal_print_time);
+        // Not "N/A" without a silent mode: a file name can contain this, and the slash would start a folder.
         print_statistics.estimated_silent_print_time = processor.is_stealth_time_estimator_enabled() ?
-            get_short_time_dhms(result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Stealth)].time) : "N/A";
+            get_short_time_dhms(result.print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Stealth)].time) : get_short_time_dhms(0);
 
         // update filament statictics
         double total_extruded_volume = 0.0;

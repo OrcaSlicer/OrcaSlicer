@@ -1353,6 +1353,8 @@ TEST_CASE("Print statistics in custom G-code match the final print statistics", 
     DynamicConfig stats = print.print_statistics().config();
     // A 20mm cube with filament_density 1.25 weighs something, unlike the running extruded_weight_total in the header.
     CHECK(stats.opt_float("total_weight") > 0.);
+    // filename_format can hold it, where a slash would start a folder.
+    CHECK(stats.opt_string("silent_print_time").find('/') == std::string::npos);
     for (const std::string &key : number_keys) {
         CAPTURE(key);
         const std::string value = value_of(key);

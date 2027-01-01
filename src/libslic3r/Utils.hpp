@@ -578,19 +578,34 @@ public:
     void reset() { closure = Closure(); }
 };
 
-std::string get_short_time_dhms(float time_in_secs);
+// The unit texts of the time formatters below. G-code, placeholders and anything another program reads
+// keep these defaults; text shown to the user takes GUI::localized_time_units().
+struct TimeUnits
+{
+    std::string day    = "d";
+    std::string hour   = "h";
+    std::string minute = "m";
+    std::string second = "s";
+};
 
-std::string get_time_dhms(float time_in_secs);
+// "1d2h3m", "2h3m", "3m4s", "4s" or "<1s": from an hour on, rounded to full minutes.
+std::string get_short_time_dhms(float time_in_secs, const TimeUnits& units = {});
 
-std::string get_bbl_time_dhms(float time_in_secs);
+// "1d 2h 3m 4s", starting at the largest unit that is not zero; "0.500000s" up to one second.
+std::string get_time_dhms(float time_in_secs, const TimeUnits& units = {});
+
+// "1d2h3m4s", starting at the largest unit that is not zero.
+std::string get_bbl_time_dhms(float time_in_secs, const TimeUnits& units = {});
 
 std::string get_timezone_utc_hm(long second);
 
-std::string get_time_dhm(float time_in_secs);
+// "1d 2h 3m", starting at the largest unit that is not zero.
+std::string get_time_dhm(float time_in_secs, const TimeUnits& units = {});
 
 std::string get_time_hms(float time_in_secs);
 
-std::string get_bbl_monitor_time_dhm(float time_in_secs);
+// "1d2h3m", starting at the largest unit that is not zero; empty for a negative time of a minute or more.
+std::string get_bbl_monitor_time_dhm(float time_in_secs, const TimeUnits& units = {});
 
 // Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h).
 inline std::string format_clock_time(int hour, int minute, bool use_12h_format)
@@ -609,7 +624,7 @@ std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format
 
 std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format = false);
 
-std::string get_bbl_remain_time_dhms(float time_in_secs);
+std::string get_bbl_remain_time_dhms(float time_in_secs, const TimeUnits& units = {});
 
 bool bbl_calc_md5(std::string &filename, std::string &md5_out);
 

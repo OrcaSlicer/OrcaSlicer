@@ -69,6 +69,9 @@ static ColorRGBA decode_color_to_float_array(const std::string color)
     return ret;
 }
 
+// Translated units for the time formatters in libslic3r/Utils.hpp. The text they give is UTF-8.
+TimeUnits localized_time_units();
+
 extern CopyFileResult copy_file_gui(const std::string &from, const std::string &to, std::string& error_message, const bool with_check = false);
 
 #ifdef _WIN32
