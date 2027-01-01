@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/TriangleMesh.hpp>
@@ -474,9 +475,12 @@ TEST_CASE("A reloaded plugin page is recognised when the resources path holds a 
     CHECK_FALSE(is_content_url(content_base_url() + "guide.html"));
 }
 
-#ifdef __WXMSW__
 TEST_CASE("A plugin window destroyed while its hook runs is deleted once the hook has returned", "[PluginHost]")
 {
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
     struct HookWindow final : wxDialog
     {
         bool&                                deleted;
@@ -511,7 +515,6 @@ TEST_CASE("A plugin window destroyed while its hook runs is deleted once the hoo
     wxTheApp->ProcessIdle();
     CHECK(deleted);
 }
-#endif
 
 TEST_CASE("Plugin host API exposes model geometry and structure to Python", "[PluginHost][Python]")
 {
