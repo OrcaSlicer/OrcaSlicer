@@ -415,6 +415,25 @@ TEST_CASE("Fixed Tango outer walls adapt where two of them do not fit", "[TangoW
     CHECK_THAT(unscaled(most), WithinAbs(line ? thickness : 0.5 * thickness, 0.01));
 }
 
+TEST_CASE("Tango inner walls run straight past the thin ribs beside fixed outer walls", "[TangoWalls]")
+{
+    // Two fixed outer walls leave a strip in the ribs, too thin for inner walls.
+    TangoWallsParams params = default_params();
+    params.outer_wall_width = TangoOuterWallWidth::Fixed;
+    const double lean = GENERATE(0., 2.);
+    CAPTURE(lean);
+    Polygons parts{ box(0., 0., 40., 1.8) };
+    for (const double x : { 16., 20., 24. })
+        parts.push_back(Polygon({ Point::new_scale(x - 0.65, 1.), Point::new_scale(x + 0.65, 1.), Point::new_scale(x + 0.65 + lean, 5.), Point::new_scale(x - 0.65 + lean, 5.) }));
+    const TangoWalls walls = generate_tango_walls(union_ex(parts), params);
+    REQUIRE(walls.walls.size() == 2);
+    REQUIRE(walls.walls.back().size() == 1);
+    // As far apart as in a part without ribs.
+    const TangoWalls plain  = generate_tango_walls(rectangle(40., 1.8), params);
+    const auto       height = [](const TangoWalls &walls) { return unscaled(double(get_extents(walls.walls.back().front().toPolygon()).size().y())); };
+    CHECK_THAT(height(walls), WithinAbs(height(plain), 0.01));
+}
+
 TEST_CASE("Tango outer walls keep their width past a wider place with inner walls", "[TangoWalls]")
 {
     // The outer walls leave room for the inner ones on both sides of it.
@@ -1553,6 +1572,21 @@ TEST_CASE("Tango gap fill lines reach the end of every arm of a gap", "[TangoWal
         CHECK(*std::max_element(line.width.begin(), line.width.end()) <= gap_line_limits.max);
     }
     CHECK(area_mm2(diff_ex(ExPolygons{ gap }, printed(lines))) < 0.05 * area_mm2({ gap }));
+}
+
+TEST_CASE("Tango gap fill lines stay in the middle up to a blunt end", "[TangoWalls]")
+{
+    // Between walls the corners of the end reach out a little.
+    const TangoWallsParams::Width limits{ 407079, 75000, 814158 };
+    const double                  tip = GENERATE(0.02, 0.05, 0.1);
+    CAPTURE(tip);
+    const ExPolygon      gap({ Point::new_scale(0., 0.), Point::new_scale(10. - tip, 0.), Point::new_scale(10., -tip), Point::new_scale(10., 0.45 + tip),
+                               Point::new_scale(10. - tip, 0.45), Point::new_scale(0., 0.45) });
+    const ThickPolylines lines = tango_gap_lines(gap, limits);
+    REQUIRE(lines.size() == 1);
+    for (const Point &point : lines.front().points)
+        CHECK_THAT(unscaled(double(point.y())), WithinAbs(0.225, 0.02));
+    CHECK(unscaled(lines.front().length()) > 9.9);
 }
 
 TEST_CASE("Tango gap fill lines leave out gaps hardly longer than wide", "[TangoWalls]")

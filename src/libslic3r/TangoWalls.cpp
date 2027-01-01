@@ -1479,6 +1479,21 @@ ExPolygons parts_with_loops(const ExPolygons &areas, const TangoWallsParams::Wid
     return out;
 }
 
+// Removes the strips between fixed outer walls that are too thin for inner walls, so that these run straight past them.
+// Tips stay, and short necks that the walls may squeeze through.
+ExPolygons without_strips(const ExPolygons &areas, const TangoWallsParams::Width &width)
+{
+    ExPolygons out  = without_thin_parts(areas, float(width.min) - float(SCALED_EPSILON));
+    ExPolygons thin = diff_ex(areas, out, ApplySafetyOffset::Yes);
+    thin.erase(std::remove_if(thin.begin(), thin.end(), [&](const ExPolygon &part) {
+        const bool neck = intersection_ex(offset_ex(part, 0.05f * float(width.nominal)), out).size() > 1;
+        return part.area() > (neck ? 6. : 1.5) * Slic3r::sqr(double(width.nominal)); }), thin.end());
+    if (thin.empty())
+        return out;
+    append(out, std::move(thin));
+    return union_safety_offset_ex(out);
+}
+
 // Whether some of an area has room for one line only, and one can fill the rest.
 bool suits_one_line(const ExPolygon &area, const TangoWallsParams::Width &width)
 {
@@ -2063,6 +2078,8 @@ TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &par
         const double       miter_limit  = outer ? 2. : corner_miter_limit;
         const ExPolygons   areas        = std::move(out.inner_area);
         ExPolygons         walled       = outer ? parts_with_loops(areas, params.outer) : areas;
+        if (! outer && params.outer_wall_width == TangoOuterWallWidth::Fixed)
+            walled = without_strips(areas, width);
         // A larger inner nozzle fills these with one line of gap fill.
         if (! outer && params.max_gap > 0 && params.inner.min > params.outer.nominal)
             walled.erase(std::remove_if(walled.begin(), walled.end(), [&width](const ExPolygon &area) { return suits_one_line(area, width); }), walled.end());
@@ -3165,6 +3182,25 @@ ExPolygons tango_small_rooms(const ExPolygons &inner_area, const TangoWallsParam
     return rooms;
 }
 
+// The axis leaves the middle of a blunt end for one of its corners, while a line goes straight on into a tip.
+static void cut_hook(ThickPolyline &line)
+{
+    size_t corner = 0;
+    double length = 0.;
+    for (size_t i = 1; i + 1 < line.points.size(); ++i) {
+        length += (line.points[i] - line.points[i - 1]).cast<double>().norm();
+        if (line.width[2 * i - 1] - line.width.front() > 0.5 * length)
+            corner = i;
+    }
+    if (corner == 0)
+        return;
+    ThickPolyline rest = line;
+    rest.points.erase(rest.points.begin(), rest.points.begin() + corner);
+    rest.width.erase(rest.width.begin(), rest.width.begin() + 2 * corner);
+    if (rest.length() > 2. * rest.width.front() && (rest.first_point() - line.first_point()).cast<double>().normalized().dot(direction(rest)) < 0.95)
+        line = std::move(rest);
+}
+
 ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits)
 {
     TangoWallsParams params;
@@ -3177,6 +3213,7 @@ ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Wid
             width = std::min(width, coordf_t(limits.max));
         for (int end = 0; end < 2; ++end) {
             if (line.endpoints.first) {
+                cut_hook(line);
                 const Point first = line.first_point();
                 const Vec2d ahead = (first - line.points[1]).cast<double>().normalized() * double(limits.max);
                 if (const auto crossed = edge.intersections_with_line<true>(Line(first, first + ahead.cast<coord_t>())); ! crossed.empty()) {

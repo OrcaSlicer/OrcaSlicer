@@ -71,8 +71,10 @@ walls to make a difference. The outer walls of a part with no room for others fi
 - **An outer wall of one width.** An extruder takes a while to follow a change of the flow, which can show on the surface.
   With `fixed` the outer wall is nominal wherever two of them fit side by side, and what they leave goes to the inner
   walls, or to gap infill where those do not fit. That may be thinner than the minimum width here, as with Classic, or
-  the slits between the outer walls would stay open. None of the rules above for the outer wall applies. Parts too thin for
-  two nominal outer walls get narrower ones or a single line as usual, as they would lose their shape otherwise.
+  the slits between the outer walls would stay open. Inner walls run straight past the mouth of a strip too thin for
+  them, as they would bend into it otherwise (`without_strips()`). None of the rules above for the outer wall applies.
+  Parts too thin for two nominal outer walls get narrower ones or a single line as usual, as they would lose their
+  shape otherwise.
 - **A loop runs on through a short narrow strip.** Where the strip left for two inner walls is up to 20% narrower than
   their minimum for a short way, as at the base of a rib, they overlap a little there. Otherwise the loop would end before
   it, and the strip would get a small loop of its own.
