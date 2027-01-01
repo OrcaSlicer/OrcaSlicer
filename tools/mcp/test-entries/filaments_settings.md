@@ -403,6 +403,23 @@ after every step; a value it gives is written out in full in the table.
 The mixed filaments' scenarios follow, each from the mixed start (Starts from); `W` is the test's temporary
 folder.
 
+**Scenario: mixed filament purge warning**
+
+Add a 50/50 mix of slots 1 and 2 in slot 4 and assign it to a cube. With one 0.4 mm extruder, change only
+the printer's rack settings. After each step, wait for idle, read the settings with `settings_get`, check
+the cube still uses slot 4 with `object_list` and look for "frequent filament changes and flushing" in
+`app_state.notifications`.
+
+| Step | `handle_hotend_as_extruder` | `extruder_max_nozzle_count` | Warning |
+|---|---|---|---|
+| Single nozzle | 0 | 1 | present |
+| Set capacity without enabling rack mode | 0 | 7 | present |
+| Enable the seven-position rack | 1 | 7 | absent |
+| Reduce capacity to one hotend | 1 | 1 | present |
+| Restore the single nozzle | 0 | 1 | present |
+
+This checks the Prepare warning only. No printer connection or slice is needed to show it.
+
 **Scenario: adding and reading**
 
 Step 5 is the sidebar's Add itself, `filament_add` alone, where the new physical slot goes among the mixes; no check
