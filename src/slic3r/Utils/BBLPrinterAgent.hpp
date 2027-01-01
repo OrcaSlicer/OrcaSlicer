@@ -2,6 +2,9 @@
 #define __BBL_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "IPrinterFileOperations.hpp"
+#include "PrinterTransport.hpp"
+#include "IPrinterUploadSession.hpp"
 #include "bambu_networking.hpp"
 #include <cstddef>
 #include <cstdint>

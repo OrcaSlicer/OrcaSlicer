@@ -9,6 +9,7 @@
 #include "../Widgets/Label.hpp"
 #include "../Widgets/TextInput.hpp"
 #include "../format.hpp"
+#include "OPCPCommands.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <algorithm>
@@ -17,18 +18,25 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <functional>
 #include <optional>
+#include <string>
 #include <system_error>
 #include <utility>
 #include <vector>
 
 #include <wx/checkbox.h>
+#include <wx/colour.h>
 #include <wx/dataview.h>
 #include <wx/datetime.h>
+#include <wx/dvrenderers.h>
 #include <wx/event.h>
+#include <wx/gdicmn.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
+#include <wx/textctrl.h>
+#include <wx/variant.h>
 #include <wx/vector.h>
 #include <wx/wrapsizer.h>
 

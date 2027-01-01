@@ -1,4 +1,16 @@
 // wxWidgets on Windows needs the common dialog/USER declarations before OCCT hides them.
+#include <ios>
+#include <boost/filesystem/path.hpp>
+#include <boost/filesystem/directory.hpp>
+#include "catch2/catch_test_macros.hpp"
+#include <wx/gdicmn.h>
+#include <slic3r/Utils/bambu_networking.hpp>
+#include <libslic3r/Utils.hpp>
+#include <boost/smart_ptr/shared_ptr.hpp>
+#include <boost/smart_ptr/make_shared_object.hpp>
+#include "catch2/generators/catch_generators.hpp"
+#include "catch2/catch_message.hpp"
+#include <boost/filesystem/operations.hpp>
 #ifdef WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN

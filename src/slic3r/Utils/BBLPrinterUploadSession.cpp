@@ -2,6 +2,8 @@
 
 #include "BBLPrinterTransport.hpp"
 #include "FileTransferUtils.hpp"
+#include "PrinterTransport.hpp"
+#include "IPrinterUploadSession.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/GUI/I18N.hpp"
 
@@ -10,6 +12,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/system/error_code.hpp>
 
+#include <functional>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -22,6 +25,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>

@@ -9,6 +9,7 @@
 
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <wx/event.h>
+#include <wx/string.h>
 #include <wx/timer.h>
 
 #include "PrinterStorageTypes.hpp"

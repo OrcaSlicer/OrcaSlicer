@@ -22,6 +22,8 @@
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 
+#include <cstddef>
+#include <boost/smart_ptr/shared_ptr.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PrintConfig.hpp>
@@ -29,8 +31,20 @@
 
 #include <boost/algorithm/string/predicate.hpp>
 
+#include <vector>
+#include <memory>
+#include <slic3r/GUI/Printer/PrinterStorageTypes.hpp>
+#include <optional>
+#include <string>
+#include <slic3r/GUI/PrePrintChecker.hpp>
 #include <wx/app.h>
+#include <wx/progdlg.h>
+#include <wx/event.h>
+#include <wx/gdicmn.h>
+#include <wx/string.h>
 #include <wx/thread.h>
+#include <wx/toplevel.h>
+#include <wx/timer.h>
 #include <wx/window.h>
 
 #include <functional>

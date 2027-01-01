@@ -1,4 +1,5 @@
 #include "MediaPlayCtrl.h"
+#include "PrinterTransport.hpp"
 #include "WebMediaController.hpp"
 #include "IPrinterAgent.hpp"
 #include "slic3r/Utils/PrinterCommLogger.hpp"
@@ -28,6 +29,7 @@
 #include <boost/nowide/cstdio.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <boost/nowide/utf8_codecvt.hpp>
+#include <cstdint>
 #include <map>
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Thread.hpp"

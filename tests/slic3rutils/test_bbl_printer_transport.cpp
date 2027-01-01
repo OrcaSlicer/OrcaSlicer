@@ -1,12 +1,15 @@
+#include <boost/filesystem/path.hpp>
 #include <catch2/catch_all.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <ios>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/BBLPrinterFileSession.hpp>
 #include <slic3r/Utils/BBLPrinterTransport.hpp>
 #include <slic3r/Utils/BBLPrinterUploadSession.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/IPrinterFileOperations.hpp>
 #include <slic3r/Utils/IPrinterUploadSession.hpp>
 #include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
@@ -17,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include "bambu_reports.hpp"
+#include "catch2/catch_test_macros.hpp"
 #include "test_utils.hpp"
 
 #include <cstddef>
@@ -24,6 +28,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
 #include <utility>
 #include <vector>

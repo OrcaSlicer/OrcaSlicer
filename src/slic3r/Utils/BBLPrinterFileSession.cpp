@@ -1,5 +1,8 @@
 #include "BBLPrinterFileSession.hpp"
 
+#include "PrinterAgentErrors.hpp"
+#include "IPrinterFileOperations.hpp"
+#include "BBLPrinterTransport.hpp"
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
@@ -12,6 +15,10 @@
 
 #include <boost/log/trivial.hpp>
 
+#include <slic3r/GUI/Printer/BambuTunnel.h>
+#include <ios>
+#include <functional>
+#include <libslic3r/Semver.hpp>
 #include <wx/app.h>
 #include <wx/log.h>
 #include <wx/string.h>

@@ -5,6 +5,7 @@
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 
+#include <string>
 #include <wx/gdicmn.h>
 #include <wx/image.h>
 

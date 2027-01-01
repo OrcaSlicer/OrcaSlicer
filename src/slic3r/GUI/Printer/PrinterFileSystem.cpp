@@ -1,4 +1,5 @@
 #include "PrinterFileSystem.h"
+#include "IPrinterFileOperations.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
@@ -20,6 +21,7 @@
 #include <boost/endian/conversion.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/regex.hpp>
@@ -46,7 +48,9 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <slic3r/GUI/Printer/PrinterStorageTypes.hpp>
 #include <sstream>
+#include <stdio.h>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -59,6 +63,7 @@
 #include <wx/mstream.h>
 #include <wx/string.h>
 #include <wx/thread.h>
+#include <wx/timer.h>
 
 #include "libslic3r/Semver.hpp"
 #include "nlohmann/json.hpp"

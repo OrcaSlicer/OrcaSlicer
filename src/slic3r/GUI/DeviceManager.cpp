@@ -1,6 +1,8 @@
 #include "PrinterAgentErrors.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
+#include "PrinterTransport.hpp"
 #include "format.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
 #include "slic3r/Utils/PayloadLogRedaction.hpp"

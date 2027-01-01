@@ -5,6 +5,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "NetworkAgent.hpp"
 #include "PrinterCommLogger.hpp"
+#include "PrinterTransport.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r_version.h"

@@ -2,12 +2,14 @@
 #define __MOONRAKER_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "IPrinterFileOperations.hpp"
 #include "MoonrakerOpcp.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
+#include <cstddef>
 #include <functional>
 #include <future>
 #include <chrono>

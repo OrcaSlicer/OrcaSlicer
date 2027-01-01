@@ -20,11 +20,15 @@
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <cstddef>
+#include <memory>
+#include <cstdint>
 #include <optional>
 #include <algorithm>
 #include <boost/filesystem/path.hpp>
 #include <boost/smart_ptr/shared_ptr.hpp>
+#include <slic3r/GUI/Printer/StoredPrintWorkflow.hpp>
 #include <string>
+#include <utility>
 #include <wx/app.h>
 #include <wx/longlong.h>
 #include <wx/panel.h>
@@ -34,6 +38,7 @@
 #include <wx/colour.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
+#include <wx/toplevel.h>
 #include <wx/utils.h>
 #include <wx/filename.h>
 #include <wx/textctrl.h>

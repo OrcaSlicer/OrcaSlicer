@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <slic3r/GUI/Printer/PrinterStorageTypes.hpp>
 #include <string>
 #include <vector>
 

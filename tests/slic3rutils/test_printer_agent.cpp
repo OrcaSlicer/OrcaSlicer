@@ -3,6 +3,8 @@
 #include <functional>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
+#include <slic3r/Utils/IPrinterFileOperations.hpp>
+#include <slic3r/Utils/MoonrakerOpcp.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <memory>
 #include <nlohmann/json.hpp>
@@ -24,6 +26,7 @@
 #include <chrono>
 #include <future>
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
+#include <slic3r/Utils/PrinterTransport.hpp>
 #include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
 #include <thread>

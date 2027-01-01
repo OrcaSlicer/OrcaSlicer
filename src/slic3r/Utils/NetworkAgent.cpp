@@ -8,7 +8,9 @@
 #include <exception>
 #include <functional>
 #include "IPrinterFileOperations.hpp"
+#include "IPrinterUploadSession.hpp"
 #include "PrinterAgentErrors.hpp"
+#include "PrinterTransport.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>

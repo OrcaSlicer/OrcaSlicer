@@ -1,6 +1,7 @@
 #include "SendToPrinter.hpp"
 #include "I18N.hpp"
 
+#include "IPrinterUploadSession.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Thread.hpp"
 #include "GUI.hpp"
@@ -16,6 +17,7 @@
 #include "Jobs/BoostThreadWorker.hpp"
 #include "Jobs/PlaterWorker.hpp"
 
+#include <cstdint>
 #include <wx/containr.h>
 #include <wx/event.h>
 #include <map>

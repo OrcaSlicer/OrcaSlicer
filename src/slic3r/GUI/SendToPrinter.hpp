@@ -2,6 +2,7 @@
 #define slic3r_GUI_SendToSDcard_hpp_
 
 #include <string>
+#include "slic3r/Utils/PrinterTransport.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include "slic3r/GUI/Widgets/HyperLink.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
