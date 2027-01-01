@@ -10274,7 +10274,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Steady"));
     // TRN How the width of the outer wall behaves: see "Outer wall width".
     def->enum_labels.push_back(L("Fixed"));
-    def->mode = comExpert;
+    def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TangoOuterWallWidth>(TangoOuterWallWidth::Steady));
 
     def = this->add("wall_transition_length", coPercent);
