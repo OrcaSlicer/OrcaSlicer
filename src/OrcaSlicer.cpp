@@ -7252,6 +7252,10 @@ int CLI::run(int argc, char **argv)
                                     print->process(&time_using_cache);
                                     BOOST_LOG_TRIVIAL(info) << "print::process: first time_using_cache is " << time_using_cache << " secs.";
                                 }
+                                // An exported project keeps the position the tower was sliced at.
+                                for (const char *key : {"wipe_tower_x", "wipe_tower_y"})
+                                    if (auto *position = m_print_config.option<ConfigOptionFloats>(key); position != nullptr && print_fff->has_wipe_tower())
+                                        position->set_at(print_fff->config().option<ConfigOptionFloats>(key), index, index);
                                 if (printer_technology == ptFFF) {
                                     // Read the engine's final grouping back onto the plate so an exported
                                     // project (--export-3mf / gcode.3mf) carries the concrete maps in its

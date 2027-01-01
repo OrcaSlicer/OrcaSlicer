@@ -437,6 +437,14 @@ static wxString _generate_nozzle_id(NozzleVolumeType nozzle_type, const std::str
         nozzle_id += "H";
         break;
     }
+    case NozzleVolumeType::nvtTPUHighFlow: {
+        nozzle_id += "U";
+        break;
+    }
+    case NozzleVolumeType::nvtTPU285: {
+        nozzle_id += "T";
+        break;
+    }
     case NozzleVolumeType::nvtE3DHighFlow: {
         nozzle_id += "B";
         break;
@@ -462,6 +470,10 @@ NozzleVolumeType convert_to_nozzle_type(const std::string &str)
         res = NozzleVolumeType::nvtStandard;
     else if (str[1] == 'H')
         res = NozzleVolumeType::nvtHighFlow;
+    else if (str[1] == 'U')
+        res = NozzleVolumeType::nvtTPUHighFlow;
+    else if (str[1] == 'T')
+        res = NozzleVolumeType::nvtTPU285;
     else if (str[1] == 'B')
         res = NozzleVolumeType::nvtE3DHighFlow;
     return res;
@@ -4669,6 +4681,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     get_flexible_float(*it, "k_value", pa_calib_result.k_value);
                                     get_flexible_float(*it, "n_coef", pa_calib_result.n_coef);
 
+                                    const bool valid = check_pa_result_validation(pa_calib_result);
+                                    if (valid)
+                                        pa_calib_tab_unfiltered.push_back(pa_calib_result);
+
                                     // full-table request: keep only the rows for the nozzle diameter (and extruder) the caller asked for
                                     if (pa_calib_tab_filter_dia > 0.0f) {
                                         const float dia_diff = pa_calib_result.nozzle_diameter - pa_calib_tab_filter_dia;
@@ -4678,7 +4694,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     if (pa_calib_tab_filter_ext >= 0 && pa_calib_result.extruder_id != pa_calib_tab_filter_ext)
                                         continue;
 
-                                    if (check_pa_result_validation(pa_calib_result))
+                                    if (valid)
                                         pa_calib_tab.push_back(pa_calib_result);
                                     else {
                                         BOOST_LOG_TRIVIAL(info) << "pa result is invalid";

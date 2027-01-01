@@ -632,7 +632,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                         const wxString msg_text    = from_u8((boost::format(_utf8(L("Is it %s%% or %s %s?"))) %
                                                               stVal % stVal % sidetext).str());
                         WarningDialog dialog(m_parent, msg_text, _L("Parameter validation") + ": " + m_opt_id, wxYES | wxNO);
-                        dialog.SetButtonLabel(wxID_YES, stVal + _L("%"));
+                        dialog.SetButtonLabel(wxID_YES, stVal + "%");
                         dialog.SetButtonLabel(wxID_NO, stVal + " " + _L(sidetext));
                         dialog.GetSizer()->SetSizeHints(&dialog);
                         dialog.Fit();
@@ -777,7 +777,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                             size_t r(match_str.find_first_of("0123456789."));
                             if (r < match_str.length()) {
                                 v += match_str.substr(0, r);
-                                double number(std::strtod(&match_str[r], nullptr));
+                                double number(atof_decimal_point(&match_str[r]));
                                 v += get_str_value_wo_zeros(number) + ((number > 1) ? "%" : "");
                             } else
                                 v += match_str;

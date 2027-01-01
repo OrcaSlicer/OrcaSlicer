@@ -24,6 +24,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/calib.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
@@ -105,6 +106,47 @@ TEST_CASE("A calibration is refused for a hotend pulled from its dock", "[CalibU
     info.nozzle_pos_id = RACK_NOZZLE_POS_BASE + 1;
     CHECK_FALSE(CalibUtils::check_printable_status_before_cali(&obj, info, error));
     CHECK_FALSE(error.empty());
+}
+
+TEST_CASE("A rack hotend is offered the saved profiles of its size and flow type, and the one in use", "[CalibUtils][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    DevNozzleSystemParser::ParseV2_0(nlohmann::json::parse(R"({
+        "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
+        "nozzle": {
+            "exist": 196608, "hc": 511,
+            "info": [
+                {"addr_id": 0, "id": 16, "diameter": 0.6, "type": "HH01", "stat": 160},
+                {"addr_id": 1, "id": 17, "diameter": 0.0, "type": "N/A", "stat": 160}
+            ]
+        }
+    })"), obj.GetNozzleSystem());
+    const auto hotend = obj.GetNozzleSystem()->GetNozzleByAddrId(0);
+    const auto unread = obj.GetNozzleSystem()->GetNozzleByAddrId(1);
+    REQUIRE(hotend.has_value());
+    REQUIRE(unread.has_value());
+
+    const auto profile = [](int cali_idx, float diameter, NozzleVolumeType volume_type) {
+        PACalibResult result;
+        result.cali_idx           = cali_idx;
+        result.nozzle_diameter    = diameter;
+        result.nozzle_volume_type = volume_type;
+        return result;
+    };
+    const std::vector<PACalibResult> saved = {profile(1, 0.4f, NozzleVolumeType::nvtHighFlow), profile(2, 0.6f, NozzleVolumeType::nvtHighFlow),
+                                              profile(3, 0.6f, NozzleVolumeType::nvtStandard)};
+    const auto offered = [&saved](const DevNozzle& nozzle, int used_cali_idx) {
+        std::vector<int> indices;
+        for (const PACalibResult& result : CalibUtils::get_pa_calib_results_for_hotend(saved, nozzle, used_cali_idx))
+            indices.push_back(result.cali_idx);
+        return indices;
+    };
+
+    CHECK(offered(*hotend, -1) == std::vector<int>{2});
+    CHECK(offered(*hotend, 2) == std::vector<int>{2});
+    CHECK(offered(*hotend, 3) == std::vector<int>{2, 3});
+    CHECK(offered(*hotend, 9) == std::vector<int>{2});
+    CHECK(offered(*unread, -1) == std::vector<int>{1, 2, 3});
 }
 
 TEST_CASE("The auto Flow Dynamics template has an object for each slot of a rack AMS", "[CalibUtils][H3C]")

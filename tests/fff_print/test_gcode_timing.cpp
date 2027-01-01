@@ -477,6 +477,35 @@ TEST_CASE("Per-slot machine limits follow the active nozzle", "[GCodeTiming][Mul
     }
 }
 
+TEST_CASE("A rack hotend that holds its filament costs only a tool change", "[GCodeTiming][MultiNozzle][Rack]")
+{
+    constexpr double load_time   = 15.;
+    constexpr double unload_time = 28.;
+    constexpr double swap_time   = 4.;
+    FullPrintConfig config = make_config(load_time, unload_time, swap_time);
+    config.extruder_max_nozzle_count.values   = {2};
+    config.handle_hotend_as_extruder.value    = true;
+
+    // With a hotend each, the filaments are loaded once. On a shared hotend every change replaces the filament.
+    const bool shared_hotend = GENERATE(false, true);
+    CAPTURE(shared_hotend);
+    const auto nozzles = MultiNozzleUtils::build_nozzle_list(std::vector<MultiNozzleUtils::NozzleGroupInfo>{{"0.4", nvtStandard, 0, 2}});
+    const auto group = MultiNozzleUtils::LayeredNozzleGroupResult::create({0, shared_hotend ? 0 : 1}, nozzles, {0, 1});
+    REQUIRE(group.has_value());
+
+    GCodeProcessor processor;
+    processor.initialize_from_context(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*group));
+    // Selecting the active filament again is not a change, with or without its hotend in the H parameter.
+    const std::string last_select = shared_hotend ? "T1 H0\n" : "T1 H1\n";
+    run_processor(processor, config, ("T0\nG1 X10 F600\nT0 H0\nT1\nG1 X20\nT0\nG1 X30\nT1\nG1 X40\n" + last_select).c_str());
+
+    const auto &stats = processor.get_result().print_statistics;
+    CHECK(stats.total_filament_changes == 3);
+    CHECK_THAT(stats.total_filament_load_time, WithinAbs((shared_hotend ? 4 : 2) * load_time, 1e-4));
+    CHECK_THAT(stats.total_filament_unload_time, WithinAbs((shared_hotend ? 3 : 1) * unload_time, 1e-4));
+    CHECK_THAT(stats.total_tool_change_time, WithinAbs(shared_hotend ? 0. : 3 * swap_time, 1e-4));
+}
+
 // Junction planning decides the speeds the "actual speed" / "actual flow" preview shows. Per-axis
 // jerk limits a corner by the largest single-axis component of the velocity change, allowing sqrt(2)
 // more speed on a diagonal than on an axis -- a four-lobed ripple around every circle. Klipper and
