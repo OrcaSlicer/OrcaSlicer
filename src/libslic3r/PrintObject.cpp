@@ -1403,13 +1403,18 @@ void PrintObject::clear_support_layers()
 // guaranteed current.
 bool PrintObject::has_belt_brim() const
 {
-    if (! m_print->has_tilted_belt())
+    return has_belt_brim(m_config, m_print->has_tilted_belt());
+}
+
+bool PrintObject::has_belt_brim(const PrintObjectConfig &config, bool tilted_belt)
+{
+    if (! tilted_belt)
         return false;
     // The purge prism is sacrificial and sits at the plate's edge; its generator sets no_brim, and
     // this keeps it brimless whatever its config says, so a brim on the parts never blocks purging.
-    if (m_config.belt_purge_tower_object.value)
+    if (config.belt_purge_tower_object.value)
         return false;
-    if (m_config.brim_type == btNoBrim)
+    if (config.brim_type == btNoBrim)
         return false;
     // An inner-only brim has no leading/extra geometry: leading_brim_length and
     // extra_brim_width both widen the OUTER ring, which btInnerOnly never emits, so it
@@ -1417,14 +1422,55 @@ bool PrintObject::has_belt_brim() const
     // satisfied by any one of the three widths.  Requiring the width here (instead of
     // "any width") stops has_belt_brim() - and therefore Print::validate() - from
     // rejecting the prime tower / spiral vase for a brim that would never be drawn.
-    if (m_config.brim_type == btInnerOnly) {
-        if (m_config.brim_width.value <= 0.)
+    if (config.brim_type == btInnerOnly) {
+        if (config.brim_width.value <= 0.)
             return false;
-    } else if (m_config.brim_width.value <= 0. && m_config.leading_brim_length.value <= 0.
-               && m_config.extra_brim_width.value <= 0.) {
+    } else if (config.brim_width.value <= 0. && config.leading_brim_length.value <= 0.
+               && config.extra_brim_width.value <= 0.) {
         return false;
     }
-    return ! this->has_raft();
+    return ! has_raft(config);
+}
+
+std::vector<bool> PrintObjectRegions::LayerRangeRegions::printable_volume_regions(bool belt_printer) const
+{
+    const double range_margin = belt_printer ? EPSILON : 0.;
+    const double min_overlap  = belt_printer ? 0.5 * EPSILON : EPSILON;
+    std::vector<bool>        printable;
+    // The box each region prints in, empty for a region that prints nothing.
+    std::vector<BoundingBox> boxes;
+    printable.reserve(volume_regions.size());
+    boxes.reserve(volume_regions.size());
+    for (const VolumeRegion &volume_region : volume_regions) {
+        BoundingBox box = *volume_region.bbox;
+        // The volumes' boxes include a margin of EPSILON above and below.
+        box.min().z() = float(std::max(box.min().z() + EPSILON, layer_height_range.first - range_margin));
+        box.max().z() = float(std::min(box.max().z() - EPSILON, layer_height_range.second + range_margin));
+        if (volume_region.parent != -1)
+            box = box.intersection(boxes[volume_region.parent]);
+        printable.push_back(volume_region.region != nullptr && box.sizes().minCoeff() > min_overlap);
+        if (! printable.back())
+            box.setEmpty();
+        boxes.push_back(box);
+    }
+    return printable;
+}
+
+static std::vector<std::reference_wrapper<const PrintRegion>> printable_regions(const PrintObject &object)
+{
+    std::vector<std::reference_wrapper<const PrintRegion>> out;
+    if (object.shared_regions() == nullptr)
+        return out;
+    for (const PrintObjectRegions::LayerRangeRegions &range : object.shared_regions()->layer_ranges) {
+        const std::vector<bool> printable = range.printable_volume_regions(object.print()->config().belt_printer.value);
+        for (size_t i = 0; i < printable.size(); ++ i)
+            if (printable[i])
+                out.emplace_back(*range.volume_regions[i].region);
+        for (const PrintObjectRegions::PaintedRegion &painted_region : range.painted_regions)
+            if (printable[painted_region.parent])
+                out.emplace_back(*painted_region.region);
+    }
+    return out.empty() ? object.all_regions() : out;
 }
 
 unsigned int PrintObject::belt_brim_filament() const
@@ -1436,8 +1482,8 @@ unsigned int PrintObject::belt_brim_filament() const
     if (m_config.brim_filament_id.value > 0)
         return (unsigned int)m_config.brim_filament_id.value;
     unsigned int brim_filament = 0;
-    for (size_t i = 0; i < this->num_printing_regions(); ++ i) {
-        const unsigned int f = this->printing_region(i).config().outer_wall_filament_id.value;
+    for (const PrintRegion &region : printable_regions(*this)) {
+        const unsigned int f = region.config().outer_wall_filament_id.value;
         if (f > 0 && (brim_filament == 0 || f < brim_filament))
             brim_filament = f;
     }
@@ -4879,21 +4925,16 @@ SlicingParameters PrintObject::slicing_parameters(const DynamicPrintConfig &full
 // returns 0-based indices of extruders used to print the object (without brim, support and other helper extrusions)
 std::vector<unsigned int> PrintObject::object_extruders() const
 {
+    const std::vector<std::reference_wrapper<const PrintRegion>> regions = printable_regions(*this);
     std::vector<unsigned int> extruders;
-    extruders.reserve(this->all_regions().size() * 3);
+    extruders.reserve(regions.size() * 3);
+    for (const PrintRegion &region : regions)
+        region.collect_object_printing_extruders(*this, extruders);
 
-    //Orca: Collect extruders from all regions.
-    for (const PrintRegion &region : this->all_regions())
-        region.collect_object_printing_extruders(*this->print(), extruders);
-
-    const ModelObject* mo = this->model_object();
-    for (const ModelVolume* mv : mo->volumes) {
-        std::vector<int> volume_extruders = mv->get_extruders();
-        for (int extruder : volume_extruders) {
-            assert(extruder > 0);
-            extruders.push_back(extruder - 1);
-        }
-    }
+    // Support on the Default filament of an object that prints none of its features starts with an outer wall filament.
+    if (extruders.empty())
+        for (const PrintRegion &region : regions)
+            extruders.push_back((unsigned int)std::max(region.config().outer_wall_filament_id.value, 1) - 1);
     sort_remove_duplicates(extruders);
     return extruders;
 }
@@ -4910,7 +4951,9 @@ std::vector<unsigned int> PrintObject::printing_extruders() const
         append_fixed_filament(config().support_filament.value);
         append_fixed_filament(config().support_interface_filament.value);
     }
-    if ((has_brim() && !print()->config().belt_printer.value) || has_belt_brim())
+    if (has_belt_brim())
+        append_fixed_filament(int(belt_brim_filament()));
+    else if (has_brim() && !print()->config().belt_printer.value)
         append_fixed_filament(config().brim_filament_id.value);
     if (extruders.empty())
         extruders.emplace_back(0);

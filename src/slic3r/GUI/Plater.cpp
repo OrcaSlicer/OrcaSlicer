@@ -21795,6 +21795,10 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             p->partplate_list.refresh_imex_icons();
     }
 
+    // Which filaments an object prints with also depends on settings that p->config does not hold, so diff_keys misses their changes.
+    p->partplate_list.invalidate_exclusion_volume_previews();
+    get_current_canvas3D()->request_extra_frame();
+
     config_change_notification(config, std::string("print_sequence"));
 
     // A preset switch can reference plugins this machine lacks, e.g. a process or filament preset synced

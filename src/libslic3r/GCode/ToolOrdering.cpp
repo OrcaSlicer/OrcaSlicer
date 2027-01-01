@@ -364,9 +364,14 @@ void ToolOrdering::handle_dontcare_extruder(unsigned int last_extruder_id)
                     break;
                 }
         }
-        if (last_extruder_id == 0)
-            // Nothing to extrude.
-            return;
+        if (last_extruder_id == 0) {
+            // Support or a raft on the Default filament prints alone when no feature of the objects prints anything.
+            const std::vector<unsigned int> object_extruders = m_print_object_ptr ? m_print_object_ptr->object_extruders() : m_print->object_extruders();
+            if (object_extruders.empty())
+                // Nothing to extrude.
+                return;
+            last_extruder_id = object_extruders.front() + 1;
+        }
     }else{
         // 1 based idx
         ++ last_extruder_id;
@@ -652,6 +657,18 @@ static void apply_first_layer_order(const DynamicPrintConfig* config, std::vecto
     }
 }
 
+// Returns the 1-based filament that stands for the region in the first layer's tool order, or 0 when none does.
+static int first_layer_filament(const PrintObject &object, const PrintRegion &region)
+{
+    const int                       outer_wall_filament = region.config().outer_wall_filament_id.value;
+    const std::vector<unsigned int> object_extruders    = object.object_extruders();
+    if (std::binary_search(object_extruders.begin(), object_extruders.end(), (unsigned int)(outer_wall_filament - 1)))
+        return outer_wall_filament;
+    std::vector<unsigned int> extruders;
+    region.collect_object_printing_extruders(object, extruders);
+    return extruders.empty() ? 0 : int(extruders.front()) + 1;
+}
+
 // BBS
 std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Print& print)
 {
@@ -680,7 +697,9 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
             return tool_order;
 
         for (auto layerm : target_layer->regions()) {
-            int extruder_id = layerm->region().config().option("outer_wall_filament_id")->getInt();
+            const int extruder_id = first_layer_filament(*object, layerm->region());
+            if (extruder_id == 0)
+                continue;
 
             for (auto expoly : layerm->raw_slices) {
                 const double nozzle_diameter = print.config().nozzle_diameter.get_at(0);
@@ -744,7 +763,9 @@ std::vector<unsigned int> ToolOrdering::generate_first_layer_tool_order(const Pr
         return tool_order;
 
     for (auto layerm : target_layer->regions()) {
-        int extruder_id = layerm->region().config().option("outer_wall_filament_id")->getInt();
+        const int extruder_id = first_layer_filament(object, layerm->region());
+        if (extruder_id == 0)
+            continue;
         for (auto expoly : layerm->raw_slices) {
             const double nozzle_diameter = object.print()->config().nozzle_diameter.get_at(0);
             const coordf_t line_width = object.config().get_abs_value("line_width", nozzle_diameter);

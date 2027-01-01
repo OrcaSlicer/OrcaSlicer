@@ -519,9 +519,13 @@ public:
     std::vector<int> get_extruders(bool conside_custom_gcode = false, bool expand_mixed_slots = true) const;
     // reset_print_wide_ids = true resolves a print-wide filament id past the last slot as PresetBundle::full_config()
     // does for the edited print preset, and false resolves it as the slicer does.
-    std::vector<int> get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots = true, bool reset_print_wide_ids = false) const;
+    // The belt settings come from printer_config, or from glb_config when it is null.
+    std::vector<int> get_extruders(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config, bool expand_mixed_slots = true, bool reset_print_wide_ids = false,
+                                   const DynamicPrintConfig* printer_config = nullptr) const;
     std::vector<int> get_extruders_under_cli(bool conside_custom_gcode, DynamicPrintConfig& full_config, bool expand_mixed_slots = true) const;
     std::vector<int> get_extruders_without_support(bool conside_custom_gcode = false) const;
+    std::vector<int> get_extruders_without_support(bool conside_custom_gcode, const DynamicPrintConfig& glb_config, const DynamicPrintConfig& project_config,
+                                                   const DynamicPrintConfig& printer_config) const;
     // get used filaments from gcode result, 1 based idx
     std::vector<int> get_used_filaments();
     const std::vector<FilamentInfo>& get_slice_filaments_info() const { return slice_filaments_info; }
@@ -532,10 +536,12 @@ public:
     // produced a concrete plate-local assignment yet.
     std::vector<int> get_effective_exclusion_filament_maps(const DynamicConfig &g_config, size_t filament_count,
                                                            size_t extruder_count) const;
+    // The 1-based physical filaments any instance of object prints with, on or off the plate.
+    static std::vector<int> get_object_filaments(const ModelObject &object, const DynamicPrintConfig &glb_config,
+                                                 const DynamicPrintConfig &project_config, const DynamicPrintConfig &printer_config);
     // 1-based filament id -> 0-based nozzle/exclusion-region id for the
-    // object's current plate mapping. Includes every filament referenced by
-    // any model volume (including painted facets).
-    std::map<int, size_t> get_object_filament_extruders(const ModelObject &object, const DynamicConfig &g_config,
+    // object's current plate mapping, for the filaments of get_object_filaments().
+    std::map<int, size_t> get_object_filament_extruders(const ModelObject &object, const DynamicPrintConfig &g_config,
                                                         size_t extruder_count) const;
     bool check_filament_printable(const DynamicPrintConfig & config, wxString& error_message);
     bool check_tpu_printable_status(const DynamicPrintConfig & config, const std::vector<int> &tpu_filaments);
@@ -554,6 +560,8 @@ public:
     bool contain_instance_totally(int obj_id, int instance_id) const;
     //judge whether any of the object's instances is totally included in plate or not
     bool contain_any_instance_totally(int obj_id) const;
+    //the object's instances that are totally included in plate
+    std::vector<const ModelInstance*> instances_totally_on_plate(int obj_id) const;
 
     //judge whether the plate's origin is at the left of instance or not
     bool is_left_top_of(int obj_id, int instance_id);

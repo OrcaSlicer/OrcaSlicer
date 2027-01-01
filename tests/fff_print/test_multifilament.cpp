@@ -25,6 +25,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
@@ -402,6 +403,304 @@ TEST_CASE("Each feature prints with its assigned filament", "[MultiFilament]")
         CHECK(tools_for_role(gcode, "brim")      == wall_tool);
         CHECK(tools_for_role(gcode, "skirt")     == wall_tool);
     }
+}
+
+// A 30 mm column whose lower arm ends below its upper one, so some support layers hold the interface of the lower arm and the base of the
+// upper one.
+static TriangleMesh column_with_two_arms()
+{
+    TriangleMesh column    = make_cube(10., 10., 30.);
+    TriangleMesh lower_arm = make_cube(25., 10., 5.);
+    TriangleMesh upper_arm = make_cube(25., 10., 5.);
+    lower_arm.translate(9.9f, 0.f, 10.1f);
+    upper_arm.translate(-24.9f, 0.f, 22.3f);
+    column.merge(lower_arm);
+    column.merge(upper_arm);
+    return column;
+}
+
+// Three filaments, with infill and surfaces on filament 1. Support has layers between the object's layers, and flushing from filament 3 to
+// filament 2 is the cheapest.
+static DynamicPrintConfig support_between_layers_config()
+{
+    return multifilament_config(3, {
+        { "sparse_infill_filament_id",        1 },
+        { "internal_solid_filament_id",       1 },
+        { "top_surface_filament_id",          1 },
+        { "bottom_surface_filament_id",       1 },
+        { "layer_height",                     0.2 },
+        { "initial_layer_print_height",       0.2 },
+        { "support_type",                     "normal(auto)" },
+        { "support_top_z_distance",           0.13 },
+        { "independent_support_layer_height", 1 },
+        { "enable_prime_tower",               0 },
+        { "skirt_loops",                      0 },
+        { "brim_type",                        "no_brim" },
+        { "flush_volumes_matrix",             "0,280,280,280,0,280,280,50,0" },
+    });
+}
+
+TEST_CASE("A print lists the filaments its G-code prints with", "[MultiFilament]")
+{
+    using Items = std::vector<ConfigBase::SetDeserializeItem>;
+    // The object's own filament is 2 (tool 1), and its infill and surfaces print with filament 1 unless a row changes them.
+    const auto [name, overrides, expected] = GENERATE(table<std::string, Items, std::set<int>>({
+        { "support base on Default, no feature on the object's filament",
+          { { "outer_wall_filament_id", 1 }, { "inner_wall_filament_id", 1 }, { "enable_support", 1 }, { "support_interface_filament", 3 } },
+          { 0, 2 } },
+        { "alternate extra wall with no wall loops", { { "wall_loops", 0 }, { "alternate_extra_wall", 1 } }, { 0, 1 } },
+        { "support with every feature off",
+          { { "wall_loops", 0 }, { "sparse_infill_density", "0%" }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 0 }, { "enable_support", 1 } },
+          { 1 } },
+        { "support with every feature off and the outer wall on another filament",
+          { { "wall_loops", 0 }, { "sparse_infill_density", "0%" }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 0 }, { "enable_support", 1 },
+            { "outer_wall_filament_id", 3 } },
+          { 2 } },
+        { "raft on Default with no wall loops", { { "wall_loops", 0 }, { "raft_layers", 2 } }, { 0 } },
+        { "all solid ironing with no top shells",
+          { { "wall_loops", 0 }, { "top_shell_layers", 0 }, { "top_surface_filament_id", 0 }, { "ironing_type", "solid" } },
+          { 0, 1 } },
+        { "spiral vase with a solid bottom",
+          { { "spiral_mode", 1 }, { "wall_loops", 1 }, { "sparse_infill_density", "0%" }, { "top_shell_layers", 0 }, { "bottom_shell_layers", 3 },
+            { "outer_wall_filament_id", 1 }, { "inner_wall_filament_id", 1 }, { "top_surface_filament_id", 0 } },
+          { 0, 1 } },
+    }));
+    DYNAMIC_SECTION(name) {
+        DynamicPrintConfig config = support_between_layers_config();
+        for (const ConfigBase::SetDeserializeItem &item : overrides)
+            config.set_deserialize_strict({ item });
+
+        const std::vector<Items> object_overrides{ { { "extruder", 2 } } };
+        std::vector<TriangleMesh> meshes{ column_with_two_arms() };
+        Print print;
+        Model model;
+        init_print(std::move(meshes), print, model, config, &object_overrides);
+        const std::string printed_gcode = gcode(print);
+
+        const std::vector<unsigned int> listed = print.extruders();
+        CHECK(std::set<int>(listed.begin(), listed.end()) == expected);
+        CHECK(tools_for_role(printed_gcode, "") == expected);
+    }
+}
+
+TEST_CASE("Support does not print with the filament of a height range that only touches the object", "[MultiFilament]")
+{
+    DynamicPrintConfig config = support_between_layers_config();
+    config.set_deserialize_strict({ { "enable_support", 1 }, { "support_interface_filament", 3 } });
+    Print print;
+    Model model;
+    init_print({ column_with_two_arms() }, print, model, config);
+    ModelObject &object = *model.objects.front();
+    // The range covers the object, so the object's own filament is left for the heights above it.
+    object.config.set("extruder", 2);
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    range.set_key_value("extruder", new ConfigOptionInt(1));
+    object.layer_config_ranges[{ 0., 30. }].assign_config(std::move(range));
+    print.apply(model, config);
+
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0, 2 });
+    CHECK(tools_for_role(gcode(print), "") == std::set<int>{ 0, 2 });
+}
+
+TEST_CASE("A layer sliced at the object's top prints with the height range below it", "[MultiFilament]")
+{
+    const std::string print_sequence = GENERATE("by layer", "by object");
+    CAPTURE(print_sequence);
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "print_sequence",             print_sequence },
+        { "enable_prime_tower",         0 },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    });
+    Print print;
+    Model model;
+    // The top layer spans 10.0 to 10.2 mm.
+    init_print({ make_cube(20., 20., 10.1) }, print, model, config);
+    ModelObject &object = *model.objects.front();
+    object.config.set("extruder", 2);
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    range.set_key_value("extruder", new ConfigOptionInt(1));
+    object.layer_config_ranges[{ 0., 10.1 }].assign_config(std::move(range));
+    print.apply(model, config);
+
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+    CHECK(tools_for_role(gcode(print), "") == std::set<int>{ 0 });
+    CHECK_THAT(print.objects().front()->layers().back()->print_z, Catch::Matchers::WithinAbs(10.2, EPSILON));
+}
+
+TEST_CASE("A layer sliced where a modifier barely touches the object does not print with the modifier's filament", "[MultiFilament]")
+{
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "print_sequence",             "by object" },
+        { "enable_prime_tower",         0 },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(20., 20., 10.1) }, print, model, config);
+    ModelObject &object = *model.objects.front();
+    object.config.set("extruder", 1);
+    ModelVolume *modifier = object.add_volume(make_cube(5., 5., 5.), ModelVolumeType::PARAMETER_MODIFIER, false);
+    modifier->set_offset(Vec3d(5., 5., 10.1 - 0.5 * EPSILON));
+    modifier->config.set("extruder", 2);
+    print.apply(model, config);
+
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+    CHECK(tools_for_role(gcode(print), "") == std::set<int>{ 0 });
+}
+
+TEST_CASE("Support does not print with the filament of a modifier that does not overlap the object", "[MultiFilament]")
+{
+    // One modifier stands on the column's top, the other is 0.1 mm behind it.
+    const Vec3d modifier_corner = GENERATE(Vec3d(2., 2., 30.), Vec3d(2., 10.1, 22.));
+    CAPTURE(modifier_corner.transpose());
+    DynamicPrintConfig config = support_between_layers_config();
+    config.set_deserialize_strict({ { "enable_support", 1 }, { "support_interface_filament", 3 }, { "xy_contour_compensation", 0.1 } });
+    Print print;
+    Model model;
+    init_print({ column_with_two_arms() }, print, model, config);
+    ModelObject &object = *model.objects.front();
+    object.config.set("extruder", 1);
+    ModelVolume *modifier = object.add_volume(make_cube(5., 5., 5.), ModelVolumeType::PARAMETER_MODIFIER, false);
+    modifier->set_offset(modifier_corner);
+    modifier->config.set("extruder", 2);
+    print.apply(model, config);
+
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0, 2 });
+    CHECK(tools_for_role(gcode(print), "") == std::set<int>{ 0, 2 });
+}
+
+TEST_CASE("A belt printer lists the filament above a height range that ends at the object's top, but not that of a modifier there", "[MultiFilament]")
+{
+    const auto [with_modifier, expected] = GENERATE(table<bool, std::vector<unsigned int>>({ { false, { 0, 1 } }, { true, { 0 } } }));
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "belt_printer",              1 },
+        { "belt_slice_rotation",       "x" },
+        { "belt_slice_rotation_angle", 45 },
+        { "brim_type",                 "no_brim" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    ModelObject &object = *model.objects.front();
+    if (with_modifier) {
+        object.config.set("extruder", 1);
+        ModelVolume *modifier = object.add_volume(make_cube(5., 5., 5.), ModelVolumeType::PARAMETER_MODIFIER, false);
+        modifier->set_offset(Vec3d(5., 5., 20.));
+        modifier->config.set("extruder", 2);
+    } else {
+        object.config.set("extruder", 2);
+        DynamicPrintConfig range;
+        range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+        range.set_key_value("extruder", new ConfigOptionInt(1));
+        object.layer_config_ranges[{ 0., 20. }].assign_config(std::move(range));
+    }
+    print.apply(model, config);
+
+    CHECK(print.extruders() == expected);
+}
+
+TEST_CASE("A raft prints with a filament of its object when another object has a brim", "[MultiFilament]")
+{
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "sparse_infill_filament_id",  1 },
+        { "internal_solid_filament_id", 1 },
+        { "top_surface_filament_id",    1 },
+        { "bottom_surface_filament_id", 1 },
+        { "print_sequence",             "by object" },
+        { "enable_prime_tower",         0 },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> object_overrides{
+        { { "extruder", 2 }, { "wall_loops", 0 }, { "raft_layers", 2 } },
+        { { "extruder", 1 }, { "brim_type", "outer_only" }, { "brim_width", 3 } },
+    };
+    std::vector<TriangleMesh> meshes{ cube(20), cube(20) };
+    Print print;
+    Model model;
+    init_print(std::move(meshes), print, model, config, &object_overrides);
+    const std::string printed_gcode = gcode(print);
+
+    CHECK(tools_for_role(printed_gcode, "support") == std::set<int>{ 0 });
+    CHECK(tools_for_role(printed_gcode, "") == std::set<int>{ 0 });
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+}
+
+TEST_CASE("A raft that prints alone prints with a filament of the print's filament list", "[MultiFilament]")
+{
+    const std::string print_sequence = GENERATE("by layer", "by object");
+    CAPTURE(print_sequence);
+    const DynamicPrintConfig config = multifilament_config(3, {
+        { "print_sequence",             print_sequence },
+        { "internal_solid_filament_id", 2 },
+        { "bottom_surface_filament_id", 3 },
+        { "wall_loops",                 0 },
+        { "sparse_infill_density",      "0%" },
+        { "top_shell_layers",           0 },
+        { "bottom_shell_layers",        0 },
+        { "raft_layers",                2 },
+        { "enable_prime_tower",         0 },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    // The range has no bottom surface, so its bottom shell layers print nothing.
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    range.set_key_value("bottom_shell_layers", new ConfigOptionInt(2));
+    model.objects.front()->layer_config_ranges[{ 5., 10. }].assign_config(std::move(range));
+    print.apply(model, config);
+
+    CHECK(print.extruders() == std::vector<unsigned int>{ 1, 2 });
+    CHECK(tools_for_role(gcode(print), "") == std::set<int>{ 1 });
+}
+
+TEST_CASE("A spiral vase lists the filaments it prints with when a height range changes the bottom layers", "[MultiFilament]")
+{
+    // The bottom layer count at the bed decides whether the last bottom layer prints as a top surface.
+    const auto [bottom_layers_at_the_bed, bottom_layers_above, expected] = GENERATE(table<int, int, std::set<int>>({
+        { 3, 0, { 0, 1 } },
+        { 1, 3, { 0 } },
+    }));
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "outer_wall_filament_id",     1 },
+        { "inner_wall_filament_id",     1 },
+        { "sparse_infill_filament_id",  1 },
+        { "internal_solid_filament_id", 1 },
+        { "top_surface_filament_id",    2 },
+        { "bottom_surface_filament_id", 1 },
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "spiral_mode",                1 },
+        { "bottom_shell_layers",        bottom_layers_above },
+        { "bottom_shell_thickness",     0 },
+        { "enable_prime_tower",         0 },
+        { "skirt_loops",                0 },
+        { "brim_type",                  "no_brim" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    range.set_key_value("bottom_shell_layers", new ConfigOptionInt(bottom_layers_at_the_bed));
+    range.set_key_value("top_surface_filament_id", new ConfigOptionInt(1));
+    model.objects.front()->layer_config_ranges[{ 0., 0.3 }].assign_config(std::move(range));
+    print.apply(model, config);
+
+    const std::vector<unsigned int> listed = print.extruders();
+    CHECK(std::set<int>(listed.begin(), listed.end()) == expected);
+    CHECK(tools_for_role(gcode(print), "") == expected);
 }
 
 TEST_CASE("Each feature prints with its assigned filament (three filaments)", "[MultiFilament]")
@@ -1890,7 +2189,7 @@ TEST_CASE("A mixed filament outranks the multi-color rule on the same plate",
         return config;
     };
     const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
-        { { "extruder", "8" } }, { { "extruder", "1" } },
+        { { "extruder", "8" } }, { { "outer_wall_filament_id", "1" } },
     };
     const auto validate_plate = [&](const DynamicPrintConfig& config, Slic3r::Print& print,
                                     Slic3r::Model& model) {
@@ -1949,6 +2248,24 @@ TEST_CASE("A layer slider tool change counts as a color in a parallel mode", "[M
         { 5.0, CustomGCode::Type::ToolChange, 5, "", "" });
     print.apply(model, print.full_print_config());
     REQUIRE_FALSE(print.validate(&warnings).string.empty());
+}
+
+TEST_CASE("An object filament that no feature prints with is not a color in a parallel mode", "[MultiFilament][IMEX]")
+{
+    DynamicPrintConfig config = multifilament_config(7);
+    imex_7x4_printer(config);
+    all_regions_on_filament(config, 1);
+    config.set_deserialize_strict({ { "imex_parallel_mode", "copy" } });
+
+    // Filament 5 routes to head 1, which copies the primary in this mode.
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> object_overrides{ { { "extruder", 5 } } };
+    std::vector<TriangleMesh> meshes{ cube(20) };
+    Print print;
+    Model model;
+    init_print(std::move(meshes), print, model, config, &object_overrides);
+
+    std::vector<StringObjectException> warnings;
+    CHECK(print.validate(&warnings).string == "");
 }
 
 // Guard rail: the block must not fire on a well-formed plate. Filament 1 (slot 0) routes to
