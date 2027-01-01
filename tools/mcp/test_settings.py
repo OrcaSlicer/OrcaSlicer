@@ -15,8 +15,8 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import orca_mcp  # noqa: E402
-from checks import (GENERIC_PLA, KLIPPER, KLIPPER_STD, SLOT_COLOURS, Checks, add_slot, g_text, presets,  # noqa: E402
-                    run, start, wait)
+from checks import (GENERIC_PLA, KLIPPER, KLIPPER_STD, SCENE_CANVAS, SLOT_COLOURS, Checks, add_slot, g_text,  # noqa: E402
+                    presets, reached, run, speed_dial, start, until, values, wait)
 
 B = GENERIC_PLA
 G = "Generic PETG @System"
@@ -166,6 +166,156 @@ class SettingsTest:
         self.t.equal(f"{s}: the project file keeps the overrides and the printer length",
                      [saved[k][0] for k in (ordinary, length, extra, "retract_length_toolchange")],
                      ["0", "0", "0.5", "10"])
+
+    def sparse_pattern(self):
+        s = "sparse pattern at full density"
+        self.start(s)
+        self.run("object_add_primitive", shape="cube", size=[20, 20, 4], silent=True)
+        box = self.cube()
+        self.t.equal(f"{s}: one part", (box["bbox"]["size"], len(box["parts"])), ([20, 20, 4], 1))
+        density, sparse, solid = "sparse_infill_density", "sparse_infill_pattern", "internal_solid_infill_pattern"
+        self.t.equal(f"{s}: initial density", self.item("object", density, object=0)[0],
+                     {"value": None, "effective": "15%", "source": "global"})
+        self.run("settings_set", type="process", values={sparse: "concentric", solid: "monotonic"})
+        help_text = self.c.call("settings_get", type="process", keys=[sparse], include_meta=True)["items"][0]["meta"]["description"]
+        descriptions = {"editable": help_text,
+                        "hidden": "Hidden: This setting is hidden because sparse infill density is zero.\n\n" + help_text,
+                        "disabled": "Disabled: At 100% density, use Internal solid infill pattern.\n\n" + help_text}
+
+        def actions():
+            items = self.c.call("action_list", include_settings=True, section="Process : Strength : Infill", limit=100)
+            return {a["id"]: a["description"] for a in items["items"]}
+
+        def check(label, percent, state, pattern="concentric", plate=False):
+            wait(self.c, "idle")
+            self.t.equal(f"{s} {label}: process", values(self.c, [density, sparse, solid]),
+                         {density: percent, sparse: pattern, solid: "monotonic"})
+            self.t.equal(f"{s} {label}: full explanation", actions().get(f"orca_setting:{sparse}:1"), descriptions[state])
+            _, texts = self.c.call_with_text("widget_list", target="main", max_nodes=2000)
+            rows = "\n".join(texts)
+            if plate:
+                self.t.check(f"{s} {label}: plate panel", 'toggle "Process" = "Objects"' in rows and "option=spiral_mode " in rows)
+                return
+            for key, expected in [(sparse, state), (solid, "editable")]:
+                row = next((line for line in rows.splitlines() if f"option={key} " in line), "")
+                actual = "hidden" if not row else "disabled" if "[disabled]" in row else "editable"
+                self.t.equal(f"{s} {label}: {key}", actual, expected)
+
+        self.run("action_run", id=next(key for key in actions() if solid in key))
+        for percent in ["20%", "99.999%", "100%"]:
+            self.run("settings_set", type="process", values={density: percent})
+            check(percent, percent, "disabled" if percent == "100%" else "editable")
+
+        path = os.path.join(self.folder, "infill.3mf")
+        self.run("project_save", path=path)
+        with zipfile.ZipFile(path) as archive:
+            saved = json.loads(archive.read("Metadata/project_settings.config"))
+        self.t.equal(f"{s}: saved process", [saved[k] for k in (density, sparse, solid)], ["100%", "concentric", "monotonic"])
+
+        for override, effective, source, state in [("20%", "20%", "object", "editable"), (None, "100%", "global", "disabled")]:
+            self.run("settings_set", target="object", object=0, values={density: override})
+            check(source, "100%", state)
+            self.t.equal(f"{s} {source}: cube density", self.item("object", density, object=0)[0],
+                         {"value": override, "effective": effective, "source": source})
+            self.t.equal(f"{s} {source}: cube inherits pattern", self.item("object", sparse, object=0)[0],
+                         {"value": None, "effective": "concentric", "source": "global"})
+
+        for percent, state in [("0%", "hidden"), ("20%", "editable")]:
+            self.run("settings_set", type="process", values={density: percent})
+            check(percent, percent, state)
+
+        # The field can hold 99.99999 while settings_get prints 100% and the region still uses 99.9999.
+        def type_density(number):
+            self.run("widget_set_value", target={"option": density}, value=number)
+            wait(self.c, "idle")
+            _, texts = self.c.call_with_text("widget_list", target="main", query="infill")
+            row = next((line for line in "\n".join(texts).splitlines() if f"option={density} " in line), "")
+            self.t.check(f"{s}: typed {number}", f'= "{number}"' in row, row)
+
+        def sliced(label, number, pattern, has_sparse, state):
+            if number is not None:
+                type_density(number)
+            reply = self.run("plate_slice")
+            self.t.equal(f"{s} {label}: slice", [p.get("outcome") for p in reply["plates"]], ["ok"])
+            layers = self.layers()
+            self.t.equal(f"{s} {label}: layers, sparse infill", (bool(layers), any(l["sparse"] > 0 for l in layers)),
+                         (True, has_sparse))
+            self.run("view_set", tab="prepare")
+            check(label, "99.9999%" if number == "99.9999" else "100%", state, pattern)
+
+        sliced("boundary", "99.9999", "concentric", True, "editable")
+        sliced("crossing", "99.99999", "concentric", True, "editable")
+        self.run("settings_set", type="process", values={sparse: "grid"})
+        sliced("change pattern", None, "grid", True, "editable")
+        sliced("still sparse", "100", "grid", True, "editable")
+        type_density("20")
+        check("reset", "20%", "editable", "grid")
+        sliced("fresh", "99.99999", "grid", False, "disabled")
+        sliced("reverse", "99.9999", "grid", False, "editable")
+        sliced("full", "100", "grid", False, "disabled")
+
+        fine = "0.12mm Fine @MyKlipper"
+        self.run("preset_select", type="process", name=fine, preset_changes="discard")
+        check("preset switch", "15%", "editable", "crosshatch")
+        self.t.equal(f"{s}: selected preset", presets(self.c)["process"], fine)
+        self.run("settings_set", type="process", values={density: "0%"})
+        check("hide before switching", "0%", "hidden", "crosshatch")
+        self.run("dialog_auto_answer", rules=[{"match": "per-object setting mode", "button": "ok"},
+                                              {"match": "Spiral mode only works", "button": "yes"}])
+        self.run("object_select", none=True)
+        self.run("plate_select", plate=0)
+        self.run("widget_set_value", target={"class": "SwitchButton", "label": "Process"}, value=True)
+        for percent, state in [("100%", "disabled"), ("0%", "hidden"), ("20%", "editable"), ("100%", "disabled")]:
+            self.run("settings_set", type="process", values={density: percent})
+            check(f"inactive {percent}", percent, state, "crosshatch", plate=True)
+
+        # Keep a single search open across apply. The registry can be right while its displayed snapshot is stale.
+        title = "Sparse infill pattern"
+        search = {"web": "Search actions"}
+
+        def page(code):
+            return self.c.call("webview_run_javascript", target=search, code=code)["result"]
+
+        def footer(label, state):
+            wait(self.c, "idle")
+            expected = [title, title, descriptions[state]]
+            read = ("[el.value, document.querySelector('.row.sel .row-name')?.innerText, "
+                    "document.querySelector('.detail-desc')?.textContent]")
+            self.t.check(f"{s} {label}: open Speed Dial", reached(lambda: page(read) == expected, label),
+                         f"expected {expected!r}, got {page(read)!r}")
+
+        self.run("plate_set_settings", plate=0, values={"spiral_mode": True})
+        self.run("keyboard_press", target=SCENE_CANVAS, keys="space")
+        dial = until(lambda: speed_dial(self.c), "Speed Dial opens")
+        collapsed = False
+        try:
+            self.c.call("widget_set_value", target=search, value=title, submit=False, timeout_s=30)
+            toggle_label = "document.querySelector('.detail-toggle')?.getAttribute('aria-label')"
+            collapsed = until(lambda: page(toggle_label), "Speed Dial details toggle") == "Show details"
+            if collapsed:
+                self.run("widget_click", target={"web": "Show details"})
+            footer("spiral enabled", "editable")
+            for spiral, state in [(True, "editable"), (None, "disabled")]:
+                if spiral:
+                    self.run("settings_set", target="object", object=0, values={density: None})
+                else:
+                    self.run("plate_set_settings", plate=0, values={"spiral_mode": None})
+                check(f"plate spiral {spiral}", "100%", state, "crosshatch", plate=True)
+                footer(f"plate spiral {spiral}", state)
+                item = self.c.call("plate_get_settings", plate=0, keys=["spiral_mode"], include_meta=False)["items"][0]
+                self.t.equal(f"{s}: plate spiral", (item["value"], item["effective"]), (spiral, bool(spiral)))
+                self.t.equal(f"{s}: cube inherits 100%", self.item("object", density, object=0)[0],
+                             {"value": None, "effective": "100%", "source": "global"})
+
+            self.run("settings_set", type="process", values={density: "20%"})
+            check("plate at 20%", "20%", "editable", "crosshatch", plate=True)
+            footer("plate at 20%", "editable")
+        finally:
+            if collapsed:
+                self.run("widget_click", target={"web": "Hide details"})
+                until(lambda: page(toggle_label) == "Show details", "details collapsed again")
+            self.run("keyboard_press", target={"ref": dial["ref"]}, keys="Escape")
+            until(lambda: not speed_dial(self.c), "Speed Dial closes")
 
     def whole_types(self):
         s = "a type's settings"
@@ -379,6 +529,7 @@ class SettingsTest:
 
     def run_all(self):
         for name, scenario in [("filament toolchange retraction", self.toolchange_retraction),
+                               ("sparse pattern at full density", self.sparse_pattern),
                                ("a type's settings", self.whole_types),
                                ("what an object and a region take", self.object_and_region),
                                ("targets and precedence", self.precedence)]:

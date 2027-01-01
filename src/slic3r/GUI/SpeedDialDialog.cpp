@@ -549,6 +549,12 @@ void SpeedDialWebDialog::send_actions()
                       {"tooltip_expanded", std::move(snap["tooltip_expanded"])}});
 }
 
+void SpeedDialWebDialog::refresh_setting_description(Tab& tab, const std::string& key)
+{
+    if (m_page_ready && IsShown())
+        call_web_handler({{"command", "setting_description"}, {"action", setting_description_json(tab, key)}});
+}
+
 void SpeedDialWebDialog::send_favourites()
 {
     call_web_handler({{"command", "favourites"}, {"favourites", wxGetApp().action_registry().favourites_bar()}});

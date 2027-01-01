@@ -199,6 +199,10 @@ std::vector<std::string> reordered_favourites(std::vector<std::string> stored, c
 // English UI receives none and searches exactly the displayed text.
 nlohmann::json action_json(const AppAction& a);
 
+// Just the footer of one setting, without rebuilding the action catalog.
+class Tab;
+nlohmann::json setting_description_json(Tab& tab, const std::string& key);
+
 // Self-contained sink and single owner of runnable actions for the app session.
 //
 // Workflow:

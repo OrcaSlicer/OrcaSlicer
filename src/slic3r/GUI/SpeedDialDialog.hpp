@@ -26,12 +26,14 @@ wxPoint speed_dial_origin(const wxRect& parent_screen_rect, const wxRect& work_a
 // delay is ignored.
 bool speed_dial_should_hide(bool shown, bool active);
 
+class Tab;
 class SpeedDialWebDialog : public WebViewHostDialog
 {
 public:
     explicit SpeedDialWebDialog(wxWindow* parent);
     ~SpeedDialWebDialog() override;
     void request_show();
+    void refresh_setting_description(Tab& tab, const std::string& key);
     // Every hide, whatever ends the open, tells the page the open is over, and the page empties its search field.
     bool Show(bool show = true) override;
 

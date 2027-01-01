@@ -842,6 +842,20 @@ void ActionRegistry::reorder_favourites(const std::vector<std::string>& ids)
     write_section("favourite_actions", nlohmann::json(reordered_favourites(favourite_ids(), ids)));
 }
 
+static std::string setting_tooltip(const std::string& help, const OptionStateRegistry* registry, const std::string& key)
+{
+    const std::string availability = registry ? into_u8(registry->description(key)) : std::string();
+    return availability.empty() ? help : availability + (help.empty() ? "" : "\n\n" + help);
+}
+
+nlohmann::json setting_description_json(Tab& tab, const std::string& key)
+{
+    const auto* config = tab.get_config();
+    const ConfigOptionDef* def = config ? config->def()->get(key) : nullptr;
+    return {{"id", SettingAction::id_for(key, tab.type())},
+            {"desc", setting_tooltip(def ? into_u8(_(def->tooltip)) : std::string(), &tab.option_state_registry(), key)}};
+}
+
 void ActionRegistry::materialize_setting_actions()
 {
     assert(wxThread::IsMain());
@@ -903,12 +917,7 @@ void ActionRegistry::materialize_setting_actions()
         }
 
         // Footer description + wiki affordance; only settings whose row declared a wiki path have one.
-        action->tooltip = opt.tooltip;
-        if (registry) {
-            const std::string availability = into_u8(registry->description(key));
-            if (!availability.empty())
-                action->tooltip = availability + (action->tooltip.empty() ? "" : "\n\n" + action->tooltip);
-        }
+        action->tooltip = setting_tooltip(opt.tooltip, registry, key);
         if (!opt.wiki_path.empty())
             action->help_url = into_u8(OptionsGroup::get_url(opt.wiki_path));
 
