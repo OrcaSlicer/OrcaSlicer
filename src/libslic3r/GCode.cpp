@@ -2397,6 +2397,12 @@ void GCode::PlaceholderParserIntegration::validate_output_vector_variables()
     }
 }
 
+static bool belt_object_layer_has_brim(const PrintObject &object, const Layer &layer)
+{
+    const auto &by_layer = object.belt_brim_by_layer();
+    return object.has_belt_brim() && layer.id() < by_layer.size() && ! by_layer[layer.id()].empty();
+}
+
 // Collect pairs of object_layer + support_layer sorted by print_z.
 // object_layer & support_layer are considered to be on the same print_z, if they are not further than EPSILON.
 // Belt printers: whether an object layer writes anything, its own extrusions or a belt
@@ -2404,15 +2410,7 @@ void GCode::PlaceholderParserIntegration::validate_output_vector_variables()
 // that do not) and the layer count.
 static bool belt_object_layer_prints_something(const PrintObject &object, const Layer &layer)
 {
-    if (layer.has_extrusions())
-        return true;
-    if (object.has_belt_brim()) {
-        const auto  &by_layer = object.belt_brim_by_layer();
-        const size_t id       = layer.id();
-        if (id < by_layer.size() && ! by_layer[id].empty())
-            return true;
-    }
-    return false;
+    return layer.has_extrusions() || belt_object_layer_has_brim(object, layer);
 }
 
 std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObject& object, bool skip_empty_first_layer)
@@ -8573,7 +8571,7 @@ LayerResult GCode::process_layer(
         const Vec2d saved_origin = m_origin;
         for (const LayerToPrint &ltp : layers) {
             const PrintObject *obj = ltp.original_object;
-            if (obj == nullptr || ! obj->has_belt_brim() || ltp.object_layer == nullptr)
+            if (obj == nullptr || ltp.object_layer == nullptr || ! belt_object_layer_has_brim(*obj, *ltp.object_layer))
                 continue;
             const size_t       ltp_idx = size_t(&ltp - layers.data());
             const unsigned int brim0   = (unsigned int)(obj->belt_brim_filament() - 1);
