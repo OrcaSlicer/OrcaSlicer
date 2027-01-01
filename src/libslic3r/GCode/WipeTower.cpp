@@ -1942,26 +1942,34 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
     const float extra_width = (extra_spacing - 1.f) * pw;
     const float gap         = pw + extra_width;
     const float nc_gap      = ncpw + extra_width;
-    // A layer purges into at most (filaments - 1) targets, so a category holding every filament
-    // never sees its smallest purge (the layer's first filament) in its worst layer.
-    struct Block { float depth = 0.f; float min_purge = 0.f; size_t filaments = 0; };
+    struct Block {
+        float  depth = 0.f;
+        float  min_purge = 0.f;
+        float  min_ram = 0.f;
+        size_t filaments = 0;
+    };
     std::map<int, Block> blocks;
     for (const PurgeEstimate &purge : purges) {
         Block      &block       = blocks[purge.category];
         const float purge_depth = std::ceil(purge.prime_volume / line_area(pw) / line_width) * gap;
         block.min_purge         = block.filaments == 0 ? purge_depth : std::min(block.min_purge, purge_depth);
         block.depth += purge_depth;
-        ++block.filaments;
+        float ram_depth = 0.f;
         if (purge.filament_change_length > EPSILON) {
-            // The leaving filament is rammed over the nozzle-change flow, again in whole lines.
+            // Each outgoing hotend starts a fresh row. Rounding their combined length loses rows.
             const float filament_area = float(M_PI) * purge.filament_diameter * purge.filament_diameter / 4.f;
             const float nc_length     = purge.filament_change_length * filament_area / line_area(ncpw);
-            block.depth += std::ceil(nc_length / (width - ncpw - pw)) * nc_gap;
+            ram_depth                 = std::ceil(nc_length / (width - ncpw - pw)) * nc_gap;
         }
+        block.min_ram = block.filaments == 0 ? ram_depth : std::min(block.min_ram, ram_depth);
+        block.depth += ram_depth;
+        ++block.filaments;
     }
     float depth = pw; // plan_tower_new starts the first block one perimeter width in
+    // With no return change, the first filament needs no purge and the last needs no ram.
+    // Only a block containing every filament is guaranteed to skip both.
     for (const auto &[category, block] : blocks)
-        depth += !change_to_first && block.filaments == purges.size() ? block.depth - block.min_purge : block.depth;
+        depth += !change_to_first && block.filaments == purges.size() ? block.depth - block.min_purge - block.min_ram : block.depth;
     return depth;
 }
 

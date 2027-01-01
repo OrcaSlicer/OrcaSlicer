@@ -1114,6 +1114,53 @@ TEST_CASE("Cyclic tool change ordering sizes the tower for the change back to th
     CHECK_THAT(estimate, Catch::Matchers::WithinRel(generated, 0.2f));
 }
 
+TEST_CASE("A rack tower estimate covers the brim when mixed sublayers repeat the same tool order", "[WipeTower][Rack][Regression]")
+{
+    // Slot 6 prints the outer wall with all five hotends in order. After the first split layer,
+    // changing back from 5 to 1 makes five changes per layer even with default tool ordering.
+    DynamicPrintConfig config = tower_estimate_config("rib", 6);
+    config.set_deserialize_strict({
+        { "handle_hotend_as_extruder",      "1" },
+        { "extruder_max_nozzle_count",      "7" },
+        { "single_extruder_multi_material", "1" },
+        { "toolchange_ordering",            "default" },
+        { "outer_wall_filament_id",         "6" },
+        { "enable_mixed_color_sublayer",    "1" },
+        { "filament_is_mixed",              "0,0,0,0,0,1" },
+        { "filament_mixed_components",      ";;;;;1,2,3,4,5" },
+        { "filament_mixed_sublayer_ratios", ";;;;;0.2,0.2,0.2,0.2,0.2" },
+        { "filament_prime_volume",          "45,45,45,45,45,45" },
+        { "filament_prime_volume_nc",       "60,60,60,60,60,60" },
+        { "filament_change_length",         "10,10,10,10,10,10" },
+        { "filament_change_length_nc",      "10,10,10,10,10,10" },
+        { "initial_layer_print_height",     "0.2" },
+        { "prime_tower_width",              "60" },
+        { "prime_tower_line_width",         "0.8" },
+        { "prime_tower_infill_gap",         "150%" },
+        { "wipe_tower_rib_width",           "8" },
+        { "wipe_tower_fillet_wall",         "1" },
+        { "wipe_tower_x",                   "100" },
+        { "wipe_tower_y",                   "100" } });
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    init_print({ make_cube(10., 10., 2.) }, print, model, config);
+    const WipeTowerData &estimate = print.wipe_tower_data(5);
+    const double         brim     = estimate.brim_width;
+    const double         width    = estimate.width;
+    const double         depth    = estimate.depth;
+
+    print.process();
+    const WipeTowerData &tower = print.wipe_tower_data();
+    REQUIRE(std::any_of(tower.tool_changes.begin(), tower.tool_changes.end(), [](const auto &layer) {
+        return std::count_if(layer.begin(), layer.end(), [](const auto &change) { return change.initial_tool != change.new_tool; }) == 5;
+    }));
+    REQUIRE(tower.wipe_tower_mesh_data.has_value());
+    const Point footprint = get_extents(tower.wipe_tower_mesh_data->bottom).size();
+    CHECK(unscaled(footprint.x()) <= width + 2 * brim);
+    CHECK(unscaled(footprint.y()) <= depth + 2 * brim);
+}
+
 TEST_CASE("A variable layer height thinner than the preset deepens the estimate as much as the tower", "[WipeTower]")
 {
     // A 20 mm cube under a 0.2 mm preset, printed at 0.1 mm above its first layer by its variable layer
