@@ -18,7 +18,9 @@
 
 #include <slic3r/GUI/DeviceCore/DevCalib.h>
 #include <slic3r/GUI/DeviceCore/DevConfig.h>
+#include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
+#include <slic3r/GUI/DeviceCore/DevNozzleSystem.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/Mcp/McpTools.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
@@ -36,6 +38,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <memory>
 #include <cstdint>
 #include <optional>
@@ -523,6 +526,53 @@ TEST_CASE("Flow Dynamics preserves the nozzle type when saving, deleting and rea
     const auto results = object.GetCalib()->GetPAResult();
     REQUIRE(results.size() == 1);
     CHECK(results.front().nozzle_volume_type == nozzle_volume_type);
+}
+
+TEST_CASE("The PA calibration table is requested again until the printer answers", "[DeviceManager][Regression]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    object.dev_connection_type = "cloud";
+    REQUIRE_FALSE(object.is_security_control_ready());
+
+    // Returns whether a sync at this many seconds from now sends a request.
+    const auto start = std::chrono::steady_clock::now();
+    const auto sends = [&](int seconds) {
+        agent->published_message = json();
+        object.sync_pa_calibration_tab(start + std::chrono::seconds(seconds));
+        return !agent->published_message.is_null() &&
+               agent->published_message.at("print").at("command") == "extrusion_cali_get";
+    };
+
+    CHECK_FALSE(sends(0)); // no calibration version yet
+    object.cali_version = 1;
+    CHECK_FALSE(sends(0)); // no nozzle diameter yet
+
+    DevNozzleSystemParser::ParseV1_0("hardened_steel", 0.4f, object.GetNozzleSystem(), std::nullopt);
+    REQUIRE(object.GetExtderSystem()->GetNozzleDiameter(0) == 0.4f);
+    CHECK(sends(0));
+    CHECK_FALSE(sends(5)); // still waiting for the reply
+
+    SECTION("a reply stops the requests until the version changes") {
+        CHECK(sends(60));
+        const json reply = {{"command", "extrusion_cali_get"}, {"nozzle_diameter", "0.4"}, {"filaments", json::array()}};
+        object.parse_json("cloud", json{{"print", reply}}.dump());
+        REQUIRE(object.has_get_pa_calib_tab);
+        CHECK_FALSE(sends(120));
+
+        object.cali_version = 2;
+        CHECK(sends(120));
+    }
+
+    SECTION("a printer that never answers is not asked forever") {
+        int retries = 0;
+        for (int i = 1; i <= 20; ++i)
+            retries += sends(i * 60) ? 1 : 0;
+        CHECK(retries == 5);
+    }
 }
 
 TEST_CASE("AMS filament settings keep legacy single-color commands compatible", "[DeviceManager][AMSMaterialsSetting][integration]")

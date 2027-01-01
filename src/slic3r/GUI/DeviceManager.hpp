@@ -508,6 +508,8 @@ public:
     ManualPaCaliMethod         manual_pa_cali_method = ManualPaCaliMethod::PA_LINE;
     bool                       has_get_pa_calib_tab{ false };
     bool                       request_tab_from_bbs { false };
+    std::chrono::steady_clock::time_point pa_calib_tab_request_time{}; // when extrusion_cali_get was last sent
+    int                        pa_calib_tab_retries { 0 };
     // full-table extrusion_cali_get (multi-extruder / nozzle rack): rows are filtered client-side by these, -1 = no filter
     float                      pa_calib_tab_filter_dia { -1.0f };
     int                        pa_calib_tab_filter_ext { -1 };
@@ -867,6 +869,8 @@ public:
     int command_set_pa_calibration(const std::vector<PACalibResult>& pa_calib_values, bool is_auto_cali);
     int command_delete_pa_calibration(const PACalibIndexInfo& pa_calib);
     int command_get_pa_calibration_tab(const PACalibExtruderInfo& calib_info);
+    // Requests the PA calibration table when its version changed, and again when the printer did not answer.
+    void sync_pa_calibration_tab(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
     bool supports_full_pa_calib_table() const;
     int command_get_pa_calibration_result(float nozzle_diameter);
     int commnad_select_pa_calibration(const PACalibIndexInfo& pa_calib_info);
