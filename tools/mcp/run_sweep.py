@@ -165,9 +165,9 @@ def _fill(args, ctx):
 
 def launch_command(ctx):
     """The launch of the job's app. Every test that runs in it has the Design tab and Python scripts without the
-    permission checks, whichever test launched it."""
+    permission checks, whichever test launched it. UI tests use English widget labels."""
     cmd = [ctx.python, os.path.join(ctx.mcp_dir, "orca_mcp.py"), "launch", "--bin", ctx.binary, "--datadir",
-           ctx.datadir, "--port", str(ctx.port), "--cad", "--unrestricted-scripts"]
+           ctx.datadir, "--port", str(ctx.port), "--language", "en_US", "--cad", "--unrestricted-scripts"]
     if ctx.headless:
         cmd.append("--headless")
     if ctx.xvfb:

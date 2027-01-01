@@ -307,7 +307,7 @@ def check_launch_commands():
     assert ctx.datadir == os.path.join(ROOT, "job-1", "datadir"), ctx.datadir
     launch = run_sweep.launch_command(ctx)
     assert launch == ["python3", os.path.join(MCP_DIR, "orca_mcp.py"), "launch", "--bin", ctx.binary,
-                      "--datadir", ctx.datadir, "--port", "14101", "--cad", "--unrestricted-scripts"], launch
+                      "--datadir", ctx.datadir, "--port", "14101", "--language", "en_US", "--cad", "--unrestricted-scripts"], launch
     assert run_sweep.launch_command(context("linux", wayland=True)) == launch
     # A launch with --headless or --xvfb is an X11 client on the display it starts, which its own launch sets.
     assert run_sweep.launch_command(context("linux", headless=True)) == launch + ["--headless"]

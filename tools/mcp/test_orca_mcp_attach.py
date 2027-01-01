@@ -301,6 +301,11 @@ def check_seed_datadir():
     # The printer preset's own name, which is not the model's.
     assert conf["presets"] == {"machine": "MyKlipper 0.4 nozzle"}, conf
     ok("seed_datadir() seeds the default printer")
+    assert "language" not in app, app
+    english = scratch("orca-seed-english-")
+    assert orca_mcp.seed_datadir(english, orca_mcp.DEFAULT_PRINTER, "en_US")
+    assert read_conf(english)["app"]["language"] == "en_US"
+    ok("seed_datadir() writes a UI language only when explicitly requested")
 
     reused = scratch("orca-seed-reused-")
     orca_mcp.write_conf(os.path.join(reused, "OrcaSlicer.conf"), {"app": {"use_encrypted_token_file": False}})
@@ -325,7 +330,7 @@ def check_launch_baseline():
 
     def launched(datadir):
         """Runs launch() on `datadir` and returns where its baseline file would be."""
-        args = argparse.Namespace(datadir=datadir, filament=None, printer=None, vendor="BBL", bin=None, port=1,
+        args = argparse.Namespace(datadir=datadir, filament=None, printer=None, vendor="BBL", bin=None, port=1, language=None,
                                   cad=True, unrestricted_scripts=True, extra=[], timeout=1, print_config=False,
                                   headless=None, xvfb=False, width=1600, height=1000)
         session = os.path.join(scratch("orca-launch-session-"), "session.json")
