@@ -290,7 +290,7 @@ void BackgroundSlicingProcess::process_fff()
         m_fff_print->export_gcode(m_temp_output_path, m_gcode_result,
                                   [this](const ThumbnailsParams& params) { return this->render_thumbnails(params); });
         // Orca: BBL printers post-process the g-code in place here, in the file the G-code viewer maps, so
-        // the preview re-reads its moves and line offsets from the edited file. The rest of m_gcode_result,
+        // the preview re-reads its moves, line offsets and estimates from the edited file. The rest of m_gcode_result,
         // including nozzle_group_result (consumed by the H2C print-dispatch nozzle mapping), is kept.
         if (m_fff_print->is_BBL_printer()) {
             try {

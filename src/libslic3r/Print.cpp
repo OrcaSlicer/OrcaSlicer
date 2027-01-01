@@ -5950,7 +5950,36 @@ void Print::export_gcode_from_previous_file(const std::string& file, GCodeProces
     }
 }
 
-void Print::reload_gcode_moves(GCodeProcessorResult* result) const
+void Print::update_estimated_statistics(const GCodeProcessorResult& result, bool stealth_time_enabled)
+{
+    using ETimeMode = PrintEstimatedStatistics::ETimeMode;
+    const PrintEstimatedStatistics& estimated   = result.print_statistics;
+    const double                    normal_time = estimated.modes[static_cast<size_t>(ETimeMode::Normal)].time;
+    m_print_statistics.estimated_normal_print_time = get_time_dhms(normal_time);
+    m_print_statistics.estimated_silent_print_time = stealth_time_enabled ?
+        get_time_dhms(estimated.modes[static_cast<size_t>(ETimeMode::Stealth)].time) : "N/A";
+
+    double total_extruded_volume = 0.0;
+    double total_used_filament   = 0.0;
+    double total_weight          = 0.0;
+    double total_cost            = 0.0;
+    for (const auto& [filament_id, volume] : estimated.total_volumes_per_extruder) {
+        total_extruded_volume += volume;
+        const double weight = volume * m_config.filament_density.get_at(filament_id) * 0.001;
+        total_used_filament += volume / (PI * sqr(0.5 * m_config.filament_diameter.get_at(filament_id)));
+        total_weight        += weight;
+        total_cost          += weight * m_config.filament_cost.get_at(filament_id) * 0.001;
+    }
+    total_cost += m_config.time_cost.getFloat() * (normal_time / 3600.0);
+
+    m_print_statistics.total_extruded_volume = total_extruded_volume;
+    m_print_statistics.total_used_filament   = total_used_filament;
+    m_print_statistics.total_weight          = total_weight;
+    m_print_statistics.total_cost            = total_cost;
+    m_print_statistics.filament_stats        = estimated.model_volumes_per_extruder;
+}
+
+void Print::reload_gcode_moves(GCodeProcessorResult* result)
 {
     GCodeProcessor processor;
     processor.set_machine(machine());
@@ -5976,6 +6005,12 @@ void Print::reload_gcode_moves(GCodeProcessorResult* result) const
     // The moves' profile ids index the edited file's line profiles, and the script may have removed the metadata.
     result->overhang_line_profiles = std::move(reloaded.overhang_line_profiles);
     result->has_overhang_metadata  = reloaded.has_overhang_metadata;
+    // The seam gaps are known to the G-code generator only.
+    reloaded.print_statistics.total_seam_gap_distance   = result->print_statistics.total_seam_gap_distance;
+    reloaded.print_statistics.total_seam_scarf_distance = result->print_statistics.total_seam_scarf_distance;
+    result->print_statistics   = std::move(reloaded.print_statistics);
+    result->initial_layer_time = reloaded.initial_layer_time;
+    update_estimated_statistics(*result, processor.is_stealth_time_estimator_enabled());
 }
 
 int Print::object_skirt_loops(const Polygon *hull) const
