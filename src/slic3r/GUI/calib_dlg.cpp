@@ -1182,13 +1182,13 @@ Input_Shaping_Freq_Test_Dlg::Input_Shaping_Freq_Test_Dlg(wxWindow* parent, wxWin
         switch (gcode_flavor_option->value) {
         case GCodeFlavor::gcfMarlinFirmware:
         case GCodeFlavor::gcfMarlinLegacy:
-            firmware_note = _L("Marlin version => 2.1.2\nFixed-Time motion not yet implemented.");
+            firmware_note = _L("Marlin version >= 2.1.2\nFixed-Time motion not yet implemented.");
             break;
         case GCodeFlavor::gcfKlipper:
-            firmware_note = _L("Klipper version => 0.9.0");
+            firmware_note = _L("Klipper version >= 0.9.0");
             break;
         case GCodeFlavor::gcfRepRapFirmware:
-            firmware_note = _L("RepRapFirmware version => 3.4.0\nCheck your firmware documentation for supported shaper types.");
+            firmware_note = _L("RepRapFirmware version >= 3.4.0\nCheck your firmware documentation for supported shaper types.");
             break;
         default:
             break;
@@ -1408,13 +1408,13 @@ Input_Shaping_Damp_Test_Dlg::Input_Shaping_Damp_Test_Dlg(wxWindow* parent, wxWin
         switch (gcode_flavor_option->value) {
         case GCodeFlavor::gcfMarlinFirmware:
         case GCodeFlavor::gcfMarlinLegacy:
-            firmware_note = _L("Marlin version => 2.1.2\nFixed-Time motion not yet implemented.");
+            firmware_note = _L("Marlin version >= 2.1.2\nFixed-Time motion not yet implemented.");
             break;
         case GCodeFlavor::gcfKlipper:
-            firmware_note = _L("Klipper version => 0.9.0");
+            firmware_note = _L("Klipper version >= 0.9.0");
             break;
         case GCodeFlavor::gcfRepRapFirmware:
-            firmware_note = _L("RepRapFirmware version => 3.4.0\nCheck your firmware documentation for supported shaper types.");
+            firmware_note = _L("RepRapFirmware version >= 3.4.0\nCheck your firmware documentation for supported shaper types.");
             break;
         default:
             break;
@@ -1716,7 +1716,7 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
         msg_dlg.ShowModal();
         return;
     } else if (m_params.end > warning_threshold) {
-        wxString warning_msg = wxString::Format(_L("NOTE: High values may cause Layer shift (>%s)"), wxString::Format("%.3f", warning_threshold));
+        wxString warning_msg = wxString::Format(_L("NOTE: High values may cause layer shift (>%s)"), wxString::Format("%.3f", warning_threshold));
         MessageDialog msg_dlg(nullptr, warning_msg, wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
     }

@@ -1523,7 +1523,7 @@ void UnsavedChangesDialog::update(Preset::Type type, PresetCollection* dependent
     } else {
         action_msg = _L("You have previously modified your settings.");
         if (m_transfer_btn)
-            action_msg += _L("\nYou can discard the preset values you have modified, or choose to transfer the modified values to the new project");
+            action_msg += _L("\nYou can discard the preset values you have modified, or choose to transfer the modified values to the new project.");
         else
             action_msg += _L("\nYou can save or discard the preset values you have modified.");
     }
@@ -2322,14 +2322,14 @@ void DiffPresetDialog::create_buttons()
                 enable = enable_transfer(m_view_type);
 
             if (!enable && transfer_btn->IsShown()) {
-                show_in_bottom_info(_L("You can only transfer to current active profile because it has been modified."));
+                show_in_bottom_info(_L("You can only transfer to the current active profile because it has been modified."));
             }
         }
         evt.Enable(enable);
     });
     transfer_btn->Bind(wxEVT_ENTER_WINDOW, [show_in_bottom_info](wxMouseEvent& e) {
         show_in_bottom_info(_L("Transfer the selected options from left preset to the right.\n"
-                            "Note: New modified presets will be selected in settings tabs after close this dialog."), &e); });
+                            "Note: New modified presets will be selected in settings tabs after closing this dialog."), &e); });
 
     // Cancel
     auto cancel_btn = dlg_btns->GetCANCEL();
@@ -2348,7 +2348,7 @@ void DiffPresetDialog::create_edit_sizer()
 {
     // Add check box for the edit mode
     m_use_for_transfer = new LabeledCheckBox(this, _L("Transfer values from left to right"));
-    m_use_for_transfer->SetToolTip(_L("If enabled, this dialog can be used for transfer selected values from left to right preset."));
+    m_use_for_transfer->SetToolTip(_L("If enabled, this dialog can be used to transfer selected values from left to right preset."));
     m_use_for_transfer->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent&) {
         bool use = m_use_for_transfer->GetValue();
         m_tree->GetColumn(DiffModel::colToggle)->SetHidden(!use);
@@ -2538,7 +2538,7 @@ void DiffPresetDialog::update_tree()
         const DynamicPrintConfig& right_congig  = right_preset->config;
 
         if (left_pt != right_preset->printer_technology()) {
-            bottom_info = _L("Compared presets has different printer technology");
+            bottom_info = _L("Compared presets have different printer technology");
             preset_combos.equal_bmp->SetBitmap_(ScalableBitmap(this, "question"));
             preset_combos.equal_bmp->SetToolTip(bottom_info);
             continue;

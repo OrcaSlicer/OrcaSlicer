@@ -295,8 +295,8 @@ TroubleshootDialog::TroubleshootDialog()
         return info;
     };
 
-    auto info_desc_1 = create_info_line(_L("We need information for diagnosing source of the issue. Check wiki page for detailed guide."));
-    auto info_desc_2 = create_info_line(_L("Pack button collects project file and logs of current session onto a ZIP archive."));
+    auto info_desc_1 = create_info_line(_L("We need information for diagnosing the source of the issue. Check the wiki page for a detailed guide."));
+    auto info_desc_2 = create_info_line(_L("Pack button collects project file and logs of current session into a ZIP archive."));
     auto info_desc_3 = create_info_line(_L("Any additional visual examples like images or screen recordings might be helpful while reporting the issue."));
     wxBoxSizer *info_desc_sizer = new wxBoxSizer(wxVERTICAL);
     info_desc_sizer->Add(info_desc_1, 0, wxEXPAND | wxBOTTOM, FromDIP(8));
@@ -362,7 +362,7 @@ TroubleshootDialog::TroubleshootDialog()
     auto log_level_szr = create_label(_L("Log level"), "");
     log_level_szr->Add(create_item_log_level_combo(), 0, wxALIGN_CENTER_VERTICAL);
 
-    auto log_pack_szr = create_label(_L("Stored logs"), _L("Packs all stored logs onto a ZIP archive."));
+    auto log_pack_szr = create_label(_L("Stored logs"), _L("Packs all stored logs into a ZIP archive."));
     auto log_pack_btn = create_btn(_L("Pack") + "...", "");
     log_pack_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &e) {
         auto data_dir   = boost::filesystem::path(Slic3r::data_dir());
@@ -1031,7 +1031,7 @@ void TroubleshootDialog::PackAll()
     }
 
     if (project_name.IsEmpty()){
-        MessageDialog(this, _L("No project file on current session. Only logs will be included to package"),
+        MessageDialog(this, _L("No project file in the current session. Only logs will be included in the package"),
             wxString(SLIC3R_APP_FULL_NAME), wxOK | wxICON_WARNING | wxCENTRE
         ).ShowModal();
     }
@@ -1302,7 +1302,7 @@ bool TroubleshootDialog::ExportAsJson(const wxString& json_data, const wxString&
 
     wxFile file(jsonPath, wxFile::write);
     if (!file.IsOpened()) {
-        MessageDialog(this, _L("Export failed\nPlease check write permissions or file in use by another application"),
+        MessageDialog(this, _L("Export failed\nPlease check write permissions or whether the file is in use by another application"),
             wxString(SLIC3R_APP_FULL_NAME), wxICON_WARNING | wxOK
         ).ShowModal();
         return false;
@@ -1313,7 +1313,7 @@ bool TroubleshootDialog::ExportAsJson(const wxString& json_data, const wxString&
 
     if (!success) {
         wxRemoveFile(jsonPath);
-        MessageDialog(this, _L("Export failed\nPlease check write permissions or file in use by another application"),
+        MessageDialog(this, _L("Export failed\nPlease check write permissions or whether the file is in use by another application"),
             wxString(SLIC3R_APP_FULL_NAME), wxICON_WARNING | wxOK
         ).ShowModal();
         return false;
@@ -1346,7 +1346,7 @@ bool TroubleshootDialog::ExportAsZip(const std::vector<wxString>& sources, const
             return false;
     }
     if (!SaveAsZip(sources, zipPath)) {
-        MessageDialog(this, _L("Export failed\nPlease check write permissions or file in use by another application"),
+        MessageDialog(this, _L("Export failed\nPlease check write permissions or whether the file is in use by another application"),
              wxString(SLIC3R_APP_FULL_NAME), wxICON_WARNING | wxOK
         ).ShowModal();
         return false;

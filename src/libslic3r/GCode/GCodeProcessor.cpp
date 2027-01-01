@@ -8626,7 +8626,7 @@ Vec3f GCodeProcessor::get_xyz_max_jerk(PrintEstimatedStatistics::ETimeMode mode)
     float jz = 0.0f;
     const float jd = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
 
-    // Classic Jerk: Junction Deviation is only supported by Marlin firmware when using a JD value grater than 0.
+    // Classic Jerk: Junction Deviation is only supported by Marlin firmware when using a JD value greater than 0.
     if (m_flavor != gcfMarlinFirmware || jd <= 0.0f)
     {
         jx = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id);

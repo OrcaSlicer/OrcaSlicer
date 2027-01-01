@@ -140,10 +140,10 @@ wxString DeviceItem::get_state_device()
     //0-idle 1-finish 2-running 3-pause 4-failed  5-prepare 
     std::vector<wxString> str_state_device;
     str_state_device.push_back(_L("Idle"));
-    str_state_device.push_back(_L("Printing Finish"));
+    str_state_device.push_back(_L("Printing Finished"));
     str_state_device.push_back(_L("Printing Failed"));
     str_state_device.push_back(_L("Printing"));
-    str_state_device.push_back(_L("Printing Pause"));
+    str_state_device.push_back(_L("Printing Paused"));
     str_state_device.push_back(_L_CONTEXT("Prepare", "Device status"));
     str_state_device.push_back(_L("Slicing"));
     str_state_device.push_back(_L("Syncing"));
@@ -157,8 +157,8 @@ wxString DeviceItem::get_local_state_task()
     std::vector<wxString> str_state_task;
     str_state_task.push_back(_L("Pending"));
     str_state_task.push_back(_L("Sending"));
-    str_state_task.push_back(_L("Sending Finish"));
-    str_state_task.push_back(_L("Sending Cancel"));
+    str_state_task.push_back(_L("Sending Finished"));
+    str_state_task.push_back(_L("Sending Canceled"));
     str_state_task.push_back(_L("Sending Failed"));
     str_state_task.push_back(_L("Printing"));
     str_state_task.push_back(_L("Print Success"));
@@ -173,7 +173,7 @@ wxString DeviceItem::get_cloud_state_task()
     //0-printing 1-printing finish 2-printing failed
     std::vector<wxString> str_state_task;
     str_state_task.push_back(_L("Printing"));
-    str_state_task.push_back(_L("Printing Finish"));
+    str_state_task.push_back(_L("Printing Finished"));
     str_state_task.push_back(_L("Printing Failed"));
 
     return str_state_task[state_cloud_task];
