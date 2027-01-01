@@ -2384,6 +2384,22 @@ TEST_CASE("The prime tower follows the number of printable copies in a sequentia
     CHECK(print.has_wipe_tower());
 }
 
+TEST_CASE("A part with empty first layers slices on a raft with a second filament", "[MultiFilament]")
+{
+    TriangleMesh cone = make_cone(10., 10.);
+    cone.rotate_x(float(PI));
+    const std::string gcode = slice({ cone }, multifilament_config(2, {
+        { "print_sequence",            "by object" },
+        { "raft_layers",               2 },
+        { "layer_height",              0.2 },
+        { "enable_prime_tower",        0 },
+        { "sparse_infill_filament_id", 2 },
+        { "gcode_comments",            1 },
+        { "layer_change_gcode",        "G92 E0" },
+    }));
+    CHECK(tools_for_role(gcode, "infill").count(1) == 1);
+}
+
 // The tower turns independent_support_layer_height off, which rounds the raft gap up to a whole layer
 // and lifts the objects. Objects sliced before the move have to be sliced again.
 TEST_CASE("Objects above a raft are re-sliced when a filament switch turns the prime tower on", "[MultiFilament]")
