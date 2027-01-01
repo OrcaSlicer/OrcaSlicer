@@ -26,7 +26,8 @@ static const char* Segments_Vertex_Shader =
 "const float ambient = 0.2;\n"
 "const float emission = 0.15;\n"
 "const float REFERENCE_THICKNESS = 0.4;\n"
-"const vec3 UP = vec3(0, 0, 1);\n"
+// ORCA: the normal of the layers, tilted in the upright view of a belt print
+"uniform vec3 layer_up;\n"
 "uniform mat4 view_matrix;\n"
 "uniform mat4 projection_matrix;\n"
 "uniform vec3 camera_position;\n"
@@ -112,13 +113,14 @@ static const char* Segments_Vertex_Shader =
 "  else\n"
 "    line_dir = line / line_len;\n"
 "  vec3 line_right_dir;\n"
-"  if (abs(dot(line_dir, UP)) > 0.9) {\n"
+"  if (abs(dot(line_dir, layer_up)) > 0.9) {\n"
 "    // For vertical lines, the width and height should be same, there is no concept of up and down.\n"
 "    // For simplicity, the code will expand width in the x axis, and height in the y axis\n"
-"    line_right_dir = normalize(cross(vec3(1, 0, 0), line_dir));\n"
+// ORCA: or the other way around where the layers are tilted towards x, which the line may then run along
+"    line_right_dir = normalize(cross(abs(layer_up.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), line_dir));\n"
 "  }\n"
 "  else\n"
-"    line_right_dir = normalize(cross(line_dir, UP));\n"
+"    line_right_dir = normalize(cross(line_dir, layer_up));\n"
 "  vec3 line_up_dir = normalize(cross(line_right_dir, line_dir));\n"
 // ORCA: the direction of the path across each joint, for the caps below; the fragment shader cuts the segment at
 // its joints. The w of a position carries 0.5 at a joint, see extract_pos_and_or_hwa().
@@ -173,7 +175,7 @@ static const char* Segments_Vertex_Shader =
 "  if (height_width_angle.z == 0.0 && dot(joint_other, joint_other) > 0.0) {\n"
 "    vec3 into = vertex_id < 4 ? joint_other : line;\n"
 "    vec3 onto = vertex_id < 4 ? line : joint_other;\n"
-"    height_width_angle.z = atan(into.x * onto.y - into.y * onto.x, dot(into, onto));\n"
+"    height_width_angle.z = atan(dot(cross(into, onto), layer_up), dot(into, onto));\n"
 "  }\n"
 "  // ORCA: Extract bias from w component\n"
 "  float bias = hwa.w;\n"
@@ -250,7 +252,8 @@ static const char* Segments_Vertex_Shader =
 // segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Shadow_Caster_Vertex_Shader =
 "#version 150\n"
-"const vec3 UP = vec3(0, 0, 1);\n"
+// ORCA: the normal of the layers, tilted in the upright view of a belt print
+"uniform vec3 layer_up;\n"
 "const int CORNERS[6] = int[](0, 1, 2, 0, 2, 3);\n"
 "uniform mat4 view_matrix;\n"
 "uniform mat4 projection_matrix;\n"
@@ -277,7 +280,7 @@ static const char* Segments_Shadow_Caster_Vertex_Shader =
 "  vec3 line = pos_b - pos_a;\n"
 "  float line_len = length(line);\n"
 "  vec3 line_dir = line_len < 1e-4 ? vec3(1.0, 0.0, 0.0) : line / line_len;\n"
-"  vec3 line_right_dir = abs(dot(line_dir, UP)) > 0.9 ? normalize(cross(vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, UP));\n"
+"  vec3 line_right_dir = abs(dot(line_dir, layer_up)) > 0.9 ? normalize(cross(abs(layer_up.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, layer_up));\n"
 "  vec3 line_up_dir = normalize(cross(line_right_dir, line_dir));\n"
 "  vec3 to_light = vec3(view_matrix[0][2], view_matrix[1][2], view_matrix[2][2]);\n"
 "  vec3 side_dir = cross(to_light, line_dir);\n"
@@ -332,7 +335,8 @@ static const char* Segments_Fragment_Shader =
 "uniform vec3 camera_position;\n"
 "uniform samplerBuffer position_tex;\n"
 "uniform samplerBuffer height_width_angle_tex;\n"
-"const vec3 UP = vec3(0, 0, 1);\n"
+// ORCA: the normal of the layers, tilted in the upright view of a belt print
+"uniform vec3 layer_up;\n"
 "const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);\n"
 // ORCA: in realistic view every filament is glossy, with an untinted highlight a translucent one's opacity does not dim
 "uniform float gloss_strength;\n"
@@ -402,7 +406,7 @@ static const char* Segments_Fragment_Shader =
 "  if (along < 0.0 || along > 1.0)\n"
 "    return false;\n"
 "  vec3 line_dir = line * inversesqrt(length_sq);\n"
-"  vec3 right_dir = abs(dot(line_dir, UP)) > 0.9 ? normalize(cross(vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, UP));\n"
+"  vec3 right_dir = abs(dot(line_dir, layer_up)) > 0.9 ? normalize(cross(abs(layer_up.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, layer_up));\n"
 "  vec3 offset = cut - pos_a - along * line;\n"
 "  vec2 half_height_width = 0.5 * mix(texelFetch(height_width_angle_tex, segment_id).xy,\n"
 "                                     texelFetch(height_width_angle_tex, segment_id + 1).xy, along);\n"
@@ -485,8 +489,9 @@ static const char* Segments_Fragment_Shader =
 "      float t = clamp(dot(position - start, line) / length_sq, 0.0, 1.0);\n"
 "      vec2 half_height_width = 0.5 * mix(texelFetch(height_width_angle_tex, segment_id).xy, texelFetch(height_width_angle_tex, segment_id + 1).xy, t);\n"
 "      vec3 radial = position - start - t * line;\n"
-"      vec3 n = vec3(radial.xy / (half_height_width.y * half_height_width.y), radial.z / (half_height_width.x * half_height_width.x));\n"
-"      n = dot(n, n) > 1e-12 ? normalize(n) : UP;\n"
+"      vec3 radial_up = dot(radial, layer_up) * layer_up;\n"
+"      vec3 n = (radial - radial_up) / (half_height_width.y * half_height_width.y) + radial_up / (half_height_width.x * half_height_width.x);\n"
+"      n = dot(n, n) > 1e-12 ? normalize(n) : layer_up;\n"
 "      across = mat3(view_matrix) * (n - dot(n, line) / length_sq * line);\n"
 "    }\n"
 "    vec3 v = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize((view_matrix * vec4(position, 1.0)).xyz);\n"

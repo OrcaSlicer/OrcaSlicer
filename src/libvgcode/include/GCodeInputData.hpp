@@ -20,6 +20,11 @@ struct GCodeInputData
     //
     bool spiral_vase_mode{ false };
     //
+    // ORCA: unit vector the layers are stacked along, in the space of the vertices. Not Z when the
+    // layers are tilted, as in the upright view of a belt print.
+    //
+    Vec3 layer_up{ 0.0f, 0.0f, 1.0f };
+    //
     // List of path vertices (gcode moves)
     // See: PathVertex
     //

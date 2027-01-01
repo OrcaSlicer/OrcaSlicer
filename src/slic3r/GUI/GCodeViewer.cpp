@@ -1866,6 +1866,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     if (apply_belt)
         nozzle_axis = BeltTransformPipeline::build_rotation_matrix(print.config()).row(2).transpose();
     m_sequential_view.marker.set_nozzle_axis(nozzle_axis);
+    data.layer_up = libvgcode::convert(Vec3f(nozzle_axis.cast<float>()));
 
 //#define ENABLE_DATA_EXPORT 1
 //#if ENABLE_DATA_EXPORT
@@ -3686,7 +3687,7 @@ private:
     SegmentLocalAxes segment_local_axes(const Vec3f& v1, const Vec3f& v2) {
         SegmentLocalAxes ret;
         ret.forward = (v2 - v1).normalized();
-        ret.right   = ret.forward.cross(Vec3f::UnitZ()).normalized();
+        ret.right   = ret.forward.cross(libvgcode::convert(m_viewer.get_layer_up())).normalized();
         ret.up      = ret.right.cross(ret.forward);
         return ret;
     }

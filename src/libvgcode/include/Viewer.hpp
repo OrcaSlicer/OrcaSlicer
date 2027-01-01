@@ -393,6 +393,10 @@ public:
     //
     size_t get_vertices_count() const;
     //
+    // ORCA: Return the unit vector the layers are stacked along, see GCodeInputData::layer_up.
+    //
+    const Vec3& get_layer_up() const;
+    //
     // Return the vertex pointed by the max value of the view visible range
     //
     const PathVertex& get_current_vertex() const;
