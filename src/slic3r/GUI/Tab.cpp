@@ -21,6 +21,7 @@
 #include <string>
 #include <utility>
 #include <cassert>
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/Widgets/TextInput.hpp"
 #include <memory>
