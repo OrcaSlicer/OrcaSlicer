@@ -125,7 +125,7 @@ ClipboardFilamentReferences selection_filament_references(const SelectionClipboa
 
 std::map<int, int> match_selection_filaments(const ClipboardFilamentReferences& references,
                                              const std::vector<ClipboardFilament>& source,
-                                             const std::vector<ClipboardFilament>& target)
+                                             const std::vector<ClipboardFilament>& target, bool keep_unmatched_slots)
 {
     std::map<int, int> physical;
     for (size_t i = 0; i < source.size() && i < size_t(slot_limit); ++i) {
@@ -149,6 +149,9 @@ std::map<int, int> match_selection_filaments(const ClipboardFilamentReferences& 
         } else if (const auto it = physical.find(from); it != physical.end()) {
             result.emplace(*it);
         }
+        if (keep_unmatched_slots && size_t(from) < target.size() &&
+            (references.physical_only.count(from) == 0 || !target[from].mixed))
+            result.try_emplace(from, from);
     }
     return result;
 }

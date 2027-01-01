@@ -56,6 +56,20 @@ TEST_CASE("A selection remaps object, range and painted filament slots together"
     CHECK(volume->mmu_segmentation_facets.get_triangle_as_string(0) == "8");
 }
 
+TEST_CASE("Local paste keeps unmatched eligible slots after a colour change", "[SelectionClipboardFilaments]")
+{
+    const std::vector<ClipboardFilament> source{physical("PLA", "red"), physical("PLA", "green"), physical("PLA", "blue")};
+    auto mix = physical("PLA", "yellow");
+    mix.mixed = true;
+    const std::vector<ClipboardFilament> target{physical("PLA", "orange"), mix, source[0]};
+    const ClipboardFilamentReferences references{{0, 1, 2}, {1}};
+    CHECK(match_selection_filaments(references, source, target) == std::map<int, int>{{0, 2}});
+    CHECK(match_selection_filaments(references, source, target, true) == std::map<int, int>{{0, 2}, {2, 2}});
+
+    const std::vector<ClipboardFilament> recoloured{physical("PLA", "orange")};
+    CHECK(match_selection_filaments({{0, 1}, {}}, source, recoloured, true) == std::map<int, int>{{0, 0}});
+}
+
 TEST_CASE("A blend matches by its reordered physical component slots and gradient", "[SelectionClipboardFilaments]")
 {
     ClipboardFilament mix;

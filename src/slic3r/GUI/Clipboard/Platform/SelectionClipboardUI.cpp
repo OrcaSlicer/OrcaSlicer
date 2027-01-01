@@ -25,9 +25,9 @@ wxString slot_label(size_t index, const ClipboardFilament& slot)
 } // namespace
 
 std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, const ClipboardFilamentReferences& references,
-    const std::vector<ClipboardFilament>& source, const std::vector<ClipboardFilament>& target_slots)
+    const std::vector<ClipboardFilament>& source, const std::vector<ClipboardFilament>& target_slots, bool keep_unmatched_slots)
 {
-    auto mapping = match_selection_filaments(references, source, target_slots);
+    auto mapping = match_selection_filaments(references, source, target_slots, keep_unmatched_slots);
     for (const auto from : references.slots) {
         if (mapping.count(from))
             continue;

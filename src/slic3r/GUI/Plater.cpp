@@ -24045,7 +24045,7 @@ void Plater::paste_from_clipboard(bool settings_only)
     if (!local || source->filaments != target_slots) {
         const auto references = selection_filament_references(*data);
         if (!references.slots.empty()) {
-            const auto mapping = clipboard_filament_mapping(this, references, source->filaments, target_slots);
+            const auto mapping = clipboard_filament_mapping(this, references, source->filaments, target_slots, local);
             if (!mapping)
                 return;
             mapped = source->selection;

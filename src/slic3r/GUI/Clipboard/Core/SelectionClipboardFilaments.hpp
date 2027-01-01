@@ -36,9 +36,10 @@ struct ClipboardFilamentReferences
 ClipboardFilamentReferences selection_filament_references(const SelectionClipboard& selection);
 
 // Seed the mapping with unambiguous matches. Components are resolved before blends.
+// A local paste may keep an unresolved reference at its original eligible slot.
 std::map<int, int> match_selection_filaments(const ClipboardFilamentReferences& references,
                                              const std::vector<ClipboardFilament>& source,
-                                             const std::vector<ClipboardFilament>& target);
+                                             const std::vector<ClipboardFilament>& target, bool keep_unmatched_slots = false);
 
 std::vector<int> eligible_clipboard_filament_slots(int from, const ClipboardFilamentReferences& references,
                                                    const std::vector<ClipboardFilament>& target);
