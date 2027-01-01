@@ -20,6 +20,7 @@
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Brim.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -1177,9 +1178,34 @@ TEST_CASE("Objects no taller than the nozzle height only keep the nozzle cone fr
     CHECK_THAT(compacted_tower_arrange_clearance({}, params, toolhead_radius), WithinAbs(toolhead_radius, EPSILON));
 }
 
-// Ears on a 10 mm sprue with a 5 mm radius reach 10 + 2 * 5 = 20 mm beyond the object; each object
-// keeps 3/4 of that clear, plus 1 mm: corner ears point diagonally, so across a gap they reach only
-// about cos(45°) of it, and those of two neighbours pointing at each other stay apart.
+TEST_CASE("Facing painted ears on sprues stay separate at the default arrange spacing", "[Arrange]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "brim_type", "painted" },
+        { "brim_ears_sprue_length", 10. },
+        { "brim_ears_sprue_width", 3. },
+        { "enable_support", 0 },
+    });
+    Model model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->brim_points.emplace_back(20.f, 10.f, 0.f, 5.f);
+    const ArrangePolygon ap = get_instance_arrange_poly(object->add_instance(), config);
+
+    // Mirror the same ear across the gap between two parallel faces.
+    const coord_t side = scaled<coord_t>(20.);
+    const coord_t gap  = scaled<coord_t>(2. * ap.brim_width);
+    Polygon left = make_square(side).poly.contour;
+    Polygon right = left;
+    right.translate(Point(side + gap, 0));
+    const auto a = place_brim_ear({left}, Point(side, side / 2), side / 4, side / 2, scaled<coord_t>(3.));
+    const auto b = place_brim_ear({right}, Point(side + gap, side / 2), side / 4, side / 2, scaled<coord_t>(3.));
+    REQUIRE_FALSE(a.footprint.empty());
+    REQUIRE_FALSE(b.footprint.empty());
+    CHECK(intersection_ex(a.footprint, b.footprint).empty());
+}
+
 // Without a sprue the ears hug the object like a brim does.
 TEST_CASE("Arrange keeps brim ears on a sprue clear of neighbours", "[Arrange]")
 {
@@ -1200,5 +1226,5 @@ TEST_CASE("Arrange keeps brim ears on a sprue clear of neighbours", "[Arrange]")
 
     const ArrangePolygon ap = get_instance_arrange_poly(instance, config);
     // 1 mm is what arrange keeps around an object without supports.
-    CHECK_THAT(ap.brim_width, Catch::Matchers::WithinAbs(sprue_length > 0. ? 0.75 * (sprue_length + 2. * 5.) + 1. : 1., 1e-9));
+    CHECK_THAT(ap.brim_width, Catch::Matchers::WithinAbs(sprue_length > 0. ? 21. : 1., 1e-9));
 }
