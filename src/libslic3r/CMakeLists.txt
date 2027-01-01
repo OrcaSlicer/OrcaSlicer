@@ -311,6 +311,7 @@ set(lisbslic3r_sources
     GCode/SmallAreaInfillFlowCompensator.hpp
     GCode/SmallAreaInfillFlowCompensationModel.cpp
     GCode/SmallAreaInfillFlowCompensationModel.hpp
+    GCode/SpareBlocks.hpp
     GCode/SpiralVase.cpp
     GCode/SpiralVase.hpp
     GCode/WipePathHelpers.cpp
@@ -347,6 +348,7 @@ set(lisbslic3r_sources
     Geometry/MedialAxis.hpp
     Geometry/Voronoi.cpp
     Geometry/Voronoi.hpp
+    Geometry/VoronoiInt.hpp
     Geometry/VoronoiOffset.cpp
     Geometry/VoronoiOffset.hpp
     Geometry/VoronoiUtilsCgal.cpp
@@ -382,6 +384,8 @@ set(lisbslic3r_sources
     Measure.cpp
     Measure.hpp
     MeasureUtils.hpp
+    Memory.cpp
+    Memory.hpp
     MeshSplitImpl.hpp
     MinAreaBoundingBox.cpp
     MinAreaBoundingBox.hpp
@@ -471,6 +475,8 @@ set(lisbslic3r_sources
     ProjectTask.hpp
     QuadricEdgeCollapse.cpp
     QuadricEdgeCollapse.hpp
+    RaycastTree.cpp
+    RaycastTree.hpp
     Semver.cpp
     ShortEdgeCollapse.cpp
     ShortEdgeCollapse.hpp
@@ -627,6 +633,7 @@ if (SLIC3R_CAD)
             CAD/Quotes.cpp
             CAD/Quotes.hpp
             CAD/PrintCheck.cpp
+            CAD/PrintNotes.cpp
             CAD/PrintCheck.hpp
             CAD/SketchEngine.cpp
             CAD/SketchEngine.hpp
@@ -641,6 +648,7 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.cpp
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
+            CAD/CadDocumentInterference.cpp
             CAD/CadDocument.hpp
             CAD/CadDocumentInternal.hpp
             CAD/CadDocumentVariables.cpp

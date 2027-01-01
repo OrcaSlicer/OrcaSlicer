@@ -26,7 +26,8 @@ public:
     bool IsChecked() const { return m_check->GetValue(); }
     void SetHalfChecked(bool half = true);
 
-    void Wrap(int width);
+    // layout_parent = false leaves the parent's layout to the caller, for adding many boxes and laying out once
+    void Wrap(int width, bool layout_parent = true);
     void AutoWrap(bool enable = true);
 
     Label*          GetLabelCtrl() { return m_text; }
@@ -60,7 +61,7 @@ private:
     void ShowHover();                  // hover icon on the check while the mouse is on the label
     void UpdateLabelColor();
     void UpdateMetrics();              // borders and wrap
-    void Relayout();
+    void Relayout(bool layout_parent = true);
 
     CheckBox*  m_check    {nullptr};
     StaticBox* m_text_box {nullptr};

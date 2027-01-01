@@ -20,6 +20,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Utils.hpp"
 
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
@@ -40,6 +41,7 @@
 #include <ios>
 #include <regex>
 #include <set>
+#include <iterator>
 #include <map>
 #include <math.h>
 #include <optional>
@@ -302,6 +304,93 @@ TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GC
     // The line test prints its own pattern instead of the objects, so none of them start or stop.
     CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
     CHECK(executable_block.find("M486") == std::string::npos);
+}
+
+namespace {
+
+// Z of the nozzle at each layer change when the firmware skips every move inside a label block, keyed by the Z
+// that layer prints at. With every object excluded, only the moves between the blocks are left.
+std::map<double, double> nozzle_z_outside_labels(const std::string &gcode)
+{
+    std::map<double, double> z_by_layer;
+    std::optional<double>    layer_z;
+    double                   nozzle_z  = 0.;
+    bool                     in_object = false;
+    std::istringstream       lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+        } else if (line.rfind("EXCLUDE_OBJECT_START", 0) == 0 || (line.rfind("M486 S", 0) == 0 && line.rfind("M486 S-1", 0) != 0)) {
+            in_object = true;
+            // The nozzle stays here until this block ends. Objects are defined before the first layer.
+            if (layer_z)
+                z_by_layer.emplace(*layer_z, nozzle_z);
+        } else if (line.rfind("EXCLUDE_OBJECT_END", 0) == 0 || line.rfind("M486 S-1", 0) == 0) {
+            in_object = false;
+        } else if (!in_object && line.rfind("G1 ", 0) == 0) {
+            const size_t z = line.find(" Z");
+            if (z != std::string::npos && z < line.find(';'))
+                nozzle_z = std::stod(line.substr(z + 2));
+        }
+    }
+    return z_by_layer;
+}
+
+} // namespace
+
+TEST_CASE("The nozzle leaves a finished object when the objects still printing are excluded", "[GCode]")
+{
+    const std::string  flavor   = GENERATE(as<std::string>{}, "klipper", "marlin2", "reprapfirmware");
+    const std::string  hop_type = GENERATE(as<std::string>{}, "Normal Lift", "Slope Lift", "Spiral Lift");
+    const std::string  z_hop    = GENERATE(as<std::string>{}, "0", "0.4");
+    DynamicPrintConfig config   = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", flavor},
+        {"exclude_object", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"z_hop", z_hop},
+        {"z_hop_types", hop_type},
+    });
+    CAPTURE(flavor, hop_type, z_hop);
+
+    // A 2 mm part is finished after 10 layers, beside a part that is 4 mm tall.
+    const double                   short_top = 2., tall_top = 4.;
+    const std::map<double, double> z_by_layer = nozzle_z_outside_labels(
+        Test::slice({make_cube(20., 20., short_top), make_cube(20., 20., tall_top)}, config));
+
+    size_t layers_above_short = 0;
+    for (const auto &[layer_z, nozzle_z] : z_by_layer) {
+        if (layer_z < short_top + EPSILON)
+            continue;
+        ++layers_above_short;
+        CAPTURE(layer_z);
+        CHECK(nozzle_z > layer_z - EPSILON);
+    }
+    CHECK(layers_above_short == 10);
+}
+
+TEST_CASE("The layer change moves Z with the first travel while no object is finished", "[GCode]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"exclude_object", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"z_hop", "0.4"},
+        {"z_hop_types", "Spiral Lift"},
+    });
+
+    // Two 2 mm parts are finished on the same layer, so every layer prints both.
+    const std::map<double, double> z_by_layer = nozzle_z_outside_labels(
+        Test::slice({make_cube(20., 20., 2.), make_cube(20., 20., 2.)}, config));
+
+    REQUIRE(z_by_layer.size() == 10);
+    for (auto it = std::next(z_by_layer.begin()); it != z_by_layer.end(); ++it) {
+        CAPTURE(it->first);
+        CHECK(it->second < it->first - EPSILON);
+    }
 }
 
 // The outline written to EXCLUDE_OBJECT_DEFINE is simplified with exclude_object_tolerance. A larger value must
@@ -1773,6 +1862,128 @@ TEST_CASE("A hotend rack printer flushes only a hotend that held another filamen
         else
             CHECK(flushes[i] > 1.);
     }
+}
+
+TEST_CASE("The time estimate of a hotend rack print loads each hotend once", "[GCode][Rack]")
+{
+    // Preheating only adds commands to the finished G-code, so the estimate is the same with and without it.
+    const bool pre_heating = GENERATE(false, true);
+    CAPTURE(pre_heating);
+    constexpr double load_time   = 15.;
+    constexpr double unload_time = 28.;
+    constexpr double swap_time   = 4.;
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "enable_prime_tower", 0 },
+        { "enable_pre_heating", pre_heating },
+        { "extruder_max_nozzle_count", "2" },
+        { "machine_load_filament_time", load_time },
+        { "machine_unload_filament_time", unload_time },
+        { "machine_tool_change_time", swap_time },
+        { "change_filament_gcode", "T[next_filament_id]\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}};
+    Test::init_print({make_cube(20., 20., 4.), make_cube(20., 20., 4.)}, print, model, config, &overrides);
+    GCodeProcessorResult result;
+    const std::string gcode = Test::gcode(print, &result);
+    REQUIRE((gcode.find(GCodeProcessor::Machine_Start_GCode_End_Tag) != std::string::npos) == pre_heating);
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group);
+    REQUIRE_FALSE(group->are_filaments_same_nozzle(0, 1));
+
+    const PrintEstimatedStatistics &stats = result.print_statistics;
+    // Both filaments print on each of the 20 layers.
+    REQUIRE(stats.total_filament_changes > 10);
+    CHECK_THAT(stats.total_filament_load_time, Catch::Matchers::WithinAbs(2 * load_time, 1e-3));
+    CHECK_THAT(stats.total_filament_unload_time, Catch::Matchers::WithinAbs(unload_time, 1e-3));
+    CHECK_THAT(stats.total_tool_change_time, Catch::Matchers::WithinAbs(stats.total_filament_changes * swap_time, 1e-2));
+}
+
+TEST_CASE("An opened hotend rack G-code file has the time estimate of its export", "[GCode][Rack]")
+{
+    // The manual map puts filaments 0 and 2 on the hotend at rack position 3 and filament 1 on the one at position 1. Its
+    // change G-code has no T command, so the writer adds M1020 with the position in the H parameter.
+    // Filament 3 is not used. The manual map puts it on the hotend at position 3 with another flow type.
+    const bool manual_map = GENERATE(false, true);
+    CAPTURE(manual_map);
+    constexpr double load_time = 15.;
+    DynamicPrintConfig config = Test::multifilament_config(4, {
+        { "layer_height", 0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", "4" },
+        { "machine_load_filament_time", load_time },
+        { "machine_unload_filament_time", 28. },
+        { "machine_tool_change_time", 4. },
+        { "change_filament_gcode", "T[next_filament_id]\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    // The import needs a complete nozzle enum and a known hardness.
+    config.erase("nozzle_type");
+    config.set_deserialize_strict({{ "nozzle_type", "stainless_steel" }, { "nozzle_hrc", "20" }});
+    if (manual_map)
+        config.set_deserialize_strict({
+            { "extruder_nozzle_count", "2" },
+            { "extruder_nozzle_slot", "1,3" },
+            { "extruder_nozzle_diameter", "0.4,0.4" },
+            { "extruder_nozzle_volume_type", "Standard,Standard" },
+            { "filament_map_mode", "Nozzle Manual" },
+            { "filament_map", "1,1,1,1" },
+            { "filament_volume_map", "0,0,0,1" },
+            { "filament_nozzle_map", "3,1,3,3" },
+            { "change_filament_gcode", "M400\n" },
+        });
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}};
+    Test::init_print({make_cube(20., 20., 4.), make_cube(20., 20., 4.), make_cube(20., 20., 4.)}, print, model, config, &overrides);
+    GCodeProcessorResult exported;
+    const std::string gcode = Test::gcode(print, &exported);
+    ScopedTemporaryFile file(".gcode");
+    save_string_file(file.path(), gcode);
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group);
+    if (manual_map) {
+        REQUIRE(group->get_nozzle_id(0) == 3);
+        REQUIRE(group->get_nozzle_id(1) == 1);
+        REQUIRE(group->get_nozzle_id(2) == 3);
+        REQUIRE(gcode.find("M1020 S1 H1") != std::string::npos);
+    }
+
+    GCodeProcessor processor;
+    processor.set_machine(print.machine());
+    processor.process_file(file.string());
+    const GCodeProcessorResult &opened = processor.get_result();
+
+    REQUIRE(opened.nozzle_group_result);
+    for (int filament = 0; filament < 3; ++filament) {
+        CAPTURE(filament);
+        const auto hotend          = opened.nozzle_group_result->get_first_nozzle_for_filament(filament);
+        const auto exported_hotend = group->get_first_nozzle_for_filament(filament);
+        REQUIRE(hotend);
+        REQUIRE(exported_hotend);
+        CHECK(hotend->group_id == exported_hotend->group_id);
+        CHECK(hotend->volume_type == exported_hotend->volume_type);
+    }
+    const PrintEstimatedStatistics &expected = exported.print_statistics;
+    const PrintEstimatedStatistics &actual   = opened.print_statistics;
+    // Some changes find their filament in the hotend, so a grouping with one hotend would give more loads.
+    REQUIRE(expected.total_filament_changes > 20);
+    REQUIRE(expected.total_filament_load_time < (expected.total_filament_changes - 1) * load_time);
+    CHECK(actual.total_filament_changes == expected.total_filament_changes);
+    CHECK_THAT(actual.total_filament_load_time, Catch::Matchers::WithinAbs(expected.total_filament_load_time, 1e-2));
+    CHECK_THAT(actual.total_filament_unload_time, Catch::Matchers::WithinAbs(expected.total_filament_unload_time, 1e-2));
+    CHECK_THAT(actual.total_tool_change_time, Catch::Matchers::WithinAbs(expected.total_tool_change_time, 1e-2));
+    constexpr size_t normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+    CHECK_THAT(actual.modes[normal].time, Catch::Matchers::WithinRel(expected.modes[normal].time, 0.01));
 }
 
 TEST_CASE("A hotend rack printer prints a layer hotend by hotend", "[GCode][Rack]")

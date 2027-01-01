@@ -29,8 +29,9 @@
 using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
 
-// Rectangle wall, one nozzle, 100 mm3 prime volume on a 50 mm wide tower at 0.2 mm layers: one
-// purge is 10 mm of depth. The flush matrix is off here; the shipped-default case covers it.
+// Rectangle wall, one nozzle, 100 mm3 prime volume on a 50 mm wide tower at 0.2 mm layers. Type2 lays
+// 0.5 mm lines in the 48.5 mm between its walls: one purge is 1093.9 mm of line, 23 rows, 11.5 mm of
+// depth, and the tower adds one line width to its purges. The flush matrix is off here; the shipped-default case covers it.
 // Built as PresetBundle::full_config builds the GUI's: apply() creates each enum as a
 // ConfigOptionEnumGeneric, where full_print_config() would clone the static defaults'
 // ConfigOptionEnum<T>. The estimate has to read either.
@@ -88,24 +89,29 @@ TEST_CASE("A rectangle wall tower is sized by the purge volume", "[WipeTowerEsti
     // Three filaments purge twice per layer; a 5 mm object keeps the stability floor at 5 mm.
     const WipeTowerFootprint fp = estimate(config, 3, 0.2, 5.);
     CHECK_THAT(fp.width, WithinAbs(50., 1e-9));
-    CHECK_THAT(fp.depth, WithinAbs(20., 1e-9));
+    CHECK_THAT(fp.depth, WithinAbs(2. * 11.5 + 0.5, 1e-5));
     CHECK_THAT(fp.height, WithinAbs(5., 1e-9));
     CHECK_THAT(fp.brim_width, WithinAbs(printed_brim(3., WipeTowerType::Type2), 1e-6));
-    // Thinner layers need more depth for the same volume.
-    CHECK_THAT(estimate(config, 3, 0.1, 5.).depth, WithinAbs(40., 1e-9));
+    // Thinner layers need more depth for the same volume: 44 rows a purge.
+    CHECK_THAT(estimate(config, 3, 0.1, 5.).depth, WithinAbs(2. * 22. + 0.5, 1e-5));
+    // The walls take a larger share of a narrow tower: 129 rows in the 8.5 mm left of 10 mm.
+    DynamicPrintConfig narrow = config;
+    narrow.set_key_value("prime_tower_width", new ConfigOptionFloat(10.));
+    CHECK_THAT(estimate(narrow, 3, 0.2, 5.).depth, WithinAbs(2. * 64.5 + 0.5, 1e-5));
 }
 
 TEST_CASE("Each planner spaces its purge lines by its own option", "[WipeTowerEstimate]") {
     // Type2 reads wipe_tower_extra_spacing and Type1 prime_tower_infill_gap; neither sees the
-    // other's key. Type2's extra flow cancels out of its depth.
+    // other's key.
     DynamicPrintConfig config = make_config();
-    config.set_key_value("wipe_tower_extra_flow", new ConfigOptionPercent(250.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(20., 1e-9));
     config.set_key_value("wipe_tower_extra_spacing", new ConfigOptionPercent(150.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(30., 1e-9));
+    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(2. * 23. * 0.75 + 0.5, 1e-5));
     const double type1_spaced = estimate(config, 3, 0.2, 5., WipeTowerType::Type1).depth;
     config.set_key_value("prime_tower_infill_gap", new ConfigOptionPercent(150.));
-    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(30., 1e-9));
+    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(2. * 23. * 0.75 + 0.5, 1e-5));
+    // Type2's extra flow lays fewer rows as much further apart, 10 whole ones here.
+    config.set_key_value("wipe_tower_extra_flow", new ConfigOptionPercent(250.));
+    CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs(2. * 10. * 1.875 + 0.5, 1e-5));
     // Type1 stacks whole lines behind one 0.5 mm perimeter width, so only the stack scales.
     CHECK_THAT(estimate(config, 3, 0.2, 5., WipeTowerType::Type1).depth - 0.5, WithinAbs(1.5 * (type1_spaced - 0.5), 1e-6));
 }
@@ -232,7 +238,7 @@ TEST_CASE("The tower is sized for the first layer when it is the thinnest", "[Wi
 
 TEST_CASE("Object height sets the stability floor and the auto brim", "[WipeTowerEstimate]") {
     DynamicPrintConfig config = make_config();
-    // Two filaments purge once: 10 mm, lifted to the 20 mm floor of a 100 mm tower.
+    // Two filaments purge once: 12 mm, lifted to the 20 mm floor of a 100 mm tower.
     CHECK_THAT(estimate(config, 2, 0.2, 100.).depth, WithinAbs(20., 1e-9));
     config.set_key_value("prime_tower_brim_width", new ConfigOptionFloat(-1.));
     const double auto_brim = WipeTower::get_auto_brim_by_height(50.f);
@@ -308,20 +314,21 @@ TEST_CASE("Both wall types agree on whether there is a tower at all", "[WipeTowe
 
 TEST_CASE("A rib wall squares the tower and caps the rib width", "[WipeTowerEstimate]") {
     DynamicPrintConfig config = make_config("rib");
-    // sqrt(200 / 0.2) = 31.62 mm square, plus the 8 mm rib bulge along the diagonal.
-    const double body = std::sqrt(1000.);
+    // sqrt(23.5 * 50) rounded up to whole lines is 34.5 mm. Laid again at that width the purges take 34 rows
+    // each, 34.5 mm of depth. The 8 mm rib bulge along the diagonal comes on top.
+    const double body = 34.5;
     WipeTowerFootprint fp = estimate(config, 3, 0.2, 5.);
     CHECK_THAT(fp.depth, WithinAbs(8. / std::sqrt(2.) + body, 1e-5));
     CHECK_THAT(fp.width, WithinAbs(fp.depth, 1e-9));
     // The extra rib length runs along the diagonal and grows the footprint by its projection.
     config.set_key_value("wipe_tower_extra_rib_length", new ConfigOptionFloat(4.));
     CHECK_THAT(estimate(config, 3, 0.2, 5.).depth, WithinAbs((8. + 4.) / std::sqrt(2.) + body, 1e-5));
-    // A tiny tower caps the rib width at half its depth: 5 mm body, 2.5 mm rib. The planner purges
+    // A tiny tower caps the rib width at half its depth: 9 x 4.5 mm body, 2.25 mm rib. The planner purges
     // at least the minimal purge, so that goes too.
     config.set_key_value("wipe_tower_extra_rib_length", new ConfigOptionFloat(0.));
     config.set_key_value("prime_volume", new ConfigOptionFloat(5.));
     config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({0.}));
-    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(2.5 / std::sqrt(2.) + 5., 1e-5));
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(2.25 / std::sqrt(2.) + 9., 1e-5));
 }
 
 TEST_CASE("Every wall and tower type is read the same from a preset and a static config", "[WipeTowerEstimate]") {
@@ -407,17 +414,17 @@ TEST_CASE("A Type2 tower on two nozzles purges every filament and nothing for th
     DynamicPrintConfig config = make_config();
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4, 0.4}));
     config.set_key_value("filament_diameter", new ConfigOptionFloats({31.22, 31.22}));
-    // Two purges of 100 mm3: 200 / (0.2 * 50).
+    // Two purges of 100 mm3.
     for (const double change_length : {0., 10.}) {
         CAPTURE(change_length);
         config.set_key_value("filament_change_length", new ConfigOptionFloats({change_length, change_length}));
-        CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(200. / 10., 1e-9));
+        CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(2. * 11.5 + 0.5, 1e-5));
     }
 }
 
 TEST_CASE("The shipped defaults size the tower from the flush matrix", "[WipeTowerEstimate]") {
     // Both keys default to true, so the shipped configuration purges the flush volumes rather
-    // than the prime volume, with no infill gap on top - the flush volumes already hold it.
+    // than the prime volume.
     DynamicPrintConfig config = preset_shaped_defaults();
     REQUIRE(config.opt_bool("purge_in_prime_tower"));
     REQUIRE(config.opt_bool("single_extruder_multi_material"));
@@ -425,13 +432,46 @@ TEST_CASE("The shipped defaults size the tower from the flush matrix", "[WipeTow
     config.set_deserialize_strict("wipe_tower_wall_type", "rectangle");
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
 
-    const double flush_volume = WipeTower2::estimate_semm_flush_volume(config, 2);
-    const double expected     = std::max(double(WipeTower::get_limit_depth_by_height(5.f)), flush_volume / (0.2 * 50.));
-    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(expected, 1e-6));
+    config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({0., 200., 300., 0.}));
+    config.set_key_value("flush_multiplier", new ConfigOptionFloats({1.}));
+    config.set_key_value("initial_layer_print_height", new ConfigOptionFloat(0.2));
+    config.set_key_value("enable_filament_ramming", new ConfigOptionBool(false));
 
-    // The flush volume is nonzero for one slot, but a lone filament makes no tool change.
-    REQUIRE(WipeTower2::estimate_semm_flush_volume(config, 1) > 0.);
+    // One change per layer, in either direction: 300 mm3 are 68 rows.
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(34.5, 1e-5));
+    // Cyclic ordering changes in both directions on every layer: 46 more rows for 200 mm3.
+    config.set_deserialize_strict("toolchange_ordering", "cyclic");
+    CHECK_THAT(estimate(config, 2, 0.2, 5.).depth, WithinAbs(57.5, 1e-5));
+    // A lone filament makes no tool change.
     CHECK_THAT(estimate(config, 1, 0.2, 5.).depth, WithinAbs(0., 1e-9));
+}
+
+TEST_CASE("The flush estimate counts the filaments on the plate in the order that flushes least", "[WipeTowerEstimate]") {
+    DynamicPrintConfig config = preset_shaped_defaults();
+    config.set_key_value("nozzle_diameter", new ConfigOptionFloats({0.4}));
+    config.set_key_value("filament_minimal_purge_on_wipe_tower", new ConfigOptionFloats({0.}));
+    config.set_key_value("flush_multiplier", new ConfigOptionFloats({0.5}));
+    config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({
+          0., 100., 300., 900.,
+        200.,   0.,  80., 900.,
+        400., 500.,   0., 900.,
+        900., 900., 900.,   0.}));
+
+    // From filament 3 the cheapest order is 1 then 2: 400 + 100. The other starts flush less, and the unused
+    // fourth filament does not count.
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1, 2}) == std::vector<float>{200.f, 50.f});
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1}) == std::vector<float>{100.f});
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {2}).empty());
+    // Cyclic ordering keeps its sequence whatever it flushes, and changes back to its first filament.
+    config.set_deserialize_strict("toolchange_ordering", "cyclic");
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1, 2}) == std::vector<float>{50.f, 40.f, 200.f});
+    config.set_deserialize_strict("toolchange_cyclic_order", "4,3,2");
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1, 2}) == std::vector<float>{250.f, 100.f, 150.f});
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {2}).empty());
+    config.set_deserialize_strict("toolchange_ordering", "default");
+    // An empty plate is sized for filaments the matrix may not hold.
+    config.set_key_value("flush_volumes_matrix", new ConfigOptionFloats({0.}));
+    CHECK(WipeTower2::estimate_semm_flush_volumes(config, {0, 1}).size() == 1);
 }
 
 TEST_CASE("A config missing a tower key falls back to that key's default", "[WipeTowerEstimate]") {

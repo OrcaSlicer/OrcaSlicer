@@ -6,6 +6,7 @@
 #include <wx/bmpbuttn.h>
 #include <wx/event.h>
 #include <wx/sizer.h>
+#include <wx/string.h>
 #include "libslic3r/PrintConfig.hpp"
 #include "Widgets/PopupWindow.hpp"
 #include "Widgets/Label.hpp"
@@ -51,7 +52,8 @@ private:
     void OnSmartFilamentToggle(wxCommandEvent &event);
 private:
     FilamentMapMode GetFilamentMapMode() const;
-    void SetFilamentMapMode(const FilamentMapMode mode);
+    // Returns why the filaments of a plate do not fit a custom map, and then leaves every plate in its mode.
+    wxString SetFilamentMapMode(const FilamentMapMode mode);
 
 private:
     enum ButtonType { btForFlush, btForMatch, btManual, btCount };

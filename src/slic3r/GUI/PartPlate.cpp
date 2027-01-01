@@ -90,6 +90,7 @@
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
+#include "NotificationManager.hpp"
 #include "FilamentMapPanel.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
@@ -4022,7 +4023,7 @@ bool PartPlate::check_compatible_of_nozzle_and_filament(const DynamicPrintConfig
     return wipe_tower_size;
 }*/
 
-WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects) const
+WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintConfig &config, int plate_extruder_size, bool use_global_objects, bool variable_layers) const
 {
     // The CLI calls this too, so the plate's filaments are derived from the passed config:
     // get_extruders(bool) reads the same keys off wxGetApp()'s presets, which the CLI has none of.
@@ -4065,6 +4066,11 @@ WipeTowerFootprint PartPlate::estimate_wipe_tower_footprint(const DynamicPrintCo
         }
         const ConfigOption *object_layer_height = object->config.option("layer_height");
         layer_height = std::min(layer_height, object_layer_height != nullptr ? object_layer_height->getFloat() : global_layer_height);
+        // A variable layer height or a layer range can slice it thinner. Only those objects pay for the
+        // slicing parameters, as this runs on every scene reload.
+        if (variable_layers && (!object->layer_height_profile.empty() || !object->layer_config_ranges.empty()))
+            layer_height = std::min(layer_height, double(PrintObject::min_layer_height(
+                *object, PrintObject::slicing_parameters(config, *object, float(object->max_z()), Vec3d::Ones()))));
     }
     if (layer_height == std::numeric_limits<double>::max())
         layer_height = global_layer_height;
@@ -4106,12 +4112,12 @@ Polygons PartPlate::wipe_tower_obstacles(const DynamicPrintConfig &config) const
 }
 
 arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const DynamicPrintConfig& config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size, bool use_global_objects,
-                                                            WipeTowerRelocation *relocation) const
+                                                            WipeTowerRelocation *relocation, bool variable_layers) const
 {
 	float x = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_x"))->get_at(plate_index);
 	float y = dynamic_cast<const ConfigOptionFloats*>(config.option("wipe_tower_y"))->get_at(plate_index);
 	//float a = dynamic_cast<const ConfigOptionFloat*>(config.option("wipe_tower_rotation_angle"))->value;
-	const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(config, plate_extruder_size, use_global_objects);
+	const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(config, plate_extruder_size, use_global_objects, variable_layers);
 	wt_size = Vec3d(footprint.width, footprint.depth, footprint.height);
 	int plate_width=m_width, plate_depth=m_depth;
 	float w = wt_size(0); // effective width; differs from prime_tower_width when the rib wall squares the tower
@@ -4173,6 +4179,11 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 			if (clear) {
 				x = static_cast<float>(unscaled(clear->x()));
 				y = static_cast<float>(unscaled(clear->y()));
+			} else if (variable_layers) {
+				// The thinnest layer may change no filament, so the printed tower can still fit: place it
+				// by the layer height settings, and slicing moves it if it does not.
+				*relocation = WipeTowerRelocation();
+				return estimate_wipe_tower_polygon(config, plate_index, wt_pos, wt_size, plate_extruder_size, use_global_objects, relocation, false);
 			} else {
 				relocation->overlaps_objects = true;
 			}
@@ -4200,6 +4211,44 @@ arrangement::ArrangePolygon PartPlate::estimate_wipe_tower_polygon(const Dynamic
 	wipe_tower_ap.is_wipe_tower = true;
 
 	return wipe_tower_ap;
+}
+
+bool PartPlate::fit_wipe_tower_estimate(const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config)
+{
+    // Object by object, only a plate holding a single instance prints a tower.
+    const auto *print_sequence = full_config.option<ConfigOptionEnum<PrintSequence>>("print_sequence");
+    if ((get_print_seq() == PrintSequence::ByObject ||
+         (get_print_seq() == PrintSequence::ByDefault && print_sequence != nullptr && print_sequence->value == PrintSequence::ByObject)) &&
+        printable_instance_size() != 1)
+        return false;
+    auto *wipe_tower_x = project_config.option<ConfigOptionFloats>("wipe_tower_x");
+    auto *wipe_tower_y = project_config.option<ConfigOptionFloats>("wipe_tower_y");
+    if (wipe_tower_x == nullptr || wipe_tower_y == nullptr)
+        return false;
+    Vec3d               fitted_pos, fitted_size;
+    WipeTowerRelocation relocation;
+    estimate_wipe_tower_polygon(full_config, m_plate_index, fitted_pos, fitted_size, 0, false, &relocation);
+    // No depth: the plate prints no tower.
+    if (fitted_size.y() <= 0.)
+        return false;
+    if (std::abs(wipe_tower_x->get_at(m_plate_index) - (float) fitted_pos.x()) <= EPSILON &&
+        std::abs(wipe_tower_y->get_at(m_plate_index) - (float) fitted_pos.y()) <= EPSILON)
+        return false;
+    ConfigOptionFloat wt_x_opt((float) fitted_pos.x()), wt_y_opt((float) fitted_pos.y());
+    wipe_tower_x->set_at(&wt_x_opt, m_plate_index, 0);
+    wipe_tower_y->set_at(&wt_y_opt, m_plate_index, 0);
+    // The stored position changes once, so this is shown once per move.
+    if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr && relocation.moved) {
+        if (relocation.overlaps_objects)
+            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
+                // TRN %1% is the plate number.
+                format(_u8L("The prime tower on plate %1% no longer fits where it was placed. There is no free space left on the plate for it, so it was moved onto an object."), m_plate_index + 1));
+        else
+            notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                // TRN %1% is the plate number.
+                format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), m_plate_index + 1));
+    }
+    return true;
 }
 
 bool PartPlate::operator<(PartPlate& plate) const
@@ -5919,6 +5968,12 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
         std::vector<int> f_map = wxGetApp().plater()->get_global_filament_map();
         std::fill(f_map.begin(), f_map.end(), 1);
         wxGetApp().plater()->set_global_filament_map(f_map);
+        // A project's plates load before its printer is selected, so a map per rack hotend, with every filament on the one
+        // tool, can already be the new printer's own.
+        const std::vector<int> plate_map = get_filament_maps();
+        if (get_filament_map_mode() == fmmNozzleManual && selected_printer_has_one_tool_rack() &&
+            std::all_of(plate_map.begin(), plate_map.end(), [](int tool) { return tool == 1; }))
+            return;
         // clear filament map and mode in single extruder mode
         clear_filament_map();
         //clear_filament_map_mode();
@@ -5927,8 +5982,31 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
     }
 }
 
+// Puts the filaments added to a plate's custom rack map from index first on a hotend of the rack.
+static void place_new_filaments_on_hotends(PartPlate &plate, size_t first)
+{
+    std::vector<int> nozzle_map = plate.get_filament_nozzle_maps();
+    std::vector<int> volume_map = plate.get_filament_volume_maps();
+    if (first >= nozzle_map.size() || !selected_printer_has_one_tool_rack())
+        return;
+    std::vector<int> unplaced = nozzle_map;
+    std::fill(unplaced.begin() + static_cast<std::ptrdiff_t>(first), unplaced.end(), -1);
+    const CustomRackMap map = custom_rack_map(plate, std::move(unplaced), true);
+    if (volume_map.size() != nozzle_map.size())
+        volume_map.assign(map.volume_map.begin(), map.volume_map.begin() + static_cast<std::ptrdiff_t>(nozzle_map.size()));
+    for (size_t idx = first; idx < nozzle_map.size(); ++idx)
+        if (map.nozzle_map[idx] >= 0) {
+            nozzle_map[idx] = map.nozzle_map[idx];
+            volume_map[idx] = map.volume_map[idx];
+        }
+    plate.set_filament_nozzle_maps(nozzle_map);
+    plate.set_filament_volume_maps(volume_map);
+}
+
 void PartPlate::set_filament_count(int filament_count)
 {
+    const size_t old_count = m_config.has("filament_nozzle_map") ? m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() : 0;
+
     if (m_config.has("filament_map")) {
         std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
         filament_maps.resize(filament_count, 1);
@@ -5943,6 +6021,9 @@ void PartPlate::set_filament_count(int filament_count)
         std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
         filament_volume_map.resize(filament_count, static_cast<int>(NozzleVolumeType::nvtStandard));
     }
+
+    if (get_filament_map_mode() == fmmNozzleManual)
+        place_new_filaments_on_hotends(*this, old_count);
 }
 
 void PartPlate::on_filament_added()
@@ -5972,6 +6053,9 @@ void PartPlate::on_filament_added()
 
         filament_volume_map.push_back(volume_type);
     }
+
+    if (get_filament_map_mode() == fmmNozzleManual && m_config.has("filament_nozzle_map"))
+        place_new_filaments_on_hotends(*this, m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() - 1);
 }
 
 void PartPlate::on_filament_deleted(int filament_count, int filament_id)
@@ -6119,7 +6203,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_del_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_close_dark.svg" : "plate_close.svg");
-		if (!m_del_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_del_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6127,7 +6211,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_del_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_close_hover_dark.svg" : "plate_close_hover.svg");
-		if (!m_del_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_del_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6136,7 +6220,7 @@ void PartPlateList::generate_icon_textures()
 	// if (m_move_front_texture.get_id() == 0)
     {
         file_name = path + (m_is_dark ? "plate_move_front_dark.svg" : "plate_move_front.svg");
-        if (!m_move_front_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_move_front_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
         }
     }
@@ -6144,7 +6228,7 @@ void PartPlateList::generate_icon_textures()
     // if (m_move_front_hovered_texture.get_id() == 0)
     {
         file_name = path + (m_is_dark ? "plate_move_front_hover_dark.svg" : "plate_move_front_hover.svg");
-        if (!m_move_front_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_move_front_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
         }
     }
@@ -6152,7 +6236,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_arrange_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_arrange_dark.svg" : "plate_arrange.svg");
-		if (!m_arrange_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_arrange_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6160,7 +6244,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_arrange_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_arrange_hover_dark.svg" : "plate_arrange_hover.svg");
-		if (!m_arrange_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_arrange_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6168,7 +6252,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_orient_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_orient_dark.svg" : "plate_orient.svg");
-		if (!m_orient_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_orient_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6176,7 +6260,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_orient_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_orient_hover_dark.svg" : "plate_orient_hover.svg");
-		if (!m_orient_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_orient_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6184,7 +6268,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_locked_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_locked_dark.svg" : "plate_locked.svg");
-		if (!m_locked_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_locked_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6192,7 +6276,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_locked_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_locked_hover_dark.svg" : "plate_locked_hover.svg");
-		if (!m_locked_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_locked_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6200,7 +6284,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_lockopen_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_unlocked_dark.svg" : "plate_unlocked.svg");
-		if (!m_lockopen_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_lockopen_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6208,7 +6292,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_lockopen_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_unlocked_hover_dark.svg" : "plate_unlocked_hover.svg");
-		if (!m_lockopen_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_lockopen_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6216,21 +6300,21 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_dark.svg" : "plate_settings.svg");
-		if (!m_plate_settings_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
 
 	{
         file_name = path + (m_is_dark ? "plate_set_filament_map_dark.svg" : "plate_set_filament_map.svg");
-        if (!m_plate_set_filament_map_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_plate_set_filament_map_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
         }
     }
 
 	{
         file_name = path + (m_is_dark ? "plate_set_filament_map_hover_dark.svg" : "plate_set_filament_map_hover.svg");
-        if (!m_plate_set_filament_map_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_plate_set_filament_map_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
         }
     }
@@ -6238,7 +6322,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_changed_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_changed_dark.svg" : "plate_settings_changed.svg");
-		if (!m_plate_settings_changed_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_changed_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6246,7 +6330,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_hover_dark.svg" : "plate_settings_hover.svg");
-		if (!m_plate_settings_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6254,7 +6338,7 @@ void PartPlateList::generate_icon_textures()
 	//if (m_bedtype_changed_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_settings_changed_hover_dark.svg" : "plate_settings_changed_hover.svg");
-		if (!m_plate_settings_changed_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_settings_changed_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6262,14 +6346,14 @@ void PartPlateList::generate_icon_textures()
 	// if (m_plate_name_edit_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_name_edit_dark.svg" : "plate_name_edit.svg");
-		if (!m_plate_name_edit_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_name_edit_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 			BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		 }
 	}
     // if (m_plate_name_edit_hovered_texture.get_id() == 0)
 	{
 		file_name = path + (m_is_dark ? "plate_name_edit_hover_dark.svg" : "plate_name_edit_hover.svg");
-		if (!m_plate_name_edit_hovered_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+		if (!m_plate_name_edit_hovered_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
 		BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(":load file %1% failed") % file_name;
 		}
 	}
@@ -6277,7 +6361,7 @@ void PartPlateList::generate_icon_textures()
     // IMEX multi-material conflict warning badge
     {
         file_name = path + "obj_warning.svg";
-        if (!m_imex_warn_texture.load_from_svg_file(file_name, true, false, false, icon_size)) {
+        if (!m_imex_warn_texture.load_from_svg_file(file_name, true, false, true, icon_size)) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(":load file %1% failed (IMEX warn badge)") % file_name;
         }
     }
@@ -6290,7 +6374,7 @@ void PartPlateList::generate_icon_textures()
             for (const bool hovered : { false, true }) {
                 file_name = path + "plate_imex_" + kind_names[kind] + "_mode" + (hovered ? "_hover" : "") + (m_is_dark ? "_dark.svg" : ".svg");
                 GLTexture& texture = hovered ? m_imex_mode_hovered_textures[kind] : m_imex_mode_textures[kind];
-                if (!texture.load_from_svg_file(file_name, true, false, false, icon_size))
+                if (!texture.load_from_svg_file(file_name, true, false, true, icon_size))
                     BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(":load file %1% failed (IDEX/IQEX mode icon)") % file_name;
             }
     }

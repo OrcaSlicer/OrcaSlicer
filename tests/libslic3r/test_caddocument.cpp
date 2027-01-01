@@ -1,4 +1,5 @@
 #include <BRepCheck_Analyzer.hxx>
+#include <BOPAlgo_Options.hxx>
 #include <locale>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -6,6 +7,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <Standard_TypeDef.hxx>
+#include <Standard_Handle.hxx>
 #include <algorithm>
 #include <TopAbs_ShapeEnum.hxx>
 #include <GeomAbs_CurveType.hxx>
@@ -58,6 +60,7 @@
 #include <set>
 #include <Bnd_Box.hxx>
 #include <BRepBndLib.hxx>
+#include <BRep_TEdge.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
 #include <TopExp_Explorer.hxx>
@@ -75,6 +78,14 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
+#include <TopLoc_Location.hxx>
+#include <BRepAlgoAPI_Cut.hxx>
+#include <STEPControl_Reader.hxx>
+#include <STEPControl_Writer.hxx>
+#include <STEPControl_StepModelType.hxx>
+#include <IFSelect_ReturnStatus.hxx>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
 #include <ratio>
 #include <functional>
 
@@ -100,6 +111,85 @@ TEST_CASE("CadDocument profile sketch -> extrude -> solid", "[CadDocument]")
     REQUIRE(ok);
     REQUIRE(doc.error.empty());
     REQUIRE(doc.display_mesh.facets_count() > 0);
+}
+
+// BOPAlgo_Options' global default is false in OCCT itself, so this fails if the engine stops setting it.
+TEST_CASE("CadDocument turns OCCT parallel mode on", "[CadDocument]")
+{
+    CadDocument doc;
+    CHECK(BOPAlgo_Options::GetParallelMode());
+}
+
+// Fillets, chamfers, drafts and datums name their faces and edges by index (GeometryEngine::face_by_index, edge_index_of), so a
+// saved project rebuilds on whatever order the booleans return. OCCT's parallel mode must not change that order: the same
+// document is built with the mode off and on, and the faces and edges are compared position by position.
+namespace {
+struct TopoOrder {
+    std::vector<Vec3d> face_centres, edge_mids;
+};
+
+CadDocument face_order_doc()
+{
+    CadDocument doc;
+    SketchProfile sp;
+    sp.points = { Vec2d(0, 0), Vec2d(60, 0), Vec2d(60, 60), Vec2d(0, 60) };
+    sp.closed = true;
+    const int sk = doc.add_sketch_profile(sp, SketchPlane::XY(), "Base");
+    doc.add_extrude(sk, 20.0, false, BooleanMode::New, "Block");
+    doc.add_fillet(1.5, 0, "Edge fillet");                  // by edge index, before the cuts, so it must land on the same edge
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 4; ++j)                           // 16 cylindrical cuts, each one a boolean
+            doc.add_hole(4.0, 10.0, true, 12.0 + 12.0 * i, 12.0 + 12.0 * j, SketchPlane::XY(), "Hole");
+    return doc;
+}
+
+TopoOrder topo_order(const TopoDS_Shape& shape)
+{
+    TopoOrder t;
+    for (const TopoDS_Face& f : GeometryEngine::faces_of(shape))
+        t.face_centres.push_back(GeometryEngine::face_centroid_world(f));
+    for (const TopoDS_Edge& e : GeometryEngine::edges_of(shape)) {
+        const auto pts = GeometryEngine::sample_edge_world(e);
+        t.edge_mids.push_back(pts.empty() ? Vec3d::Zero() : pts[pts.size() / 2]);
+    }
+    return t;
+}
+
+// Position by position, to 1e-6 mm.
+bool same_topo_order(const TopoOrder& a, const TopoOrder& b)
+{
+    if (a.face_centres.size() != b.face_centres.size() || a.edge_mids.size() != b.edge_mids.size())
+        return false;
+    for (size_t i = 0; i < a.face_centres.size(); ++i)
+        if ((a.face_centres[i] - b.face_centres[i]).norm() > 1e-6) return false;
+    for (size_t i = 0; i < a.edge_mids.size(); ++i)
+        if ((a.edge_mids[i] - b.edge_mids[i]).norm() > 1e-6) return false;
+    return true;
+}
+} // namespace
+
+TEST_CASE("CadDocument face and edge order is the same with OCCT parallel mode off and on", "[CadDocument]")
+{
+    CadDocument first;   // the first document of a process sets the mode: before it is switched by hand
+    const bool before = BOPAlgo_Options::GetParallelMode();
+    struct Restore { bool v; ~Restore() { BOPAlgo_Options::SetParallelMode(v); } } restore{ before };
+
+    BOPAlgo_Options::SetParallelMode(false);
+    CadDocument serial = face_order_doc();
+    REQUIRE(serial.recompute());
+    REQUIRE(serial.bodies.size() == 1);
+    const TopoOrder a = topo_order(serial.bodies[0].shape);
+
+    BOPAlgo_Options::SetParallelMode(true);
+    CadDocument parallel = face_order_doc();
+    REQUIRE(parallel.recompute());
+    REQUIRE(parallel.bodies.size() == 1);
+    const TopoOrder b = topo_order(parallel.bodies[0].shape);
+
+    REQUIRE(a.face_centres.size() == 23);                   // 6 box faces, the fillet, 16 through holes: all the cuts happened
+    CHECK(same_topo_order(a, b));
+    CHECK(GeometryEngine::face_count(serial.bodies[0].shape) == GeometryEngine::face_count(parallel.bodies[0].shape));
+    CHECK(GeometryEngine::edge_count(serial.bodies[0].shape) == GeometryEngine::edge_count(parallel.bodies[0].shape));
 }
 
 TEST_CASE("CadDocument legacy Rectangle sketch still works", "[CadDocument]")
@@ -12193,4 +12283,119 @@ TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule 
     const int h3 = doc.add_hole(5, 10, true, 30, 10, SketchPlane::XY(), "Hole");
     CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
     CHECK(doc.repeats_of(h3).empty());
+}
+
+TEST_CASE("interference: pairs come back in body order and the bodies are left as they were", "[CadDocument][interference]")
+{
+    // Four 20x20x10 boxes, each lifted 6 mm above the previous: consecutive ones overlap by 1600 mm^3, others only touch or miss.
+    CadDocument doc;
+    for (int i = 0; i < 4; ++i) {
+        int sk = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 0, "Box" + std::to_string(i));
+        doc.add_extrude(sk, 10.0, false, BooleanMode::New, "E" + std::to_string(i));
+    }
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.bodies.size() == 4);
+    for (int i = 1; i < 4; ++i)
+        doc.add_transform(i, Vec3d(0, 0, 6.0 * i), Vec3d(0, 0, 1), Vec3d(0, 0, 0), 0.0, false, "Lift" + std::to_string(i));
+    REQUIRE(doc.recompute());
+
+    // The boolean stores new curves on the edges it is handed, so the count shows it was given copies.
+    const auto edge_curves = [&doc] {
+        int count = 0;
+        for (const auto& body : doc.bodies)
+            for (TopExp_Explorer ex(body.shape, TopAbs_EDGE); ex.More(); ex.Next())
+                count += Handle(BRep_TEdge)::DownCast(ex.Current().TShape())->Curves().Size();
+        return count;
+    };
+    const int curves_before = edge_curves();
+
+    const auto hits = doc.check_interference();
+    INFO("consecutive boxes overlap, got " << hits.size() << " pairs");
+    REQUIRE(hits.size() == 3);
+    const int want[3][2] = {{0, 1}, {1, 2}, {2, 3}};
+    for (int k = 0; k < 3; ++k) {
+        INFO("pair " << k << " out of order: " << hits[k].body_a << "," << hits[k].body_b);
+        CHECK((hits[k].body_a == want[k][0] && hits[k].body_b == want[k][1]));
+        CHECK_THAT(hits[k].volume, Catch::Matchers::WithinAbs(1600.0, 1e-3));
+    }
+    CHECK(edge_curves() == curves_before);
+}
+
+#include <BRepMesh_IncrementalMesh.hxx>
+// An imported solid shares its faces with the body it builds; meshing that body (the viewport, the plate on save) must not
+// change the replay-cache key, or the next edit replays the whole document.
+// Two imported solids as a document's first two features.
+static CadDocument two_bodies(const TopoDS_Shape& target, const TopoDS_Shape& tool)
+{
+    CadDocument doc;
+    for (const TopoDS_Shape& s : {target, tool}) {
+        CadFeature f;
+        f.type = CadFeatureType::Import; f.name = "in"; f.imported_solid = s;
+        doc.features.push_back(f);
+    }
+    return doc;
+}
+
+TEST_CASE("meshing an imported body keeps the replay cache", "[CadDocument][incremental]")
+{
+    CadDocument doc = two_bodies(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 10).Shape(),
+                                 BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 10, 10, 10).Shape());
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.replayed == 0);   // the first recompute meshed the bodies for display
+    BRepMesh_IncrementalMesh(doc.bodies[0].shape, 0.01, false, 0.1, false);   // the plate meshes finer than the viewport
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.replayed == 0);
+    GProp_GProps p; BRepGProp::VolumeProperties(doc.bodies[0].shape, p);
+    CHECK_THAT(p.Mass(), Catch::Matchers::WithinRel(1000.0, 1e-9));
+}
+
+TEST_CASE("the key text of an imported solid is kept while the shape is the same", "[CadDocument][incremental]")
+{
+    CadDocument doc = two_bodies(BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 10, 10, 10).Shape(),
+                                 BRepPrimAPI_MakeBox(gp_Pnt(20, 0, 0), 10, 10, 10).Shape());
+    REQUIRE(doc.recompute());
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.replayed == 0);
+    // Retuning a tolerance in place keeps the same shape, so its text is not written again.
+    BRep_Builder().UpdateFace(TopoDS::Face(TopExp_Explorer(doc.features[0].imported_solid, TopAbs_FACE).Current()), 1e-5);
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.replayed == 0);
+    // The same solid moved is another shape and must be rebuilt.
+    gp_Trsf t; t.SetTranslation(gp_Vec(0, 50, 0));
+    doc.features[0].imported_solid = doc.features[0].imported_solid.Moved(TopLoc_Location(t));
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.replayed == 2);
+    Bnd_Box box; BRepBndLib::Add(doc.bodies[0].shape, box);
+    CHECK(box.CornerMax().Y() > 59.0);
+    // So must a different solid.
+    doc.features[0].imported_solid = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 5, 5, 5).Shape();
+    REQUIRE(doc.recompute());
+    CHECK(doc.replay_stats.replayed == 2);
+    GProp_GProps p; BRepGProp::VolumeProperties(doc.bodies[0].shape, p);
+    CHECK_THAT(p.Mass(), Catch::Matchers::WithinRel(125.0, 1e-9));
+    // The text is that of the shape asked for, not of whatever was asked for before.
+    const TopoDS_Shape other = BRepPrimAPI_MakeBox(1, 2, 3).Shape();
+    CHECK(doc.features[0].key_text(other) == brep_key_text(other));
+}
+
+// Why the key text is kept by shape and not rewritten: the cut changes what it would read.
+TEST_CASE("the first cut on a STEP solid changes its key text, and the kept text stays", "[CadDocument][incremental]")
+{
+    const std::string path = (boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("%%%%-%%%%.step")).string();
+    STEPControl_Writer writer;
+    writer.Transfer(BRepPrimAPI_MakeBox(10, 10, 10).Shape(), STEPControl_AsIs);
+    REQUIRE(writer.Write(path.c_str()) == IFSelect_RetDone);
+    STEPControl_Reader reader;
+    REQUIRE(reader.ReadFile(path.c_str()) == IFSelect_RetDone);
+    reader.TransferRoots();
+    boost::filesystem::remove(path);
+    CadFeature f;
+    f.imported_solid = reader.OneShape();
+    const TopoDS_Shape solid = f.imported_solid;
+
+    const std::string text = f.key_text(solid);
+    BRepAlgoAPI_Cut(solid, BRepPrimAPI_MakeBox(gp_Pnt(5, 5, 5), 10, 10, 10).Shape()).Shape();
+    CHECK(brep_key_text(solid) != text);
+    CHECK(f.key_text(solid) == text);
 }

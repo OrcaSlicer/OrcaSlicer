@@ -57,3 +57,20 @@ TEST_CASE("The seed gives a non-Hybrid tool its own type", "[MultiNozzleSync]")
     REQUIRE(stats.size() == 1);
     CHECK(stats[0] == std::map<NozzleVolumeType, int>{{nvtHighFlow, 9}});
 }
+
+TEST_CASE("A flow type pick moves nozzle counts that were restored after a printer sync", "[MultiNozzleSync]")
+{
+    PresetBundle        bundle;
+    DynamicPrintConfig &printer = bundle.printers.get_edited_preset().config;
+    seeded_stats(bundle, "0.4,0.4", "1,6", "Standard,Standard", "Standard,High Flow");
+    bundle.remember_nozzle_counts();
+    printer.erase("extruder_nozzle_stats");
+    GUI::setNozzleStatsFromMachine(true);
+
+    GUI::seedExtruderNozzleStats(&bundle);
+    GUI::onNozzleVolumeTypeSwitch(&bundle, 1, nvtStandard);
+
+    const Stats stats = get_extruder_nozzle_stats(printer.option<ConfigOptionStrings>("extruder_nozzle_stats")->values);
+    REQUIRE(stats.size() == 2);
+    CHECK(stats[1] == std::map<NozzleVolumeType, int>{{nvtStandard, 6}});
+}

@@ -19,17 +19,23 @@ Two facts about the shared app and data folder decide several entries here, both
 ## `test_printers`
 `test_printers.py` · Python
 
-**Tests:** Printers other than the default one, in four parts on the job's app, each from `start()` on its printer.
-On the Bambu Lab X1 Carbon 0.4 nozzle, `printer_status`, `print_pause`, `print_resume` and `print_stop` with no
-printer connected: the test reads `printer_status` first and calls a job command only when it says no printer is
-connected. On the Bambu Lab H2D 0.4 nozzle (two extruders) it checks four things. `settings_set` validates a whole
-call before any variant switch or flow-type pick. A variant switch asks about unsaved printer changes unless
-`reset_all` is given. A plate's `filament_map_mode` and `filament_map` round-trip through `plate_set_settings` and
-`plate_get_settings`. The second extruder's `nozzle_volume_type` can be set. On the A1 mini, a flow type that its 0.2
-nozzle preset doesn't offer is refused. On the Eryone ER20, `extruders_count` 2 gives two extruders. The H2D, the A1
-mini and the ER20 are the subject, not a default: their extruders, nozzle variants and nozzle cards are what the
-checks read. The X1 Carbon is chosen for what the folder may keep, not for a behaviour of its own (see **Starts
-from**).
+**Tests:** Printers other than the default one, in six parts on the job's app, each from `start()` on its printer. On
+the Bambu Lab X1 Carbon 0.4 nozzle, `printer_status`, `print_pause`, `print_resume` and `print_stop` with no printer
+connected: the test reads `printer_status` first and calls a job command only when it says no printer is connected. On
+the Bambu Lab H2D 0.4 nozzle (two extruders) it checks six things. `settings_set` validates a whole call before any
+variant switch or flow-type pick. A variant switch asks about unsaved printer changes unless `reset_all` is given. A
+plate's `filament_map_mode` and `filament_map` round-trip through `plate_set_settings` and `plate_get_settings`. The
+second extruder's `nozzle_volume_type` can be set, and a user preset based on the H2D's remembers its own, also when
+saved with Detach, brings its flushing volumes, also when Compare presets transfers a setting to it, keeps one set by
+hand, also when the presets reload during a G-code preview, and leaves a plate that still slices after an undo or when
+uninstalling the H2D selects the preset. A printer created in the Create Printer dialog brings Standard's flushing
+volumes and a plate that slices. An undo on one plate keeps the slice of another. On the Bambu Lab H2C, a
+Hybrid extruder and a Standard preset each get their own flushing volumes, and confirming the nozzle count dialog as it
+opened keeps them. On the Snapmaker U1, a new project that drops a preset with fewer extruders brings back the U1's
+flow types. On the A1 mini, a flow type that its 0.2 nozzle preset doesn't offer is refused. On the Eryone ER20,
+`extruders_count` 2 gives two extruders. The H2D, the H2C, the U1, the A1 mini and the ER20 are the subject, not a
+default: their extruders, nozzle variants and nozzle cards are what the checks read. The X1 Carbon is chosen for what
+the folder may keep, not for a behaviour of its own (see **Starts from**).
 
 The refusals of `settings_set` on a printer each stand for one check of `Tools/PresetTools.cpp`, all made before
 anything changes:
@@ -57,23 +63,29 @@ printer. Measured on the X1 Carbon with that Orca machine stored, and in the app
 its two machines stored: `{"connected": false}`. The guard stays, since a person's own folder may hold a bound
 printer.
 
-The H2D part starts from `start()` on `Bambu Lab H2D 0.4 nozzle`, `0.20mm Standard @BBL H2D` and two slots of
-`Bambu PLA Basic @BBL H2D`, two filaments for two extruders; the ER20 part from `start()` on `Eryone ER20 0.4
-nozzle`, `0.20mm Standard @Eryone ER20` and `Generic PLA @System`. `checks.PRINTERS` does not list these two, so the
-test installs each first, after `project_new`, with `printer_install` (`{vendor: "BBL", model: "Bambu Lab H2D",
-nozzles: ["0.4"]}`, `{vendor: "Eryone", model: "Eryone ER20", nozzles: ["0.4"]}`) when `preset_list` does not list
-it installed. The conf remembers each printer preset's nozzle flow types (`nozzle_volume_types`), which a variant
-switch restores, and the test leaves High Flow on the H2D's second extruder, so before its checks it sets
-`Standard,Standard` on the 0.6 nozzle preset and then on the 0.4 (`settings_set {nozzle_diameter,
-nozzle_volume_type}`) and checks the printer and flow types are `Bambu Lab H2D 0.4 nozzle` and `Standard,Standard`.
-Measured: a second run on one folder without this started from `Standard,High Flow`. The A1 mini is selected by
-`preset_select`, discarding changes: the BBL vendor's presets are loaded, so it needs no install.
+The H2D part starts from `start()` on `Bambu Lab H2D 0.4 nozzle`, `0.20mm Standard @BBL H2D` and two slots of `Bambu
+PLA Basic @BBL H2D`, two filaments for two extruders, black and white, which High Flow flushes with other volumes than
+Standard does; the H2C part the same on the H2C's presets of these names; the U1 part from `start()` on `Snapmaker U1
+(0.4 nozzle)`, `0.20 Standard @Snapmaker U1 (0.4 nozzle)` and `Snapmaker PLA SnapSpeed @U1`; the ER20 part from
+`start()` on `Eryone ER20 0.4 nozzle`, `0.20mm Standard @Eryone ER20` and `Generic PLA @System`. `checks.PRINTERS` does
+not list these four, so the test installs each first, after `project_new`, with `printer_install` (`{vendor: "BBL",
+model: "Bambu Lab H2D", nozzles: ["0.4"]}`, the same for the H2C, `{vendor: "Snapmaker", model: "Snapmaker U1", nozzles:
+["0.4"]}`, `{vendor: "Eryone", model: "Eryone ER20", nozzles: ["0.4"]}`) when `preset_list` does not list it installed.
+The conf remembers each printer preset's nozzle flow types (`nozzle_volume_types`), which a variant switch restores,
+and the test leaves High Flow on the 0.6 preset's second extruder, so before its checks it sets `Standard,Standard` on
+the 0.6 nozzle preset and then on the 0.4 (`settings_set {nozzle_diameter, nozzle_volume_type}`) and checks the printer
+and flow types are `Bambu Lab H2D 0.4 nozzle` and `Standard,Standard`. Measured: a second run on one folder without
+this started from `Standard,High Flow`. The A1 mini is selected by `preset_select`, discarding changes: the BBL
+vendor's presets are loaded, so it needs no install.
 
-**Leaves:** The X1 Carbon, the H2D 0.4 and the ER20 0.4 installed: the BBL and Eryone vendors' profiles, the
-H2D's default filaments that `printer_install` installs with it, and each printer's presets remembered in the conf.
-The ER20 is selected, with one extruder. The conf's `nozzle_volume_types` holds `Standard,High Flow` for the H2D
-0.4 and 0.6 nozzle presets. The A1 mini was selected once and is not installed: `preset_select` adds it to no model
-list. An empty project. The next test's `start()` selects its own printer. Nothing is sent, and no printer is bound.
+**Leaves:** The X1 Carbon, the H2D 0.4, the H2C 0.4, the U1 0.4 and the ER20 0.4 installed: the BBL, Snapmaker and
+Eryone vendors' profiles, the default filaments that `printer_install` installs with the H2D, the H2C and the U1, and
+each printer's presets remembered in the conf. The ER20 is selected, with one extruder. The conf's
+`nozzle_volume_types` holds `Standard,High Flow` for the H2D 0.6 nozzle preset and for the dropped `MCP H2D High Flow`,
+`MCP H2D In Project`, `MCP H2D Detached` and `A MCP H2D High Flow`, `Standard,Standard` for the H2D 0.4 and the dropped
+`MCP H2C Hybrid`, and High Flow on all four extruders for the U1 0.4 and the dropped `MCP U1 In Project`. The A1 mini
+was selected once and is not installed: `preset_select` adds it to no model list. An empty project. The next test's
+`start()` selects its own printer. Nothing is sent, and no printer is bound.
 
 **Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception, which fails its part's scenario and
 lets the next part run.
@@ -101,6 +113,63 @@ lets the next part run.
   `Standard,Standard`. Setting index 1 gives `Standard,High Flow` in the reply's `applied` and on read-back. `TPU
   High Flow` on extruder 1 is refused naming "extruder 1 offers" and "not TPU High Flow", and `extruders_count` 3
   naming "single extruder multimaterial".
+- Flow types per preset (H2D): with `Standard,High Flow` set, `preset_save` makes the user preset `MCP H2D High Flow`,
+  which reads `Standard,High Flow`. The H2D 0.4, selected again and set to `Standard,Standard`, reads that. Then
+  selecting the user preset reads `Standard,High Flow`, though both have the same base preset. `preset_delete` of the
+  user preset selects the H2D 0.4, which reads `Standard,Standard`.
+- Flushing volumes (H2D): with a cube in the second filament, so that a switch keeps the project's filaments, the
+  `flush_volumes_matrix` of `filament_list` is read after `Standard,High Flow` and after `Standard,Standard` is picked
+  on the H2D 0.4. The two must differ. A new `MCP H2D High Flow` is set to `Standard,High Flow`. Selecting the H2D 0.4
+  gives the second matrix, selecting the user preset the first, and `preset_delete` of it the second again.
+  `preset_save` with `inside_project` makes `MCP H2D In Project`, which set to `Standard,High Flow` gives the first.
+  `project_new` drops it: the printer and flow types read as at the start, and the matrix is the second.
+- Flushing volumes set by hand (H2D): on the empty plate, so that a switch loads the volumes remembered for the printer,
+  a new `MCP H2D High Flow` is set to `Standard,High Flow` and `filament_set_flushing` sets the volume from the first
+  filament to the second on extruder 2 to 333. The H2D 0.4, selected, has another matrix. Selecting the user preset
+  again gives the matrix with the 333.
+- Flushing volumes after a transfer (H2D): on the empty plate, with `printable_height` set to 300 and saved in a new `MCP
+  H2D High Flow`, which is set to `Standard,High Flow`. The Compare presets dialog, opened with its button in the
+  sidebar, gets the H2D 0.4 as the right printer preset and the transfer from left to right ticked, and Transfer is
+  pressed. The H2D 0.4 is then selected with `Standard,Standard`, a `printable_height` of 300 and the matrix it had.
+- Flushing volumes after a project (H2D): a new `MCP H2D High Flow` on `Standard,Standard` is saved in a project with a
+  cube, then set to `Standard,High Flow`, whose matrix is read. The project, opened, reads `Standard,Standard`. After
+  `project_new`, the H2D 0.4 and then the user preset are selected. It reads `Standard,High Flow` and the same matrix
+  as before the project was opened.
+- Undo after a switch (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. A new `MCP H2D
+  High Flow` is set to `Standard,High Flow`, a second cube is added, and the H2D 0.4 is selected. `undo` of the project
+  leaves the first cube only, and the flow types read `Standard,Standard`. `plate_slice` must leave the plate `sliced`
+  in `plate_list`: slicing fails when the plate still stores High Flow for the second filament.
+- Undo with another plate sliced (H2D): with `High Flow,High Flow` set, two plates with a cube each, both printing the
+  first filament. The second plate's `filament_map` icon opens the filament grouping dialog, answered with Custom and
+  OK, and `filament_map_mode` reads `Manual`. The dialog stores Standard for the filament the plate doesn't use. Both
+  plates are sliced. A cube added on the first plate and undone leaves the first plate unsliced and the second `sliced`.
+- Detach (H2D): with `Standard,High Flow` set and Developer mode on for the save, `preset_save` with `detach` makes
+  `MCP H2D Detached`, which reads `Standard,High Flow`.
+- Flushing volumes with fewer extruders (H2D): with a cube in the second filament and the volume from the first filament
+  to the second on extruder 1 set to 333, the X1 Carbon is selected. It reads `Standard` and the H2D's first four
+  volumes, the 333 among them.
+- Flushing volumes after a G-code preview (H2D): the G-code of a cube sliced with `Standard,Standard` is exported. On a
+  new `MCP H2D High Flow` set to `Standard,High Flow`, the volume from the first filament to the second on extruder 2 is
+  set to 333. The opened G-code reads the H2D 0.4 and `Standard,Standard`. `printer_uninstall` of the X1 Carbon selects
+  the user preset again, with `Standard,High Flow` and the matrix with the 333. The X1 Carbon is installed again.
+- Uninstalling the selected printer (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. A
+  new `A MCP H2D High Flow`, named to come first in the list, is set to `Standard,High Flow`, whose matrix is read, and
+  the H2D 0.4, selected again, must have another. `printer_uninstall` of the H2D selects the user preset, which reads
+  `Standard,High Flow` and its own matrix, and `plate_slice` leaves the plate `sliced`. The H2D is installed again.
+- Creating a printer (H2D): a cube in the second filament, on a plate grouped `Manual` with `[1, 2]`. The matrix is read
+  on `Standard,Standard`, and `Standard,High Flow`, set next, must give another. The Create Printer dialog, opened from
+  the sidebar's printer list, gets Create Nozzle for Existing Printer, the H2D and 0.3 mm, then the vendor BBL, one
+  filament and one process, and Create. The created `Bambu Lab H2D 0.3 nozzle` is selected and reads
+  `Standard,Standard` and the first matrix, and `plate_slice` leaves the plate `sliced`: slicing fails when the plate
+  still stores High Flow for the second filament. The three presets created are deleted.
+- Hybrid (H2C): on `MCP H2C Hybrid`, saved with `Standard,Standard`, `Standard,High Flow` must give another matrix than
+  `Standard,Standard`, and `Standard,Hybrid`, picked next, the same one: the nozzle counts then hold High Flow only. The
+  nozzle count dialog, opened with the edit button on the Right Nozzle card and answered with Confirm as it opened,
+  leaves the matrix as it is. With a cube in the second filament, selecting the H2C 0.4 gives the first matrix with
+  `Standard,Standard`, and selecting the user preset again the second with `Standard,Hybrid`.
+- Fewer extruders in a project preset (U1): with High Flow on all four extruders, `preset_save` with `inside_project`
+  makes `MCP U1 In Project`, saved again with `extruders_count` 3, and `nozzle_diameter` reads `0.4,0.4,0.4`.
+  `project_new` drops it, and the U1 0.4 reads High Flow on all four.
 - A1 mini: the printer and flow type read `("Bambu Lab A1 mini 0.4 nozzle", "Standard")` before and after a switch
   to 0.2 with a flow type, which is refused naming "extruder 1" and "no nozzle flow type to pick".
 - ER20: `start()` returns its presets as written above. `nozzle_diameter` is `0.4` before, `0.4,0.4` with the two
@@ -117,6 +186,11 @@ lets the next part run.
 - The unsaved-changes dialog is answered with Discard without checking which dialog it is. The `printable_height`
   of 300 that made the change is never read back.
 - On the ER20, only `nozzle_diameter` is read back; no other per-extruder key is.
+- A Hybrid extruder's nozzle counts and the plates' stored flow types after a switch to another printer: the
+  first are unit cases, and the second needs slices on two printers.
+- The flow types after signing in or out, or the preset sync, removes the selected printer preset: it needs an account.
+- The switch to an existing preset that the Create Printer dialog offers, which goes through the same
+  `Tab::select_preset()` as `preset_select`.
 - Clean-up calls have no check of their own: the 0.4 restore at the end of the unsaved-changes steps, and the H2D's
   `reset_all`, which leaves the flow types: they are the sidebar's picks, remembered per printer preset, not changes
   of the preset.
@@ -545,6 +619,110 @@ check below passes.
 
 **Strength:** Strong — row states, progress, the file name, the print flag and the exported steps are checked
 exactly against an independent stub, and each refusal by its code with the uploads and dialogs read back.
+
+## `test_printer_job_error`
+`test_printer_job_error.py` · Python
+
+**Tests:** Ordinary print-job error delivery through the real "Send print job" dialog and its
+PrintJob worker, with a side-loaded permission-free fake printer-agent plugin and no real printer,
+on a fresh private data folder of its own (`launch: own`, started with `checks.launched()`). The
+fake agent supplies connection, version and a full status push through its local transport, then
+its real `start_local_print` call on the PrintJob worker reports `PrintingStageERROR` with code
+`-7033` and marker `fixture-worker-error` and returns `-7033`, so the real PrintJob fails and the
+same capability records `PrintJobFinished` with `source` `print_job`, code `Error` and message
+`failed`. The test checks the failed state, clicks the dialog's real `Check the reason` control and
+reads the on-screen code and marker, then closes the dialog separately and awaits the blocked
+`print_start` job. The fake transport opens no socket, resolves no host and makes no network call.
+
+**Starts from:** A fresh private folder created for this test and passed as `--datadir` to
+`checks.launched()`, never a job's shared folder and never the user's default data folder; a guard
+requires `app_state.config_folder` to equal that folder before any action. It is seeded with
+`Bambu Lab X1 Carbon 0.4 nozzle`, `0.20mm Standard @BBL X1C` and `Bambu PLA Basic @BBL X1C`.
+Before launch the test side-loads the fake printer-agent plugin into
+`orca_plugins`: its `.install_state.json` is enabled, the capability is on, and the test reads that
+file directly to require no `permissions` grants (the plugin declares none). The fake capability's
+`AgentInfo` is id `mcp-job-error-agent`, name `MCP Job Error Agent`, version `1.0.0`. In the
+isolated config `use_printer_agents` is true, the selected printer preset's `printer_agent` is
+`mcp-job-error-agent`, and one fake LAN machine record is scoped to that agent: name
+`MCP Test LAN Printer`, device id `MCPFIXTURE01`, address `192.0.2.1`, printer type `BL-P001`,
+with a fake access code. Its local transport reports connected, answers `get_version` with module `ota`
+version `01.00.00.00`, and sends one full `push_status` (`msg` 0, `printer_type` `BL-P001`, device
+type 1 FDM, `gcode_state` `IDLE`, `sdcard` true) through the local-message callback. Its
+preliminary `start_send_gcode_to_sdcard` check (the `verify_job` upload) returns 0; its
+`start_local_print` runs on the PrintJob worker, not the UI thread, calls
+`update_fn(PrintingStageERROR, -7033, "fixture-worker-error")`, and returns `-7033`. A local cube
+is imported and sliced.
+
+**Leaves:** Nothing outside its own temporary folder: the fake plugin, its install state, conf,
+fake local machine record, sliced project and logs are only there, and `checks.launched()` stops
+the private app on every path out; the folder is deleted after it stops unless `--datadir` names
+it. The user's data folder, stored machines and connections are never read or written. No real
+printer is used, and the fake transport performs no network I/O.
+
+**Decides by:** Exits 1 when a check prints FAIL, when its launch or setup fails, or on an uncaught
+exception. Waits are `until()` for up to 30 s unless the launch takes longer.
+- Folder, plugin and setup: `app_state.config_folder` equals the fresh folder; the
+  `.install_state.json` has no `permissions`; `plugin_list` lists the plugin enabled with status
+  `Activated` (only enabled/status is read from it); no permission prompt is open
+  (`app_state.dialogs`); `preferences_get {keys: ["use_printer_agents"]}` reads true;
+  `settings_get {type: "printer", keys: ["printer_agent"], include_meta: false}` has the item value
+  `mcp-job-error-agent`; `app_state.presets` is the X1 Carbon preset, process and filament written
+  above.
+- On Windows, the test reads the app-saved configuration despite its trailing checksum and verifies the fake LAN machine record.
+- Fake transport readiness: its log records connect, the `get_version` response with module `ota`
+  version `01.00.00.00`, and the full `push_status` (`msg` 0, `printer_type` `BL-P001`, device type
+  1, `gcode_state` `IDLE`, `sdcard` true). Independently, `printer_status` reads `connected` true,
+  `name` `MCP Test LAN Printer`, `model` `Bambu Lab X1 Carbon`, `printer_type` `BL-P001`, `online`
+  true, `state` `IDLE` and `error_code` 0.
+- Slice and dialog: `plate_slice` on plate 0 returns `outcome` `ok`, and `plate_list` independently
+  reads exactly one plate, current, at index 0, with `objects` 1 and `sliced` true. `print_start
+  {plates: 0}` replies `blocked_by_dialog` with its job, and `app_state.dialogs` lists "Send print
+  job". Within 30 s the dialog's `widget_list` lists its Send control enabled; only then does the
+  test click it with `widget_click`.
+- Worker call and job failure: after the click, the fake agent's log shows the `verify_job`
+  preliminary check returned 0 and `start_local_print` ran on a thread other than the UI thread,
+  passed `PrintingStageERROR`, `-7033` and `fixture-worker-error` to `update_fn`, and returned
+  `-7033`. The same capability's lifecycle record holds `PrintJobFinished` with `device_id`
+  `MCPFIXTURE01`, `source` `print_job`, code `Error` and message `failed`. A non-negative result, a
+  missing or UI-thread `start_local_print`, or a missing or different lifecycle record fails; MCP
+  job idleness alone is not treated as the worker finishing.
+- Before the click: the dialog's `widget_list` does not contain `-7033` or `fixture-worker-error`;
+  it lists the real `Check the reason` control and no "Send complete" or success notice.
+- Check the reason: `widget_click` on the real control labelled "Check the reason" inside "Send
+  print job" is accepted; within 30 s the dialog's `widget_list` lists the error panel's `Error
+  code` row with the exact code `-7033` and its extra-info row with the exact marker
+  `fixture-worker-error`. The test injects no UI event and mocks no dialog; an error panel visible
+  before the click, or text appearing without the click, fails.
+- Close and job end: the status bar's Cancel returns to preparation without closing the dialog, so
+  it is not used for teardown. The test closes the dialog separately with
+  `dialog_answer {button: "close", dialog: {title: "Send print job"}}`, checks `app_state.dialogs`
+  becomes empty, and awaits the blocked `print_start` job with `app_wait {for: "job"}` until it
+  ends without error. `checks.launched()` then stops the private app.
+- Isolation: the test's own folder is the only one it writes, the launch guard fails before any app
+  call if `config_folder` is not that folder, and the fake transport's log records only the
+  expected local calls and no network or real printer operation.
+- On macOS, the standalone --selfcheck-safety verifies portable-data exclusion using a realistic app-bundle executable path.
+
+**Not checked:**
+- Real hardware or a physical printer: its connection, status, storage and responses.
+- Transport or network errors (FTP, MQTT, HTTP, timeouts, disconnects, TLS/certificates), the
+  content of the `verify_job` upload, and network behavior outside the fake transport.
+- Calibration jobs and their per-wizard error routing, cancellation while a send or print runs,
+  and any other job stage or error code.
+- The error panel's description text, localization and any other error field: only the code
+  `-7033` and marker `fixture-worker-error` are checked.
+- How the app stops, whether it terminates forcibly or disconnects, and crash-free shutdown:
+  `checks.launched()` stops it on every path and those details are not asserted.
+- General printer-agent correctness beyond the one fake capability path: discovery, binding,
+  cloud operations, commands, camera, filament sync, `start_print`,
+  `start_local_print_with_record`, storage selection, and how a real agent implements them.
+- That the fake plugin's behavior or wording matches any shipped printer agent.
+
+**Strength:** Strong — the real Print dialog, PrintJob worker, error callback, lifecycle event,
+on-screen error code and marker, separate close and blocked `print_start` job end are checked by
+exact values and ordering, with controls that the error panel is hidden before the real
+`Check the reason` click and that the fake agent returns `-7033`; it covers one fake LAN error path
+with no real printer.
 
 ## `test_web_ui`
 `test_web_ui.py` · Python

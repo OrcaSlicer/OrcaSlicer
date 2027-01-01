@@ -20,8 +20,10 @@
 #include <limits>
 
 #include "../ClipperUtils.hpp"
+#include "../Flow.hpp"
 #include "../Geometry.hpp"
 #include "../Layer.hpp"
+#include "../LocalesUtils.hpp"
 #include "../Print.hpp"
 #include "../PrintConfig.hpp"
 #include "../Surface.hpp"
@@ -137,6 +139,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
         
         int    repeats         = 0;                     // metacommand repeats counter
         bool   cyclic_repeats  = false;
+        bool   has_end_value   = false;                 // the instruction sets an absolute end value, as in "90A220"
         int    divider_steps   = 0;                     // the number of steps of the divisor
         
         double angle_start     = 0.;                    // the initial position of the angle for the current range
@@ -171,10 +174,20 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
         line_width = line_width ? line_width : object->config().line_width;
 
+        // The distance between infill lines, or between the groups of lines of a multiline infill.
+        auto line_distance = [&]() {
+            return Flow::rounded_rectangle_extrusion_spacing(float(line_width), float(object->config().layer_height.value)) / density_start;
+        };
+
+        // The lines that share the density of the d-mark.
+        auto shared_lines = [](double lines) { return lines > 0. ? lines : 1.; };
+
         auto update_values = [&](bool has_repeats) {
             angle_start     += angle_add;
             shift_start     += rotate_point_CW(fixed_infill_angle, shift_add) + rotate_point_CW(fixed_infill_angle + angle_start, shift_dir);
             density_start   += density_add;
+            if (density_form >= 2) // d-mark: the total density stays the same
+                density_start *= shared_lines(multiline_start) / shared_lines(multiline_start + multiline_add);
             multiline_start += multiline_add;
             if (density_form != 1)
                 multiline_last += multiline_add;
@@ -188,6 +201,16 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             }
         };
 
+        // The first absolute value of an instruction is the start of its range, a later one is the end.
+        auto set_absolute = [&](bool &is_set, double value, double &start, double &add) {
+            if (is_set) {
+                add           = value - start;
+                has_end_value = true;
+            } else
+                start = value;
+            is_set = true;
+        };
+
         auto update_multiline = [&](int multiline_round, double multiline_value) {
             return (!multiline_round) ? round(multiline_value) : ((multiline_round > 0) ? ceil(multiline_value) : floor(multiline_value));
         };
@@ -196,7 +219,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             fill_z = object->get_layer(i)->print_z;
             if (limit_fill_z <= object->get_layer(i)->bottom_z() + EPSILON) {
                 if (repeats-- > 0) { // if repeats >0 then restore parameters for new iteration
-                    if (cyclic_repeats)
+                    if (cyclic_repeats && !has_end_value)
                         update_values(true);
                     if (divider_steps) {
                         start_fill_z = limit_fill_z;
@@ -220,6 +243,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                         if (stop[t] < 2) {    // validate only non-dumb commands
                             is_negative   = false;
+                            has_end_value = false;
 
      
                             Vec2d shift_abs(0., 0.);        // absolute XY-position accumulator
@@ -227,6 +251,10 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                             Vec2d shift_rel(0., 0.);        // relative shift accumulator
                             Vec2d shift_rel2(0., 0.);       // relative shift accumulator for infill vector
                             bool has_abs_shift = false;     // has set of absolute XY-position
+
+                            // Which absolute values the instruction has already set
+                            bool has_abs_X = false, has_abs_Y = false, has_abs_x = false, has_abs_y = false;
+                            bool has_abs_angle = false, has_abs_density = false, has_abs_multiline = false;
 
                             for (;;) {
                                 bool   is_abs_shift      = false;
@@ -254,15 +282,15 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                                     if (cs[0] == '_') { // get value
                                         cs++;
-                                        shift_value = -strtod(cs, &cs);
+                                        shift_value = -strtod_decimal_point(cs, &cs);
                                     } else
-                                        shift_value = strtod(cs, &cs);
+                                        shift_value = strtod_decimal_point(cs, &cs);
 
                                     if (cs[0] == ':') { // fractional
                                         if (shift_value == 0.)
                                             shift_value = 1.;
                                         cs++;
-                                        double shift_frac = strtod(cs, &cs);
+                                        double shift_frac = strtod_decimal_point(cs, &cs);
                                         if (shift_frac == 0.)
                                             shift_frac = 1.;
                                         shift_value /= shift_frac;
@@ -272,7 +300,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         shift_value *= line_width;
                                         cs++;
                                     } else if (cs[0] == '@') { // value in number of standard lines counted with infill density
-                                        shift_value *= line_width / density_start - line_width * (1 - 1 / multiline_start);
+                                        shift_value *= line_distance();
                                         cs++;
                                     } else if (cs[0] == '%') { // value in the percents of model height
                                         shift_value *= (object->height() - print_z_offset) * 1e-8;
@@ -298,9 +326,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                                     if (zone_mark == 'X') { // get X shift
                                         if (is_abs_shift) {
-                                            shift_abs[0] += shift_value;
+                                            set_absolute(has_abs_X, shift_value, shift_abs[0], shift_rel[0]);
                                             if (y_sign)
-                                                shift_abs[1] += shift_value * y_sign;
+                                                set_absolute(has_abs_Y, shift_value * y_sign, shift_abs[1], shift_rel[1]);
                                         } else {
                                             shift_rel[0] += shift_value;
                                             if (y_sign)
@@ -308,9 +336,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
                                     } else if (zone_mark == 'x') { // get relative X shift
                                         if (is_abs_shift) {
-                                            shift_abs2[0] += shift_value;
+                                            set_absolute(has_abs_x, shift_value, shift_abs2[0], shift_rel2[0]);
                                             if (y_sign)
-                                                shift_abs2[1] += shift_value * y_sign;
+                                                set_absolute(has_abs_y, shift_value * y_sign, shift_abs2[1], shift_rel2[1]);
                                         } else {
                                             shift_rel2[0] += shift_value;
                                             if (y_sign)
@@ -318,12 +346,12 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
                                     } else if (zone_mark == 'Y') { // get Y shift
                                         if (is_abs_shift)
-                                            shift_abs[1] += shift_value;
+                                            set_absolute(has_abs_Y, shift_value, shift_abs[1], shift_rel[1]);
                                         else
                                             shift_rel[1] += shift_value;
                                     } else if (zone_mark == 'y') { // get relative Y shift
                                         if (is_abs_shift)
-                                            shift_abs2[1] += shift_value;
+                                            set_absolute(has_abs_y, shift_value, shift_abs2[1], shift_rel2[1]);
                                         else
                                             shift_rel2[1] += shift_value;
                                     }
@@ -336,7 +364,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                     cs++;
                                     bool is_abs_density = is_absolute(cs);  // absolute/relative
                                     char* end;
-                                    double density_value(strtod(cs, &end)); // read density parameter
+                                    double density_value(strtod_decimal_point(cs, &end)); // read density parameter
                                     bool density_empty = (end == cs);
                                     cs = end;
 
@@ -368,7 +396,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                       
                                         // reinput density value
                                         is_abs_density   = is_absolute(cs); // absolute/relative
-                                        density_value    = strtod(cs, &end);
+                                        density_value    = strtod_decimal_point(cs, &end);
                                         density_empty    = (end == cs);
                                         cs = end;
                                         
@@ -380,7 +408,14 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
 
                                         if (!multiline_empty) { // only multiline is set
+                                            if (is_abs_multiline && has_abs_multiline) { // the end value, as a step from the start
+                                                is_abs_multiline = false;
+                                                has_end_value    = true;
+                                                multiline_value -= multiline_start;
+                                                multiline_add    = 0.;
+                                            }
                                             if (is_abs_multiline) { // if absolute
+                                                has_abs_multiline = true;
                                                 if (zone_mark == 'D') {
                                                     if (multiline_round)
                                                         multiline_value = update_multiline(multiline_round, multiline_value);
@@ -411,9 +446,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                             multiline_start = update_multiline(multiline_round, multiline_start);
                                         if (is_abs_density) {
                                             if (zone_mark == 'D') {
-                                                density_start = density_value;
+                                                set_absolute(has_abs_density, density_value, density_start, density_add);
                                             } else // zone_mark == 'd'
-                                                density_start = density_value / multiline_start;
+                                                set_absolute(has_abs_density, density_value / multiline_start, density_start, density_add);
                                         } else { // if relative density
                                             if (zone_mark == 'D') {
                                                 density_add += density_value;
@@ -422,6 +457,8 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
                                     }
 
+                                } else if (cs[0] == '.' && (cs[1] < '0' || cs[1] > '9')) { // a decimal point without digits
+                                    cs++;
                                 } else if (angle_string.find(cs[0]) != std::string::npos) { // [A-zone] 
                                     if (cs[0] == 'A') // Angle mark (Optional)
                                         cs++;
@@ -431,9 +468,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                                     if (cs[0] == '_') { // negative shift
                                         cs++;
-                                        angle_value = -strtod(cs, &cs); // read negative absolute angle parameter
+                                        angle_value = -strtod_decimal_point(cs, &cs); // read negative absolute angle parameter
                                     } else
-                                        angle_value = strtod(cs, &cs);  // read absolute angle parameter
+                                        angle_value = strtod_decimal_point(cs, &cs);  // read absolute angle parameter
 
                                     if (!angle_value && (cs[0] == '+' || cs[0] == '-')) // remove single sign
                                         cs++;
@@ -442,7 +479,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         if (angle_value == 0.)
                                             angle_value = 1.;
                                         cs++;
-                                        double angle_frac = strtod(cs, &cs);
+                                        double angle_frac = strtod_decimal_point(cs, &cs);
                                         if (angle_frac == 0.)
                                             angle_frac = 1.;
                                         angle_value *= 180 / angle_frac;
@@ -454,7 +491,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                     }
                                     angle_value = Geometry::deg2rad(angle_value);
                                     if (is_abs_angle)
-                                        angle_start = angle_value;
+                                        set_absolute(has_abs_angle, angle_value, angle_start, angle_add);
                                     else
                                         angle_add += angle_value;
                                 } else
@@ -463,10 +500,10 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
                             // [XY-zone] final processing
                             if (has_abs_shift)  // the absolute value has changed
-                                shift_start = shift_abs + rotate_point_CW(angle_start, shift_abs2);
+                                shift_start = rotate_point_CW(fixed_infill_angle, shift_abs + rotate_point_CW(angle_start, shift_abs2));
 
                             shift_add += shift_rel;
-                            shift_dir += rotate_point_CW(angle_start, shift_rel2);
+                            shift_dir += shift_rel2; // turned by the angle of the layer when it is used
 
                             repeats       = 1;
                             divider_steps = 0.;
@@ -492,12 +529,12 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                 if (fill_form != std::string::npos)
                                     cs++;
                                 is_negative = (cs[0] == '-'); // negative parameter
-                                height_value = abs(strtod(cs, &cs));
+                                height_value = std::fabs(strtod_decimal_point(cs, &cs));
                                 if (cs[0] == ':') { // fractional
                                     if (height_value == 0.)
                                         height_value = 1.;
                                     cs++;
-                                    double height_frac = strtod(cs, &cs);
+                                    double height_frac = strtod_decimal_point(cs, &cs);
                                     if (height_frac == 0.)
                                         height_frac = 1.;
                                     height_value /= height_frac;
@@ -547,7 +584,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                             limit_fill_z = start_fill_z + height_value * line_width;
                                             cs++;
                                         } else if (cs[0] == '@') { // value in number of standard lines counted with infill density
-                                            limit_fill_z = start_fill_z + height_value * line_width / density_start - line_width * (1 - 1 / multiline_start);
+                                            limit_fill_z = start_fill_z + height_value * line_distance();
                                             cs++;
                                         } else if (cs[0] == 'c') { // value in centimeters
                                             limit_fill_z = start_fill_z + height_value * 10.;
@@ -644,9 +681,9 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             params.density /= multiline_current;
             multiline_param = round(multiline_last);
         } else if (density_form == 2) 
-            params.density /= std::max(multiline_param, 1.);
+            params.density *= shared_lines(multiline_start) / std::max(multiline_param, 1.);
         else if (density_form == 3)
-            params.density /= multiline_current;
+            params.density *= shared_lines(multiline_start) / multiline_current;
 
         // Make sure that the resulting density is within the range of EPSILON to 100%.
         // Values outside this range will be produced within these limits.
@@ -1195,9 +1232,15 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
         polygons_rotate(filled_area, aligning_angle);
         BoundingBox bb = get_extents(filled_area);
 
+        // The opening below removes anything narrower than this, and without an inner area there is nothing to reconstruct.
+        if (std::min(bb.size().x(), bb.size().y()) < 4 * scaled_spacing - SCALED_EPSILON)
+            return;
+
         Polygons inner_area = intersection(filled_area, opening(filled_area, 2 * scaled_spacing, 3 * scaled_spacing));
 
         inner_area = shrink(inner_area, scaled_spacing * 0.5 - scaled<double>(fill.params.overlap));
+        if (inner_area.empty())
+            return;
 
         AABBTreeLines::LinesDistancer<Line> area_walls{to_lines(inner_area)};
 
@@ -1332,8 +1375,20 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
     ExPolygons normal_fill_areas_ex = union_safety_offset_ex(normal_fill_areas);
     ExPolygons narrow_fill_areas    = diff_ex(fill.expolygons, normal_fill_areas_ex);
 
+    std::vector<BoundingBox> normal_fill_bboxes;
+    normal_fill_bboxes.reserve(normal_fill_areas_ex.size());
+    for (const ExPolygon &expolygon : normal_fill_areas_ex)
+        normal_fill_bboxes.emplace_back(get_extents(expolygon));
+
     // Merge very small areas that is smaller than a single line width to the normal infill if they touches
     for (auto iter = narrow_fill_areas.begin(); iter != narrow_fill_areas.end();) {
+        // An area with no normal infill within reach of the expansion below has nothing to merge into.
+        // The expansion grows a sharp corner by at most DefaultMiterLimit times its distance, which is less than the spacing.
+        const BoundingBox reach = get_extents(*iter).inflated(scaled_spacing);
+        if (std::none_of(normal_fill_bboxes.begin(), normal_fill_bboxes.end(), [&reach](const BoundingBox &bbox) { return bbox.overlap(reach); })) {
+            iter++;
+            continue;
+        }
         auto shrinked_expoly = offset_ex(*iter, -scaled_spacing * 0.5);
         if (shrinked_expoly.empty()) {
             // Too small! Check if it touches any normal infills
@@ -1342,6 +1397,7 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
             auto     touch_check              = intersection_ex(normal_fill_area_clipped, expanede_exploy);
             if (!touch_check.empty()) {
                 normal_fill_areas_ex.emplace_back(*iter);
+                normal_fill_bboxes.emplace_back(get_extents(*iter));
                 iter = narrow_fill_areas.erase(iter);
                 continue;
             }

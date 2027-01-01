@@ -89,18 +89,13 @@ void SegmentTemplate::shutdown()
     m_size_in_bytes_gpu = 0;
 }
 
-void SegmentTemplate::render(size_t count)
+void SegmentTemplate::render(size_t count) const
 {
     if (m_vao_id == 0 || m_vbo_id == 0 || m_ibo_id == 0 || count == 0)
         return;
 
-    int curr_vertex_array;
-    glsafe(glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &curr_vertex_array));
-
-    glsafe(glBindVertexArray(m_vao_id));
     glsafe(glDrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(INDEX_DATA.size()), GL_UNSIGNED_SHORT,
                                    nullptr, static_cast<GLsizei>(count)));
-    glsafe(glBindVertexArray(curr_vertex_array));
 }
 
 } // namespace libvgcode
