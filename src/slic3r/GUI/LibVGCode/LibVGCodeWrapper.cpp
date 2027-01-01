@@ -16,6 +16,7 @@
 #include <string>
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include <vector>
+#include <map>
 
 #include "libslic3r/libslic3r.h"
 #include "LibVGCodeWrapper.hpp"
