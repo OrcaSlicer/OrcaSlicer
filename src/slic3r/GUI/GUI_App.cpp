@@ -5505,7 +5505,20 @@ void GUI_App::import_model(wxWindow *parent, wxArrayString& input_files) const
         from_u8(app_config->get_last_dir()), "",
         file_wildcards(FT_MODEL), wxFD_OPEN | wxFD_MULTIPLE | wxFD_FILE_MUST_EXIST);
 
-    if (dialog.ShowModal() == wxID_OK)
+#ifdef __APPLE__
+    // The native open panel needs a standard paste: menu action. Orca's
+    // regular Paste command operates on models in the plater.
+    wxMenuBar* menu_bar = mainframe ? mainframe->GetMenuBar() : nullptr;
+    auto panel_edit_menu = std::make_unique<wxMenu>();
+    panel_edit_menu->Append(wxID_PASTE);
+    const bool inserted = menu_bar && menu_bar->Insert(1, panel_edit_menu.get(), _L_CONTEXT("Edit", "Menu"));
+#endif
+    const int result = dialog.ShowModal();
+#ifdef __APPLE__
+    if (inserted)
+        menu_bar->Remove(1);
+#endif
+    if (result == wxID_OK)
         dialog.GetPaths(input_files);
 }
 
