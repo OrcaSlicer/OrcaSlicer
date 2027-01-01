@@ -1113,9 +1113,37 @@ void AMSMaterialsSetting::on_clr_picker(wxMouseEvent &event)
 
 bool AMSMaterialsSetting::is_virtual_tray()
 {
-    if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID)
-        return true;
-    return false;
+    return obj && obj->is_vt_slot_id(std::to_string(ams_id));
+}
+
+std::optional<DevNozzle> AMSMaterialsSetting::slot_nozzle() const
+{
+    const DevNozzleSystem* nozzles = obj ? obj->GetNozzleSystem() : nullptr;
+    return nozzles ? nozzles->GetNozzleByBindSlot({ams_id, slot_id}) : std::nullopt;
+}
+
+std::string AMSMaterialsSetting::nozzle_diameter_str() const
+{
+    const std::optional<DevNozzle> hotend = slot_nozzle();
+    float diameter = hotend ? hotend->GetNozzleDiameter() : 0.0f;
+    if (diameter == 0.0f)
+        diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
+
+    // no nozzle is reported yet, so use the selected printer preset's
+    PresetBundle* preset_bundle = wxGetApp().preset_bundle;
+    if (diameter == 0.0f && preset_bundle) {
+        if (const ConfigOption* opt = preset_bundle->printers.get_selected_preset().config.option("nozzle_diameter")) {
+            const auto& nd = static_cast<const ConfigOptionFloats*>(opt)->values;
+            if (!nd.empty()) diameter = nd.size() > 1 ? nd[1] : nd[0];
+        }
+    }
+
+    std::ostringstream stream;
+    stream << std::fixed << std::setprecision(2) << diameter;
+    std::string str = stream.str();
+    if (str.back() == '0')
+        str.pop_back();
+    return str;
 }
 
 void AMSMaterialsSetting::update_widgets()
@@ -1319,22 +1347,7 @@ void AMSMaterialsSetting::Popup(wxString filament, wxString sn, wxString temp_mi
     // popup (a different printer, a different nozzle) would resolve to that printer's filament_id.
     map_filament_items.clear();
     PresetBundle *        preset_bundle = wxGetApp().preset_bundle;
-    std::ostringstream    stream;
-    // Defensive: this dialog is opened only from StatusPanel (BBL-only) today, so the fallback fires
-    // only during the brief BBL startup window before firmware reports nozzle info. Without this,
-    // the "0.0" lookup string returns an empty set and the filament dropdown goes blank.
-    float machine_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
-    if (machine_diameter == 0.0f && preset_bundle) {
-        const ConfigOption *opt = preset_bundle->printers.get_selected_preset().config.option("nozzle_diameter");
-        if (opt) {
-            const auto &nd = static_cast<const ConfigOptionFloats *>(opt)->values;
-            if (!nd.empty()) machine_diameter = nd.size() > 1 ? nd[1] : nd[0];
-        }
-    }
-    stream << std::fixed << std::setprecision(2) << machine_diameter;
-    std::string nozzle_diameter_str = stream.str();
-    if (!nozzle_diameter_str.empty() && nozzle_diameter_str.back() == '0')
-        nozzle_diameter_str.pop_back();
+    const std::string     nozzle_diameter_str = this->nozzle_diameter_str();
 
     if (preset_bundle) {
         BOOST_LOG_TRIVIAL(trace) << "system_preset_bundle filament number=" << preset_bundle->filaments.size();
@@ -1576,8 +1589,9 @@ int AMSMaterialsSetting::get_filament_variant_index(const Preset &filament, cons
     if (!printer)
         return 0;
     const int extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
+    const std::optional<DevNozzle> hotend = slot_nozzle();
     return PresetBundle::get_filament_variant_index(filament.config, printer->config, obj->get_preset_extruder_index(extruder_id),
-                                                    DevNozzle::ToNozzleVolumeType(obj->GetExtderSystem()->GetNozzleFlowType(extruder_id)));
+                                                    DevNozzle::ToNozzleVolumeType(hotend ? hotend->GetNozzleFlowType() : obj->GetExtderSystem()->GetNozzleFlowType(extruder_id)));
 }
 
 void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
@@ -1589,24 +1603,7 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
     const FilamentInfos* selected_info = selected_filament_info();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
     if (preset_bundle) {
-        std::ostringstream stream;
-        if (obj) {
-            // Defensive: this dialog is opened only from StatusPanel (BBL-only) today, so the fallback fires
-            // only during the brief BBL startup window before firmware reports nozzle info. Without this,
-            // the "0.0" lookup string returns an empty set and filament lookup yields no results.
-            float machine_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
-            if (machine_diameter == 0.0f) {
-                const ConfigOption *opt = preset_bundle->printers.get_selected_preset().config.option("nozzle_diameter");
-                if (opt) {
-                    const auto &nd = static_cast<const ConfigOptionFloats *>(opt)->values;
-                    if (!nd.empty()) machine_diameter = nd.size() > 1 ? nd[1] : nd[0];
-                }
-            }
-            stream << std::fixed << std::setprecision(2) << machine_diameter;
-        }
-        std::string nozzle_diameter_str = stream.str();
-        if (!nozzle_diameter_str.empty() && nozzle_diameter_str.back() == '0')
-            nozzle_diameter_str.pop_back();
+        const std::string nozzle_diameter_str = obj ? this->nozzle_diameter_str() : std::string();
         // Resolve the selection against the same list Popup() built the dropdown from, so the two
         // halves of the dialog cannot disagree about which filaments this machine can use.
         if (selected_info) {
@@ -1691,22 +1688,28 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
     m_pa_profile_items.clear();
     m_comboBox_cali_result->SetValue(wxEmptyString);
 
-    auto get_cali_index = [this](const std::string& str) -> int{
+    int extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
+    const std::optional<DevNozzle> hotend = slot_nozzle();
+
+    auto get_cali_index = [this, &hotend](const std::string& str) -> int{
         for (int i = 0; i < int(m_pa_profile_items.size()); ++i) {
+            // a profile saved for another rack hotend is never picked by its name
+            const int pos_id = m_pa_profile_items[i].nozzle_pos_id;
+            if (hotend && is_rack_nozzle_pos(pos_id) && hotend->GetAddrId() != pos_id - RACK_NOZZLE_POS_BASE)
+                continue;
             if (m_pa_profile_items[i].name == str)
                 return i;
         }
         return 0;
     };
 
-    int extruder_id = obj->get_extruder_id_by_ams_id(std::to_string(ams_id));
-    if (obj->is_nozzle_flow_type_supported() && (obj->GetExtderSystem()->GetNozzleFlowType(extruder_id) == NozzleFlowType::NONE_FLOWTYPE))
+    NozzleFlowType nozzle_flow_type = hotend ? hotend->GetNozzleFlowType() : obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
+    if (obj->is_nozzle_flow_type_supported() && nozzle_flow_type == NozzleFlowType::NONE_FLOWTYPE)
     {
         MessageDialog dlg(nullptr, _L("The nozzle flow is not set. Please set the nozzle flow rate before editing the filament.\n'Device -> Print parts'"), _L("Warning"), wxICON_WARNING | wxOK);
         dlg.ShowModal();
     }
 
-    NozzleFlowType nozzle_flow_type = obj->GetExtderSystem()->GetNozzleFlowType(extruder_id);
     NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
     if (nozzle_flow_type != NozzleFlowType::NONE_FLOWTYPE)
     {
@@ -1729,19 +1732,26 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         items.push_back(_L("Default"));
 
         m_input_k_val->GetTextCtrl()->SetValue(wxEmptyString);
-        std::vector<PACalibResult> cali_history = this->obj->pa_calib_tab;
+        // pa_calib_tab holds the rows of a single nozzle diameter, which can differ from this slot's hotend
+        std::vector<PACalibResult> cali_history = obj->pa_calib_tab;
+        if (hotend) {
+            const DevAmsTray* tray = is_virtual_tray() ? obj->get_vt_slot(std::to_string(ams_id)) :
+                                                         obj->GetFilaSystem()->GetAmsTray(std::to_string(ams_id), std::to_string(slot_id));
+            cali_history = CalibUtils::get_pa_calib_results_for_hotend(obj->pa_calib_tab_unfiltered, *hotend, tray ? tray->cali_idx : -1);
+        }
         for (auto cali_item : cali_history) {
             if (cali_item.filament_id == ams_filament_id) {
                 if (obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
                     continue;
                 }
-                items.push_back(from_u8(cali_item.name));
+                const bool on_rack = hotend && is_rack_nozzle_pos(cali_item.nozzle_pos_id);
+                items.push_back(on_rack ? wxString::Format("%d | %s", rack_hotend_number(cali_item.nozzle_pos_id), from_u8(cali_item.name)) : from_u8(cali_item.name));
                 m_pa_profile_items.push_back(cali_item);
             }
         }
 
         m_comboBox_cali_result->Set(items);
-        if (ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
+        if (is_virtual_tray()) {
             if (from_printer && (*from_printer == 1)) {
                 for (auto slot : obj->vt_slot) {
                     if (slot.id == std::to_string(ams_id))

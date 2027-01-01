@@ -43,6 +43,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <cmath>
 #include <algorithm>
+#include <iterator>
 #include <cassert>
 #include "libslic3r/calib.hpp"
 #include <wx/string.h>
@@ -1662,6 +1663,23 @@ int CalibUtils::get_selected_calib_idx(const std::vector<PACalibResult> &pa_cali
             return i;
     }
     return -1;
+}
+
+std::vector<PACalibResult> CalibUtils::get_pa_calib_results_for_hotend(const std::vector<PACalibResult> &pa_calib_values, const DevNozzle &hotend, int used_cali_idx)
+{
+    const float          diameter  = hotend.GetNozzleDiameter();
+    const NozzleFlowType flow_type = hotend.GetNozzleFlowType();
+
+    std::vector<PACalibResult> results;
+    std::copy_if(pa_calib_values.begin(), pa_calib_values.end(), std::back_inserter(results), [diameter, flow_type](const PACalibResult &result) {
+        return (diameter <= 0.0f || is_approx(result.nozzle_diameter, diameter)) &&
+               (flow_type == NozzleFlowType::NONE_FLOWTYPE || result.nozzle_volume_type == DevNozzle::ToNozzleVolumeType(flow_type));
+    });
+    if (used_cali_idx >= 0 && get_selected_calib_idx(results, used_cali_idx) < 0) {
+        if (const int used = get_selected_calib_idx(pa_calib_values, used_cali_idx); used >= 0)
+            results.push_back(pa_calib_values[used]);
+    }
+    return results;
 }
 
 bool CalibUtils::get_pa_k_n_value_by_cali_idx(const MachineObject *obj, int cali_idx, float &out_k, float &out_n) {

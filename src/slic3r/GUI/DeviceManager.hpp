@@ -512,6 +512,7 @@ public:
     float                      pa_calib_tab_filter_dia { -1.0f };
     int                        pa_calib_tab_filter_ext { -1 };
     std::vector<PACalibResult> pa_calib_tab;
+    std::vector<PACalibResult> pa_calib_tab_unfiltered; // every valid row of the last reply, without the filters above
     bool                       get_pa_calib_result { false };
     std::vector<PACalibResult> pa_calib_results;
     bool                       get_flow_calib_result { false };
@@ -520,6 +521,7 @@ public:
     {
         has_get_pa_calib_tab = false;
         pa_calib_tab.clear();
+        pa_calib_tab_unfiltered.clear();
     }
 
     void reset_pa_cali_result() {
