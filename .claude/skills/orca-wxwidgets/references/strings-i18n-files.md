@@ -661,10 +661,16 @@ if (!lock)
 wxTheClipboard->SetData(new wxTextDataObject(text));   // clipboard owns it on success
 ```
 
-**OrcaSlicer.** Models: the copy button in `TroubleshootDialog` (`wxClipboardLocker`) and
-`ImGuiWrapper::clipboard_set`/`clipboard_get` (tested `Open()`, UTF-8 via `wxString::FromUTF8`/
-`into_u8`). The 3D scene's copy/paste is an internal clipboard (`Selection::Clipboard`,
-`Selection::copy_to_clipboard`/`paste_from_clipboard`), not the wx one.
+**OrcaSlicer.** The copy button in `TroubleshootDialog` and the text clipboard functions in
+`ImGuiWrapper` use wxWidgets. The Prepare view and parameter table publish OrcaSlicer formats
+on the system clipboard. The Prepare view can reuse its in-memory snapshot while its offer
+remains current. Another instance checks the source build and requests the payload on paste.
+
+`Clipboard/Platform/SelectionClipboardTransport.cpp` reads through wxWidgets on all three platforms
+and publishes through wxWidgets on Windows and Linux. On macOS, wxWidgets requests the custom
+format's bytes during publication, so `SelectionClipboardTransportMac.mm` registers an AppKit
+provider to generate the payload on demand. See the
+[selection clipboard design](../../../../docs/HLSD/selection-clipboard.md).
 
 - **Rule:** open the clipboard through a checked `wxClipboardLocker` before `SetData`/`GetData`, and
   test the result.
