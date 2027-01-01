@@ -141,10 +141,11 @@ TEST_CASE("The box of an extrusion in a tilted layer encloses it", "[Libvgcode]"
     const libvgcode::Vec3 up_the_slope = { 0.0f, s, -s };
     for (const auto& [line, side] : { std::pair{ along_x, up_the_slope }, std::pair{ up_the_slope, along_x } }) {
         std::vector<PathVertex> vertices;
-        // as high as wide, where the sides reach the furthest
+        // wide and flat, so that its sides reach further up than the box of a level line does
+        constexpr float width = 1.2f;
         add_path(vertices, 0, EGCodeExtrusionRole::TopSolidInfill, 0.0f, 0.0f, 1);
         for (PathVertex& v : vertices)
-            v.height = v.width = LINE_WIDTH;
+            v.width = width;
         for (size_t axis = 0; axis < 3; ++axis)
             vertices[1].position[axis] = vertices[0].position[axis] + 10.0f * line[axis];
 
@@ -156,10 +157,10 @@ TEST_CASE("The box of an extrusion in a tilted layer encloses it", "[Libvgcode]"
                 CAPTURE(end, axis);
                 // drawn from its top down, with caps half its width long
                 const float top = vertices[end].position[axis];
-                const float center = top - 0.5f * LINE_WIDTH * layer_up[axis];
-                const float bottom = top - LINE_WIDTH * layer_up[axis];
-                const float across = 0.5f * LINE_WIDTH * std::abs(side[axis]);
-                const float tip = center + outwards * 0.5f * LINE_WIDTH * line[axis];
+                const float center = top - 0.5f * LAYER_HEIGHT * layer_up[axis];
+                const float bottom = top - LAYER_HEIGHT * layer_up[axis];
+                const float across = 0.5f * width * std::abs(side[axis]);
+                const float tip = center + outwards * 0.5f * width * line[axis];
                 CHECK(chunks[0].box[0][axis] <= std::min({ top, bottom, center - across, tip }));
                 CHECK(chunks[0].box[1][axis] >= std::max({ top, bottom, center + across, tip }));
             }
