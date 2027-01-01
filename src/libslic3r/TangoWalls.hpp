@@ -89,6 +89,6 @@ void join_short_walls(std::vector<Arachne::VariableWidthLines> &walls, double mi
 void join_pinched_walls(std::vector<Arachne::VariableWidthLines> &walls);
 
 // Lines of gap fill for a gap, straight through its joints and up to its ends. A gap hardly longer than wide gets none.
-ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits);
+ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits, bool even = false);
 
 } // namespace Slic3r

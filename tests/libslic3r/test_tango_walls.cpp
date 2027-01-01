@@ -1589,6 +1589,28 @@ TEST_CASE("Tango gap fill lines stay in the middle up to a blunt end", "[TangoWa
     CHECK(unscaled(lines.front().length()) > 9.9);
 }
 
+TEST_CASE("Tango gap fill lines between fixed outer walls turn a corner in one piece", "[TangoWalls]")
+{
+    // Two strips that meet below the point of an inner wall.
+    const ExPolygon               gap({ Point::new_scale(0., 0.), Point::new_scale(3., -5.196), Point::new_scale(3.404, -5.196), Point::new_scale(0.2, 0.354),
+                                        Point::new_scale(0., 0.22), Point::new_scale(-0.2, 0.354), Point::new_scale(-3.404, -5.196), Point::new_scale(-3., -5.196) });
+    const TangoWallsParams::Width limits{ 407079, 75000, 814158 };
+    const auto                    area   = [](const ThickPolyline &line) {
+        double sum = 0.;
+        for (const ThickLine &piece : line.thicklines())
+            sum += 0.5 * (piece.a_width + piece.b_width) * piece.length();
+        return sum;
+    };
+    const ThickPolylines exact = tango_gap_lines(gap, limits), even = tango_gap_lines(gap, limits, true);
+    REQUIRE(exact.size() == 1);
+    REQUIRE(even.size() == 1);
+    const auto in_bend = [](const ThickPolyline &line) {
+        return std::count_if(line.points.begin(), line.points.end(), [](const Point &point) { return point.y() > scaled<coord_t>(-1.); }); };
+    CHECK(in_bend(exact.front()) > 4);
+    CHECK(in_bend(even.front()) == 2);
+    CHECK_THAT(area(even.front()) / area(exact.front()), WithinAbs(1., 0.005));
+}
+
 TEST_CASE("Tango gap fill lines leave out gaps hardly longer than wide", "[TangoWalls]")
 {
     // Left between three walls, with tips that make it long enough.

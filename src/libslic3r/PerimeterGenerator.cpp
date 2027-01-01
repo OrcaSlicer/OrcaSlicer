@@ -3589,17 +3589,17 @@ void PerimeterGenerator::process_arachne()
                 const TangoWallsParams::Width limits  = { spacing, (inner_gap_fill ? tango_params.inner : tango_params.outer).min,
                                                           2 * spacing };
                 ThickPolylines                gap_lines;
-                const auto                    fill    = [&result, &gap_lines](const ExPolygons &areas, const TangoWallsParams::Width &widths) {
+                const auto                    fill    = [&result, &gap_lines](const ExPolygons &areas, const TangoWallsParams::Width &widths, bool even) {
                     for (const ExPolygon &gap : opening_ex(diff_ex(areas, result.no_overlap, ApplySafetyOffset::Yes), 0.5f * float(widths.min)))
-                        append(gap_lines, tango_gap_lines(gap, widths));
+                        append(gap_lines, tango_gap_lines(gap, widths, even));
                 };
                 if (tango_params.outer_wall_width == TangoOuterWallWidth::Fixed) {
                     // The outer walls do not close thin slits between them, so these get lines as thin as with Classic.
-                    fill(gaps, { spacing, coord_t(0.2 * (1. - INSET_OVERLAP_TOLERANCE) * gap_fill_flow.scaled_width()), 2 * spacing });
+                    fill(gaps, { spacing, coord_t(0.2 * (1. - INSET_OVERLAP_TOLERANCE) * gap_fill_flow.scaled_width()), 2 * spacing }, true);
                     gaps = unwalled;
                 } else
                     append(gaps, unwalled);
-                fill(gaps, limits);
+                fill(gaps, limits, false);
                 gap_lines.erase(std::remove_if(gap_lines.begin(), gap_lines.end(), [this](const ThickPolyline &line) {
                     return line.length() < scale_(config->filter_out_gap_fill.value); }), gap_lines.end());
                 variable_width(gap_lines, erGapFill, this->solid_infill_flow, result.gap_fill.entities);

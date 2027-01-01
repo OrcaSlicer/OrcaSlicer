@@ -167,6 +167,9 @@ walls to make a difference. The outer walls of a part with no room for others fi
   them. It drops every line shorter than twice the widest point of the whole gap, so a wide joint would take the arms
   around it along. Only a gap that is itself hardly longer than wide gets no line. Where a gap borders a loop, the line
   goes on up to the round end of that loop.
+  Between fixed outer walls the lines may get very thin, and would follow every bulge of the strip in tiny steps.
+  Stretches there that are almost straight and shorter than a line width become one piece of their average width
+  (`even_out()`). Lines elsewhere keep their steps, as those of a large nozzle would leave more of a neck open.
 - **Ends of inner walls.** Where an area gets too narrow for a wall on each side, their loop ends round, in the middle.
   With a sharp end like at a corner it would run on along one of the sides, and leave a wedge beside it that no line can
   fill.

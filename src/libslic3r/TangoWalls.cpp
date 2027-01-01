@@ -3201,7 +3201,39 @@ static void cut_hook(ThickPolyline &line)
         line = std::move(rest);
 }
 
-ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits)
+// Replaces stretches shorter than a line width that are almost straight by one piece as wide as they are on average.
+static void even_out(ThickPolyline &line, double nominal)
+{
+    ThickPolyline out;
+    out.points.push_back(line.first_point());
+    for (size_t i = 0; i + 1 < line.points.size();) {
+        size_t last   = i + 1;
+        double length = 0., area = 0., width = 0.;
+        for (size_t j = i + 1; j < line.points.size(); ++j) {
+            const double piece = (line.points[j] - line.points[j - 1]).cast<double>().norm();
+            length += piece;
+            area += 0.5 * (line.width[2 * j - 2] + line.width[2 * j - 1]) * piece;
+            if (length > nominal)
+                break;
+            const Line straight(line.points[i], line.points[j]);
+            if (j > i + 1 && straight.length() > 0.5 * length && std::all_of(line.points.begin() + i + 1, line.points.begin() + j, [&](const Point &point) {
+                    return straight.distance_to(point) < 0.1 * nominal; })) {
+                last  = j;
+                width = area / straight.length();
+            }
+        }
+        out.points.push_back(line.points[last]);
+        if (last == i + 1)
+            out.width.insert(out.width.end(), { line.width[2 * i], line.width[2 * i + 1] });
+        else
+            out.width.insert(out.width.end(), 2, width);
+        i = last;
+    }
+    line.points = std::move(out.points);
+    line.width  = std::move(out.width);
+}
+
+ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Width &limits, bool even)
 {
     TangoWallsParams params;
     params.outer         = limits;
@@ -3226,6 +3258,9 @@ ThickPolylines tango_gap_lines(const ExPolygon &gap, const TangoWallsParams::Wid
     }
     lines.erase(std::remove_if(lines.begin(), lines.end(), [](const ThickPolyline &line) {
         return line.endpoints.first && line.endpoints.second && line.length() < 2. * *std::max_element(line.width.begin(), line.width.end()); }), lines.end());
+    if (even)
+        for (ThickPolyline &line : lines)
+            even_out(line, limits.nominal);
     return lines;
 }
 
