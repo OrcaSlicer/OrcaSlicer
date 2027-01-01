@@ -4951,7 +4951,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
             i++;
         }
 
-        if (displayed_columns != 0) {
+        if (displayed_columns != 0 && model_volume_of_extruders_all_plates.size() > 1) {
             const bool multiline = (displayed_columns & ~ColumnData::Model) != 0;
             double total_length = 0.0;
             double total_weight = 0.0;
