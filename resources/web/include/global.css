@@ -57,19 +57,19 @@ TabCtrl tabs changes its positions because of font width change
 
 /*/// COLORS ///*/
 :root { 
-  --main-color            : #009688;
-  --main-color-hover      : #26A69A;
-  --main-color-fixed      : #009688;   /*Use on thin elements like text, lines for better dark mode support*/
-  --main-color-fixed-hover: #26A69A;   /*Required to support hover events on dark mode for main-color-fixed*/
-  --main-color-brightest  : #00FFD4;   /*Brightest version of main color. Only used on focus border of confirm styled buttons */
+  --main-color            : var(--orca-main-color, #009688);
+  --main-color-hover      : var(--orca-main-color-hover, #26A69A);
+  --main-color-fixed      : var(--orca-main-color-fixed, #009688);   /*Use on thin elements like text, lines for better dark mode support*/
+  --main-color-fixed-hover: var(--orca-main-color-fixed-hover, #26A69A);   /*Required to support hover events on dark mode for main-color-fixed*/
+  --main-color-brightest  : var(--orca-main-color-brightest, #00FFD4);   /*Brightest version of main color. Only used on focus border of confirm styled buttons */
   --bg-color              : #FFFFFF;
   --bg-color-secondary    : #F4F4F4;
   --bg-color-alt          : #F0F0F0;
   --bg-color-sidebar      : #FEFFFF;   /*matches sidebar background on BBL Device, Project, Calibration, Multi device pages*/
   --disabled-bg           : #F0F0F1;   /*Disabled control background (combobox, checkbox, input...)*/
                                        /*IMPORTANT - Using RGBA instead RGB causing combo dropdowns using incorrect color*/
-  --checked-bg            : #BFE1DE;   /*main color with 25% opacity. checked menu item bg on combox, active tab control bg...*/
-  --focus-bg              : #E5F0EE;   /*main color with 10% opacity. focused control background*/
+  --checked-bg            : var(--orca-checked-bg, #BFE1DE);   /*main color with 25% opacity. checked menu item bg on combox, active tab control bg...*/
+  --focus-bg              : var(--orca-focus-bg, #E5F0EE);   /*main color with 10% opacity. focused control background*/
   --fg-color-text         : #262E30;   /*More attention-grabbing color that mostly used for values of controls*/
   --fg-color-label        : #575757;   /*Less attention-grabbing color that mostly used for labels of controls*/
   --fg-color-disabled     : #ACACAC;   /*Dimmed text color*/
@@ -124,19 +124,19 @@ TabCtrl tabs changes its positions because of font width change
    fallback: a page that loads this file must be hosted by a webview that
    injects the attribute. */
 :root[data-orca-theme="dark"] {
-  --main-color            : #00675B;
-  --main-color-hover      : #008172;
-  --main-color-fixed      : #009688;   /*Use on thin elements like text, lines for better dark mode support*/
-  --main-color-fixed-hover: #26A69A;   /*Required to support hover events on dark mode for main-color-fixed*/
-  --main-color-brightest  : #22bfb0;   /*Brightest version of main color. Only used on focus border of confirm styled buttons */
+  --main-color            : var(--orca-main-color, #00675B);
+  --main-color-hover      : var(--orca-main-color-hover, #008172);
+  --main-color-fixed      : var(--orca-main-color-fixed, #009688);   /*Use on thin elements like text, lines for better dark mode support*/
+  --main-color-fixed-hover: var(--orca-main-color-fixed-hover, #26A69A);   /*Required to support hover events on dark mode for main-color-fixed*/
+  --main-color-brightest  : var(--orca-main-color-brightest, #22bfb0);   /*Brightest version of main color. Only used on focus border of confirm styled buttons */
   --bg-color              : #2D2D31;
   --bg-color-secondary    : #36363B;
   --bg-color-alt          : #242428;
   --bg-color-sidebar      : #242428;   /*matches sidebar background on BBL Device, Project, Calibration, Multi device pages*/
   --disabled-bg           : #333337;   /*Disabled control background (combobox, checkbox, input...)*/
                                        /*IMPORTANT - Using RGBA instead RGB causing combo dropdowns using incorrect color*/
-  --checked-bg            : #223C3C;   /*main color with 25% opacity. checked menu item bg on combox, active tab control bg...*/
-  --focus-bg              : #283232;   /*main color with 10% opacity. focused control background*/
+  --checked-bg            : var(--orca-checked-bg, #223C3C);   /*main color with 25% opacity. checked menu item bg on combox, active tab control bg...*/
+  --focus-bg              : var(--orca-focus-bg, #283232);   /*main color with 10% opacity. focused control background*/
   --fg-color-text         : #EFEFF0;   /*More attention-grabbing color that mostly used for values of controls*/
   --fg-color-label        : #B2B3B5;   /*Less attention-grabbing color that mostly used for labels of controls*/
   --fg-color-disabled     : #65656A;   /*Dimmed text color*/

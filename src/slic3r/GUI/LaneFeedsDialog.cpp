@@ -654,7 +654,7 @@ void LaneFeedsDialog::paint_canvas(wxPaintEvent &)
         line.target_left  = target.x + inset;
         line.target_right = target.x + target.width - inset;
         line.target_y     = target.y;
-        line.color        = is_selected(i) ? ACCENT_COLOR : line_color;
+        line.color        = is_selected(i) ? StateColor::AccentColor() : line_color;
         line.width        = FromDIP(is_selected(i) || lanes[i] == selected_feed() ? 4 : 2);
         line.dashed       = is_default;
         line.in_front     = is_selected(i);

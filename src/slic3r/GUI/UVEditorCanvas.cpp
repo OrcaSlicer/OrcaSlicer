@@ -1,4 +1,5 @@
 #include "UVEditorCanvas.hpp"
+#include "Widgets/StateColor.hpp"
 
 #include <Eigen/Core>
 #include <algorithm>
@@ -1897,7 +1898,7 @@ private:
         wxAutoBufferedPaintDC dc(this);
         const PaneColors c    = PaneColors::current();
         const wxRect     r    = GetClientRect();
-        const wxColour   teal(0x00, 0x96, 0x88);
+        const wxColour teal = StateColor::AccentColor();
         const bool       enabled = usable();
 
         wxColour fill = c.bg, border = c.frame, text = c.ink;

@@ -41,6 +41,26 @@ std::string css_color(const wxColour& c) { return c.GetAsString(wxC2S_HTML_SYNTA
 // "dark"/"light" for the live app theme — the value of both data-orca-theme and color-scheme.
 std::string host_theme_name() { return wxGetApp().dark_mode() ? "dark" : "light"; }
 
+// A custom accent's shades for the variables of resources/web/include/global.css, in both themes. Nothing for the
+// teal, which that file falls back to.
+std::string custom_accent_vars_css()
+{
+    if (!StateColor::HasCustomAccent())
+        return {};
+    auto block = [](const std::string& selector, bool dark) {
+        auto shade = [](const char* color, bool dark_shade) { return css_color(StateColor::AccentShadeOf(wxColour(color), dark_shade)) + ";"; };
+        return selector + "{"
+            "--orca-main-color:" + shade("#009688", dark) +
+            "--orca-main-color-hover:" + shade("#26A69A", dark) +
+            "--orca-main-color-fixed:" + shade("#009688", false) +
+            "--orca-main-color-fixed-hover:" + shade("#26A69A", false) +
+            "--orca-main-color-brightest:" + shade(dark ? "#22BFB0" : "#00FFD4", dark) +
+            "--orca-checked-bg:" + shade("#BFE1DE", dark) +
+            "--orca-focus-bg:" + shade("#E5F0EE", dark) + "}";
+    };
+    return block(":root", false) + block(":root[data-orca-theme=\"dark\"]", true);
+}
+
 // The host theme "contract": CSS custom properties filled from the LIVE app theme,
 // plus color-scheme. Consumed by resources/web/dialog/css/theme.css and by plugin
 // content. Variables only — no element styling — so it never fights a page's CSS.
@@ -70,6 +90,7 @@ std::string host_theme_vars_css()
     s += "--orca-font:" + (font.empty() ? std::string() : "'" + font + "',") +
          "system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;";
     s += "}";
+    s += custom_accent_vars_css();
     // Follow data-orca-theme so color-scheme stays correct after a theme change.
     s += ":root[data-orca-theme=\"dark\"]{color-scheme:dark;}";
     s += ":root[data-orca-theme=\"light\"]{color-scheme:light;}";

@@ -1,4 +1,5 @@
 #include "EditGCodeDialog.hpp"
+#include "Widgets/StateColor.hpp"
 
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
@@ -15,6 +16,7 @@
 #include <vector>
 #include <string>
 
+#include <wx/colour.h>
 #include <wx/gdicmn.h>
 #include <wx/dialog.h>
 #include <wx/event.h>
@@ -473,7 +475,7 @@ static void make_bold(wxString& str)
 static void highlight(wxString& str)
 {
 #if defined(SUPPORTS_MARKUP) && !defined(__APPLE__)
-    str = format_wxstr("<span bgcolor=\"#009688\">%1%</span>", str);
+    str = format_wxstr("<span bgcolor=\"%1%\">%2%</span>", StateColor::AccentColor().GetAsString(wxC2S_HTML_SYNTAX), str);
 #endif
 }
 

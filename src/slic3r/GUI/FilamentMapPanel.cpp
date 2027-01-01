@@ -49,7 +49,6 @@ static const wxColour BgSelectColor  = wxColour("#E5F0EE"); // ORCA
 static const wxColour BgDisableColor = wxColour("#CECECE");
 
 static const wxColour BorderNormalColor   = wxColour("#CECECE");
-static const wxColour BorderSelectedColor = wxColour("#009688");
 static const wxColour BorderDisableColor  = wxColour("#EEEEEE");
 
 static const wxColour TextNormalBlackColor = wxColour("#262E30");
@@ -730,7 +729,7 @@ FilamentMapManualPanel::FilamentMapManualPanel(wxWindow                       *p
         auto *max_nozzle_counts_opt = wxGetApp().preset_bundle->printers.get_edited_preset().config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
         auto *set_count_link = new Label(this, _L("Set the physical nozzle count..."));
         set_count_link->SetFont(Label::Body_14);
-        set_count_link->SetForegroundColour(BorderSelectedColor);
+        set_count_link->SetForegroundColour(StateColor::AccentColor());
         set_count_link->SetCursor(wxCursor(wxCURSOR_HAND));
         top_sizer->AddSpacer(FromDIP(8));
         top_sizer->Add(set_count_link, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
@@ -935,7 +934,7 @@ void FilamentMapBtnPanel::OnPaint(wxPaintEvent &event)
         gc->DrawRoundedRectangle(0, 0, rect.width, rect.height, 0);
         wxColour bg_color = m_selected ? BgSelectColor : BgNormalColor;
 
-        wxColour border_color = m_hover || m_selected ? BorderSelectedColor : BorderNormalColor;
+        wxColour border_color = m_hover || m_selected ? StateColor::AccentColor() : BorderNormalColor;
 
         bg_color     = StateColor::darkModeColorFor(bg_color);
         border_color = StateColor::darkModeColorFor(border_color);

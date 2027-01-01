@@ -1,6 +1,7 @@
 #ifndef slic3r_MacDarkMode_hpp_
 #define slic3r_MacDarkMode_hpp_
 
+#include <wx/colour.h>
 #include <wx/event.h>
 
 #include <functional>
@@ -11,6 +12,8 @@ namespace GUI {
 
 #if __APPLE__
 extern bool mac_dark_mode();
+// The accent color of System Settings > Appearance, in sRGB
+wxColour mac_accent_color();
 extern double mac_max_scaling_factor();
 extern void set_miniaturizable(void * window);
 void WKWebView_evaluateJavaScript(void * web, wxString const & script, void (*callback)(wxString const &));

@@ -124,7 +124,7 @@ public:
     {
         m_color = wxColour(color);
         if (!m_color.IsOk())
-            BOOST_LOG_TRIVIAL(error) << "Invalid configured outline color";
+            BOOST_LOG_TRIVIAL(error) << "Invalid configured color";
         Refresh();
     }
 
@@ -2253,7 +2253,11 @@ wxBoxSizer* PreferencesDialog::create_preference_row(const Ops::Preference& p)
             values.push_back(value);
             labels.push_back(translated(choice));
         }
-        return create_item_combobox(label, tooltip, p.key, labels, values, [key = p.key](std::string) { Ops::apply_preference(key); });
+        return create_item_combobox(label, tooltip, p.key, labels, values, [this, key = p.key](std::string value) {
+            if (key == "accent_color" && m_custom_accent_button != nullptr)
+                m_custom_accent_button->Enable(value == "custom");
+            Ops::apply_preference(key);
+        });
     }
     case Ops::PreferenceKind::Number:
         // A decimal field's unit is a symbol, shown inside the field as it is.
@@ -2383,40 +2387,19 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
         auto associate_url_cura    = create_item_link_association(L"cura", "Thingiverse.com");
         g_sizer->Add(associate_url_cura);
 #endif // _WIN32
+    } else if (p.key == "accent_color") {
+        m_custom_accent_button = add_color_row(g_sizer, _L("Custom accent color"),
+            _L("The accent color used when \"Accent color\" is set to Custom.") + "\n" + _L("(Requires restart)"),
+            "accent_color_custom", _L("The configured accent color is invalid."));
+        m_custom_accent_button->Enable(app_config->get("accent_color") == "custom");
     } else if (p.key == SETTING_OPENGL_OUTLINE_PERSISTENT) {
-        auto add_outline_color_item = [this, g_sizer](const wxString& label, const wxString& tooltip, const std::string& key) {
-            auto sizer  = create_item_label(label, tooltip);
-            auto button = new ColorSwatchButton(m_parent, from_u8(app_config->get(key)));
-            button->SetToolTip(tooltip);
-            button->Bind(wxEVT_BUTTON, [this, button, key](wxCommandEvent& event) {
-                event.Skip();
-                ColorRGBA initial;
-                if (!decode_color(app_config->get(key), initial)) {
-                    show_error(this, _L("The configured outline color is invalid."));
-                    return;
-                }
-                ColorPickerDialog dialog(this, initial, {}, false, button);
-                if (dialog.ShowModal() == wxID_OK && dialog.selection()) {
-                    const ColorRGBA& color = std::get<ColorRGBA>(*dialog.selection());
-                    const std::string value = encode_color(ColorRGB(color.r(), color.g(), color.b()));
-                    app_config->set(key, value);
-                    app_config->save();
-                    button->set_color(from_u8(value));
-                    // The scrolled window applies the scroll offset to the entire layout.
-                    m_parent->Layout();
-                    m_parent->FitInside();
-                }
-            });
-            sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL);
-            g_sizer->Add(sizer);
-            return button;
-        };
-        m_persistent_outline_color_button = add_outline_color_item(
+        const wxString invalid = _L("The configured outline color is invalid.");
+        m_persistent_outline_color_button = add_color_row(g_sizer,
             _L("Persistent color"), _L("Choose the color of the persistent outlines of unselected objects."),
-            SETTING_OPENGL_OUTLINE_COLOR);
+            SETTING_OPENGL_OUTLINE_COLOR, invalid);
         m_persistent_outline_color_button->Enable(app_config->get_bool(SETTING_OPENGL_OUTLINE_PERSISTENT));
-        add_outline_color_item(_L("Selection color"), _L("Choose the color of the outlines of selected objects."),
-                               SETTING_OPENGL_SELECTION_OUTLINE_COLOR);
+        add_color_row(g_sizer, _L("Selection color"), _L("Choose the color of the outlines of selected objects."),
+                      SETTING_OPENGL_SELECTION_OUTLINE_COLOR, invalid);
     } else if (p.key == SETTING_OPENGL_SKIP_IDENTICAL_FRAMES) {
         if (m_skip_identical_frames_checkbox) m_skip_identical_frames_checkbox->Enable(app_config->get_bool(SETTING_OPENGL_SCENE_CACHE));
     } else if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
@@ -2452,6 +2435,36 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
             if (m_sync_user_preset_checkbox) m_sync_user_preset_checkbox->Enable(false);
         }
     }
+}
+
+wxWindow* PreferencesDialog::add_color_row(wxFlexGridSizer* g_sizer, const wxString& label, const wxString& tooltip,
+                                           const std::string& key, const wxString& invalid_message)
+{
+    auto sizer  = create_item_label(label, tooltip);
+    auto button = new ColorSwatchButton(m_parent, from_u8(app_config->get(key)));
+    button->SetToolTip(tooltip);
+    button->Bind(wxEVT_BUTTON, [this, button, key, invalid_message](wxCommandEvent& event) {
+        event.Skip();
+        ColorRGBA initial;
+        if (!decode_color(app_config->get(key), initial)) {
+            show_error(this, invalid_message);
+            return;
+        }
+        ColorPickerDialog dialog(this, initial, {}, false, button);
+        if (dialog.ShowModal() == wxID_OK && dialog.selection()) {
+            const ColorRGBA& color = std::get<ColorRGBA>(*dialog.selection());
+            const std::string value = encode_color(ColorRGB(color.r(), color.g(), color.b()));
+            app_config->set(key, value);
+            app_config->save();
+            button->set_color(from_u8(value));
+            // The scrolled window applies the scroll offset to the entire layout.
+            m_parent->Layout();
+            m_parent->FitInside();
+        }
+    });
+    sizer->Add(button, 0, wxALIGN_CENTER_VERTICAL);
+    g_sizer->Add(sizer);
+    return button;
 }
 
 void PreferencesDialog::preference_changed(const std::string& key)

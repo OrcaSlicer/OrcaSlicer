@@ -36,6 +36,17 @@ public:
 
     static void SetDarkMode(bool dark);
 
+    // ORCA: replaces the teal family of the palette with shades of `accent`; an invalid color restores the teal.
+    // Code keeps naming the palette colors ("#009688", "#26A69A", ...), and the lookups below return the shades.
+    // Very light and very dark accents are moved to a lightness that white button text stays readable on.
+    static void SetAccentColor(wxColour const &accent);
+    // The accent of the light or dark palette
+    static wxColour AccentColor(bool dark = false);
+    // What the light or dark palette shows for `color`, a color of the teal family; any other color is returned as it is
+    static wxColour AccentShadeOf(wxColour const &color, bool dark);
+    // Whether an accent other than the teal is set
+    static bool HasCustomAccent();
+
     static std::map<wxColour, wxColour> const & GetDarkMap();
     static wxColour darkModeColorFor(wxColour const &color);
     static wxColour lightModeColorFor(wxColour const &color);

@@ -194,6 +194,15 @@ std::vector<Preference> build_table()
     t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
     table.back().restart_needed = true;
 #endif
+    Preference& accent = t.choice("accent_color", L("Accent color"),
+        {{"orca",   L("Orca teal")},
+         {"system", L("Follow system")},
+         {"custom", L("Custom")}},
+        {L("Color of buttons, selected items and icons.\n"
+           "Follow system: the accent color of your desktop. Orca teal is used if the desktop has none.\n"
+           "Very light and very dark colors are adjusted so that text on them stays readable.\n"
+           "(Requires restart)")});
+    accent.restart_needed = true;
     // ORCA: the values are the names in UI_COLOR_SET_NAMES of GUI_Colors.cpp
     t.choice("ui_color_set", L("Color set"),
         {{"default", L("Default")},

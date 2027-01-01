@@ -830,7 +830,7 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
     const wxColour dryer_bg  = dark ? wxColour("#38383E") : wxColour("#E4E4E4");
     const wxColour empty_clr("#C8C8C8");
     const wxColour feed_off("#D0D0D0");
-    const wxColour teal("#009688");
+    const wxColour teal = StateColor::AccentColor();
 
     const int count = (int) m_pos.size();
     if (count == 0) {
@@ -1508,7 +1508,7 @@ void wgtDeviceNozzleRackPos::UpdateRackPos(DevNozzleRack::RackPos new_pos,
         {
             if (new_pos == DevNozzleRack::RACK_POS_A_TOP)
             {
-                s_show_label(m_label_rowup, L_RAW_A_STR, s_hgreen_clr);
+                s_show_label(m_label_rowup, L_RAW_A_STR, StateColor::AccentColor());
                 s_show_label(m_label_rowup_status, _L("Raised"));
 
                 m_rowbottom_panel->SetBorderColor(*wxWHITE);
@@ -1521,7 +1521,7 @@ void wgtDeviceNozzleRackPos::UpdateRackPos(DevNozzleRack::RackPos new_pos,
             }
             else if (new_pos == DevNozzleRack::RACK_POS_B_TOP)
             {
-                s_show_label(m_label_rowup, L_RAW_B_STR, s_hgreen_clr);
+                s_show_label(m_label_rowup, L_RAW_B_STR, StateColor::AccentColor());
                 s_show_label(m_label_rowup_status, _L("Raised"));
                 s_show_label(m_label_rowbottom, L_RAW_A_STR, *wxBLACK);
                 m_label_rowbottom_status->Show(false);

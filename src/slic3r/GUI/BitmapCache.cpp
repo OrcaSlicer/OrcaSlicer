@@ -4,6 +4,7 @@
 #include "../Utils/MacDarkMode.hpp"
 #include "GUI.hpp"
 #include "GUI_Utils.hpp"
+#include "Widgets/StateColor.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string/replace.hpp>
@@ -11,6 +12,7 @@
 #include <boost/filesystem.hpp>
 #include <utility>
 #include <string>
+#include <wx/colour.h>
 #include <wx/image.h>
 #include <cstddef>
 #include <wx/dcmemory.h>
@@ -362,6 +364,15 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
 
     if (strstr(bitmap_name.c_str(), "toggle_on") != NULL && dark_mode) // ORCA only replace color of toggle button
         replaces["#009688"] = "#00675b";
+
+    // ORCA: a custom accent color takes the place of the teal in the two spellings icons use. The dark palette
+    // only reaches the quoted one (toggles excepted), so the other keeps the light accent in both modes.
+    if (StateColor::HasCustomAccent()) {
+        const std::string accent      = StateColor::AccentColor().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+        const std::string accent_dark = StateColor::AccentColor(true).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+        replaces["\"#009688\""] = "\"" + (dark_mode ? accent_dark : accent) + "\"";
+        replaces["#009688"]     = replaces.count("#009688") ? accent_dark : accent;
+    }
 
     if (!new_color.empty())
         replaces["\"#009688\""] = "\"" + new_color + "\"";

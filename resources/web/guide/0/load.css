@@ -52,5 +52,5 @@ body
 {
 	font-size: 15px;
 	font-weight: 700;
-	color: #009688;
+	color: var(--orca-main-color-fixed, #009688);
 }

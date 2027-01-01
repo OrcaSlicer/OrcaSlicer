@@ -1,4 +1,5 @@
 #include "TempInput.hpp"
+#include "StateColor.hpp"
 #include "Label.hpp"
 #include "PopupWindow.hpp"
 #include "../I18N.hpp"
@@ -547,7 +548,7 @@ void TempInput::render(wxDC &dc)
         const wxRect badge(pt.x, (size.y - height) / 2, width, height);
         const bool   dark   = Slic3r::GUI::wxGetApp().dark_mode();
         const wxColour fill = !IsEnabled() ? wxColour(0xAC, 0xAC, 0xAC) :
-                              m_badge_active ? wxColour(0x00, 0x96, 0x88) :
+                              m_badge_active ? StateColor::AccentColor() :
                                                (dark ? wxColour(0x5C, 0x63, 0x66) : wxColour(0x9A, 0xA0, 0xA2));
         dc.SetPen(wxPen(fill));
         dc.SetBrush(wxBrush(fill));

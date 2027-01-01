@@ -4,6 +4,7 @@
 #include <wx/colour.h>
 #include <map>
 #include <tuple>
+#include <vector>
 #include <wx/string.h>
 
 static bool gDarkMode = false;
@@ -55,6 +56,41 @@ static std::map<wxColour, wxColour> gDarkColors{
     {"#BFE1DE", "#223C3C"}, // rgb(191, 225, 222)  Dropdown checked item background color > ORCA color with %25 opacity
     {"#E5F0EE", "#283232"}, // rgb(229, 240, 238)  Combo / Dropdown focused background color > ORCA color with %10 opacity
 };
+
+// ORCA: the accent family of the palette in both modes
+struct AccentShade
+{
+    wxColour key;       // the color code names
+    wxColour key_dark;  // its dark color in the default palette
+    double   opacity;   // 1: a shade as much lighter or darker than the accent as `key` is; below 1: the accent over the window background
+    wxColour light;     // the colors in use
+    wxColour dark;
+};
+
+static std::vector<AccentShade> default_accent_shades()
+{
+    std::vector<AccentShade> shades{
+        {"#009688", "#00675b", 1.},   // accent, always the first
+        {"#009687", "#009687", 1.},   // links, which keep the brighter accent in dark mode
+        {"#26A69A", "#008172", 1.},   // hover
+        {"#00897B", "#00897B", 1.},   // pressed
+        {"#22BFB0", "#22BFB0", 1.},   // focus border of confirm buttons
+        {"#00FFD4", "#00FFD4", 1.},   // focus border of confirm buttons, hovered
+        {"#BFE1DE", "#223C3C", 0.25}, // checked item background
+        {"#E5F0EE", "#283232", 0.1},  // focused background
+    };
+    for (AccentShade &shade : shades) {
+        shade.light = shade.key;
+        shade.dark  = shade.key_dark;
+    }
+    return shades;
+}
+
+static std::vector<AccentShade> &accent_shades()
+{
+    static std::vector<AccentShade> shades = default_accent_shades();
+    return shades;
+}
 
 std::tuple<double, double, double> StateColor::GetLAB(const wxColour& color) {
     // Convert color to RGB color space
@@ -192,12 +228,88 @@ std::map<wxColour, wxColour> const & StateColor::GetDarkMap()
 
 void StateColor::SetDarkMode(bool dark) { gDarkMode = dark; }
 
+static wxColour blend(wxColour const &color, wxColour const &background, double opacity)
+{
+    auto mix = [opacity](unsigned char c, unsigned char b) { return (unsigned char) std::lround(c * opacity + b * (1. - opacity)); };
+    return wxColour(mix(color.Red(), background.Red()), mix(color.Green(), background.Green()), mix(color.Blue(), background.Blue()));
+}
+
+// The WCAG contrast ratio of white text on `color`
+static double contrast_with_white(wxColour const &color)
+{
+    auto linear = [](unsigned char channel) {
+        const double c = channel / 255.;
+        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 1.05 / (0.2126 * linear(color.Red()) + 0.7152 * linear(color.Green()) + 0.0722 * linear(color.Blue()) + 0.05);
+}
+
+void StateColor::SetAccentColor(wxColour const &accent)
+{
+    std::vector<AccentShade> &shades = accent_shades();
+    shades = default_accent_shades();
+    const wxColour teal = shades.front().key;
+    if (!accent.IsOk() || accent == teal)
+        return;
+
+    // The accent keeps its color unless it is too dark to stand out from the dark window background, which is at 49 on
+    // GetLightness()'s scale, or too light for the white text drawn on it. The teal's contrast with white is 3.7.
+    constexpr double min_lightness = 57., min_contrast = 3.;
+    wxColour         light(accent.Red(), accent.Green(), accent.Blue());
+    if (GetLightness(light) < min_lightness)
+        light = SetLightness(light, min_lightness);
+    for (double lightness = GetLightness(light); contrast_with_white(light) < min_contrast && lightness > min_lightness;)
+        light = SetLightness(accent, lightness -= 0.5);
+
+    const double light_base = GetLightness(light), teal_base = GetLightness(teal);
+    auto         shade_like = [&](wxColour const &key) {
+        return SetLightness(light, std::max(min_lightness, light_base + GetLightness(key) - teal_base));
+    };
+    const wxColour dark = shade_like(shades.front().key_dark);
+    for (AccentShade &shade : shades) {
+        if (shade.opacity < 1.) {
+            shade.light = blend(light, wxColour("#FFFFFF"), shade.opacity);
+            shade.dark  = blend(dark, wxColour("#2D2D31"), shade.opacity);
+        } else {
+            shade.light = shade_like(shade.key);
+            shade.dark  = shade_like(shade.key_dark);
+        }
+    }
+    shades.front().light = light; // without the rounding of the conversion
+}
+
+wxColour StateColor::AccentColor(bool dark)
+{
+    return AccentShadeOf(accent_shades().front().key, dark);
+}
+
+wxColour StateColor::AccentShadeOf(wxColour const &color, bool dark)
+{
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.key)
+            return dark ? shade.dark : shade.light;
+    return color;
+}
+
+bool StateColor::HasCustomAccent()
+{
+    const AccentShade &accent = accent_shades().front();
+    return accent.light != accent.key;
+}
+
 inline wxColour darkModeColorFor2(wxColour const &color)
 {
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.key)
+            return gDarkMode ? shade.dark : shade.light;
     if (!gDarkMode)
         return color;
     auto iter = gDarkColors.find(color);
     if (iter != gDarkColors.end()) return iter->second;
+    // A window that already shows a light shade, when the theme switches to dark
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.light)
+            return shade.dark;
     return color;
 }
 
@@ -210,6 +322,9 @@ std::map<wxColour, wxColour> revert(std::map<wxColour, wxColour> const & map)
 
 wxColour StateColor::lightModeColorFor(wxColour const &color)
 {
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.key || color == shade.key_dark || color == shade.dark)
+            return shade.light;
     static std::map<wxColour, wxColour> gLightColors = revert(gDarkColors);
     auto iter = gLightColors.find(color);
     if (iter != gLightColors.end()) return iter->second;

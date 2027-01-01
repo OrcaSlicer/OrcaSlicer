@@ -8,6 +8,7 @@
 #include <future>
 #include "libslic3r/Memory.hpp"
 #include "GUI_App.hpp"
+#include "AccentColor.hpp"
 #ifdef __APPLE__
 #include "MacUpdater.hpp"
 #endif
@@ -3386,6 +3387,8 @@ bool GUI_App::on_init_inner()
 #endif
 
     BOOST_LOG_TRIVIAL(info) << get_system_info();
+
+    apply_accent_color(*app_config);
 
 // initialize label colors and fonts
     init_label_colours();
