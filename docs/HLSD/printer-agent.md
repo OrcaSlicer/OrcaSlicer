@@ -357,20 +357,27 @@ stored print (relationships, model and metadata configs, and the requested plate
 the G-code body; its default reports unsupported so callers may fall back to reading the whole file.
 
 `PrinterTransportContext` and the endpoint types (`PrinterEndpointUse`, `PrinterEndpointState`,
-`PrinterEndpointResult`, `PrinterEndpointDone`, `PrinterEndpointPlan`) live in `PrinterTransport.hpp`.
-`plan_endpoint(context, use)` returns a plan for `LiveView`, `VirtualCamera` or `FileBrowser`;
-`create_upload_session(context)` returns an `IPrinterUploadSession`; `make_internal_upload_probe(context)`
-prepares an internal-storage upload probe callable; `uses_status_tunnel()` reports the agent's recorded
-status tunnel use for the selected Cloud connection. Their defaults return an unsupported plan, no
-session, an empty callable and false. `make_internal_upload_probe` is prepared on the GUI thread without
-network I/O and captures immutable endpoint data, not GUI objects; the worker invokes the returned
-callable once. `owns_virtual_camera_stream(dev_id, service_url)` reports whether a live virtual-camera
-service URL belongs to `dev_id`; its default is false, and the BBL agent parses its own `bambu:///` URL
-and matches the exact `device` parameter so the GUI never interprets vendor URL parameters. The
-transport decision and all vendor state stay inside the owning agent: `BBLPrinterAgent` keeps its
-`BblMediaTransport` snapshot and endpoint planning in `BBLPrinterTransport`, its upload session in
-`BBLPrinterUploadSession`, its private file-protocol session in `BBLPrinterFileSession`, and its
-status-tunnel state in its connection callback ownership. The BBL file session decodes one native
+`PrinterEndpointResult`, `PrinterEndpointDone`, `PrinterEndpointPlan`) live in `PrinterTransport.hpp`,
+together with the compatibility adapters `internal_storage_print_enabled(const AppConfig*)` and
+`apply_internal_storage_print(PrintParams&, bool) noexcept`. `plan_endpoint(context, use)` returns a
+plan for `LiveView`, `VirtualCamera` or `FileBrowser`; `create_upload_session(context)` returns an
+`IPrinterUploadSession`; `make_internal_upload_probe(context)` prepares an internal-storage upload
+probe callable; `uses_status_tunnel()` reports the agent's recorded status tunnel use for the selected
+Cloud connection. Their defaults return an unsupported plan, no session, an empty callable and false.
+`MachineObject::can_print_to_internal_storage()` is the generic eligibility query: it combines the
+manifest capability `is_support_internal_storage_print` with the user preference through
+`internal_storage_print_enabled()`. Eligibility is independent of the probe result: an eligible normal
+LAN print asks its owning agent `make_internal_upload_probe(context)`, which is prepared on the GUI
+thread without network I/O and captures immutable endpoint data, not GUI objects; the worker invokes
+the returned callable at most once. Generic callers pass the captured eligibility to the native print
+path only through `apply_internal_storage_print()`, so the preference key and native parameter field
+stay inside the owning agent. `owns_virtual_camera_stream(dev_id, service_url)` reports whether a live
+virtual-camera service URL belongs to `dev_id`; its default is false, and the BBL agent parses its own
+`bambu:///` URL and matches the exact `device` parameter so the GUI never interprets vendor URL
+parameters. The transport decision and all vendor state stay inside the owning agent: `BBLPrinterAgent`
+keeps its `BblMediaTransport` snapshot and endpoint planning in `BBLPrinterTransport`, its upload
+session in `BBLPrinterUploadSession`, its private file-protocol session in `BBLPrinterFileSession`, and
+its status-tunnel state in its connection callback ownership. The BBL file session decodes one native
 listing request into a sorted, newest-first snapshot, keeps the printer's own truncation flag and
 advertises `list_is_snapshot`, without a persistent pagination cache; its model-archive metadata lists
 only sliced plates with one-based indices, sorted and deduplicated. BBL file operations prepare that
@@ -1154,29 +1161,46 @@ account services device-scoped while preserving the current one-LAN-agent/one-pr
 `SendToPrinter` asks the selected printer agent for an `IPrinterUploadSession` for a single-file
 upload to the selected storage. `IPrinterUploadSession` has `prepare(context, path, filename)`,
 `upload(progress, done)`, `cancel()` and an optional `discover_storages(context, done)` whose default
-reports unsupported. A provider that has no upload session (unsupported storage discovery), and an
-upload that names a directory, use the ordinary `SendJob` path; storage discovery that fails is
-reported in the dialog without offering a destination. Once the dialog has selected an explicit
-storage destination, the session must remain current and prepare that destination: a stale session
-or target, a destination the printer no longer offers or that is unavailable, or `prepare()` returning
-false aborts through `abort_sending_to_prepare()`, cancelling the worker and upload session and
-returning the dialog to preparation with the error; it never falls back to `SendJob` after an explicit
-selection. The provider owns storage discovery and validates the selected
-`PrinterTransportContext::upload_storage`: the BBL session asks
-the printer for its upload destinations over the file-transfer tunnel (local first, with a remote
-Tutk fallback when the printer is not in LAN-only mode), caches the discovered list, supplies the
-first discovered storage (or `emmc`) when the selection is empty, and rejects a selected storage that
-is unknown to a non-empty discovered list. The provider also owns tunnel setup and teardown, fallback
-choice, job state, command type, response parsing, error mapping, timeouts and cancellation. Its local
-upload URL uses the legacy `bambu:///local/<ip>?port=6000` punctuation, with no dot or slash before
-`?port=6000`; local live-view and file-browser URLs use `bambu:///local/<ip>.?port=6000`, with a dot
-before `?port=6000`. `SendToPrinter` owns the dialog: it populates the storage selection from the
-discovered list and derives each destination's availability from canonical device storage state: an
-internal destination is available with the internal-print capability, internal `print_medium` or a
-card state other than no-card, while an external destination requires a card state other than
-no-card and a `print_medium` that is not `internal`. An upload never targets a destination the printer
-did not offer or that is unavailable: unavailable destinations are disabled in the selection, an
-unknown selected storage is rejected against the discovered list, and the dialog checks the selected
+reports unsupported. Discovery returns a `PrinterUploadStorageList` of typed destinations:
+`PrinterUploadStorage` pairs the provider's opaque token `id` with a `PrinterUploadStorageKind` of
+`Primary`, `Internal` or `Removable`. `Primary` classifies tokens whose storage kind is not fixed by
+name and follows the printer's live canonical `print_medium`; it does not imply the provider's
+default selection. `Internal` and `Removable` name fixed internal or removable storage; callers treat
+`id` as opaque and pass the selected `id` back as `PrinterTransportContext::upload_storage`. An empty
+selection lets the provider choose its default; the BBL session selects the first discovered ID. A
+token that names no fixed storage kind is classified `Primary` and resolves against the live
+canonical medium. A provider that has no upload session (unsupported storage discovery), and an
+upload that names a directory, use the
+ordinary `SendJob` path; storage discovery that fails is reported in the dialog without offering a
+destination. Once the dialog has selected an explicit storage destination, the session must remain
+current and prepare that destination: a stale session or target, a destination the printer no longer
+offers or that is unavailable, or `prepare()` returning false aborts through
+`abort_sending_to_prepare()`, cancelling the worker and upload session and returning the dialog to
+preparation with the error; it never falls back to `SendJob` after an explicit selection. The provider
+owns storage discovery and validates the selected token: the BBL session asks the printer for its
+upload destinations over the file-transfer tunnel (local first, with a remote Tutk fallback when the
+printer is not in LAN-only mode), caches the discovered list, supplies the first discovered ID when
+the selection is empty (or its fallback when discovery is empty), and rejects a selected destination
+that is unknown to a non-empty discovered list. The provider also owns tunnel setup and teardown,
+fallback choice, job state, command type, response parsing, error mapping, timeouts and cancellation.
+Its local upload URL uses the legacy `bambu:///local/<ip>?port=6000` punctuation, with no dot or
+slash before `?port=6000`; local live-view and file-browser URLs use
+`bambu:///local/<ip>.?port=6000`, with a dot before `?port=6000`. `SendToPrinter` owns the dialog: it
+populates the storage selection from the discovered list and derives each destination's availability
+from its typed kind and canonical device storage state rather than the token text. An `Internal`
+destination is available with the manifest internal-storage print capability, internal
+`print_medium`, or when `print_medium` is empty/`unknown` and the canonical root state is normal or
+abnormal (not no-card or read-only). A `Removable` destination is disabled when `removable_state` is
+absent, read-only or unknown, or when the canonical root state is no-card or read-only, and abnormal
+media requires the abnormal-storage opt-in; `removable_state` of `ready` (or `error`, which also marks
+it abnormal) reports removable media present even when `print_medium` is `internal`, while without
+`removable_state` the canonical root state stands in only when `print_medium` is not `internal`. A
+`Primary` destination is evaluated by the same rules after resolving its kind against the live
+canonical `print_medium`. Each
+destination's availability is evaluated on its own, so internal and removable destinations do not
+affect one another's availability. An upload never targets a destination the printer did not
+offer or that is unavailable: unavailable destinations are disabled in the selection, an unknown
+selected storage is rejected against the discovered list, and the dialog checks the selected
 destination's availability before sending and again before starting the upload, aborting through
 `abort_sending_to_prepare()` when the frozen destination can no longer be prepared. It supplies
 `upload_storage` and `upload_progress`, and binds the session and its callbacks to the target device,
@@ -1191,12 +1215,24 @@ session. The BBL upload session retires tunnel and job handles instead of destro
 plug-in callbacks, releasing them through the caller's main queue when one is set once active callback
 wrappers drain; plug-in unload cancels active upload and discovery operations, rejects stale native
 upload probes, drains active native probe calls and performs a final synchronous handle drain after the
-plug-in agent stops. `PrintJob` asks the agent `make_internal_upload_probe(context)` for the
-internal-storage connectivity probe instead of constructing a tunnel itself. The probe is prepared on
-the GUI thread without network I/O, capturing immutable endpoint data rather than GUI objects; the
-worker invokes the returned callable once, the agent honors the `disable_emmc_print` setting, and a
-probe whose agent expired or whose plug-in is unloading is rejected. Status-tunnel display asks the
-live agent `uses_status_tunnel()`: the
+plug-in agent stops. `PrintJob` captures the generic eligibility query
+`MachineObject::can_print_to_internal_storage()` on the GUI thread into `internal_print_enabled` and
+asks the owning agent `make_internal_upload_probe(context)` for the internal-storage connectivity
+probe instead of constructing a tunnel itself. Probe preparation is gated to eligible normal LAN
+prints (`connection_type` `lan`, `print_type` `from_normal`) whose snapshot matches the device and
+owning agent and whose agent `requires_upload_check()`; the probe is prepared on the GUI thread without
+network I/O, capturing immutable endpoint data rather than GUI objects, and the worker invokes the
+returned callable at most once through `std::exchange`. Eligibility and probe success stay separate:
+`apply_internal_storage_print(params, internal_print_enabled)` carries the captured boolean into the
+real job's parameters before every dispatch path (LAN, cloud, record and stored-file), while the
+access-code verification upload runs with the native flag false; the internal-storage preference is
+not reread on a worker.
+The LAN upload pre-flight `finish_lan_upload_preflight(alternate_ok, ftp_result, on_fail)` passes when
+`alternate_ok` is true or the FTP result is 0, invokes the optional failure callback once only when
+both fail, and is safe with a null callback. The compatibility adapters
+`internal_storage_print_enabled()` and `apply_internal_storage_print()` keep the vendor preference
+key and native print-parameter field inside the owning agent, and a probe whose agent expired or whose
+plug-in is unloading is rejected. Status-tunnel display asks the live agent `uses_status_tunnel()`: the
 BBL agent records per-cloud tunnel use in its connection callback state from the `tunnel/<dev>`
 connection topic, clears or resets it when a cloud device is selected, unsubscribed or disconnected,
 and returns the selected Cloud device's recorded value when one is known, otherwise the last recorded
@@ -1215,9 +1251,22 @@ The printer-agent boundary intentionally preserves several existing application 
 - preset and local-machine data retain compatibility with the existing agent-selection behavior;
 - Python plugins use the existing capability and pybind11 registration system and the same
   `IPrinterFileOperations` bridge, with no new mandatory overrides;
+- `PrintParams` and its native internal-storage flag keep their existing layout for the 02.03.00 and
+  current network ABIs and existing plug-in bindings; the Legacy layout has no internal-storage flag
+  and dispatch to it omits the flag. Generic callers reach the flag and preference only through
+  `apply_internal_storage_print()` and `internal_storage_print_enabled()` in `PrinterTransport.hpp`,
+  not by naming the vendor field or config key;
+- `PrinterUploadStorageList` reports typed opaque destinations (`PrinterUploadStorage{id, kind}`),
+  while `PrinterTransportContext::upload_storage` remains an opaque token string so discovery, session
+  preparation and plug-ins keep the same selection contract; `Primary` is a classification that
+  resolves against the live canonical `print_medium` for unknown tokens, not a declaration of the
+  provider's default selection;
 - agents implement only the storage and transport operations their printers support, since the
   optional file-connection, storage-action, endpoint-plan, upload-session, upload-storage discovery,
   upload-probe and status-tunnel hooks all have defaults;
+- prepared upload probes capture immutable endpoint data and are invoked at most once; upload
+  sessions and their callbacks stay bound to a device, agent identity and connection generation and
+  are cancelled on target change or plug-in unload;
 - vendor transport state stays inside the owning agent (`BBLPrinterTransport`,
   `BBLPrinterFileSession`, `BBLPrinterUploadSession` and the BBL connection callback state for
   Bambu); generic types live in `PrinterTransport.hpp` and `IPrinterUploadSession.hpp`.

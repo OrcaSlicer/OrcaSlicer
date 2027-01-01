@@ -254,9 +254,9 @@ public:
     }
 
     /**
-     * List with an explicit storage selector (empty for the provider's default, or the storage
-     * token the provider's own discovery returned, for example "emmc"/"sdcard"/"internal"). The
-     * default ignores the selector and calls list_printer_files without it, preserving older agents.
+     * List with an explicit storage selector (empty for the provider's default, or an opaque
+     * storage token from the provider's own discovery). The default ignores the selector and
+     * calls list_printer_files without it, preserving older agents.
      */
     virtual int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& storage,
                                    const std::string& path, std::size_t offset, PrinterFileListFn callback)

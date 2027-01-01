@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -372,38 +373,20 @@ std::string upload_timeout_failure(bool near_complete)
 
 struct StorageCache
 {
-    std::mutex               mutex;
-    std::vector<std::string> storages;
+    std::mutex                        mutex;
+    std::vector<PrinterUploadStorage> storages;
 };
 
-bool parse_storage_list(const std::string& json_text, std::vector<std::string>& storages)
+PrinterUploadStorageKind classify_upload_storage_id(const std::string& storage)
 {
-    storages.clear();
-    const nlohmann::json doc = nlohmann::json::parse(json_text, nullptr, false);
-    if (doc.is_discarded())
-        return false;
-    const nlohmann::json* array = nullptr;
-    if (doc.is_array()) {
-        array = &doc;
-    } else if (doc.is_object()) {
-        for (const char* key : {"storage", "storages"}) {
-            const auto it = doc.find(key);
-            if (it != doc.end() && it->is_array()) {
-                array = &*it;
-                break;
-            }
-        }
-    }
-    if (!array)
-        return false;
-    for (const nlohmann::json& item : *array) {
-        if (!item.is_string())
-            return false;
-        const std::string value = item.get<std::string>();
-        if (!value.empty() && std::find(storages.begin(), storages.end(), value) == storages.end())
-            storages.push_back(value);
-    }
-    return true;
+    std::string lower = storage;
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lower == "emmc" || lower == "internal" || lower == "internal_storage")
+        return PrinterUploadStorageKind::Internal;
+    if (lower == "sdcard" || lower == "sd" || lower == "external" || lower == "removable")
+        return PrinterUploadStorageKind::Removable;
+    return PrinterUploadStorageKind::Primary;
 }
 
 struct UploadState : public std::enable_shared_from_this<UploadState>
@@ -1133,8 +1116,8 @@ void on_discovery_result(const std::shared_ptr<StorageDiscoveryState>& state, st
             return;
     }
     if (res == 0) {
-        std::vector<std::string> storages;
-        if (parse_storage_list(json_text, storages)) {
+        std::vector<PrinterUploadStorage> storages;
+        if (parse_bbl_upload_storage_list(json_text, storages)) {
             PrinterUploadStorageList result;
             result.storages = std::move(storages);
             finish_discovery(state, std::move(result));
@@ -1426,14 +1409,10 @@ public:
         if (device.lan_mode && m_transport->local_upload_url(device).empty())
             return false;
 
-        std::string storage = context.upload_storage;
+        std::string storage;
         {
             std::lock_guard<std::mutex> lock(m_storage_cache->mutex);
-            if (storage.empty())
-                storage = m_storage_cache->storages.empty() ? std::string("emmc") : m_storage_cache->storages.front();
-            else if (!m_storage_cache->storages.empty() &&
-                     std::find(m_storage_cache->storages.begin(), m_storage_cache->storages.end(), storage) ==
-                         m_storage_cache->storages.end())
+            if (!resolve_bbl_upload_storage(context.upload_storage, m_storage_cache->storages, storage))
                 return false;
         }
 
@@ -1656,6 +1635,55 @@ std::function<bool()> create_bbl_internal_upload_probe(std::string url, std::wea
     return [url = std::move(url), agent_life = std::move(agent_life), created_epoch]() {
         return run_internal_upload_probe(url, agent_life, created_epoch);
     };
+}
+
+bool parse_bbl_upload_storage_list(const std::string& json_text, std::vector<PrinterUploadStorage>& storages)
+{
+    storages.clear();
+    const nlohmann::json doc = nlohmann::json::parse(json_text, nullptr, false);
+    if (doc.is_discarded())
+        return false;
+    const nlohmann::json* array = nullptr;
+    if (doc.is_array()) {
+        array = &doc;
+    } else if (doc.is_object()) {
+        for (const char* key : {"storage", "storages"}) {
+            const auto it = doc.find(key);
+            if (it != doc.end() && it->is_array()) {
+                array = &*it;
+                break;
+            }
+        }
+    }
+    if (!array)
+        return false;
+    for (const nlohmann::json& item : *array) {
+        if (!item.is_string())
+            return false;
+        const std::string value = item.get<std::string>();
+        if (value.empty())
+            continue;
+        const bool seen = std::any_of(storages.begin(), storages.end(),
+                                      [&value](const PrinterUploadStorage& entry) { return entry.id == value; });
+        if (!seen)
+            storages.push_back(PrinterUploadStorage{value, classify_upload_storage_id(value)});
+    }
+    return true;
+}
+
+bool resolve_bbl_upload_storage(const std::string& requested, const std::vector<PrinterUploadStorage>& discovered,
+                                std::string& resolved)
+{
+    if (requested.empty()) {
+        resolved = discovered.empty() ? std::string("emmc") : discovered.front().id;
+        return true;
+    }
+    if (!discovered.empty() &&
+        std::none_of(discovered.begin(), discovered.end(),
+                     [&requested](const PrinterUploadStorage& entry) { return entry.id == requested; }))
+        return false;
+    resolved = requested;
+    return true;
 }
 
 } // namespace Slic3r

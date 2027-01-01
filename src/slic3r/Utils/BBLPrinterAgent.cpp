@@ -8280,27 +8280,37 @@ std::shared_ptr<IPrinterUploadSession> BBLPrinterAgent::create_upload_session(co
     return create_bbl_printer_upload_session(m_transport, m_life_token, std::move(queue_on_main));
 }
 
+bool internal_storage_print_enabled(const AppConfig* config)
+{
+    if (!config)
+        return false;
+    const std::string disable_emmc_print = config->get("disable_emmc_print");
+    return disable_emmc_print == "0" || disable_emmc_print == "false";
+}
+
+void apply_internal_storage_print(PrintParams& params, bool enabled) noexcept
+{
+    params.try_emmc_print = enabled;
+}
+
 std::function<bool()> BBLPrinterAgent::make_internal_upload_probe(const PrinterTransportContext& context)
 {
     if (!m_transport || !m_life_token)
         return {};
-    // Called on the GUI thread: snapshot the device and the eMMC setting here so the worker
-    // probe never touches GUI or shared device state.
+    // Called on the GUI thread: snapshot the device and the internal-storage setting here so the
+    // worker probe never touches GUI or shared device state.
     const BblTransportDeviceInfo device = m_transport->device_info(context);
     bool internal_storage = device.media.internal_storage;
     if (!internal_storage && wxTheApp) {
         auto* devices = GUI::wxGetApp().getDeviceManager();
         auto* obj     = devices ? devices->get_my_machine(context.dev_id) : nullptr;
         if (obj)
-            internal_storage = obj->is_support_print_with_emmc;
+            internal_storage = obj->is_support_internal_storage_print;
     }
     if (!device.lan_mode || !internal_storage)
         return {};
-    if (wxTheApp && GUI::wxGetApp().app_config) {
-        const std::string disable_emmc_print = GUI::wxGetApp().app_config->get("disable_emmc_print");
-        if (disable_emmc_print != "0" && disable_emmc_print != "false")
-            return {};
-    }
+    if (!internal_storage_print_enabled(wxTheApp ? GUI::wxGetApp().app_config : nullptr))
+        return {};
     const std::string url = m_transport->local_upload_url(device);
     if (url.empty())
         return {};

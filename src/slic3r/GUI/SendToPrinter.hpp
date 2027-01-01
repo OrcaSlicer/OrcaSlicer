@@ -76,6 +76,19 @@ SendUploadStart start_selected_upload(IPrinterUploadSession* session, PrinterTra
                                       bool session_current, bool destination_available,
                                       const std::string& path, const std::string& filename);
 
+// Whether a discovered upload destination can accept an upload for `obj`'s current storage state.
+// `allow_abnormal_storage` is the abnormal removable-media opt-in the ordinary SendJob path uses.
+bool upload_storage_available(const MachineObject* obj, const PrinterUploadStorage& storage,
+                              bool allow_abnormal_storage);
+
+// Whether a discovered upload destination is internal storage for `obj`'s live canonical medium,
+// which decides its displayed label and availability rules.
+bool upload_destination_is_internal(const MachineObject* obj, const PrinterUploadStorage& storage);
+
+// Whether `storage` is offered by `storages` and currently available for `obj`.
+bool upload_storage_selected_available(const MachineObject* obj, const std::vector<PrinterUploadStorage>& storages,
+                                       const std::string& storage, bool allow_abnormal_storage);
+
 class SendToPrinterDialog : public DPIDialog
 {
 private:
@@ -161,8 +174,9 @@ private:
     std::uint64_t                       m_upload_epoch = 0;
     UploadDiscoveryState                m_upload_discovery = UploadDiscoveryState::Idle;
     std::string                         m_upload_discovery_message;
-    std::vector<std::string>            m_upload_storages;
+    std::vector<PrinterUploadStorage>   m_upload_storages;
     std::vector<bool>                   m_upload_storage_available;
+    std::vector<bool>                   m_upload_storage_internal;
     std::string                         m_sending_dev_id;
     std::uint64_t                       m_sending_generation = 0;
     std::weak_ptr<IPrinterAgent>        m_sending_agent;
@@ -236,7 +250,7 @@ public:
     void show_print_failed_info(bool show, int code = 0, wxString description = wxEmptyString, wxString extra = wxEmptyString);
     void update_print_error_info(int code, std::string msg, std::string extra);
     void on_change_color_mode() { wxGetApp().UpdateDlgDarkUI(this); }
-    void update_storage_list(const std::vector<std::string>& storages);
+    void update_storage_list(const std::vector<PrinterUploadStorage>& storages);
     std::string get_storage_selected();
 
     wxString format_text(wxString& m_msg);

@@ -5,6 +5,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace Slic3r {
 
@@ -14,6 +15,16 @@ class BBLPrinterTransport;
 std::shared_ptr<IPrinterUploadSession> create_bbl_printer_upload_session(
     std::shared_ptr<BBLPrinterTransport> transport, std::weak_ptr<int> agent_life,
     std::function<void(std::function<void()>)> queue_on_main = {});
+
+// Parses one storage-list reply from the upload protocol into typed destinations, preserving the
+// wire order and exact deduplication. Exposed for the BBL transport tests.
+bool parse_bbl_upload_storage_list(const std::string& json_text, std::vector<PrinterUploadStorage>& storages);
+
+// Resolves the requested upload destination against the discovered list: an empty request chooses
+// the first discovered id or "emmc", while an explicit id must be present in a non-empty list.
+// Exposed for the BBL transport tests.
+bool resolve_bbl_upload_storage(const std::string& requested, const std::vector<PrinterUploadStorage>& discovered,
+                                std::string& resolved);
 
 // Creates the internal-storage upload probe callable without network I/O. It captures only the
 // immutable endpoint URL and the owning agent's lifetime token; invoking it once runs the native

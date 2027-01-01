@@ -176,28 +176,19 @@ PrintJob::PrintJob(std::string dev_id)
     m_print_job_completed_id = m_plater->get_print_finished_event();
 }
 
-std::function<bool()> make_print_job_internal_upload_probe(const PrinterTransportContext& context, bool could_emmc_print)
-{
-    if (!could_emmc_print || !context.lan_mode || !context.agent)
-        return {};
-    if (context.agent->get_agent_info().id != BBL_PRINTER_AGENT_ID)
-        return {};
-    if (!context.agent->requires_upload_check())
-        return {};
-    return context.agent->make_internal_upload_probe(context);
-}
-
 std::function<bool()> prepare_print_job_internal_upload_probe(
     const PrinterTransportContext& context, const std::string& dev_id, const std::string& dev_ip,
-    const std::string& connection_type, const std::string& print_type, bool could_emmc_print)
+    const std::string& connection_type, const std::string& print_type, bool internal_print_enabled)
 {
-    if (!could_emmc_print || connection_type != "lan" || print_type != "from_normal")
+    if (!internal_print_enabled || connection_type != "lan" || print_type != "from_normal")
         return {};
     PrinterTransportContext snapshot = context.dev_id == dev_id ? context : PrinterTransportContext{};
     snapshot.dev_id   = dev_id;
     snapshot.lan_ip   = snapshot.lan_ip.empty() ? dev_ip : snapshot.lan_ip;
     snapshot.lan_mode = true;
-    return make_print_job_internal_upload_probe(snapshot, could_emmc_print);
+    if (!snapshot.agent || !snapshot.agent->requires_upload_check())
+        return {};
+    return snapshot.agent->make_internal_upload_probe(snapshot);
 }
 
 bool consume_internal_upload_probe(std::function<bool()>& probe)
@@ -208,9 +199,9 @@ bool consume_internal_upload_probe(std::function<bool()>& probe)
     return call();
 }
 
-bool finish_lan_upload_preflight(bool emmc_ok, int ftp_result, const std::function<void()>& on_fail)
+bool finish_lan_upload_preflight(bool alternate_ok, int ftp_result, const std::function<void()>& on_fail)
 {
-    if (emmc_ok || ftp_result == 0)
+    if (alternate_ok || ftp_result == 0)
         return true;
     if (on_fail)
         on_fail();
@@ -222,14 +213,14 @@ void PrintJob::prepare()
     if (job_data.is_from_plater)
         m_plater->get_print_job_data(&job_data);
     PrinterTransportContext probe_context;
-    if (could_emmc_print) {
+    if (internal_print_enabled) {
         if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
             if (MachineObject* obj = dev->get_my_machine(m_dev_id))
                 probe_context = obj->make_transport_context();
         }
     }
     m_internal_upload_probe = prepare_print_job_internal_upload_probe(
-        probe_context, m_dev_id, m_dev_ip, connection_type, m_print_type, could_emmc_print);
+        probe_context, m_dev_id, m_dev_ip, connection_type, m_print_type, internal_print_enabled);
     std::string temp_file = Slic3r::resources_dir() + "/check_access_code.txt";
     auto check_access_code_path = temp_file.c_str();
     BOOST_LOG_TRIVIAL(trace) << "sned_job: check_access_code_path = " << check_access_code_path;
@@ -387,6 +378,9 @@ void PrintJob::process(Ctl &ctl)
     }
 
     PrintParams params;
+    // The access-code verification below uses the ordinary upload path; the captured
+    // internal-storage setting is applied only to the real job's populated parameters.
+    apply_internal_storage_print(params, false);
 
     // local print access
     params.dev_ip = m_dev_ip;
@@ -399,9 +393,9 @@ void PrintJob::process(Ctl &ctl)
     // credentials on the real transfer, so the dummy "verify_job" upload would only
     // leave a stray file on the printer.
     if (this->connection_type == "lan" && m_print_type == "from_normal" && m_agent->requires_upload_check()) {
-        bool emmc_ok = false;
-        if (could_emmc_print)
-            emmc_ok = consume_internal_upload_probe(m_internal_upload_probe);
+        bool alternate_ok = false;
+        if (internal_print_enabled)
+            alternate_ok = consume_internal_upload_probe(m_internal_upload_probe);
         {
             params.dev_id = m_dev_id;
             params.project_name = "verify_job";
@@ -411,9 +405,9 @@ void PrintJob::process(Ctl &ctl)
             result = m_agent->start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr);
         }
         const bool ftp_ok = result == 0;
-        if (!finish_lan_upload_preflight(emmc_ok, result, m_enter_ip_address_fun_fail)) {
+        if (!finish_lan_upload_preflight(alternate_ok, result, m_enter_ip_address_fun_fail)) {
             BOOST_LOG_TRIVIAL(error) << "LAN connection verification failed:"
-                << " emmc_ok=" << emmc_ok
+                << " alternate_ok=" << alternate_ok
                 << ", ftp_ok=" << ftp_ok
                 << ", ftp_result=" << result
                 << ", dev_id=" << m_dev_id;
@@ -450,9 +444,9 @@ void PrintJob::process(Ctl &ctl)
     params.auto_offset_cali     = this->auto_offset_cali;
     params.extruder_cali_manual_mode = this->extruder_cali_manual_mode;
     params.task_ext_change_assist = this->task_ext_change_assist;
-    // can_use_emmc_print() already folds in the disable_emmc_print preference; keep the
-    // GUI-thread snapshot authoritative for the worker.
-    params.try_emmc_print         = this->could_emmc_print;
+    // The GUI-thread eligibility already folds in the agent's preference; keep that captured value
+    // authoritative for the worker and hand it to the provider's parameter adapter.
+    apply_internal_storage_print(params, this->internal_print_enabled);
 
     if (m_print_type == "from_sdcard_view") {
         params.dst_file = m_dst_path;
@@ -835,7 +829,7 @@ void PrintJob::process(Ctl &ctl)
             }
         }
     } else {
-        if (this->could_emmc_print) {
+        if (this->internal_print_enabled) {
             ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
             mark_lifecycle_started();
             result = m_agent->start_local_print(params, update_fn, cancel_fn);

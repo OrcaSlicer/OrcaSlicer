@@ -4,6 +4,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <ios>
+#include <slic3r/Utils/BBLNetworkPlugin.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/BBLPrinterFileSession.hpp>
 #include <slic3r/Utils/BBLPrinterTransport.hpp>
@@ -15,6 +16,7 @@
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <slic3r/Utils/PrinterTransport.hpp>
 
+#include <libslic3r/AppConfig.hpp>
 #include <libslic3r/Utils.hpp>
 #include <libslic3r/Zipper.hpp>
 #include <nlohmann/json.hpp>
@@ -535,6 +537,91 @@ TEST_CASE("Bambu storage discovery rejects unusable requests without calling bac
     REQUIRE(unsupported_session != nullptr);
     CHECK_FALSE(unsupported_session->discover_storages(context_for("dev", false, ""), done));
     CHECK_FALSE(called);
+}
+
+TEST_CASE("Bambu upload storage lists classify aliases and preserve wire order", "[BBLPrinterTransport]")
+{
+    std::vector<PrinterUploadStorage> storages;
+    REQUIRE(parse_bbl_upload_storage_list(
+        R"({"storages":["EMMC","internal","SDCARD","emmc","internal","External","custom","external"]})", storages));
+    REQUIRE(storages.size() == 7u);
+    CHECK(storages[0].id == "EMMC");
+    CHECK(storages[0].kind == PrinterUploadStorageKind::Internal);
+    CHECK(storages[1].id == "internal");
+    CHECK(storages[1].kind == PrinterUploadStorageKind::Internal);
+    CHECK(storages[2].id == "SDCARD");
+    CHECK(storages[2].kind == PrinterUploadStorageKind::Removable);
+    CHECK(storages[3].id == "emmc");
+    CHECK(storages[3].kind == PrinterUploadStorageKind::Internal);
+    CHECK(storages[4].id == "External");
+    CHECK(storages[4].kind == PrinterUploadStorageKind::Removable);
+    CHECK(storages[5].id == "custom");
+    CHECK(storages[5].kind == PrinterUploadStorageKind::Primary);
+    CHECK(storages[6].id == "external");
+    CHECK(storages[6].kind == PrinterUploadStorageKind::Removable);
+
+    REQUIRE(parse_bbl_upload_storage_list(R"(["sd","removable","Internal_Storage","unknown"])", storages));
+    REQUIRE(storages.size() == 4u);
+    CHECK(storages[0].id == "sd");
+    CHECK(storages[0].kind == PrinterUploadStorageKind::Removable);
+    CHECK(storages[1].id == "removable");
+    CHECK(storages[1].kind == PrinterUploadStorageKind::Removable);
+    CHECK(storages[2].id == "Internal_Storage");
+    CHECK(storages[2].kind == PrinterUploadStorageKind::Internal);
+    CHECK(storages[3].id == "unknown");
+    CHECK(storages[3].kind == PrinterUploadStorageKind::Primary);
+
+    CHECK_FALSE(parse_bbl_upload_storage_list("not json", storages));
+    CHECK_FALSE(parse_bbl_upload_storage_list(R"({"storage":[1]})", storages));
+}
+
+TEST_CASE("Bambu upload storage resolves its default and rejects absent explicit ids", "[BBLPrinterTransport]")
+{
+    const std::vector<PrinterUploadStorage> none;
+    std::string                             resolved;
+    REQUIRE(resolve_bbl_upload_storage("", none, resolved));
+    CHECK(resolved == "emmc");
+    REQUIRE(resolve_bbl_upload_storage("sdcard", none, resolved));
+    CHECK(resolved == "sdcard");
+
+    const std::vector<PrinterUploadStorage> discovered{{"sdcard", PrinterUploadStorageKind::Removable},
+                                                       {"emmc", PrinterUploadStorageKind::Internal}};
+    REQUIRE(resolve_bbl_upload_storage("", discovered, resolved));
+    CHECK(resolved == "sdcard");
+    REQUIRE(resolve_bbl_upload_storage("emmc", discovered, resolved));
+    CHECK(resolved == "emmc");
+    CHECK_FALSE(resolve_bbl_upload_storage("missing", discovered, resolved));
+}
+
+TEST_CASE("Internal-storage print preference and native parameter adapter follow the config", "[BBLPrinterTransport]")
+{
+    CHECK_FALSE(internal_storage_print_enabled(nullptr));
+
+    AppConfig config;
+    CHECK_FALSE(internal_storage_print_enabled(&config));
+    config.set("disable_emmc_print", std::string{});
+    CHECK_FALSE(internal_storage_print_enabled(&config));
+    config.set("disable_emmc_print", std::string("1"));
+    CHECK_FALSE(internal_storage_print_enabled(&config));
+    config.set("disable_emmc_print", std::string("true"));
+    CHECK_FALSE(internal_storage_print_enabled(&config));
+    config.set("disable_emmc_print", std::string("FALSE"));
+    CHECK_FALSE(internal_storage_print_enabled(&config));
+    config.set("disable_emmc_print", std::string("0"));
+    CHECK(internal_storage_print_enabled(&config));
+    config.set("disable_emmc_print", std::string("false"));
+    CHECK(internal_storage_print_enabled(&config));
+
+    PrintParams enabled_params{};
+    CHECK_FALSE(enabled_params.try_emmc_print);
+    apply_internal_storage_print(enabled_params, true);
+    CHECK(enabled_params.try_emmc_print);
+    CHECK(BBLNetworkPlugin::as_0203(enabled_params).try_emmc_print);
+
+    PrintParams disabled_params{};
+    apply_internal_storage_print(disabled_params, false);
+    CHECK_FALSE(disabled_params.try_emmc_print);
+    CHECK_FALSE(BBLNetworkPlugin::as_0203(disabled_params).try_emmc_print);
 }
 
 TEST_CASE("A Bambu agent returns an upload session only when upload is supported", "[BBLPrinterTransport]")

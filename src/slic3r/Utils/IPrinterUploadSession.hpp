@@ -26,13 +26,28 @@ struct PrinterUploadOutcome
 
 using PrinterUploadDone = std::function<void(PrinterUploadOutcome)>;
 
-// The destinations the printer's upload protocol reports for a session, such as "emmc" and
-// "sdcard". `error` is 0 on success and negative on failure; `message` is user-facing.
+// What an upload destination's provider token is known to name. Primary follows the printer's live
+// canonical print medium and classifies tokens whose storage kind is not fixed by name; Internal
+// and Removable name fixed internal or removable storage. It does not imply the provider's default
+// selection.
+enum class PrinterUploadStorageKind { Primary, Internal, Removable };
+
+// One destination the provider reports for a session. `id` is an opaque token passed back in
+// PrinterTransportContext::upload_storage; `kind` classifies it for callers. Primary resolves
+// against the live canonical print_medium, including unknown-token fallback.
+struct PrinterUploadStorage
+{
+    std::string               id;
+    PrinterUploadStorageKind  kind = PrinterUploadStorageKind::Primary;
+};
+
+// The destinations the printer's upload protocol reports for a session. `error` is 0 on success
+// and negative on failure; `message` is user-facing.
 struct PrinterUploadStorageList
 {
-    std::vector<std::string> storages;
-    int                      error = 0;
-    std::string              message;
+    std::vector<PrinterUploadStorage> storages;
+    int                               error = 0;
+    std::string                       message;
 };
 
 // Called once for a dispatched discovery; the callback may run on a worker thread.

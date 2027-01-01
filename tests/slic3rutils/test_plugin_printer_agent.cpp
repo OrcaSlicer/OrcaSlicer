@@ -5,6 +5,7 @@
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include "slic3r/Utils/PrinterAgentErrors.hpp"
+#include "slic3r/Utils/PrinterTransport.hpp"
 #include <cstddef>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -832,6 +833,36 @@ TEST_CASE("A working printer agent's answers reach the host unchanged", "[Plugin
     CHECK(ticket == "ticket");
     CHECK(agent->bind_detect("192.168.0.2", "secure", detect) == 0);
     CHECK(detect.dev_id == "192.168.0.2");
+}
+
+TEST_CASE("A printer agent's PrintParams exposes the internal-storage flag to Python", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    py::dict globals;
+    globals["orca"] = py::module_::import("orca");
+    py::exec("params = orca.printer_agent.PrintParams()\n"
+             "default_value = params.try_emmc_print\n"
+             "params.try_emmc_print = True\n"
+             "enabled_value = params.try_emmc_print\n"
+             "params.try_emmc_print = False\n"
+             "disabled_value = params.try_emmc_print\n",
+             globals);
+    CHECK_FALSE(globals["default_value"].cast<bool>());
+    CHECK(globals["enabled_value"].cast<bool>());
+    CHECK_FALSE(globals["disabled_value"].cast<bool>());
+
+    auto agent = make_agent("    def start_local_print(self, params, update_fn, cancel_fn):\n"
+                            "        type(self).seen_emmc = params.try_emmc_print\n"
+                            "        return 0\n");
+    REQUIRE(agent.agent);
+    PrintParams params{};
+    apply_internal_storage_print(params, true);
+    CHECK(agent->start_local_print(params, nullptr, nullptr) == 0);
+    CHECK(agent.instance.attr("seen_emmc").cast<bool>());
 }
 
 TEST_CASE("A printer agent's disconnect_printer is not waited for past its deadline while the app closes", "[PluginPrinterAgent][Python]")

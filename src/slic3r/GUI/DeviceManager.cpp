@@ -873,11 +873,10 @@ int MachineObject::get_max_filament_color_count() const
     return 0;
 }
 
-bool MachineObject::can_use_emmc_print() const
+bool MachineObject::can_print_to_internal_storage() const
 {
-    AppConfig* config = GUI::wxGetApp().app_config;
-    std::string disable_emmc_print = config ? config->get("disable_emmc_print") : "true";
-    return is_support_print_with_emmc && (disable_emmc_print == "0" || disable_emmc_print == "false");
+    AppConfig* config = m_manager ? m_manager->get_app_config() : GUI::wxGetApp().app_config;
+    return is_support_internal_storage_print && internal_storage_print_enabled(config);
 }
 
 std::string MachineObject::get_printer_series_str() const{ return DevPrinterConfigUtil::get_printer_series_str(printer_type);};
@@ -6772,7 +6771,7 @@ void MachineObject::apply_capability_manifest(const json& info)
         is_support_fila_change_abort = false;
         opcp_manifest_filament_change_abort.reset();
     }
-    parse_bool("support_internal_storage_print", is_support_print_with_emmc);
+    parse_bool("support_internal_storage_print", is_support_internal_storage_print);
     parse_bool("support_pa_profile_mode", is_support_pa_mode);
     parse_bool("support_external_change_assist", is_support_ext_change_assist);
     // support_ai_monitoring gates printing_monitor, never spaghetti_detector (OPCP 08, Camera AI

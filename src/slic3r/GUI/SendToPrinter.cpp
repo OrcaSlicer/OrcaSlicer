@@ -24,7 +24,6 @@
 #include <string>
 #include "slic3r/GUI/Auxiliary.hpp"
 #include "libslic3r/Preset.hpp"
-#include <cctype>
 #include <cstddef>
 #include <cstring>
 #include "slic3r/GUI/MsgDialog.hpp"
@@ -92,7 +91,6 @@ namespace GUI {
 #define INITIAL_NUMBER_OF_MACHINES 0
 #define LIST_REFRESH_INTERVAL 200
 #define MACHINE_LIST_REFRESH_INTERVAL 2000
-#define EMMC_STORAGE "emmc"
 
 wxDEFINE_EVENT(EVT_UPDATE_USER_MACHINE_LIST, wxCommandEvent);
 wxDEFINE_EVENT(EVT_PRINT_JOB_CANCEL, wxCommandEvent);
@@ -143,14 +141,18 @@ static bool upload_target_is_current(const std::string& dev_id, const std::weak_
     return live && live->get_printer_agent() == agent;
 }
 
-static bool upload_storage_is_internal(const MachineObject* obj, const std::string& storage)
+// A destination's kind decides whether it names internal storage; a Primary destination follows the
+// printer's live canonical print medium, preserving the unknown-token fallback to removable storage.
+bool upload_destination_is_internal(const MachineObject* obj, const PrinterUploadStorage& storage)
 {
-    std::string lower = storage;
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (lower == "emmc" || lower == "internal" || lower == "internal_storage")
+    switch (storage.kind) {
+    case PrinterUploadStorageKind::Internal:
         return true;
-    if (lower == "sdcard" || lower == "sd" || lower == "external" || lower == "removable")
+    case PrinterUploadStorageKind::Removable:
         return false;
+    case PrinterUploadStorageKind::Primary:
+        break;
+    }
     return obj && obj->GetStorage() && obj->GetStorage()->get_print_medium() == "internal";
 }
 
@@ -176,7 +178,7 @@ SendUploadStart start_selected_upload(IPrinterUploadSession* session, PrinterTra
     return SendUploadStart::UploadStarted;
 }
 
-static bool upload_storage_available(const MachineObject* obj, const std::string& storage)
+bool upload_storage_available(const MachineObject* obj, const PrinterUploadStorage& storage, bool allow_abnormal_storage)
 {
     if (!obj || !obj->GetStorage())
         return false;
@@ -185,8 +187,8 @@ static bool upload_storage_available(const MachineObject* obj, const std::string
     const std::string& medium      = dev_storage->get_print_medium();
     const std::string& removable   = obj->get_storage_removable_state();
 
-    if (upload_storage_is_internal(obj, storage))
-        return obj->is_support_print_with_emmc || medium == "internal" ||
+    if (upload_destination_is_internal(obj, storage))
+        return obj->is_support_internal_storage_print || medium == "internal" ||
                ((medium.empty() || medium == "unknown") &&
                 (sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL ||
                  sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL));
@@ -217,18 +219,52 @@ static bool upload_storage_available(const MachineObject* obj, const std::string
         return false;
     // Match SendJob's abnormal-storage opt-in for error/abnormal removable media.
     if ((removable_abnormal || sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL) &&
-        !upload_abnormal_storage_allowed())
+        !allow_abnormal_storage)
         return false;
     return true;
 }
 
-static std::vector<bool> upload_storage_availability(const MachineObject* obj, const std::vector<std::string>& storages)
+static std::vector<bool> upload_storage_availability(const MachineObject* obj, const std::vector<PrinterUploadStorage>& storages,
+                                                     bool allow_abnormal_storage)
 {
     std::vector<bool> available;
     available.reserve(storages.size());
-    for (const std::string& storage : storages)
-        available.push_back(upload_storage_available(obj, storage));
+    for (const PrinterUploadStorage& storage : storages)
+        available.push_back(upload_storage_available(obj, storage, allow_abnormal_storage));
     return available;
+}
+
+static std::vector<bool> upload_storage_availability(const MachineObject* obj, const std::vector<PrinterUploadStorage>& storages)
+{
+    return upload_storage_availability(obj, storages, upload_abnormal_storage_allowed());
+}
+
+static std::vector<bool> upload_storage_internal_destinations(const MachineObject* obj,
+                                                              const std::vector<PrinterUploadStorage>& storages)
+{
+    std::vector<bool> internal;
+    internal.reserve(storages.size());
+    for (const PrinterUploadStorage& storage : storages)
+        internal.push_back(upload_destination_is_internal(obj, storage));
+    return internal;
+}
+
+bool upload_storage_selected_available(const MachineObject* obj, const std::vector<PrinterUploadStorage>& storages,
+                                       const std::string& storage, bool allow_abnormal_storage)
+{
+    if (!obj)
+        return false;
+    const std::vector<bool> availability = upload_storage_availability(obj, storages, allow_abnormal_storage);
+    bool                    selected_available = false;
+    bool                    any_available      = false;
+    for (std::size_t i = 0; i < storages.size() && i < availability.size(); ++i) {
+        if (!availability[i])
+            continue;
+        any_available = true;
+        if (storages[i].id == storage)
+            selected_available = true;
+    }
+    return selected_available && any_available;
 }
 
 void SendToPrinterDialog::apply_upload_storage_discovery(const PrinterUploadStorageList& result, const std::string& dev_id,
@@ -283,19 +319,15 @@ bool SendToPrinterDialog::selected_upload_storage_available(const MachineObject*
 {
     if (!obj)
         return false;
-    const std::vector<bool> availability = upload_storage_availability(obj, m_upload_storages);
-    bool                    selected_available = false;
-    bool                    any_available      = false;
-    for (std::size_t i = 0; i < m_upload_storages.size() && i < availability.size(); ++i) {
-        if (!availability[i])
-            continue;
-        any_available = true;
-        if (m_upload_storages[i] == storage)
-            selected_available = true;
+    const bool allow_abnormal_storage = upload_abnormal_storage_allowed();
+    const bool selected_available = upload_storage_selected_available(obj, m_upload_storages, storage, allow_abnormal_storage);
+    if (refresh_ui) {
+        const std::vector<bool> availability = upload_storage_availability(obj, m_upload_storages, allow_abnormal_storage);
+        const std::vector<bool> internal = upload_storage_internal_destinations(obj, m_upload_storages);
+        if (availability != m_upload_storage_available || internal != m_upload_storage_internal)
+            update_storage_list(m_upload_storages);
     }
-    if (refresh_ui && availability != m_upload_storage_available)
-        update_storage_list(m_upload_storages);
-    return selected_available && any_available;
+    return selected_available;
 }
 
 void SendToPrinterDialog::abort_sending_to_prepare(const wxString& message)
@@ -864,14 +896,16 @@ std::string SendToPrinterDialog::get_storage_selected()
     return "";
 }
 
-void SendToPrinterDialog::update_storage_list(const std::vector<std::string> &storages)
+void SendToPrinterDialog::update_storage_list(const std::vector<PrinterUploadStorage> &storages)
 {
     const std::string previous = m_selected_storage;
     MachineObject* obj = nullptr;
     if (DeviceManager* dev = wxGetApp().getDeviceManager())
         obj = dev->get_my_machine(m_printer_last_select);
     const std::vector<bool> availability = upload_storage_availability(obj, storages);
+    const std::vector<bool> internal = upload_storage_internal_destinations(obj, storages);
     m_upload_storage_available = availability;
+    m_upload_storage_internal = internal;
     m_selected_storage.clear();
     m_storage_sizer->Clear();
     m_storage_radioBox.clear();
@@ -886,7 +920,7 @@ void SendToPrinterDialog::update_storage_list(const std::vector<std::string> &st
             selected        = i;
             have_selection = true;
         }
-        if (available && storages[i] == previous) {
+        if (available && storages[i].id == previous) {
             selected        = i;
             have_selection = true;
         }
@@ -897,7 +931,7 @@ void SendToPrinterDialog::update_storage_list(const std::vector<std::string> &st
         RadioBox* radiobox = new RadioBox(m_storage_panel);
         Label    *storage_text = new Label(m_storage_panel);
 
-        if (upload_storage_is_internal(obj, storages[i]))
+        if (i < internal.size() && internal[i])
             storage_text->SetLabel(_L("Internal Storage"));
         else
             storage_text->SetLabel(_L("External Storage"));
@@ -906,7 +940,7 @@ void SendToPrinterDialog::update_storage_list(const std::vector<std::string> &st
             radiobox->Enable();
         else
             radiobox->Disable();
-        radiobox->Bind(wxEVT_LEFT_DOWN, [this, radiobox, selectd_storage = storages[i]](auto& e) {
+        radiobox->Bind(wxEVT_LEFT_DOWN, [this, radiobox, selectd_storage = storages[i].id](auto& e) {
             for (const auto& radio : m_storage_radioBox) {
                 radio->SetValue(false);
             }
@@ -924,7 +958,7 @@ void SendToPrinterDialog::update_storage_list(const std::vector<std::string> &st
     if (!m_storage_radioBox.empty()) {
         m_storage_sizer->Add(0, 0, 0, wxEXPAND, FromDIP(6));
         m_storage_radioBox[selected]->SetValue(true);
-        m_selected_storage = storages[selected];
+        m_selected_storage = storages[selected].id;
     }
 
     m_storage_panel->Layout();
@@ -1300,6 +1334,10 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
                     abort_sending_to_prepare(ParseErrorCode(SendToPrinterDialog::ERROR_PIPE));
                     return;
                 }
+                if (!m_sending_storage.empty() && !selected_upload_storage_available(obj_, m_sending_storage, true)) {
+                    abort_sending_to_prepare(_L("Insert storage or free up space before sending to the printer."));
+                    return;
+                }
                 m_upload_session->upload(PrinterUploadProgress{}, [this, token = std::weak_ptr<int>(m_token), weak_agent, dev_id, epoch, generation](PrinterUploadOutcome outcome) {
                     if (token.expired())
                         return;
@@ -1316,6 +1354,7 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
                         m_upload_discovery_message.clear();
                         m_upload_storages.clear();
                         m_upload_storage_available.clear();
+                        m_upload_storage_internal.clear();
                         ++m_upload_epoch;
                         if (m_is_canceled || outcome.state == PrinterUploadState::Cancelled)
                             return;
@@ -1613,7 +1652,7 @@ void SendToPrinterDialog::on_selection_changed(wxCommandEvent &event)
             selected = dev->set_selected_machine(m_printer_last_select);
 
         }else if (dev->get_selected_machine()->get_dev_id() != m_printer_last_select) {
-            update_storage_list(std::vector<std::string>());
+            update_storage_list(std::vector<PrinterUploadStorage>());
             selected = dev->set_selected_machine(m_printer_last_select);
         }
         if (!agent_live && selected)
@@ -1739,7 +1778,8 @@ void SendToPrinterDialog::update_show_status()
         case UploadDiscoveryState::Ready:
             if (m_upload_session) {
                 const std::vector<bool> availability = upload_storage_availability(obj_, m_upload_storages);
-                if (availability != m_upload_storage_available)
+                const std::vector<bool> internal = upload_storage_internal_destinations(obj_, m_upload_storages);
+                if (availability != m_upload_storage_available || internal != m_upload_storage_internal)
                     update_storage_list(m_upload_storages);
                 const bool any_available = std::any_of(m_upload_storage_available.begin(), m_upload_storage_available.end(),
                                                        [](bool available) { return available; });
@@ -2121,7 +2161,7 @@ bool SendToPrinterDialog::Show(bool show)
 
     // set default value when show this dialog
     if (show) {
-        update_storage_list(std::vector<std::string>());
+        update_storage_list(std::vector<PrinterUploadStorage>());
         set_default();
         update_user_machine_list();
         Reset();
@@ -2152,13 +2192,14 @@ void SendToPrinterDialog::cancel_upload_session()
     m_upload_discovery_message.clear();
     m_upload_storages.clear();
     m_upload_storage_available.clear();
+    m_upload_storage_internal.clear();
     ++m_upload_epoch;
 }
 
 void SendToPrinterDialog::Reset()
 {
     cancel_upload_session();
-    update_storage_list(std::vector<std::string>());
+    update_storage_list(std::vector<PrinterUploadStorage>());
 }
 
 SendToPrinterDialog::~SendToPrinterDialog()

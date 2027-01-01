@@ -599,7 +599,7 @@ public:
     virtual int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
-     * Upload gcode to printer's SD card without starting.
+     * Upload gcode to the printer's storage without starting.
      */
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
@@ -620,7 +620,7 @@ public:
     virtual int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     /**
-     * Start a print from printer's SD card.
+     * Start a print from a file in the printer's storage.
      */
     virtual int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
 

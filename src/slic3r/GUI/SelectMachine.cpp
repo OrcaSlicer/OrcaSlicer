@@ -4161,9 +4161,9 @@ void SelectMachineDialog::on_send_print()
                || m_print_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL)
             : m_print_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
 
-    m_print_job->could_emmc_print = obj_->can_use_emmc_print();
-    if (obj_->is_support_print_with_emmc && !m_print_job->could_emmc_print) {
-        BOOST_LOG_TRIVIAL(info) << "print_job: emmc print disabled by config";
+    m_print_job->internal_print_enabled = obj_->can_print_to_internal_storage();
+    if (obj_->is_support_internal_storage_print && !m_print_job->internal_print_enabled) {
+        BOOST_LOG_TRIVIAL(info) << "print_job: internal-storage print disabled by config";
     }
 
 
@@ -5617,10 +5617,10 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             return;
         }
     }
-    /*check sdcard when if lan mode printer*/
+    /*check printer storage for a LAN-mode printer*/
     if (obj_->is_lan_mode_printer()) {
         if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD
-            && !obj_->can_use_emmc_print()) {
+            && !obj_->can_print_to_internal_storage()) {
             show_status(PrintDialogStatus::PrintStatusLanModeNoSdcard);
             return;
         } else if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_READONLY) {

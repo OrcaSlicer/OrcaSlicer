@@ -331,7 +331,7 @@ public:
     bool is_series_p() const;
     bool is_series_x() const;
     bool is_series_o() const;
-    bool can_use_emmc_print() const;
+    bool can_print_to_internal_storage() const;
 
     void reload_printer_settings();
     std::string get_printer_thumbnail_img_str() const;
@@ -896,7 +896,7 @@ public:
     std::optional<std::uint64_t> timelapse_total_kb;
 
     // capability / job-option flags
-    bool is_support_print_with_emmc{false};
+    bool is_support_internal_storage_print{false};
     bool is_support_remote_dry = false;
     bool is_support_check_track_switch_match_slice_printer{false};
     bool is_support_pa_mode{false};

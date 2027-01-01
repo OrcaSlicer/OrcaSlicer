@@ -4,6 +4,7 @@
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
+#include <slic3r/Utils/IPrinterUploadSession.hpp>
 #include <slic3r/Utils/MoonrakerOpcp.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <memory>
@@ -130,6 +131,30 @@ TEST_CASE("default file operations report empty capabilities and unsupported cal
 
     CHECK(ops.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
     CHECK(ops.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
+}
+
+TEST_CASE("default upload session reports no storage discovery and storage kinds default to primary", "[PrinterAgent]")
+{
+    class DefaultSession final : public IPrinterUploadSession
+    {
+    public:
+        bool prepare(const PrinterTransportContext&, const std::string&, const std::string&) override { return false; }
+        void upload(const PrinterUploadProgress&, PrinterUploadDone) override {}
+        void cancel() override {}
+    };
+
+    DefaultSession session;
+    CHECK_FALSE(session.discover_storages(PrinterTransportContext{}, {}));
+
+    const PrinterUploadStorage storage;
+    CHECK(storage.id.empty());
+    CHECK(storage.kind == PrinterUploadStorageKind::Primary);
+    const PrinterUploadStorageList list;
+    CHECK(list.storages.empty());
+    CHECK(list.error == 0);
+    CHECK(list.message.empty());
+    const PrinterTransportContext context;
+    CHECK(context.upload_storage.empty());
 }
 
 TEST_CASE("Moonraker reports HTTP file capabilities and no storage actions or transport operations",

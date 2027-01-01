@@ -4224,6 +4224,49 @@ TEST_CASE("An OPCP printer's storage medium and removable state come from device
     CHECK(rig.object->GetStorage()->get_print_medium().empty());
 }
 
+TEST_CASE("An OPCP printer's internal-storage print capability comes from its manifest", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+
+    // A missing or other preference disables the query; only literal "0" or "false" enables it.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    CHECK(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.app_config.config.set("disable_emmc_print", "1");
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.app_config.config.set("disable_emmc_print", "true");
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.app_config.config.set("disable_emmc_print", "0");
+    CHECK(object.can_print_to_internal_storage());
+    rig.app_config.config.set("disable_emmc_print", "false");
+    CHECK(object.can_print_to_internal_storage());
+
+    // The capability gates the query regardless of the preference.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":false}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+
+    // A later manifest that leaves the flag out, or sends it as null, takes it away.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    REQUIRE(object.is_support_internal_storage_print);
+    rig.manifest(R"({"flags":{}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    REQUIRE(object.is_support_internal_storage_print);
+    rig.manifest(R"({"flags":{"support_internal_storage_print":null}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+
+    // A failed manifest changes nothing.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    REQUIRE(object.is_support_internal_storage_print);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})") == 0);
+    CHECK(object.is_support_internal_storage_print);
+}
+
 TEST_CASE("An OPCP printer's timelapse storage room comes from device.cam", "[DeviceManager][OPCP]")
 {
     StatusRig rig;

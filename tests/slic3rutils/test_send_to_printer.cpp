@@ -11,11 +11,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <libslic3r/AppConfig.hpp>
+#include <slic3r/GUI/DeviceCore/DevManager.h>
+#include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/Jobs/PrintJob.hpp>
 #include <slic3r/GUI/SendToPrinter.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterUploadSession.hpp>
-#include <slic3r/Utils/NetworkAgentFactory.hpp>
+#include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 #include <slic3r/Utils/PrinterTransport.hpp>
 
@@ -23,6 +26,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -78,17 +82,52 @@ public:
         last_lan_mode  = context.lan_mode;
         return [this] {
             ++probe_calls;
-            return true;
+            return probe_result;
         };
     }
 
     std::string m_id;
     bool        upload_check   = true;
+    bool        probe_result   = true;
     int         probe_requests = 0;
     int         probe_calls    = 0;
     std::string last_dev_id;
     std::string last_lan_ip;
     bool        last_lan_mode  = false;
+};
+
+// A LAN printer inside a device manager, for driving canonical storage state through real reports.
+struct StorageRig
+{
+    AppConfig                    config;
+    std::shared_ptr<ProbeAgent>  agent = std::make_shared<ProbeAgent>("storage-agent");
+    NetworkAgent                 network{nullptr, agent};
+    DeviceManager                manager{&network, false, &config};
+    MachineObject*               object = nullptr;
+
+    StorageRig()
+    {
+        BBLocalMachine machine;
+        machine.dev_id   = "storage-printer";
+        machine.dev_name = "Storage printer";
+        machine.dev_ip   = "192.0.2.60";
+        object           = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+        REQUIRE(object != nullptr);
+        object->printer_agent_id = "storage-agent";
+    }
+
+    void report(int msg, const std::string& fields)
+    {
+        const std::string payload = R"({"print":{"command":"push_status","msg":)" + std::to_string(msg) +
+                                    R"(,"sequence_id":"31000")" + (fields.empty() ? "" : "," + fields) + "}}";
+        REQUIRE(object->parse_json("lan", payload) == 0);
+    }
+
+    void manifest(const std::string& capabilities)
+    {
+        REQUIRE(object->parse_json(
+                    "lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":)" + capabilities + "}}") == 0);
+    }
 };
 
 } // namespace
@@ -99,17 +138,17 @@ TEST_CASE("A send destination selected before export survives a changed selectio
     PrinterTransportContext context;
     context.dev_id         = "printer-1";
     context.lan_mode       = true;
-    context.upload_storage = "sdcard";
+    context.upload_storage = "provider-default";
 
     const SendUploadStart started = start_selected_upload(
-        &session, context, true, "emmc", true, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
+        &session, context, true, "opaque-destination-42", true, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
 
     CHECK(started == SendUploadStart::UploadStarted);
     CHECK(session.prepare_calls == 1);
-    CHECK(session.prepared_storage == "emmc");
+    CHECK(session.prepared_storage == "opaque-destination-42");
     CHECK(session.prepared_path == "/tmp/model.gcode.3mf");
     CHECK(session.prepared_filename == "model.gcode.3mf");
-    CHECK(context.upload_storage == "emmc");
+    CHECK(context.upload_storage == "opaque-destination-42");
 }
 
 TEST_CASE("A selected upload session that rejects preparation aborts without falling back", "[SendToPrinter]")
@@ -120,13 +159,13 @@ TEST_CASE("A selected upload session that rejects preparation aborts without fal
     context.dev_id = "printer-1";
 
     const SendUploadStart result = start_selected_upload(
-        &session, context, true, "emmc", true, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
+        &session, context, true, "opaque-destination-42", true, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
 
     CHECK(result == SendUploadStart::AbortedPrepareFailed);
     CHECK(result != SendUploadStart::UseSendJob);
     CHECK(session.prepare_calls == 1);
     CHECK(session.upload_calls == 0);
-    CHECK(context.upload_storage == "emmc");
+    CHECK(context.upload_storage == "opaque-destination-42");
 }
 
 TEST_CASE("A reconnect aborts a selected upload", "[SendToPrinter]")
@@ -136,9 +175,10 @@ TEST_CASE("A reconnect aborts a selected upload", "[SendToPrinter]")
     context.dev_id = "printer-1";
 
     const SendUploadStart result = start_selected_upload(
-        &session, context, true, "emmc", false, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
+        &session, context, true, "opaque-destination-42", false, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
 
     CHECK(result == SendUploadStart::AbortedTargetChanged);
+    CHECK(result != SendUploadStart::UseSendJob);
     CHECK(session.prepare_calls == 0);
 }
 
@@ -149,9 +189,10 @@ TEST_CASE("A selected upload destination that became unavailable aborts", "[Send
     context.dev_id = "printer-1";
 
     const SendUploadStart result = start_selected_upload(
-        &session, context, true, "emmc", true, false, "/tmp/model.gcode.3mf", "model.gcode.3mf");
+        &session, context, true, "opaque-destination-42", true, false, "/tmp/model.gcode.3mf", "model.gcode.3mf");
 
     CHECK(result == SendUploadStart::AbortedStorageUnavailable);
+    CHECK(result != SendUploadStart::UseSendJob);
     CHECK(session.prepare_calls == 0);
 }
 
@@ -160,7 +201,7 @@ TEST_CASE("An empty frozen destination never substitutes another destination", "
     FakeUploadSession session;
     PrinterTransportContext context;
     context.dev_id         = "printer-1";
-    context.upload_storage = "sdcard";
+    context.upload_storage = "provider-default";
 
     const SendUploadStart result = start_selected_upload(
         &session, context, true, "", true, false, "/tmp/model.gcode.3mf", "model.gcode.3mf");
@@ -175,81 +216,119 @@ TEST_CASE("A send with no selected upload session keeps the SendJob path", "[Sen
 {
     FakeUploadSession session;
     PrinterTransportContext context;
-    context.dev_id = "printer-1";
+    context.dev_id         = "printer-1";
+    context.upload_storage = "provider-default";
 
     const SendUploadStart result = start_selected_upload(
-        &session, context, false, "emmc", true, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
+        &session, context, false, "opaque-destination-42", true, true, "/tmp/model.gcode.3mf", "model.gcode.3mf");
 
     CHECK(result == SendUploadStart::UseSendJob);
     CHECK(session.prepare_calls == 0);
+    CHECK(context.upload_storage == "provider-default");
 }
 
-TEST_CASE("A print job prepares its internal-storage probe only for enabled eMMC on a Bambu agent",
+TEST_CASE("A print job prepares its internal-storage probe only for an enabled normal LAN print",
           "[SendToPrinter][PrintJob]")
 {
     PrinterTransportContext context;
     context.dev_id   = "printer-1";
     context.lan_mode = true;
 
-    SECTION("disabled eMMC never probes")
+    SECTION("disabled internal-storage printing never probes")
     {
-        auto agent    = std::make_shared<ProbeAgent>(BBL_PRINTER_AGENT_ID);
+        auto agent    = std::make_shared<ProbeAgent>("custom-agent");
         context.agent = agent;
 
-        CHECK_FALSE(static_cast<bool>(make_print_job_internal_upload_probe(context, false)));
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "lan", "from_normal", false)));
         CHECK(agent->probe_requests == 0);
         CHECK(agent->probe_calls == 0);
     }
 
-    SECTION("non-BBL agents never probe")
+    SECTION("an arbitrary consenting agent id prepares a once-only probe")
     {
-        auto agent    = std::make_shared<ProbeAgent>(ORCA_PRINTER_AGENT_ID);
+        auto agent    = std::make_shared<ProbeAgent>("custom-vendor-agent");
         context.agent = agent;
 
-        CHECK_FALSE(static_cast<bool>(make_print_job_internal_upload_probe(context, true)));
-        CHECK(agent->probe_requests == 0);
+        auto probe = prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "lan", "from_normal", true);
+        REQUIRE(static_cast<bool>(probe));
+        CHECK(agent->probe_requests == 1);
         CHECK(agent->probe_calls == 0);
+        CHECK(agent->last_dev_id == "printer-1");
+        CHECK(agent->last_lan_ip == "192.0.2.10");
+        CHECK(agent->last_lan_mode);
+
+        CHECK(probe());
+        CHECK(agent->probe_calls == 1);
+    }
+
+    SECTION("the default agent probe is empty")
+    {
+        auto agent    = std::make_shared<OrcaPrinterAgent>("");
+        context.agent = agent;
+
+        CHECK_FALSE(static_cast<bool>(agent->make_internal_upload_probe(context)));
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "lan", "from_normal", true)));
     }
 
     SECTION("an agent that skips the upload check never probes")
     {
-        auto agent     = std::make_shared<ProbeAgent>(BBL_PRINTER_AGENT_ID);
+        auto agent          = std::make_shared<ProbeAgent>("custom-vendor-agent");
         agent->upload_check = false;
-        context.agent  = agent;
+        context.agent       = agent;
 
-        CHECK_FALSE(static_cast<bool>(make_print_job_internal_upload_probe(context, true)));
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "lan", "from_normal", true)));
         CHECK(agent->probe_requests == 0);
     }
 
     SECTION("a cloud connection never probes")
     {
-        auto agent        = std::make_shared<ProbeAgent>(BBL_PRINTER_AGENT_ID);
-        context.agent     = agent;
-        context.lan_mode  = false;
+        auto agent    = std::make_shared<ProbeAgent>("custom-vendor-agent");
+        context.agent = agent;
 
-        CHECK_FALSE(static_cast<bool>(make_print_job_internal_upload_probe(context, true)));
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "cloud", "from_normal", true)));
         CHECK(agent->probe_requests == 0);
     }
 
-    SECTION("an enabled eMMC Bambu print prepares a probe invoked once")
+    SECTION("a stored-file print never probes")
     {
-        auto agent    = std::make_shared<ProbeAgent>(BBL_PRINTER_AGENT_ID);
+        auto agent    = std::make_shared<ProbeAgent>("custom-vendor-agent");
         context.agent = agent;
 
-        auto probe = make_print_job_internal_upload_probe(context, true);
-        REQUIRE(static_cast<bool>(probe));
-        CHECK(agent->probe_requests == 1);
-        CHECK(agent->probe_calls == 0);
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "lan", "from_sdcard_view", true)));
+        CHECK(agent->probe_requests == 0);
+    }
 
-        CHECK(probe());
-        CHECK(agent->probe_calls == 1);
+    SECTION("a stale device snapshot never probes")
+    {
+        auto agent     = std::make_shared<ProbeAgent>("custom-vendor-agent");
+        context.dev_id = "previous-printer";
+        context.lan_ip = "192.0.2.11";
+        context.agent  = agent;
+
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "current-printer", "192.0.2.10", "lan", "from_normal", true)));
+        CHECK(agent->probe_requests == 0);
+    }
+
+    SECTION("a snapshot without an agent never probes")
+    {
+        context.agent = nullptr;
+
+        CHECK_FALSE(static_cast<bool>(prepare_print_job_internal_upload_probe(
+            context, "printer-1", "192.0.2.10", "lan", "from_normal", true)));
     }
 }
 
-TEST_CASE("A calibration LAN print prepares its eMMC probe from the job snapshot",
+TEST_CASE("A calibration LAN print prepares its internal-storage probe from the job snapshot",
           "[SendToPrinter][PrintJob][CalibUtils]")
 {
-    auto agent = std::make_shared<ProbeAgent>(BBL_PRINTER_AGENT_ID);
+    auto agent = std::make_shared<ProbeAgent>("custom-vendor-agent");
     PrinterTransportContext snapshot;
     snapshot.dev_id   = "calibration-printer";
     snapshot.lan_ip   = "192.0.2.20";
@@ -257,7 +336,7 @@ TEST_CASE("A calibration LAN print prepares its eMMC probe from the job snapshot
     snapshot.agent    = agent;
 
     auto probe = prepare_print_job_internal_upload_probe(
-        snapshot, "calibration-printer", "192.0.2.20", "lan", "from_normal", true);
+        snapshot, "calibration-printer", "198.51.100.10", "lan", "from_normal", true);
     REQUIRE(static_cast<bool>(probe));
     CHECK(agent->probe_requests == 1);
     CHECK(agent->probe_calls == 0);
@@ -265,21 +344,39 @@ TEST_CASE("A calibration LAN print prepares its eMMC probe from the job snapshot
     CHECK(agent->last_lan_ip == "192.0.2.20");
     CHECK(agent->last_lan_mode);
 
-    const bool emmc_ok = consume_internal_upload_probe(probe);
-    CHECK(emmc_ok);
+    const bool probe_ok = consume_internal_upload_probe(probe);
+    CHECK(probe_ok);
     CHECK(agent->probe_calls == 1);
+    CHECK_FALSE(static_cast<bool>(probe));
     CHECK_FALSE(consume_internal_upload_probe(probe));
     CHECK(agent->probe_calls == 1);
 
     int fail_calls = 0;
-    CHECK(finish_lan_upload_preflight(emmc_ok, -1, [&] { ++fail_calls; }));
+    CHECK(finish_lan_upload_preflight(probe_ok, -1, [&] { ++fail_calls; }));
     CHECK(fail_calls == 0);
 }
 
-TEST_CASE("Calibration probe preparation requires a normal LAN print with eMMC enabled",
+TEST_CASE("An internal-storage probe falls back to the job IP when the snapshot has none",
           "[SendToPrinter][PrintJob][CalibUtils]")
 {
-    auto agent = std::make_shared<ProbeAgent>(BBL_PRINTER_AGENT_ID);
+    auto agent = std::make_shared<ProbeAgent>("custom-vendor-agent");
+    PrinterTransportContext snapshot;
+    snapshot.dev_id = "calibration-printer";
+    snapshot.agent  = agent;
+
+    auto probe = prepare_print_job_internal_upload_probe(
+        snapshot, "calibration-printer", "192.0.2.21", "lan", "from_normal", true);
+    REQUIRE(static_cast<bool>(probe));
+    CHECK(agent->probe_requests == 1);
+    CHECK(agent->last_dev_id == "calibration-printer");
+    CHECK(agent->last_lan_ip == "192.0.2.21");
+    CHECK(agent->last_lan_mode);
+}
+
+TEST_CASE("Internal-storage probe preparation requires a normal LAN print with printing enabled",
+          "[SendToPrinter][PrintJob][CalibUtils]")
+{
+    auto agent = std::make_shared<ProbeAgent>("custom-vendor-agent");
     PrinterTransportContext snapshot;
     snapshot.dev_id = "calibration-printer";
     snapshot.lan_ip = "192.0.2.20";
@@ -294,23 +391,30 @@ TEST_CASE("Calibration probe preparation requires a normal LAN print with eMMC e
     CHECK(agent->probe_requests == 0);
 }
 
-TEST_CASE("A failed FTP upload still passes the LAN pre-flight when eMMC works", "[SendToPrinter][PrintJob]")
+TEST_CASE("The LAN upload pre-flight passes when either upload path succeeds", "[SendToPrinter][PrintJob]")
 {
-    SECTION("working eMMC passes despite failed FTP")
+    SECTION("working alternate path passes despite failed FTP")
     {
         int fail_calls = 0;
         CHECK(finish_lan_upload_preflight(true, -1, [&] { ++fail_calls; }));
         CHECK(fail_calls == 0);
     }
 
-    SECTION("FTP failure without eMMC invokes the failure callback once")
+    SECTION("working alternate path and FTP both pass")
+    {
+        int fail_calls = 0;
+        CHECK(finish_lan_upload_preflight(true, 0, [&] { ++fail_calls; }));
+        CHECK(fail_calls == 0);
+    }
+
+    SECTION("FTP failure without a working alternate path invokes the failure callback once")
     {
         int fail_calls = 0;
         CHECK_FALSE(finish_lan_upload_preflight(false, -1, [&] { ++fail_calls; }));
         CHECK(fail_calls == 1);
     }
 
-    SECTION("FTP success passes without eMMC")
+    SECTION("FTP success passes without a working alternate path")
     {
         int fail_calls = 0;
         CHECK(finish_lan_upload_preflight(false, 0, [&] { ++fail_calls; }));
@@ -321,4 +425,173 @@ TEST_CASE("A failed FTP upload still passes the LAN pre-flight when eMMC works",
     {
         CHECK_FALSE(finish_lan_upload_preflight(false, -1, std::function<void()>{}));
     }
+}
+
+TEST_CASE("An internal destination is available from internal-storage capability even when printing is disabled",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    CHECK_FALSE(internal_storage_print_enabled(&rig.config));
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    CHECK(rig.object->is_support_internal_storage_print);
+    rig.report(0, R"("sdcard":false,"device":{"storage":{"print_medium":"removable"}})");
+    const PrinterUploadStorage internal{"opaque-internal", PrinterUploadStorageKind::Internal};
+    CHECK(upload_storage_available(rig.object, internal, false));
+}
+
+TEST_CASE("A destination's typed kind decides internal or removable availability, not its id",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+    const std::string          shared_id = "provider-token-42";
+    const PrinterUploadStorage internal{shared_id, PrinterUploadStorageKind::Internal};
+    const PrinterUploadStorage removable{shared_id, PrinterUploadStorageKind::Removable};
+    CHECK_FALSE(upload_storage_available(rig.object, internal, false));
+    CHECK(upload_storage_available(rig.object, removable, false));
+
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    CHECK(upload_storage_available(rig.object, internal, false));
+    CHECK(upload_storage_available(rig.object, removable, false));
+}
+
+TEST_CASE("A removable destination requires writable media and honors abnormal media opt-in",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    const PrinterUploadStorage removable{"opaque-removable", PrinterUploadStorageKind::Removable};
+
+    SECTION("ready removable media is available")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+        CHECK(upload_storage_available(rig.object, removable, false));
+    }
+
+    SECTION("absent removable media is unavailable")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"absent"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, removable, false));
+    }
+
+    SECTION("read-only removable media is unavailable")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"read_only"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, removable, false));
+    }
+
+    SECTION("abnormal removable media follows the opt-in")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"error"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, removable, false));
+        CHECK(upload_storage_available(rig.object, removable, true));
+    }
+
+    SECTION("no removable state falls back to the canonical root state")
+    {
+        rig.report(0, R"("sdcard":true)");
+        CHECK(upload_storage_available(rig.object, removable, false));
+    }
+
+    SECTION("no removable state on internal medium is unavailable")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"internal"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, removable, false));
+    }
+}
+
+TEST_CASE("An internal destination matches capability, internal medium, or usable-card fallback",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    const PrinterUploadStorage internal{"opaque-internal", PrinterUploadStorageKind::Internal};
+
+    SECTION("removable medium without the capability is unavailable")
+    {
+        rig.report(0, R"("sdcard":false,"device":{"storage":{"print_medium":"removable"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, internal, false));
+    }
+
+    SECTION("internal medium is available without the capability")
+    {
+        rig.report(0, R"("sdcard":false,"device":{"storage":{"print_medium":"internal"}})");
+        CHECK(upload_storage_available(rig.object, internal, false));
+    }
+
+    SECTION("no medium with usable storage is available without the capability")
+    {
+        rig.report(0, R"("sdcard":true)");
+        CHECK(upload_storage_available(rig.object, internal, false));
+    }
+
+    SECTION("unknown medium with usable storage is available without the capability")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"unknown"}})");
+        CHECK(upload_storage_available(rig.object, internal, false));
+    }
+
+    SECTION("unknown medium without usable storage is unavailable")
+    {
+        rig.report(0, R"("sdcard":false,"device":{"storage":{"print_medium":"unknown"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, internal, false));
+    }
+}
+
+TEST_CASE("A primary destination follows the live print medium and unknown-token fallback",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    const PrinterUploadStorage primary{"opaque-primary", PrinterUploadStorageKind::Primary};
+
+    SECTION("internal medium follows the internal destination rules")
+    {
+        rig.report(0, R"("sdcard":false,"device":{"storage":{"print_medium":"internal"}})");
+        CHECK(upload_storage_available(rig.object, primary, false));
+    }
+
+    SECTION("removable medium follows the removable destination rules")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+        CHECK(upload_storage_available(rig.object, primary, false));
+    }
+
+    SECTION("unknown primary medium falls back to the removable destination rules")
+    {
+        rig.report(0, R"("sdcard":true,"device":{"storage":{"removable_state":"absent"}})");
+        CHECK_FALSE(upload_storage_available(rig.object, primary, false));
+        const PrinterUploadStorage internal{"opaque-internal", PrinterUploadStorageKind::Internal};
+        CHECK(upload_storage_available(rig.object, internal, false));
+    }
+}
+
+TEST_CASE("A frozen destination is available only while offered and usable", "[SendToPrinter]")
+{
+    StorageRig rig;
+    const std::vector<PrinterUploadStorage> storages{{"opaque-internal", PrinterUploadStorageKind::Internal},
+                                                     {"opaque-removable", PrinterUploadStorageKind::Removable}};
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+    CHECK(upload_storage_selected_available(rig.object, storages, "opaque-removable", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, storages, "unknown-id", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, storages, "opaque-internal", false));
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"absent"}})");
+    CHECK_FALSE(upload_storage_selected_available(rig.object, storages, "opaque-removable", false));
+}
+
+TEST_CASE("A primary destination's internal label follows the live print medium", "[SendToPrinter]")
+{
+    StorageRig rig;
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    const PrinterUploadStorage primary{"opaque-primary", PrinterUploadStorageKind::Primary};
+    const PrinterUploadStorage internal{"opaque-internal", PrinterUploadStorageKind::Internal};
+    const PrinterUploadStorage removable{"opaque-removable", PrinterUploadStorageKind::Removable};
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"internal"}})");
+    CHECK(upload_destination_is_internal(rig.object, primary));
+    CHECK(upload_storage_available(rig.object, primary, false));
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+    CHECK_FALSE(upload_destination_is_internal(rig.object, primary));
+    CHECK(upload_storage_available(rig.object, primary, false));
+    CHECK(upload_destination_is_internal(rig.object, internal));
+    CHECK_FALSE(upload_destination_is_internal(rig.object, removable));
 }
