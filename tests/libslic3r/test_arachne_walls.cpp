@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstddef>
 #include "libslic3r/libslic3r.h"
+#include <string>
 #include <vector>
 #include <utility>
 #include <math.h>
@@ -526,4 +527,209 @@ TEST_CASE("Arachne removes a near-square island's short bead unless asked to kee
     const SingleWallSetup setup(false);
     const coord_t         side = scaled<coord_t>(0.9);
     CHECK(setup.printed_lines(rectangle(side, side + side / 20)).empty());
+}
+
+// The walls fill the webs between these holes, so the inner contours of neighbouring holes meet on the web's
+// centerline. Joining them there with opposite directions leaves a path that never closes, and the fill then
+// covers the holes and the walls around them.
+TEST_CASE("Arachne keeps the inner contour out of holes separated by filled webs", "[Arachne][Regression]") {
+    // The bug depends on the order the skeletal graph is walked in, so the outline is slightly irregular on purpose.
+    const Polygons holes{
+        Polygon::new_scale({{10.2, 10.65}, {10.15, 17.65}, {17.75, 17.75}, {17.7, 10.65}}),
+        Polygon::new_scale({{1.85, 10.15}, {1.8, 17.7}, {9.4, 17.7}, {9.45, 10.15}}),
+        Polygon::new_scale({{10.15, 1.85}, {10.1, 8.85}, {17.75, 8.85}, {17.7, 1.8}})};
+    Polygons outline{Polygon::new_scale({{19.55, 0.}, {19.55, 19.5}, {0., 19.55}, {0., 0.}})};
+    outline.insert(outline.end(), holes.begin(), holes.end());
+
+    // Two walls, 0.42 mm outer and 0.45 mm inner, at 0.2 mm layers with a 0.4 mm nozzle.
+    constexpr double nozzle_mm = 0.4, layer_height = 0.2;
+    WallToolPathsParams params;
+    params.min_bead_width                   = static_cast<float>(0.85 * nozzle_mm);
+    params.min_feature_size                 = static_cast<float>(0.25 * nozzle_mm);
+    params.wall_transition_length           = static_cast<float>(nozzle_mm);
+    params.wall_transition_angle            = 10.f;
+    params.wall_transition_filter_deviation = static_cast<float>(0.25 * nozzle_mm);
+    params.wall_distribution_count          = 1;
+
+    const coord_t outer_spacing = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(0.42f, static_cast<float>(layer_height)));
+    const coord_t inner_spacing = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(0.45f, static_cast<float>(layer_height)));
+    WallToolPaths wall_tool_paths(outline, outer_spacing, inner_spacing, 2, 0, layer_height, params);
+    const Polygons &inner_contour = wall_tool_paths.getInnerContour();
+
+    // The solid quarter of the plate still gets its fill.
+    CHECK(contains(inner_contour, Point::new_scale(5., 5.)));
+    for (const Polygon &hole : holes) {
+        CAPTURE(hole.centroid());
+        CHECK_FALSE(contains(inner_contour, hole.centroid()));
+    }
+}
+
+namespace {
+Polygons single_wall_inner_contour(const Polygons &outline, float angle)
+{
+    constexpr float layer_height = 0.08f;
+    const coord_t   spacing      = scaled<coord_t>(Flow::rounded_rectangle_extrusion_spacing(0.42f, layer_height));
+
+    WallToolPathsParams params;
+    params.min_bead_width                   = 0.34f;
+    params.min_feature_size                 = 0.1f;
+    params.wall_transition_length           = 0.4f;
+    params.wall_transition_filter_deviation = 0.1f;
+    params.wall_transition_angle            = angle;
+    params.is_top_or_bottom_layer           = true;
+
+    WallToolPaths walls(outline, spacing, spacing, 1, 0, layer_height, params);
+    return walls.getInnerContour();
+}
+
+} // anonymous namespace
+
+// The walls fill the gap above the triangular hole, leaving room for infill below it.
+TEST_CASE("Arachne closes the inner contour where a pair of walls fills the gap", "[Arachne][Regression]")
+{
+    const Polygons outline{
+        Polygon{{10000000, 9000000}, {8800000, 8550000}, {8000000, 10000000}, {7900000, 8850000}, {5000000, 8500000}, {8000000, 0}},
+        Polygon{{7000000, 7000000}, {7850000, 7700000}, {7900000, 7600000}}};
+
+    const Polygons inner = single_wall_inner_contour(outline, 10.f);
+    CHECK(contains(inner, Point::new_scale(7.5, 5.)));
+    CHECK_FALSE(contains(inner, Point::new_scale(7.58, 7.43)));
+}
+
+// With the hole this close to the concave edge, the main body needs infill on both sides of the hole.
+TEST_CASE("Arachne preserves infill around a hole near a concave boundary", "[Arachne][Regression]")
+{
+    const Polygon outer{
+        {7445394, 8896517}, {7593404, 10000000}, {5000000, 10000000}, {5000000, 8514146}, {5108408, 8490490},
+        {5157385, 8460046}, {5177213, 8404095}, {5158427, 8349326}, {5000000, 8150293}, {5000000, 4000000},
+        {10000000, 4000000}, {10000000, 8850235}, {9909884, 8817097}, {9660783, 8817097}, {9544672, 8858294},
+        {9481522, 8963419}, {9352619, 9620020}, {9331103, 9655520}, {9271066, 9664020}, {9240885, 9635980},
+        {8994687, 9100159}, {8793607, 8532623}, {8207350, 9752238}, {8170190, 9775740}, {8144693, 9766190},
+        {8131072, 9739788}, {8042564, 8931246}, {7972385, 8853384}, {7922543, 8835177}, {7540868, 8768932},
+        {7467605, 8814691}};
+    Polygon hole{
+        {8074911, 5995194}, {7808769, 5996667}, {7398643, 6086636}, {6859772, 6317528}, {6154649, 6738030},
+        {6099767, 6813318}, {6110526, 6907800}, {6321560, 7095082}, {6509037, 7230483}, {6902769, 7457081},
+        {7322590, 7625254}, {7769226, 7735317}, {7838471, 7723778}, {7885370, 7669797}, {7887097, 7598566},
+        {7796983, 7463580}, {7705120, 7262161}, {7683909, 7165210}, {7684029, 6975634}, {7733417, 6794022},
+        {7823152, 6620243}, {7943617, 6454892}, {8240849, 6150324}, {8265756, 6101578}, {8251402, 6046652},
+        {8205246, 6016107}};
+
+    const auto [angle, shift] = GENERATE(table<float, double>({{10.f, 0.}, {20.f, 0.}, {10.f, -0.05}}));
+    CAPTURE(angle, shift);
+    hole.translate(Point::new_scale(0., shift));
+    const Polygons inner = single_wall_inner_contour({outer, hole}, angle);
+    CHECK(contains(inner, Point::new_scale(7.5, 5.)));
+    CHECK(contains(inner, Point::new_scale(6.5, 8.3)));
+    CHECK_FALSE(contains(inner, Point::new_scale(7., 6.8)));
+}
+
+namespace {
+
+// Plates of one thickness, each from one point to another in mm, and turned round the origin.
+Polygons plates(const std::vector<std::pair<Vec2d, Vec2d>> &lines, double thickness, double angle = 0.)
+{
+    Polygons out;
+    for (const auto &[from, to] : lines) {
+        const Vec2d along = (to - from).normalized(), across = 0.5 * thickness * Vec2d(-along.y(), along.x());
+        Polygon    &plate = out.emplace_back();
+        for (const Vec2d &p : {Vec2d(from - across), Vec2d(to - across), Vec2d(to + across), Vec2d(from + across)})
+            plate.points.emplace_back(Point::new_scale(p.x(), p.y()));
+    }
+    out = union_(out);
+    for (Polygon &polygon : out)
+        polygon.rotate(Geometry::deg2rad(angle));
+    return out;
+}
+
+struct Walls
+{
+    size_t             tiny = 0; // Lines shorter than any side of the plates
+    std::vector<Point> points;
+    Polygons           printed;
+};
+
+Walls walls_of(const Polygons &outline, size_t loops, bool sharp_corners)
+{
+    WallToolPathsParams params;
+    params.min_bead_width                   = 0.34f;
+    params.min_feature_size                 = 0.1f;
+    params.wall_transition_length           = 0.4f;
+    params.wall_transition_angle            = 10.f;
+    params.wall_transition_filter_deviation = 0.1f;
+    params.wall_distribution_count          = 1;
+    params.sharp_corners                    = sharp_corners;
+    WallToolPaths paths(outline, scaled<coord_t>(0.4), scaled<coord_t>(0.4), loops, 0, 0.2, params);
+
+    Walls out;
+    for (const VariableWidthLines &inset : paths.getToolPaths())
+        for (const ExtrusionLine &line : inset) {
+            out.tiny += line.getLength() < scaled<coord_t>(3.);
+            for (size_t i = 0; i < line.junctions.size(); ++i) {
+                const ExtrusionJunction &junction = line.junctions[i];
+                out.points.emplace_back(junction.p);
+                if (i > 0 && line.junctions[i - 1].p != junction.p)
+                    append(out.printed, offset(Polyline{line.junctions[i - 1].p, junction.p}, float(std::min(line.junctions[i - 1].w, junction.w) / 2)));
+            }
+        }
+    out.printed = union_(out.printed);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Arachne walls turn sharply where plates meet (#4897)", "[Arachne]")
+{
+    const auto [name, lines] = GENERATE(table<std::string, std::vector<std::pair<Vec2d, Vec2d>>>({
+        {"crossing", {{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}},
+        {"tee", {{{-10., 0.}, {10., 0.}}, {{0., 0.}, {0., 10.}}}},
+        {"ring", {{{-10., -9.2}, {10., -9.2}}, {{9.2, -10.}, {9.2, 10.}}, {{10., 9.2}, {-10., 9.2}}, {{-9.2, 10.}, {-9.2, -10.}}}},
+    }));
+    const double angle = GENERATE(0., 27.);
+    CAPTURE(name, angle);
+
+    // Four lines of 0.4 mm fill the plates.
+    const Polygons outline = plates(lines, 1.6, angle);
+    const Walls    sharp   = walls_of(outline, 3, true);
+    CHECK(sharp.tiny == 0);
+    CHECK(area(diff(outline, sharp.printed)) < 0.03 * area(outline));
+    CHECK(area(diff(sharp.printed, offset(outline, scaled<float>(0.02)))) < scaled<double>(0.01) * scaled<double>(1.));
+
+    if (name == "crossing")
+        CHECK(walls_of(outline, 3, false).tiny > 0);
+}
+
+TEST_CASE("Arachne walls of a thin plate keep their width up to a thicker one", "[Arachne]")
+{
+    // Two lines fill the thin plate. Narrower ones would leave a slit between them.
+    const Polygons outline = union_(plates({{{0., -4.}, {0., 4.}}}, 1.1), plates({{{-10., 0.}, {10., 0.}}}, 1.7));
+    const Polygons arm     = plates({{{0., 1.5}, {0., 3.4}}}, 0.4);
+    CHECK(area(diff(arm, walls_of(outline, 2, true).printed)) < 0.01 * area(arm));
+}
+
+TEST_CASE("Arachne walls stay round in a shallow notch", "[Arachne]")
+{
+    // The bump sticks out from the strip by less than two lines.
+    const Polygons shallow = plates({{{-10., 0.}, {10., 0.}}, {{0., 0.}, {0., 1.6}}}, 1.6);
+    CHECK(walls_of(shallow, 2, true).points == walls_of(shallow, 2, false).points);
+    const Polygons deep = plates({{{-10., 0.}, {10., 0.}}, {{0., 0.}, {0., 3.}}}, 1.6);
+    CHECK(walls_of(deep, 2, true).points != walls_of(deep, 2, false).points);
+}
+
+TEST_CASE("Arachne walls turn sharply where infill is between them", "[Arachne]")
+{
+    const double   thickness = GENERATE(3.2, 6.);
+    const Polygons outline   = plates({{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}, thickness);
+    CAPTURE(thickness);
+
+    // The two lines of 0.4 mm along the sides turn this far inside the corner.
+    for (const double inside : {0.2, 0.6}) {
+        const double at       = thickness / 2. - inside;
+        const auto   turns_at = [&](const Walls &walls) {
+            return std::any_of(walls.points.begin(), walls.points.end(), [&](const Point &p) { return (unscaled(p) - Vec2d(at, at)).norm() < 0.03; });
+        };
+        CAPTURE(inside);
+        CHECK(turns_at(walls_of(outline, 2, true)));
+        CHECK_FALSE(turns_at(walls_of(outline, 2, false)));
+    }
 }

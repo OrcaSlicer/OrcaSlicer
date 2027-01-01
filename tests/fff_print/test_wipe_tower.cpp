@@ -5,6 +5,7 @@
 #include <catch2/catch_all.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
@@ -705,7 +706,7 @@ TEST_CASE("Overhang metadata resets across wipe tower toolchanges", "[WipeTower]
 // so the two-filament shape gives the outer wall the second one.
 static DynamicPrintConfig tower_estimate_config(const char *wall_type, unsigned int filaments = 2)
 {
-    // 100 mm3 per purge on a 50 mm wide tower: one purge is 100/(layer_height * 50) of depth.
+    // 100 mm3 per purge on a 50 mm wide tower.
     return multifilament_config(filaments, {
         { "outer_wall_filament_id",         filaments == 2 ? "2" : "1" },
         { "enable_prime_tower",             "1"       },
@@ -774,11 +775,89 @@ TEST_CASE("The tower is sized for the thinnest layer any object on the plate is 
     Model model;
     init_print({ cube(20), cube(20) }, print, model, config, &overrides);
 
-    // One purge at 0.1 mm: 100 / (0.1 * 50) = 20 mm, above the 20 mm-tall tower's stability
-    // floor. At the preset's 0.2 mm it would be half that, so the two are easy to tell apart.
+    // One purge at 0.1 mm: 44 rows of 0.5 mm and one line width, above the 20 mm-tall tower's stability
+    // floor. At the preset's 0.2 mm it would be about half that, so the two are easy to tell apart.
     const float floor_20mm = WipeTower::get_limit_depth_by_height(20.f);
     REQUIRE(floor_20mm < 10.f);
-    CHECK_THAT(print.wipe_tower_data(2).depth, Catch::Matchers::WithinAbs(20., 1e-4));
+    CHECK_THAT(print.wipe_tower_data(2).depth, Catch::Matchers::WithinAbs(22.5, 1e-4));
+}
+
+TEST_CASE("A tower a thinner layer grows past the bed is moved when sliced instead of refused", "[WipeTower]")
+{
+    // At 0.2 mm one purge is 100 / (0.2 * 50) = 10 mm of depth, at 0.1 mm twice that. The tower sits with its
+    // 3 mm brim 2 mm inside the back edge of the 200 mm bed at 0.2 mm, so at 0.1 mm it reaches past the edge.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "layer_change_gcode", "G92 E0\n" } }); // validate() relative-E reset
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    const double y = 200. - print.wipe_tower_data(2).depth - 3. - 2.;
+    config.set_deserialize_strict({ { "wipe_tower_x", "100" }, { "wipe_tower_y", std::to_string(y) } });
+    print.apply(model, config);
+    REQUIRE(print.validate().string == "");
+
+    config.set_deserialize_strict({ { "layer_height", "0.1" } });
+    print.apply(model, config);
+    REQUIRE(y + print.wipe_tower_data(2).depth + 3. > 200.);
+    CHECK(print.validate().string == "");
+
+    CHECK_FALSE(gcode(print).empty());
+    REQUIRE(print.wipe_tower_data().wipe_tower_mesh_data.has_value());
+    const double moved_y = print.config().wipe_tower_y.get_at(0);
+    CHECK(moved_y < y);
+    Polygon footprint = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
+    footprint.translate(Point(scale_(print.config().wipe_tower_x.get_at(0)), scale_(moved_y)));
+    CHECK(unscaled(get_extents(footprint).max.y()) <= 200.);
+}
+
+TEST_CASE("Thin layers that change no filament do not refuse a tower that fits", "[WipeTower]")
+{
+    // Two filaments at 0.2 mm up to 10.2 mm and one at 0.05 mm above. Purging on the 0.05 mm layers would take
+    // more than the 200 mm bed, but none of them changes filament.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "layer_change_gcode",         "G92 E0\n" }, // validate() relative-E reset
+                                    { "prime_tower_width",          "20"  },
+                                    { "prime_volume",               "300" },
+                                    { "initial_layer_print_height", "0.2" },
+                                    { "min_layer_height",           "0.04" },
+                                    { "wipe_tower_x",               "120" },
+                                    { "wipe_tower_y",               "20"  } });
+    TriangleMesh mesh = cube(20);
+    mesh.translate(30.f, 30.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    DynamicPrintConfig range;
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.05));
+    range.set_key_value("outer_wall_filament_id", new ConfigOptionInt(1));
+    model.objects.front()->layer_config_ranges[{ 10.2, 20. }].assign_config(std::move(range));
+    print.apply(model, config);
+    REQUIRE(print.wipe_tower_data(2).depth > 200.f);
+    CHECK(print.validate().string == "");
+
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    CHECK(print.wipe_tower_data().depth < 100.f);
+    CHECK_THAT(print.config().wipe_tower_y.get_at(0), Catch::Matchers::WithinAbs(20., 1e-6));
+}
+
+TEST_CASE("Validation refuses a tower whose estimate fits nowhere on the plate", "[WipeTower]")
+{
+    // The 50 mm wide tower with its 3 mm brim on each side is 56 mm wide, wider than the 55 mm bed.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "layer_change_gcode", "G92 E0\n" }, // validate() relative-E reset
+                                    { "printable_area",     "0x0,55x0,55x200,0x200" },
+                                    { "wipe_tower_x",       "2" },
+                                    { "wipe_tower_y",       "100" } });
+    TriangleMesh mesh = cube(20);
+    mesh.translate(20.f, 20.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.has_wipe_tower());
+    CHECK_THAT(print.validate().string, Catch::Matchers::ContainsSubstring("printable area"));
 }
 
 // A 20 mm and a 10 mm tall box sharing one variable layer height profile: 0.2 mm layers up to
@@ -999,6 +1078,174 @@ TEST_CASE("Precise Z height still fits objects of different heights when there i
     lower.slice();
     REQUIRE(lower.layer_count() > 50);
     CHECK_THAT(lower.get_layer(int(lower.layer_count()) - 1)->print_z, Catch::Matchers::WithinAbs(10.05, 1e-4));
+}
+
+TEST_CASE("A constant layer height keeps the tower estimate at the preset's layer height", "[WipeTower]")
+{
+    // Neither a variable layer height nor a height range, so the thinnest layer of each object is the
+    // preset's 0.2 mm: one 100 mm3 purge is 23 rows of 0.5 mm, 12 mm with the tower's first line, no deeper.
+    const DynamicPrintConfig config = tower_estimate_config("rectangle");
+    Print print;
+    Model model;
+    init_print({ cube(20), cube(20) }, print, model, config);
+    CHECK_THAT(print.wipe_tower_data(2).depth, Catch::Matchers::WithinAbs(12., 1e-4));
+}
+
+TEST_CASE("Cyclic tool change ordering sizes the tower for the change back to the first filament", "[WipeTower]")
+{
+    // The outer wall is on filament 2 and the rest on filament 1, so every layer prints both. Cyclic
+    // ordering starts each layer on filament 1 again: two purges of 23 rows per layer,
+    // which is 23.5 mm instead of 12 mm.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "toolchange_ordering", "cyclic" },
+                                    { "wipe_tower_x",        "120" },
+                                    { "wipe_tower_y",        "120" } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+
+    const float estimate = print.wipe_tower_data(2).depth;
+    CHECK_THAT(estimate, Catch::Matchers::WithinAbs(23.5, 1e-4));
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    const float generated = print.wipe_tower_data().depth;
+    INFO("estimated depth " << estimate << ", generated depth " << generated);
+    // The estimate leaves out the line shape and the perimeter, so it is close to the tower, not equal.
+    CHECK_THAT(estimate, Catch::Matchers::WithinRel(generated, 0.2f));
+}
+
+TEST_CASE("A variable layer height thinner than the preset deepens the estimate as much as the tower", "[WipeTower]")
+{
+    // A 20 mm cube under a 0.2 mm preset, printed at 0.1 mm above its first layer by its variable layer
+    // height profile. Each layer purges the same volume, so the generated tower is about twice as deep
+    // as at the preset's height: 100 / (0.2 * 50) = 10 mm there.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({ { "initial_layer_print_height", "0.2" },
+                                    { "min_layer_height",           "0.07" },
+                                    { "wipe_tower_x",               "120" },
+                                    { "wipe_tower_y",               "120" } });
+    TriangleMesh mesh = cube(20);
+    mesh.translate(30.f, 30.f, 0.f);
+
+    Print print;
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    // (z, layer height) pairs: the 0.2 mm first layer, then 0.1 mm up to the top.
+    model.objects.front()->layer_height_profile.set({ 0., 0.2, 0.2, 0.1, 20., 0.1 });
+    print.apply(model, config);
+
+    const float estimate = print.wipe_tower_data(2).depth;
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    const float generated = print.wipe_tower_data().depth;
+    INFO("estimated depth " << estimate << ", generated depth " << generated);
+    CHECK(generated > 15.f);
+    // The estimate leaves out the line shape and the perimeter, so it is close to the tower, not equal.
+    CHECK_THAT(estimate, Catch::Matchers::WithinRel(generated, 0.2f));
+}
+
+// A 50 mm tall object gives the tower an auto brim of 4 mm, which is only sized when the tower is
+// generated: before slicing, validation checks the body alone against the bed.
+static DynamicPrintConfig auto_brim_tower_config()
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    // The G92 E0 lets validate() accept the relative E of the test printer.
+    config.set_deserialize_strict({ { "prime_tower_brim_width", "-1" }, { "layer_change_gcode", "G92 E0\n" } });
+    return config;
+}
+
+static TriangleMesh auto_brim_tower_object()
+{
+    TriangleMesh mesh = make_cube(20., 20., 50.);
+    mesh.translate(30.f, 30.f, 0.f);
+    return mesh;
+}
+
+TEST_CASE("A tower that does not fit where it was placed is moved to the nearest place where it fits", "[WipeTower]")
+{
+    DynamicPrintConfig config = auto_brim_tower_config();
+    Print print;
+    Model model;
+    init_print({ auto_brim_tower_object() }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.wipe_tower_data(2).brim_width > 2.f);
+
+    // The body 1 mm inside the back edge of the 200 mm bed, so its brim reaches past it.
+    const double x = 100.;
+    const double y = 200. - print.wipe_tower_data(2).depth - 1.;
+    config.set_deserialize_strict({ { "wipe_tower_x", std::to_string(x) }, { "wipe_tower_y", std::to_string(y) } });
+    print.apply(model, config);
+    REQUIRE(print.validate().string == "");
+
+    const std::string gcode_out = gcode(print);
+    CHECK_FALSE(gcode_out.empty());
+    REQUIRE(print.wipe_tower_data().wipe_tower_mesh_data.has_value());
+
+    // Straight towards the bed, which is the nearest place, and the whole generated footprint on it.
+    const double moved_y = print.config().wipe_tower_y.get_at(0);
+    CHECK(moved_y < y);
+    CHECK_THAT(print.config().wipe_tower_x.get_at(0), Catch::Matchers::WithinAbs(x, 1e-3));
+    Polygon footprint = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
+    footprint.translate(Point(scale_(x), scale_(moved_y)));
+    CHECK(unscaled(get_extents(footprint).max.y()) <= 200.);
+    CHECK(print.validate().string == "");
+
+    // The plate still asking for the old place keeps the slice, so it is not redone over and over.
+    print.apply(model, config);
+    CHECK(print.is_step_done(psSkirtBrim));
+    CHECK_THAT(print.config().wipe_tower_y.get_at(0), Catch::Matchers::WithinAbs(moved_y, 1e-9));
+}
+
+TEST_CASE("A tower moved to fit stays clear of the clumping detection area", "[WipeTower]")
+{
+    // The tower of the test above, with wrapping detection probing a strip just in front of it, where
+    // the nearest place for the tower would be. The strip clears the tower body, which is what
+    // validate() checks before slicing, but not its brim.
+    DynamicPrintConfig config = auto_brim_tower_config();
+    Print print;
+    Model model;
+    init_print({ auto_brim_tower_object() }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.wipe_tower_data(2).brim_width > 2.f);
+
+    const double x = 100.;
+    const double y = 200. - print.wipe_tower_data(2).depth - 1.;
+    const double strip_min_y = y - 11.;
+    const double strip_max_y = y - 1.;
+    const std::string strip = "90x" + std::to_string(strip_min_y) + ",160x" + std::to_string(strip_min_y) + ",160x" +
+                              std::to_string(strip_max_y) + ",90x" + std::to_string(strip_max_y);
+    config.set_deserialize_strict({ { "wipe_tower_x", std::to_string(x) },
+                                    { "wipe_tower_y", std::to_string(y) },
+                                    { "enable_wrapping_detection", "1" },
+                                    { "wrapping_exclude_area", strip } });
+    print.apply(model, config);
+    REQUIRE(print.validate().string == "");
+
+    const std::string gcode_out = gcode(print);
+    CHECK_FALSE(gcode_out.empty());
+    REQUIRE(print.wipe_tower_data().wipe_tower_mesh_data.has_value());
+
+    Polygon footprint = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
+    footprint.translate(Point(scale_(print.config().wipe_tower_x.get_at(0)), scale_(print.config().wipe_tower_y.get_at(0))));
+    const Polygon strip_area({ Point(scale_(90.), scale_(strip_min_y)), Point(scale_(160.), scale_(strip_min_y)),
+                               Point(scale_(160.), scale_(strip_max_y)), Point(scale_(90.), scale_(strip_max_y)) });
+    CHECK(intersection(Polygons{ footprint }, Polygons{ strip_area }).empty());
+    CHECK(unscaled(get_extents(footprint).max.y()) <= 200.);
+}
+
+TEST_CASE("A tower that fits nowhere on the plate is still refused", "[WipeTower]")
+{
+    // A 55 mm wide bed cannot hold the 50 mm wide tower with a 4 mm brim on each side.
+    DynamicPrintConfig config = auto_brim_tower_config();
+    config.set_deserialize_strict({ { "printable_area", "0x0,55x0,55x200,0x200" },
+                                    { "wipe_tower_x",   "2" },
+                                    { "wipe_tower_y",   "100" } });
+    Print print;
+    Model model;
+    init_print({ auto_brim_tower_object() }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.has_wipe_tower());
+    CHECK_THROWS_WITH(print.process(), Catch::Matchers::ContainsSubstring("printable area"));
 }
 
 TEST_CASE("Validation is given the tower's effective width, not the configured one", "[WipeTower]")
@@ -1300,26 +1547,39 @@ TEST_CASE("No final unload is generated for a short tower when a toolchanger's l
     CHECK(print.wipe_tower_data(2).final_purge->gcode.empty());
 }
 
-TEST_CASE("A tower printed without a tool change is still validated against the bed", "[WipeTower]")
+TEST_CASE("A tower printed without a tool change is still kept on the bed", "[WipeTower]")
 {
     // Wrapping detection prints a tower on a plate that purges one filament. Neither the old
     // estimate (which read the wall type and smooth timelapse) nor the old containment gate (the
     // filament count or smooth timelapse) knew about it, so between them that tower was never
-    // checked against the bed.
+    // checked against the bed. Placed off the bed, it is now moved onto it when sliced.
     Print print;
     Model model;
     DynamicPrintConfig config = tower_estimate_config("rectangle", 1);
-    // Relative E without a per-layer G92 is rejected before the tower is ever looked at, and
+    // The tower needs relative E, which validate() accepts only with a per-layer G92, and
     // has_wipe_tower() wants a real exclusion polygon before it honours wrapping detection.
-    config.set_deserialize_strict({ { "enable_wrapping_detection", "1" },
+    // Only Bambu Lab printers offer wrapping detection, and they print the Type 1 tower.
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" },
+                                    { "enable_wrapping_detection", "1" },
                                     { "wrapping_exclude_area", "180x180,190x180,190x190,180x190" },
-                                    { "wipe_tower_x", "500" }, { "wipe_tower_y", "500" },                                    { "use_relative_e_distances", "0" } });
+                                    { "wipe_tower_x", "500" }, { "wipe_tower_y", "500" },
+                                    { "layer_change_gcode", "G92 E0\n" } });
 
     init_print({ cube(20) }, print, model, config);
     REQUIRE(print.extruders(true).size() == 1);
     REQUIRE(print.has_wipe_tower());
     CHECK(print.wipe_tower_data(1).depth > 0.f);
-    CHECK_THAT(print.validate().string, Catch::Matchers::ContainsSubstring("printable area"));
+    REQUIRE(print.validate().string == "");
+
+    CHECK_FALSE(gcode(print).empty());
+    REQUIRE(print.wipe_tower_data().wipe_tower_mesh_data.has_value());
+    Polygon footprint = print.wipe_tower_data().wipe_tower_mesh_data->bottom;
+    footprint.translate(Point(scale_(print.config().wipe_tower_x.get_at(0)), scale_(print.config().wipe_tower_y.get_at(0))));
+    const BoundingBox extents = get_extents(footprint);
+    CHECK(unscaled(extents.min.x()) >= 0.);
+    CHECK(unscaled(extents.min.y()) >= 0.);
+    CHECK(unscaled(extents.max.x()) <= 200.);
+    CHECK(unscaled(extents.max.y()) <= 200.);
 }
 
 // Two nozzles over a 200 mm bed, nozzle 1 reaching x up to `left_max` and nozzle 2 x from `right_min`,
@@ -1385,6 +1645,118 @@ static std::pair<float, float> two_nozzle_type2_tower_depths(double filament_cha
     const float estimated = print.wipe_tower_data(2).depth;
     print.process();
     return { estimated, print.wipe_tower_data().depth };
+}
+
+// The depth the tower of a print whose three filaments print on every layer is estimated at, and the depth
+// it is printed with.
+static std::pair<float, float> three_filament_tower_depths(const DynamicPrintConfig &config)
+{
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } }, { { "extruder", "3" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10), cube(10) }, print, model, config, &overrides);
+    const float estimated = print.wipe_tower_data(3).depth;
+    print.process();
+    return { estimated, print.wipe_tower_data().depth };
+}
+
+// The estimate must not come out below the printed depth. It may come out above it: the last purge of a layer
+// is shortened by what the tower walls print, which the estimate leaves out.
+static void check_tower_estimate(const std::pair<float, float> &depths, const std::string &wall_type)
+{
+    // The estimate of a rib tower includes the ends of its 8 mm ribs, the printed depth does not.
+    const double estimated = depths.first - (wall_type == "rib" ? 8. / std::sqrt(2.) : 0.);
+    const double printed   = depths.second;
+    CAPTURE(estimated, printed);
+    CHECK(estimated + 1e-4 >= printed);
+    CHECK(estimated <= 1.15 * printed);
+}
+
+// The depth a Type 2 tower of a single-extruder print that purges in the tower is estimated at, and the
+// depth it is printed with. Three filaments print on every layer, with flush volumes that depend on the order.
+static std::pair<float, float> semm_type2_tower_depths(const char *wall_type, const char *width, const char *extra_flow,
+                                                       const char *extra_spacing, const char *flush_multiplier,
+                                                       const std::vector<ConfigBase::SetDeserializeItem> &settings = {})
+{
+    DynamicPrintConfig config = tower_estimate_config(wall_type, 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                "type2" },
+        { "purge_in_prime_tower",           "1" },
+        { "single_extruder_multi_material", "1" },
+        { "enable_filament_ramming",        "0" },
+        { "printable_area",                 "0x0,1000x0,1000x1000,0x1000" },
+        { "wipe_tower_x",                   "300" },
+        { "wipe_tower_y",                   "100" },
+        { "flush_volumes_matrix",           "0,150,120,500,0,250,450,200,0" },
+        { "flush_multiplier",               flush_multiplier },
+        { "prime_tower_width",              width },
+        { "wipe_tower_extra_flow",          extra_flow },
+        { "wipe_tower_extra_spacing",       extra_spacing } });
+    for (const auto &item : settings)
+        config.set_deserialize_strict({ item });
+    return three_filament_tower_depths(config);
+}
+
+TEST_CASE("A Type 2 tower that purges the flush volumes is estimated at the size it is printed", "[WipeTower][Regression]")
+{
+    // A narrow tower loses a large part of its width to the walls, and the extra spacing applies to the
+    // flush volumes too. An estimate below the printed depth accepts a place the slice then refuses (#18395).
+    const auto [wall_type, width, extra_flow, extra_spacing, multiplier] = GENERATE(table<const char *, const char *, const char *, const char *, const char *>({
+        { "cone",      "10", "200%", "100%", "0.3" },
+        { "cone",      "10", "200%", "100%", "1" },
+        { "rectangle", "45", "100%", "100%", "1" },
+        { "rectangle", "45", "100%", "150%", "1" },
+        { "rib",       "45", "100%", "100%", "1" } }));
+    CAPTURE(wall_type, width, extra_flow, extra_spacing, multiplier);
+    check_tower_estimate(semm_type2_tower_depths(wall_type, width, extra_flow, extra_spacing, multiplier), wall_type);
+}
+
+TEST_CASE("The ramming of the leaving filament counts in the Type 2 tower estimate", "[WipeTower][Regression]")
+{
+    // The ramming can take as much of the tower as a small flush volume.
+    const char *wall_type = GENERATE("rectangle", "rib");
+    const char *spacing   = GENERATE("100%", "150%");
+    CAPTURE(wall_type, spacing);
+    SECTION("a single extruder") {
+        const auto depths = semm_type2_tower_depths(wall_type, "60", "100%", spacing, "0.2", { { "enable_filament_ramming", "1" } });
+        check_tower_estimate(depths, wall_type);
+    }
+    SECTION("a multi-tool printer") {
+        const char *gap_wall = GENERATE("0", "1");
+        CAPTURE(gap_wall);
+        const auto depths = semm_type2_tower_depths(wall_type, "60", "100%", spacing, "1", {
+            { "single_extruder_multi_material",    "0" },
+            { "prime_volume",                      "45" },
+            { "prime_tower_skip_points",           gap_wall },
+            { "filament_multitool_ramming",        "1,1,1" },
+            { "filament_multitool_ramming_volume", "20,20,20" },
+            { "filament_multitool_ramming_flow",   "10,10,10" } });
+        check_tower_estimate(depths, wall_type);
+    }
+}
+
+TEST_CASE("Cyclic ordering reserves the change back to the first filament", "[WipeTower][Regression]")
+{
+    const char *wall_type = GENERATE("rectangle", "rib");
+    CAPTURE(wall_type);
+    SECTION("Type 1") {
+        DynamicPrintConfig config = tower_estimate_config(wall_type, 3);
+        config.set_deserialize_strict({
+            { "wipe_tower_type",       "type1" },
+            { "filament_prime_volume", "100,60,80" },
+            { "printable_area",        "0x0,1000x0,1000x1000,0x1000" },
+            { "wipe_tower_x",          "300" },
+            { "wipe_tower_y",          "100" },
+            { "toolchange_ordering",   "cyclic" } });
+        check_tower_estimate(three_filament_tower_depths(config), wall_type);
+    }
+    SECTION("Type 2 with the prime volume") {
+        check_tower_estimate(semm_type2_tower_depths(wall_type, "50", "100%", "100%", "1", {
+            { "purge_in_prime_tower", "0" }, { "toolchange_ordering", "cyclic" } }), wall_type);
+    }
+    SECTION("Type 2 with the flush volumes") {
+        check_tower_estimate(semm_type2_tower_depths(wall_type, "50", "100%", "100%", "1", { { "toolchange_ordering", "cyclic" } }), wall_type);
+    }
 }
 
 TEST_CASE("A two-nozzle Type2 tower is sized without the filament change length", "[WipeTower]")
@@ -1582,6 +1954,179 @@ TEST_CASE("Without sparse layers the filament change starts at the tallest print
         INFO("tower extrusion at Z " << tower_z << ", printed up to Z " << printed_z);
         CHECK(tower_z < printed_z - EPSILON);
     }
+}
+
+// Support on its own layer heights, under 0.1 mm object layers, with a prime tower that skips sparse
+// layers. With support on a filament of its own the filament changes come on support layers between
+// the object layers. Otherwise support prints with the current filament, and the outer walls on
+// filament 2 change filament on every object layer instead.
+static std::string slice_support_on_own_layers(Print &print, const std::string &tower_type, bool support_filament = true,
+                                               double stem_height = 10.)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",               true  },
+        { "wipe_tower_type",                  tower_type },
+        { "wipe_tower_no_sparse_layers",      true  },
+        { "independent_support_layer_height", true  },
+        { "enable_support",                   true  },
+        { "support_type",                     "normal(auto)" },
+        { "support_filament",                 support_filament ? 2 : 0 },
+        { "support_interface_filament",       support_filament ? 2 : 0 },
+        { "outer_wall_filament_id",           support_filament ? 0 : 2 },
+        { "support_top_z_distance",           0.15  },
+        { "support_bottom_z_distance",        0.15  },
+        { "layer_height",                     0.1   },
+        { "initial_layer_print_height",       0.2   },
+        { "max_layer_height",                 "0.3" },
+        { "wipe_tower_x",                     10    },
+        { "wipe_tower_y",                     10    },
+        { "gcode_comments",                   true  },
+        { "timelapse_type",                   "0"   },
+        { "enable_wrapping_detection",        false },
+        { "raft_layers",                      "0"   } });
+    // A 10 x 10 mm stem under a 30 x 30 x 2 mm plate that overhangs it by 10 mm on every side.
+    TriangleMesh mesh  = make_cube(10., 10., stem_height);
+    TriangleMesh plate = make_cube(30., 30., 2.);
+    plate.translate(-10.f, -10.f, float(stem_height));
+    mesh.merge(plate);
+    mesh.translate(155.f, 155.f, 0.f);
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.config().independent_support_layer_height.value);
+    return Slic3r::Test::gcode(print);
+}
+
+// Without sparse layers the tower only stacks its own layers, so it grows in order, never rises above
+// the layer being printed, and the parts print at their Z.
+TEST_CASE("Without sparse layers the tower follows support printed on its own layer heights", "[WipeTower]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    INFO(tower_type);
+    Print             print;
+    const std::string gcode = slice_support_on_own_layers(print, tower_type);
+
+    const PrintObject  &object = *print.objects().front();
+    std::vector<double> object_layer_z;
+    for (const Layer *layer : object.layers())
+        object_layer_z.push_back(layer->print_z);
+    const size_t off_grid = std::count_if(object.support_layers().begin(), object.support_layers().end(), [&](const SupportLayer *layer) {
+        return std::none_of(object_layer_z.begin(), object_layer_z.end(), [&](double z) { return std::abs(z - layer->print_z) < EPSILON; });
+    });
+    CHECK(off_grid > 0);
+
+    // Support layers sit off the 0.001 mm grid the G-code writes Z on.
+    const double                           z_resolution = 0.001;
+    double                                 layer_z      = 0.;
+    bool                                   in_tower     = false;
+    size_t                                 off_layer_extrusions = 0;
+    std::vector<double>                    change_layer_z;
+    std::vector<std::pair<double, double>> tower_extrusions;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";Z:", 0) == 0)
+            layer_z = std::stod(std::string(raw.substr(3)));
+        else if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (raw.size() > 1 && raw[0] == 'T' && raw[1] >= '0' && raw[1] <= '9')
+            change_layer_z.push_back(layer_z);
+        else if (line.extruding(self) && (line.has_x() || line.has_y())) {
+            if (in_tower)
+                tower_extrusions.emplace_back(self.z(), layer_z);
+            else if (std::abs(self.z() - layer_z) > z_resolution)
+                ++off_layer_extrusions;
+        }
+    });
+    CHECK(off_layer_extrusions == 0);
+    REQUIRE_FALSE(change_layer_z.empty());
+    const double last_change_z = *std::max_element(change_layer_z.begin(), change_layer_z.end());
+    double       last_tower_z  = 0.;
+    for (const auto &[tower_z, tower_layer_z] : tower_extrusions) {
+        // The final unload comes later, over the finished part on purpose.
+        if (tower_layer_z > last_change_z + EPSILON)
+            continue;
+        INFO("tower extrusion at Z " << tower_z << " on the layer at Z " << tower_layer_z);
+        CHECK(tower_z >= last_tower_z - z_resolution);
+        CHECK(tower_z <= tower_layer_z + z_resolution);
+        last_tower_z = tower_z;
+    }
+    CHECK(last_tower_z > 0.);
+}
+
+// The filament changes on support layers land a sliver above or below the object layers next to
+// them. The tower layers take on the height of the sparse layers they skip, up to the 0.3 mm maximum,
+// and changes close together share it, so no change purges on less than an object layer and the
+// tower never rises above the print.
+TEST_CASE("Without sparse layers a tower layer takes on the height of the layers it skips", "[WipeTower]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    INFO(tower_type);
+    Print print;
+    slice_support_on_own_layers(print, tower_type);
+    const float layer_height = 0.1f, max_layer_height = 0.3f;
+
+    const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = print.wipe_tower_data().tool_changes;
+    const std::vector<float> tower_z = compute_compacted_wipe_tower_z(tool_changes);
+    size_t printed = 0, thicker_than_object_layers = 0;
+    for (size_t i = 0; i < tool_changes.size(); ++i) {
+        if (tool_changes[i].empty() || wipe_tower_layer_is_sparse(tool_changes[i]))
+            continue;
+        const float height = tool_changes[i].front().layer_height;
+        INFO("tower layer " << height << " thick at Z " << tower_z[i] << ", the print at Z " << tool_changes[i].front().print_z);
+        CHECK(tower_z[i] <= tool_changes[i].front().print_z + 1e-4f);
+        CHECK(height <= max_layer_height + 1e-4f);
+        // The first layer carries the brim and keeps its own height.
+        if (printed++ > 0) {
+            CHECK(height >= layer_height - 1e-4f);
+            if (height > layer_height + 1e-4f)
+                ++thicker_than_object_layers;
+        }
+    }
+    REQUIRE(printed > 10);
+    CHECK(thicker_than_object_layers > 0);
+}
+
+// Every object layer changes filament, and support layers that change nothing sit between them. A
+// change just above such a support layer is too thin a layer for the tower on its own, but the tower
+// skips the support layer and hands its height on, so the change still purges on a full object layer.
+TEST_CASE("Without sparse layers a filament change above a skipped support layer keeps a full tower layer", "[WipeTower]")
+{
+    const std::string tower_type = GENERATE("type1", "type2");
+    INFO(tower_type);
+    Print print;
+    slice_support_on_own_layers(print, tower_type, false);
+    const double layer_height = 0.1;
+
+    size_t printed = 0;
+    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes) {
+        if (layer.empty() || wipe_tower_layer_is_sparse(layer) || printed++ == 0)
+            continue;
+        INFO("tower layer at Z " << layer.front().print_z);
+        CHECK(layer.front().layer_height >= layer_height - 1e-4);
+    }
+    CHECK(printed > 10);
+}
+
+// Up a tall support, some support layers end less than 1e-3 mm off an object layer. The towers merge
+// layers that close, so tool ordering has to join them too: the emitter throws when it counts more
+// tower layers than the tower has.
+TEST_CASE("Without sparse layers a support layer that nearly meets an object layer shares its tower layer", "[WipeTower]")
+{
+    const std::string tower_type       = GENERATE("type1", "type2");
+    const bool        support_filament = GENERATE(false, true);
+    CAPTURE(tower_type, support_filament);
+    Print print;
+    REQUIRE_NOTHROW(slice_support_on_own_layers(print, tower_type, support_filament, support_filament ? 16. : 18.));
+
+    const PrintObject &object = *print.objects().front();
+    const bool         nearly_meet = std::any_of(object.support_layers().begin(), object.support_layers().end(), [&object](const SupportLayer *support) {
+        return std::any_of(object.layers().begin(), object.layers().end(), [support](const Layer *layer) {
+            const double distance = std::abs(layer->print_z - support->print_z);
+            return distance > EPSILON && distance < 1e-3;
+        });
+    });
+    CHECK(nearly_meet);
 }
 
 // Two cubes at 0.2 mm layers with precise Z height on: the 20 mm cube stays on the 0.2 mm grid, and
@@ -2474,4 +3019,227 @@ TEST_CASE("A Type 1 switch to another extruder with no change G-code travels bac
     REQUIRE(toolchanges > 0);
     INFO("first extruding move straight after a toolchange: " << first_bad);
     CHECK(wipes_from_dock == 0);
+}
+
+// A two-filament print of two 10 mm cubes on a generic machine under the given tower type, with the filament
+// its tower extrudes.
+struct TowerQuestionRun {
+    std::string gcode;
+    double      tower_filament = 0.;
+};
+
+static TowerQuestionRun slice_tower_question(const char *type, bool purge_in_prime_tower, bool semm,
+                                             const char *prime_volume, const char *flush_matrix)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                        type },
+        { "wipe_tower_x",                           "120" },
+        { "wipe_tower_y",                           "120" },
+        { "purge_in_prime_tower",                   purge_in_prime_tower ? "1" : "0" },
+        { "single_extruder_multi_material",         semm ? "1" : "0" },
+        { "prime_volume",                           prime_volume },
+        { "filament_prime_volume",                  std::string(prime_volume) + "," + prime_volume },
+        { "flush_volumes_matrix",                   flush_matrix } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10) }, print, model, config, &overrides);
+
+    TowerQuestionRun run;
+    run.gcode = Slic3r::Test::gcode(print);
+    bool        in_tower = false;
+    GCodeReader parser;
+    parser.apply_config(print.config());
+    parser.parse_buffer(run.gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (in_tower && line.extruding(self))
+            run.tower_filament += line.dist_E(self);
+    });
+    return run;
+}
+
+// The start G-code line the slice printed.
+static std::string tower_question_line(const std::string &gcode)
+{
+    const size_t start = gcode.find("; QUESTIONS");
+    REQUIRE(start != std::string::npos);
+    return gcode.substr(start, gcode.find('\n', start) - start);
+}
+
+// Only a Type 2 tower writes its final purge after the last object: nothing but the end G-code follows the
+// last tool change.
+static bool prints_final_purge(const std::string &gcode)
+{
+    const size_t last_tool_change = gcode.rfind("; CP TOOLCHANGE END");
+    REQUIRE(last_tool_change != std::string::npos);
+    return gcode.substr(last_tool_change, gcode.find("; EXECUTABLE_BLOCK_END") - last_tool_change).find("; stop printing object") == std::string::npos;
+}
+
+// Whether a 40 mm object `y` mm up the bed is refused by "No sparse layers", on a rib tower turned half a
+// circle and so printed with its rib offset on the far side. The object only reaches the rod clearance band
+// of the tower, which stands at (150, 150), when its Y span touches the band. The two types add that offset
+// before and after the rotation, which moves the band's edge.
+static bool rib_clearance_refuses_object_at(const char *type, double y)
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",                1 },
+        { "printable_area",                    "0x0,200x0,200x200,0x200" },
+        { "wipe_tower_x",                      150 },
+        { "wipe_tower_y",                      150 },
+        { "prime_tower_width",                 20 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "max_layer_height",                  "0.2" }, // keeps skipped layers from thickening the change, which resizes the tower
+        { "skirt_loops",                       0 },
+        { "brim_type",                         "no_brim" },
+        { "layer_change_gcode",                "G92 E0\n" },
+        { "wipe_tower_no_sparse_layers",       1 },
+        { "extruder_clearance_height_to_lid",  100 },
+        { "extruder_clearance_height_to_rod",  20 } });
+    config.set_deserialize_strict({ { "wipe_tower_type", type }, { "wipe_tower_wall_type", "rib" }, { "wipe_tower_rotation_angle", "180" } });
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 40.));
+    object->add_instance()->set_offset(Vec3d(20., y, 0.));
+    object->ensure_on_bed();
+    // The filament changes only from 30 mm up, so the compacted tower is short when the object is tall.
+    DynamicPrintConfig range;
+    range.set_key_value("extruder", new ConfigOptionInt(2));
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    object->layer_config_ranges[{ 30., 40. }].assign_config(std::move(range));
+
+    Print print;
+    print.apply(model, config);
+    try {
+        print.process();
+    } catch (const Slic3r::SlicingError &e) {
+        CAPTURE(e.what());
+        REQUIRE_THAT(e.what(), Catch::Matchers::ContainsSubstring("No sparse layers"));
+        return true;
+    }
+    return false;
+}
+
+// The start G-code line and the G-code of a print whose first layer is on filament 1 alone and whose upper layers
+// change to filament 3, so the filament it starts on says whether the tower primes every filament.
+static std::string slice_start_filament(const char *type, bool priming)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                        type },
+        { "wipe_tower_x",                           "120" },
+        { "wipe_tower_y",                           "120" },
+        { "single_extruder_multi_material_priming", priming ? "1" : "0" },
+        { "machine_start_gcode", "; QUESTIONS initial={initial_extruder} priming={if has_single_extruder_multi_material_priming}1{else}0{endif}\n" } });
+
+    Model        model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance()->set_offset(Vec3d(50., 50., 0.));
+    object->ensure_on_bed();
+    DynamicPrintConfig range;
+    range.set_key_value("extruder", new ConfigOptionInt(3));
+    range.set_key_value("layer_height", new ConfigOptionFloat(0.2));
+    object->layer_config_ranges[{ 5., 10. }].assign_config(std::move(range));
+
+    Print print;
+    print.apply(model, config);
+    return Slic3r::Test::gcode(print);
+}
+
+// The filaments a print of three tall cubes changes to, in order, under a matrix of the flush volumes between
+// filaments and the same prime volume for every pair.
+static std::vector<int> slice_tool_order(const char *type, bool purge_in_prime_tower, bool semm, const char *flush_matrix)
+{
+    DynamicPrintConfig config = tower_estimate_config("rectangle", 3);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",                type },
+        { "wipe_tower_x",                   "120" },
+        { "wipe_tower_y",                   "120" },
+        { "purge_in_prime_tower",           purge_in_prime_tower ? "1" : "0" },
+        { "single_extruder_multi_material", semm ? "1" : "0" },
+        { "flush_volumes_matrix",           flush_matrix },
+        { "change_filament_gcode",          "; TOOL_ORDER {next_filament_id}\n" } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } }, { { "extruder", "3" } } };
+    Print print;
+    Model model;
+    init_print({ cube(10), cube(10), cube(10) }, print, model, config, &overrides);
+
+    std::vector<int> order;
+    std::istringstream lines(Slic3r::Test::gcode(print));
+    for (std::string line; std::getline(lines, line);)
+        if (line.rfind("; TOOL_ORDER ", 0) == 0)
+            order.push_back(std::stoi(line.substr(13)));
+    return order;
+}
+
+TEST_CASE("Only a Type 2 tower primes every filament and prints a final purge", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool priming      = GENERATE(false, true);
+    const bool type2        = type == "type2";
+    CAPTURE(type, priming);
+
+    // The first layer prints filament 1 and the upper layers filament 3. A Type 2 tower primes every filament in
+    // an order that begins on filament 3 and ends on the first layer's filament 1: it starts on the end of
+    // that order when its priming towers are skipped, and on the beginning of it when it primes, and tells
+    // the start G-code which. A Type 1 tower primes nothing and starts on the first layer's filament.
+    const std::string gcode = slice_start_filament(type.c_str(), priming);
+    const std::string initial = type2 && priming ? "2" : "0";
+    CHECK(tower_question_line(gcode) == "; QUESTIONS initial=" + initial + " priming=" + (type2 && priming ? "1" : "0"));
+    CHECK(prints_final_purge(gcode) == type2);
+}
+
+TEST_CASE("Only a Type 2 tower that purges in the tower of a single-extruder print purges the flush volumes", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool purge_in_tower = GENERATE(false, true);
+    const bool semm         = GENERATE(false, true);
+    const bool type2        = type == "type2";
+    CAPTURE(type, purge_in_tower, semm);
+
+    // The tower purges the flush volumes of the matrix only on a Type 2 tower of a single-extruder
+    // multi-material print that purges in the tower, whose build rewrites them to the prime volume
+    // otherwise. A Type 1 tower never purges the matrix volume in the tower and always purges the prime volume,
+    // which it reads per filament.
+    const double purge          = slice_tower_question(type.c_str(), purge_in_tower, semm, "100", "0,100,100,0").tower_filament;
+    const double matrix_changed = slice_tower_question(type.c_str(), purge_in_tower, semm, "100", "0,400,400,0").tower_filament;
+    const double prime_changed  = slice_tower_question(type.c_str(), purge_in_tower, semm, "400", "0,100,100,0").tower_filament;
+    REQUIRE(purge > 0.);
+    const auto same_purge = [purge](double filament) { return Catch::Matchers::WithinRel(purge, 1e-5).match(filament); };
+    const bool matrix_purge = type2 && purge_in_tower && semm;
+    CHECK(same_purge(matrix_changed) == ! matrix_purge);
+    CHECK(same_purge(prime_changed) == matrix_purge);
+}
+
+TEST_CASE("The tool order follows the flush volumes on a Type 1 tower and on a single-extruder print", "[WipeTower]")
+{
+    const std::string type  = GENERATE("type1", "type2");
+    const bool purge_in_tower = GENERATE(false, true);
+    const bool semm         = GENERATE(false, true);
+    CAPTURE(type, purge_in_tower, semm);
+
+    // The tool ordering picks the cheapest order of the filaments of a layer from the flush volumes of the
+    // matrix on a Type 1 tower and on any single-extruder multi-material print, whose firmware purges them
+    // when the tower does not, and sees the same prime volume for every pair otherwise. Matrices that make
+    // the ascending and the descending cycle of the three filaments cheap give different orders in the
+    // first case and the same order in the second.
+    const std::vector<int> ascending  = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,10,400,400,0,10,10,400,0");
+    const std::vector<int> descending = slice_tool_order(type.c_str(), purge_in_tower, semm, "0,400,10,10,0,400,400,10,0");
+    REQUIRE(ascending.size() > 3);
+    CHECK((ascending != descending) == (type == "type1" || semm));
+}
+
+TEST_CASE("Each tower type refuses an object at its own rib offset clearance", "[WipeTower]")
+{
+    // The first Y at which the object is refused, within half a millimetre.
+    const auto [type, y, refused] = GENERATE(table<std::string, double, bool>({
+        { "type1", 66.0, false }, { "type1", 67.5, true },
+        { "type2", 65.0, false }, { "type2", 66.5, true } }));
+    CAPTURE(type, y);
+    CHECK(rib_clearance_refuses_object_at(type.c_str(), y) == refused);
 }

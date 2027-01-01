@@ -142,6 +142,40 @@ std::vector<char> combine_sparse_wipe_tower_layers(std::vector<float>       &lay
     return combined_away;
 }
 
+std::vector<char> fold_skipped_wipe_tower_layers(std::vector<float>       &layer_height,
+                                                 const std::vector<char>  &layer_is_sparse,
+                                                 const std::vector<float> &max_layer_height,
+                                                 size_t                    first_layer_idx)
+{
+    assert(layer_is_sparse.size() == layer_height.size() && max_layer_height.size() == layer_height.size());
+    const size_t      n = layer_height.size();
+    std::vector<char> resized(n, 0);
+    if (first_layer_idx == size_t(-1))
+        return resized;
+    float behind = 0.f; // how far the tower top is below the last layer that printed
+    for (size_t i = first_layer_idx + 1; i < n; ++i) {
+        if (layer_is_sparse[i]) {
+            behind += layer_height[i];
+            continue;
+        }
+        // Rising by all of the room brings the tower level with the print.
+        const float room = behind + layer_height[i];
+        float       rise = std::min(room, std::max(max_layer_height[i], layer_height[i]));
+        float       next_room = room;
+        size_t      next      = i + 1;
+        for (; next < n && layer_is_sparse[next]; ++next)
+            next_room += layer_height[next];
+        if (next < n)
+            rise = std::min(rise, (next_room + layer_height[next]) / 2.f);
+        if (std::abs(rise - layer_height[i]) > float(EPSILON)) {
+            layer_height[i] = rise;
+            resized[i]      = 1;
+        }
+        behind = room - rise;
+    }
+    return resized;
+}
+
 static std::vector<double> parseDoubles(const std::string &str)
 {
     std::vector<double> result;
@@ -1892,7 +1926,7 @@ float WipeTower::nozzle_change_perimeter_width(float nozzle_diameter)
     return it != nozzle_diameter_to_nozzle_change_width.end() ? it->second : 2.f * nozzle_diameter * 1.25f;
 }
 
-float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float configured_line_width)
+float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float configured_line_width, bool change_to_first)
 {
     if (purges.empty() || layer_height < EPSILON || nozzle_diameter < EPSILON)
         return 0.f;
@@ -1927,7 +1961,7 @@ float WipeTower::estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &p
     }
     float depth = pw; // plan_tower_new starts the first block one perimeter width in
     for (const auto &[category, block] : blocks)
-        depth += block.filaments == purges.size() ? block.depth - block.min_purge : block.depth;
+        depth += !change_to_first && block.filaments == purges.size() ? block.depth - block.min_purge : block.depth;
     return depth;
 }
 
@@ -1948,13 +1982,13 @@ float WipeTower::rib_footprint_side(float width, float depth, float rib_width, f
     return std::max(width, depth) + 2.f * per_side;
 }
 
-float WipeTower::estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float configured_line_width)
+float WipeTower::estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float configured_line_width, bool change_to_first)
 {
     if (purges.empty() || width < EPSILON || layer_height < EPSILON || nozzle_diameter < EPSILON)
         return 0.f;
     const float pw     = perimeter_width(nozzle_diameter, configured_line_width);
-    const float square = align_ceil(std::sqrt(estimate_tower_blocks_depth(purges, width, layer_height, nozzle_diameter, extra_spacing, configured_line_width) * width), pw);
-    const float depth  = estimate_tower_blocks_depth(purges, square, layer_height, nozzle_diameter, extra_spacing, configured_line_width);
+    const float square = align_ceil(std::sqrt(estimate_tower_blocks_depth(purges, width, layer_height, nozzle_diameter, extra_spacing, configured_line_width, change_to_first) * width), pw);
+    const float depth  = estimate_tower_blocks_depth(purges, square, layer_height, nozzle_diameter, extra_spacing, configured_line_width, change_to_first);
     return rib_footprint_side(square, depth, rib_width, extra_rib_length, max_height);
 }
 
@@ -8041,6 +8075,8 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
     // Before planning: the layer heights this rewrites feed the extrusion flow of every later pass.
     if (m_sparse_layers_combined)
         combine_sparse_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx, m_current_tool);
+    else if (m_sparse_layers_skipped)
+        fold_skipped_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx); // plan_tower_new() resizes the toolchanges
     m_wipe_tower_height = m_plan.back().z;//real wipe_tower_height
     plan_tower_new();
     m_layer_info = m_plan.begin();

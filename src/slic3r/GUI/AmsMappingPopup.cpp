@@ -2071,6 +2071,18 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
         SetMinSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
     }
+
+    // A title wider than the slots (e.g. "External Spools" over a single spool) widens the frame, so the title is
+    // not cut off. The frame images have a fixed width, so doRender draws a frame that fits instead.
+    int title_text_width = 0;
+    GetTextExtent(m_ams_type, &title_text_width, nullptr, nullptr, nullptr, &::Label::Head_11);
+    const int title_width = title_text_width + FromDIP(20);
+    if (title_width > GetMinSize().x) {
+        m_drawn_frame              = true;
+        ams_mapping_item_container = wxBitmap();
+        SetMinSize(wxSize(title_width, FromDIP(82)));
+        SetMaxSize(wxSize(title_width, FromDIP(82)));
+    }
 }
 
 MappingContainer::~MappingContainer()
@@ -2080,7 +2092,9 @@ MappingContainer::~MappingContainer()
 
 void MappingContainer::msw_rescale()
 {
-    if (m_slots_num == 1) {
+    if (m_drawn_frame) {
+        // keeps the drawn frame
+    } else if (m_slots_num == 1) {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_1", this, 82);
     } else if (m_slots_num <= 4) {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);

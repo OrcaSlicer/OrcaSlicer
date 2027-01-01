@@ -67,12 +67,31 @@ set(SLIC3R_GUI_SOURCES
     GUI/BuildCommit.hpp
     GUI/CrealityDiscoveryDialog.cpp
     GUI/CrealityDiscoveryDialog.hpp
+    GUI/CalibCornering.cpp
+    GUI/CalibFlowRate.cpp
+    GUI/CalibInputShapingDamp.cpp
+    GUI/CalibInputShapingFreq.cpp
+    GUI/CalibMaxVolSpeed.cpp
+    GUI/CalibPressureAdvance.cpp
+    GUI/CalibRetraction.cpp
+    GUI/CalibTempTower.cpp
+    GUI/CalibVFA.cpp
     GUI/calib_dlg.cpp
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
     GUI/Calibration.hpp
+    GUI/CalibrationBuiltinBase.cpp
+    GUI/CalibrationBuiltins.cpp
+    GUI/CalibrationBuiltins.hpp
+    GUI/CalibrationBuiltinsHelpers.cpp
+    GUI/CalibrationBuiltinsHelpers.hpp
+    GUI/CalibrationDeviceCalibrations.cpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
+    GUI/CalibrationInterface.hpp
+    GUI/CalibrationPrinterCalibrations.cpp
+    GUI/CalibrationRegistry.cpp
+    GUI/CalibrationRegistry.hpp
     GUI/CalibrationWizardCaliPage.cpp
     GUI/CalibrationWizardCaliPage.hpp
     GUI/CalibrationWizard.cpp
@@ -85,6 +104,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CalibrationWizardSavePage.hpp
     GUI/CalibrationWizardStartPage.cpp
     GUI/CalibrationWizardStartPage.hpp
+    GUI/HostedCalibrationPage.cpp
+    GUI/HostedCalibrationPage.hpp
     GUI/CaliHistoryDialog.cpp
     GUI/CaliHistoryDialog.hpp
     GUI/Camera.cpp
@@ -1007,6 +1028,9 @@ if (SLIC3R_CAD)
     list(APPEND SLIC3R_GUI_SOURCES
         GUI/CAD/DesignPanel.cpp
         GUI/CAD/DesignPanel.hpp
+        GUI/CAD/DesignOverlayDraw.hpp
+        GUI/CAD/DesignPrintCheck.cpp
+        GUI/CAD/DesignPrintCheck.hpp
         GUI/CAD/DesignQuotes.cpp
         GUI/CAD/DesignQuotes.hpp
         GUI/CAD/DesignRowList.cpp

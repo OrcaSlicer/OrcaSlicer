@@ -11,8 +11,11 @@ add_executable(${_TEST_NAME}_tests
     test_creality_print.cpp
     test_dev_mapping.cpp
     test_dev_extruder_system.cpp
+    test_calib_utils.cpp
     test_rack_hotend_slots.cpp
     test_dev_nozzle_system.cpp
+    test_auto_flow_cali_rule.cpp
+    test_ext_spool_listing.cpp
     test_device_access.cpp
     test_moonraker_printer_agent.cpp
     test_moonraker_filament_sources.cpp
@@ -24,12 +27,15 @@ add_executable(${_TEST_NAME}_tests
     test_filament_color_picker.cpp
     test_ams_materials_setting.cpp
     test_gcode_preview_colors.cpp
+    test_gcode_text_view.cpp
     # The stops and colours of libvgcode's colour ranges, and the Overhang view's colours.
     test_libvgcode_color_range.cpp
     # The reduced toolpath set's end bands, from libvgcode's layer table.
     test_libvgcode_layers.cpp
     # The vertex that stands for a role when the solid model takes the toolpaths' colours.
     test_libvgcode_sampling.cpp
+    # The chunks of toolpaths the preview leaves out when they are hidden.
+    test_libvgcode_segment_culling.cpp
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
@@ -59,6 +65,7 @@ add_executable(${_TEST_NAME}_tests
     test_action_source.cpp
     test_command_catalog.cpp
     test_option_state_registry.cpp
+    test_calibration_registry.cpp
     test_plugin_host_api.cpp
     # Exercise seam enums and predicates through the embedded Python host API.
     test_precise_seam_plugin.cpp

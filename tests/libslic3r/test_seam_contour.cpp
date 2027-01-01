@@ -1,7 +1,9 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/GCode/SeamContour.hpp"
 #include "libslic3r/Point.hpp"
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -293,6 +295,23 @@ TEST_CASE("Contour proximity includes a long edge with distant endpoints", "[Sea
     current.points.insert(current.points.begin()+1, Vec2d(5, 0));
     Resolver resolver({{current}, {rectangle(0, 10, 0, 10)}});
     CHECK(resolver.resolve(0, 0, 1, 1).outcome == Outcome::Unique);
+}
+
+TEST_CASE("Contour continuation finds every edge of a loop, whatever its length", "[SeamContour]") {
+    const size_t count = GENERATE(5, 15, 16, 17, 33, 64);
+    const bool hole = GENERATE(false, true);
+    const double half_step = std::acos(-1.0) / double(count);
+    // Only the target edge that faces a source vertex lies within the search radius.
+    const double radius = 1.0 / std::sin(half_step), gap = 0.3;
+    Contour source = circle(radius, 0, hole, count);
+    Contour target = circle((radius - gap) / std::cos(half_step), 0, hole, count);
+    for (Vec2d &p : target.points) p = Eigen::Rotation2Dd(half_step) * p;
+    const Resolver resolver({{source}, {target}});
+    for (size_t vertex = 0; vertex < count; ++vertex) {
+        CAPTURE(count, hole, vertex);
+        const auto result = resolver.resolve(0, 0, vertex, 1, 2 * gap);
+        CHECK(result.contours == std::vector<size_t>{0});
+    }
 }
 
 TEST_CASE("Contour dominance needs an advantage in distance and normal agreement", "[SeamContour]") {

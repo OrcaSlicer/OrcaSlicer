@@ -16,6 +16,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <slic3r/GUI/DeviceCore/DevCalib.h>
 #include <slic3r/GUI/DeviceCore/DevConfig.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceManager.hpp>
@@ -23,6 +24,8 @@
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
 #include <libslic3r/AppConfig.hpp>
+#include <libslic3r/PrintConfig.hpp>
+#include <libslic3r/calib.hpp>
 #include "catch2/catch_message.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
@@ -474,6 +477,52 @@ TEST_CASE("A device saved without an agent id connects with the CA file of the a
     REQUIRE(object.connect() == 0);
     // Other agents take the CA from the printer preset, which this test has none of.
     CHECK(agent->connected_ca_file == (agent_id == BBL_PRINTER_AGENT_ID ? "device-ca.crt" : ""));
+}
+
+TEST_CASE("Flow Dynamics preserves the nozzle type when saving, deleting and reading results", "[DeviceManager][H2D][H3C][integration]")
+{
+    const auto [nozzle_volume_type, nozzle_id] = GENERATE(table<NozzleVolumeType, std::string>({
+        {NozzleVolumeType::nvtStandard, "HS00-0.4"},
+        {NozzleVolumeType::nvtHighFlow, "HH00-0.4"},
+        {NozzleVolumeType::nvtTPUHighFlow, "HU00-0.4"},
+        {NozzleVolumeType::nvtTPU285, "HT00-0.4"},
+        {NozzleVolumeType::nvtE3DHighFlow, "HB00-0.4"},
+    }));
+    CAPTURE(nozzle_id);
+
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    object.dev_connection_type = "cloud";
+
+    PACalibResult result;
+    result.nozzle_volume_type = nozzle_volume_type;
+    result.nozzle_diameter    = 0.4f;
+    result.filament_id        = "GFA00";
+    result.k_value            = 0.02f;
+    REQUIRE(object.command_set_pa_calibration({result}, false) == 0);
+    CHECK(agent->published_message.at("print").at("filaments").at(0).at("nozzle_id") == nozzle_id);
+
+    PACalibIndexInfo saved;
+    saved.nozzle_volume_type = nozzle_volume_type;
+    saved.nozzle_diameter    = result.nozzle_diameter;
+    REQUIRE(object.command_delete_pa_calibration(saved) == 0);
+    CHECK(agent->published_message.at("print").at("nozzle_id") == nozzle_id);
+
+    const json filament = {{"filament_id", result.filament_id}, {"nozzle_id", nozzle_id}, {"tray_id", 0},
+                           {"k_value", result.k_value}, {"n_coef", 0.0}};
+    const json reply = {{"command", "extrusion_cali_get_result"}, {"nozzle_diameter", result.nozzle_diameter},
+                        {"filaments", {filament}}};
+    object.parse_json("cloud", json{{"print", reply}}.dump());
+    REQUIRE(object.pa_calib_results.size() == 1);
+    CHECK(object.pa_calib_results.front().nozzle_volume_type == nozzle_volume_type);
+
+    DevCalib::ParseV1_0(reply, object.GetCalib(), false);
+    const auto results = object.GetCalib()->GetPAResult();
+    REQUIRE(results.size() == 1);
+    CHECK(results.front().nozzle_volume_type == nozzle_volume_type);
 }
 
 TEST_CASE("AMS filament settings keep legacy single-color commands compatible", "[DeviceManager][AMSMaterialsSetting][integration]")

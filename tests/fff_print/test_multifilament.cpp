@@ -964,6 +964,83 @@ TEST_CASE("Toolchange temperature wait moves to the wipe tower when enabled", "[
     }
 }
 
+TEST_CASE("Wipe tower temperature commands target independent heaters and omit T for SEMM",
+          "[MultiFilament][Regression]")
+{
+    const bool semm = GENERATE(false, true);
+    DynamicPrintConfig config = multifilament_config(4, {
+        { "gcode_flavor",                      "klipper" },
+        { "nozzle_diameter",                   semm ? "0.4" : "0.4,0.4,0.4,0.4" },
+        { "printer_extruder_id",               semm ? "1" : "1,2,3,4" },
+        { "printer_extruder_variant",          semm ? "Direct Drive Standard" :
+            "Direct Drive Standard,Direct Drive Standard,Direct Drive Standard,Direct Drive Standard" },
+        { "extruder_printable_height",         semm ? "0" : "0,0,0,0" },
+        { "single_extruder_multi_material",    semm ? 1 : 0 },
+        { "enable_prime_tower",                1 },
+        { "prime_tower_width",                 35 },
+        { "wipe_tower_x",                      "50" },
+        { "wipe_tower_y",                      "50" },
+        { "ooze_prevention",                   semm ? 0 : 1 },
+        { "preheat_time",                      0 },
+        { "wait_for_temp_on_wipe_tower",       1 },
+        { "enable_tower_interface_features",   1 },
+        { "enable_tower_interface_cooldown_during_tower", 1 },
+        { "filament_tower_interface_print_temp", "240,240,240,240" },
+        { "nozzle_temperature",               "215,215,215,215" },
+        { "nozzle_temperature_initial_layer", "215,215,215,215" },
+    });
+    size_flush_to_nozzles(config);
+    const std::string gcode = slice_with_object_overrides(
+        { make_cube(20., 20., 2.), make_cube(20., 20., 2.),
+          make_cube(20., 20., 2.), make_cube(20., 20., 2.) },
+        config, { { { "extruder", 1 } }, { { "extruder", 2 } },
+                  { { "extruder", 3 } }, { { "extruder", 4 } } });
+
+    std::set<int> waited_tools;
+    std::set<int> cooled_tools;
+    int shared_heater_commands = 0;
+    int tool = -1;
+    bool in_block = false, waited = false;
+    std::istringstream ss(gcode);
+    for (std::string line; std::getline(ss, line);) {
+        if (line.find("; CP TOOLCHANGE START") != std::string::npos) {
+            in_block = true;
+            waited = false;
+        } else if (line.find("; CP TOOLCHANGE END") != std::string::npos) {
+            in_block = false;
+        } else if (line.size() >= 2 && line[0] == 'T' && std::isdigit((unsigned char)line[1])) {
+            tool = std::stoi(line.substr(1));
+        } else if (in_block && (line.rfind("M104 ", 0) == 0 || line.rfind("M109 ", 0) == 0)) {
+            const std::string command = line.substr(0, line.find(';'));
+            const size_t t = command.find(" T");
+            const bool tagged = line.find("_WAIT_FOR_TEMP_ON_WIPE_TOWER") != std::string::npos;
+            INFO(line);
+            if (semm) {
+                CHECK_FALSE(tagged);
+                CHECK(t == std::string::npos);
+                ++shared_heater_commands;
+            } else if (tagged || (waited && command.rfind("M104 S215", 0) == 0)) {
+                REQUIRE(tool >= 0);
+                REQUIRE(t != std::string::npos);
+                CHECK(std::stoi(command.substr(t + 2)) == tool);
+                if (tagged) {
+                    waited = true;
+                    waited_tools.insert(tool);
+                } else {
+                    cooled_tools.insert(tool);
+                }
+            }
+        }
+    }
+    if (semm) {
+        CHECK(shared_heater_commands > 0);
+    } else {
+        const std::set<int> all_tools{0, 1, 2, 3};
+        CHECK(waited_tools == all_tools);
+        CHECK(cooled_tools == all_tools);
+    }
+}
+
 // Priming runs before the first layer is set up, so set_extruder sees no layer at all: its
 // on_first_layer() test is false and print_z is the initial layer height rather than 0. The
 // tower nonetheless blocks on the first layer temperature there, so the pre-heat raised ahead
@@ -1025,10 +1102,18 @@ TEST_CASE("Wipe tower priming pre-heats to the first layer temperature", "[Multi
         CHECK(temp_of(lines[i]) == 215); // the tower waits on the first layer temperature
         // The most recent set-temperature before it is the pre-heat, and must agree with it.
         int preheat = -1;
+        size_t preheat_line = i;
         for (size_t j = i; j-- > start;)
-            if ((preheat = temp_of(lines[j])) != -1)
+            if ((preheat = temp_of(lines[j])) != -1) {
+                preheat_line = j;
                 break;
+            }
         CHECK(preheat == 215);
+        const size_t wait_tool = lines[i].find(" T");
+        const size_t preheat_tool = lines[preheat_line].find(" T");
+        REQUIRE(wait_tool != std::string::npos);
+        REQUIRE(preheat_tool != std::string::npos);
+        CHECK(std::stoi(lines[i].substr(wait_tool + 2)) == std::stoi(lines[preheat_line].substr(preheat_tool + 2)));
     }
     REQUIRE(checked_waits > 0); // the feature under test is active
 }
@@ -1263,6 +1348,72 @@ static void imex_7x4_printer(DynamicPrintConfig &config)
         { "gcode_flavor",              "klipper" },
     });
     size_flush_to_nozzles(config);
+}
+
+TEST_CASE("IMEX wipe tower temperatures target physical heaters rather than logical filaments",
+          "[MultiFilament][IMEX][Regression]")
+{
+    DynamicPrintConfig config = multifilament_config(7);
+    imex_7x4_printer(config);
+    config.set_deserialize_strict({
+        { "imex_parallel_mode",                "primary" },
+        { "single_extruder_multi_material",    "0" },
+        { "enable_prime_tower",                "1" },
+        { "wipe_tower_type",                   "type2" },
+        { "prime_tower_width",                 "35" },
+        { "wipe_tower_x",                      "50" },
+        { "wipe_tower_y",                      "50" },
+        { "ooze_prevention",                   "1" },
+        { "preheat_time",                      "0" },
+        { "wait_for_temp_on_wipe_tower",        "1" },
+        { "enable_tower_interface_features",    "1" },
+        { "enable_tower_interface_cooldown_during_tower", "1" },
+        { "filament_tower_interface_print_temp", "240,240,240,240,240,240,240" },
+        { "nozzle_temperature",                "215,215,215,215,215,215,215" },
+        { "nozzle_temperature_initial_layer",  "215,215,215,215,215,215,215" },
+    });
+
+    const std::string gcode = slice_with_object_overrides(
+        { make_cube(20., 20., 2.), make_cube(20., 20., 2.) },
+        config, { { { "extruder", 1 } }, { { "extruder", 5 } } });
+
+    // Bare toolchanges use logical slots 0 and 4; temperature commands use heads 0 and 1.
+    const std::map<int, int> expected_heaters{ {0, 0}, {4, 1} };
+    std::set<int> waited_tools, cooled_tools;
+    int tool = -1;
+    bool in_block = false, waited = false;
+    std::istringstream ss(gcode);
+    for (std::string line; std::getline(ss, line);) {
+        if (line.find("; CP TOOLCHANGE START") != std::string::npos) {
+            in_block = true;
+            waited = false;
+        } else if (line.find("; CP TOOLCHANGE END") != std::string::npos) {
+            in_block = false;
+        } else if (line.size() >= 2 && line[0] == 'T' && std::isdigit((unsigned char)line[1])) {
+            tool = std::stoi(line.substr(1));
+        } else if (in_block) {
+            const std::string command = line.substr(0, line.find(';'));
+            const bool tagged_wait = command.rfind("M109 ", 0) == 0 &&
+                line.find("_WAIT_FOR_TEMP_ON_WIPE_TOWER") != std::string::npos;
+            if (!tagged_wait && !(waited && command.rfind("M104 S215", 0) == 0))
+                continue;
+            const size_t t = command.find(" T");
+            INFO(line);
+            REQUIRE(expected_heaters.count(tool) == 1);
+            REQUIRE(t != std::string::npos);
+            CHECK(std::stoi(command.substr(t + 2)) == expected_heaters.at(tool));
+            if (tagged_wait) {
+                waited = true;
+                waited_tools.insert(tool);
+            } else {
+                cooled_tools.insert(tool);
+            }
+        }
+    }
+
+    const std::set<int> logical_tools{0, 4};
+    CHECK(waited_tools == logical_tools);
+    CHECK(cooled_tools == logical_tools);
 }
 
 // Route every region to one filament. An unset *_filament_id is not "inherit":
@@ -2264,6 +2415,75 @@ TEST_CASE("Objects above a raft are re-sliced when a filament switch turns the p
     fresh.apply(model, config);
     fresh.set_status_silent();
     fresh.process();
+    CHECK_THAT(first_layer_z(print), Catch::Matchers::WithinAbs(first_layer_z(fresh), EPSILON));
+}
+
+// Without sparse layers the tower has its own Z, so support keeps its own layer height. Smooth
+// timelapse and clumping detection put the tower on every layer, and a prime tower filament is visited
+// on every layer, which brings the restriction back.
+TEST_CASE("A prime tower without sparse layers keeps independent support layer height", "[MultiFilament]")
+{
+    const bool no_sparse      = GENERATE(false, true);
+    const bool smooth         = GENERATE(false, true);
+    const bool wrapping       = GENERATE(false, true);
+    const bool tower_filament = GENERATE(false, true);
+    CAPTURE(no_sparse, smooth, wrapping, tower_filament);
+    const DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",               1 },
+        { "independent_support_layer_height", 1 },
+        { "wipe_tower_no_sparse_layers",      no_sparse },
+        { "timelapse_type",                   smooth ? "1" : "0" },
+        { "enable_wrapping_detection",        wrapping },
+        { "wipe_tower_filament",              tower_filament ? 1 : 0 },
+        { "outer_wall_filament_id",           2 },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    const bool tower_compacted = no_sparse && !smooth && !wrapping && !tower_filament;
+    REQUIRE(print.config().enable_prime_tower.value);
+    CHECK(print.config().independent_support_layer_height.value == tower_compacted);
+}
+
+// Turning "No sparse layers" on turns independent support layer height back on, which stops rounding
+// the raft gap to a whole layer and lowers the objects. Objects sliced before have to be sliced again.
+TEST_CASE("Objects above a raft are re-sliced when no sparse layers changes the support layer height", "[MultiFilament]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",               1 },
+        { "independent_support_layer_height", 1 },
+        { "wipe_tower_no_sparse_layers",      0 },
+        { "timelapse_type",                   "0" },
+        { "enable_wrapping_detection",        0 },
+        { "outer_wall_filament_id",           2 },
+        { "raft_layers",                      2 },
+        { "raft_contact_distance",            0.1 },
+        { "layer_height",                     0.2 },
+        { "initial_layer_print_height",       0.2 },
+        { "prime_tower_width",                35 },
+        { "wipe_tower_x",                     120 },
+        { "wipe_tower_y",                     120 },
+        { "printable_area",                   "0x0,200x0,200x200,0x200" },
+    });
+    const auto first_layer_z = [](const Print &print) { return print.objects().front()->layers().front()->print_z; };
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE_FALSE(print.config().independent_support_layer_height.value);
+    print.process();
+    const double rounded_gap_z = first_layer_z(print);
+
+    config.set("wipe_tower_no_sparse_layers", true);
+    print.apply(model, config);
+    REQUIRE(print.config().independent_support_layer_height.value);
+    print.process();
+
+    Print fresh;
+    fresh.apply(model, config);
+    fresh.set_status_silent();
+    fresh.process();
+    // A 0.1 mm raft gap rounds up to one 0.2 mm layer, so the object really moves.
+    REQUIRE_THAT(first_layer_z(fresh), Catch::Matchers::WithinAbs(rounded_gap_z - 0.1, EPSILON));
     CHECK_THAT(first_layer_z(print), Catch::Matchers::WithinAbs(first_layer_z(fresh), EPSILON));
 }
 

@@ -172,9 +172,15 @@ template<class V, class F> void cad_fields_of_all_groups(V& v, F& f)
 // Visitors. Save and Load wrap a cereal archive; Refs hands every features[] index to a callback.
 template<class Archive> struct CadSaveVisitor {
     Archive& ar;
+    bool for_key = false;                 // true: write a solid as its replay-cache key text
+    const CadFeature* feature = nullptr;  // the feature being written, which keeps that text; set when for_key
     template<class T> void operator()(const T& x) { ar(x); }
     template<class T> void ref(const T& x)        { ar(x); }
-    void brep(const TopoDS_Shape& s)              { ar(brep_to_string(s)); }
+    void brep(const TopoDS_Shape& s)
+    {
+        if (for_key) ar(feature->key_text(s));
+        else         ar(brep_to_string(s));
+    }
 };
 template<class Archive> struct CadLoadVisitor {
     Archive& ar;
@@ -191,19 +197,20 @@ template<class Fn> struct CadRefVisitor {
 };
 
 // The bytes of one group of `f`, as a BinaryOutputArchive writes them.
-inline std::string cad_group_bytes(uint16_t id, const CadFeature& f)
+inline std::string cad_group_bytes(uint16_t id, const CadFeature& f, bool for_key = false)
 {
     std::ostringstream o;
     {
         cereal::BinaryOutputArchive a(o);
-        CadSaveVisitor<cereal::BinaryOutputArchive> v{a};
+        CadSaveVisitor<cereal::BinaryOutputArchive> v{a, for_key};
+        v.feature = &f;
         cad_fields_of_group(id, v, f);
     }
     return o.str();
 }
 
 // v7 feature stream: type, name, enabled, then the number of blocks and each as (id, length, bytes).
-template<class Archive> void cad_save_feature(Archive& ar, const CadFeature& f)
+template<class Archive> void cad_save_feature(Archive& ar, const CadFeature& f, bool for_key = false)
 {
     static const std::array<std::string, GroupLast + 1> defaults = [] {
         std::array<std::string, GroupLast + 1> d;
@@ -215,7 +222,7 @@ template<class Archive> void cad_save_feature(Archive& ar, const CadFeature& f)
     ar(f.type, f.name, f.enabled);
     std::vector<std::pair<uint16_t, std::string>> blocks;
     for (uint16_t id = 1; id <= GroupLast; ++id) {
-        std::string b = cad_group_bytes(id, f);
+        std::string b = cad_group_bytes(id, f, for_key);
         if (b != defaults[id])
             blocks.emplace_back(id, std::move(b));
     }

@@ -736,6 +736,32 @@ TEST_CASE("The lane_feeds of an IDEX or IQEX printer does not pick its tools", "
     CHECK_FALSE(filament_map_assigns_tools(describe(config), false, false));
 }
 
+TEST_CASE("The filament map dialog is for two tools or a one-tool rack, unless the lanes fix the tools", "[MachineTopology]")
+{
+    // The nozzle diameters, the positions of the tools, lane_feeds, whether the slicer groups filaments onto nozzles, and
+    // whether the dialog shows.
+    const auto [diameters, positions, lanes, groups, shows] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
+        {"0.4,0.4", "1", "", true, true},           // two tools
+        {"0.4,0.4", "1", "1,2", true, false},       // two tools with a lane for each
+        {"0.4,0.4", "1,6", "", true, true},         // a rack on one of two tools
+        {"0.4,0.4", "1,6", "1,2:1", true, false},   // the same with lanes that pick the tools
+        {"0.4,0.4", "1", "", false, false},         // a toolchanger
+        {"0.4,0.4", "1", "1,2", false, false},      // a toolchanger with a lane for each tool
+        {"0.4", "9", "", false, true},              // a one-tool rack
+        {"0.4", "9", H3C_LANE_FEEDS, true, true},   // a one-tool rack with a lane for each hotend
+        {"0.4", "1", "", true, false},              // one tool with one nozzle
+        {"0.4,0.4,0.4,0.4", "1", "", true, false},  // four tools
+    }));
+    CAPTURE(diameters, positions, lanes, groups);
+    DynamicPrintConfig config;
+    config.apply(printer_config({{"nozzle_diameter", diameters},
+                                 {"extruder_max_nozzle_count", positions},
+                                 {"single_extruder_multi_material", "0"},
+                                 {"lane_feeds", lanes}}));
+
+    CHECK(shows_filament_map(config, groups, false) == shows);
+}
+
 TEST_CASE("A list of plain entries on a one-toolhead rack gives lanes that name no nozzle", "[MachineTopology]")
 {
     DynamicPrintConfig config = h3c_config();
