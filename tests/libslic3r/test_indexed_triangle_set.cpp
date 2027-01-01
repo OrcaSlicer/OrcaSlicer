@@ -10,15 +10,21 @@
 #include <limits>
 #include <random>
 #include <ratio>
+#include <unordered_map>
+#include <utility>
 #include <catch2/catch_all.hpp>
 #include <vector>
 #include <string>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include "libslic3r/Geometry.hpp"
+#include "libslic3r/NormalUtils.hpp"
+#include "libslic3r/PortableRandom.hpp"
+#include "libslic3r/ShortEdgeCollapse.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <Eigen/Core>
 #include <igl/per_corner_normals.h>
@@ -345,6 +351,124 @@ TEST_CASE("Simplify mesh by Quadric edge collapse to 5%", "[its]")
 
     CHECK(is_similar(mesh.its, its, cfg));
     CHECK(is_similar(its, mesh.its, cfg));
+}
+
+static indexed_triangle_set reference_short_edge_collapse(const indexed_triangle_set &mesh, size_t target_triangle_count)
+{
+    std::vector<size_t> merged_into(mesh.vertices.size());
+    for (size_t i = 0; i < merged_into.size(); ++i)
+        merged_into[i] = i;
+    auto final_index = [&merged_into](size_t i) {
+        while (merged_into[i] != i)
+            i = merged_into[i];
+        return i;
+    };
+
+    std::vector<Vec3i32> neighbors      = its_face_neighbors(mesh);
+    std::vector<Vec3f>   face_normals   = its_face_normals(mesh);
+    std::vector<Vec3f>   vertex_normals = NormalUtils::create_normals(mesh);
+    std::vector<float>   min_dot(mesh.vertices.size(), 1.f);
+    for (size_t f = 0; f < mesh.indices.size(); ++f)
+        for (int v : mesh.indices[f])
+            min_dot[v] = std::min(min_dot[v], face_normals[f].dot(vertex_normals[v]));
+
+    std::vector<bool> removed(mesh.indices.size(), false);
+    auto remove_face = [&](int face, int other) {
+        if (face < 0)
+            return;
+        removed[face] = true;
+        const Vec3i32 around = neighbors[face];
+        const int     a      = around[0] != other ? around[0] : around[1];
+        const int     b      = around[2] != other ? around[2] : around[1];
+        // Face 0 never gets its neighbors updated.
+        for (auto [from, to] : {std::pair(a, b), std::pair(b, a)})
+            if (from > 0)
+                if (auto it = std::find(neighbors[from].begin(), neighbors[from].end(), face); it != neighbors[from].end())
+                    *it = to;
+    };
+
+    std::mt19937_64     generator{27644437};
+    std::vector<size_t> faces(mesh.indices.size());
+    for (size_t i = 0; i < faces.size(); ++i)
+        faces[i] = i;
+    float removed_ratio = 1.f, edge_len = 0.2f;
+    while (faces.size() > target_triangle_count) {
+        edge_len = edge_len * (1.0f + 1.0 - removed_ratio);
+        portable::shuffle(faces.begin(), faces.end(), generator);
+        int to_remove = int(faces.size()) - int(target_triangle_count);
+        for (size_t face : faces) {
+            for (int edge = 0; edge < 3 && !removed[face]; ++edge) {
+                size_t keep = final_index(mesh.indices[face][edge]);
+                size_t drop = final_index(mesh.indices[face][(edge + 1) % 3]);
+                if ((mesh.vertices[keep] - mesh.vertices[drop]).squaredNorm() > edge_len * edge_len)
+                    continue;
+                if (min_dot[drop] < min_dot[keep])
+                    std::swap(keep, drop);
+                merged_into[drop] = keep;
+                const int neighbor = neighbors[face][edge];
+                remove_face(int(face), neighbor);
+                remove_face(neighbor, int(face));
+                to_remove -= 2;
+            }
+            if (to_remove <= 0)
+                break;
+        }
+        const size_t count = faces.size();
+        faces.erase(std::remove_if(faces.begin(), faces.end(), [&removed](size_t face) { return removed[face]; }), faces.end());
+        removed_ratio = float(count - faces.size()) / float(count);
+    }
+
+    indexed_triangle_set            result;
+    std::unordered_map<size_t, int> new_index;
+    for (size_t face : faces) {
+        const size_t v[3] = {final_index(mesh.indices[face][0]), final_index(mesh.indices[face][1]), final_index(mesh.indices[face][2])};
+        if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0])
+            continue;
+        Vec3i32 triangle;
+        for (int i = 0; i < 3; ++i) {
+            const auto [it, added] = new_index.emplace(v[i], int(result.vertices.size()));
+            if (added)
+                result.vertices.push_back(mesh.vertices[v[i]]);
+            triangle[i] = it->second;
+        }
+        result.indices.push_back(triangle);
+    }
+    return result;
+}
+
+static indexed_triangle_set make_flat_grid(int squares)
+{
+    indexed_triangle_set grid;
+    for (int y = 0; y <= squares; ++y)
+        for (int x = 0; x <= squares; ++x)
+            grid.vertices.emplace_back(0.1f * x, 0.1f * y, 0.f);
+    for (int y = 0; y < squares; ++y)
+        for (int x = 0; x < squares; ++x) {
+            const int corner = y * (squares + 1) + x, above = corner + squares + 1;
+            grid.indices.emplace_back(corner, corner + 1, above);
+            grid.indices.emplace_back(corner + 1, above + 1, above);
+        }
+    return grid;
+}
+
+TEST_CASE("Collapsing short edges gives the same mesh as the plain algorithm", "[its]")
+{
+    const bool           tied_scores = GENERATE(false, true);
+    const bool           open_edges  = GENERATE(false, true);
+    indexed_triangle_set mesh        = tied_scores ? make_flat_grid(100) : load_model("frog_legs.obj").its;
+    REQUIRE(mesh.indices.size() > 18000);
+    if (open_edges)
+        for (size_t i = mesh.indices.size() / 50; i > 0; --i)
+            mesh.indices.erase(mesh.indices.begin() + 50 * i - 1);
+    const size_t target = GENERATE(100, 2000, 16000, 20000);
+    CAPTURE(tied_scores, open_edges, mesh.indices.size(), target);
+
+    const indexed_triangle_set expected = reference_short_edge_collapse(mesh, target);
+    its_short_edge_collpase(mesh, target);
+
+    CHECK(mesh.indices.size() <= target);
+    CHECK(mesh.vertices == expected.vertices);
+    CHECK(mesh.indices == expected.indices);
 }
 
 bool exist_triangle_with_twice_vertices(const std::vector<stl_triangle_vertex_indices>& indices)
