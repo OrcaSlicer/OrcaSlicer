@@ -106,7 +106,8 @@
     "support_fast_purge_mode": "1",
     "support_object_skip_flush": "1",
     "upward_compatible_machine": [
-        "Bambu Lab H2S 0.4 nozzle"
+        "Bambu Lab H2S 0.4 nozzle",
+        "Bambu Lab H3C 0.4 nozzle"
     ],
     "default_ams_type": "2",
     "ams_filament_load_time_ams": "23",
