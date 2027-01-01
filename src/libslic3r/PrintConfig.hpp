@@ -1514,6 +1514,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // BBS
     ((ConfigOptionBool,                flush_into_infill))
     ((ConfigOptionBool,                flush_into_support))
+    ((ConfigOptionBool,                purge_into_inner_walls_preferred))
     // Marker for the auto-generated belt purge prism; identifies the object to
     // the auto-manager (GUI) and the layer-grid alignment step (backend).
     ((ConfigOptionBool,                belt_purge_tower_object))
@@ -2295,6 +2296,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     // BBS: change wipe_tower_x and wipe_tower_y data type to floats to add partplate logic
     ((ConfigOptionFloats,             wipe_tower_x))
     ((ConfigOptionFloats,             wipe_tower_y))
+    ((ConfigOptionBool,               purge_into_inner_walls))
     ((ConfigOptionFloat,              prime_tower_width))
     ((ConfigOptionFloat,              wipe_tower_per_color_wipe))
     ((ConfigOptionFloat,              wipe_tower_rotation_angle))
@@ -2918,6 +2920,27 @@ static std::vector<T> get_flush_volumes_matrix(const std::vector<T> &fv_matrix, 
                                    fv_matrix.begin() + size_t(fv_matrix.size() / nozzle_nums * (extruder_id + 1) + EPSILON));
     }
     return fv_matrix;
+}
+
+inline float estimate_flush_volume(const PrintConfig &config, unsigned int from_filament, unsigned int to_filament)
+{
+    if (from_filament == to_filament)
+        return 0.f;
+    if (!(config.purge_in_prime_tower && config.single_extruder_multi_material))
+        return (float) config.prime_volume;
+    const auto &matrix = config.flush_volumes_matrix.values;
+    const size_t matrix_size = matrix.size() / std::max<size_t>(config.nozzle_diameter.values.size(), 1);
+    unsigned int num_filaments = 0;
+    while (size_t(num_filaments) * num_filaments < matrix_size)
+        ++ num_filaments;
+    if (num_filaments == 0 || size_t(num_filaments) * num_filaments != matrix_size
+        || from_filament >= num_filaments || to_filament >= num_filaments)
+        return (float) config.prime_volume;
+    const std::vector<double> &fast = config.flush_multiplier_fast.values;
+    const float multiplier = (config.prime_volume_mode == PrimeVolumeMode::pvmFast && !fast.empty())
+        ? (float) config.flush_multiplier_fast.get_at(0)
+        : (float) config.flush_multiplier.get_at(0);
+    return float(matrix[from_filament * num_filaments + to_filament]) * multiplier;
 }
 
 // std::vector<double> &out_matrix:

@@ -38,6 +38,7 @@
 #include <chrono>
 #include <optional>
 #include "GCode/GCodeProcessor.hpp"
+#include "GCode/PurgeIntoInnerWalls.hpp"
 #include "GCode/ThumbnailData.hpp"
 #include "ExtrusionEntity.hpp"
 #include <math.h>
@@ -462,6 +463,12 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
     bool invalidated = false;
 
     for (const t_config_option_key &opt_key : opt_keys) {
+        if (m_config.purge_into_inner_walls &&
+            (opt_key == "prime_volume" || opt_key == "flush_volumes_matrix" || opt_key == "flush_multiplier" ||
+             opt_key == "purge_in_prime_tower" || opt_key == "single_extruder_multi_material" || opt_key == "print_sequence" ||
+             opt_key == "filament_soluble" || opt_key == "filament_is_support"))
+            osteps.emplace_back(posPerimeters);
+
         if (steps_exclusion_geometry.find(opt_key) != steps_exclusion_geometry.end()) {
             // Exclusions are consumed while generating brims, support, tree
             // support and wipe-tower geometry, not only during final export.
@@ -661,6 +668,12 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             osteps.emplace_back(posSimplifySupportPath);
             steps.emplace_back(psSkirtBrim);
         }
+        else if (opt_key == "purge_into_inner_walls") {
+            osteps.emplace_back(posPerimeters);
+            osteps.emplace_back(posSupportMaterial);
+            osteps.emplace_back(posSimplifySupportPath);
+            steps.emplace_back(psWipeTower);
+        }
         else if (opt_key == "z_hop_types") {
             osteps.emplace_back(posDetectOverhangsForLift);
         }
@@ -693,9 +706,22 @@ void Print::set_calib_params(const Calib_Params& params) {
     m_calib_params.mode = params.mode;
 }
 
+bool Print::invalidate_purge_wall_demand()
+{
+    if (m_config.purge_into_inner_walls && !m_purge_perimeters_invalidated) {
+        m_purge_perimeters_invalidated = true;
+        this->call_cancel_callback();
+        return true;
+    }
+    return false;
+}
+
 bool Print::invalidate_step(PrintStep step)
 {
 	bool invalidated = Inherited::invalidate_step(step);
+    if (step == psWipeTower && m_config.purge_into_inner_walls)
+        for (PrintObject *object : m_objects)
+            invalidated |= object->invalidate_steps({posSimplifySupportPath});
     // Propagate to dependent steps.
     if (step != psGCodeExport)
         invalidated |= Inherited::invalidate_step(psGCodeExport);
@@ -2634,6 +2660,17 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         add_warning(warningtemp);
     }
 
+    if (m_config.purge_into_inner_walls.value
+        && (m_config.print_sequence == PrintSequence::ByObject || m_config.spiral_mode.value)
+        && extruders.size() > 1) {
+        StringObjectException warningtemp;
+        warningtemp.string     = L("Purge into inner walls is not available in \"By object\" print sequence or spiral mode; "
+                                   "filament changes will not be purged.");
+        warningtemp.opt_key    = "purge_into_inner_walls";
+        warningtemp.is_warning = true;
+        add_warning(warningtemp);
+    }
+
     // The purge tower is a model object the GUI creates and sizes; libslic3r only purges
     // into one that exists. A project sliced without it (the CLI on a project saved before
     // the tower was generated) changes filament with nowhere to purge.
@@ -4024,6 +4061,10 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         else if (this->has_wipe_tower()) {
             this->_make_wipe_tower();
+        }
+        else if (m_config.purge_into_inner_walls.getBool() && !m_config.spiral_mode.value
+                 && this->config().print_sequence != PrintSequence::ByObject) {
+            this->_plan_purge_into_inner_walls();
         }
         else if (this->config().print_sequence != PrintSequence::ByObject) {
             // Initialize the tool ordering, so it could be used by the G-code preview slider for planning tool changes and filament switches.
@@ -5818,6 +5859,164 @@ void Print::_make_wipe_tower()
     }
 }
 
+std::vector<float> Print::_wipe_purge_at_toolchanges()
+{
+    std::vector<float> layer_leftovers;
+    layer_leftovers.reserve(m_wipe_tower_data.tool_ordering.layer_tools().size());
+    int current_extruder_id = int(m_wipe_tower_data.tool_ordering.first_extruder());
+    for (auto &layer_tools : m_wipe_tower_data.tool_ordering.layer_tools()) {
+        layer_tools.wiping_extrusions().set_purge_initial_extruder(current_extruder_id);
+
+        std::vector<std::pair<unsigned int, unsigned int>> transitions;
+        PurgeIntoInnerWalls::for_each_toolchange(layer_tools.extruders, current_extruder_id,
+            [&transitions](unsigned int from, unsigned int to) { transitions.emplace_back(from, to); });
+
+        std::stable_partition(transitions.begin(), transitions.end(),
+            [&](const std::pair<unsigned int, unsigned int> &transition) {
+                return layer_tools.wiping_extrusions().has_matching_target(*this, transition.second);
+            });
+
+        float layer_leftover = 0.f;
+        for (const auto &[from, to] : transitions)
+            layer_leftover += layer_tools.wiping_extrusions().mark_wiping_extrusions(
+                *this, from, to, estimate_flush_volume(m_config, from, to), &m_tool_ordering.m_stats_by_single_extruder);
+        layer_leftovers.emplace_back(layer_leftover);
+    }
+    return layer_leftovers;
+}
+
+void Print::_plan_purge_into_inner_walls()
+{
+    std::set<SupportLayer *> restored_supports;
+    for (PrintObject *object : m_objects)
+        for (SupportLayer *support : object->support_layers())
+            if (restored_supports.insert(support).second) {
+                auto &regions = support->purge_support_regions;
+                if (!regions.empty()) {
+                    const std::unordered_set<const ExtrusionEntity *> groups(
+                        support->support_fills.entities.begin(), support->support_fills.entities.end());
+                    regions.erase(std::remove_if(regions.begin(), regions.end(), [&](const SupportLayer::PurgeRegion &region) {
+                        return groups.count(region.collection()) == 0;
+                    }), regions.end());
+                    for (SupportLayer::PurgeRegion &region : regions)
+                        region.reset();
+                }
+            }
+
+    m_wipe_tower_data.tool_ordering = ToolOrdering(*this, (unsigned int) -1, false);
+    m_wipe_tower_data.tool_ordering.sort_and_build_data(*this, (unsigned int) -1, false);
+
+    if (m_wipe_tower_data.tool_ordering.empty() || m_wipe_tower_data.tool_ordering.last_extruder() == unsigned(-1))
+        throw Slic3r::SlicingError(_u8L("The print is empty. The model is not printable with current print settings."));
+
+    if (m_wipe_tower_data.tool_ordering.all_extruders().size() < 2)
+        return;
+
+    this->throw_if_canceled();
+
+    PrintObjectPtrs support_objects = m_objects;
+    std::stable_sort(support_objects.begin(), support_objects.end(), WipingExtrusions::purge_object_before);
+    int previous_extruder = int(m_wipe_tower_data.tool_ordering.first_extruder());
+    for (LayerTools &tools : m_wipe_tower_data.tool_ordering.layer_tools()) {
+        const double demand = PurgeIntoInnerWalls::purge_demand<double>(tools.extruders, previous_extruder,
+            [this](unsigned int from, unsigned int to) {
+                return WipingExtrusions::can_purge(m_config, from, to) ? estimate_flush_volume(m_config, from, to) : 0.f;
+            });
+        double deficit = demand - tools.wiping_extrusions().purge_capacity(*this);
+        if (deficit <= EPSILON || tools.wiping_extrusions().all_objects_in_top_or_bottom_shell(*this))
+            continue;
+
+        std::vector<std::pair<SupportLayer *, size_t>> supports;
+        for (PrintObject *object : support_objects) {
+            if (!tools.wiping_extrusions().is_support_overriddable(erSupportMaterial, *object))
+                continue;
+            SupportLayer *support = object->get_support_layer_at_printz(tools.print_z, EPSILON);
+            if (support == nullptr || object->instances().empty())
+                continue;
+            auto it = std::find_if(supports.begin(), supports.end(),
+                                   [support](const auto &item) { return item.first == support; });
+            if (it == supports.end())
+                supports.emplace_back(support, object->instances().size());
+            else
+                it->second += object->instances().size();
+        }
+        for (const auto &[support, copies] : supports) {
+            for (SupportLayer::PurgeRegion &region : support->purge_support_regions) {
+                deficit -= region.grow(deficit / double(copies)) * double(copies);
+                if (deficit <= EPSILON)
+                    break;
+                this->throw_if_canceled();
+            }
+            if (deficit <= EPSILON)
+                break;
+        }
+    }
+
+    for (PrintObject *object : m_objects) {
+        SupportLayerPtrs &object_support_layers = object->support_layers();
+        std::vector<SupportLayer::WallGrowth> grown_above;
+        for (size_t layer_idx = object_support_layers.size(); layer_idx-- > 0;) {
+            SupportLayer *layer = object_support_layers[layer_idx];
+            grown_above.erase(std::remove_if(grown_above.begin(), grown_above.end(),
+                [layer_idx](const SupportLayer::WallGrowth &upper) {
+                    return upper.layer_idx <= layer_idx ||
+                           PurgeIntoInnerWalls::tapered_rings(upper.rings, upper.layer_idx - layer_idx) == 0;
+                }), grown_above.end());
+            for (SupportLayer::PurgeRegion &region : layer->purge_support_regions) {
+                const size_t required = SupportLayer::required_rings(
+                    region.grown_rings(), region.bbox(), layer_idx, grown_above);
+                if (required > region.grown_rings())
+                    region.grow_to_ring_count(required);
+                this->throw_if_canceled();
+            }
+            for (const SupportLayer::PurgeRegion &region : layer->purge_support_regions) {
+                if (region.grown_rings() == 0)
+                    continue;
+                const BoundingBox region_box = region.bbox();
+                if (!region_box.defined)
+                    continue;
+                grown_above.push_back({region_box, layer_idx, region.grown_rings()});
+            }
+        }
+    }
+
+    float  total_leftover       = 0.f;
+    float  worst_layer_leftover = 0.f;
+    double worst_layer_z        = 0.;
+
+    const std::vector<float> layer_leftovers = this->_wipe_purge_at_toolchanges();
+    size_t layer_idx = 0;
+    for (auto &layer_tools : m_wipe_tower_data.tool_ordering.layer_tools()) {
+        const float layer_leftover = layer_idx < layer_leftovers.size() ? layer_leftovers[layer_idx] : 0.f;
+        ++ layer_idx;
+
+        layer_tools.wiping_extrusions().ensure_perimeters_infills_order(*this);
+        if (layer_leftover > 0.f && !layer_tools.wiping_extrusions().all_objects_in_top_or_bottom_shell(*this)) {
+            total_leftover += layer_leftover;
+            if (layer_leftover > worst_layer_leftover) {
+                worst_layer_leftover = layer_leftover;
+                worst_layer_z        = layer_tools.print_z;
+            }
+        }
+        this->throw_if_canceled();
+    }
+
+    if (total_leftover > 1.f) {
+        const auto &stats = m_tool_ordering.m_stats_by_single_extruder;
+        this->active_step_add_warning(
+            PrintStateBase::WarningLevel::NON_CRITICAL,
+            Slic3r::format(_u8L("Purge into inner walls could not absorb the full purge volume: %1% mm³ in total could not "
+                                "be purged into model inner walls or supports even after growing extra wall loops (worst layer: %2% mm³ at height %3%; "
+                                "affected toolchanges: %4%; affected layers: %5%). The purge volume was reduced proportionally on those "
+                                "layers, so the print may show color bleeding. Prioritize larger objects for purging, "
+                                "add supports, or use a prime tower instead."),
+                           int(std::ceil(total_leftover)), int(std::ceil(worst_layer_leftover)),
+                           Slic3r::float_to_string_decimal_point(worst_layer_z, 2),
+                           stats.purge_inner_walls_affected_transition_count,
+                           stats.purge_inner_walls_affected_layer_count));
+    }
+}
+
 // Generate a recommended G-code output file name based on the format template, default extension, and template parameters
 // (timestamps, object placeholders derived from the model, current placeholder prameters and print statistics.
 // Use the final print statistics if available, or just keep the print statistics placeholders if not available yet (before G-code is finalized).
@@ -7172,6 +7371,9 @@ int Print::export_cached_data(const std::string& directory, bool with_space)
 
 int Print::load_cached_data(const std::string& directory)
 {
+    if (m_config.purge_into_inner_walls.getBool())
+        return CLI_IMPORT_CACHE_DATA_CAN_NOT_USE;
+
     int ret = 0;
     boost::filesystem::path directory_path(directory);
 

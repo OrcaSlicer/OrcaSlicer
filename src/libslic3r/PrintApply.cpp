@@ -2325,6 +2325,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             }
     }
 
+    if (m_config.purge_into_inner_walls && (print_regions_reshuffled || m_purge_perimeters_invalidated))
+        for (PrintObject *object : m_objects)
+            if (object->is_step_done_unguarded(posPerimeters) || object->is_step_started_unguarded(posPerimeters))
+                update_apply_status(object->invalidate_step(posPerimeters));
+    m_purge_perimeters_invalidated = false;
+
     //BBS: check the config again
     int new_used_filaments = this->extruders(true).size();
     t_config_option_keys new_changed_keys = unnormalized_config.normalize_fdm_2(num_object_instances(), new_used_filaments);

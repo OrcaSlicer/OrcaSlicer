@@ -58,6 +58,21 @@ void ConfigManipulation::apply(DynamicPrintConfig* config, DynamicPrintConfig* n
     m_applying_keys.clear();
 }
 
+void ConfigManipulation::update_purge_options(DynamicPrintConfig* config, const std::string& changed_key)
+{
+    if (!changed_key.empty() && changed_key != "purge_into_inner_walls" && changed_key != "enable_prime_tower")
+        return;
+    const auto* purge = config->option<ConfigOptionBool>("purge_into_inner_walls");
+    const auto* tower = config->option<ConfigOptionBool>("enable_prime_tower");
+    if (purge == nullptr || tower == nullptr || !purge->value || !tower->value)
+        return;
+
+    DynamicPrintConfig new_conf = *config;
+    const char* disabled = changed_key == "enable_prime_tower" ? "purge_into_inner_walls" : "enable_prime_tower";
+    new_conf.option<ConfigOptionBool>(disabled)->value = false;
+    apply(config, &new_conf);
+}
+
 bool ConfigManipulation::is_applying() const { return is_msg_dlg_already_exist; }
 
 t_config_option_keys const &ConfigManipulation::applying_keys() const
@@ -347,6 +362,8 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     // let check if this process is already started.
     if (is_msg_dlg_already_exist)
         return;
+
+    update_purge_options(config);
 
     bool is_object_config = (!is_global_config && !is_plate_config);
 
@@ -1317,6 +1334,8 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("allow_overhang_speedup", has_overhang_speed, variant_index, overhang_speed_reason);
 
     toggle_line("flush_into_objects", !is_global_config, -1, _L("This setting is available in object settings rather than global print settings."));
+    toggle_line("purge_into_inner_walls_preferred", !is_global_config);
+    toggle_field("purge_into_inner_walls_preferred", config->opt_bool("purge_into_inner_walls"));
 
     toggle_line("support_interface_not_for_body",config->opt_int("support_interface_filament")&&!config->opt_int("support_filament"), -1,
                 _L("Select a specific support interface filament and use the default support filament to show this setting."));
