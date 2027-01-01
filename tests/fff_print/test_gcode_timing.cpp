@@ -495,7 +495,9 @@ TEST_CASE("A rack hotend that holds its filament costs only a tool change", "[GC
 
     GCodeProcessor processor;
     processor.initialize_from_context(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*group));
-    run_processor(processor, config, "T0\nG1 X10 F600\nT1\nG1 X20\nT0\nG1 X30\nT1\nG1 X40\n");
+    // Selecting the active filament again is not a change, with or without its hotend in the H parameter.
+    const std::string last_select = shared_hotend ? "T1 H0\n" : "T1 H1\n";
+    run_processor(processor, config, ("T0\nG1 X10 F600\nT0 H0\nT1\nG1 X20\nT0\nG1 X30\nT1\nG1 X40\n" + last_select).c_str());
 
     const auto &stats = processor.get_result().print_statistics;
     CHECK(stats.total_filament_changes == 3);
