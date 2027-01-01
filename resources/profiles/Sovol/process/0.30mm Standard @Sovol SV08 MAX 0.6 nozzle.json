@@ -88,7 +88,6 @@
 	"support_interface_bottom_layers": "-1",
 	"support_interface_spacing": "0.5",
 	"support_bottom_interface_spacing": "0.5",
-	"support_interface_speed": "100%",
 	"support_interface_pattern": "auto",
 	"support_base_pattern": "rectilinear",
 	"support_base_pattern_spacing": "3.5",

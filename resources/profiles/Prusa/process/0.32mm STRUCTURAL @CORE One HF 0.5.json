@@ -7,7 +7,6 @@
 	"instantiation": "true",
 	"overhang_2_4_speed": "45",
 	"support_speed": "120",
-	"support_interface_speed": "50%",
 	"travel_speed": "350",
 	"travel_acceleration": "7000",
 	"default_acceleration": "3000",

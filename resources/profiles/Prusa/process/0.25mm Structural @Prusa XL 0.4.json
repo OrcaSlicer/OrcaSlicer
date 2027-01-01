@@ -23,7 +23,6 @@
 	"support_base_pattern_spacing": "2",
 	"support_interface_top_layers": "5",
 	"support_interface_spacing": "0.2",
-	"support_object_xy_distance": "80%",
 	"tree_support_tip_diameter": "0.8",
 	"inner_wall_speed": "80",
 	"small_perimeter_speed": "45",

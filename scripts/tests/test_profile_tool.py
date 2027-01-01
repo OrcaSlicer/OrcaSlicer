@@ -160,6 +160,23 @@ class TestObsoleteKeys(unittest.TestCase):
         self.assertEqual(apt.OBSOLETE_KEYS, set(re.findall(r'"([^"\n]+)"', keys)))
 
 
+class TestPercentErasedKeys(unittest.TestCase):
+    def test_the_keys_match_the_branch_that_erases_a_percentage(self):
+        path = os.path.join(REPO_ROOT, "src", "libslic3r", "PrintConfig.cpp")
+        with open(path, encoding="utf-8") as f:
+            source = f.read()
+        self.assertEqual(1, source.count('value.find("%")'),
+                         "Point this test at the branch PERCENT_ERASED_KEYS mirrors")
+        match = re.search(
+            r"void PrintConfigDef::handle_legacy\(.*?"
+            r"\}\s*else\s+if\s*\(\((.*?)\)\s*&&\s*value\.find\(\"%\"\)",
+            source, re.DOTALL)
+        self.assertIsNotNone(match, "Could not locate the loader's percentage branch")
+        condition = re.sub(r"//[^\n]*|/\*.*?\*/", "", match.group(1), flags=re.DOTALL)
+        self.assertEqual(apt.PERCENT_ERASED_KEYS,
+                         set(re.findall(r'opt_key\s*==\s*"([^"\n]+)"', condition)))
+
+
 class TestVariantScheme(unittest.TestCase):
     def test_the_key_sets_are_read_from_the_engine(self):
         scheme = apt._variant_scheme()
@@ -557,6 +574,7 @@ class TestCheck(TreeCase):
             name_errors, _warn = apt.check_name_consistency(self.t.profiles, "V")
             errors += name_errors
             errors += apt.check_vector_type_keys(self.t.profiles, "V")
+            errors += apt.check_percent_erased_keys(self.t.profiles, "V")
             errors += apt.check_filament_id_length(self.t.profiles, "V")
             conflict, _warn = apt.check_conflict_keys(self.t.profiles, "V")
             errors += conflict
@@ -575,6 +593,27 @@ class TestCheck(TreeCase):
         errors, out = self.per_vendor_errors()
         self.assertGreater(errors, 0)
         self.assertIn("'compatible_printers' missing", out)
+
+    def test_a_percentage_in_an_erased_key_is_an_error(self):
+        self.bundle().write("V", "process/P.json", {
+            "type": "process", "name": "P", "support_object_xy_distance": "60%"})
+        errors, out = self.per_vendor_errors()
+        self.assertGreater(errors, 0)
+        self.assertIn("'support_object_xy_distance' is discarded", out)
+
+    def test_an_absolute_value_in_an_erased_key_passes(self):
+        self.bundle().write("V", "process/P.json", {
+            "type": "process", "name": "P", "support_object_xy_distance": "0.35",
+            "initial_layer_print_height": 0.2, "support_interface_speed": ["80"]})
+        errors, out = self.per_vendor_errors()
+        self.assertEqual(errors, 0, out)
+
+    def test_a_percentage_inside_a_vector_value_is_an_error(self):
+        self.bundle().write("V", "process/P.json", {
+            "type": "process", "name": "P", "support_interface_speed": ["80", "100%"]})
+        errors, out = self.per_vendor_errors()
+        self.assertGreater(errors, 0)
+        self.assertIn("'support_interface_speed' is discarded", out)
 
     def test_a_library_filament_may_leave_compatible_printers_empty(self):
         # The shared library is exempt from that rule and nothing else.
