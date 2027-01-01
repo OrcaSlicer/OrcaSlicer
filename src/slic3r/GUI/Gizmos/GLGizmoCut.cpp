@@ -248,7 +248,7 @@ GLGizmoCut3D::GLGizmoCut3D(GLCanvas3D& parent, const std::string& icon_filename,
     , m_connector_style (int(CutConnectorStyle::Prism))
     , m_connector_shape_id (int(CutConnectorShape::Circle))
 {
-    m_modes = { _u8L("Planar"), _u8L("Dovetail")//, _u8L("Grid")
+    m_modes = { _u8L("Planar"), _u8L("Dovetail"), _u8L_CONTEXT("Stretch", "Cut mode")//, _u8L("Grid")
 //              , _u8L("Radial"), _u8L("Modular")
     };
 
@@ -317,7 +317,7 @@ std::string GLGizmoCut3D::get_tooltip() const
     }
 
     if (!m_dragging && m_hover_id == CutPlane) {
-        if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
+        if (CutMode(m_mode) != CutMode::cutPlanar)
             return _u8L("Click to flip the cut plane\n"
                         "Drag to move the cut plane");
         return _u8L("Click to flip the cut plane\n"
@@ -1442,7 +1442,8 @@ void GLGizmoCut3D::on_load(cereal::BinaryInputArchive& ar)
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, mode, m_connectors_editing,
         m_ar_plane_center, m_rotation_m,
         groove_depth, groove_width, groove_flaps_angle, groove_angle, groove_depth_tolerance, groove_width_tolerance,
-        groove_count, groove_gap);
+        groove_count, groove_gap,
+        m_stretch_length);
 
     m_start_dragging_m = m_rotation_m;
 
@@ -1485,7 +1486,8 @@ void GLGizmoCut3D::on_save(cereal::BinaryOutputArchive& ar) const
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, m_mode, m_connectors_editing,
         m_ar_plane_center, m_start_dragging_m,
         m_groove.depth, m_groove.width, m_groove.flaps_angle, m_groove.angle, m_groove.depth_tolerance, m_groove.width_tolerance,
-        m_groove_count, m_groove_gap);
+        m_groove_count, m_groove_gap,
+        m_stretch_length);
 }
 
 std::string GLGizmoCut3D::on_get_name() const
@@ -1524,6 +1526,10 @@ void GLGizmoCut3D::on_set_state()
         }
         m_selected.clear();
         m_parent.set_use_color_clip_plane(false);
+        if (!m_stretch_preview.pieces.empty()) {
+            m_stretch_preview = StretchPreview();
+            m_parent.toggle_model_objects_visibility(true);
+        }
         //m_c->selection_info()->set_use_shift(false);
 
         // Make sure that the part selection data are released when the gizmo is closed.
@@ -2386,6 +2392,8 @@ void GLGizmoCut3D::on_render()
         //m_c->selection_info()->set_use_shift(true);
     }
 
+    update_stretch_preview();
+
     // check objects visibility
     toggle_model_objects_visibility();
 
@@ -2405,7 +2413,11 @@ void GLGizmoCut3D::on_render()
     else
         m_part_selection.render(&m_cut_normal, m_sphere.model);
 
-    render_clipper_cut();
+    // The preview already shows what is at the cut plane.
+    if (m_stretch_preview.pieces.empty())
+        render_clipper_cut();
+    else
+        render_stretch_preview();
 
     if (!m_hide_cut_plane && !m_connectors_editing) {
         render_cut_plane();
@@ -2975,7 +2987,7 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f * f_scale));
     
     CutMode mode = CutMode(m_mode);
-    if (mode == CutMode::cutPlanar || mode == CutMode::cutTongueAndGroove) {
+    if (mode == CutMode::cutPlanar || mode == CutMode::cutTongueAndGroove || mode == CutMode::cutStretch) {
 
         m_imgui->disabled_begin(has_connectors);
         if (render_cut_mode_combo())
@@ -3006,6 +3018,13 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
                     set_connectors_editing(true);
             m_imgui->disabled_end();
         }
+        else if (mode == CutMode::cutStretch) {
+            ImGui::Separator();
+            if (render_double_input(_u8L("Distance"), m_stretch_length))
+                m_parent.request_extra_frame();
+            if (ImGui::IsItemHovered())
+                m_imgui->tooltip(_L("Move the upper part away from the lower one and fill the gap with the cross-section."), ImGui::GetFontSize() * 20.f);
+        }
         else if (mode == CutMode::cutTongueAndGroove) {
             m_is_slider_editing_done = false;
             ImGui::Separator();
@@ -3029,6 +3048,9 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
             m_imgui->text(oss.str() + "mm");        
             m_imgui->disabled_end();
         }
+
+        // A stretched object stays whole, so there is nothing to set up for after the cut.
+        if (mode != CutMode::cutStretch) {
 
         ImGui::Separator();
 
@@ -3087,13 +3109,15 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
                 m_rotate_upper = m_rotate_lower = false;
             }
         m_imgui->disabled_end();
+
+        }
     }
 
     ImGui::Separator();
     
     render_tooltip_button(x, y);
 
-    if (mode == CutMode::cutPlanar) {
+    if (mode == CutMode::cutPlanar || mode == CutMode::cutStretch) {
         ImGui::SameLine();
         m_imgui->disabled_begin(is_cut_plane_init && !has_connectors && !m_part_selection.valid());
         if (m_imgui->button(_L("Reset"),
@@ -3110,10 +3134,11 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
     }
 
     ImGui::SameLine();
-    GLGizmoUtils::begin_right_aligned_buttons({_L("Perform cut"), _L("Cancel")});
+    const wxString perform_label = is_stretch_active() ? _L("Perform stretch") : _L("Perform cut");
+    GLGizmoUtils::begin_right_aligned_buttons({perform_label, _L("Cancel")});
     m_imgui->disabled_begin(!can_perform_cut());
     GLGizmoUtils::push_orca_button_style();
-    if(m_imgui->button(_L("Perform cut")))
+    if(m_imgui->button(perform_label))
         perform_cut(m_parent.get_selection());
     GLGizmoUtils::pop_orca_button_style();
     m_imgui->disabled_end();
@@ -3400,9 +3425,10 @@ void GLGizmoCut3D::toggle_model_objects_visibility()
             break;
         }
 
-    if (m_part_selection.valid() && has_active_volume)
+    const bool replaced = m_part_selection.valid() || !m_stretch_preview.pieces.empty();
+    if (replaced && has_active_volume)
         m_parent.toggle_model_objects_visibility(false);
-    else if (!m_part_selection.valid() && !has_active_volume) {
+    else if (!replaced && !has_active_volume) {
         const Selection& selection = m_parent.get_selection();
         const ModelObjectPtrs& model_objects = selection.get_model()->objects;
         m_parent.toggle_model_objects_visibility(true, model_objects[selection.get_object_idx()], selection.get_instance_idx());        
@@ -3487,8 +3513,145 @@ void GLGizmoCut3D::render_connectors()
     }
 }
 
+// The stretch keeps the object whole, so it does not work with connectors.
+bool GLGizmoCut3D::is_stretch_active() const
+{
+    if (CutMode(m_mode) != CutMode::cutStretch)
+        return false;
+    const ModelObject* mo = m_c->selection_info()->model_object();
+    return mo != nullptr && mo->cut_connectors.empty();
+}
+
+void GLGizmoCut3D::update_stretch_preview()
+{
+    if (!is_stretch_active() || m_stretch_length <= 0.) {
+        m_stretch_preview = StretchPreview();
+        return;
+    }
+
+    const Selection&   selection    = m_parent.get_selection();
+    const ModelObject* mo           = m_c->selection_info()->model_object();
+    const int          instance_idx = selection.get_instance_idx();
+    if (instance_idx < 0)
+        return;
+
+    const Transform3d   cut_matrix = get_cut_matrix(selection);
+    std::vector<size_t> volume_ids;
+    for (const ModelVolume* volume : mo->volumes)
+        volume_ids.push_back(volume->id().id);
+
+    if (!m_stretch_preview.pieces.empty() && m_stretch_preview.volume_ids == volume_ids &&
+        m_stretch_preview.instance_idx == instance_idx && m_stretch_preview.length == m_stretch_length &&
+        m_stretch_preview.cut_matrix.isApprox(cut_matrix))
+        return;
+
+    m_stretch_preview              = StretchPreview();
+    m_stretch_preview.volume_ids   = std::move(volume_ids);
+    m_stretch_preview.cut_matrix   = cut_matrix;
+    m_stretch_preview.length       = m_stretch_length;
+    m_stretch_preview.instance_idx = instance_idx;
+
+    // Build it with the same code that applies the stretch, on a copy of the object.
+    Cut                cut(mo, instance_idx, cut_matrix);
+    const ModelObject* result          = cut.perform_with_stretch(m_stretch_length).front();
+    const Transform3d  instance_matrix = result->instances[instance_idx]->get_transformation().get_matrix_no_offset();
+    const Vec3d        normal          = (m_rotation_m * Vec3d::UnitZ()).normalized();
+    const double       offset          = normal.dot(cut_matrix.translation());
+    constexpr double   tolerance       = 1e-3;
+
+    for (const ModelVolume* volume : result->volumes) {
+        const Transform3d           matrix = instance_matrix * volume->get_matrix();
+        const indexed_triangle_set& its    = volume->mesh().its;
+
+        auto add_piece = [this, &matrix](const indexed_triangle_set& piece_its, const ColorRGBA& color) {
+            if (piece_its.indices.empty())
+                return;
+            StretchPreview::Piece& piece = m_stretch_preview.pieces.emplace_back();
+            piece.color                  = color;
+            piece.matrix                 = matrix;
+            piece.glmodel.init_from(piece_its);
+        };
+
+        if (!volume->is_model_part()) {
+            add_piece(its, MODIFIER_COLOR);
+            continue;
+        }
+
+        // Sort the faces into the lower side, the inserted walls and the moved side.
+        std::vector<double> distance;
+        distance.reserve(its.vertices.size());
+        for (const stl_vertex& v : its.vertices)
+            distance.push_back(normal.dot(matrix * v.cast<double>()) - offset);
+
+        indexed_triangle_set lower{ {}, its.vertices }, walls{ {}, its.vertices }, upper{ {}, its.vertices };
+        for (const stl_triangle_vertex_indices& face : its.indices) {
+            const double d0 = distance[face[0]], d1 = distance[face[1]], d2 = distance[face[2]];
+            const double lowest = std::min({ d0, d1, d2 }), highest = std::max({ d0, d1, d2 });
+            auto on_a_cut = [this](double d) { return std::abs(d) < tolerance || std::abs(d - m_stretch_length) < tolerance; };
+            if (on_a_cut(d0) && on_a_cut(d1) && on_a_cut(d2) && highest - lowest > 0.5 * m_stretch_length)
+                walls.indices.push_back(face);
+            else if (lowest >= m_stretch_length - tolerance)
+                upper.indices.push_back(face);
+            else
+                lower.indices.push_back(face);
+        }
+        for (indexed_triangle_set* piece_its : { &lower, &walls, &upper })
+            its_compactify_vertices(*piece_its);
+
+        add_piece(lower, lower_part_color());
+        m_stretch_preview.has_walls |= !walls.indices.empty();
+        add_piece(walls, ColorRGBA(0.f, 0.59f, 0.53f, 1.f));
+        add_piece(upper, upper_part_color());
+    }
+}
+
+void GLGizmoCut3D::render_stretch_preview()
+{
+    if (m_stretch_preview.pieces.empty())
+        return;
+
+    GLShaderProgram* shader = wxGetApp().get_shader("gouraud_light");
+    if (shader == nullptr)
+        return;
+
+    const Camera&      camera = wxGetApp().plater()->get_camera();
+    const ModelObject* mo     = m_c->selection_info()->model_object();
+    const Vec3d        offset = mo->instances[m_stretch_preview.instance_idx]->get_offset() +
+                         m_c->selection_info()->get_sla_shift() * Vec3d::UnitZ();
+    const Transform3d view_instance_matrix = camera.get_view_matrix() * translation_transform(offset);
+
+    GLboolean cull_face = GL_FALSE;
+    glsafe(::glGetBooleanv(GL_CULL_FACE, &cull_face));
+    glsafe(::glDisable(GL_CULL_FACE)); // mirrored objects flip the winding
+    glsafe(::glEnable(GL_DEPTH_TEST));
+
+    shader->start_using();
+    shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+    shader->set_uniform("emission_factor", 0.f);
+    for (StretchPreview::Piece& piece : m_stretch_preview.pieces) {
+        const Transform3d view_model_matrix = view_instance_matrix * piece.matrix;
+        shader->set_uniform("view_model_matrix", view_model_matrix);
+        shader->set_uniform("view_normal_matrix", (Matrix3d) view_model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose());
+        if (piece.color.is_transparent()) {
+            glsafe(::glEnable(GL_BLEND));
+            glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+        }
+        piece.glmodel.set_color(piece.color);
+        piece.glmodel.render();
+        if (piece.color.is_transparent())
+            glsafe(::glDisable(GL_BLEND));
+    }
+    shader->stop_using();
+
+    if (cull_face)
+        glsafe(::glEnable(GL_CULL_FACE));
+}
+
 bool GLGizmoCut3D::can_perform_cut() const
 {
+    if (is_stretch_active())
+        return !m_connectors_editing && m_stretch_length > 0.;
+
     if (! m_invalid_connectors_idxs.empty() || (!m_keep_upper && !m_keep_lower) || m_connectors_editing)
         return false;
 
@@ -3540,6 +3703,10 @@ bool GLGizmoCut3D::has_valid_groove() const
 
 bool GLGizmoCut3D::has_valid_contour() const
 {
+    // The clipper is not rendered during the stretch preview, so it has no contour to report.
+    if (!m_stretch_preview.pieces.empty())
+        return m_stretch_preview.has_walls;
+
     const auto clipper = m_c->object_clipper();
     return clipper && clipper->has_valid_contour();
 }
@@ -3658,8 +3825,21 @@ void GLGizmoCut3D::perform_cut(const Selection& selection)
     if (!mo)
         return;
 
+    // Read before the gizmo is closed: it depends on the gizmo's selection data.
+    const bool stretch = is_stretch_active();
+
     // deactivate CutGizmo and than perform a cut
     m_parent.reset_all_gizmos();
+
+    if (stretch) {
+        Plater::TakeSnapshot snapshot(plater, _u8L("Stretch by Plane"));
+        wxBusyCursor wait;
+
+        Cut cut(mo, instance_idx, get_cut_matrix(selection));
+        const ModelObjectPtrs& new_objects = cut.perform_with_stretch(m_stretch_length);
+        plater->apply_cut_object_to_model(object_idx, new_objects);
+        return;
+    }
 
     // perform cut
     {

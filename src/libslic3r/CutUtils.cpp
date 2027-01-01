@@ -2,6 +2,7 @@
 #include "CutUtils.hpp"
 #include "Config.hpp"
 #include "Geometry.hpp"
+#include "MeshStretch.hpp"
 #include "Point.hpp"
 #include "TriangleMesh.hpp"
 #include "libslic3r.h"
@@ -20,6 +21,7 @@
 #include <optional>
 #include <math.h>
 #include <cmath>
+#include <limits>
 #include "BoundingBox.hpp"
 
 namespace Slic3r {
@@ -302,6 +304,58 @@ void Cut::finalize(const ModelObjectPtrs& objects, const std::vector<std::option
     m_model.objects = objects;
 }
 
+
+const ModelObjectPtrs& Cut::perform_with_stretch(double length)
+{
+    assert(length > 0.);
+    ModelObject* object = m_model.objects.front();
+
+    // The plane in the coordinates of the selected instance, without its translation.
+    const Transform3d instance_matrix = object->instances[m_instance]->get_transformation().get_matrix_no_offset();
+    const Vec3d       normal          = (Transformation(m_cut_matrix).get_rotation_matrix().linear() * Vec3d::UnitZ()).normalized();
+    const double      offset          = normal.dot(m_cut_matrix.translation());
+    const Vec3d       shift           = normal * length;
+
+    for (ModelVolume* volume : object->volumes) {
+        const Transform3d full_matrix = instance_matrix * volume->get_matrix();
+
+        double min_distance = std::numeric_limits<double>::max();
+        double max_distance = std::numeric_limits<double>::lowest();
+        for (const stl_vertex& v : volume->mesh().its.vertices) {
+            const double distance = normal.dot(full_matrix * v.cast<double>()) - offset;
+            min_distance          = std::min(min_distance, distance);
+            max_distance          = std::max(max_distance, distance);
+        }
+
+        if (max_distance <= EPSILON)
+            continue;
+
+        if (min_distance > EPSILON) {
+            // Entirely above the plane: moving the volume keeps its mesh, painting and text settings.
+            volume->set_offset(volume->get_offset() + instance_matrix.linear().inverse() * shift);
+            continue;
+        }
+
+        // The same plane and shift in the volume's mesh coordinates.
+        const Vec3d local_normal = full_matrix.linear().transpose() * normal;
+        const Vec3d local_shift  = full_matrix.linear().inverse() * shift;
+        volume->set_mesh(its_stretch(volume->mesh().its, local_normal, offset - normal.dot(full_matrix.translation()), local_shift));
+        volume->reset_extra_facets();
+        volume->text_configuration.reset();
+        volume->emboss_shape.reset();
+        // Reloading from disk would silently undo the stretch.
+        volume->source = ModelVolume::Source();
+        volume->calculate_convex_hull();
+        volume->set_new_unique_id();
+    }
+
+    object->invalidate_bounding_box();
+
+    // The object replaces the original one, the same way cut results do.
+    m_model.objects = {};
+    m_model.objects.push_back(object);
+    return m_model.objects;
+}
 
 const ModelObjectPtrs& Cut::perform_with_plane()
 {
