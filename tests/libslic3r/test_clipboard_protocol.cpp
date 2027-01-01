@@ -21,12 +21,13 @@ using namespace std::string_view_literals;
 
 namespace {
 
+constexpr auto build = "abcdef1234"sv;
 constexpr auto id = "01234567-89ab-4cde-8123-456789abcdef"sv;
 constexpr auto catalog = R"([["Generic PLA","PLA","#00FF00",false,[],"",false,"","",false]])"sv;
 
 SelectionClipboardOffer settings_offer(std::string_view uuid = id)
 {
-    return {SelectionClipboardKind::ObjectSettings, std::string(uuid)};
+    return {SelectionClipboardKind::ObjectSettings, std::string(uuid), std::string(build)};
 }
 
 std::string fixture_payload()
@@ -74,9 +75,13 @@ public:
 TEST_CASE("Selection clipboard uses v1 metadata and a v1 selection payload", "[ClipboardProtocol]")
 {
     const auto offer = settings_offer();
-    const auto metadata = "ORCA_SELECTION_12" + offer.id;
+    const auto metadata = "ORCA_SELECTION_12" + offer.id + ":" + offer.build_commit;
     CHECK(encode_selection_offer(offer) == metadata);
     CHECK(decode_selection_offer(metadata) == offer);
+    const auto legacy = decode_selection_offer("ORCA_SELECTION_12" + offer.id);
+    REQUIRE(legacy);
+    CHECK_FALSE(legacy->matches_build(build));
+    CHECK_FALSE(settings_offer().matches_build("123abcd"));
     CHECK_FALSE(decode_selection_offer(metadata + "x"));
     CHECK_FALSE(decode_selection_offer("ORCA_SELECTION_16" + offer.id));
 
@@ -94,7 +99,7 @@ TEST_CASE("Selection clipboard uses v1 metadata and a v1 selection payload", "[C
     CHECK(encode_clipboard_filaments(snapshot->filaments) == catalog);
     CHECK(encode_selection_payload(offer, *snapshot) == payload);
     CHECK_FALSE(decode_selection_payload(settings_offer("11234567-89ab-4cde-8123-456789abcdef"), payload));
-    CHECK_FALSE(decode_selection_payload({SelectionClipboardKind::PartSettings, offer.id}, payload));
+    CHECK_FALSE(decode_selection_payload({SelectionClipboardKind::PartSettings, offer.id, offer.build_commit}, payload));
     CHECK_FALSE(decode_selection_payload(offer, payload + "x"));
 }
 
@@ -102,9 +107,9 @@ TEST_CASE("Core generates unique offer IDs and captures the source filament cata
 {
     PresetBundle bundle;
     ClipboardProcessSettings settings{ClipboardProcessSettings::Level::Object, {}};
-    CHECK_FALSE(make_selection_snapshot({}, bundle));
-    const auto entry = make_selection_snapshot(settings, bundle);
-    const auto second = make_selection_snapshot(settings, bundle);
+    CHECK_FALSE(make_selection_snapshot({}, bundle, build));
+    const auto entry = make_selection_snapshot(settings, bundle, build);
+    const auto second = make_selection_snapshot(settings, bundle, build);
     REQUIRE(entry);
     REQUIRE(second);
     REQUIRE(entry->snapshot);
@@ -162,7 +167,7 @@ TEST_CASE("Clipboard session distinguishes published and received snapshots", "[
     session.set_published({other, snapshot});
     CHECK_FALSE(session.find_received(offer));
     CHECK(session.find_published(other) == snapshot);
-    CHECK_FALSE(session.find_published({SelectionClipboardKind::Parts, other.id}));
+    CHECK_FALSE(session.find_published({SelectionClipboardKind::Parts, other.id, other.build_commit}));
     session.observe(std::nullopt);
     CHECK(session.find_published(other) == snapshot);
 }
@@ -195,10 +200,10 @@ TEST_CASE("Core publishes and reads selection offers through a clipboard backend
     settings.config.set_key_value("wall_loops", new ConfigOptionInt(7));
 
     CHECK_FALSE(read_selection_clipboard_offer(backend));
-    CHECK_FALSE(publish_selection_clipboard(backend, {}, bundle));
+    CHECK_FALSE(publish_selection_clipboard(backend, {}, bundle, build));
     CHECK(backend.publications == 0);
 
-    const auto entry = publish_selection_clipboard(backend, settings, bundle);
+    const auto entry = publish_selection_clipboard(backend, settings, bundle, build);
     REQUIRE(entry);
     CHECK(backend.publications == 1);
     CHECK(backend.current_metadata == encode_selection_offer(entry->offer));
@@ -207,7 +212,9 @@ TEST_CASE("Core publishes and reads selection offers through a clipboard backend
     CHECK(*offer == entry->offer);
     CHECK(backend.payload_reads == 0);
 
-    const auto received = read_selection_clipboard(backend, *offer);
+    CHECK_FALSE(read_selection_clipboard(backend, *offer, "123abcd"));
+    CHECK(backend.payload_reads == 0);
+    const auto received = read_selection_clipboard(backend, *offer, build);
     REQUIRE(received);
     CHECK(std::get<ClipboardProcessSettings>(received->selection).config.opt_int("wall_loops") == 7);
     CHECK(received->filaments == entry->snapshot->filaments);
@@ -215,17 +222,17 @@ TEST_CASE("Core publishes and reads selection offers through a clipboard backend
     CHECK(backend.current_writer() == backend.current_writer());
 
     backend.reject_publish = true;
-    CHECK_FALSE(publish_selection_clipboard(backend, settings, bundle));
+    CHECK_FALSE(publish_selection_clipboard(backend, settings, bundle, build));
     CHECK(read_selection_clipboard_offer(backend) == *offer);
     backend.reject_publish = false;
-    const auto replacement = publish_selection_clipboard(backend, settings, bundle);
+    const auto replacement = publish_selection_clipboard(backend, settings, bundle, build);
     REQUIRE(replacement);
-    CHECK_FALSE(read_selection_clipboard(backend, *offer));
+    CHECK_FALSE(read_selection_clipboard(backend, *offer, build));
     CHECK(read_selection_clipboard_offer(backend) == replacement->offer);
-    CHECK(read_selection_clipboard(backend, replacement->offer));
+    CHECK(read_selection_clipboard(backend, replacement->offer, build));
 
     backend.current_writer = {};
-    CHECK_FALSE(read_selection_clipboard(backend, replacement->offer));
+    CHECK_FALSE(read_selection_clipboard(backend, replacement->offer, build));
     backend.current_metadata = "external text";
     CHECK_FALSE(read_selection_clipboard_offer(backend));
 }

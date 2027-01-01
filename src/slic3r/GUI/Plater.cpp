@@ -235,6 +235,7 @@
 #include "Selection.hpp"
 #include "Clipboard/Platform/SelectionClipboardTransport.hpp"
 #include "Clipboard/Platform/SelectionClipboardUI.hpp"
+#include "BuildCommit.hpp"
 #include "SyntheticInput.hpp"
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
@@ -23929,7 +23930,7 @@ bool Plater::priv::publish_selection(SelectionClipboard selection)
 {
     if (std::holds_alternative<std::monostate>(selection))
         return false;
-    auto published = publish_selection_clipboard(system_clipboard(), std::move(selection), *wxGetApp().preset_bundle);
+    auto published = publish_selection_clipboard(system_clipboard(), std::move(selection), *wxGetApp().preset_bundle, build_commit_hash);
     if (!published) {
         show_error(q, _L("OrcaSlicer could not write to the system clipboard."));
         return false;
@@ -24015,9 +24016,13 @@ void Plater::paste_from_clipboard(bool settings_only)
     auto source = p->clipboard_session.find_published(*offer);
     const bool local = bool(source);
     if (!local) {
+        if (!offer->matches_build(build_commit_hash)) {
+            show_error(this, _L("This selection requires the same OrcaSlicer build in both windows. Open the source project in this build and copy again."));
+            return;
+        }
         source = p->clipboard_session.find_received(*offer);
         if (!source) {
-            source = read_selection_clipboard(system_clipboard(), *offer);
+            source = read_selection_clipboard(system_clipboard(), *offer, build_commit_hash);
             if (source)
                 p->clipboard_session.set_received({*offer, source});
         }

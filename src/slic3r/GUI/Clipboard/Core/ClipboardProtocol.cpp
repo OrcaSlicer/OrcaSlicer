@@ -72,6 +72,8 @@ std::string encode_selection_offer(const SelectionClipboardOffer& offer)
     std::string text(offer_prefix);
     text.push_back(static_cast<char>('0' + static_cast<int>(offer.kind)));
     text.append(offer.id);
+    text.push_back(':');
+    text.append(offer.build_commit);
     return text;
 }
 
@@ -141,11 +143,13 @@ std::vector<ClipboardFilament> clipboard_project_filaments(const PresetBundle& b
     return result;
 }
 
-std::optional<SelectionClipboardEntry> make_selection_snapshot(SelectionClipboard selection, const PresetBundle& bundle)
+std::optional<SelectionClipboardEntry> make_selection_snapshot(SelectionClipboard selection, const PresetBundle& bundle,
+                                                               std::string_view build_commit)
 {
     if (std::holds_alternative<std::monostate>(selection))
         return {};
-    SelectionClipboardOffer offer{get_kind(selection), boost::uuids::to_string(boost::uuids::random_generator()())};
+    SelectionClipboardOffer offer{get_kind(selection), boost::uuids::to_string(boost::uuids::random_generator()()),
+                                  std::string(build_commit)};
     auto contents = std::make_shared<const SelectionClipboardSnapshot>(
         SelectionClipboardSnapshot{std::move(selection), clipboard_project_filaments(bundle)});
     return SelectionClipboardEntry{std::move(offer), std::move(contents)};
@@ -165,12 +169,20 @@ std::optional<std::string> encode_selection_payload(const SelectionClipboardOffe
 
 std::optional<SelectionClipboardOffer> decode_selection_offer(std::string_view text)
 {
-    if (text.size() != offer_prefix.size() + 1 + id_length || text.substr(0, offer_prefix.size()) != offer_prefix)
+    constexpr auto id_end = offer_prefix.size() + 1 + id_length;
+    if (text.size() < id_end || text.substr(0, offer_prefix.size()) != offer_prefix)
         return {};
     const int kind = text[offer_prefix.size()] - '0';
     if (kind < 0 || kind > static_cast<int>(Kind::HeightRanges))
         return {};
-    return SelectionClipboardOffer{static_cast<Kind>(kind), std::string(text.substr(offer_prefix.size() + 1))};
+    const auto id = text.substr(offer_prefix.size() + 1, id_length);
+    const auto suffix = text.substr(id_end);
+    if (!suffix.empty() && suffix.front() != ':')
+        return {};
+    const auto build = suffix.empty() ? std::string_view{} : suffix.substr(1);
+    if (build.size() > 40 || build.find_first_not_of("0123456789abcdef") != std::string_view::npos)
+        return {};
+    return SelectionClipboardOffer{static_cast<Kind>(kind), std::string(id), std::string(build)};
 }
 
 std::shared_ptr<const SelectionClipboardSnapshot> decode_selection_payload(const SelectionClipboardOffer& offer, std::string_view payload)
@@ -191,9 +203,9 @@ std::shared_ptr<const SelectionClipboardSnapshot> decode_selection_payload(const
 }
 
 std::optional<SelectionClipboardEntry> publish_selection_clipboard(ClipboardBackend& backend, SelectionClipboard selection,
-                                                                    const PresetBundle& bundle)
+                                                                    const PresetBundle& bundle, std::string_view build_commit)
 {
-    auto entry = make_selection_snapshot(std::move(selection), bundle);
+    auto entry = make_selection_snapshot(std::move(selection), bundle, build_commit);
     if (!entry || !publish_clipboard_transfer(backend, encode_selection_offer(entry->offer), [snapshot = *entry] {
                       return encode_selection_payload(snapshot.offer, *snapshot.snapshot);
                   }))
@@ -207,8 +219,11 @@ std::optional<SelectionClipboardOffer> read_selection_clipboard_offer(ClipboardB
     return text ? decode_selection_offer(*text) : std::nullopt;
 }
 
-std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(ClipboardBackend& backend, const SelectionClipboardOffer& offer)
+std::shared_ptr<const SelectionClipboardSnapshot> read_selection_clipboard(ClipboardBackend& backend, const SelectionClipboardOffer& offer,
+                                                                          std::string_view build_commit)
 {
+    if (!offer.matches_build(build_commit))
+        return {};
     const auto payload = backend.read_payload();
     return payload ? decode_selection_payload(offer, *payload) : nullptr;
 }

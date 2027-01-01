@@ -20,9 +20,9 @@ To defer serialization on macOS, OrcaSlicer writes the metadata directly to an A
 
 ## Selection payload
 
-The metadata contains the `ORCA_SELECTION_1` prefix, a selection kind and a UUID. The payload starts with the same UUID, the source filament catalog in JSON and a newline. The remaining bytes contain the `ORCASLC` signature, a version byte (`1`) and a cereal archive of the selection variant. The recipient checks the UUID and selection kind before accepting a snapshot. Table cells use a separate format.
+The metadata contains the `ORCA_SELECTION_1` prefix, a selection kind, a UUID and the source build commit. The payload starts with the same UUID, the source filament catalog in JSON and a newline. The remaining bytes contain the `ORCASLC` signature, a version byte (`1`) and a cereal archive of the selection variant. The recipient checks the UUID and selection kind before accepting a snapshot. Table cells use a separate format.
 
-`SelectionClipboard.cpp` defines the cereal archives and the fields that travel for each selection. The binary data is intended for processes running the same build. It uses native scalar representations, variant order and the print configuration's option ordinals. The reader resolves each ordinal against the local definitions and reads the option in its native type, preserving empty vectors and nullable values.
+`SelectionClipboard.cpp` defines the cereal archives and the fields that travel for each selection. The recipient checks the build commit before requesting a remote payload and prompts the user to copy again when the commit is different or unavailable. It uses native scalar representations, variant order and the print configuration's option ordinals. The reader resolves each ordinal against the local definitions and reads the option in its native type, preserving empty vectors and nullable values.
 
 The archive stores each mesh on first use. Later volumes can reuse its index across the entire selection. A painted modifier refers to a volume index within its own object. After creating all volumes with fresh IDs, the reader resolves the host and checks that it is a model part sharing the modifier's mesh. This also handles modifiers that precede their hosts. Process-local IDs, the original part source ID and undo history stay in the source process. Embedded editing assets travel with the selection.
 
