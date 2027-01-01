@@ -1727,6 +1727,10 @@ TEST_CASE("the calibration dialogs' rules refuse what the dialogs refuse", "[Mcp
     CHECK(check(CalibMode::Calib_Temp_Tower, 500, 155, 5) == E::None);
     CHECK(check(CalibMode::Calib_Temp_Tower, 230, 226, 2) == E::None);
     CHECK(check(CalibMode::Calib_Temp_Tower, 500, 155, 0) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 190, 2.5) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 190, 0.1) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230.5, 190, 5) == E::Range);
+    CHECK(check(CalibMode::Calib_Temp_Tower, 230, 190.5, 5) == E::Range);
     CHECK(check(CalibMode::Calib_Temp_Tower, 505, 230, 5) == E::Range);
     CHECK(check(CalibMode::Calib_Temp_Tower, 230, 150, 5) == E::Range);
     CHECK(check(CalibMode::Calib_Temp_Tower, 230, 226, 5) == E::Range);

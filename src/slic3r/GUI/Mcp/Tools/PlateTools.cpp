@@ -1258,7 +1258,7 @@ std::string calib_rule(CalibParamsError error, const Calib_Params& p, const Dyna
     case CalibMode::Calib_Temp_Tower:
         if (is_belt(printer))
             return "temperature needs start at least end + 5 °C; got start " + num(p.start) + ", end " + num(p.end);
-        return "temperature needs 155 <= end, start <= 500, step > 0 and start >= end + step; " + range;
+        return "temperature needs whole-number 155 <= end, start <= 500, step >= 1 and start >= end + step; " + range;
     case CalibMode::Calib_Vol_speed_Tower: return "max_volumetric needs start > 0, step > 0 and end >= start + step; " + range;
     case CalibMode::Calib_Retraction_tower: return "retraction needs start >= 0, step > 0 and end >= start + step; " + range;
     case CalibMode::Calib_VFA_Tower: return "vfa needs start > 10, step > 0 and end >= start + step; " + range;

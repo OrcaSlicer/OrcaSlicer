@@ -466,6 +466,19 @@ TEST_CASE("The temperature tower respects custom temperature steps", "[Calib]")
         if (distinct.empty() || distinct.back() != command.value)
             distinct.push_back(command.value);
     CHECK(distinct == std::vector<int>{232, 228, 224, 220});
+
+    // Non-divisible range (230 -> 190, step 15): floor to 3 blocks stopping at 200 rather than overshooting to 185.
+    params.start = 230;
+    params.end   = 190;
+    params.step  = 15;
+    print.set_calib_params(params);
+
+    const std::vector<LayerTemperature> floored_commands = layer_temperature_commands(Test::gcode(print));
+    std::vector<int>                    floored_distinct;
+    for (const LayerTemperature &command : floored_commands)
+        if (floored_distinct.empty() || floored_distinct.back() != command.value)
+            floored_distinct.push_back(command.value);
+    CHECK(floored_distinct == std::vector<int>{230, 215, 200});
 }
 
 TEST_CASE("The cornering test adjusts junction deviation on Marlin 2 when configured and jerk otherwise", "[Calib]")

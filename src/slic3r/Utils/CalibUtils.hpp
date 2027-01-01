@@ -98,7 +98,6 @@ public:
     // printer slots keyed by tray id (DevFilaSystem::GetTrayIdByAmsSlotId), as Bambu Studio CalibUtils
     static std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     static bool calib_generic_PA(const CalibInfo &calib_info, wxString &error_message);
-    static void calib_temptue(const CalibInfo &calib_info, wxString &error_message);
     static void calib_max_vol_speed(const CalibInfo &calib_info, wxString &error_message);
     static void calib_VFA(const CalibInfo &calib_info, wxString &error_message);
     static void calib_retraction(const CalibInfo &calib_info, wxString &error_message);

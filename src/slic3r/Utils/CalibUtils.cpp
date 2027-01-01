@@ -1362,68 +1362,6 @@ bool CalibUtils::calib_generic_PA(const CalibInfo &calib_info, wxString &error_m
     return true;
 }
 
-void CalibUtils::calib_temptue(const CalibInfo &calib_info, wxString &error_message)
-{
-    const Calib_Params &params = calib_info.params;
-    if (params.mode != CalibMode::Calib_Temp_Tower)
-        return;
-
-    Model                     model;
-    std::string               input_file = Slic3r::resources_dir() + "/calib/temperature_tower/temperature_tower.stl";
-    read_model_from_file(input_file, model);
-
-    // cut upper
-    auto obj_bb      = model.objects[0]->bounding_box_exact();
-    auto block_count = lround((350 - params.start) / 5 + 1);
-    if (block_count > 0) {
-        // add EPSILON offset to avoid cutting at the exact location where the flat surface is
-        auto new_height = block_count * 10.0 + EPSILON;
-        if (new_height < obj_bb.size().z()) {
-            cut_model(model, new_height, ModelObjectCutAttribute::KeepLower);
-        }
-    }
-
-    // cut bottom
-    obj_bb      = model.objects[0]->bounding_box_exact();
-    block_count = lround((350 - params.end) / 5);
-    if (block_count > 0) {
-        auto new_height = block_count * 10.0 + EPSILON;
-        if (new_height < obj_bb.size().z()) {
-            cut_model(model, new_height, ModelObjectCutAttribute::KeepUpper);
-        }
-    }
-
-    // edit preset
-    DynamicPrintConfig print_config    = calib_info.print_prest->config;
-    DynamicPrintConfig filament_config = calib_info.filament_prest->config;
-    DynamicPrintConfig printer_config  = calib_info.printer_prest->config;
-
-    auto start_temp      = lround(params.start);
-    filament_config.set_key_value("nozzle_temperature_initial_layer", new ConfigOptionInts(1, (int) start_temp));
-    filament_config.set_key_value("nozzle_temperature", new ConfigOptionInts(1, (int) start_temp));
-    filament_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(calib_info.bed_type));
-
-    model.objects[0]->config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
-    model.objects[0]->config.set_key_value("brim_width", new ConfigOptionFloat(5.0));
-    model.objects[0]->config.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
-    model.objects[0]->config.set_key_value("enable_support", new ConfigOptionBool(false));
-
-    // apply preset
-    DynamicPrintConfig full_config;
-    full_config.apply(FullPrintConfig::defaults());
-    full_config.apply(print_config);
-    full_config.apply(filament_config);
-    full_config.apply(printer_config);
-
-    init_multi_extruder_params_for_cali(full_config, calib_info);
-
-    process_and_store_3mf(&model, full_config, params, error_message);
-    if (!error_message.empty())
-        return;
-
-    send_to_print(calib_info, error_message);
-}
-
 void CalibUtils::calib_max_vol_speed(const CalibInfo &calib_info, wxString &error_message)
 {
     const Calib_Params &params = calib_info.params;

@@ -667,23 +667,19 @@ Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plat
 }
 
 void Temp_Calibration_Dlg::on_start(wxCommandEvent& event) {
-    bool read_ok = false;
-    unsigned long start = 0, end = 0;
     const bool belt = is_belt_printer_selected();
-    read_ok = m_tiStart->GetTextCtrl()->GetValue().ToULong(&start);
-    read_ok = read_ok && m_tiEnd->GetTextCtrl()->GetValue().ToULong(&end);
+    bool read_ok = m_tiStart->GetTextCtrl()->GetValue().ToDouble(&m_params.start);
+    read_ok = read_ok && m_tiEnd->GetTextCtrl()->GetValue().ToDouble(&m_params.end);
     if (belt)
         m_params.step = kCalibTempBlock;
     else
         read_ok = read_ok && m_tiStep->GetTextCtrl()->GetValue().ToDouble(&m_params.step);
 
-    m_params.start = start;
-    m_params.end = end;
     m_params.mode = CalibMode::Calib_Temp_Tower;
     if (!read_ok || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
         const wxString msg = belt
             ? _L("Please input valid values:\nStart temp: <= 500\nEnd temp: >= 155\nStart temp >= End temp + 5")
-            : _L("Please input valid values:\nStart temp: <= 500\nEnd temp: >= 155\nTemp step: > 0\nStart temp >= End temp + step");
+            : _L("Please input valid whole numbers:\nStart temp: <= 500\nEnd temp: >= 155\nTemp step: >= 1\nStart temp >= End temp + step");
         MessageDialog msg_dlg(nullptr, msg, wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;

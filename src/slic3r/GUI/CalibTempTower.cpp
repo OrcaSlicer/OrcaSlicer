@@ -2,7 +2,6 @@
 #include "CalibrationBuiltinsHelpers.hpp"
 #include "CalibrationInterface.hpp"
 #include "Operations/Outcome.hpp"
-#include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GUI_ObjectList.hpp"
 #include "I18N.hpp"
@@ -10,7 +9,6 @@
 #include "Plater.hpp"
 #include "Tab.hpp"
 #include "calib_dlg.hpp"
-#include "slic3r/Utils/WxFontUtils.hpp"
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CutUtils.hpp"
@@ -43,7 +41,6 @@
 #include <vector>
 
 #include <wx/defs.h>
-#include <wx/font.h>
 #include <wx/string.h>
 #include <wx/dialog.h>
 
@@ -203,34 +200,10 @@ bool ray_aabb_enter(const Vec3d &orig, const Vec3d &dir, const BoundingBoxf3 &bb
 std::shared_ptr<const Emboss::FontFile> calib_emboss_font()
 {
     static std::shared_ptr<const Emboss::FontFile> cached;
-    if (cached != nullptr)
-        return cached;
-
-    static constexpr const char *preferred[] = {
-        "Arial", "Segoe UI", "Noto Sans", "DejaVu Sans", "Liberation Sans", "Helvetica", "FreeSans"};
-    for (const char *name : preferred) {
-        wxFont wx_font(12, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD, false, wxString::FromUTF8(name));
-        if (wx_font.IsOk()) {
-            if (auto ff = WxFontUtils::create_font_file(wx_font)) {
-                cached = std::shared_ptr<const Emboss::FontFile>(std::move(ff));
-                return cached;
-            }
-        }
-    }
-
-    wxFont fallback(12, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD);
-    if (fallback.IsOk()) {
-        if (auto ff = WxFontUtils::create_font_file(fallback)) {
+    if (cached == nullptr) {
+        const std::string font_path = Slic3r::resources_dir() + "/fonts/HarmonyOS_Sans_SC_Bold.ttf";
+        if (auto ff = Emboss::create_font_file(font_path.c_str()))
             cached = std::shared_ptr<const Emboss::FontFile>(std::move(ff));
-            return cached;
-        }
-    }
-
-    for (const EmbossStyle &style : Emboss::get_font_list()) {
-        if (auto ff = Emboss::create_font_file(style.path.c_str())) {
-            cached = std::shared_ptr<const Emboss::FontFile>(std::move(ff));
-            return cached;
-        }
     }
     return cached;
 }
@@ -283,11 +256,8 @@ bool compute_temp_label_region(const ModelVolume &block, const ModelVolume &labe
         std::swap(width, height);
 
     Vec3d surface;
-    if (!ray_aabb_enter(label_c, inward, block_bb, surface)) {
-        surface = label_c.cwiseMax(block_bb.min).cwiseMin(block_bb.max);
-        if ((surface - label_c).squaredNorm() < EPSILON)
-            surface = label_c + inward * (0.5 * axis_len[thin]);
-    }
+    if (!ray_aabb_enter(label_c, inward, block_bb, surface))
+        return false;
 
     out.surface = surface;
     out.outward = outward;
@@ -346,7 +316,7 @@ TriangleMesh make_temp_label_text_mesh(const std::string &text, const TempLabelR
     Vec3d new_up = region.up - region.outward * region.outward.dot(region.up);
     if (new_up.squaredNorm() > EPSILON) {
         new_up.normalize();
-        Geometry::rotation_from_two_vectors(old_up, new_up, axis, phi, &rotation);
+        Geometry::rotation_from_two_vectors(old_up, new_up, axis, phi);
         if (std::abs(phi - PI) < EPSILON)
             axis = region.outward;
         mesh.rotate(phi, axis);
@@ -552,22 +522,20 @@ Ops::Outcome<Ops::Done> CalibTempTower::prepare(Plater& plater, const Calib_Para
     for (ModelVolume *v : obj->volumes) {
         if (block == nullptr && v && v->name == "temp_tower_block")
             block = v;
-        else if (temp_label == nullptr && v && (v->name == "temp_tower_block_2" || v->name == "temp_label"))
+        else if (temp_label == nullptr && v && v->name == "temp_tower_block_2")
             temp_label = v;
     }
-    if (block == nullptr || temp_label == nullptr) {
-        show_error(&plater, _L("The temperature tower model must contain parts named temp_tower_block and temp_tower_block_2."));
-        return calibration_model_not_loaded_refusal();
-    }
+    if (block == nullptr || temp_label == nullptr)
+        return Ops::Refusal{Ops::RefusalKind::Failed, "invalid_model",
+                            L("The temperature tower model must contain parts named temp_tower_block and temp_tower_block_2.")};
 
     TempLabelRegion label_region;
-    if (!compute_temp_label_region(*block, *temp_label, label_region)) {
-        show_error(&plater, _L("Failed to read the temperature label region from the model."));
-        return calibration_model_not_loaded_refusal();
-    }
+    if (!compute_temp_label_region(*block, *temp_label, label_region))
+        return Ops::Refusal{Ops::RefusalKind::Failed, "label_region_failed",
+                            L("Failed to read the temperature label region from the model.")};
 
-    const double temp_step    = params.step > EPSILON ? params.step : 5.0;
-    const long   block_count  = std::max(1L, lround((params.start - params.end) / temp_step) + 1);
+    const double temp_step    = params.step;
+    const long   block_count  = calib_temp_tower_block_count(params.start, params.end, temp_step);
     const double block_height = block->mesh().transformed_bounding_box(block->get_matrix()).size().z();
 
     auto temp_name = [&](long i) {
@@ -578,31 +546,25 @@ Ops::Outcome<Ops::Done> CalibTempTower::prepare(Plater& plater, const Calib_Para
     const Vec3d                    block_offset   = block->get_offset();
     const Transform3d              to_block_local = block->get_matrix().inverse();
     const TriangleMesh             blank_mesh     = block->mesh();
-    const long                     emit_count     = (block_count > 1 && block_height > EPSILON) ? block_count : 1;
 
     // Clone each block and boolean-subtract its temperature label in one pass.
-    bool engraved = false;
-    bool had_text = false;
-    for (long i = 0; i < emit_count; ++i) {
+    for (long i = 0; i < block_count; ++i) {
         const std::string name      = temp_name(i);
         TriangleMesh      text_mesh = make_temp_label_text_mesh(name, label_region);
-        if (text_mesh.facets_count() > 0)
-            had_text = true;
+        if (text_mesh.facets_count() == 0)
+            return Ops::Refusal{Ops::RefusalKind::Failed, "label_text_failed",
+                                L("Failed to generate temperature labels.")};
 
         TriangleMesh engraved_mesh;
-        const bool   this_engraved = engrave_temp_label(blank_mesh, std::move(text_mesh), to_block_local, engraved_mesh);
-        if (this_engraved)
-            engraved = true;
-        else
-            engraved_mesh = blank_mesh;
+        if (!engrave_temp_label(blank_mesh, std::move(text_mesh), to_block_local, engraved_mesh))
+            return Ops::Refusal{Ops::RefusalKind::Failed, "label_engrave_failed",
+                                L("Failed to engrave temperature labels onto the tower blocks.")};
 
         if (i == 0) {
-            if (this_engraved) {
-                block->set_mesh(std::move(engraved_mesh));
-                block->calculate_convex_hull();
-                block->invalidate_convex_hull_2d();
-                block->set_new_unique_id();
-            }
+            block->set_mesh(std::move(engraved_mesh));
+            block->calculate_convex_hull();
+            block->invalidate_convex_hull_2d();
+            block->set_new_unique_id();
             block->name = name;
             continue;
         }
@@ -614,13 +576,6 @@ Ops::Outcome<Ops::Done> CalibTempTower::prepare(Plater& plater, const Calib_Para
         vol->calculate_convex_hull();
     }
     obj->invalidate_bounding_box();
-
-    if (!engraved) {
-        show_error(&plater, had_text
-            ? _L("Failed to engrave temperature labels onto the tower blocks.")
-            : _L("Failed to generate temperature labels. Check that a system font such as Arial is installed."));
-        return calibration_model_not_loaded_refusal();
-    }
 
     auto label_it = std::find(obj->volumes.begin(), obj->volumes.end(), temp_label);
     if (label_it != obj->volumes.end())
@@ -663,8 +618,10 @@ Ops::Outcome<Ops::Done> CalibTempTower::prepare(Plater& plater, const Calib_Para
     wxGetApp().get_tab(Preset::TYPE_PRINT)->reload_config();
     wxGetApp().get_tab(Preset::TYPE_FILAMENT)->reload_config();
 
+    Calib_Params active_params = params;
+    active_params.end          = calib_temp_tower_effective_end(params.start, params.end, temp_step);
     plater._calib_assign_filament(params.filament_id);
-    plater._calib_set_active_print_params(params);
+    plater._calib_set_active_print_params(active_params);
     return Ops::Done{};
 }
 

@@ -821,8 +821,8 @@ is checked: `objects()` is one object, on plate 0, `bbox.size` `[20, 20, 20]` to
   action's call, which replied `blocked_by_dialog`, is kept in the replay and is not listed there. The journal is the
   app's, every client's calls in it, so the list is that one wait only while no call an earlier test made still runs:
   `start()` closes the dialogs such a call could wait on and waits for the jobs to end.
-- An imported `.drc` keeps its extension in its object's name (names, step 1), as `temperature_tower.drc` does in
-  the calibration replay.
+- An imported `.drc` keeps its extension in its object's name (names, step 1), while the temperature calibration
+  loads `temp_tower_block` from a `.3mf`.
 - The Design tab's camera is its own (shown view, step 4): `test_set_view_camera` finds the Design zoom apart from
   the Prepare view's, so View: Top there leaves the Prepare view's elevation at 0.
 - A new project is named `Untitled` (dialog, start and step 2), the name the Plater gives a project without a file.
