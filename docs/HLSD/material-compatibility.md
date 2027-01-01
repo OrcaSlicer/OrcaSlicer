@@ -263,17 +263,18 @@ only if nothing else does.
 Each tower then applies the same rule when finishing a layer, differing only in where the
 decision lives:
 
-- The **BBL tower** tracks, per block, the last filament changed into it that can build the
+- The **BBL tower** looks, per block, for the last filament changed into it that can build the
   structure — one that stays in the print and bonds with the tower's filament — and finishes
   the block with that rather than with whatever purged there last, which may be the soluble
   support. A layer that started on the tower filament and already printed its wall fills the
   rest with it too, merging into that wall. Its adhesiveness category remains the fallback
   for a layer with nothing compatible on it, since a shared category says nothing about
-  bonding.
+  bonding. On a tower shared by nozzles of different diameters, whose layers are merged to
+  suit each nozzle, a block keeps the filament its merged height was planned for.
 - The **generic tower** is planned in `ToolOrdering::insert_wipe_tower_extruder()`, which
   resolves the filament and forces a change to it only on layers printing nothing that bonds
-  with it. `Print::_make_wipe_tower()` hands the resolved material type to the tower, which
-  ranks the tools available on each layer — the resolved type, then a bonding one, then
+  with it. [PurgeTower.cpp](../../src/libslic3r/GCode/PurgeTower.cpp) hands the resolved
+  material type to the tower, which ranks the tools available on each layer — the resolved type, then a bonding one, then
   anything — and finishes with the best of them. Because tool ordering already planned a
   compatible filament onto every layer that lacked one, one is always available.
 
