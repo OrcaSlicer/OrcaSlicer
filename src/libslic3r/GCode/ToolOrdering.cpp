@@ -498,9 +498,11 @@ bool ToolOrdering::insert_wipe_tower_extruder()
                                   MaterialType::bonds(m_print_config_ptr->filament_type.get_at(e), wipe_type);
     }
 
-    bool changed = false;
+    // A compacted tower skips a support layer that changes no filament, so nothing needs to finish it.
+    const bool skip_support_layers = auto_mode && wipe_tower_sparse_layers_skipped(*m_print_config_ptr);
+    bool       changed             = false;
     for (LayerTools &lt : m_layer_tools) {
-        if (lt.wipe_tower_partitions <= 0 || lt.has_extruder(wipe_extruder))
+        if (lt.wipe_tower_partitions <= 0 || lt.has_extruder(wipe_extruder) || (skip_support_layers && ! lt.has_object))
             continue;
         // Only force the change when the layer prints nothing compatible.
         if (auto_mode && std::any_of(lt.extruders.begin(), lt.extruders.end(),

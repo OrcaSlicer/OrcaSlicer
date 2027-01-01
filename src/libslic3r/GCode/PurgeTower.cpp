@@ -293,9 +293,7 @@ void Type2PurgeTower::build(const Print &print, WipeTowerData &data, FakeWipeTow
     WipeTower2 wipe_tower(config, print.default_region_config(), print.get_plate_index(), print.get_plate_origin(), wipe_volumes,
                           data.tool_ordering.first_extruder(), print.is_BBL_printer());
     // In auto mode ("wipe_tower_filament" == 0) the tower finishes each layer with the most used
-    // filament type, or a compatible one already on the layer. The tool ordering resolved that
-    // filament and planned it onto layers that had nothing compatible, so a matching filament is
-    // always available and incompatible materials are never used for the tower structure.
+    // filament type, or a compatible one already on the layer. The tool ordering resolved it.
     if (int e = data.tool_ordering.wipe_tower_extruder(); e >= 0)
         wipe_tower.set_most_used_filament_type(config.filament_type.get_at(e));
 

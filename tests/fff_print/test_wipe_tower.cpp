@@ -1966,9 +1966,10 @@ TEST_CASE("Without sparse layers the filament change starts at the tallest print
 // the object layers. Otherwise support prints with the current filament, and the outer walls on
 // filament 2 change filament on every object layer instead.
 static std::string slice_support_on_own_layers(Print &print, const std::string &tower_type, bool support_filament = true,
-                                               double stem_height = 10.)
+                                               double stem_height = 10., const std::string &filament_types = "PLA;PLA")
 {
     DynamicPrintConfig config = multifilament_config(2, {
+        { "filament_type",                    filament_types },
         { "enable_prime_tower",               true  },
         { "wipe_tower_type",                  tower_type },
         { "wipe_tower_no_sparse_layers",      true  },
@@ -2090,6 +2091,23 @@ TEST_CASE("Without sparse layers a tower layer takes on the height of the layers
     }
     REQUIRE(printed > 10);
     CHECK(thicker_than_object_layers > 0);
+}
+
+// The automatic tower filament is added to layers that print nothing it bonds with. A support layer the
+// tower can skip has to stay out of that, or each one prints an extra filament change and purge.
+TEST_CASE("Without sparse layers the automatic tower filament adds no change to support layers", "[WipeTower]")
+{
+    Print print;
+    slice_support_on_own_layers(print, "type2", true, 10., "PLA;PETG");
+
+    size_t support_only = 0, with_tower_filament = 0;
+    for (const LayerTools &layer : print.wipe_tower_data().tool_ordering.layer_tools())
+        if (layer.has_support && !layer.has_object && layer.wipe_tower_partitions > 0) {
+            ++support_only;
+            with_tower_filament += layer.has_extruder(0);
+        }
+    REQUIRE(support_only > 0);
+    CHECK(with_tower_filament == 0);
 }
 
 // Every object layer changes filament, and support layers that change nothing sit between them. A

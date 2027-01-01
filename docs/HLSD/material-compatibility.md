@@ -274,9 +274,13 @@ decision lives:
 - The **generic tower** is planned in `ToolOrdering::insert_wipe_tower_extruder()`, which
   resolves the filament and forces a change to it only on layers printing nothing that bonds
   with it. [PurgeTower.cpp](../../src/libslic3r/GCode/PurgeTower.cpp) hands the resolved
-  material type to the tower, which ranks the tools available on each layer — the resolved type, then a bonding one, then
-  anything — and finishes with the best of them. Because tool ordering already planned a
-  compatible filament onto every layer that lacked one, one is always available.
+  material type to the tower, which ranks the tools available on each layer — the resolved
+  type, then a bonding one, then anything — and finishes with the best of them. Because tool
+  ordering already planned a compatible filament onto every layer that lacked one, one is
+  always available. The exception is a layer that prints only support when the tower skips
+  its sparse layers ([prime-tower-sparse-layers.md](prime-tower-sparse-layers.md)): a forced
+  change there would add a purge to a layer the tower can skip. When such a layer does change
+  filament, the tower filament left loaded by the layer below can still finish it.
 
 ## Mixed filament slots
 
