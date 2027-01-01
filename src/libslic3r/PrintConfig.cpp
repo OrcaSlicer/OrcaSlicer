@@ -10121,7 +10121,7 @@ void PrintConfigDef::init_fff_params()
     // TRN How walls turn at a corner: see "Corner type".
     def->enum_labels.push_back(L("Chamfer"));
     def->enum_labels.push_back(L("Auto"));
-    def->mode = comAdvanced;
+    def->mode = comExpert;
     def->set_default_value(new ConfigOptionEnum<TangoCornerType>(TangoCornerType::Auto));
 
     def = this->add("tango_corner_walls", coEnum);
@@ -10135,7 +10135,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("all_walls");
     def->enum_labels.push_back(L("Inner walls"));
     def->enum_labels.push_back(L("All walls"));
-    def->mode = comAdvanced;
+    def->mode = comExpert;
     def->set_default_value(new ConfigOptionEnum<TangoCornerWalls>(TangoCornerWalls::Inner));
 
     def = this->add("tango_corner_infill_depth", coPercent);
