@@ -1182,6 +1182,12 @@ void ToolOrdering::ensure_dontcare_support_extruders(const PrintObject &object)
     for (size_t e = 1; e < resolves_to_object.size(); ++e)
         resolves_to_object[e] = e == object_extruder || MaterialType::bonds(config.filament_type.get_at(e - 1), object_type);
 
+    // Whichever filament is loaded will do, so a support layer needs no change of its own.
+    const std::vector<unsigned int> print_extruders = object.print()->extruders();
+    if (std::all_of(print_extruders.begin(), print_extruders.end(),
+                    [&resolves_to_object](unsigned int e) { return e + 1 < resolves_to_object.size() && resolves_to_object[e + 1]; }))
+        return;
+
     for (const SupportLayer *support_layer : object.support_layers()) {
         const SupportRoles roles = support_roles_of(*support_layer);
         if (!(roles.base && support_dontcare) && !(roles.interface_ && interface_dontcare))

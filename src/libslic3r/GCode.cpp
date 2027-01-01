@@ -7491,10 +7491,11 @@ LayerResult GCode::process_layer(
                     object_extruder = obj_extruders.front();
 
                 // The object may switch filament mid-print, so its own may not print on this layer at all.
-                // A bonding filament already on the layer avoids an extra tool change.
-                if (! layer_tools.has_extruder(object_extruder)) {
+                // Only layer_extruders are printed below: take a bonding one, or else the first.
+                if (std::find(layer_extruders.begin(), layer_extruders.end(), object_extruder) == layer_extruders.end()) {
                     const std::string &object_type = print.config().filament_type.get_at(object_extruder);
-                    for (unsigned int extruder_id : layer_tools.extruders)
+                    object_extruder = first_extruder_id;
+                    for (unsigned int extruder_id : layer_extruders)
                         if (MaterialType::bonds(print.config().filament_type.get_at(extruder_id), object_type)) {
                             object_extruder = extruder_id;
                             break;

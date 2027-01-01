@@ -190,19 +190,23 @@ three support keys of an object or height range, as the dropdowns offer it.
 ### Default
 
 Default means the supported object's own filament: support printed in the object's own
-material, not in whatever happened to be loaded. When the object's filament is not printing
-on the current layer, a filament already on that layer that bonds with it is used instead,
-which avoids a tool change for no gain. The base additionally avoids the interface filament
-and soluble filaments, so it stays distinct from the interface.
+material, not in whatever happened to be loaded. When the object's filament is not
+printing on the current layer, a filament already on that layer that bonds with it is
+used instead, which avoids a tool change for no gain; if none bonds, the layer's first
+filament prints it. The base additionally avoids the interface filament and soluble
+filaments, so it stays distinct from the interface.
 
 The choice is made in `GCode::process_layer()`, but tool ordering has to have planned for
 it: support assigned to an extruder that was never planned onto the layer is dropped
 silently, leaving a gap. `ToolOrdering::ensure_dontcare_support_extruders()` walks the
 support layers of each object and adds the object's own filament wherever neither it nor
-anything bonding with it is already planned. It runs after extruders have been collected
-for every object and before "don't care" extruders are handled, and it is skipped entirely
-when custom per-layer tool changes dictate the extruder — those fully determine the layer
-and must not be fought.
+anything bonding with it is already planned. It adds nothing when every filament of the
+print bonds with the object: whichever is loaded will do, and a support layer of its own
+needs no filament change. It runs after extruders have been collected for every object and
+before "don't care" extruders are handled, and it is skipped entirely when custom per-layer
+tool changes dictate the extruder — those fully determine the layer and must not be fought.
+With a change inside a layer, `process_layer()` chooses only among the filaments printed
+before that change, since the support is grouped with them.
 
 ## Ironing filaments
 
