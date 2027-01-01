@@ -5,6 +5,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintConfigOverrides.hpp"
 #include "libslic3r/Thread.hpp"
 #include "../slic3rutils/plugin_test_utils.hpp"
 #include "test_utils.hpp"
@@ -472,4 +473,44 @@ TEST_CASE("The Stealth mode setting stays on after sign-in", "[AppConfig]") {
     config.set_cloud_logged_in(true);
 
     CHECK(config.get_stealth_mode());
+}
+
+// #17866: the install-level switch and override table live in the settings file, off and empty by
+// default, and survive reload and a later pass over the defaults.
+TEST_CASE("The install-level interference-travel override is opt-in and survives reload", "[AppConfig][InterferenceTravel]")
+{
+    ScopedDataDir scoped_dir("interference-travel-config");
+    save_main_thread_id();
+    AppConfig config;
+    config.set_defaults();
+    CHECK_FALSE(config.get_global_disable_interference_travel());
+    CHECK(config.get_print_config_overrides().empty());
+
+    config.set_bool("global_disable_interference_travel", true);
+    config.set("print_config_overrides", "z_hop=0.4");
+    // A later pass over the defaults must not undo either.
+    config.set_defaults();
+    CHECK(config.get_global_disable_interference_travel());
+    CHECK(config.get_print_config_overrides() == "z_hop=0.4");
+    config.save();
+
+    // What a headless run reads: the same file, without a GUI instance in between.
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.get_global_disable_interference_travel());
+    CHECK(reloaded.get_print_config_overrides() == "z_hop=0.4");
+
+    // The published overrides carry the forced keys on top of the table.
+    const ConfigOverrides overrides = global_config_overrides();
+    auto value_of = [&overrides](const std::string& key) -> std::string {
+        for (const ConfigOverride& override : overrides)
+            if (override.key == key)
+                return override.value;
+        return "<absent>";
+    };
+    CHECK(value_of("reduce_infill_retraction") == "false");
+    CHECK(value_of("disable_interference_travel") == "true");
+    CHECK(value_of("z_hop") == "0.4");
+
+    set_global_config_overrides({});
 }

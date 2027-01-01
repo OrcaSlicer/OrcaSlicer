@@ -7,6 +7,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/UpdateHandoff.hpp"
 #include "libslic3r/Format/DRC.hpp"
+#include "PrintConfigOverrides.hpp"
 #include "AppConfig.hpp"
 //BBS
 #include "Preset.hpp"
@@ -128,6 +129,7 @@ void AppConfig::reset()
 {
     m_storage.clear();
     set_defaults();
+    publish_install_overrides();
 };
 
 // Override missing or keys with their defaults.
@@ -517,6 +519,10 @@ void AppConfig::set_defaults()
     if (get("hide_login_side_panel").empty()) {
         set_bool("hide_login_side_panel", false);
     }
+    // The install-level interference-travel switch and override table (#17866) deliberately have
+    // no default here: writing them in set_defaults() would fire the publish hook below on every
+    // fresh instance (" " -> "false"), wiping what the settings file published. Absent means off
+    // and empty, which is what get_bool() and get() already report.
     if (get("allow_abnormal_storage").empty()) {
         set_bool("allow_abnormal_storage", false);
     }
@@ -1095,6 +1101,7 @@ std::string AppConfig::load(bool read_only)
     // Override missing or keys with their defaults.
     this->set_defaults();
     m_dirty = false;
+    publish_install_overrides();
     return "";
 }
 
@@ -1379,6 +1386,7 @@ std::string AppConfig::load(bool read_only)
     // Override missing or keys with their defaults.
     this->set_defaults();
     m_dirty = false;
+    publish_install_overrides();
     return "";
 }
 
@@ -2083,6 +2091,26 @@ void AppConfig::migrate_installed_artifact(const std::string& install_root)
             set(key + ".channel", legacy_channel);
         erase("app", "installed_channel");
     }
+}
+
+void AppConfig::publish_install_overrides() const
+{
+    ConfigOverrides overrides = parse_config_overrides(get_print_config_overrides());
+    if (get_bool("global_disable_interference_travel")) {
+        // The named switch wins over the table: whatever an entry in it says, these two keys are
+        // forced, so interference travel stays off on every slice of this installation.
+        const char* forced[][2] = { { "reduce_infill_retraction", "false" }, { "disable_interference_travel", "true" } };
+        for (const auto& entry : forced) {
+            const std::string key(entry[0]);
+            auto              it = std::find_if(overrides.begin(), overrides.end(),
+                                                [&key](const ConfigOverride& override) { return override.key == key; });
+            if (it != overrides.end())
+                it->value = entry[1];
+            else
+                overrides.push_back({key, entry[1]});
+        }
+    }
+    set_global_config_overrides(overrides);
 }
 
 }; // namespace Slic3r

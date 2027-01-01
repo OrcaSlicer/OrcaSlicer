@@ -1398,6 +1398,22 @@ int CLI::run(int argc, char **argv)
         set_command_line_logging_level((unsigned int) std::clamp(opt_debug->value, 0, 5));
 
     BOOST_LOG_TRIVIAL(info) << "finished setup params, argc="<< argc << std::endl;
+
+    // Install-level print overrides (#17866) live in the editor configuration and only AppConfig
+    // publishes them to the slicing core. A headless run reaches AppConfig only when it happens to
+    // resolve preset inheritance, so "--slice" could otherwise slice with the overrides silently
+    // ignored: read the file once here, before any slice, from --datadir when one was given and
+    // from the default data directory otherwise, on every platform.
+    {
+        AppConfig app_config;
+        if (data_dir().empty())
+            app_config.set_loading_path(AppConfig::config_path(default_data_dir(), AppConfig::EAppMode::Editor));
+        const std::string app_config_error = app_config.load_if_exists();
+        if (!app_config_error.empty())
+            BOOST_LOG_TRIVIAL(warning) << "Ignoring invalid app config; install-level print overrides are not applied: "
+                                       << app_config_error;
+    }
+
     std::string temp_path = per_user_temp_dir(wxFileName::GetTempDir().utf8_str().data(), per_user_temp_id());
     // Some consumers write into the temp root directly, so create it up front.
     try {
