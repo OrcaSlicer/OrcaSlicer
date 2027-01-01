@@ -4,6 +4,9 @@
     "inherits": "fdm_filament_common",
     "from": "system",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "40"
+    ],
     "filament_type": [
         "EVA"
     ],

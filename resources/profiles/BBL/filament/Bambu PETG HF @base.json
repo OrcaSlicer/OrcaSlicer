@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFovEIbw",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "55"
+    ],
     "cool_plate_temp": [
         "0"
     ],

@@ -104,7 +104,6 @@ static const size_t MIN_EXTRUDERS_COUNT = 5;
 static const float DEFAULT_FILAMENT_DIAMETER = 1.75f;
 static const int   DEFAULT_FILAMENT_HRC = 0;
 static const float DEFAULT_FILAMENT_COST = 29.99f;
-static const int   DEFAULT_FILAMENT_VITRIFICATION_TEMPERATURE = 0;
 static const Slic3r::Vec3f DEFAULT_EXTRUDER_OFFSET = Slic3r::Vec3f::Zero();
 
 namespace Slic3r {
@@ -2962,7 +2961,6 @@ void GCodeProcessor::register_commands()
         {"M132", [this](const GCodeReader::GCodeLine& line) { process_M132(line); }}, // Recall stored home offsets
         {"M135", [this](const GCodeReader::GCodeLine& line) { process_M135(line); }}, // Set tool (MakerWare)
 
-        {"M140", [this](const GCodeReader::GCodeLine& line) { process_M140(line); }}, // Set bed temperature
         {"M190", [this](const GCodeReader::GCodeLine& line) { process_M190(line); }}, // Wait bed temperature
         {"M191", [this](const GCodeReader::GCodeLine& line) { process_M191(line); }}, // Wait chamber temperature
 
@@ -3295,7 +3293,6 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_result.filament_diameters.resize(filament_count);
     m_result.required_nozzle_HRC.resize(filament_count);
     m_result.filament_densities.resize(filament_count);
-    m_result.filament_vitrification_temperature.resize(filament_count);
     m_result.filament_costs.resize(filament_count);
     m_extruder_temps.resize(filament_count);
     m_filament_nozzle_temp.resize(filament_count);
@@ -3324,7 +3321,6 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_result.filament_diameters[i]  = static_cast<float>(config.filament_diameter.get_at(i));
         m_result.required_nozzle_HRC[i] = static_cast<int>(config.required_nozzle_HRC.get_at(i));
         m_result.filament_densities[i]  = static_cast<float>(config.filament_density.get_at(i));
-        m_result.filament_vitrification_temperature[i] = static_cast<float>(config.temperature_vitrification.get_at(i));
         m_result.filament_costs[i]      = static_cast<float>(config.filament_cost.get_at(i));
     }
 
@@ -3635,21 +3631,6 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
         m_result.filament_costs.emplace_back(DEFAULT_FILAMENT_COST);
     }
 
-    //BBS
-    const ConfigOptionInts* filament_vitrification_temperature = config.option<ConfigOptionInts>("temperature_vitrification");
-    if (filament_vitrification_temperature != nullptr) {
-        m_result.filament_vitrification_temperature.clear();
-        m_result.filament_vitrification_temperature.resize(filament_vitrification_temperature->values.size());
-        for (size_t i = 0; i < filament_vitrification_temperature->values.size(); ++i) {
-            m_result.filament_vitrification_temperature[i] = static_cast<int>(filament_vitrification_temperature->values[i]);
-        }
-    }
-    if (m_result.filament_vitrification_temperature.size() < m_result.filaments_count) {
-        for (size_t i = m_result.filament_vitrification_temperature.size(); i < m_result.filaments_count; ++i) {
-            m_result.filament_vitrification_temperature.emplace_back(DEFAULT_FILAMENT_VITRIFICATION_TEMPERATURE);
-        }
-    }
-
     const ConfigOptionPoints* extruder_offset = config.option<ConfigOptionPoints>("extruder_offset");
     const ConfigOptionBool* single_extruder_multi_material = config.option<ConfigOptionBool>("single_extruder_multi_material");
     const ConfigOptionBool* enable_prime_tower = config.option<ConfigOptionBool>("enable_prime_tower");
@@ -3955,8 +3936,6 @@ void GCodeProcessor::reset()
     m_enable_pre_heating = false;
     m_handle_hotend_as_extruder = false;
     m_has_filament_switcher = false;
-
-    m_highest_bed_temp = 0;
 
     m_extruded_last_z = 0.0f;
     m_zero_layer_height = 0.0f;
@@ -7298,20 +7277,10 @@ void GCodeProcessor::process_M135(const GCodeReader::GCodeLine& line)
         process_T(cmd.substr(pos));
 }
 
-void GCodeProcessor::process_M140(const GCodeReader::GCodeLine& line)
-{
-    float new_temp;
-    if (line.has_value('S', new_temp))
-        m_highest_bed_temp = m_highest_bed_temp < (int)new_temp ? (int)new_temp : m_highest_bed_temp;
-}
-
 void GCodeProcessor::process_M190(const GCodeReader::GCodeLine& line)
 {
     if (m_flavor == gcfKlipper)
         simulate_st_synchronize();
-    float new_temp;
-    if (line.has_value('S', new_temp))
-        m_highest_bed_temp = m_highest_bed_temp < (int)new_temp ? (int)new_temp : m_highest_bed_temp;
 }
 
 void GCodeProcessor::process_M191(const GCodeReader::GCodeLine& line)
@@ -8709,15 +8678,6 @@ float GCodeProcessor::get_extruder_change_time(size_t extruder_id)
     return m_time_processor.machine_tool_change_time;
 }
 
-//BBS
-int GCodeProcessor::get_filament_vitrification_temperature(size_t extrude_id)
-{
-    if (extrude_id < m_result.filament_vitrification_temperature.size())
-        return m_result.filament_vitrification_temperature[extrude_id];
-    else
-        return 0;
-}
-
 void GCodeProcessor::process_custom_gcode_time(CustomGCode::Type code)
 {
     //FIXME this simulates st_synchronize! is it correct?
@@ -8917,21 +8877,6 @@ void GCodeProcessor::update_slice_warnings()
     auto used_filaments = get_used_filaments();
     assert(!used_filaments.empty());
     GCodeProcessorResult::SliceWarning warning;
-    warning.level = 1;
-    if (m_highest_bed_temp != 0) {
-        for (size_t i = 0; i < used_filaments.size(); i++) {
-            int temperature = get_filament_vitrification_temperature(used_filaments[i]);
-            if (temperature != 0 && m_highest_bed_temp >= temperature)
-                warning.params.push_back(std::to_string(used_filaments[i]));
-        }
-    }
-
-    if (!warning.params.empty()) {
-        warning.level       = 3;
-        warning.msg         = BED_TEMP_TOO_HIGH_THAN_FILAMENT;
-        warning.error_code  = "1000C001";
-        m_result.warnings.push_back(warning);
-    }
 
     //bbs:HRC checker
     warning.params.clear();

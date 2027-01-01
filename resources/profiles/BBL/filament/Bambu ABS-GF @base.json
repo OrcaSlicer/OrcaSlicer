@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFknl9Iz",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "75"
+    ],
     "description": "When printing this filament, there's a risk of nozzle clogging, oozing, warping and low layer adhesion strength. To get better results, please refer to this wiki: Printing Tips for High Temp / Engineering materials.",
     "fan_cooling_layer_time": [
         "12"
