@@ -170,6 +170,13 @@ TEST_CASE("Type1 sizes the tower from the configured tower line width", "[WipeTo
     CHECK_THAT(estimate(config, 2, 0.21, 5.).depth, WithinAbs(type2_depth, 1e-9));
 }
 
+TEST_CASE("An explicit line width equal to the automatic width keeps the tower brim in place", "[WipeTowerEstimate]") {
+    // Even one float step can move the tower footprint across a coordinate rounding boundary.
+    const float automatic = WipeTower::estimate_brim_real_width(3.f, 0.4f, 0.2f, true);
+    const float width     = WipeTower::perimeter_width(0.4f, 0.f);
+    CHECK_THAT(automatic, WithinAbs(WipeTower::estimate_brim_real_width(3.f, 0.4f, 0.2f, true, width), 0.));
+}
+
 TEST_CASE("A mixed slot is purged as its physical components", "[WipeTowerEstimate]") {
     // Slots 4 and 5 blend 1+2 and 1+3: every layer prints one component per mixed slot, so a
     // plate using all five slots purges the three physical filaments and nothing more.

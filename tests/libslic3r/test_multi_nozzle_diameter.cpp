@@ -411,7 +411,7 @@ TEST_CASE("Pruning physical rack orders preserves the winning order and every AM
     ctx.model_info.unprintable_filaments.resize(2);
     ctx.model_info.filament_info.resize(5);
     ctx.model_info.filament_ids.assign(5, "GFA00");
-    ctx.model_info.selected_nozzle_diameters.resize(5); // As in ToolOrdering with no diameter restrictions.
+    ctx.model_info.selected_nozzle_diameters.resize(5); // Multi-diameter mode with all five diameters on Auto.
     const std::vector<std::vector<float>> matrix = {
         {0, 150, 250, 300, 450}, {100, 0, 200, 300, 350}, {150, 200, 0, 250, 300},
         {400, 350, 300, 0, 150}, {500, 400, 250, 100, 0}};

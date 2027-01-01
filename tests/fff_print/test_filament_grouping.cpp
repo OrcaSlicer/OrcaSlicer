@@ -9,6 +9,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
@@ -252,6 +253,16 @@ std::string slice_fixture(const GroupingFixture &fixture)
     return slice_fixture(fixture, print);
 }
 
+void slice_fixture(const std::string &name, Print &print)
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    const auto &fixtures = grouping_fixtures();
+    const auto  it       = std::find_if(fixtures.begin(), fixtures.end(), [&](const GroupingFixture &f) { return f.name == name; });
+    REQUIRE(it != fixtures.end());
+    slice_fixture(*it, print);
+}
+
 // The line number and text of the first line where the two G-code files differ.
 std::string first_difference(const std::string &expected, const std::string &actual)
 {
@@ -268,6 +279,48 @@ std::string first_difference(const std::string &expected, const std::string &act
 }
 
 } // namespace
+
+TEST_CASE("H2C Auto For Match keeps each filament on the head with its loaded spool", "[FilamentGrouping][H2C]")
+{
+    Print print;
+    slice_fixture("h2c_match", print);
+    // The first AMS holds four exact colour matches and the second holds the other two.
+    CHECK(print.get_filament_maps() == std::vector<int>{1, 1, 1, 1, 2, 2});
+}
+
+TEST_CASE("H2C cycles through the rack slots of the manually assigned filaments", "[FilamentGrouping][H2C]")
+{
+    Print print;
+    slice_fixture("h2c_manual", print);
+    const auto heads = print.get_filament_maps();
+    const auto slots = print.get_filament_nozzle_maps();
+    REQUIRE(heads == std::vector<int>{1, 2, 2, 1, 2, 2});
+    REQUIRE(slots.size() == heads.size());
+
+    // While all four rack filaments are in use, each layer resumes at the previous
+    // layer's last slot and visits the other slots in cyclic order.
+    std::vector<int> expected;
+    for (size_t i = 0; i < heads.size(); ++i)
+        if (heads[i] == 2)
+            expected.push_back(slots[i]);
+    std::sort(expected.begin(), expected.end());
+    REQUIRE(std::adjacent_find(expected.begin(), expected.end()) == expected.end());
+    size_t full_layers = 0;
+    for (const LayerTools &layer : print.tool_ordering()) {
+        std::vector<int> order;
+        for (unsigned filament : layer.extruders)
+            if (heads.at(filament) == 2)
+                order.push_back(slots.at(filament));
+        if (order.size() != expected.size())
+            break;
+        CAPTURE(layer.print_z);
+        if (full_layers > 0)
+            CHECK(order == expected);
+        std::rotate(expected.begin(), std::find(expected.begin(), expected.end(), order.back()), expected.end());
+        ++full_layers;
+    }
+    CHECK(full_layers > 1);
+}
 
 // A before/after harness for refactors that must not change any printer's G-code, hidden because it needs a
 // baseline from another build. With ORCA_GROUPING_BASELINE_DIR set to an empty or missing directory it writes one

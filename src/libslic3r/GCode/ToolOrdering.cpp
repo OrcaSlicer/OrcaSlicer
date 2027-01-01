@@ -2049,12 +2049,14 @@ static FilamentGroupContext build_filament_group_context(
     // Multi nozzle diameter mode keeps every nozzle and restricts each filament to its chosen
     // diameter in the solver. With the mode off only nozzles of the printer's diameter are usable.
     const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(print->full_print_config());
-    if (!multi_diameter_mode)
-        MultiNozzleUtils::leave_out_other_sizes(context.nozzle_info.nozzle_list, print_config.nozzle_diameter.values);
-    // Compared with NozzleInfo::diameter in the solver, so in its format ("0.60" from the filament list becomes "0.6").
-    if (multi_diameter_mode)
+    if (multi_diameter_mode) {
+        // Match NozzleInfo::diameter in the solver ("0.60" from the filament list becomes "0.6").
         context.model_info.selected_nozzle_diameters = MultiNozzleUtils::nozzle_diameter_keys_for_filaments(print_config.filament_diameter_map.values);
-    context.model_info.selected_nozzle_diameters.resize(filament_nums);
+        context.model_info.selected_nozzle_diameters.resize(filament_nums);
+    } else {
+        // An empty diameter list keeps the loaded-spool matcher and equivalent-nozzle grouping enabled.
+        MultiNozzleUtils::leave_out_other_sizes(context.nozzle_info.nozzle_list, print_config.nozzle_diameter.values);
+    }
 
     // Hotend rack printers (H3C): one extruder carries the whole rack. Each hotend holds as many filaments as lanes
     // feed it, and at least one, loaded at the start of the print. In Auto For Match each filament goes on the hotend
@@ -3739,19 +3741,20 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     // A toolhead that flushes when it changes between its own filaments orders the filaments it prints, and so does
     // a rack printer's toolhead, which swaps hotends. Only when every used filament has a nozzle, as the reorder
     // drops a filament without one from its layer.
-    const bool rack_printer       = print_config->handle_hotend_as_extruder.value && m_print->topology()->has_nozzle_rack();
-    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || rack_printer) &&
+    const bool has_nozzle_rack    = m_print->topology()->has_nozzle_rack();
+    const bool order_by_slot      = has_nozzle_rack && print_config->handle_hotend_as_extruder.value;
+    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || has_nozzle_rack) &&
                                     std::all_of(used_filaments.begin(), used_filaments.end(), [&grouping_result](unsigned int filament) {
                                         return grouping_result.get_nozzle_for_filament(int(filament), -1).has_value();
                                     });
 
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
-    if (orders_by_toolhead && rack_printer) {
-        // Rack printers, as ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2: on a layer the nozzles of an
-        // extruder start with the one that printed last, and the others follow in ascending order.
+    if (orders_by_toolhead && order_by_slot) {
+        // H3C and P3C start with the last hotend used, then visit the remaining slots in ascending order.
+        // H2C keeps the cyclic rack order in the general toolhead path below.
         reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq,
-                                                    &filament_sequences, {}, rack_printer);
+                                                    &filament_sequences, {}, order_by_slot);
     } else if (orders_by_toolhead) {
         // To reduce purge, a cyclic layer keeps only its toolhead order cyclic: each toolhead orders its
         // own filaments for flush, starting with the one it holds.
