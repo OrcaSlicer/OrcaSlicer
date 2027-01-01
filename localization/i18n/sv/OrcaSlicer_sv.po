@@ -23863,7 +23863,7 @@ msgstr "När du byter hotend, rekommenderas det att extrudera en viss längd av 
 msgid "Extruder change"
 msgstr "Extruder byte"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "För att förhindra oozing ur nozzle görs en bakåtriktad rörelse under en viss period efter att ramningen är klar. Inställningen definierar rörelse tiden."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."
@@ -27344,7 +27344,7 @@ msgid ""
 "Do you want to overwrite it?"
 msgstr ""
 "\n"
-"Vill du skriva om det?"
+"Vill du skriva över det?"
 
 # AI Translated
 msgid ""

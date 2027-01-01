@@ -19856,7 +19856,7 @@ msgstr ""
 "\n"
 "Đặt nó thành 0 hoặc 100% để sử dụng đường kính đầu phun (để giảm tối đa thời gian in) hoặc giá trị ~80% để tối đa hóa độ bền infill thưa.\n"
 "\n"
-"Số lượng lớp mà infill được kết hợp được suy ra bằng cách chia giá trị này với chiều cao lớp và làm tròn xuống số thập phân gần nhất.\n"
+"Số lượng lớp mà infill được kết hợp được suy ra bằng cách chia giá trị này với chiều cao lớp và làm tròn xuống số nguyên gần nhất.\n"
 "\n"
 "Sử dụng giá trị mm tuyệt đối (ví dụ 0.32mm cho đầu phun 0.4mm) hoặc giá trị % (ví dụ 80%). Giá trị này không được lớn hơn đường kính đầu phun."
 
@@ -22757,7 +22757,7 @@ msgid "Extruder change"
 msgstr "Đổi extruder"
 
 # AI Translated
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Để tránh chảy nhựa, đầu phun sẽ thực hiện một chuyển động lùi trong một khoảng thời gian sau khi ramming hoàn tất. Cài đặt này xác định thời gian di chuyển đó."
 
 # AI Translated
@@ -26070,7 +26070,7 @@ msgid ""
 "Do you want to overwrite it?"
 msgstr ""
 "\n"
-"Bạn có muốn viết lại nó không?"
+"Bạn có muốn ghi đè nó không?"
 
 msgid ""
 "We will rename the presets as \"Vendor Type Serial @printer you selected\".\n"

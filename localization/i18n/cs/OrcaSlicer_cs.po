@@ -22161,7 +22161,7 @@ msgstr "Při výměně hotendu se doporučuje vytlačit určitou délku filament
 msgid "Extruder change"
 msgstr "Výměna extruderu"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Aby se zabránilo vytékání, provede tryska po dokončení natlačování po určitou dobu zpětný pohyb. Toto nastavení určuje dobu pohybu."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."

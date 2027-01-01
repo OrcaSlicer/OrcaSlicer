@@ -22637,7 +22637,7 @@ msgstr ""
 "\n"
 "Estableza 0 ou 100% para usar o diámetro da boquilla (máxima redución do tempo de impresión) ou un valor de ~80% para maximizar a resistencia do recheo de baixa densidade.\n"
 "\n"
-"O número de capas nas que se combina o recheo obtense dividindo este valor entre a altura de capa e redondeando á baixa ao decimal máis próximo.\n"
+"O número de capas nas que se combina o recheo obtense dividindo este valor entre a altura de capa e redondeando á baixa ao enteiro máis próximo.\n"
 "\n"
 "Use valores absolutos en mm (p. ex. 0.32mm para unha boquilla de 0.4mm) ou valores en % (p. ex. 80%). Este valor non debe ser maior que o diámetro da boquilla."
 
@@ -26030,7 +26030,7 @@ msgid "Extruder change"
 msgstr "Cambio de extrusor"
 
 # AI Translated
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Para evitar o escorrido, a boquilla realizará un movemento de desprazamento inverso durante un certo tempo despois de completar o ramming. O axuste define o tempo de desprazamento."
 
 # AI Translated

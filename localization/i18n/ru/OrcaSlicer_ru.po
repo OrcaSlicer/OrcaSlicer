@@ -21545,7 +21545,7 @@ msgstr "При смене хотэнда рекомендуется выдави
 msgid "Extruder change"
 msgstr "Смена экструдера"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Время движения сопла в обратном направлении во избежание подтёков из него. Выполняется по завершении рэмминга."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."
@@ -24912,7 +24912,7 @@ msgid ""
 "\tCancel: Do not create a preset; return to the creation interface."
 msgstr ""
 "Профиль принтера с таким именем уже существует. Перезаписать его?\n"
-"\tДа: перезаписать профиль принтера. Профили материалов и настроек печати с теми же именами будут созданы заново, а профили без имени будут зарезервированы.\n"
+"\tДа: перезаписать профиль принтера. Профили материалов и настроек печати с теми же именами будут созданы заново, а профили с другими именами будут сохранены.\n"
 "\tОтмена: не создавать профиль и вернуться на экран создания."
 
 msgid "You need to select at least one filament preset."

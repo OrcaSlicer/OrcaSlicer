@@ -10264,7 +10264,7 @@ void PrintConfigDef::init_fff_params()
     def          = this->add("filament_ramming_travel_time", coFloats);
     def->label   = L("Extruder change");
     def->tooltip = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                     "the ramming is complete. The setting definesthe travel time.");
+                     "the ramming is complete. The setting defines the travel time.");
     def->mode    = comAdvanced;
     def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
@@ -10293,7 +10293,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_travel_time_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                       "the ramming is complete. The setting definesthe travel time.");
+                       "the ramming is complete. The setting defines the travel time.");
     def->mode     = comAdvanced;
     def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;

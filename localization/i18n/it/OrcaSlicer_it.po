@@ -19068,7 +19068,7 @@ msgstr ""
 "\n"
 "Impostalo su 0 o 100% per utilizzare il diametro dell'ugello (per la massima riduzione del tempo di stampa) o su un valore di circa l'80% per massimizzare la resistenza del riempimento sparso.\n"
 "\n"
-"Il numero di strati su cui viene combinato il riempimento si ottiene dividendo questo valore per l'altezza dello strato e arrotondandolo per difetto al numero decimale più vicino.\n"
+"Il numero di strati su cui viene combinato il riempimento si ottiene dividendo questo valore per l'altezza dello strato e arrotondandolo per difetto al numero intero più vicino.\n"
 "\n"
 "Utilizza valori assoluti in mm (ad esempio 0,32 mm per un ugello da 0,4 mm) o valori percentuali (ad esempio 80%). Questo valore non deve essere maggiore del diametro dell'ugello."
 
@@ -21901,7 +21901,7 @@ msgstr "Quando si cambia l'hotend, è consigliato estrudere una certa lunghezza 
 msgid "Extruder change"
 msgstr "Cambio dell'estrusore"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Per evitare trasudamento, il nozzle eseguirà un movimento con percorso inverso per un certo periodo dopo il completamento della battuta. L'impostazione definisce il tempo di percorrenza."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."
@@ -25147,7 +25147,7 @@ msgid ""
 "Do you want to overwrite it?"
 msgstr ""
 "\n"
-"Vuoi riscriverlo?"
+"Vuoi sovrascriverlo?"
 
 msgid ""
 "We will rename the presets as \"Vendor Type Serial @printer you selected\".\n"

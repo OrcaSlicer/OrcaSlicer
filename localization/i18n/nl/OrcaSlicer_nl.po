@@ -20508,7 +20508,7 @@ msgstr ""
 "\n"
 "Zet dit op 0 of 100% om de mondstukdiameter te gebruiken (voor een maximale verkorting van de printtijd) of op ongeveer 80% om de sterkte van de dunne vulling te maximaliseren.\n"
 "\n"
-"Het aantal lagen waarover de vulling wordt gecombineerd, wordt bepaald door deze waarde te delen door de laaghoogte, naar beneden afgerond op het dichtstbijzijnde decimaal.\n"
+"Het aantal lagen waarover de vulling wordt gecombineerd, wordt bepaald door deze waarde te delen door de laaghoogte, naar beneden afgerond op het dichtstbijzijnde gehele getal.\n"
 "\n"
 "Gebruik absolute mm-waarden (bijv. 0,32 mm voor een 0,4 mm-mondstuk) of %-waarden (bijv. 80%). Deze waarde mag niet groter zijn dan de mondstukdiameter."
 
@@ -23654,7 +23654,7 @@ msgstr "Als u de hot-end verwisselt, is het aan te raden om een bepaalde lengte 
 msgid "Extruder change"
 msgstr "Extruder wisselen"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Om doorsijpelen te voorkomen, zal de nozzle na het rammen gedurende een bepaalde tijd een omgekeerde beweging uitvoeren. De instelling bepaalt de rijtijd."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."
@@ -27158,7 +27158,7 @@ msgid ""
 "Do you want to overwrite it?"
 msgstr ""
 "\n"
-"Wil je het herschrijven?"
+"Wil je het overschrijven?"
 
 # AI Translated
 msgid ""

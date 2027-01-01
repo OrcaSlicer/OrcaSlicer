@@ -22615,7 +22615,7 @@ msgid "Extruder change"
 msgstr "挤出机更换"
 
 # AI Translated
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "为了防止渗料，预冲刷完成后，喷嘴会进行一段时间的反向空驶。该设置用于定义空驶时间。"
 
 # AI Translated

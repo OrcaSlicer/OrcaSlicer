@@ -21946,7 +21946,7 @@ msgid "Extruder change"
 msgstr "Ekstruderio keitimas"
 
 # AI Translated
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Siekiant išvengti nutekėjimo, purkštukas tam tikrą laiką po tankinimo pabaigos atliks atbulinį judesį. Šis nustatymas apibrėžia judesio trukmę."
 
 # AI Translated

@@ -18978,7 +18978,7 @@ msgstr ""
 "\n"
 "Setzen Sie sie auf 0 oder 100%, um den Düsendurchmesser zu verwenden (für eine maximale Reduzierung der Druckzeit) oder einen Wert von ~80%, um die Festigkeit der spärlichen Füllung zu maximieren.\n"
 "\n"
-"Die Anzahl der Schichten, über die die Füllung kombiniert wird, wird durch Division dieses Werts durch die Schichthöhe abgeleitet und auf die nächste Dezimalstelle abgerundet.\n"
+"Die Anzahl der Schichten, über die die Füllung kombiniert wird, wird durch Division dieses Werts durch die Schichthöhe abgeleitet und auf die nächste ganze Zahl abgerundet.\n"
 "\n"
 "Verwenden Sie entweder absolute mm-Werte (z. B. 0,32 mm für eine 0,4 mm Düse) oder % Werte (z. B. 80%). Dieser Wert darf nicht größer als der Düsendurchmesser sein."
 
@@ -21791,7 +21791,7 @@ msgstr "Beim Wechseln des Hotends wird empfohlen, eine bestimmte Länge des Fila
 msgid "Extruder change"
 msgstr "Extruderwechsel"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Um ein Nachtropfen zu verhindern, führt die Düse nach Abschluss des Rammvorgangs für eine bestimmte Zeit eine Rückwärtsbewegung aus. Die Einstellung definiert die Verfahrzeit."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."

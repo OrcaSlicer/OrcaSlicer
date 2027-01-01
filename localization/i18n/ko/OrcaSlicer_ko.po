@@ -19416,7 +19416,7 @@ msgstr ""
 "\n"
 "노즐 직경(출력 시간을 최대로 줄이기 위해)을 사용하려면 0 또는 100%로 설정하고 희박한 채우기 강도를 최대화하려면 ~80% 값으로 설정합니다.\n"
 "\n"
-"채우기가 결합되는 레이어 수는 이 값을 레이어 높이로 나누고 가장 가까운 소수점 이하 자릿수로 반내림하여 파생됩니다.\n"
+"채우기가 결합되는 레이어 수는 이 값을 레이어 높이로 나누고 가장 가까운 정수로 내림하여 파생됩니다.\n"
 "\n"
 "절대 mm 값(예: 0.4mm 노즐의 경우 0.32mm) 또는 % 값(예: 80%)을 사용합니다. 이 값은 노즐 직경보다 커서는 안 됩니다."
 
@@ -22353,7 +22353,7 @@ msgstr "핫엔드를 교체할 때는 원래 노즐에서 일정 길이의 필�
 msgid "Extruder change"
 msgstr "압출기 교체"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "흘러내림을 방지하기 위해 노즐은 래밍이 완료된 후 일정 시간 동안 역방향 이동을 수행합니다. 이 설정은 이동 시간을 정의합니다."
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."
@@ -25661,7 +25661,7 @@ msgid ""
 "Do you want to overwrite it?"
 msgstr ""
 "\n"
-"다시 작성하시겠습니까?"
+"덮어쓰시겠습니까?"
 
 # AI Translated
 msgid ""

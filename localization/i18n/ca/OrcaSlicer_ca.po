@@ -19278,7 +19278,7 @@ msgstr ""
 "\n"
 "Establiu-lo a 0 o 100% to utilitzeu el diàmetre del broquet (per a una reducció màxima del temps d'impressió) o un valor de ~80% to maximitzeu la força d'ompliment escassa.\n"
 "\n"
-"El nombre de capes sobre les quals es combina l'emplenament s'obté dividint aquest valor amb l'alçada de la capa i arrodonit al decimal més proper.\n"
+"El nombre de capes sobre les quals es combina l'emplenament s'obté dividint aquest valor amb l'alçada de la capa i arrodonit cap avall a l'enter més proper.\n"
 "\n"
 "Utilitzeu valors absoluts en mm (p. ex. 0,32 mm per a un filtre de 0,4 mm) o valors % (p. ex. 80%). Aquest valor no ha de ser més gran que el diàmetre del broquet."
 
@@ -22158,7 +22158,7 @@ msgid "Extruder change"
 msgstr "Canvi d'extrusor"
 
 # AI Translated
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "Per evitar el degoteig, el broquet farà un moviment de desplaçament invers durant un cert temps després d'acabar el moldejat de punta (ramming). L'ajustament defineix el temps de desplaçament."
 
 # AI Translated
@@ -25437,7 +25437,7 @@ msgid ""
 "Do you want to overwrite it?"
 msgstr ""
 "\n"
-"Vols reescriure'l?"
+"Vols sobreescriure'l?"
 
 msgid ""
 "We will rename the presets as \"Vendor Type Serial @printer you selected\".\n"
@@ -25543,7 +25543,7 @@ msgid ""
 "\tCancel: Do not create a preset; return to the creation interface."
 msgstr ""
 "El perfil d'impressora que heu creat ja té un perfil amb el mateix nom. Vols sobreescriure'l?\n"
-"\tSí: Sobreescriviu el perfil d'impressora amb el mateix nom, els perfils de filament i procés amb el mateix nom de perfil es tornaran a crear i es reservaran els perfils de filaments i processos sense el mateix nom de perfil.\n"
+"\tSí: Sobreescriviu el perfil d'impressora amb el mateix nom, els perfils de filament i procés amb el mateix nom de perfil es tornaran a crear i es conservaran els perfils de filaments i processos sense el mateix nom de perfil.\n"
 "\tCancel·lar: No crear perfil i tornar a la interfície de creació."
 
 msgid "You need to select at least one filament preset."

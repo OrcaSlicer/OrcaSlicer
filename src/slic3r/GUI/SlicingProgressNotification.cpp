@@ -9,6 +9,7 @@
 #include <cstdint>
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
 #include <sstream>
 #include <ios>
 #include <iomanip>

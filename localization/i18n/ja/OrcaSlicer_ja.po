@@ -23053,7 +23053,7 @@ msgstr "ホットエンドを切り替える際、元のノズルから一定量
 msgid "Extruder change"
 msgstr "押出機の変更"
 
-msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting definesthe travel time."
+msgid "To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after the ramming is complete. The setting defines the travel time."
 msgstr "垂れ出しを防ぐために、ラミングの完了後にノズルが一定時間逆方向へ移動します。この設定では、その移動時間を定義します。"
 
 msgid "To prevent oozing, the nozzle temperature will be cooled during ramming. Therefore, the ramming time must be greater than the cooldown time. 0 means disabled."
