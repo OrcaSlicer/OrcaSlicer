@@ -373,12 +373,46 @@ TEST_CASE("Tango outer walls keep their width past the ribs of a thin part", "[T
 TEST_CASE("Tango outer walls change their width at the ribs of a thin part unless they are to be steady", "[TangoWalls]")
 {
     TangoWallsParams params = default_params();
-    params.steady_outer_wall = false;
+    params.outer_wall_width = TangoOuterWallWidth::Adaptive;
     Polygons parts{ box(0., 0., 40., 1.018) };
     for (const double x : { 16., 20., 24. })
         parts.push_back(box(x - 0.95, 0.5, x + 0.95, 3.));
     const auto [least, most] = outer_widths(generate_tango_walls(union_ex(parts), params), 15., 25.);
     CHECK(double(most - least) > 0.2 * double(params.outer.nominal));
+}
+
+TEST_CASE("Fixed Tango outer walls are nominal wherever two of them fit", "[TangoWalls]")
+{
+    // From just enough room for two outer walls to room for the widest inner ones.
+    TangoWallsParams params = default_params();
+    params.outer_wall_width = TangoOuterWallWidth::Fixed;
+    const size_t wall_count = GENERATE(1, 2, 3);
+    CAPTURE(wall_count);
+    params.wall_count = wall_count;
+    const double     thinnest = 2. * unscaled(params.outer.nominal) + 0.02;
+    const ExPolygons wedge{ ExPolygon(Polygon({ Point::new_scale(0., 0.), Point::new_scale(40., 0.), Point::new_scale(40., 3.5), Point::new_scale(0., thinnest) })) };
+    const TangoWalls walls    = generate_tango_walls(wedge, params);
+    const auto [least, most]  = outer_widths(walls, 0., 40.);
+    CHECK(double(least) > 0.98 * double(params.outer.nominal));
+    CHECK(double(most) < 1.02 * double(params.outer.nominal));
+    CHECK((walls.walls.size() == 1) == (wall_count == 1));
+}
+
+TEST_CASE("Fixed Tango outer walls adapt where two of them do not fit", "[TangoWalls]")
+{
+    TangoWallsParams params = default_params();
+    params.outer_wall_width = TangoOuterWallWidth::Fixed;
+    // One wide line, and two narrow walls.
+    const double share = GENERATE(1.4, 1.8);
+    CAPTURE(share);
+    const double     thickness = share * unscaled(params.outer.nominal);
+    const TangoWalls walls     = generate_tango_walls(rectangle(30., thickness), params);
+    REQUIRE(walls.walls.size() == 1);
+    REQUIRE(walls.walls[0].size() == 1);
+    const bool line = share < 1.5;
+    CHECK(walls.walls[0].front().is_closed != line);
+    const auto [least, most] = outer_widths(walls, -1., 31.);
+    CHECK_THAT(unscaled(most), WithinAbs(line ? thickness : 0.5 * thickness, 0.01));
 }
 
 TEST_CASE("Tango outer walls keep their width past a wider place with inner walls", "[TangoWalls]")

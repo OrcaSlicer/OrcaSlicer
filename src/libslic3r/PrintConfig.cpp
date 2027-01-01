@@ -852,6 +852,13 @@ static t_config_enum_values s_keys_map_TangoShortWalls{
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoShortWalls)
 
+static t_config_enum_values s_keys_map_TangoOuterWallWidth{
+    { "adaptive", int(TangoOuterWallWidth::Adaptive) },
+    { "steady",   int(TangoOuterWallWidth::Steady) },
+    { "fixed",    int(TangoOuterWallWidth::Fixed) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TangoOuterWallWidth)
+
 static t_config_enum_values s_keys_map_TangoWallCount{
     { "fewest",   int(TangoWallCount::Fewest) },
     { "balanced", int(TangoWallCount::Balanced) },
@@ -10250,13 +10257,25 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<TangoShortWalls>(TangoShortWalls::Combine));
 
-    def = this->add("tango_steady_outer_wall", coBool);
-    def->label = L("Steady outer wall");
+    def = this->add("tango_outer_wall_width", coEnum);
+    def->label = L("Outer wall width");
     def->category = L("Quality");
-    def->tooltip = L("Where a thin part changes for a short way, as at a rib, the outer wall keeps its width and the inner walls adapt. This avoids bands on the surface, but can leave tiny gaps inside the part.\n\n"
-                     "Turn it off to let the outer wall change its width wherever that closes a gap.");
+    def->tooltip = L("How much the outer wall may change its width in thin parts. Parts too thin for two outer walls side by side always adapt.\n\n"
+                     "Adaptive: It changes wherever that closes a gap.\n\n"
+                     "Steady: Where a thin part changes for a short way, as at a rib, the outer wall keeps its width and the inner walls adapt. This avoids bands on the surface, but can leave tiny gaps inside the part.\n\n"
+                     "Fixed: It keeps its line width, and only the inner walls adapt. This gives the most even surface, but prints more gap infill and short lines, and leaves gaps too thin for gap infill open.");
+    def->enum_keys_map = &ConfigOptionEnum<TangoOuterWallWidth>::get_enum_values();
+    def->enum_values.push_back("adaptive");
+    def->enum_values.push_back("steady");
+    def->enum_values.push_back("fixed");
+    // TRN How the width of the outer wall behaves: see "Outer wall width".
+    def->enum_labels.push_back(L("Adaptive"));
+    // TRN How the width of the outer wall behaves: see "Outer wall width".
+    def->enum_labels.push_back(L("Steady"));
+    // TRN How the width of the outer wall behaves: see "Outer wall width".
+    def->enum_labels.push_back(L("Fixed"));
     def->mode = comExpert;
-    def->set_default_value(new ConfigOptionBool(true));
+    def->set_default_value(new ConfigOptionEnum<TangoOuterWallWidth>(TangoOuterWallWidth::Steady));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

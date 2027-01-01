@@ -2042,13 +2042,19 @@ TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &par
             sharing.open_from     = sharing.nominal_from = std::min(2. * sharing.nominal_depth + double(std::max(params.narrow_infill, params.max_gap)), sharing.pocket_to);
         }
         sharing.max_pocket_area = params.close_pockets ? params.min_infill_area : 0.;
-        sharing.steady = outer && params.steady_outer_wall;
+        sharing.steady = outer && params.outer_wall_width == TangoOuterWallWidth::Steady;
         if (sharing.steady)
             sharing.max_open_joint = open_joint * Slic3r::sqr(double(width.nominal));
 
         if (outer)
             view_length = 1.5 * sharing.room_from();
         sharing.view_length = view_length;
+        if (outer && params.outer_wall_width == TangoOuterWallWidth::Fixed) {
+            // All that two nominal walls leave is for the inner walls and gap fill.
+            sharing.width.max  = width.nominal;
+            sharing.open_from  = sharing.nominal_from = 2. * width.nominal;
+            sharing.widen_from = sharing.widen_to = sharing.pocket_to = sharing.line = 0.;
+        }
 
         const float        half_nominal = 0.5f * float(width.nominal);
         // Two walls closer than this do not fit side by side.
@@ -2056,7 +2062,7 @@ TangoWalls generate_walls(const ExPolygons &outline, const TangoWallsParams &par
         // Single lines go on where the outer walls end sharply. The gaps beside inner walls would be too thin to fill.
         const double       miter_limit  = outer ? 2. : corner_miter_limit;
         const ExPolygons   areas        = std::move(out.inner_area);
-        ExPolygons         walled       = outer ? parts_with_loops(areas, width) : areas;
+        ExPolygons         walled       = outer ? parts_with_loops(areas, params.outer) : areas;
         // A larger inner nozzle fills these with one line of gap fill.
         if (! outer && params.max_gap > 0 && params.inner.min > params.outer.nominal)
             walled.erase(std::remove_if(walled.begin(), walled.end(), [&width](const ExPolygon &area) { return suits_one_line(area, width); }), walled.end());

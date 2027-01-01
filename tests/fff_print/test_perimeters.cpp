@@ -74,7 +74,7 @@ void set_tango_limits(DynamicPrintConfig &config)
         { "tango_corner_walls",          "inner_walls" },
         { "tango_corner_infill_depth",   "600%" },
         { "tango_min_feature_size",      "33%" },
-        { "tango_steady_outer_wall",     true },
+        { "tango_outer_wall_width",      "steady" },
         { "initial_layer_min_bead_width", "85%" },
     });
 }
@@ -3360,10 +3360,10 @@ TEST_CASE("Tango rounds corners on its own by the depth of the infill behind the
     CHECK((inner > 24) == round);
 }
 
-TEST_CASE("Tango keeps the outer wall steady at ribs unless turned off", "[Perimeters]")
+TEST_CASE("Tango changes the width of the outer wall at ribs only if it may", "[Perimeters]")
 {
-    const bool steady = GENERATE(true, false);
-    CAPTURE(steady);
+    const std::string type = GENERATE("adaptive", "steady", "fixed");
+    CAPTURE(type);
     TriangleMesh plate = make_cube(40., 1.06, 2.);
     for (const float x : { 15.05f, 19.05f, 23.05f }) {
         TriangleMesh rib = make_cube(1.9, 2.5, 2.);
@@ -3376,18 +3376,27 @@ TEST_CASE("Tango keeps the outer wall steady at ribs unless turned off", "[Perim
         { "outer_wall_line_width",   0.42 },
         { "inner_wall_line_width",   0.45 },
         { "wall_loops",              2 },
-        { "tango_steady_outer_wall", steady },
+        { "tango_outer_wall_width",  type },
+        { "gap_infill_speed",        "50" },
     });
     Print print;
     init_and_process_print({ plate }, print, config);
     // How much the outer wall changes its width in all.
-    double change = 0.;
-    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+    double change = 0., widest = 0.;
+    bool   gap_fill = false;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions()) {
         for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
             if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity); loop != nullptr && loop->role() == erExternalPerimeter)
-                for (size_t i = 1; i < loop->paths.size(); ++i)
-                    change += std::abs(loop->paths[i].width - loop->paths[i - 1].width);
-    CHECK((change < 0.3) == steady);
+                for (size_t i = 0; i < loop->paths.size(); ++i) {
+                    change += i == 0 ? 0. : std::abs(loop->paths[i].width - loop->paths[i - 1].width);
+                    widest = std::max(widest, double(loop->paths[i].width));
+                }
+        for (const ExtrusionEntity *entity : region->thin_fills.flatten().entities)
+            gap_fill |= entity->role() == erGapFill;
+    }
+    CHECK((change < 0.3) == (type != "adaptive"));
+    CHECK((widest < 0.43) == (type == "fixed"));
+    CHECK(gap_fill == (type == "fixed"));
 }
 
 TEST_CASE("Tango closes the hole that round corners leave where bars cross", "[Perimeters]")

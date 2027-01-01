@@ -1348,7 +1348,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("initial_layer_min_bead_width", have_arachne || have_tango, -1, _L("Select the Arachne or Tango wall generator to use this setting."));
     for (auto el : {"tango_min_line_width", "tango_max_line_width", "tango_corner_type", "tango_corner_walls", "tango_fill_narrow_spaces",
         "tango_max_gap_fill_width", "tango_max_surface_gap_fill_width", "tango_small_areas", "tango_wall_count_preference",
-        "tango_min_inner_wall_length", "tango_short_inner_walls", "tango_min_feature_size", "tango_corner_infill_depth", "tango_steady_outer_wall"})
+        "tango_min_inner_wall_length", "tango_short_inner_walls", "tango_min_feature_size", "tango_corner_infill_depth", "tango_outer_wall_width"})
         toggle_line(el, have_tango, -1, _L("Select the Tango wall generator to use this setting."));
     toggle_field("tango_max_gap_fill_width", config->opt_enum<TangoNarrowSpaces>("tango_fill_narrow_spaces") == TangoNarrowSpaces::Walls, -1,
                  _L("Set \"Fill narrow spaces\" to Walls to use this setting."));

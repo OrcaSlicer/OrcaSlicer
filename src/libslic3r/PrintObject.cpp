@@ -1881,7 +1881,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "tango_corner_walls"
             || opt_key == "tango_corner_infill_depth"
             || opt_key == "tango_min_feature_size"
-            || opt_key == "tango_steady_outer_wall"
+            || opt_key == "tango_outer_wall_width"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"

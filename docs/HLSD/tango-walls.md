@@ -23,7 +23,7 @@ extrusions. Its settings:
 | `tango_wall_count_preference` | Whether the fewest inner walls fill a thin part, the most, or as many as keep them closest to their line width |
 | `tango_min_inner_wall_length` | The shortest inner wall, in mm or as a percentage of the nozzle diameter of the inner walls, that prints on its own beside a longer one |
 | `tango_short_inner_walls` | Whether the shorter ones are combined with a longer one or removed |
-| `tango_steady_outer_wall` | Whether the outer wall keeps its width where the thickness of a part changes for a short way |
+| `tango_outer_wall_width` | Whether the outer wall changes its width wherever that closes a gap, keeps it where the thickness of a part changes for a short way, or always keeps its line width |
 
 `TangoWalls.cpp` holds the geometry: `generate_tango_walls()` takes an outline and returns the walls, the area
 inside them and the gaps that are left. `shape_inner_corners()` can round their corners, `join_short_walls()` makes
@@ -66,8 +66,13 @@ walls to make a difference. The outer walls of a part with no room for others fi
   again and again, with the outer wall wide in between. If both the thinner and the thicker side make up a good share of
   what is within 5% of that thickness, they start at 7% less, but not below the minimum width of all walls
   (`start_inner_walls()`).
-- **Closing every gap instead.** With `tango_steady_outer_wall` off neither of these two rules applies, and the outer wall
-  also widens in a joint of thin parts where that closes a gap smaller than a fifth of a square line width.
+- **Closing every gap instead.** With `tango_outer_wall_width` at `adaptive` neither of these two rules applies, and the outer
+  wall also widens in a joint of thin parts where that closes a gap smaller than a fifth of a square line width.
+- **An outer wall of one width.** An extruder takes a while to follow a change of the flow, which can show on the surface.
+  With `fixed` the outer wall is nominal wherever two of them fit side by side, and what they leave goes to the inner
+  walls, or to gap infill where those do not fit. That may be thinner than the minimum width here, as with Classic, or
+  the slits between the outer walls would stay open. None of the rules above for the outer wall applies. Parts too thin for
+  two nominal outer walls get narrower ones or a single line as usual, as they would lose their shape otherwise.
 - **A loop runs on through a short narrow strip.** Where the strip left for two inner walls is up to 20% narrower than
   their minimum for a short way, as at the base of a rib, they overlap a little there. Otherwise the loop would end before
   it, and the strip would get a small loop of its own.

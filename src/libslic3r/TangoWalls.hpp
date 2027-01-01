@@ -40,8 +40,8 @@ struct TangoWallsParams
     coord_t infill_overlap = 0;
     // How many walls fill a thin part.
     TangoWallCount wall_count_preference = TangoWallCount::Fewest;
-    // Whether the outer wall keeps its width where the thickness changes for a short way.
-    bool    steady_outer_wall = true;
+    // How much the outer wall may change its width.
+    TangoOuterWallWidth outer_wall_width = TangoOuterWallWidth::Steady;
 };
 
 struct TangoWalls

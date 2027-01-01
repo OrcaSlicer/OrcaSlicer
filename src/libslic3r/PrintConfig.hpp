@@ -580,6 +580,16 @@ enum class TangoSmallAreas
     Walls
 };
 
+// How much the width of outer Tango walls may change in parts with room for two of them.
+enum class TangoOuterWallWidth
+{
+    Adaptive,
+    // The same past short changes of the thickness.
+    Steady,
+    // Always nominal.
+    Fixed
+};
+
 // What happens to the inner Tango walls that are too short to print on their own.
 enum class TangoShortWalls
 {
@@ -998,6 +1008,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoNarrowSpaces)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoSmallAreas)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoShortWalls)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoOuterWallWidth)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoWallCount)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerWalls)
@@ -1612,7 +1623,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<TangoCornerType>, tango_corner_type))
     ((ConfigOptionEnum<TangoCornerWalls>, tango_corner_walls))
     ((ConfigOptionPercent,            tango_corner_infill_depth))
-    ((ConfigOptionBool,               tango_steady_outer_wall))
+    ((ConfigOptionEnum<TangoOuterWallWidth>, tango_outer_wall_width))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionBool,               wall_sharp_inner_corners))
