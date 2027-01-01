@@ -1,5 +1,6 @@
 #include "MeshStretch.hpp"
 
+#include "Point.hpp"
 #include "TriangleMesh.hpp"
 
 #include <algorithm>
