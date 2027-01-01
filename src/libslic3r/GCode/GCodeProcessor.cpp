@@ -2697,6 +2697,7 @@ void GCodeProcessorResult::reset() {
     wrapping_exclude_area = Pointfs();
     //BBS: add toolpath_outside
     toolpath_outside = false;
+    gcode_post_processed = false;
     exclusion_volume_path_checked = false;
     exclusion_volume_path_conflict = false;
     exclusion_volume_travel_conflict = false;

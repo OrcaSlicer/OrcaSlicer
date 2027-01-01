@@ -20999,7 +20999,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
                                              strategy & SaveStrategy::WithStatistics);
 
     // Orca: non-BBL G-code used to need a copy-based post-processing pass before packing it. Since the slice
-    // runs post-processing in place for every profile (#10814), skip that pass when the current slice already
+    // runs post-processing in place for every profile (#10814), skip that pass for the plates whose slice already
     // applied it, or the scripts and plugins would run twice on the same G-code.
     std::vector<std::string> pp_tmp_files;
     ScopeGuard remove_pp_tmp_files([&pp_tmp_files]() {
@@ -21011,14 +21011,13 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     // Backups (SkipStatic) don't pack G-code, so don't run user scripts for them.
     if ((strategy & SaveStrategy::WithGcode) && !(strategy & SaveStrategy::SkipStatic) &&
-        p->printer_technology == ptFFF && !wxGetApp().preset_bundle->is_bbl_vendor() &&
-        !background_process().is_gcode_post_processed()) {
+        p->printer_technology == ptFFF && !wxGetApp().preset_bundle->is_bbl_vendor()) {
         try {
             for (PlateData* pd : plate_data_list) {
                 if (pd == nullptr || pd->gcode_file.empty())
                     continue;
                 PartPlate* plate = p->partplate_list.get_plate(pd->plate_index);
-                if (plate == nullptr)
+                if (plate == nullptr || (plate->get_slice_result() != nullptr && plate->get_slice_result()->gcode_post_processed))
                     continue;
                 PrintBase* print = nullptr;
                 plate->get_print(&print, nullptr, nullptr);
