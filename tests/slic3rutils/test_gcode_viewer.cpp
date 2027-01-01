@@ -3,6 +3,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Machine.hpp"
@@ -50,6 +51,62 @@ TEST_CASE("The view menu and the default view preference offer one layer time vi
     EViewType restored = EViewType::FeatureType;
     REQUIRE(GCodeViewer::view_type_from_config_name("layer_time", restored));
     CHECK(restored == EViewType::LayerTime);
+}
+
+// The actual speeds and flows are an option of the Speed and the Flow view, which are one entry each of the legend's
+// menu and of the "Default view type" preference. MCP's view_set still names the actual values as views of their own.
+TEST_CASE("The view menu and the default view preference offer one speed and one flow view", "[GCodeViewer][Regression]")
+{
+    using Slic3r::GUI::GCodeViewer;
+    using libvgcode::EViewType;
+    struct Case { EViewType requested, actual; const char *name, *actual_name; };
+    const std::vector<EViewType> menu = GCodeViewer::view_type_menu(false);
+    const auto choices = GCodeViewer::default_view_type_choices();
+    const auto choice_count = [&choices](const std::string &name) {
+        return std::count_if(choices.begin(), choices.end(),
+                             [&name](const auto &choice) { return choice.first == name; });
+    };
+    const std::array<Case, 2> tests{{{EViewType::Speed, EViewType::ActualSpeed, "speed", "actual_speed"},
+                                     {EViewType::VolumetricFlowRate, EViewType::ActualVolumetricFlowRate,
+                                      "volumetric_flow_rate", "actual_volumetric_flow_rate"}}};
+    for (const Case &test : tests) {
+        CAPTURE(test.name);
+        CHECK(std::count(menu.begin(), menu.end(), test.requested) == 1);
+        CHECK(std::count(menu.begin(), menu.end(), test.actual) == 0);
+        CHECK(choice_count(test.name) == 1);
+        CHECK(choice_count(test.actual_name) == 0);
+        CHECK(GCodeViewer::menu_view_type(test.requested) == test.requested);
+        CHECK(GCodeViewer::menu_view_type(test.actual) == test.requested);
+
+        CHECK(GCodeViewer::view_type_to_config_name(test.actual) == test.actual_name);
+        EViewType restored = EViewType::FeatureType;
+        REQUIRE(GCodeViewer::view_type_from_config_name(test.actual_name, restored));
+        CHECK(restored == test.actual);
+    }
+    for (const EViewType type : menu)
+        CHECK(GCodeViewer::menu_view_type(type) == type);
+}
+
+// Picking Speed or Flow opens the values its "Show actual values" option was left on, off at first. Each view has its
+// own option, and a view without one opens as it is and saves nothing.
+TEST_CASE("The speed and the flow view each remember whether they show actual values", "[GCodeViewer][Regression]")
+{
+    using Slic3r::GUI::GCodeViewer;
+    using libvgcode::EViewType;
+    Slic3r::AppConfig config;
+    const auto check_opened = [&config](EViewType speed, EViewType flow) {
+        CHECK(GCodeViewer::saved_view_type(EViewType::Speed, config) == speed);
+        CHECK(GCodeViewer::saved_view_type(EViewType::VolumetricFlowRate, config) == flow);
+        CHECK(GCodeViewer::saved_view_type(EViewType::FanSpeed, config) == EViewType::FanSpeed);
+    };
+    check_opened(EViewType::Speed, EViewType::VolumetricFlowRate);
+    GCodeViewer::save_actual_values_option(EViewType::ActualSpeed, config);
+    check_opened(EViewType::ActualSpeed, EViewType::VolumetricFlowRate);
+    GCodeViewer::save_actual_values_option(EViewType::ActualVolumetricFlowRate, config);
+    GCodeViewer::save_actual_values_option(EViewType::Speed, config);
+    check_opened(EViewType::Speed, EViewType::ActualVolumetricFlowRate);
+    GCodeViewer::save_actual_values_option(EViewType::FanSpeed, config);
+    check_opened(EViewType::Speed, EViewType::ActualVolumetricFlowRate);
 }
 
 // The menu offers the Overhang view only for G-code with overhang metadata. Without it, the fallback the preview
@@ -356,6 +413,17 @@ TEST_CASE("Plate statistics expose the overhang range only with metadata", "[Mcp
         CHECK(std::count(types.begin(), types.end(), EViewType::LayerTime) == 1);
         CHECK(std::count(types.begin(), types.end(), EViewType::FeatureType) == 0);
     }
+}
+
+// The statistics give the ranges of the requested and of the actual values side by side, whichever the legend shows.
+TEST_CASE("Plate statistics expose the ranges of the requested and the actual speeds and flows",
+          "[Mcp][GCodeViewer][Regression]")
+{
+    using libvgcode::EViewType;
+    const auto types = Slic3r::GUI::GCodeViewer::range_view_types(false);
+    for (const EViewType type : {EViewType::Speed, EViewType::ActualSpeed, EViewType::VolumetricFlowRate,
+                                 EViewType::ActualVolumetricFlowRate})
+        CHECK(std::count(types.begin(), types.end(), type) == 1);
 }
 
 TEST_CASE("Overhang angles keep the commanded width through acceleration", "[GCodeViewer][Overhang][Regression]")

@@ -151,6 +151,48 @@ TEST_CASE("A saved layer time view keeps its scale as an option of the one layer
     CHECK(reloaded.get_bool("preview_layer_time_logarithmic") == test.logarithmic);
 }
 
+// The views of the actual speed and flow of the G-code preview became an option of the Speed and the Flow view. A saved
+// one opens that view with its option on. A default view of the requested values keeps them, whatever the last used one
+// showed. The names of the merged views leave a saved option alone.
+TEST_CASE("A saved view of actual values opens the merged view with its option on", "[AppConfig][Regression]")
+{
+    struct Case
+    {
+        std::string default_view, last_view, speed_option, expected_default, expected_last;
+        bool        speed, flow;
+    };
+    const Case test = GENERATE(
+        Case{"actual_speed", "", "", "speed", "", true, false},
+        Case{"actual_volumetric_flow_rate", "", "", "volumetric_flow_rate", "", false, true},
+        Case{"last", "actual_speed", "", "last", "speed", true, false},
+        Case{"auto", "actual_speed", "", "auto", "speed", true, false},
+        Case{"last", "actual_volumetric_flow_rate", "", "last", "volumetric_flow_rate", false, true},
+        Case{"actual_speed", "actual_volumetric_flow_rate", "", "speed", "volumetric_flow_rate", true, true},
+        Case{"actual_speed", "speed", "", "speed", "speed", true, false},
+        Case{"speed", "actual_speed", "", "speed", "speed", false, false},
+        Case{"actual_speed", "", "false", "speed", "", true, false},
+        Case{"last", "speed", "true", "last", "speed", true, false},
+        Case{"speed", "volumetric_flow_rate", "", "speed", "volumetric_flow_rate", false, false});
+    CAPTURE(test.default_view, test.last_view, test.speed_option);
+    ScopedDataDir data_dir("actual-values-view");
+    save_main_thread_id();
+    AppConfig config;
+    config.set("preview_default_view_type", test.default_view);
+    if (!test.last_view.empty())
+        config.set("preview_last_view_type", test.last_view);
+    if (!test.speed_option.empty())
+        config.set("preview_actual_speed", test.speed_option);
+    config.save();
+
+    // loading runs the defaults twice, before and after it reads the file
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.get("preview_default_view_type") == test.expected_default);
+    CHECK(reloaded.get("preview_last_view_type") == test.expected_last);
+    CHECK(reloaded.get_bool("preview_actual_speed") == test.speed);
+    CHECK(reloaded.get_bool("preview_actual_flow") == test.flow);
+}
+
 TEST_CASE("AppConfig network version helpers", "[AppConfig]") {
     AppConfig config;
 

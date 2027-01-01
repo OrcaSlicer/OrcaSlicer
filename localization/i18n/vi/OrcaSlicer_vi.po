@@ -6755,9 +6755,6 @@ msgstr "Độ rộng đường"
 msgid "Overhang"
 msgstr "Phần nhô"
 
-msgid "Actual Speed"
-msgstr "Tốc độ thực tế"
-
 msgid "Acceleration"
 msgstr "Gia tốc"
 
@@ -6769,9 +6766,6 @@ msgstr "Tốc độ quạt"
 
 msgid "Flow"
 msgstr "Lưu lượng"
-
-msgid "Actual Flow"
-msgstr "Lưu lượng thực tế"
 
 msgid "Tool"
 msgstr "Công cụ"
@@ -40403,3 +40397,19 @@ msgstr "Phân bố màu trên các giá trị nhỏ để phần nhô nhẹ dễ
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
 msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
 msgstr "Phân bố màu trên các giá trị nhỏ để các lớp in nhanh dễ nhận thấy hơn, còn các lớp in chậm dùng chung các màu cuối."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Hiển thị giá trị thực tế"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Bật: các giá trị mà máy in được ước tính sẽ đạt được trong giới hạn tốc độ, gia tốc và jerk của máy.\n"
+"Tắt: các giá trị mà G-code yêu cầu."

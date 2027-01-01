@@ -1051,14 +1051,17 @@ set as it is):
   by `view_set`, unless the Preview shows a belt printer's G-code; `idex_toolhead`, the View menu's Show IDEX/IQEX Toolhead, is an app setting that only an IDEX or
   IQEX printer's Preview draws. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
   it picks is also saved as the "Last used" preview default (`preview_last_view_type`), and before a slice it only
-  sets the type the next toolpaths show. `overhang` is the exception: the legend offers that view only for G-code with
+  sets the type the next toolpaths show. `actual_speed` and `actual_volumetric_flow_rate` are the Speed and Flow views
+  with their "Show actual values" option on, `speed` and `volumetric_flow_rate` with it off; a pick saves the option
+  too (`preview_actual_speed`, `preview_actual_flow`), and `view.ranges` holds the ranges of both. `overhang` is the
+  exception: the legend offers that view only for G-code with
   overhang metadata, so it is refused unless the Preview holds the current plate's toolpaths and they carry it: also
   before a slice, while the Preview still holds another plate's, and in a call whose `tab` or `canvas` opens the
   Preview before it holds them, as it loads them only after the call. Every legend key and the time mode are
   checked before anything changes, and a row the print lacks is ignored, so a caller can hide everything but one
   feature by naming rows from the whole list. For files with overhang metadata, `plate_slice_stats` includes
   `view.ranges.overhang` in the selected units, [0, 90] for degrees or [0, 100] for percent. No `view_set` argument
-  sets a view's own options: the logarithmic scale of the Overhang and Layer Time views, and the Overhang view's
+  sets a view's other options: the logarithmic scale of the Overhang and Layer Time views, and the Overhang view's
   units and Hide supports, which keeps supports out of that view even while their `legend` rows are on.
 - **Scripts.** `script_run` returns at most 256 KiB of output. A `result` that is not JSON makes code sent as text
   `raised`; in a file run, where a standalone script may well have a variable of that name, it is no result, and the

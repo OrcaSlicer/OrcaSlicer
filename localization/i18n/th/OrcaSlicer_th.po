@@ -6456,9 +6456,6 @@ msgstr "ความกว้างเส้น"
 msgid "Overhang"
 msgstr "ส่วนยื่น"
 
-msgid "Actual Speed"
-msgstr "ความเร็วจริง"
-
 msgid "Acceleration"
 msgstr "ความเร่ง"
 
@@ -6470,9 +6467,6 @@ msgstr "ความเร็วพัดลม"
 
 msgid "Flow"
 msgstr "อัตราการไหล"
-
-msgid "Actual Flow"
-msgstr "อัตราการไหลจริง"
 
 msgid "Tool"
 msgstr "เครื่องมือ"
@@ -39459,3 +39453,19 @@ msgstr "กระจายสีให้ครอบคลุมค่าต่
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
 msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
 msgstr "กระจายสีให้ครอบคลุมค่าต่ำๆ เพื่อให้เห็นเลเยอร์ที่พิมพ์เร็วชัดเจนขึ้น เลเยอร์ที่พิมพ์ช้าจะใช้สีช่วงท้ายร่วมกัน"
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "แสดงค่าจริง"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"เปิด: ค่าที่ประเมินว่าเครื่องพิมพ์ทำได้ภายในขีดจำกัดความเร็ว ความเร่ง และเจิร์กของเครื่อง\n"
+"ปิด: ค่าที่กำหนดไว้ใน G-code"

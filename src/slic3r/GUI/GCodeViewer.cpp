@@ -165,8 +165,6 @@ static const char* view_type_msgid(libvgcode::EViewType view_type)
         return L("Overhang");
     else if (view_type == libvgcode::EViewType::Speed)
         return L("Speed");
-    else if (view_type == libvgcode::EViewType::ActualSpeed)
-        return L("Actual Speed");
     else if (view_type == libvgcode::EViewType::Acceleration)
         return L("Acceleration");
     else if (view_type == libvgcode::EViewType::Jerk)
@@ -177,8 +175,6 @@ static const char* view_type_msgid(libvgcode::EViewType view_type)
         return L("Temperature");
     else if (view_type == libvgcode::EViewType::VolumetricFlowRate)
         return L("Flow");
-    else if (view_type == libvgcode::EViewType::ActualVolumetricFlowRate)
-        return L("Actual Flow");
     else if (view_type == libvgcode::EViewType::Tool)
         return L("Tool");
     else if (view_type == libvgcode::EViewType::ColorPrint)
@@ -198,7 +194,8 @@ static std::string get_view_type_string(libvgcode::EViewType view_type)
 }
 
 // ORCA: Stable, locale independent names used to persist a view type in the application config.
-// Keep these in sync with the entries of libvgcode::EViewType exposed in the preview combo box.
+// Keep these in sync with the entries of libvgcode::EViewType exposed in the preview combo box. The actual speed and
+// flow are options of its Speed and Flow; MCP's view_set picks them by these names.
 static const std::vector<std::pair<std::string, libvgcode::EViewType>>& view_type_config_map()
 {
     static const std::vector<std::pair<std::string, libvgcode::EViewType>> map = {
@@ -220,6 +217,29 @@ static const std::vector<std::pair<std::string, libvgcode::EViewType>>& view_typ
         { "pressure_advance",             libvgcode::EViewType::PressureAdvance },
     };
     return map;
+}
+
+// Orca: A view of the menu whose legend has the "Show actual values" option: the type of the values the G-code asks
+// for, which stands in the menu, the type of the ones the printer is estimated to reach, and where the option is saved.
+struct ActualValuesView
+{
+    libvgcode::EViewType requested;
+    libvgcode::EViewType actual;
+    const char*          option_key;
+};
+
+// The view with the option that shows `type`, or null.
+static const ActualValuesView* actual_values_view(libvgcode::EViewType type)
+{
+    static constexpr ActualValuesView views[] = {
+        { libvgcode::EViewType::Speed, libvgcode::EViewType::ActualSpeed, "preview_actual_speed" },
+        { libvgcode::EViewType::VolumetricFlowRate, libvgcode::EViewType::ActualVolumetricFlowRate,
+          "preview_actual_flow" },
+    };
+    for (const ActualValuesView& view : views)
+        if (type == view.requested || type == view.actual)
+            return &view;
+    return nullptr;
 }
 
 // ORCA: the view type showing the value a calibration varies, when the preview has one.
@@ -550,8 +570,11 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                     sprintf(detail_buf, _u8L("Overhang: %s").c_str(), NA_CSTR);
                 break;
             case libvgcode::EViewType::VolumetricFlowRate:
+            case libvgcode::EViewType::ActualVolumetricFlowRate:
                 if (is_extrusion)
-                    sprintf(detail_buf, "%s%.2f", _u8L("Flow: ").c_str(), vertex.volumetric_rate());
+                    sprintf(detail_buf, "%s%.2f", _u8L("Flow: ").c_str(),
+                            view_type == libvgcode::EViewType::VolumetricFlowRate ? vertex.volumetric_rate() :
+                                                                                    vertex.actual_volumetric_rate());
                 else
                     sprintf(detail_buf, "%s%s", _u8L("Flow: ").c_str(), NA_CSTR);
                 break;
@@ -1487,8 +1510,27 @@ std::vector<std::pair<std::string, std::string>> GCodeViewer::default_view_type_
         { "last", L("Last used") },
     };
     for (const auto& [name, type] : view_type_config_map())
-        choices.push_back({ name, view_type_msgid(type) });
+        if (menu_view_type(type) == type)
+            choices.push_back({ name, view_type_msgid(type) });
     return choices;
+}
+
+libvgcode::EViewType GCodeViewer::menu_view_type(libvgcode::EViewType type)
+{
+    const ActualValuesView* view = actual_values_view(type);
+    return view != nullptr ? view->requested : type;
+}
+
+libvgcode::EViewType GCodeViewer::saved_view_type(libvgcode::EViewType type, const AppConfig& config)
+{
+    const ActualValuesView* view = actual_values_view(type);
+    return view != nullptr && config.get_bool(view->option_key) ? view->actual : type;
+}
+
+void GCodeViewer::save_actual_values_option(libvgcode::EViewType type, AppConfig& config)
+{
+    if (const ActualValuesView* view = actual_values_view(type))
+        config.set_bool(view->option_key, type == view->actual);
 }
 
 std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_metadata)
@@ -1499,7 +1541,6 @@ std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_
         libvgcode::EViewType::FeatureType,
         libvgcode::EViewType::ColorPrint,
         libvgcode::EViewType::Speed,
-        libvgcode::EViewType::ActualSpeed,
         libvgcode::EViewType::Acceleration,
         libvgcode::EViewType::Jerk,
         libvgcode::EViewType::Height,
@@ -1510,7 +1551,6 @@ std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_
         items.push_back(libvgcode::EViewType::Overhang);
     items.insert(items.end(), {
         libvgcode::EViewType::VolumetricFlowRate,
-        libvgcode::EViewType::ActualVolumetricFlowRate,
         libvgcode::EViewType::LayerTime,
         libvgcode::EViewType::FanSpeed,
         libvgcode::EViewType::Temperature,
@@ -1520,11 +1560,12 @@ std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_
     return items;
 }
 
-// Numeric legend ranges in plate_slice_stats.
+// Numeric legend ranges in plate_slice_stats: those of the actual values too, whichever ones the legend shows.
 std::vector<libvgcode::EViewType> GCodeViewer::range_view_types(bool has_overhang_metadata)
 {
     using libvgcode::EViewType;
     auto types = view_type_menu(has_overhang_metadata);
+    types.insert(types.end(), { EViewType::ActualSpeed, EViewType::ActualVolumetricFlowRate });
     types.erase(std::remove_if(types.begin(), types.end(), [](EViewType type) {
         return type == EViewType::Summary || type == EViewType::FeatureType || type == EViewType::ColorPrint;
     }), types.end());
@@ -1538,7 +1579,7 @@ libvgcode::EViewType GCodeViewer::available_view_type(libvgcode::EViewType type,
 
 void GCodeViewer::select_view_type(libvgcode::EViewType type)
 {
-    auto it = std::find(view_type_items.begin(), view_type_items.end(), type);
+    auto it = std::find(view_type_items.begin(), view_type_items.end(), menu_view_type(type));
     m_view_type_sel = (it != view_type_items.end()) ? static_cast<int>(std::distance(view_type_items.begin(), it)) : 0;
     set_view_type(type);
 }
@@ -1549,9 +1590,10 @@ void GCodeViewer::pick_view_type(libvgcode::EViewType type)
     select_view_type(type);
     reset_visible(type);
     // ORCA: remember the pick so the "Last used" preview default can restore it
-    const std::string view_type_name = view_type_to_config_name(type);
+    const std::string view_type_name = view_type_to_config_name(menu_view_type(type));
     if (!view_type_name.empty())
         wxGetApp().app_config->set("preview_last_view_type", view_type_name);
+    save_actual_values_option(type, *wxGetApp().app_config);
     update_moves_slider();
 #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
     wxGetApp().imgui()->set_requires_extra_frame();
@@ -1589,7 +1631,7 @@ void GCodeViewer::set_time_mode(libvgcode::ETimeMode mode)
 // ORCA: Pick the view type the preview opens with, following the "preview_default_view_type" preference:
 // a fixed view type, the one the user picked last ("last"), or the automatic choice ("auto", the default)
 // which shows Filament for multi material prints and Line Type for single material ones.
-// A calibration's view, when given, takes precedence over the preference.
+// A calibration's view, when given, takes precedence over the preference and shows the values the G-code asks for.
 // The default is only (re)applied when it actually changes, so a view type picked by hand survives a reslice.
 void GCodeViewer::apply_default_view_type(std::optional<libvgcode::EViewType> calibration_view)
 {
@@ -1611,6 +1653,8 @@ void GCodeViewer::apply_default_view_type(std::optional<libvgcode::EViewType> ca
         type = multi_material ? libvgcode::EViewType::ColorPrint : libvgcode::EViewType::FeatureType;
         key = multi_material ? "auto_multi_material" : "auto_single_material";
     }
+    if (!calibration_view)
+        type = saved_view_type(type, *wxGetApp().app_config);
 
     // A saved overhang preference is available only for G-code carrying its metadata.
     // Distinguish the fallback so the preference is applied again when metadata becomes available.
@@ -5630,7 +5674,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         for (int i = 0; i < view_type_items_str.size(); i++) {
             const bool is_selected = (m_view_type_sel == i);
             if (ImGui::BBLSelectable(view_type_items_str[i].c_str(), is_selected))
-                pick_view_type(view_type_items[i]);
+                pick_view_type(saved_view_type(view_type_items[i], *wxGetApp().app_config));
             if (is_selected) {
                 ImGui::SetItemDefaultFocus();
             }
@@ -6013,6 +6057,26 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             imgui.tooltip(tooltip, ImGui::GetFontSize() * 20.0f);
     };
 
+    // Orca: The option of the Speed and the Flow view that switches between the two types of the view. Remembered for
+    // each view, as it can be the one the preview opens with.
+    const auto append_actual_values_option = [this, curr_view_type, &append_view_option]() {
+        const ActualValuesView* view = actual_values_view(curr_view_type);
+        if (view == nullptr)
+            return;
+        // TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+        // reach instead of the ones the G-code asks for.
+        append_view_option(_u8L("Show actual values"), curr_view_type == view->actual,
+            [this, view](bool on) {
+                const libvgcode::EViewType type = on ? view->actual : view->requested;
+                set_view_type(type);
+                save_actual_values_option(type, *get_app_config());
+            },
+            // TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+            // are speeds in one view and volumetric flow rates in the other.
+            _u8L("On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+                 "Off: the values the G-code asks for."));
+    };
+
     const libvgcode::EViewType new_view_type = curr_view_type;
 
     // extrusion paths section -> items
@@ -6102,35 +6166,20 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::PopStyleVar(1);
         break;
     }
-    case libvgcode::EViewType::Speed:       {
-        append_range(m_viewer.get_color_range(libvgcode::EViewType::Speed), 0);
+    case libvgcode::EViewType::Speed:
+    case libvgcode::EViewType::ActualSpeed:
+    {
+        append_range(m_viewer.get_color_range(curr_view_type), 0);
         ImGui::Spacing();
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();
-        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Travel")}}, { _u8L("Display"), {""}} }, icon_size);
-        append_headers({ {_u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1]} });
-        const bool travel_visible = m_viewer.is_option_visible(libvgcode::EOptionType::Travels);
+        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Show actual values"), _u8L("Travel") } },
+            { _u8L("Display"), { "" } } }, icon_size);
+        append_headers({ { _u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1] } });
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
-        append_item(EItemType::None, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), { {_u8L("Travel"), offsets[0] }}, true, predictable_icon_pos/*ORCA checkbox_pos*/, travel_visible, [this]() {
-            toggle_option_visibility(libvgcode::EOptionType::Travels);
-            // refresh(*m_gcode_result, wxGetApp().plater()->get_extruder_colors_from_plater_config(m_gcode_result));
-            });
-        ImGui::PopStyleVar(1);
-        break;
-    }
-    case libvgcode::EViewType::ActualSpeed: {
-        append_range(m_viewer.get_color_range(libvgcode::EViewType::ActualSpeed), 0);
-        ImGui::Spacing();
-        ImGui::Dummy({ window_padding, window_padding });
-        ImGui::SameLine();
-        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Travel")}}, { _u8L("Display"), {""}} }, icon_size);
-        append_headers({ {_u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1]} });
-        const bool travel_visible = m_viewer.is_option_visible(libvgcode::EOptionType::Travels);
-        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
-        append_item(EItemType::None, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), { {_u8L("Travel"), offsets[0] }}, true, predictable_icon_pos/*ORCA checkbox_pos*/, travel_visible, [this]() {
-            toggle_option_visibility(libvgcode::EOptionType::Travels);
-            // refresh(*m_gcode_result, wxGetApp().plater()->get_extruder_colors_from_plater_config(m_gcode_result));
-            });
+        append_actual_values_option();
+        append_view_option(_u8L("Travel"), m_viewer.is_option_visible(libvgcode::EOptionType::Travels),
+            [this](bool) { toggle_option_visibility(libvgcode::EOptionType::Travels); });
         ImGui::PopStyleVar(1);
         break;
     }
@@ -6190,8 +6239,21 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::PopStyleVar(1);
         break;
     }
-    case libvgcode::EViewType::VolumetricFlowRate:       { append_range(m_viewer.get_color_range(libvgcode::EViewType::VolumetricFlowRate), 2); break; }
-    case libvgcode::EViewType::ActualVolumetricFlowRate: { append_range(m_viewer.get_color_range(libvgcode::EViewType::ActualVolumetricFlowRate), 2); break; }
+    case libvgcode::EViewType::VolumetricFlowRate:
+    case libvgcode::EViewType::ActualVolumetricFlowRate:
+    {
+        append_range(m_viewer.get_color_range(curr_view_type), 2);
+        ImGui::Spacing();
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Show actual values") } },
+            { _u8L("Display"), { "" } } }, icon_size);
+        append_headers({ { _u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1] } });
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 3.f));
+        append_actual_values_option();
+        ImGui::PopStyleVar(1);
+        break;
+    }
     case libvgcode::EViewType::Tool:
     {
         // shows only extruders actually used

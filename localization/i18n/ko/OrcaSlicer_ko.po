@@ -6505,9 +6505,6 @@ msgstr "선 너비"
 msgid "Overhang"
 msgstr "오버행"
 
-msgid "Actual Speed"
-msgstr "실제 속도"
-
 msgid "Acceleration"
 msgstr "가속도"
 
@@ -6519,9 +6516,6 @@ msgstr "팬 속도"
 
 msgid "Flow"
 msgstr "압출량"
-
-msgid "Actual Flow"
-msgstr "실제 흐름"
 
 msgid "Tool"
 msgstr "툴"
@@ -39957,3 +39951,19 @@ msgstr "작은 값에 더 많은 색상을 배분하여 약한 오버행이 잘 
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
 msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
 msgstr "작은 값에 더 많은 색상을 배분하여 빠른 레이어가 잘 드러나게 하고, 느린 레이어에는 마지막 색상들을 공통으로 사용합니다."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "실제 값 표시"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"켜기: 프린터가 속도, 가속도 및 Jerk 제한 내에서 도달할 것으로 추정되는 값을 표시합니다.\n"
+"끄기: G-code에서 지정한 값을 표시합니다."

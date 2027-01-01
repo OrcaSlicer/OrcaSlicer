@@ -6350,9 +6350,6 @@ msgstr "Largeur de ligne"
 msgid "Overhang"
 msgstr "Surplomb"
 
-msgid "Actual Speed"
-msgstr "Vitesse réelle"
-
 msgid "Acceleration"
 msgstr "Accélération"
 
@@ -6364,9 +6361,6 @@ msgstr "Vitesse du ventilateur"
 
 msgid "Flow"
 msgstr "Débit"
-
-msgid "Actual Flow"
-msgstr "Débit réel"
 
 msgid "Tool"
 msgstr "Outil"
@@ -38663,3 +38657,19 @@ msgstr "Répartit les couleurs sur les petites valeurs pour faire ressortir les 
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
 msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
 msgstr "Répartit les couleurs sur les petites valeurs pour faire ressortir les couches rapides, tandis que les couches lentes se partagent les dernières couleurs."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Afficher les valeurs réelles"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Activé : les valeurs que l’imprimante devrait atteindre selon l’estimation, dans ses limites de vitesse, d’accélération et de jerk.\n"
+"Désactivé : les valeurs demandées par le G-code."

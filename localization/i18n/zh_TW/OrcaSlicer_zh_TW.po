@@ -6747,9 +6747,6 @@ msgstr "線寬"
 msgid "Overhang"
 msgstr "懸空"
 
-msgid "Actual Speed"
-msgstr "實際速度"
-
 msgid "Acceleration"
 msgstr "加速度"
 
@@ -6761,9 +6758,6 @@ msgstr "風扇速度"
 
 msgid "Flow"
 msgstr "流量"
-
-msgid "Actual Flow"
-msgstr "實際流量"
 
 msgid "Tool"
 msgstr "工具"
@@ -40775,3 +40769,19 @@ msgstr "將色彩分布在較小的數值區間，使輕微懸空更加明顯，
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
 msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
 msgstr "將色彩分布在較小的數值區間，使列印較快的層更加明顯，而較慢的層共用末端的色彩。"
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "顯示實際值"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"開啟：列印裝置在其速度、加速度和急衝速度限制內預計能達到的值。\n"
+"關閉：G-code 要求的值。"

@@ -6357,9 +6357,6 @@ msgstr "Çizgi Genişliği"
 msgid "Overhang"
 msgstr "Çıkıntı"
 
-msgid "Actual Speed"
-msgstr "Gerçek Hız"
-
 msgid "Acceleration"
 msgstr "Hızlanma"
 
@@ -6371,9 +6368,6 @@ msgstr "Fan Hızı"
 
 msgid "Flow"
 msgstr "Akış"
-
-msgid "Actual Flow"
-msgstr "Gerçek Akış"
 
 msgid "Tool"
 msgstr "Araç"
@@ -39538,3 +39532,19 @@ msgstr "Renkleri küçük değerler arasında yayarak hafif çıkıntıları bel
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Layer Time view.
 msgid "Spreads the colors over small values, so quick layers stand out, while slow ones share the last colors."
 msgstr "Renkleri küçük değerler arasında yayarak hızlı katmanları belirginleştirir, yavaş katmanlar ise son renkleri paylaşır."
+
+# AI Translated
+#. TRN G-code preview, an option of the Speed and Flow views: show the values the printer is estimated to
+#. reach instead of the ones the G-code asks for.
+msgid "Show actual values"
+msgstr "Gerçek değerleri göster"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show actual values" option of the Speed and Flow views. The values
+#. are speeds in one view and volumetric flow rates in the other.
+msgid ""
+"On: the values the printer is estimated to reach within its speed, acceleration and jerk limits.\n"
+"Off: the values the G-code asks for."
+msgstr ""
+"Açık: yazıcının hız, hızlanma ve sarsıntı sınırları içinde ulaşacağı tahmin edilen değerler.\n"
+"Kapalı: G-code'da istenen değerler."
