@@ -862,6 +862,10 @@ Action ledctrl(const PrinterState& state, const json& body)
     std::string gcode = *node == "chamber_light" ? light_gcode(state, on) : std::string();
     if (gcode.empty())
         return refuse("no light on " + *node);
+    // Klipper tells what became of a light it reports. Sent even if it reads so already, as an earlier command may be on its way.
+    const json* reading = member(&state.objects, light_object(state.available));
+    if (reading != nullptr && light_reading(*reading))
+        return run(std::move(gcode));
     // Also for a toggle macro, which would switch the light back.
     if (on == state.light_on)
         return act(Action::Kind::done);
@@ -1145,16 +1149,43 @@ bool is_light_name(const std::string& name)
     return low.find("light") != std::string::npos;
 }
 
-std::string light_gcode(const PrinterState& state, bool on)
+std::string light_object(const std::set<std::string>& available)
 {
-    const std::string value = on ? "1" : "0";
-    if (const std::string pin = find_light(state.available, "output_pin "); !pin.empty())
-        return "SET_PIN PIN=" + pin + " VALUE=" + value;
-    for (const std::string& object : state.available) {
+    if (const std::string pin = find_light(available, "output_pin "); !pin.empty())
+        return "output_pin " + pin;
+    for (const std::string& object : available) {
         const size_t prefix = object.rfind("led ", 0) == 0 ? 4 : object.rfind("neopixel ", 0) == 0 ? 9 : 0;
         const std::string name = object.substr(prefix);
         if (prefix != 0 && is_gcode_word(name) && is_light_name(name))
-            return "SET_LED LED=" + name + " RED=" + value + " GREEN=" + value + " BLUE=" + value + " WHITE=" + value;
+            return object;
+    }
+    return {};
+}
+
+std::optional<bool> light_reading(const json& object)
+{
+    if (const auto value = number(&object, "value"))
+        return *value > 0.;
+    // An LED tells the colour of each of its elements as [r, g, b, w].
+    const json* colors = member(&object, "color_data");
+    if (colors == nullptr || !colors->is_array())
+        return std::nullopt;
+    return std::any_of(colors->begin(), colors->end(), [](const json& element) {
+        return element.is_array() && std::any_of(element.begin(), element.end(), [](const json& channel) {
+                   return channel.is_number() && channel.get<double>() > 0.;
+               });
+    });
+}
+
+std::string light_gcode(const PrinterState& state, bool on)
+{
+    const std::string value = on ? "1" : "0";
+    if (const std::string object = light_object(state.available); !object.empty()) {
+        const size_t      space = object.find(' ');
+        const std::string name  = object.substr(space + 1);
+        if (object.compare(0, space, "output_pin") == 0)
+            return "SET_PIN PIN=" + name + " VALUE=" + value;
+        return "SET_LED LED=" + name + " RED=" + value + " GREEN=" + value + " BLUE=" + value + " WHITE=" + value;
     }
     // A printer may have a pair of macros (LIGHT_ON and LIGHT_OFF): the one for this direction, else a toggle.
     const std::string macro = find_light(state.available, "gcode_macro ", on ? 1 : -1);

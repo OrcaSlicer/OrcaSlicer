@@ -121,6 +121,10 @@ nlohmann::json version(const PrinterState&, const std::string& sequence_id = {})
 // Acknowledges a request; the reason goes only with a result other than 0.
 nlohmann::json reply(const nlohmann::json& request, int result, const std::string& reason = {});
 bool           is_light_name(const std::string& name);        // Whether a pin, LED or macro is named as a light
+// The pin or LED that light_gcode switches; empty when it runs a macro
+std::string    light_object(const std::set<std::string>& available);
+// Whether a pin's or LED's reading is lit; empty when it does not say
+std::optional<bool> light_reading(const nlohmann::json& object);
 std::string    light_gcode(const PrinterState&, bool on);     // Empty without a switchable light
 
 // What a request asks of the printer. Nothing is sent here.
@@ -140,7 +144,7 @@ struct Action {
     std::string         recover;
     std::string         reason;
     int                 refused_result = -4;    // The result when Klipper refuses the script
-    std::optional<bool> light_on;               // The light's state once the script ran
+    std::optional<bool> light_on;               // The light's state once the script ran, when Klipper does not report it
 };
 Action command(const PrinterState&, const nlohmann::json& request);
 bool   supports_command(const std::string& name);             // "print.set_fan": is it in the table

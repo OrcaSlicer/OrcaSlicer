@@ -144,18 +144,6 @@ public:
     // flip_vertical and rotation give the orientation. A webcam without a name has an empty one, for the Device tab to
     // number; one without a uid is known by its name, or by its position when it has neither.
     static std::vector<CameraInfo> parse_webcams(const nlohmann::json& webcams, const std::string& base_url);
-    // The most toolheads the status report lists
-    static constexpr int MAX_TOOLHEADS = DevAgentToolheads::MAX_TOOLHEADS;
-    // The cached extruder objects ("extruder", "extruder1", ...) by their index, in order, at most MAX_TOOLHEADS
-    static std::vector<std::pair<int, const nlohmann::json*>> collect_extruder_status(const nlohmann::json& status);
-    // The status report MachineObject parses, from the cached Moonraker objects
-    static nlohmann::json build_print_payload(const nlohmann::json&        status,
-                                              const std::set<std::string>& objects,
-                                              bool                         has_storage,
-                                              const std::string&           chamber_light  = {},
-                                              const std::string&           chamber_sensor = {},
-                                              MoonrakerToolSelectTracker*  tool_select    = nullptr,
-                                              std::optional<double>        estimated_time = std::nullopt);
     // A Klipper heater whose target temperature the Device tab sets
     struct DeviceHeater
     {
@@ -176,12 +164,6 @@ public:
     // The lowest target besides 0 that Klipper takes for a heater, from configfile's "settings": the higher of min_temp and
     // the target_min_temp of Qidi's Klipper, never below 0. 0 when they are not there.
     static int heater_min_target(const nlohmann::json& settings, const std::string& object);
-    // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
-    static int speed_percent_for_level(int level);
-    // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
-    // it, else the first temperature sensor, temperature fan or generic heater with "chamber" in its name; empty for none
-    static std::string find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred);
-    static int speed_level_for_factor(double speed_factor);
     // The URL of the largest thumbnail in a /server/files/metadata answer for a file in the gcodes root, or empty
     static std::string thumbnail_url(const nlohmann::json& metadata, const std::string& base_url, const std::string& filename);
     // Whether the agent takes this command ("print.set_filament_box_temp") at all, whatever the printer has.
@@ -348,11 +330,6 @@ protected:
     // A printer that accepts uploads without implementing the directory listing cannot
     // report free space, and must not be published as having no storage at all.
     virtual bool queries_free_space() const { return true; }
-    // The Klipper object (full name) the Device tab switches as the chamber light: an LED ("led chamber") or an output
-    // pin ("output_pin caselight"); empty for none
-    virtual std::string chamber_light() const { return {}; }
-    // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
-    virtual std::string chamber_sensor() const { return "temperature_sensor chamber"; }
     // The printer's cameras, read once per connection; an override must give up once `cancelled` returns true
     virtual std::vector<CameraInfo> fetch_cameras(const std::string&           base_url,
                                                   const std::string&           api_key,
@@ -404,8 +381,6 @@ protected:
     mutable std::recursive_mutex payload_mutex;
     // Merges Moonraker printer objects into the printer's state.
     void update_status_cache(const nlohmann::json& updates);
-    // The legacy status report; payload_mutex held
-    nlohmann::json build_print_payload_locked() const;
     // Starts reading the printed file's thumbnail on a task of its own when the file changed, or when a new job starts;
     // stream thread only
     void follow_job_thumbnail(const std::string& base_url, const std::string& api_key);
@@ -487,6 +462,8 @@ private:
     friend struct MoonrakerPrinterAgentTestAccess;
 
     int handle_request(const std::string& dev_id, const std::string& json_str);
+    // Reads the thumbnail URL and estimated print time of a file in the gcodes root into m_printer;
+    // false when its metadata could not be read
     bool fetch_job_thumbnail(const std::string& base_url, const std::string& filename, const std::string& api_key,
                              uint64_t generation);
 
@@ -578,7 +555,7 @@ private:
     // Ends a pull: when the printer answered or its filament was found, puts its version, model and state in the device
     // before the caller reads them there. Returns `found`. For the main thread, with no lock held.
     bool finish_pull(bool found);
-    // The printer objects to query and subscribe to, including agent-defined lights, sensors, heaters and filament objects
+    // The printer objects to query and subscribe to, including agent-defined heaters and filament objects
     std::set<std::string> selected_status_objects() const;
     // Capabilities with the agent's heater range; payload_mutex held
     nlohmann::json build_capabilities_locked() const;
@@ -641,26 +618,21 @@ private:
 
     bool filaments_changed = false; // a filament object changed and is not re-read yet; stream thread only
     uint64_t filaments_changed_seq = 0; // bumped with it, so a read in flight does not clear a newer change
-    // Reads the thumbnail URL and estimated print time of a file in the gcodes root into job_thumbnail_url and
-    // job_estimated_time; false when its metadata could not be read
     std::future<bool>  job_thumbnail_task;    // the read of job_thumbnail_pending, waited for when the stream ends
     std::string        job_thumbnail_pending; // stream thread only, as the six below
     uint64_t           job_thumbnail_pending_generation = 0;
     std::string        job_thumbnail_state;   // the print state the thumbnail was last followed at
     std::string        job_thumbnail_seen_file;
-    std::string        job_thumbnail_file;    // the file job_thumbnail_url is for
+    std::string        job_thumbnail_file;    // the file whose metadata m_printer has
     std::string        job_thumbnail_failed; // the file whose metadata read failed, tried again at job_thumbnail_retry
     std::chrono::steady_clock::time_point job_thumbnail_retry;
     std::atomic<uint64_t> job_thumbnail_generation{0}; // bumped when the job changes, dropping an in-flight read's result
-    std::string        job_thumbnail_url; // guarded by payload_mutex, as the one below
-    std::optional<double> job_estimated_time; // the printed file's estimated print time in seconds, from its metadata
 
     mutable std::mutex      camera_mutex;
     std::vector<CameraInfo> cameras;               // guarded by camera_mutex, as the two below
     int                     selected_camera_index = 0;
     std::string             selected_camera_uid;   // the user's choice, kept across connections
 
-    nlohmann::json     status_cache;
     mutable std::mutex lane_extruder_indices_mutex;
     std::vector<int>   lane_extruder_indices; // From the last lane_data read; empty when another source supplied the filaments
 
