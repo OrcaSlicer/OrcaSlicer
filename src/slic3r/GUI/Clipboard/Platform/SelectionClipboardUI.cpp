@@ -3,14 +3,15 @@
 #include "slic3r/GUI/Clipboard/Core/SelectionClipboardFilaments.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/SingleChoiceDialog.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <vector>
 
 #include <wx/arrstr.h>
-#include <wx/choicdlg.h>
 #include <wx/string.h>
 
 namespace Slic3r::GUI {
@@ -42,12 +43,15 @@ std::optional<std::map<int, int>> clipboard_filament_mapping(wxWindow* parent, c
         wxArrayString labels;
         for (const auto slot : choices)
             labels.Add(slot_label(slot, target_slots[slot]));
-        wxSingleChoiceDialog dialog(parent,
+        const auto same_slot = std::find(choices.begin(), choices.end(), from);
+        const int initial = same_slot == choices.end() ? 0 : static_cast<int>(same_slot - choices.begin());
+        SingleChoiceDialog dialog(
             wxString::Format(_L("Choose a target slot for copied filament %s."), slot_label(from, source[from])),
-            _L("Map copied filaments"), labels);
-        if (dialog.ShowModal() != wxID_OK || dialog.GetSelection() < 0)
+            _L("Map copied filaments"), labels, initial, parent);
+        const int selected = dialog.GetSingleChoiceIndex();
+        if (selected < 0)
             return {};
-        mapping.emplace(from, choices.at(dialog.GetSelection()));
+        mapping.emplace(from, choices.at(selected));
     }
     return mapping;
 }
