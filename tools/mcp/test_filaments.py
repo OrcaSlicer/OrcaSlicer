@@ -1009,6 +1009,33 @@ class FilamentsTest:
     def red_blue(colour):
         return int(colour[1:3], 16), int(colour[5:7], 16)
 
+    def mixed_purge_warning(self):
+        s = "mixed filament purge warning"
+        self.mixed_start(s)
+        self.run("filament_add_mixed", components=[1, 2], ratios=[50, 50])
+        self.cube("on_mix", 100)
+        self.run("settings_set", target="object", object=0, values={"extruder": 4})
+
+        def check(label, rack, count, warning):
+            self.idle()
+            expected = {"nozzle_diameter": "0.4", "handle_hotend_as_extruder": rack, "extruder_max_nozzle_count": count}
+            items = self.c.call("settings_get", type="printer", keys=list(expected), include_meta=False)["items"]
+            self.t.equal(f"{label} printer", {i["key"]: i["value"] for i in items}, expected)
+            self.mixed_is(label, "0,0,0,1", "4 = 1,2 @ 50,50")
+            self.t.equal(f"{label} cube", self.on("on_mix"), 4)
+            notes = self.c.call("app_state")["notifications"]
+            self.t.equal(label, any("frequent filament changes and flushing" in n["text"] for n in notes), warning)
+
+        check("single nozzle", "0", "1", True)
+        self.run("settings_set", type="printer", values={"extruder_max_nozzle_count": "7"})
+        check("rack disabled", "0", "7", True)
+        self.run("settings_set", type="printer", values={"handle_hotend_as_extruder": True})
+        check("seven-position rack", "1", "7", False)
+        self.run("settings_set", type="printer", values={"extruder_max_nozzle_count": "1"})
+        check("one hotend", "1", "1", True)
+        self.run("settings_set", type="printer", values={"handle_hotend_as_extruder": False})
+        check("single nozzle restored", "0", "1", True)
+
     def adding(self):
         s = "adding and reading"
         self.mixed_start(s)
@@ -1263,6 +1290,7 @@ class FilamentsTest:
                                ("filaments of objects and parts", self.objects_and_parts),
                                ("one slot merged into another", self.merged),
                                ("the project's own settings", self.project_settings),
+                               ("mixed filament purge warning", self.mixed_purge_warning),
                                ("adding and reading", self.adding), ("no preset of its own", self.no_preset),
                                ("changing a mix", self.changing), ("a gradient", self.gradient),
                                ("deleting or merging", self.deleting)]:
