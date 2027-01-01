@@ -157,6 +157,23 @@ static bool upload_abnormal_storage_allowed()
     return wxGetApp().app_config && wxGetApp().app_config->get("allow_abnormal_storage") == "true";
 }
 
+SendUploadStart start_selected_upload(IPrinterUploadSession* session, PrinterTransportContext& context,
+                                      bool upload_selected, const std::string& frozen_storage,
+                                      bool session_current, bool destination_available,
+                                      const std::string& path, const std::string& filename)
+{
+    if (!upload_selected)
+        return SendUploadStart::UseSendJob;
+    if (!session || !session_current)
+        return SendUploadStart::AbortedTargetChanged;
+    if (!frozen_storage.empty() && !destination_available)
+        return SendUploadStart::AbortedStorageUnavailable;
+    context.upload_storage = frozen_storage;
+    if (!session->prepare(context, path, filename))
+        return SendUploadStart::AbortedPrepareFailed;
+    return SendUploadStart::UploadStarted;
+}
+
 static bool upload_storage_available(const MachineObject* obj, const std::string& storage)
 {
     if (!obj || !obj->GetStorage())
@@ -260,7 +277,7 @@ void SendToPrinterDialog::apply_upload_storage_discovery(const PrinterUploadStor
     update_print_status_msg(wxEmptyString, false, true);
 }
 
-bool SendToPrinterDialog::selected_upload_storage_available(const MachineObject* obj, bool refresh_ui)
+bool SendToPrinterDialog::selected_upload_storage_available(const MachineObject* obj, const std::string& storage, bool refresh_ui)
 {
     if (!obj)
         return false;
@@ -271,7 +288,7 @@ bool SendToPrinterDialog::selected_upload_storage_available(const MachineObject*
         if (!availability[i])
             continue;
         any_available = true;
-        if (m_upload_storages[i] == m_selected_storage)
+        if (m_upload_storages[i] == storage)
             selected_available = true;
     }
     if (refresh_ui && availability != m_upload_storage_available)
@@ -960,6 +977,9 @@ void SendToPrinterDialog::prepare_mode()
     m_sending_dev_id.clear();
     m_sending_generation = 0;
     m_sending_agent.reset();
+    m_sending_storage.clear();
+    m_sending_epoch  = 0;
+    m_sending_upload = false;
     m_comboBox_printer->Enable();
     m_worker->wait_for_idle();
 
@@ -1128,9 +1148,15 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
         return;
     }
 
-    if (upload_directory.empty() && m_upload_session && m_upload_discovery == UploadDiscoveryState::Ready &&
-        !selected_upload_storage_available(obj_, true)) {
-        show_status(PrintDialogStatus::PrintStatusNoSdcard);
+    const std::string selected_storage = upload_directory.empty() ? m_selected_storage : std::string();
+    const bool upload_path_ready = upload_directory.empty() && m_upload_session &&
+                                   m_upload_discovery == UploadDiscoveryState::Ready;
+    if (upload_path_ready && !selected_upload_storage_available(obj_, selected_storage, true)) {
+        abort_sending_to_prepare(_L("Insert storage or free up space before sending to the printer."));
+        return;
+    }
+    if (!selected_storage.empty() && !upload_path_ready) {
+        abort_sending_to_prepare(ParseErrorCode(SendToPrinterDialog::ERROR_PIPE));
         return;
     }
 
@@ -1138,6 +1164,9 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
     m_sending_dev_id     = obj_->get_dev_id();
     m_sending_generation = obj_->connection_generation();
     m_sending_agent      = agent ? agent->get_printer_agent() : nullptr;
+    m_sending_storage    = selected_storage;
+    m_sending_epoch      = m_upload_epoch;
+    m_sending_upload     = upload_path_ready || !selected_storage.empty();
     show_status(PrintDialogStatus::PrintStatusSending);
 
     m_status_bar->reset();
@@ -1221,22 +1250,19 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
         const std::uint64_t                generation = obj_->connection_generation();
         const std::weak_ptr<IPrinterAgent> weak_agent = context.agent;
         const std::string                  dev_id     = context.dev_id;
-        const bool session_ready = m_upload_session && context.agent &&
-                                   m_upload_discovery == UploadDiscoveryState::Ready &&
-                                   m_upload_dev_id == dev_id && m_upload_agent.lock() == context.agent &&
-                                   m_upload_generation == generation &&
-                                   upload_target_is_current(dev_id, weak_agent, generation);
-        if (session_ready) {
-            if (!selected_upload_storage_available(obj_, true)) {
-                abort_sending_to_prepare(_L("Insert storage or free up space before sending to the printer."));
-                return;
-            }
-            if (!m_upload_storages.empty() &&
-                (m_selected_storage.empty() ||
-                 std::find(m_upload_storages.begin(), m_upload_storages.end(), m_selected_storage) == m_upload_storages.end()))
-                m_selected_storage = m_upload_storages.front();
-            context.upload_storage = m_selected_storage;
-            const std::uint64_t epoch = m_upload_epoch;
+        auto frozen_session_current = [&]() {
+            return m_upload_session && context.agent &&
+                   m_upload_discovery == UploadDiscoveryState::Ready &&
+                   m_upload_epoch == m_sending_epoch &&
+                   m_upload_dev_id == dev_id && m_upload_agent.lock() == context.agent &&
+                   m_upload_generation == generation &&
+                   upload_target_is_current(dev_id, weak_agent, generation);
+        };
+        const bool session_ready = m_sending_upload && frozen_session_current();
+        if (m_sending_upload) {
+            const bool destination_available = m_sending_storage.empty() ||
+                selected_upload_storage_available(obj_, m_sending_storage, true);
+            const std::uint64_t epoch = m_sending_epoch;
             context.upload_progress = [this, token = std::weak_ptr<int>(m_token), weak_agent, dev_id, epoch, generation](std::uint64_t sent, std::uint64_t total) {
                 if (token.expired())
                     return;
@@ -1257,11 +1283,21 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
             const std::string _3mf_path = wxGetApp().plater()->using_exported_file()
                                               ? wxGetApp().plater()->get_3mf_filename()
                                               : print_data._3mf_path.string();
-            if (m_upload_session->prepare(context, _3mf_path, project_name)) {
+            switch (start_selected_upload(m_upload_session.get(), context, m_sending_upload, m_sending_storage,
+                                          session_ready, destination_available, _3mf_path, project_name)) {
+            case SendUploadStart::UploadStarted:
                 update_print_status_msg(wxEmptyString, false, false);
-                bool cancelled = false;
-                wxString msg = _L("Sending...");
-                m_status_bar->update_status(msg, cancelled, 10, true);
+                {
+                    bool cancelled = false;
+                    wxString msg = _L("Sending...");
+                    m_status_bar->update_status(msg, cancelled, 10, true);
+                }
+                if (m_is_canceled)
+                    return;
+                if (!frozen_session_current()) {
+                    abort_sending_to_prepare(ParseErrorCode(SendToPrinterDialog::ERROR_PIPE));
+                    return;
+                }
                 m_upload_session->upload(PrinterUploadProgress{}, [this, token = std::weak_ptr<int>(m_token), weak_agent, dev_id, epoch, generation](PrinterUploadOutcome outcome) {
                     if (token.expired())
                         return;
@@ -1298,8 +1334,19 @@ void SendToPrinterDialog::on_ok(wxCommandEvent &event)
                 });
                 BOOST_LOG_TRIVIAL(info) << "send_job: send print job";
                 return;
+            case SendUploadStart::AbortedTargetChanged:
+                abort_sending_to_prepare(ParseErrorCode(SendToPrinterDialog::ERROR_PIPE));
+                return;
+            case SendUploadStart::AbortedStorageUnavailable:
+                abort_sending_to_prepare(_L("Insert storage or free up space before sending to the printer."));
+                return;
+            case SendUploadStart::AbortedPrepareFailed:
+                BOOST_LOG_TRIVIAL(info) << "send_job: upload session not prepared";
+                abort_sending_to_prepare(_L("Sending failed, please try again!"));
+                return;
+            case SendUploadStart::UseSendJob:
+                break;
             }
-            BOOST_LOG_TRIVIAL(info) << "send_job: upload session not prepared, using send job";
         } else if (m_upload_session || m_upload_discovery != UploadDiscoveryState::Idle) {
             BOOST_LOG_TRIVIAL(info) << "send_job: upload storage discovery unavailable, using send job";
         }

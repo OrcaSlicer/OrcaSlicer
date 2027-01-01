@@ -360,7 +360,7 @@ private:
 
     Slic3r::DynamicPrintConfig          m_required_data_config;
     Slic3r::Model                       m_required_data_model;
-    Slic3r::PlateDataPtrs               m_required_data_plate_data_list;
+    Slic3r::StoredPrintPlates           m_required_data_plate_data_list;
     std::string                         m_required_data_file_name;
     std::string                         m_required_data_file_path;
 
@@ -547,7 +547,7 @@ public:
     bool is_nozzle_hrc_matched(const DevExtder* extruder, std::string& filament_type) const;
     bool check_sdcard_for_timelpase(MachineObject* obj);
     bool is_timeout();
-    int  update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::PlateDataPtrs plate_data_list, std::string file_name, std::string file_path);
+    int  update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::StoredPrintPlates plate_data_list, std::string file_name, std::string file_path);
     void set_print_type(PrintFromType type) {m_print_type = type;};
     bool Show(bool show) override;
     void show_init();

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
 
@@ -36,7 +37,9 @@ public:
                             PrinterFileConnectionInfoFn done,
                             PrinterFileConnectionErrorFn on_failure,
                             std::function<void()> retry_requested);
-    void prepare_retry(const BblTransportDeviceInfo& device, bool enabled);
+    PrinterFileRetry prepare_retry(const BblTransportDeviceInfo& device, bool enabled);
+    // Whether this live session still holds the preparation callbacks a retry completes through.
+    bool can_retry() const;
     // A standalone file operation (for example a project-file read started outside the Storage
     // browser) asks for a transparent preparation. Returns true when this call claimed the request;
     // the caller must then run take_scheduled_preparation() on the main thread before
@@ -63,6 +66,14 @@ public:
     int fetch_printer_model_archive(const std::string& path, const std::vector<std::string>& plate_thumbnails,
                                     PrinterFileModelArchiveFn callback);
     int read_project_file(const std::string& rel_path, PrinterProjectFileFn callback);
+
+    // Decodes one native file-list reply into the sorted, newest-first snapshot for `root`.
+    // `truncated` is the printer's own flag that the snapshot is incomplete; it never asks for
+    // another wire request. `offset` skips entries of the sorted snapshot.
+    static bool decode_file_list(const nlohmann::json& reply, PrinterFileRoot root, std::size_t offset,
+                                 std::vector<PrinterFileEntry>& entries, bool& truncated);
+    // Reads lightweight model-archive metadata: only sliced plates, numbered one-based.
+    static bool parse_model_archive_metadata(const std::string& bytes, PrinterFileMetadata& meta);
 
 private:
     struct Impl;

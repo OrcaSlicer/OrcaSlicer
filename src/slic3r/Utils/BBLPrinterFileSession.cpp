@@ -5,6 +5,7 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Printer/StaticBambuLib.hpp"
@@ -54,8 +55,6 @@ constexpr int FILE_TASK_CANCEL           = 0x1000;
 
 constexpr int FILE_RESULT_CONTINUE = 1;
 
-constexpr std::size_t LIST_PAGE_SIZE = 200;
-
 constexpr int FILE_ERROR_JSON               = 2;
 constexpr int FILE_ERROR_PIPE               = 3;
 constexpr int FILE_ERROR_CANCEL             = 4;
@@ -76,14 +75,14 @@ int map_file_result(int code)
     case FILE_CHECK_ERR:
     case FILE_MD5_COMPARE_ERR: return BAMBU_NETWORK_ERR_CHECK_MD5_FAILED;
     case FILE_ERROR_CANCEL: return BAMBU_NETWORK_ERR_CANCELED;
-    case FILE_ERROR_TIME_OUT: return BAMBU_NETWORK_ERR_TIMEOUT;
+    case FILE_ERROR_PIPE:
+    case FILE_ERROR_TIME_OUT: return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     case FILE_OPEN_ERR: return BAMBU_NETWORK_ERR_OPEN_FILE_FAILED;
     case FILE_SEND_ERR: return BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
-    case FILE_ERROR_PIPE:
-    case FILE_ERROR_RES_BUSY: return BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
-    case FILE_ERROR_JSON:
-    case FILE_TYPE_ERR:
-    default: return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    case FILE_TYPE_ERR: return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
+    case FILE_ERROR_JSON: return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    case FILE_ERROR_RES_BUSY:
+    default: return ORCA_NETWORK_ERR_REQUEST_FAILED;
     }
 }
 
@@ -370,48 +369,6 @@ bool parse_metadata_json(const std::string& bytes, PrinterFileMetadata& meta)
     return true;
 }
 
-bool parse_model_archive_metadata(const std::string& bytes, PrinterFileMetadata& meta)
-{
-    if (bytes.empty())
-        return false;
-    std::istringstream is(bytes, std::ios::binary);
-    DynamicPrintConfig config;
-    Model              model;
-    PlateDataPtrs      plates;
-    Semver             version;
-    const bool         loaded = load_gcode_3mf_from_stream(is, &config, &model, &plates, &version);
-    if (loaded) {
-        double total_time = 0.0;
-        double total_weight = 0.0;
-        for (const PlateData* plate : plates) {
-            if (!plate)
-                continue;
-            total_time += std::atof(plate->gcode_prediction.c_str());
-            total_weight += std::atof(plate->gcode_weight.c_str());
-            if (plate->plate_index >= 1)
-                meta.plates.push_back(plate->plate_index);
-            if (!plate->thumbnail_file.empty() && meta.thumbnail.empty())
-                meta.thumbnail = plate->thumbnail_file;
-            if (!plate->gcode_file.empty() && !plate->thumbnail_file.empty())
-                meta.plate_thumbnails.push_back(plate->thumbnail_file);
-        }
-        if (model.model_info) {
-            meta.title = model.model_info->model_name;
-            const auto thumbnail = model.model_info->metadata_items.find("Thumbnail");
-            if (thumbnail != model.model_info->metadata_items.end() && !thumbnail->second.empty())
-                meta.thumbnail = thumbnail->second;
-        }
-        if (std::isfinite(total_time) && total_time >= 0.0 && total_time <= std::numeric_limits<int>::max())
-            meta.estimated_time = static_cast<int>(std::llround(total_time));
-        if (std::isfinite(total_weight))
-            meta.filament_weight = total_weight;
-        std::sort(meta.plates.begin(), meta.plates.end());
-        meta.plates.erase(std::unique(meta.plates.begin(), meta.plates.end()), meta.plates.end());
-    }
-    release_PlateData_list(plates);
-    return loaded;
-}
-
 using PostFn = std::function<void(std::function<void()>)>;
 
 struct FileOperation
@@ -438,52 +395,8 @@ struct ListOperation final : FileOperation
     {
         if (finished.load())
             return FILE_RESULT_CONTINUE;
-        if (!resp.is_object())
+        if (!BBLPrinterFileSession::decode_file_list(resp, root, offset, entries, truncated))
             return BAMBU_NETWORK_ERR_INVALID_RESULT;
-        const auto files_it = resp.find("file_lists");
-        if (files_it == resp.end() || !files_it->is_array())
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
-        std::vector<PrinterFileEntry> parsed;
-        for (const nlohmann::json& f : *files_it) {
-            if (!f.is_object())
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            const auto name_it = f.find("name");
-            if (name_it == f.end() || !name_it->is_string())
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            PrinterFileEntry entry;
-            entry.name = name_it->get<std::string>();
-            if (const auto path_it = f.find("path"); path_it != f.end() && path_it->is_string())
-                entry.path = path_it->get<std::string>();
-            if (const auto time_it = f.find("time"); time_it != f.end()) {
-                std::int64_t value = 0;
-                if (json_to_int64(*time_it, value))
-                    entry.modified = value;
-            }
-            if (const auto size_it = f.find("size"); size_it != f.end()) {
-                std::uint64_t value = 0;
-                if (json_to_uint64(*size_it, value))
-                    entry.size = value;
-            }
-            if (root != PrinterFileRoot::Timelapse && entry.path.empty())
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            if (root == PrinterFileRoot::Timelapse && entry.path.empty())
-                entry.identifier_kind = PrinterFileIdentifierKind::Name;
-            if (const auto dir_it = f.find("is_dir"); dir_it != f.end() && dir_it->is_boolean())
-                entry.is_dir = dir_it->get<bool>();
-            if (is_listed(root, entry))
-                parsed.push_back(std::move(entry));
-        }
-        const bool native_truncated = [&resp]() {
-            const auto it = resp.find("truncated");
-            return it != resp.end() && it->is_boolean() && it->get<bool>();
-        }();
-        const std::size_t start = std::min(offset, parsed.size());
-        const std::size_t end   = std::min(parsed.size(), start + LIST_PAGE_SIZE);
-        entries.clear();
-        entries.reserve(end - start);
-        for (std::size_t i = start; i < end; ++i)
-            entries.push_back(std::move(parsed[i]));
-        truncated = native_truncated || end < parsed.size();
         return 0;
     }
 
@@ -628,8 +541,9 @@ struct MetadataOperation final : FileOperation
         }
         {
             PrinterFileMetadata meta;
-            const bool parsed = mimetype == "application/json" ? parse_metadata_json(combined, meta)
-                                                                : parse_model_archive_metadata(combined, meta);
+            const bool parsed = mimetype == "application/json"
+                                    ? parse_metadata_json(combined, meta)
+                                    : BBLPrinterFileSession::parse_model_archive_metadata(combined, meta);
             if (parsed)
                 metadata_by_path[key] = std::move(meta);
         }
@@ -949,6 +863,111 @@ struct DeferredRequest
 
 } // namespace
 
+bool BBLPrinterFileSession::decode_file_list(const nlohmann::json& resp, PrinterFileRoot root, std::size_t offset,
+                                             std::vector<PrinterFileEntry>& entries, bool& truncated)
+{
+    entries.clear();
+    truncated = false;
+    if (!resp.is_object())
+        return false;
+    const auto files_it = resp.find("file_lists");
+    if (files_it == resp.end() || !files_it->is_array())
+        return false;
+    std::vector<PrinterFileEntry> parsed;
+    parsed.reserve(files_it->size());
+    for (const nlohmann::json& f : *files_it) {
+        if (!f.is_object())
+            return false;
+        const auto name_it = f.find("name");
+        if (name_it == f.end() || !name_it->is_string())
+            return false;
+        PrinterFileEntry entry;
+        entry.name = name_it->get<std::string>();
+        if (const auto path_it = f.find("path"); path_it != f.end() && path_it->is_string())
+            entry.path = path_it->get<std::string>();
+        if (const auto time_it = f.find("time"); time_it != f.end()) {
+            std::int64_t value = 0;
+            if (json_to_int64(*time_it, value))
+                entry.modified = value;
+        }
+        if (const auto size_it = f.find("size"); size_it != f.end()) {
+            std::uint64_t value = 0;
+            if (json_to_uint64(*size_it, value))
+                entry.size = value;
+        }
+        if (root != PrinterFileRoot::Timelapse && entry.path.empty())
+            return false;
+        if (root == PrinterFileRoot::Timelapse && entry.path.empty())
+            entry.identifier_kind = PrinterFileIdentifierKind::Name;
+        if (const auto dir_it = f.find("is_dir"); dir_it != f.end() && dir_it->is_boolean())
+            entry.is_dir = dir_it->get<bool>();
+        if (is_listed(root, entry))
+            parsed.push_back(std::move(entry));
+    }
+    std::sort(parsed.begin(), parsed.end(), [](const PrinterFileEntry& a, const PrinterFileEntry& b) {
+        if (a.modified != b.modified)
+            return a.modified > b.modified;
+        if (a.is_dir != b.is_dir)
+            return a.is_dir;
+        if (a.path != b.path)
+            return a.path < b.path;
+        return a.name < b.name;
+    });
+    const auto truncated_it = resp.find("truncated");
+    truncated = truncated_it != resp.end() && truncated_it->is_boolean() && truncated_it->get<bool>();
+    const std::size_t start = std::min(offset, parsed.size());
+    entries.reserve(parsed.size() - start);
+    for (std::size_t i = start; i < parsed.size(); ++i)
+        entries.push_back(std::move(parsed[i]));
+    return true;
+}
+
+bool BBLPrinterFileSession::parse_model_archive_metadata(const std::string& bytes, PrinterFileMetadata& meta)
+{
+    if (bytes.empty())
+        return false;
+    std::istringstream is(bytes, std::ios::binary);
+    DynamicPrintConfig config;
+    Model              model;
+    PlateDataPtrs      plates;
+    Semver             version;
+    const ScopeGuard   release_plates([&plates] { release_PlateData_list(plates); });
+    const bool         loaded = load_gcode_3mf_from_stream(is, &config, &model, &plates, &version);
+    if (loaded) {
+        double total_time = 0.0;
+        double total_weight = 0.0;
+        for (const PlateData* plate : plates) {
+            if (!plate)
+                continue;
+            const bool sliced = plate->is_sliced_valid || !plate->gcode_file.empty() || !plate->gcode_prediction.empty() ||
+                                !plate->gcode_weight.empty();
+            if (!sliced)
+                continue;
+            total_time += std::atof(plate->gcode_prediction.c_str());
+            total_weight += std::atof(plate->gcode_weight.c_str());
+            if (plate->plate_index >= 0)
+                meta.plates.push_back(plate->plate_index + 1);
+            if (!plate->thumbnail_file.empty() && meta.thumbnail.empty())
+                meta.thumbnail = plate->thumbnail_file;
+            if (!plate->gcode_file.empty() && !plate->thumbnail_file.empty())
+                meta.plate_thumbnails.push_back(plate->thumbnail_file);
+        }
+        if (model.model_info) {
+            meta.title = model.model_info->model_name;
+            const auto thumbnail = model.model_info->metadata_items.find("Thumbnail");
+            if (thumbnail != model.model_info->metadata_items.end() && !thumbnail->second.empty())
+                meta.thumbnail = thumbnail->second;
+        }
+        if (std::isfinite(total_time) && total_time >= 0.0 && total_time <= std::numeric_limits<int>::max())
+            meta.estimated_time = static_cast<int>(std::llround(total_time));
+        if (std::isfinite(total_weight))
+            meta.filament_weight = total_weight;
+        std::sort(meta.plates.begin(), meta.plates.end());
+        meta.plates.erase(std::unique(meta.plates.begin(), meta.plates.end()), meta.plates.end());
+    }
+    return loaded;
+}
+
 void register_bbl_printer_file_session(const std::shared_ptr<BBLPrinterFileSession>& session)
 {
     if (!session)
@@ -1222,10 +1241,16 @@ struct BBLPrinterFileSession::Impl
                 op->finish(BAMBU_NETWORK_ERR_CANCELED);
     }
 
-    void prepare(const std::weak_ptr<BBLPrinterFileSession>& weak, const BblTransportDeviceInfo& snap, bool enabled,
+    bool retry_available()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        return !shutdown_flag.load() && prepared_once && (static_cast<bool>(done_cb) || static_cast<bool>(failure_cb));
+    }
+
+    bool prepare(const std::weak_ptr<BBLPrinterFileSession>& weak, const BblTransportDeviceInfo& snap, bool enabled,
                  PrinterFileConnectionInfoFn done, PrinterFileConnectionErrorFn on_failure,
                  std::function<void()> retry_requested, bool store, bool force_retry = false,
-                 bool allow_ip_dialog = true)
+                 bool allow_ip_dialog = true, bool explicit_retry = false)
     {
         constexpr int BRANCH_DISABLED    = 0;
         constexpr int BRANCH_UNSUPPORTED = 1;
@@ -1246,13 +1271,17 @@ struct BBLPrinterFileSession::Impl
         bool                                flush_after     = false;
         bool                                fail_after      = false;
         bool                                show_ip_dialog  = false;
+        bool                                retry_handled   = false;
         PrinterFileConnectionInfo           report_info;
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (shutdown_flag.load()) {
                 prepare_scheduled = false;
-                return;
+                return false;
             }
+            // A rejected explicit retry must not disturb a scheduled transparent preparation.
+            if (explicit_retry && (!prepared_once || (!done_cb && !failure_cb)))
+                return false;
             const bool same_state = prepared_once && same_prepare_state(snapshot, last_enabled, snap, enabled);
             if (!force_retry && same_state) {
                 if (store) {
@@ -1263,7 +1292,7 @@ struct BBLPrinterFileSession::Impl
                 }
                 done_now = done_cb;
                 if (prepare_in_flight)
-                    return;
+                    return false;
                 report_info = current_info_locked();
                 report_only = true;
             } else if (force_retry && (prepare_in_flight || ip_dialog_active)) {
@@ -1275,7 +1304,7 @@ struct BBLPrinterFileSession::Impl
                     pfs_prepared = true;
                 }
                 prepare_scheduled = false;
-                return;
+                return static_cast<bool>(done_cb) || static_cast<bool>(failure_cb);
             } else {
                 if (!enabled) {
                     info.waiting_enable  = true;
@@ -1333,8 +1362,9 @@ struct BBLPrinterFileSession::Impl
                 }
                 if (state_changed || force_retry)
                     ip_dialog_prompted = false;
-                done_now  = done_cb;
-                retry_now = retry_cb;
+                done_now      = done_cb;
+                retry_now     = retry_cb;
+                retry_handled = static_cast<bool>(done_cb) || static_cast<bool>(failure_cb);
 
                 if (branch == BRANCH_LOCAL) {
                     assign_target_locked(local_url, failed);
@@ -1356,7 +1386,7 @@ struct BBLPrinterFileSession::Impl
         if (report_only) {
             if (done_now)
                 done_now(report_info);
-            return;
+            return retry_handled;
         }
         for (auto& op : failed)
             if (op)
@@ -1409,6 +1439,7 @@ struct BBLPrinterFileSession::Impl
         } else if (branch == BRANCH_REMOTE) {
             start_remote(weak, generation, snap);
         }
+        return retry_handled;
     }
 
     void start_remote(const std::weak_ptr<BBLPrinterFileSession>& weak, std::uint64_t generation,
@@ -1889,18 +1920,20 @@ void BBLPrinterFileSession::prepare_connection(const BblTransportDeviceInfo& sna
                         std::move(retry_requested), true, false, true);
 }
 
-void BBLPrinterFileSession::prepare_retry(const BblTransportDeviceInfo& snapshot, bool enabled)
+PrinterFileRetry BBLPrinterFileSession::prepare_retry(const BblTransportDeviceInfo& snapshot, bool enabled)
 {
     if (!m_impl)
-        return;
-    bool prepared = false;
-    {
-        std::lock_guard<std::mutex> lock(m_impl->mutex);
-        prepared = m_impl->prepared_once;
-    }
-    if (!prepared)
-        return;
-    m_impl->prepare(weak_from_this(), snapshot, enabled, nullptr, nullptr, nullptr, false, true, true);
+        return PrinterFileRetry::NotHandled;
+    const bool handled =
+        m_impl->prepare(weak_from_this(), snapshot, enabled, nullptr, nullptr, nullptr, false, true, true, true);
+    return handled ? PrinterFileRetry::Handled : PrinterFileRetry::NotHandled;
+}
+
+bool BBLPrinterFileSession::can_retry() const
+{
+    if (!m_impl)
+        return false;
+    return m_impl->retry_available();
 }
 
 bool BBLPrinterFileSession::begin_transparent_preparation()

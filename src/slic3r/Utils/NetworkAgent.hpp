@@ -204,7 +204,7 @@ public:
     // Optional transport operations, forwarded to the live agent; defaults without one.
     PrinterEndpointPlan plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use);
     std::shared_ptr<IPrinterUploadSession> create_upload_session(const PrinterTransportContext& context);
-    bool probe_internal_upload(const PrinterTransportContext& context);
+    std::function<bool()> make_internal_upload_probe(const PrinterTransportContext& context);
     bool uses_status_tunnel() const;
     // Seeds the owning printer agent's trusted model identity from a known/discovered model.
     bool set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
@@ -256,6 +256,7 @@ public:
     std::vector<MachineTopology::MaterialUnit> material_units() const;
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
+    bool owns_virtual_camera_stream(const std::string& dev_id, const std::string& service_url) const;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const;
     std::vector<CameraInfo> get_cameras() const;
     int get_selected_camera_index() const;
@@ -269,7 +270,7 @@ public:
     void prepare_printer_file_connection(const std::string& dev_id, bool enabled,
                                          PrinterFileConnectionInfoFn done,
                                          PrinterFileConnectionErrorFn on_failure);
-    void retry_printer_file_connection(const std::string& dev_id);
+    PrinterFileRetry retry_printer_file_connection(const std::string& dev_id);
     void reset_printer_file_connection(const std::string& dev_id);
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset, PrinterFileListFn callback);
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& storage,

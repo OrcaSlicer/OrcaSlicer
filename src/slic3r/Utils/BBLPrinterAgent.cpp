@@ -7819,6 +7819,30 @@ CameraOrientation BBLPrinterAgent::get_camera_orientation() const
     return orientation;
 }
 
+bool BBLPrinterAgent::owns_virtual_camera_stream(const std::string& dev_id, const std::string& service_url) const
+{
+    if (dev_id.empty() || service_url.rfind("bambu:///", 0) != 0)
+        return false;
+    const std::size_t query = service_url.find('?');
+    if (query == std::string::npos)
+        return false;
+    std::string_view params(service_url.data() + query + 1, service_url.size() - query - 1);
+    if (const std::size_t fragment = params.find('#'); fragment != std::string_view::npos)
+        params = params.substr(0, fragment);
+    while (!params.empty()) {
+        const std::size_t      amp   = params.find('&');
+        const std::string_view item  = params.substr(0, amp);
+        const std::size_t      equal = item.find('=');
+        if (equal != std::string_view::npos && item.substr(0, equal) == "device" &&
+            item.substr(equal + 1) == std::string_view(dev_id))
+            return true;
+        if (amp == std::string_view::npos)
+            break;
+        params.remove_prefix(amp + 1);
+    }
+    return false;
+}
+
 std::string BBLPrinterAgent::access_code(const std::string& dev_id) const
 {
     if (!m_callback_ownership || dev_id.empty())
@@ -8108,7 +8132,7 @@ struct BBLPrinterAgent::FileSessionState : public std::enable_shared_from_this<B
         auto weak = weak_from_this();
         auto retry = [weak, dev_id]() {
             if (auto state = weak.lock())
-                state->retry(dev_id);
+                (void) state->retry(dev_id);
         };
         session->prepare_connection(snapshot, enabled, std::move(done), std::move(on_failure), std::move(retry));
     }
@@ -8126,7 +8150,7 @@ struct BBLPrinterAgent::FileSessionState : public std::enable_shared_from_this<B
             const bool enabled = bbl_file_device_ready(dev_id);
             auto retry = [weak, dev_id]() {
                 if (auto current = weak.lock())
-                    current->retry(dev_id);
+                    (void) current->retry(dev_id);
             };
             session->prepare_transparent(snapshot, enabled, std::move(retry));
         };
@@ -8136,22 +8160,24 @@ struct BBLPrinterAgent::FileSessionState : public std::enable_shared_from_this<B
             start();
     }
 
-    void retry(const std::string& dev_id)
+    PrinterFileRetry retry(const std::string& dev_id)
     {
+        auto session = find_session(dev_id);
+        if (!session)
+            return PrinterFileRetry::NotHandled;
         if (wxTheApp && !wxIsMainThread()) {
+            if (!session->can_retry())
+                return PrinterFileRetry::NotHandled;
             auto weak = weak_from_this();
             wxTheApp->CallAfter([weak, dev_id]() {
                 if (auto state = weak.lock())
-                    state->retry(dev_id);
+                    (void) state->retry(dev_id);
             });
-            return;
+            return PrinterFileRetry::Handled;
         }
-        auto session = find_session(dev_id);
-        if (!session)
-            return;
         BblTransportDeviceInfo snapshot = capture_snapshot(dev_id);
         const bool enabled = session->last_enabled() || bbl_file_device_ready(dev_id);
-        session->prepare_retry(snapshot, enabled);
+        return session->prepare_retry(snapshot, enabled);
     }
 
     void reset(const std::string& dev_id)
@@ -8206,6 +8232,9 @@ PrinterFileCapabilities BBLPrinterAgent::file_capabilities(const std::string& /*
     capabilities.move         = false;
     capabilities.mkdir        = false;
     capabilities.rmdir        = false;
+    // The native file list request returns one snapshot; its truncated flag means the printer's
+    // snapshot is incomplete, not that another page can be requested.
+    capabilities.list_is_snapshot = true;
     return capabilities;
 }
 
@@ -8247,10 +8276,12 @@ std::shared_ptr<IPrinterUploadSession> BBLPrinterAgent::create_upload_session(co
     return create_bbl_printer_upload_session(m_transport, m_life_token, std::move(queue_on_main));
 }
 
-bool BBLPrinterAgent::probe_internal_upload(const PrinterTransportContext& context)
+std::function<bool()> BBLPrinterAgent::make_internal_upload_probe(const PrinterTransportContext& context)
 {
-    if (!m_transport)
-        return false;
+    if (!m_transport || !m_life_token)
+        return {};
+    // Called on the GUI thread: snapshot the device and the eMMC setting here so the worker
+    // probe never touches GUI or shared device state.
     const BblTransportDeviceInfo device = m_transport->device_info(context);
     bool internal_storage = device.media.internal_storage;
     if (!internal_storage && wxTheApp) {
@@ -8260,22 +8291,16 @@ bool BBLPrinterAgent::probe_internal_upload(const PrinterTransportContext& conte
             internal_storage = obj->is_support_print_with_emmc;
     }
     if (!device.lan_mode || !internal_storage)
-        return false;
+        return {};
     if (wxTheApp && GUI::wxGetApp().app_config) {
         const std::string disable_emmc_print = GUI::wxGetApp().app_config->get("disable_emmc_print");
         if (disable_emmc_print != "0" && disable_emmc_print != "false")
-            return false;
+            return {};
     }
     const std::string url = m_transport->local_upload_url(device);
     if (url.empty())
-        return false;
-    try {
-        FileTransferTunnel tunnel(module(), url);
-        return tunnel.sync_start_connect();
-    } catch (const std::exception& e) {
-        BOOST_LOG_TRIVIAL(warning) << "eMMC tunnel unavailable, falling back to FTP: " << e.what();
-        return false;
-    }
+        return {};
+    return create_bbl_internal_upload_probe(url, m_life_token);
 }
 
 bool BBLPrinterAgent::uses_status_tunnel() const
@@ -8309,10 +8334,11 @@ void BBLPrinterAgent::prepare_printer_file_connection(const std::string& dev_id,
     m_file_state->prepare(dev_id, enabled, std::move(done), std::move(on_failure));
 }
 
-void BBLPrinterAgent::retry_printer_file_connection(const std::string& dev_id)
+PrinterFileRetry BBLPrinterAgent::retry_printer_file_connection(const std::string& dev_id)
 {
-    if (m_file_state && !dev_id.empty())
-        m_file_state->retry(dev_id);
+    if (!m_file_state || dev_id.empty())
+        return PrinterFileRetry::NotHandled;
+    return m_file_state->retry(dev_id);
 }
 
 void BBLPrinterAgent::reset_printer_file_connection(const std::string& dev_id)

@@ -70,6 +70,8 @@ namespace Slic3r {
 
 struct PlateData;
 typedef std::vector<PlateData*> PlateDataPtrs;
+// Plate data imported from a stored project; each plate is owned until adopted or released.
+using StoredPrintPlates = std::vector<std::unique_ptr<PlateData>>;
 struct PublishedMaterialEntry;
 struct PublishedSelection;
 class TriangleMesh;
@@ -80,6 +82,7 @@ class SettingsIndex;
 
 class BuildVolume;
 class MachineObject;
+class NetworkAgent;
 enum class BuildVolume_Type : char;
 class Model;
 class ModelObject;
@@ -127,6 +130,11 @@ class FinishSyncAmsDialog;
 
 class Plater;
 enum class ActionButtonType : int;
+
+// Adopts the sliced plates of an imported archive into `adopted`, reverse-mapping each slice
+// filament id through `agent`. The remaining plates stay owned by `plate_data_list`.
+int adopt_stored_print_plates(Slic3r::StoredPrintPlates& plate_data_list, Slic3r::StoredPrintPlates& adopted,
+                              Slic3r::NetworkAgent* agent);
 
 // Sentinel filament id meaning "use the slot the sidebar context menu was opened on"
 // (Sidebar::priv::m_menu_filament_id) rather than an explicit index.
@@ -811,7 +819,7 @@ public:
     void redo_to(int selection);
     bool undo_redo_string_getter(const bool is_undo, int idx, const char** out_text);
     void undo_redo_topmost_string_getter(const bool is_undo, std::string& out_text);
-    int update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::PlateDataPtrs plate_data_list, std::string file_name, std::string file_path);
+    int update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::StoredPrintPlates plate_data_list, std::string file_name, std::string file_path);
     bool search_string_getter(int idx, const char** label, const char** tooltip);
     // For the memory statistics.
     const Slic3r::UndoRedo::Stack& undo_redo_stack_main() const;

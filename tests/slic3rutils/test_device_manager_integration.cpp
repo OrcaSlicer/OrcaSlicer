@@ -24,6 +24,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <libslic3r/ProjectTask.hpp>
+#include <libslic3r/Format/bbs_3mf.hpp>
 #include <libslic3r/Preset.hpp>
 #include <libslic3r/Config.hpp>
 #include <libslic3r/Utils.hpp>
@@ -9699,6 +9700,76 @@ TEST_CASE("A Bambu studio-owned temperature reply is presented only once",
         R"(","result":-19,"errno":-2,"err_code":50348038,"err_index":7}})") == 0);
     CHECK(object.command_notice_presentations == 1);
     CHECK(object.last_requested_command_error_code == 50348038u);
+}
+
+TEST_CASE("Stored archive plates are adopted with single ownership", "[DeviceManager][integration][StoredPrint]")
+{
+    auto make_plate = [](int index, std::string gcode) {
+        auto plate = std::make_unique<PlateData>();
+        plate->plate_index = index;
+        plate->gcode_file  = std::move(gcode);
+        return plate;
+    };
+
+    SECTION("mixed sliced, unsliced and empty entries keep one owner each")
+    {
+        StoredPrintPlates imported;
+        imported.push_back(make_plate(0, "Metadata/plate_0.gcode"));
+        imported.push_back(make_plate(1, ""));
+        imported.push_back(nullptr);
+        imported.push_back(make_plate(2, "Metadata/plate_2.gcode"));
+        PlateData* first    = imported[0].get();
+        PlateData* unsliced = imported[1].get();
+        PlateData* second   = imported[3].get();
+
+        StoredPrintPlates adopted;
+        CHECK(Slic3r::GUI::adopt_stored_print_plates(imported, adopted, nullptr) == 2);
+        REQUIRE(adopted.size() == 2);
+        CHECK(adopted[0].get() == first);
+        CHECK(adopted[1].get() == second);
+        CHECK(imported[0] == nullptr);
+        CHECK(imported[2] == nullptr);
+        CHECK(imported[3] == nullptr);
+        REQUIRE(imported[1] != nullptr);
+        CHECK(imported[1].get() == unsliced);
+    }
+
+    SECTION("empty and failed imports leave no retained plates")
+    {
+        StoredPrintPlates imported;
+        imported.push_back(make_plate(0, ""));
+        imported.push_back(nullptr);
+        PlateData* released = imported[0].get();
+
+        StoredPrintPlates adopted;
+        CHECK(Slic3r::GUI::adopt_stored_print_plates(imported, adopted, nullptr) == 0);
+        CHECK(adopted.empty());
+        REQUIRE(imported.size() == 2);
+        CHECK(imported[0].get() == released);
+        imported.clear();
+        CHECK(imported.empty());
+    }
+
+    SECTION("a repeated import replaces the retained plates")
+    {
+        StoredPrintPlates imported;
+        imported.push_back(make_plate(0, "Metadata/plate_0.gcode"));
+        PlateData* first = imported[0].get();
+        StoredPrintPlates adopted;
+        REQUIRE(Slic3r::GUI::adopt_stored_print_plates(imported, adopted, nullptr) == 1);
+        REQUIRE(adopted.size() == 1);
+        CHECK(adopted[0].get() == first);
+        CHECK(imported[0] == nullptr);
+
+        StoredPrintPlates next;
+        next.push_back(make_plate(3, "Metadata/plate_3.gcode"));
+        PlateData* second = next[0].get();
+        CHECK(Slic3r::GUI::adopt_stored_print_plates(next, adopted, nullptr) == 1);
+        REQUIRE(adopted.size() == 1);
+        CHECK(adopted[0].get() == second);
+        CHECK(adopted[0].get() != first);
+        CHECK(next[0] == nullptr);
+    }
 }
 
 TEST_CASE("Direct GUI report entry keeps key_field_only semantics",

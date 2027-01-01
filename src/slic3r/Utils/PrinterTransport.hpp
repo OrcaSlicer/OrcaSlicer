@@ -25,9 +25,6 @@ struct PrinterTransportContext
     bool                           lan_mode = false;
     // Whether the printer is connected and has reported its state.
     bool                           ready = false;
-    // The caller previously tried the local endpoint or otherwise wants the remote endpoint
-    // when the transport offers one. Defaults to false (local-first policy).
-    bool                           prefer_remote = false;
     // Selected destination storage for an upload ("emmc", "sdcard", ...), empty to let the
     // provider choose its default.
     std::string                    upload_storage;

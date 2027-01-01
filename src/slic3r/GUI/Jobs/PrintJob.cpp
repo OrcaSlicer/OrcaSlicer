@@ -22,6 +22,7 @@
 #include "slic3r/Utils/PrinterTransport.hpp"
 #include <optional>
 #include <string>
+#include <utility>
 #include "libslic3r/Utils.hpp"
 #include <boost/log/trivial.hpp>
 #include <functional>
@@ -175,10 +176,60 @@ PrintJob::PrintJob(std::string dev_id)
     m_print_job_completed_id = m_plater->get_print_finished_event();
 }
 
+std::function<bool()> make_print_job_internal_upload_probe(const PrinterTransportContext& context, bool could_emmc_print)
+{
+    if (!could_emmc_print || !context.lan_mode || !context.agent)
+        return {};
+    if (context.agent->get_agent_info().id != BBL_PRINTER_AGENT_ID)
+        return {};
+    if (!context.agent->requires_upload_check())
+        return {};
+    return context.agent->make_internal_upload_probe(context);
+}
+
+std::function<bool()> prepare_print_job_internal_upload_probe(
+    const PrinterTransportContext& context, const std::string& dev_id, const std::string& dev_ip,
+    const std::string& connection_type, const std::string& print_type, bool could_emmc_print)
+{
+    if (!could_emmc_print || connection_type != "lan" || print_type != "from_normal")
+        return {};
+    PrinterTransportContext snapshot = context.dev_id == dev_id ? context : PrinterTransportContext{};
+    snapshot.dev_id   = dev_id;
+    snapshot.lan_ip   = snapshot.lan_ip.empty() ? dev_ip : snapshot.lan_ip;
+    snapshot.lan_mode = true;
+    return make_print_job_internal_upload_probe(snapshot, could_emmc_print);
+}
+
+bool consume_internal_upload_probe(std::function<bool()>& probe)
+{
+    if (!probe)
+        return false;
+    auto call = std::exchange(probe, std::function<bool()>{});
+    return call();
+}
+
+bool finish_lan_upload_preflight(bool emmc_ok, int ftp_result, const std::function<void()>& on_fail)
+{
+    if (emmc_ok || ftp_result == 0)
+        return true;
+    if (on_fail)
+        on_fail();
+    return false;
+}
+
 void PrintJob::prepare()
 {
     if (job_data.is_from_plater)
         m_plater->get_print_job_data(&job_data);
+    PrinterTransportContext probe_context;
+    if (could_emmc_print) {
+        if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
+            if (MachineObject* obj = dev->get_my_machine(m_dev_id))
+                probe_context = obj->make_transport_context();
+        }
+    }
+    m_internal_upload_probe = prepare_print_job_internal_upload_probe(
+        probe_context, m_dev_id, m_dev_ip, connection_type, m_print_type, could_emmc_print);
     std::string temp_file = Slic3r::resources_dir() + "/check_access_code.txt";
     auto check_access_code_path = temp_file.c_str();
     BOOST_LOG_TRIVIAL(trace) << "sned_job: check_access_code_path = " << check_access_code_path;
@@ -349,21 +400,8 @@ void PrintJob::process(Ctl &ctl)
     // leave a stray file on the printer.
     if (this->connection_type == "lan" && m_print_type == "from_normal" && m_agent->requires_upload_check()) {
         bool emmc_ok = false;
-        bool ftp_ok = false;
-        if (could_emmc_print) {
-            PrinterTransportContext context;
-            if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
-                if (MachineObject* obj = dev->get_my_machine(m_dev_id))
-                    context = obj->make_transport_context();
-            }
-            if (context.dev_id != m_dev_id)
-                context = PrinterTransportContext{};
-            context.dev_id   = m_dev_id;
-            context.lan_ip   = context.lan_ip.empty() ? m_dev_ip : context.lan_ip;
-            context.lan_mode = this->connection_type == "lan";
-            if (context.agent)
-                emmc_ok = context.agent->probe_internal_upload(context);
-        }
+        if (could_emmc_print)
+            emmc_ok = consume_internal_upload_probe(m_internal_upload_probe);
         {
             params.dev_id = m_dev_id;
             params.project_name = "verify_job";
@@ -371,16 +409,14 @@ void PrintJob::process(Ctl &ctl)
             params.connection_type = this->connection_type;
 
             result = m_agent->start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr);
-
-            ftp_ok = result == 0;
         }
-        if (!emmc_ok && !ftp_ok) {
+        const bool ftp_ok = result == 0;
+        if (!finish_lan_upload_preflight(emmc_ok, result, m_enter_ip_address_fun_fail)) {
             BOOST_LOG_TRIVIAL(error) << "LAN connection verification failed:"
                 << " emmc_ok=" << emmc_ok
                 << ", ftp_ok=" << ftp_ok
                 << ", ftp_result=" << result
                 << ", dev_id=" << m_dev_id;
-            m_enter_ip_address_fun_fail();
             m_job_finished = true;
             return;
         }
@@ -414,16 +450,9 @@ void PrintJob::process(Ctl &ctl)
     params.auto_offset_cali     = this->auto_offset_cali;
     params.extruder_cali_manual_mode = this->extruder_cali_manual_mode;
     params.task_ext_change_assist = this->task_ext_change_assist;
-    // Allow disabling the eMMC print path via AppConfig. Some printers hang at the
-    // upload phase of the eMMC path (e.g., Bambu H2D), so it defaults to disabled.
-    // Users with working eMMC support can opt-in by setting disable_emmc_print = 0.
-    bool disable_emmc = true;
-    if (wxGetApp().app_config) {
-        auto v = wxGetApp().app_config->get("disable_emmc_print");
-        if (v == "0" || v == "false")
-            disable_emmc = false;
-    }
-    params.try_emmc_print         = this->could_emmc_print && !disable_emmc;
+    // can_use_emmc_print() already folds in the disable_emmc_print preference; keep the
+    // GUI-thread snapshot authoritative for the worker.
+    params.try_emmc_print         = this->could_emmc_print;
 
     if (m_print_type == "from_sdcard_view") {
         params.dst_file = m_dst_path;

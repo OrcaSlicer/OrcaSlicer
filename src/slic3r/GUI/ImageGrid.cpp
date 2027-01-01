@@ -259,44 +259,57 @@ std::vector<Slic3r::GUI::ImageGrid::CardButton> Slic3r::GUI::ImageGrid::CardButt
     wxString nonHoverText;
     const bool model = m_file_sys->GetFileType() == PrinterFileSystem::F_MODEL;
     const bool download_allowed = m_show_download && caps.read;
-    wxString secondAction = download_allowed ? _L("Download") : "";
-    wxString thirdAction;
-    int      state        = 0;
+    enum class CardAction { None, Download, Cancel, Retry, Play, Print };
+    CardAction secondAction = download_allowed ? CardAction::Download : CardAction::None;
+    wxString   thirdAction;
+    int        state = 0;
     // The download's progress
     if (file.IsDownload()) {
         int progress = file.DownloadProgress();
         if (progress == -1) {
             if (download_allowed)
-                secondAction = _L("Cancel");
+                secondAction = CardAction::Cancel;
             nonHoverText = _L("Download waiting...");
         } else if (progress < 0) {
             if (download_allowed)
-                secondAction = _L("Retry");
+                secondAction = CardAction::Retry;
             nonHoverText = _L("Download failed");
             state        = StateColor::Checked;
         } else if (progress >= 100) {
             if (download_allowed) {
-                secondAction = _L("Play");
+                secondAction = CardAction::Play;
                 thirdAction  = _L("Open Folder");
             }
             nonHoverText = _L("Download finished");
         } else {
             if (download_allowed) {
-                secondAction = _L("Cancel");
+                secondAction = CardAction::Cancel;
                 thirdAction  = wxString::Format(L"%d%%...", progress);
             }
             nonHoverText = wxString::Format(_L("Downloading %d%%..."), progress);
         }
     }
+    auto actionText = [](CardAction action) -> wxString {
+        switch (action) {
+        case CardAction::Download: return _L("Download");
+        case CardAction::Cancel: return _L("Cancel");
+        case CardAction::Retry: return _L("Retry");
+        case CardAction::Play: return _L("Play");
+        case CardAction::Print: return _L_CONTEXT("Print", "Verb");
+        case CardAction::None: break;
+        }
+        return {};
+    };
     if (model) {
-        if (secondAction != _L("Play"))
-            thirdAction = secondAction;
-        secondAction = model_print_allowed(*m_file_sys, file, m_show_print) ? _L_CONTEXT("Print", "Verb") : wxString();
+        if (secondAction != CardAction::Play)
+            thirdAction = actionText(secondAction);
+        secondAction = model_print_allowed(*m_file_sys, file, m_show_print) ? CardAction::Print : CardAction::None;
     }
+    const wxString secondActionLabel = actionText(secondAction);
     if (caps.remove)
         buttons.push_back({_L("Delete"), ITEM_ACTION_DELETE});
-    if (!secondAction.IsEmpty())
-        buttons.push_back({secondAction, ITEM_ACTION_SECOND});
+    if (!secondActionLabel.IsEmpty())
+        buttons.push_back({secondActionLabel, ITEM_ACTION_SECOND});
     if (!thirdAction.IsEmpty())
         buttons.push_back({thirdAction, ITEM_ACTION_THIRD});
     if (model && m_show_move && caps.move)

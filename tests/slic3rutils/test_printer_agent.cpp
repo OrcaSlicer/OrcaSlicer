@@ -94,6 +94,7 @@ TEST_CASE("default file operations report empty capabilities and unsupported cal
     CHECK_FALSE(capabilities.mkdir);
     CHECK_FALSE(capabilities.rmdir);
     CHECK_FALSE(capabilities.directories);
+    CHECK_FALSE(capabilities.list_is_snapshot);
     CHECK_FALSE(ops.supports_files_batch("dev"));
 
     const std::string empty;
@@ -124,10 +125,8 @@ TEST_CASE("default file operations report empty capabilities and unsupported cal
     CHECK(metadata.thumbnail.empty());
     CHECK(metadata.plate_thumbnails.empty());
 
-    CHECK(ops.printer_file_connection_default_retry_count() == 0u);
-    ops.retry_printer_file_connection("dev");
-    ops.retry_printer_file_connection("dev");
-    CHECK(ops.printer_file_connection_default_retry_count() == 2u);
+    CHECK(ops.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
+    CHECK(ops.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
 }
 
 TEST_CASE("Moonraker reports HTTP file capabilities and no storage actions or transport operations",
@@ -146,6 +145,7 @@ TEST_CASE("Moonraker reports HTTP file capabilities and no storage actions or tr
     CHECK(capabilities.mkdir);
     CHECK(capabilities.rmdir);
     CHECK(capabilities.directories);
+    CHECK_FALSE(capabilities.list_is_snapshot);
     CHECK_FALSE(agent.supports_files_batch("dev"));
     CHECK(agent.delete_printer_files("dev", PrinterFileRoot::GCodes, std::vector<std::string>{"a.gcode"}, {}) ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
@@ -182,7 +182,8 @@ TEST_CASE("Moonraker reports HTTP file capabilities and no storage actions or tr
     CHECK(plan.state == PrinterEndpointState::Unsupported);
     CHECK_FALSE(static_cast<bool>(plan.resolve));
     CHECK(agent.create_upload_session(context) == nullptr);
-    CHECK_FALSE(agent.probe_internal_upload(context));
+    CHECK_FALSE(static_cast<bool>(agent.make_internal_upload_probe(context)));
+    CHECK_FALSE(agent.owns_virtual_camera_stream("dev", "bambu:///local/192.168.1.9.?port=6000&device=dev"));
     CHECK_FALSE(agent.uses_status_tunnel());
 }
 

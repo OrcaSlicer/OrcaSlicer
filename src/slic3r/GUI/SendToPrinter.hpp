@@ -58,6 +58,23 @@
 namespace Slic3r {
 namespace GUI {
 
+// The outcome of starting the upload destination selected before export.
+enum class SendUploadStart {
+    UploadStarted,             // the selected session prepared the upload
+    AbortedTargetChanged,      // the frozen device/agent/generation/epoch session is gone
+    AbortedStorageUnavailable, // the frozen destination is no longer offered or available
+    AbortedPrepareFailed,      // the selected session refused to prepare; never fall back
+    UseSendJob,                // no upload destination was selected before export
+};
+
+// Starts the upload session selected before export. A nonempty frozen destination must still
+// be available; a selected session that became stale or failed to prepare aborts instead of
+// falling back to the ordinary SendJob path.
+SendUploadStart start_selected_upload(IPrinterUploadSession* session, PrinterTransportContext& context,
+                                      bool upload_selected, const std::string& frozen_storage,
+                                      bool session_current, bool destination_available,
+                                      const std::string& path, const std::string& filename);
+
 class SendToPrinterDialog : public DPIDialog
 {
 private:
@@ -148,6 +165,9 @@ private:
     std::string                         m_sending_dev_id;
     std::uint64_t                       m_sending_generation = 0;
     std::weak_ptr<IPrinterAgent>        m_sending_agent;
+    std::string                         m_sending_storage;
+    std::uint64_t                       m_sending_epoch = 0;
+    bool                                m_sending_upload = false;
 
 public:
     enum {
@@ -227,7 +247,7 @@ private:
                                         std::uint64_t generation, std::uint64_t epoch);
     void recover_from_sending_target_change();
     void abort_sending_to_prepare(const wxString& message);
-    bool selected_upload_storage_available(const MachineObject* obj, bool refresh_ui);
+    bool selected_upload_storage_available(const MachineObject* obj, const std::string& storage, bool refresh_ui);
     void Reset();
 };
 

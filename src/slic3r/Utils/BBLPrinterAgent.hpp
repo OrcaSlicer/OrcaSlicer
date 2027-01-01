@@ -192,6 +192,7 @@ public:
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
+    bool owns_virtual_camera_stream(const std::string& dev_id, const std::string& service_url) const override;
 
     // Printer-storage operations, served internally by the private Bambu file session.
     PrinterFileCapabilities file_capabilities(const std::string& dev_id) const override;
@@ -199,7 +200,7 @@ public:
     void prepare_printer_file_connection(const std::string& dev_id, bool enabled,
                                          PrinterFileConnectionInfoFn done,
                                          PrinterFileConnectionErrorFn on_failure) override;
-    void retry_printer_file_connection(const std::string& dev_id) override;
+    PrinterFileRetry retry_printer_file_connection(const std::string& dev_id) override;
     void reset_printer_file_connection(const std::string& dev_id) override;
     int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
                            PrinterFileListFn callback) override;
@@ -237,7 +238,7 @@ public:
     PrinterStorageActions storage_actions(const std::string& dev_id) const override;
     PrinterEndpointPlan plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use) override;
     std::shared_ptr<IPrinterUploadSession> create_upload_session(const PrinterTransportContext& context) override;
-    bool probe_internal_upload(const PrinterTransportContext& context) override;
+    std::function<bool()> make_internal_upload_probe(const PrinterTransportContext& context) override;
     bool uses_status_tunnel() const override;
 
     // The conversion to Bambu's own commands has no form for these two.

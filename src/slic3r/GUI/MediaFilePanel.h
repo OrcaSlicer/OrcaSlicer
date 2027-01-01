@@ -10,6 +10,7 @@
 
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <set>
 #include <string>
@@ -88,6 +89,7 @@ private:
     void createFolder();
     void deleteFolder(size_t index);
     void moveFile(size_t index);
+    void openDownloadedFile(size_t index, bool reveal);
 
 private:
     ScalableBitmap m_bmp_loading;
@@ -132,6 +134,7 @@ private:
     std::shared_ptr<Slic3r::IPrinterAgent> m_agent;
     std::string m_machine_id = "<null>";
     bool        m_sdcard_exist = false;
+    std::uint64_t m_connection_generation = 0;
 
     StoredPrintWorkflow   m_print_workflow;
 

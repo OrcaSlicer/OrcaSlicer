@@ -28,6 +28,7 @@
 #include <wx/image.h>
 #include <wx/init.h>
 #include <wx/string.h>
+#include <wx/utils.h>
 
 #include "test_utils.hpp"
 
@@ -44,6 +45,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -180,6 +182,7 @@ public:
     PrinterFileConnectionInfo    retry_info;
     bool                         retry_invokes = false;
     bool                         retry_uses_default = false;
+    PrinterFileRetry             retry_result = PrinterFileRetry::Handled;
     int                          retry_calls   = 0;
     int                          reset_calls   = 0;
     std::string                  last_reset_dev;
@@ -194,6 +197,8 @@ public:
     bool                                               ignore_offset = false;
     std::size_t                                        overlap = 0;
     std::size_t                                        fail_from = static_cast<std::size_t>(-1);
+    int                                                list_error = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    std::map<PrinterFileRoot, int>                     root_list_errors;
     int                                                list_return = 0;
     bool                                               list_defer = false;
     PrinterFileListFn                                  pending_list;
@@ -316,15 +321,14 @@ public:
             done(prepare_info);
     }
 
-    void retry_printer_file_connection(const std::string& dev_id) override
+    PrinterFileRetry retry_printer_file_connection(const std::string& dev_id) override
     {
         ++retry_calls;
-        if (retry_uses_default) {
-            Base::retry_printer_file_connection(dev_id);
-            return;
-        }
+        if (retry_uses_default)
+            return Base::retry_printer_file_connection(dev_id);
         if (retry_invokes && pending_prepare_done)
             pending_prepare_done(retry_info);
+        return retry_result;
     }
 
     void reset_printer_file_connection(const std::string& dev_id) override
@@ -347,17 +351,21 @@ public:
     {
         last_dev_id = dev_id;
         if (refuse)
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+            return list_error;
         listed.emplace_back(root, path);
         list_storages.push_back(storage);
         offsets.push_back(offset);
+        if (auto root_error = root_list_errors.find(root); root_error != root_list_errors.end()) {
+            callback(root_error->second, {}, false);
+            return list_return;
+        }
         if (list_defer) {
             pending_list = std::move(callback);
             return list_return;
         }
         const std::vector<PrinterFileEntry>& all = entries(root, path);
         if (offset >= fail_from) {
-            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {}, false);
+            callback(list_error, {}, false);
             return list_return;
         }
         if (page == 0) {
@@ -684,6 +692,20 @@ void pump_events()
     }
 }
 
+bool wait_until(std::function<bool()> const &done, int attempts = 150)
+{
+    for (int i = 0; i < attempts; ++i) {
+        pump_events();
+        if (wxTheApp != nullptr)
+            wxTheApp->Yield(true);
+        pump_events();
+        if (done())
+            return true;
+        wxMilliSleep(2);
+    }
+    return done();
+}
+
 struct WxScope
 {
     std::unique_ptr<wxInitializer> init;
@@ -973,6 +995,59 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system ignores a listin
     CHECK_FALSE(fs->IsAttached());
 }
 
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system recovers a same-device reconnect with pending requests", "[PrinterFileSystem]")
+{
+    auto reconnect = [this]() {
+        fs->Detach();
+        agent->clear_deferred();
+        auto replacement = boost::make_shared<PrinterFileSystem>();
+        replacement->Attach("printer-1", std::static_pointer_cast<IPrinterAgent>(agent), [this] { return device_context(); });
+        fs = replacement;
+        agent->list_defer   = false;
+        agent->delete_defer = false;
+        fs->SetFileType(PrinterFileSystem::F_MODEL);
+        fs->Start();
+        pump_events();
+        fs->ListAllFiles();
+        pump_events();
+    };
+
+    SECTION("a pending listing is discarded and the fresh filesystem lists")
+    {
+        connect();
+        agent->list_defer = true;
+        fs->SetFileType(PrinterFileSystem::F_MODEL);
+        fs->ListAllFiles();
+        pump_events();
+        REQUIRE(agent->pending_list);
+
+        reconnect();
+        CHECK(fs->GetStatus() == PrinterFileSystem::ListReady);
+        CHECK(fs->GetLastError() == 0);
+        CHECK(fs->GetCount() == 2);
+        CHECK(agent->prepare_calls.size() == 2);
+    }
+
+    SECTION("a pending deletion is discarded and the fresh filesystem deletes")
+    {
+        connect();
+        list(PrinterFileSystem::F_MODEL);
+        agent->delete_defer = true;
+        fs->DeleteFiles(0);
+        pump_events();
+        REQUIRE(agent->pending_delete);
+
+        reconnect();
+        agent->deleted.clear();
+        REQUIRE(fs->GetCount() == 2);
+        fs->DeleteFiles(0);
+        pump_events();
+        CHECK(agent->deleted.size() == 1);
+        CHECK(fs->GetCount() == 1);
+        CHECK(fs->GetFile(0).name == "Cube.gcode");
+    }
+}
+
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system lists model and timelapse files by root and filters entries", "[PrinterFileSystem]")
 {
     agent->gcodes = {entry("Cube.gcode", 1000, 1700000000), entry("Vase.gcode.3mf", 2000, 1700000100),
@@ -1102,10 +1177,11 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles repeated
         CHECK(fs->GetLastError() == 0);
     }
 
-    SECTION("a first page failure fails the listing")
+    SECTION("a first page connection failure fails the listing")
     {
-        agent->gcodes    = {entry("A.gcode", 1, 1)};
-        agent->fail_from = 0;
+        agent->gcodes     = {entry("A.gcode", 1, 1)};
+        agent->fail_from  = 0;
+        agent->list_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
         connect();
         list(PrinterFileSystem::F_MODEL);
         CHECK(fs->GetCount() == 0);
@@ -1123,6 +1199,33 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles repeated
         connect();
         list(PrinterFileSystem::F_MODEL);
         CHECK(agent->offsets == std::vector<std::size_t>{0, 1000, 2000, 3000, 4000});
+        CHECK(fs->GetCount() == 5000);
+        CHECK(fs->IsListTruncated());
+    }
+
+    SECTION("a non-divisible page never exceeds the read cap and keeps the raw offset")
+    {
+        agent->gcodes.clear();
+        for (int i = 0; i < 6000; ++i)
+            agent->gcodes.push_back(entry("file_" + std::to_string(i) + ".gcode", 1, 6000 - i));
+        agent->page = 3000;
+        connect();
+        list(PrinterFileSystem::F_MODEL);
+        CHECK(agent->offsets == std::vector<std::size_t>{0, 3000});
+        CHECK(fs->GetCount() == 5000);
+        CHECK(fs->IsListTruncated());
+    }
+
+    SECTION("an oversized single page is capped and marked truncated")
+    {
+        agent->gcodes.clear();
+        for (int i = 0; i < 6000; ++i)
+            agent->gcodes.push_back(entry("file_" + std::to_string(i) + ".gcode", 1, 6000 - i));
+        agent->page      = 0;
+        agent->truncated = false;
+        connect();
+        list(PrinterFileSystem::F_MODEL);
+        CHECK(agent->offsets == std::vector<std::size_t>{0});
         CHECK(fs->GetCount() == 5000);
         CHECK(fs->IsListTruncated());
     }
@@ -1150,21 +1253,109 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles repeated
     }
 }
 
-TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reports an agent listing refusal", "[PrinterFileSystem]")
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reports an unsupported agent listing", "[PrinterFileSystem]")
 {
     agent->refuse = true;
     connect();
     list(PrinterFileSystem::F_MODEL);
     CHECK(fs->GetCount() == 0);
     CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
-    CHECK(fs->GetLastError() == PrinterFileSystem::ERROR_PIPE);
+    CHECK(fs->GetLastError() == PrinterFileSystem::FILE_TYPE_ERR);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps listing failures and only reconnects on connection loss", "[PrinterFileSystem]")
+{
+    connect();
+    SECTION("a missing timelapse root leaves the model listing usable without refresh")
+    {
+        agent->root_list_errors[PrinterFileRoot::Timelapse] = BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        list(PrinterFileSystem::F_TIMELAPSE);
+        CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
+        CHECK(fs->GetLastError() == PrinterFileSystem::FILE_NO_EXIST);
+        CHECK(agent->prepare_calls.size() == 1);
+        CHECK(agent->retry_calls == 0);
+
+        agent->root_list_errors.clear();
+        list(PrinterFileSystem::F_MODEL);
+        CHECK(fs->GetStatus() == PrinterFileSystem::ListReady);
+        CHECK(fs->GetLastError() == 0);
+        CHECK(fs->GetCount() == 2);
+        CHECK(agent->prepare_calls.size() == 1);
+        CHECK(agent->retry_calls == 0);
+    }
+
+    SECTION("listing failures map to their cause")
+    {
+        const std::vector<std::pair<int, int>> cases = {
+            {BAMBU_NETWORK_ERR_FILE_NOT_EXIST, PrinterFileSystem::FILE_NO_EXIST},
+            {ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, PrinterFileSystem::FILE_TYPE_ERR},
+            {ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE, PrinterFileSystem::FILE_TYPE_ERR},
+            {BAMBU_NETWORK_ERR_INVALID_RESULT, PrinterFileSystem::ERROR_JSON},
+            {BAMBU_NETWORK_ERR_CANCELED, PrinterFileSystem::ERROR_CANCEL},
+            {ORCA_NETWORK_ERR_REQUEST_FAILED, PrinterFileSystem::ERROR_LIST},
+            {BAMBU_NETWORK_ERR_TIMEOUT, PrinterFileSystem::ERROR_LIST},
+        };
+        for (auto const &[code, expected] : cases) {
+            CAPTURE(code);
+            agent->root_list_errors[PrinterFileRoot::GCodes] = code;
+            list(PrinterFileSystem::F_MODEL);
+            CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
+            CHECK(fs->GetLastError() == expected);
+            CAPTURE(expected);
+            CHECK(agent->prepare_calls.size() == 1);
+            CHECK(agent->retry_calls == 0);
+        }
+        agent->root_list_errors.clear();
+    }
+
+    SECTION("an actual transport loss marks the connection failed and reconnects")
+    {
+        agent->refuse     = true;
+        agent->list_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        list(PrinterFileSystem::F_MODEL);
+        CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
+        CHECK(fs->GetLastError() == PrinterFileSystem::ERROR_PIPE);
+
+        agent->refuse        = false;
+        agent->retry_invokes = true;
+        agent->retry_info    = {};
+        fs->Retry();
+        pump_events();
+        CHECK(agent->retry_calls == 1);
+        CHECK(agent->prepare_calls.size() == 1);
+        CHECK(fs->GetStatus() == PrinterFileSystem::ListReady);
+        CHECK(fs->GetLastError() == 0);
+        CHECK(fs->GetCount() == 2);
+    }
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system treats a snapshot truncated reply as incomplete", "[PrinterFileSystem]")
+{
+    agent->gcodes = {entry("B.gcode", 1, 2), entry("A.gcode", 1, 1)};
+    agent->page   = 1;
+    agent->truncated = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    CHECK(agent->offsets == std::vector<std::size_t>{0, 1});
+    CHECK(fs->GetCount() == 2);
+    CHECK_FALSE(fs->IsListTruncated());
+
+    agent->offsets.clear();
+    agent->capabilities.list_is_snapshot = true;
+    fs->UpdateDeviceState();
+    fs->ListAllFiles();
+    pump_events();
+    CHECK(agent->offsets == std::vector<std::size_t>{0});
+    CHECK(fs->GetCount() == 1);
+    CHECK(fs->IsListTruncated());
 }
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retries and refreshes after a failed listing", "[PrinterFileSystem]")
 {
     SECTION("a dropped connection retries preparation and relists")
     {
-        agent->refuse = true;
+        agent->refuse     = true;
+        agent->list_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
         connect();
         list(PrinterFileSystem::F_MODEL);
         CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
@@ -1204,9 +1395,10 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retries and refr
     }
 }
 
-TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retries a failed listing through prepare for a default-retry agent", "[PrinterFileSystem]")
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system prepares again when retry is not handled", "[PrinterFileSystem]")
 {
     agent->refuse             = true;
+    agent->list_error         = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
     agent->retry_uses_default = true;
     connect();
     list(PrinterFileSystem::F_MODEL);
@@ -1217,7 +1409,6 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retries a failed
     fs->Retry();
     pump_events();
     CHECK(agent->retry_calls == 1);
-    CHECK(agent->printer_file_connection_default_retry_count() == 1);
     REQUIRE(agent->prepare_calls.size() == 2);
     CHECK(agent->prepare_calls[1].second);
     CHECK(fs->GetStatus() == PrinterFileSystem::ListReady);
@@ -1670,10 +1861,25 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system downloads files 
     CHECK(file.DownloadProgress() == 100);
     CHECK(file.IsDownload());
     CHECK(file.download == nullptr);
-    CHECK(fs->DownloadCheckFile(0));
+    bool                         checked = false;
+    std::optional<std::string>   checked_path;
+    fs->DownloadCheckFile(0, [&](std::optional<std::string> path) {
+        checked      = true;
+        checked_path = std::move(path);
+    });
+    CHECK(wait_until([&] { return checked; }));
+    REQUIRE(checked_path.has_value());
+    CHECK(*checked_path == file.local_path);
     boost::system::error_code ec;
     boost::filesystem::remove(file.local_path, ec);
-    CHECK_FALSE(fs->DownloadCheckFile(0));
+    checked = false;
+    checked_path.reset();
+    fs->DownloadCheckFile(0, [&](std::optional<std::string> path) {
+        checked      = true;
+        checked_path = std::move(path);
+    });
+    CHECK(wait_until([&] { return checked; }));
+    CHECK_FALSE(checked_path.has_value());
     CHECK_FALSE(fs->GetFile(0).IsDownload());
     CHECK(fs->GetFile(0).local_path.empty());
 }
@@ -1687,12 +1893,26 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system recognises exist
     write_bytes(dir.path() / "Cube.gcode", "abc");
     write_bytes(dir.path() / "Vase.gcode.3mf", "xy");
     fs->DownloadCheckFiles(dir.string());
-    CHECK(fs->GetFile(0).IsDownload());
+    CHECK(wait_until([&] { return fs->GetFile(0).IsDownload(); }));
     CHECK(fs->GetFile(0).local_path == (dir.path() / "Cube.gcode").string());
     CHECK_FALSE(fs->GetFile(1).IsDownload());
     CHECK(fs->GetFile(1).local_path.empty());
-    CHECK(fs->DownloadCheckFile(0));
-    CHECK_FALSE(fs->DownloadCheckFile(1));
+    bool                       checked0 = false;
+    std::optional<std::string> checked0_path;
+    fs->DownloadCheckFile(0, [&](std::optional<std::string> path) {
+        checked0      = true;
+        checked0_path = std::move(path);
+    });
+    CHECK(wait_until([&] { return checked0; }));
+    CHECK(checked0_path.has_value());
+    bool                       checked1 = false;
+    std::optional<std::string> checked1_path;
+    fs->DownloadCheckFile(1, [&](std::optional<std::string> path) {
+        checked1      = true;
+        checked1_path = std::move(path);
+    });
+    CHECK(wait_until([&] { return checked1; }));
+    CHECK_FALSE(checked1_path.has_value());
 }
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system downloads empty and binary files unchanged", "[PrinterFileSystem]")
@@ -1864,6 +2084,78 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reports download
     }
 }
 
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps download completion error codes", "[PrinterFileSystem]")
+{
+    ScopedTemporaryDir dir("orca-pfs-complete-map");
+
+    auto download_and_capture = [&](int raw_result) {
+        agent->read_done_results["video_1.mp4"] = raw_result;
+        auto completion_results = std::make_shared<std::vector<int>>();
+        fs->Bind(EVT_DOWNLOAD, [completion_results](wxCommandEvent& event) {
+            const int result = int(event.GetExtraLong());
+            if (result > PrinterFileSystem::CONTINUE)
+                completion_results->push_back(result);
+        });
+        connect();
+        list(PrinterFileSystem::F_TIMELAPSE);
+        fs->DownloadFiles(0, dir.string());
+        pump_events();
+        return *completion_results;
+    };
+
+    SECTION("cancellation maps to ERROR_CANCEL")
+    {
+        const std::vector<int> results = download_and_capture(BAMBU_NETWORK_ERR_CANCELED);
+        REQUIRE(results.size() == 1);
+        CHECK(results[0] == PrinterFileSystem::ERROR_CANCEL);
+        CHECK_FALSE(fs->GetFile(0).IsDownload());
+        CHECK(fs->GetFile(0).DownloadProgress() == -2);
+    }
+
+    SECTION("a missing file maps to FILE_NO_EXIST")
+    {
+        const std::vector<int> results = download_and_capture(BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+        REQUIRE(results.size() == 1);
+        CHECK(results[0] == PrinterFileSystem::FILE_NO_EXIST);
+        CHECK(fs->GetFile(0).download == nullptr);
+        CHECK(fs->GetFile(0).DownloadProgress() == -2);
+    }
+
+    SECTION("a refusal maps to a non-connection error")
+    {
+        const std::vector<int> results = download_and_capture(ORCA_NETWORK_ERR_REQUEST_FAILED);
+        REQUIRE(results.size() == 1);
+        CHECK(results[0] == PrinterFileSystem::ERROR_LIST);
+        CHECK(results[0] != PrinterFileSystem::ERROR_PIPE);
+        CHECK(fs->GetFile(0).download == nullptr);
+        CHECK(fs->GetFile(0).DownloadProgress() == -2);
+    }
+
+    SECTION("a local I/O error keeps priority over a remote cancellation")
+    {
+        agent->read_defer = true;
+        auto completion_results = std::make_shared<std::vector<int>>();
+        fs->Bind(EVT_DOWNLOAD, [completion_results](wxCommandEvent& event) {
+            const int result = int(event.GetExtraLong());
+            if (result > PrinterFileSystem::CONTINUE)
+                completion_results->push_back(result);
+        });
+        connect();
+        list(PrinterFileSystem::F_TIMELAPSE);
+        fs->DownloadFiles(0, dir.string());
+        PrinterFileChunkFn chunk = agent->take_chunk_callback();
+        PrinterFileReadFn  done  = agent->take_done_callback();
+        REQUIRE(chunk);
+        REQUIRE(done);
+        CHECK_FALSE(chunk(2, "cd"));
+        done(BAMBU_NETWORK_ERR_CANCELED);
+        pump_events();
+        REQUIRE(completion_results->size() == 1);
+        CHECK((*completion_results)[0] == PrinterFileSystem::FILE_SIZE_ERR);
+        CHECK((*completion_results)[0] != PrinterFileSystem::ERROR_CANCEL);
+    }
+}
+
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system rejects a corrupt same-size local download by its recorded checksum", "[PrinterFileSystem]")
 {
     ScopedTemporaryDir dir("orca-pfs-corrupt");
@@ -1880,14 +2172,112 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system rejects a corrup
 
     write_bytes(dir.path() / "Cube.gcode", "xyz");
     fs->DownloadCheckFiles(dir.string());
-    CHECK_FALSE(fs->GetFile(0).IsDownload());
+    CHECK(wait_until([&] { return !fs->GetFile(0).IsDownload(); }));
     CHECK(fs->GetFile(0).local_path.empty());
     CHECK(fs->GetFile(1).IsDownload());
 
     write_bytes(dir.path() / "Vase.gcode.3mf", "zyxw");
-    CHECK_FALSE(fs->DownloadCheckFile(1));
+    bool                       checked = false;
+    std::optional<std::string> checked_path;
+    fs->DownloadCheckFile(1, [&](std::optional<std::string> path) {
+        checked      = true;
+        checked_path = std::move(path);
+    });
+    CHECK(wait_until([&] { return checked; }));
+    CHECK_FALSE(checked_path.has_value());
     CHECK_FALSE(fs->GetFile(1).IsDownload());
     CHECK(fs->GetFile(1).local_path.empty());
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system discards stale local download verification", "[PrinterFileSystem]")
+{
+    ScopedTemporaryDir dir("orca-pfs-stale-check");
+    agent->gcodes = {entry("Cube.gcode", 3, 2), entry("Vase.gcode.3mf", 4, 1)};
+    agent->contents["Cube.gcode"]     = "abc";
+    agent->contents["Vase.gcode.3mf"] = "wxyz";
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SelectAll(true);
+    fs->DownloadFiles(static_cast<size_t>(-1), dir.string());
+    pump_events();
+    REQUIRE(fs->GetFile(0).DownloadProgress() == 100);
+    REQUIRE(fs->GetFile(1).DownloadProgress() == 100);
+    const std::string cube_path = fs->GetFile(0).local_path;
+    const std::string vase_path = fs->GetFile(1).local_path;
+
+    SECTION("after detach")
+    {
+        write_bytes(cube_path, "xyz");
+        bool called = false;
+        fs->DownloadCheckFile(0, [&](std::optional<std::string>) { called = true; });
+        fs->Detach();
+        for (int i = 0; i < 30; ++i) {
+            pump_events();
+            if (wxTheApp != nullptr)
+                wxTheApp->Yield(true);
+            wxMilliSleep(2);
+        }
+        CHECK_FALSE(called);
+    }
+
+    SECTION("after relist")
+    {
+        write_bytes(cube_path, "xyz");
+        bool old_called = false;
+        fs->DownloadCheckFile(0, [&](std::optional<std::string>) { old_called = true; });
+        fs->ListAllFiles();
+        pump_events();
+        write_bytes(cube_path, "abc");
+        bool fresh_called = false;
+        fs->DownloadCheckFile(1, [&](std::optional<std::string> path) { fresh_called = path.has_value(); });
+        CHECK(wait_until([&] { return fresh_called; }));
+        CHECK_FALSE(old_called);
+        CHECK(fs->GetFile(0).IsDownload());
+        CHECK(fs->GetFile(0).local_path == cube_path);
+        CHECK(fs->GetFile(1).IsDownload());
+        CHECK(fs->GetFile(1).local_path == vase_path);
+    }
+
+    SECTION("after replacement")
+    {
+        write_bytes(cube_path, "xyz");
+        bool old_called = false;
+        fs->DownloadCheckFile(0, [&](std::optional<std::string>) { old_called = true; });
+        write_bytes(cube_path, "abc");
+        bool                       new_called = false;
+        std::optional<std::string> new_path;
+        fs->DownloadCheckFile(0, [&](std::optional<std::string> path) {
+            new_called = true;
+            new_path   = std::move(path);
+        });
+        CHECK(wait_until([&] { return new_called; }));
+        CHECK_FALSE(old_called);
+        REQUIRE(new_path.has_value());
+        CHECK(*new_path == cube_path);
+        CHECK(fs->GetFile(0).IsDownload());
+        CHECK(fs->GetFile(0).local_path == cube_path);
+    }
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system does not overwrite an active download with verification", "[PrinterFileSystem]")
+{
+    ScopedTemporaryDir dir("orca-pfs-active-check");
+    agent->gcodes = {entry("Cube.gcode", 3, 10), entry("Vase.gcode.3mf", 4, 9)};
+    agent->contents["Cube.gcode"]     = "abc";
+    agent->contents["Vase.gcode.3mf"] = "wxyz";
+    agent->read_defer                 = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    write_bytes(dir.path() / "Cube.gcode", "abc");
+    write_bytes(dir.path() / "Vase.gcode.3mf", "wxyz");
+    fs->DownloadCheckFiles(dir.string());
+    fs->DownloadFiles(0, dir.string());
+    REQUIRE(fs->GetFile(0).DownloadProgress() == -1);
+    CHECK(wait_until([&] { return fs->GetFile(1).IsDownload(); }));
+    CHECK(fs->GetFile(0).DownloadProgress() == -1);
+    CHECK(fs->GetFile(0).local_path.empty());
+    fs->DownloadCancel(0);
+    pump_events();
 }
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system rejects a download chunk at the wrong offset", "[PrinterFileSystem]")
@@ -2313,6 +2703,70 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles delete f
         pump_events();
         CHECK(fs->GetCount() == 0);
         CHECK(agent->delete_batches.size() == 1);
+    }
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system validates captured file identities before deleting", "[PrinterFileSystem]")
+{
+    SECTION("a reordered listing deletes the captured file")
+    {
+        agent->gcodes = {entry("A.gcode", 3, 10), entry("B.gcode", 4, 20)};
+        connect();
+        list(PrinterFileSystem::F_MODEL);
+        REQUIRE(fs->GetFile(0).name == "B.gcode");
+        const auto captured = fs->CaptureFiles(0);
+        REQUIRE(captured.size() == 1);
+
+        agent->gcodes = {entry("A.gcode", 3, 30), entry("B.gcode", 4, 20)};
+        fs->ListAllFiles();
+        pump_events();
+        REQUIRE(fs->GetFile(0).name == "A.gcode");
+        CHECK(fs->DeleteFiles(captured));
+        pump_events();
+        CHECK(agent->deleted == std::vector<std::pair<PrinterFileRoot, std::string>>{
+                                     {PrinterFileRoot::GCodes, "B.gcode"}});
+        REQUIRE(fs->GetCount() == 1);
+        CHECK(fs->GetFile(0).name == "A.gcode");
+    }
+
+    SECTION("a changed or missing target aborts the whole set")
+    {
+        agent->gcodes = {entry("A.gcode", 3, 10), entry("B.gcode", 4, 20)};
+        connect();
+        list(PrinterFileSystem::F_MODEL);
+        fs->SelectAll(true);
+        const auto captured = fs->CaptureFiles(static_cast<size_t>(-1));
+        REQUIRE(captured.size() == 2);
+
+        agent->gcodes = {entry("A.gcode", 3, 10), entry("B.gcode", 5, 20)};
+        fs->ListAllFiles();
+        pump_events();
+        CHECK_FALSE(fs->DeleteFiles(captured));
+        pump_events();
+        CHECK(agent->deleted.empty());
+
+        agent->gcodes = {entry("A.gcode", 3, 10)};
+        fs->ListAllFiles();
+        pump_events();
+        CHECK_FALSE(fs->DeleteFiles(captured));
+        pump_events();
+        CHECK(agent->deleted.empty());
+        CHECK(fs->GetCount() == 1);
+    }
+
+    SECTION("the delete root comes from the captured view")
+    {
+        agent->gcodes    = {entry("clip.gcode", 3, 10)};
+        agent->timelapse = {entry("clip.gcode", 5, 20)};
+        connect();
+        list(PrinterFileSystem::F_TIMELAPSE);
+        list(PrinterFileSystem::F_MODEL);
+        list(PrinterFileSystem::F_TIMELAPSE);
+        REQUIRE(fs->GetCount() == 1);
+        fs->DeleteFiles(0);
+        pump_events();
+        CHECK(agent->deleted == std::vector<std::pair<PrinterFileRoot, std::string>>{
+                                     {PrinterFileRoot::Timelapse, "clip.gcode"}});
     }
 }
 
@@ -2797,32 +3251,6 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system refuses an inval
     list(PrinterFileSystem::F_MODEL);
     CHECK_FALSE(fs->FetchModel(99, [](int, std::string const &) {}));
     CHECK_FALSE(fs->FetchModel(static_cast<size_t>(-1), [](int, std::string const &) {}));
-}
-
-TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system refuses media ability and upload requests", "[PrinterFileSystem]")
-{
-    connect();
-    std::vector<std::pair<int, long>> ability_events;
-    std::vector<std::pair<int, long>> upload_events;
-    fs->Bind(EVT_MEDIA_ABILITY_CHANGED, [&](wxCommandEvent& event) {
-        ability_events.emplace_back(event.GetInt(), event.GetExtraLong());
-    });
-    fs->Bind(EVT_UPLOAD_CHANGED, [&](wxCommandEvent& event) {
-        upload_events.emplace_back(event.GetInt(), event.GetExtraLong());
-    });
-    CHECK(fs->RequestMediaAbility(2) == 0);
-    CHECK(fs->GetLastError() == PrinterFileSystem::API_VERSION_UNSUPPORT);
-    CHECK(fs->GetMediaAbilityList().empty());
-    REQUIRE(ability_events.size() == 1);
-    CHECK(ability_events[0].first == PrinterFileSystem::S_FAILED);
-    CHECK(ability_events[0].second == PrinterFileSystem::API_VERSION_UNSUPPORT);
-
-    fs->SetUploadFile("local.gcode", "remote.gcode", "internal");
-    fs->RequestUploadFile();
-    REQUIRE(upload_events.size() == 1);
-    CHECK(upload_events[0].first == PrinterFileSystem::FF_UPLOADCANCEL);
-    CHECK(upload_events[0].second == PrinterFileSystem::API_VERSION_UNSUPPORT);
-    fs->CancelUploadTask(true);
 }
 
 TEST_CASE("An OPCP printer is offered to print only G-code, plain or sliced in a .gcode.3mf", "[PrinterFileSystem]")

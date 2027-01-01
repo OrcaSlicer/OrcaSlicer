@@ -279,10 +279,14 @@ public:
         (void) context;
         return {};
     }
-    virtual bool probe_internal_upload(const PrinterTransportContext& context)
+    // Prepares the internal-storage upload probe for `context` without network I/O. The caller
+    // invokes the returned callable once on its worker; it performs the native connectivity probe
+    // and returns whether the internal-storage upload path is usable. The callable captures only
+    // immutable endpoint data owned by the agent, never GUI objects. The default returns empty.
+    virtual std::function<bool()> make_internal_upload_probe(const PrinterTransportContext& context)
     {
         (void) context;
-        return false;
+        return {};
     }
     virtual bool uses_status_tunnel() const { return false; }
     // Seeds the trusted model identity from discovery/connection setup so the agent can load the
@@ -762,6 +766,16 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Whether `service_url` is the live virtual-camera service this agent started for `dev_id`.
+     * Agents without a virtual camera keep false. The GUI passes the live service URL here
+     * instead of interpreting vendor URL parameters.
+     */
+    virtual bool owns_virtual_camera_stream(const std::string& /*dev_id*/, const std::string& /*service_url*/) const
+    {
+        return false;
+    }
 
     /**
      * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.

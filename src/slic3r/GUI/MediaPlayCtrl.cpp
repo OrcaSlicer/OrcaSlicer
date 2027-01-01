@@ -235,6 +235,11 @@ bool plays_agent_camera_url(CameraStreamMode mode)
            mode == CameraStreamMode::rtsp;
 }
 
+bool virtual_camera_stream_owned_by(const IPrinterAgent* agent, const std::string& dev_id, const std::string& service_url)
+{
+    return agent && !dev_id.empty() && !service_url.empty() && agent->owns_virtual_camera_stream(dev_id, service_url);
+}
+
 void MediaPlayCtrl::set_active_media_controller(CameraStreamMode mode)
 {
     switch (mode) {
@@ -267,6 +272,18 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+bool MediaPlayCtrl::service_url_belongs_to(const std::string& dev_id) const
+{
+    if (dev_id.empty())
+        return false;
+    std::string service_url;
+    if (!get_stream_url(&service_url) || service_url.empty())
+        return false;
+    auto agent         = wxGetApp().getAgent();
+    auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    return virtual_camera_stream_owned_by(printer_agent.get(), dev_id, service_url);
+}
+
 void MediaPlayCtrl::apply_camera_orientation()
 {
     // A printer that reports none gets the plain frame, not the previous printer's turn.
@@ -292,8 +309,10 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
 {
     update_idle_image();
 
-    const CameraStreamMode mode = current_mode();
-    if (mode != m_last_mode) {
+    const CameraStreamMode mode          = current_mode();
+    const bool             mode_switched = mode != m_last_mode;
+    if (mode_switched) {
+        ++m_virtual_camera_epoch;
         if (m_last_state != MEDIASTATE_IDLE) {
             m_failed_code = 0; // a mode switch is not a stream failure - don't arm back-off
             Stop(" ");
@@ -306,6 +325,10 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     const bool uses_local_camera_url = plays_agent_camera_url(mode);
     const bool uses_webrtc = mode == CameraStreamMode::webrtc;
     const std::string machine = obj ? obj->get_dev_id() : "";
+    if (mode_switched || machine != m_machine) {
+        ++m_virtual_camera_epoch;
+        m_streaming = service_url_belongs_to(machine);
+    }
     bool changed = false;
 
     if (uses_local_camera_url) {
@@ -332,7 +355,6 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
         // Camera streams without a direct agent URL use endpoint plans. An agent without an
         // endpoint transport keeps reporting no camera stream.
         m_transport_context = obj ? obj->make_transport_context() : PrinterTransportContext{};
-        m_transport_context.prefer_remote = m_prefer_remote;
         const PrinterEndpointPlan preview = m_transport_context.agent
             ? m_transport_context.agent->plan_endpoint(m_transport_context, PrinterEndpointUse::LiveView)
             : PrinterEndpointPlan{};
@@ -352,14 +374,10 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
                 return;
 
             m_machine = machine;
-            m_prefer_remote = false;
-            m_transport_context.prefer_remote = false;
             BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl switch machine: " << m_machine;
             m_failed_retry = 0;
             m_last_failed_codes.clear();
             m_last_user_play = wxDateTime::Now();
-            m_streaming = !m_machine.empty() && m_streaming && m_virtual_camera_machine == m_machine &&
-                          get_stream_url(nullptr);
             if (m_last_state != MEDIASTATE_IDLE)
                 Stop(" ");
             if (m_next_retry.IsValid()) // Try open 2 seconds later, to avoid state conflict
@@ -522,7 +540,6 @@ void MediaPlayCtrl::Play()
     }
 
     const std::uint64_t epoch = ++m_endpoint_epoch;
-    m_transport_context.prefer_remote = m_prefer_remote;
     const PrinterEndpointPlan plan =
         m_transport_context.agent->plan_endpoint(m_transport_context, PrinterEndpointUse::LiveView);
     PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "plan_endpoint",
@@ -568,8 +585,6 @@ void MediaPlayCtrl::apply_endpoint_result(const PrinterEndpointResult& result, s
                          result.error == 0 && !result.url.empty();
     if (success) {
         m_endpoint_local = result.state == PrinterEndpointState::Local;
-        if (result.state == PrinterEndpointState::Remote)
-            m_prefer_remote = false;
         BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: endpoint resolved local=" << m_endpoint_local;
         PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event("video", "url_endpoint",
                                                {{"local", m_endpoint_local},
@@ -600,7 +615,6 @@ void MediaPlayCtrl::apply_endpoint_result(const PrinterEndpointResult& result, s
         SetStatus(msg, false);
         return;
     case PrinterEndpointState::AddressRequired:
-        m_prefer_remote = false;
         if (m_last_state == MEDIASTATE_IDLE)
             m_last_state = MEDIASTATE_INITIALIZING;
         m_failed_code = result.error != 0 ? result.error : -1;
@@ -608,10 +622,6 @@ void MediaPlayCtrl::apply_endpoint_result(const PrinterEndpointResult& result, s
         return;
     case PrinterEndpointState::Local:
     case PrinterEndpointState::Remote:
-        if (result.state == PrinterEndpointState::Local)
-            m_prefer_remote = true;
-        else
-            m_prefer_remote = false;
         if (m_last_state == MEDIASTATE_IDLE)
             m_last_state = MEDIASTATE_INITIALIZING;
         m_failed_code = result.error != 0 ? result.error : 3;
@@ -644,6 +654,7 @@ void MediaPlayCtrl::StopPlayback()
 void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
 {
     ++m_endpoint_epoch;
+    ++m_virtual_camera_epoch;
     const bool webrtc_active = m_last_mode == CameraStreamMode::webrtc &&
                                dynamic_cast<WebRtcMediaController *>(m_active_media_controller) != nullptr;
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Stop: last_state=" << m_last_state
@@ -746,8 +757,6 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
     }
 
     m_url.clear();
-    if (local && m_failed_code != 0)
-        m_prefer_remote = true;
     m_endpoint_local = false;
     ++m_failed_retry;
     if (m_failed_code < 0 && last_state != wxMEDIASTATE_PLAYING && local && (m_failed_retry > 1 || m_user_triggered)) {
@@ -835,12 +844,15 @@ void MediaPlayCtrl::TogglePlay()
 
 void MediaPlayCtrl::ToggleStream()
 {
+    // The live service URL owns the streaming state: derive it before stopping so a target
+    // switch away and back (A -> B -> A) still stops printer A's running service.
+    m_streaming = service_url_belongs_to(m_machine);
     std::string file_url = data_dir() + "/cameratools/url.txt";
     if (m_streaming) {
+        ++m_virtual_camera_epoch;
         boost::nowide::ofstream file(file_url);
         file.close();
         m_streaming = false;
-        m_virtual_camera_machine.clear();
         return;
     } else if (!boost::filesystem::exists(file_url)) {
         boost::nowide::ofstream file(file_url);
@@ -913,7 +925,6 @@ void MediaPlayCtrl::ToggleStream()
         file.write(url2.c_str(), url2.size());
         file.close();
         m_streaming = true;
-        m_virtual_camera_machine = m_machine;
     };
     PrinterEndpointDone done = [this, token = std::weak_ptr<int>(m_token), apply_result](PrinterEndpointResult result) {
         if (token.expired())
@@ -924,7 +935,6 @@ void MediaPlayCtrl::ToggleStream()
             apply_result(std::move(result));
         });
     };
-    m_transport_context.prefer_remote = m_prefer_remote;
     const PrinterEndpointPlan plan =
         m_transport_context.agent->plan_endpoint(m_transport_context, PrinterEndpointUse::VirtualCamera);
     if (!plan.resolve) {

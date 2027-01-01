@@ -17,11 +17,13 @@
 
 #include <wx/bitmap.h>
 #include <wx/event.h>
+#include <wx/timer.h>
 
 #include "PrinterStorageTypes.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 
 #include <functional>
+#include <optional>
 
 wxDECLARE_EVENT(EVT_STATUS_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_MODE_CHANGED, wxCommandEvent);
@@ -29,11 +31,11 @@ wxDECLARE_EVENT(EVT_FILE_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_SELECT_CHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_THUMBNAIL, wxCommandEvent);
 wxDECLARE_EVENT(EVT_DOWNLOAD, wxCommandEvent);
-wxDECLARE_EVENT(EVT_MEDIA_ABILITY_CHANGED, wxCommandEvent);
-wxDECLARE_EVENT(EVT_UPLOADING, wxCommandEvent);
-wxDECLARE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 
-namespace Slic3r { class IPrinterAgent; }
+namespace Slic3r {
+class IPrinterAgent;
+namespace GUI { class BoostThreadWorker; }
+}
 
 class PrinterFileSystem : public wxEvtHandler, public boost::enable_shared_from_this<PrinterFileSystem>
 {
@@ -63,6 +65,7 @@ public:
         FILE_RENAME_ERR          = 24,
         SEND_ERR                 = 25,
         PRINTER_UPDATE_REQUIRED  = 26,
+        ERROR_LIST               = 27,
     };
 
     // Generic device state a caller supplies for capability composition and mutation refusal
@@ -130,23 +133,7 @@ public:
         FF_DOWNLOAD       = 4,      // Request download
         FF_DELETED        = 8,      // Request delete
         FF_FETCH_MODEL    = 16,     // Request model
-        FF_UPLOADING      = 1 << 5, // File uploading
-        FF_UPLOADDONE     = 1 << 6, // File upload done
-        FF_UPLOADCANCEL   = 1 << 7, // File upload cancel
         FF_THUMNAIL_RETRY = 0x100,  // Thumbnail need retry
-    };
-
-    enum UploadStatus
-    {
-        Uploading = 1 << 0,
-        UploadDone = 1 << 1,
-        UploadCancel = 1 << 2,
-    };
-
-    enum RequestMediaAbilityStatus
-    {
-        S_SUCCESS,
-        S_FAILED
     };
 
     struct Progress
@@ -157,7 +144,6 @@ public:
     };
 
     struct Download;
-    struct Upload;
 
     struct File
     {
@@ -185,34 +171,43 @@ public:
         friend bool operator<(File const & l, File const & r) { return l.is_dir != r.is_dir ? l.is_dir : l.time > r.time; }
     };
 
-    struct UploadFile
+    // What a file was when the view captured it, so a mutation after a dialog can be applied only to
+    // the same files. GUI-thread only.
+    struct FileIdentity
     {
-        std::string     name;
-        std::string     path;
-        std::string     select_storage;
-        int             flags{0};
-        boost::uint32_t size{0};
-        boost::uint32_t chunk_size{0}; // KB
-        std::unique_ptr<Upload> upload;
-
-        bool IsUploading() const { return flags & FF_UPLOADING; }
-        ~UploadFile();
+        std::uint64_t attach_generation = 0;
+        FileType      type = F_INVALID_TYPE;
+        std::string   storage;
+        std::string   directory;
+        Slic3r::PrinterFileIdentifier identifier;
+        std::uint64_t size = 0;
+        std::time_t   modified = 0;
+        bool          is_dir = false;
     };
 
     struct Void {};
 
     typedef std::vector<File> FileList;
-    typedef std::vector<std::string> MediaAbilityList;
 
     void ListAllFiles();
 
     void DeleteFiles(size_t index);
 
+    // Captures one file of the current view (a group card captures its underlying file), or every
+    // selected underlying file for size_t(-1).
+    std::vector<FileIdentity> CaptureFiles(size_t index) const;
+    // The current index of the file captured by `identity`, when the same filesystem, view and file
+    // are still shown.
+    std::optional<size_t> ResolveFile(FileIdentity const &identity) const;
+    // Deletes `files` only when the whole set still matches the current view; false aborts without
+    // dispatching.
+    bool DeleteFiles(std::vector<FileIdentity> const &files);
+
     void DownloadFiles(size_t index, std::string const &path);
 
     void DownloadCheckFiles(std::string const &path);
 
-    bool DownloadCheckFile(size_t index);
+    void DownloadCheckFile(size_t index, std::function<void(std::optional<std::string>)> done);
 
     void DownloadCancel(size_t index);
 
@@ -233,7 +228,7 @@ public:
 
     void SetFocusRange(size_t start, size_t count);
 
-    File const &GetFile(size_t index);
+    File const &GetFile(size_t index) const;
 
     File const &GetFile(size_t index, bool &select);
 
@@ -296,20 +291,11 @@ public:
     void RemoveDirectory(std::string const &path);
     void MoveFile(std::string const &path, std::string const &to);
 
-    boost::uint32_t RequestMediaAbility(int api_version);
-
-    void RequestUploadFile();
-
-    MediaAbilityList GetMediaAbilityList() const;
-
-    void SetUploadFile(const std::string& path, const std::string& name, const std::string& select_storage);
-
-    void CancelUploadTask(bool send_cancel_req = true);
-
 private:
     struct DownloadActivity;
     struct FetchModelActivity;
     struct FocusRunner;
+    struct CheckRequest;
     struct KnownFile
     {
         Slic3r::PrinterFileRoot root = Slic3r::PrinterFileRoot::GCodes;
@@ -369,6 +355,17 @@ private:
                        std::function<int(Slic3r::IPrinterFileOperations &, Slic3r::PrinterFileChangeFn)> send);
     void DeliverStorageChange(std::uint64_t generation, std::string const &command, Slic3r::PrinterFileChange const &change);
 
+    static int listing_error(int result) noexcept;
+    FileIdentity MakeFileIdentity(File const &file) const;
+    void StartCheck(FileIdentity identity, std::string local_path,
+                    std::function<void(std::optional<std::string>)> done);
+    void ApplyCheckResult(std::shared_ptr<CheckRequest> const &request, bool valid);
+    void InvalidateFileIdentityIndex() const { m_file_identity_index_valid = false; }
+    void CancelPendingCheck(std::string const &path_key);
+    void CancelPendingChecks();
+    void BumpDownloadState(std::string const &path_key);
+    void OnCheckTimer(wxTimerEvent &event);
+
     void CompleteDownload(std::shared_ptr<DownloadActivity> const &activity, int result, std::string const &local_path,
                           std::string const &error);
     void CompleteFetchModel(std::shared_ptr<FetchModelActivity> const &activity, int result, std::string const &data);
@@ -390,7 +387,6 @@ protected:
     std::vector<size_t> m_group_year;
     std::vector<size_t> m_group_month;
     std::vector<int> m_group_flags;
-    std::shared_ptr<UploadFile> m_upload_file;
 
 private:
     size_t m_select_count = 0;
@@ -411,7 +407,6 @@ private:
     bool m_connection_ready      = false;
     bool m_waiting_enable        = false;
     bool m_waiting_support       = false;
-    bool m_prepare_retry_pending = false;
     bool m_prepare_failure_retry_pending = false;
     bool m_prepare_auto_retry_used = false;
     std::string m_connection_status;
@@ -425,16 +420,20 @@ private:
     Slic3r::GUI::PrinterStorageCapabilities m_storage_capabilities;
     std::map<std::string, KnownFile> m_known_files;
     std::map<std::string, std::string> m_downloaded_checksums;
+    mutable std::map<std::pair<Slic3r::PrinterFileIdentifierKind, std::string>, size_t> m_file_identity_index;
+    mutable bool m_file_identity_index_valid = false;
     std::uint64_t m_list_generation = 0;
     bool m_list_truncated = false;
     bool m_retry_listing = false;
     std::string m_directory;
 
-    boost::uint32_t m_download_seq = 0;
+    std::uint64_t m_check_serial = 0;
+    std::map<std::string, std::shared_ptr<CheckRequest>> m_check_requests;
+    std::map<std::string, std::uint64_t> m_download_state_versions;
+    std::unique_ptr<Slic3r::GUI::BoostThreadWorker> m_check_worker;
+    wxTimer m_check_timer;
     std::shared_ptr<DownloadActivity> m_download_activity;
     std::shared_ptr<FetchModelActivity> m_fetch_activity;
-
-    MediaAbilityList m_media_ability_list;
 };
 
 #endif // !slic3r_GUI_PrinterFileSystem_h_

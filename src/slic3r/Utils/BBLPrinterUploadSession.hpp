@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 
 namespace Slic3r {
 
@@ -13,6 +14,11 @@ class BBLPrinterTransport;
 std::shared_ptr<IPrinterUploadSession> create_bbl_printer_upload_session(
     std::shared_ptr<BBLPrinterTransport> transport, std::weak_ptr<int> agent_life,
     std::function<void(std::function<void()>)> queue_on_main = {});
+
+// Creates the internal-storage upload probe callable without network I/O. It captures only the
+// immutable endpoint URL and the owning agent's lifetime token; invoking it once runs the native
+// tunnel probe, rejecting expired agents and probes from before a plug-in unload.
+std::function<bool()> create_bbl_internal_upload_probe(std::string url, std::weak_ptr<int> agent_life);
 
 // Cancels every active BBL upload/discovery operation and moves its tunnel/job handles to the
 // teardown-retire list. Call before destroying the networking plug-in agent and before the plug-in

@@ -652,8 +652,7 @@ PrinterEndpointPlan BBLPrinterTransport::plan_endpoint(const PrinterTransportCon
             return immediate_plan(PrinterEndpointState::Unsupported, file_connection_status(device), 0);
         if (device.device_busy)
             return immediate_plan(PrinterEndpointState::Busy, file_connection_status(device), 0);
-        const bool local_selected = local && (device.lan_mode || !remote) && !device.lan_ip.empty() &&
-                                    (device.lan_mode || !(context.prefer_remote && remote));
+        const bool local_selected = local && (device.lan_mode || !remote) && !device.lan_ip.empty();
         if (local_selected) {
             if (std::string url = local_file_url(device); !url.empty())
                 return immediate_plan(PrinterEndpointState::Local, {}, 0, std::move(url));
@@ -700,8 +699,7 @@ PrinterEndpointPlan BBLPrinterTransport::plan_endpoint(const PrinterTransportCon
     const BblLiveviewLocal local_proto  = device.media.liveview_local;
     const bool             local_active = liveview_local_active(local_proto);
     const bool             local_selected = local_active && (device.lan_mode || remote == BblTransportRemote::None) &&
-                                            !device.lan_ip.empty() &&
-                                            (device.lan_mode || !(context.prefer_remote && remote != BblTransportRemote::None));
+                                            !device.lan_ip.empty();
     if (local_selected) {
         if (std::string url = local_liveview_url(device, virtual_camera); !url.empty())
             return immediate_plan(PrinterEndpointState::Local, {}, 0, std::move(url));

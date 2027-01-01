@@ -47,6 +47,9 @@ namespace GUI {
 // Whether a printer agent's camera plays the URL the agent gives (HTTP, HTTPS, snapshot or RTSP), not a Bambu Lab tunnel
 bool plays_agent_camera_url(CameraStreamMode mode);
 
+// Whether the live virtual-camera service URL belongs to `dev_id` according to its printer agent.
+bool virtual_camera_stream_owned_by(const IPrinterAgent* agent, const std::string& dev_id, const std::string& service_url);
+
 class MediaPlayCtrl : public wxPanel
 {
 public:
@@ -103,6 +106,8 @@ private:
 
     CameraStreamMode current_mode() const;
     void set_active_media_controller(CameraStreamMode mode);
+    // Whether the currently running virtual-camera service URL belongs to `dev_id`.
+    bool service_url_belongs_to(const std::string& dev_id) const;
 
     // Applies an endpoint plan result to the live-view state machine.
     void apply_endpoint_result(const PrinterEndpointResult& result, std::uint64_t epoch, const std::string& machine);
@@ -132,10 +137,8 @@ private:
     std::string m_machine;
     PrinterTransportContext m_transport_context;
     bool m_endpoint_local = false;
-    bool m_prefer_remote = false;
     std::uint64_t m_endpoint_epoch = 0;
     std::uint64_t m_virtual_camera_epoch = 0;
-    std::string m_virtual_camera_machine;
     bool m_camera_exists = false;
     wxString m_url;
 

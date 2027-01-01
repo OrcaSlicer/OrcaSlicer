@@ -1162,11 +1162,18 @@ failure callback keeps its status text; an enabled failed preparation is retried
 on the next device update when the device is ready, and a failure before the device is ready is
 prepared again when the device becomes ready. Repeated readiness updates do not restart an
 already-ready waiting, busy or resolving preparation. On an explicit retry, a preparation that
-already ran with the device ready is re-driven through the implementation's retry hook, or through a
-fresh prepare when the implementation inherits the default no-op retry; a preparation that ran while
-the device was not ready is prepared fresh. A listing
-failure with `ERROR_PIPE` is treated as a dropped connection: the filesystem marks the connection
-failed, schedules a fresh preparation and lists the folder again after reconnect.
+already ran with the device ready is re-driven through the implementation's retry hook, which returns
+`PrinterFileRetry`: `Handled` guarantees completion through the preparation callbacks it retained,
+including a synchronous completion, while `NotHandled` (the default) makes the filesystem start a fresh
+prepare; a preparation that ran while the device was not ready is prepared fresh. A listing failure is
+mapped to its cause: explicit connection failures become `ERROR_PIPE`, missing files `FILE_NO_EXIST`,
+unsupported operations `FILE_TYPE_ERR`, malformed replies `ERROR_JSON`, cancellations `ERROR_CANCEL` and
+other refusals `ERROR_LIST`. Only `ERROR_PIPE` is treated as a dropped connection: the filesystem marks
+the connection failed, retries preparation and lists the folder again after reconnect, while another
+listing refusal leaves the connection ready so switching root or folder works without a refresh.
+`MediaFilePanel` includes the printer's `connection_generation()` in the attachment identity, so a
+same-device LAN reconnect detaches the old filesystem and creates a new one; pending listing, thumbnail
+and deletion requests of the old connection are discarded and fresh requests start on the new one.
 `BBLPrinterFileSession` owns its preparation, local/remote choice, waiting states, IP-address prompt,
 connection-failure status and internal reconnect backoff. Every supported BBL file operation (listing,
 thumbnails, reads, deletion, metadata, model-archive fetch and project-file reads) transparently
@@ -1206,14 +1213,19 @@ The browser's *Timelapse* view is the top level of the `timelapse` root, its vid
 `gcodes` at a time, the root first: its folders, then its `.gcode` and `.3mf` files, newest first. It names
 the folder shown above the cards; a folder card opens that folder and *Up* the one that holds it. Both views
 list with `files.list`, newest first (`sort` `modified`, `order` `desc`), so a page the Printer cuts short
-leaves out the oldest files. While a reply is `truncated`, the filesystem asks again from an `offset` raised by
-the entries received and shows the directory once it is whole, each path once, since files that change
-between pages can move an entry to the next one. It reads at most 5000 entries; a directory with more, a
-Printer that answers a later page with nothing new or a page that fails ends the listing as cut short, which
-tells the user once that some files are not shown ([Listing a
+leaves out the oldest files. For an agent whose `list_is_snapshot` capability is unset (the default),
+`truncated` means another page exists: the filesystem asks again from an `offset` raised by the entries
+received and shows the directory once it is whole, each path once, since files that change between pages
+can move an entry to the next one, and stops when a page adds nothing new. For a snapshot agent
+`truncated` means the snapshot is incomplete, so no further page is requested. The filesystem enforces
+the 5000-entry limit while accumulating pages, never storing more than 5000 entries; pages may be
+oversized or not divide the cap, and the raw offset still advances by the page's received size. A
+directory with more entries, a listing that reaches the cap with entries left over, a later page with
+nothing new or a later page that fails ends the listing as cut short, which tells the user once that some
+files are not shown ([Listing a
 directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)); a later page that fails keeps
-the pages already read, while a first-page failure marks the connection failed and retries and lists
-again after reconnect. A card's picture is
+the pages already read, while a first-page failure uses the mapped listing error and only `ERROR_PIPE`
+marks the connection failed and retries and lists again after reconnect. A card's picture is
 `/files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
 from `files.metadata`. Provider-native metadata may also carry `title`, `thumbnail` and
 `plate_thumbnails`, shown as the card's title, thumbnail key and per-plate thumbnail keys (a missing
@@ -1236,10 +1248,19 @@ request brings the whole file, and one that breaks off is taken up again where i
 `If-Range`, up to three times in a row without a new byte. Locally, a download writes to an exclusive
 unique `.part` temporary file in the destination directory, using a safe basename derived from the
 printer file name (unsafe or overlong names become `download_<hash>`); it rejects a chunk at an
-unexpected offset, checks write and close results and exact listed size, computes and records the MD5
-after success, and publishes by atomically replacing the destination only after validation. A failed
-or cancelled transfer removes its temporary file and leaves an existing destination in place;
-local-file reuse checks size and, when recorded, the checksum. The
+unexpected offset, checks write results and exact listed size, syncs and computes the MD5 before
+publishing. Publication atomically replaces the destination with the still-open validated temporary
+file, using the verified open handle's identity; the handle is closed afterwards, and a close failure
+after publication is logged as a warning without rolling the published destination back. A failed or
+cancelled transfer removes its temporary file and leaves an existing destination in place. Local-file
+reuse is verified asynchronously on a lazily owned worker: a copied file identity, listing generation,
+request serial, local path and recorded checksum are checked off the GUI thread, superseded work is
+cancelled and stale completions after detach, relist or replacement are discarded without touching an
+active download. The GUI receives a verified path or no path for an explicit open or reveal, and an
+obsolete request produces no UI action; a downloaded file is reused when its size, and its recorded
+checksum when present, still match. A transfer's completion maps cancellation to `ERROR_CANCEL`, a
+missing file to `FILE_NO_EXIST` and a printer refusal to a non-connection error such as `ERROR_LIST`;
+only connection failures become `ERROR_PIPE`, and a local I/O error takes precedence over the remote code. The
 *Timelapse* view also shows the storage's free and total room from status `device.cam.tl_free_kb` and
 `tl_total_kb` ([Timelapse storage](../OPCP/opcp/08-camera.md#timelapse-storage)).
 
@@ -1247,7 +1268,12 @@ The *Model* view also changes the storage, each change until the Printer answers
 command "unsupported command" ([Replies and refusals](#replies-and-refusals)): *New folder* makes a folder
 in the one shown (`files.mkdir`), a folder card's delete removes it after a question, which says only an
 empty folder can be deleted (`files.rmdir`), and a file card's move takes a new path typed relative to
-`gcodes`, which also renames the file (`files.move`). The view lists the folder again after a change the
+`gcodes`, which also renames the file (`files.move`). Deleting captures the targets' identities (attach
+generation, view type, storage, directory, identifier, size, modification time and directory flag) before
+the confirmation and validates the whole set against the current filesystem, capabilities and view
+afterwards, aborting when a target is missing or changed, so a reorder during the dialog cannot redirect
+the deletion; the delete root comes from the captured view rather than a path/name cache. Folder create,
+delete and move apply the same context guards after their dialogs. The view lists the folder again after a change the
 Printer made, and names the Printer's reason for one it refused
 ([Deleting and moving files](../OPCP/opcp/07-files-and-print-jobs.md#deleting-and-moving-files)).
 
@@ -1568,7 +1594,9 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
   differs from tool 0's lists its entries only once the user picks its diameter too.
 - An access code the Printer refuses with CONNACK `5` is forgotten, and the printer shows locked until the
   user types a code again ([Losing and ending a session](#losing-and-ending-a-session)).
-- The *Storage* tab shows the newest 5000 entries of a folder. It uses batch `files.metadata` and
+- The *Storage* tab shows at most the newest 5000 entries of a folder, enforcing the cap while pages are
+  accumulated; a snapshot reply its provider marks truncated is shown as incomplete without asking for
+  another page. It uses batch `files.metadata` and
   `files.delete` requests only on a LAN session; over the Cloud it sends one request per file, since a full
   batch can be larger than the 32 KiB the Cloud accepts for a command.
 - The console cannot tell which command an answer belongs to, or when a script ends: OPCP's reply to a script is a
@@ -1608,9 +1636,10 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
 - [`MediaFilePanel`](../../src/slic3r/GUI/MediaFilePanel.cpp) — the *Storage* tab's views, folder and move
   dialogs, *History* host, and connect wiring that attaches the device's agent to the filesystem
 - [`PrinterFileSystem`](../../src/slic3r/GUI/Printer/PrinterFileSystem.cpp) — the file-browser model and
-  scheduler, storage-selected paged listings with stale-reply filtering, capability composition,
-  serialized connection lifecycle/retry and status, model-archive fetch, storage mutations, sandboxed
-  exclusive-temp downloads with atomic publish, and delete queues
+  scheduler, storage-selected paged or snapshot listings with stale-reply filtering, capability
+  composition, serialized connection lifecycle/retry and status, captured file identities for safe
+  mutations, model-archive fetch, storage mutations, sandboxed exclusive-temp downloads with atomic
+  publish and asynchronous local verification, and delete queues
 - [`PrinterStorageTypes.hpp`](../../src/slic3r/GUI/Printer/PrinterStorageTypes.hpp) — shared
   `PrinterStorageCapabilities` and `StoredPrintMode` types
 - [`PrintHistoryView`](../../src/slic3r/GUI/Printer/PrintHistoryView.cpp) and

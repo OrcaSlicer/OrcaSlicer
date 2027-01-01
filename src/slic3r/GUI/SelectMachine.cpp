@@ -4425,25 +4425,16 @@ bool  SelectMachineDialog::is_timeout()
     return false;
 }
 
-int SelectMachineDialog::update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::PlateDataPtrs plate_data_list, std::string file_name, std::string file_path)
+int SelectMachineDialog::update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::StoredPrintPlates plate_data_list, std::string file_name, std::string file_path)
 {
-    m_required_data_plate_data_list.clear();
     m_required_data_config = config;
     m_required_data_model = model;
-    //m_required_data_plate_data_list = plate_data_list;
-    auto* agent = wxGetApp().getAgent();
-    for (auto i = 0; i < plate_data_list.size(); i++) {
-        if (!plate_data_list[i]->gcode_file.empty()) {
-            if (agent)
-                for (auto& info : plate_data_list[i]->slice_filaments_info)
-                    info.filament_id = agent->to_orca_filament_id(info.filament_id);
-            m_required_data_plate_data_list.push_back(plate_data_list[i]);
-        }
-    }
+    const int count = adopt_stored_print_plates(plate_data_list, m_required_data_plate_data_list, wxGetApp().getAgent());
+    // The unsliced plates left in plate_data_list are released when the parameter leaves scope.
 
     m_required_data_file_name = file_name;
     m_required_data_file_path = file_path;
-    return m_required_data_plate_data_list.size();
+    return count;
 }
 
 void  SelectMachineDialog::reset_timeout()
@@ -7336,6 +7327,7 @@ void SelectMachineDialog::show_init() {
 
 SelectMachineDialog::~SelectMachineDialog()
 {
+    m_required_data_plate_data_list.clear();
     delete m_refresh_timer;
     if (m_timelapse_check_timer)
         m_timelapse_check_timer->Stop();

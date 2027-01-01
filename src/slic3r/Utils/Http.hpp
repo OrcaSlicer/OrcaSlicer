@@ -6,6 +6,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <string_view>
 #include <functional>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/fstream.hpp>
@@ -72,6 +73,11 @@ public:
 	// See the Progress struct above.
 	// Writing true to the `cancel` reference cancels the request in progress.
 	typedef std::function<void(Progress, bool& /* cancel */)> ProgressFn;
+
+	// Receives each chunk of a successful response body as it arrives instead of buffering it.
+	// The bytes are borrowed and valid only during the call; returning false cancels the request.
+	// Error responses are never passed to it. Without it the body is buffered for on_complete/on_error.
+	typedef std::function<bool(std::string_view)> BodyChunkFn;
 
 	typedef std::function<void(std::string/* address */)> IPResolveFn;
 
@@ -184,6 +190,8 @@ public:
 	// See the `Progress` structure for description of the data passed.
 	// Writing a true-ish value into the cancel reference parameter cancels the request.
 	Http& on_progress(ProgressFn fn);
+	// Opt into receiving the response body in chunks; see BodyChunkFn above.
+	Http& on_body_chunk(BodyChunkFn fn);
 	// Callback called after succesful HTTP request (after on_complete callback)
 	// Called if curl_easy_getinfo resolved just used IP address.
 	Http& on_ip_resolve(IPResolveFn fn);

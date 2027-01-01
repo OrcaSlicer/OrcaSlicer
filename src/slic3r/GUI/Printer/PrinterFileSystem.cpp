@@ -8,6 +8,10 @@
 #include "slic3r/Utils/PrinterAgentErrors.hpp"
 
 #include "../BitmapCache.hpp"
+#include "slic3r/GUI/Jobs/BoostThreadWorker.hpp"
+#include "slic3r/GUI/Jobs/Job.hpp"
+#include "slic3r/GUI/Jobs/Worker.hpp"
+#include "slic3r/Utils/bambu_networking.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -32,6 +36,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <functional>
 #include <ios>
 #include <istream>
@@ -81,6 +86,7 @@ using Slic3r::PrinterFileIdentifierKind;
 using Slic3r::PrinterFileMetadata;
 using Slic3r::PrinterFileMetadataBatch;
 using Slic3r::PrinterFileMetadataEntry;
+using Slic3r::PrinterFileRetry;
 using Slic3r::PrinterFileRoot;
 using Slic3r::PrinterStorageActions;
 using Slic3r::StoredPrintMode;
@@ -619,7 +625,7 @@ std::string boost_md5_hex(boost::uuids::detail::md5 &md5)
     return text;
 }
 
-bool file_md5_hex(std::string const &path, std::string &out)
+bool file_md5_hex(std::string const &path, std::string &out, std::atomic_bool const *cancelled = nullptr)
 {
     boost::filesystem::ifstream in(path, std::ios::binary);
     if (!in)
@@ -627,11 +633,15 @@ bool file_md5_hex(std::string const &path, std::string &out)
     boost::uuids::detail::md5 md5;
     char                       buffer[64 * 1024];
     while (in) {
+        if (cancelled && cancelled->load())
+            return false;
         in.read(buffer, sizeof(buffer));
         const std::streamsize count = in.gcount();
         if (count > 0)
             md5.process_bytes(buffer, static_cast<std::size_t>(count));
     }
+    if (cancelled && cancelled->load())
+        return false;
     if (!in.eof())
         return false;
     out = boost_md5_hex(md5);
@@ -742,16 +752,20 @@ Once make_once() { return std::make_shared<std::atomic_bool>(false); }
 struct ListingAccum
 {
     std::vector<PrinterFileEntry> entries;
-    std::set<std::string>         paths;
+    // Keys of the accepted entries only, so its size stays within MAX_LISTED_ENTRIES.
+    std::map<std::string, std::size_t> paths;
+    bool                               snapshot = false;
 };
 
 constexpr std::size_t MAX_LISTED_ENTRIES = 5000;
 
-using ListDoneFn = std::function<void(int result, std::vector<PrinterFileEntry> entries, bool truncated)>;
+using ListDoneFn          = std::function<void(int result, std::vector<PrinterFileEntry> entries, bool truncated)>;
+using MapListingErrorFn   = std::function<int(int)>;
 
 void request_list_page(std::shared_ptr<IPrinterFileOperations> const &agent, std::string const &dev_id,
                        PrinterFileRoot root, std::string const &storage, std::string const &path,
-                       std::shared_ptr<ListingAccum> const &accum, std::size_t offset, ListDoneFn const &done)
+                       std::shared_ptr<ListingAccum> const &accum, std::size_t offset, ListDoneFn const &done,
+                       MapListingErrorFn const &map_error)
 {
     if (!agent) {
         done(PrinterFileSystem::ERROR_PIPE, {}, false);
@@ -771,35 +785,45 @@ void request_list_page(std::shared_ptr<IPrinterFileOperations> const &agent, std
         }
         done(0, std::move(listed), truncated);
     };
-    auto fail = [offset, done, answer](bool truncated) {
+    auto fail = [offset, done, answer, map_error](int result) {
         if (offset == 0)
-            done(PrinterFileSystem::ERROR_PIPE, {}, false);
+            done(map_error(result), {}, false);
         else
-            answer(truncated);
+            answer(true);
     };
     const int sent = agent->list_printer_files(dev_id, root, storage, path, offset,
-        [agent, dev_id, root, storage, path, accum, offset, once, done, answer, fail](int result, std::vector<PrinterFileEntry> page, bool truncated) {
+        [agent, dev_id, root, storage, path, accum, offset, once, done, answer, fail, map_error](int result, std::vector<PrinterFileEntry> page, bool truncated) {
             if (once->exchange(true))
                 return;
             if (result != 0) {
-                fail(offset != 0);
+                fail(result);
                 return;
             }
             const std::size_t page_size = page.size();
             const std::size_t before    = accum->entries.size();
+            bool              dropped   = false;
             for (PrinterFileEntry &entry : page) {
                 entry.identifier_kind = normalized_identifier_kind(entry.path, entry.name, entry.identifier_kind);
-                if (accum->paths.insert(entry_identifier_key(entry)).second)
-                    accum->entries.push_back(std::move(entry));
+                std::string key = entry_identifier_key(entry);
+                if (accum->paths.find(key) != accum->paths.end())
+                    continue;
+                if (accum->entries.size() >= MAX_LISTED_ENTRIES) {
+                    dropped = true;
+                    break;
+                }
+                accum->paths.emplace(std::move(key), accum->entries.size());
+                accum->entries.push_back(std::move(entry));
             }
-            if (truncated && accum->entries.size() > before && accum->entries.size() < MAX_LISTED_ENTRIES) {
-                request_list_page(agent, dev_id, root, storage, path, accum, offset + page_size, done);
+            const bool incomplete = truncated || dropped;
+            const bool added      = accum->entries.size() > before;
+            if (!accum->snapshot && incomplete && added && accum->entries.size() < MAX_LISTED_ENTRIES) {
+                request_list_page(agent, dev_id, root, storage, path, accum, offset + page_size, done, map_error);
                 return;
             }
-            answer(truncated);
+            answer(incomplete);
         });
     if (sent != 0 && !once->exchange(true))
-        fail(offset != 0);
+        fail(sent);
 }
 
 struct DeleteGroup
@@ -950,9 +974,6 @@ wxDEFINE_EVENT(EVT_FILE_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_SELECT_CHANGED, wxCommandEvent);
 wxDEFINE_EVENT(EVT_THUMBNAIL, wxCommandEvent);
 wxDEFINE_EVENT(EVT_DOWNLOAD, wxCommandEvent);
-wxDEFINE_EVENT(EVT_MEDIA_ABILITY_CHANGED, wxCommandEvent);
-wxDEFINE_EVENT(EVT_UPLOADING, wxCommandEvent);
-wxDEFINE_EVENT(EVT_UPLOAD_CHANGED, wxCommandEvent);
 
 wxDEFINE_EVENT(EVT_FILE_CALLBACK, wxCommandEvent);
 
@@ -1014,11 +1035,25 @@ struct PrinterFileSystem::DownloadActivity
     std::mutex                mutex;
     std::string               error;
     std::string               checksum;
-    std::string               expected_checksum;
     std::string               temp_path;
 
     void remove_temp();
     ~DownloadActivity();
+};
+
+struct PrinterFileSystem::CheckRequest
+{
+    FileIdentity          identity;
+    std::uint64_t         list_generation = 0;
+    std::uint64_t         request_serial  = 0;
+    std::string           path_key;
+    std::string           local_path;
+    bool                  has_expected_digest = false;
+    std::string           expected_digest;
+    std::uint64_t         state_version = 0;
+    bool                  valid         = false;
+    std::shared_ptr<std::atomic_bool> cancelled;
+    std::function<void(std::optional<std::string>)> done;
 };
 
 struct PrinterFileSystem::FetchModelActivity
@@ -1316,14 +1351,60 @@ void PrinterFileSystem::FocusRunner::request_metadata_batch(std::shared_ptr<std:
     }
 }
 
+int PrinterFileSystem::listing_error(int result) noexcept
+{
+    switch (result) {
+    case BAMBU_NETWORK_ERR_CONNECT_FAILED:
+    case BAMBU_NETWORK_ERR_DISCONNECT_FAILED:
+    case BAMBU_NETWORK_ERR_SEND_MSG_FAILED:
+    case BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED:
+    case BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED:
+        return ERROR_PIPE;
+    case BAMBU_NETWORK_ERR_FILE_NOT_EXIST:
+        return FILE_NO_EXIST;
+    case ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED:
+    case ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE:
+        return FILE_TYPE_ERR;
+    case BAMBU_NETWORK_ERR_INVALID_RESULT:
+        return ERROR_JSON;
+    case BAMBU_NETWORK_ERR_CANCELED:
+        return ERROR_CANCEL;
+    case ERROR_PIPE:
+    case ERROR_JSON:
+    case ERROR_CANCEL:
+    case FILE_NO_EXIST:
+    case FILE_TYPE_ERR:
+    case ERROR_LIST:
+        return result;
+    default:
+        return ERROR_LIST;
+    }
+}
+
 PrinterFileSystem::PrinterFileSystem()
+    : m_check_timer(this)
 {
     ensure_placeholder_thumbnails(false);
+    Bind(wxEVT_TIMER, &PrinterFileSystem::OnCheckTimer, this, m_check_timer.GetId());
 }
 
 PrinterFileSystem::~PrinterFileSystem()
 {
+    m_check_timer.Stop();
+    if (m_check_worker) {
+        CancelPendingChecks();
+        m_check_worker->cancel_all();
+        m_check_worker.reset();
+    }
     Detach();
+}
+
+void PrinterFileSystem::OnCheckTimer(wxTimerEvent &)
+{
+    if (m_check_worker)
+        m_check_worker->process_events();
+    if (!m_check_worker || m_check_worker->is_idle())
+        m_check_timer.Stop();
 }
 
 void PrinterFileSystem::SetFileType(FileType type, std::string const &storage)
@@ -1331,12 +1412,14 @@ void PrinterFileSystem::SetFileType(FileType type, std::string const &storage)
     if (m_file_type == type && m_file_storage == storage)
         return;
     ++m_list_generation;
+    CancelPendingChecks();
     SelectAll(false);
     assert(m_file_list_cache[std::make_pair(m_file_type, m_file_storage)].empty());
     m_file_list.swap(m_file_list_cache[{m_file_type, m_file_storage}]);
     std::swap(m_file_type, type);
     m_file_storage = storage;
     m_file_list.swap(m_file_list_cache[{m_file_type, m_file_storage}]);
+    InvalidateFileIdentityIndex();
     m_lock_start = m_lock_end = 0;
     BuildGroups();
     UpdateGroupSelect();
@@ -1389,12 +1472,12 @@ void PrinterFileSystem::ApplyListing(FileType type, std::string const &storage, 
         m_status = Status::Failed;
         if (result == ERROR_PIPE) {
             // A dropped transfer/tunnel is a connection failure: let Retry reconnect and list again.
-            m_connection_ready      = false;
-            m_prepare_retry_pending = true;
-            m_retry_listing         = true;
+            m_connection_ready = false;
+            m_retry_listing    = true;
         }
         m_list_truncated = false;
         m_file_list.clear();
+        InvalidateFileIdentityIndex();
         BuildGroups();
         UpdateGroupSelect();
         SendChangedEvent(EVT_STATUS_CHANGED, m_status, "", result);
@@ -1466,6 +1549,7 @@ void PrinterFileSystem::ApplyListing(FileType type, std::string const &storage, 
             ++iter2;
         }
     }
+    InvalidateFileIdentityIndex();
     BuildGroups();
     UpdateGroupSelect();
     m_last_error = 0;
@@ -1484,6 +1568,7 @@ void PrinterFileSystem::ListAllFiles()
     const bool     neutral     = m_options.neutral_thumbnails;
     const std::string directory = directories && type == F_MODEL ? m_directory : std::string();
     ++m_list_generation;
+    CancelPendingChecks();
     const std::uint64_t list_generation = m_list_generation;
     auto weak = weak_from_this();
     const std::uint64_t generation = m_attach_generation;
@@ -1513,10 +1598,15 @@ void PrinterFileSystem::ListAllFiles()
     const std::string     path = root == PrinterFileRoot::GCodes ? directory : std::string();
     std::shared_ptr<IPrinterFileOperations> agent = m_operations;
     const std::string dev_id = m_dev_id;
-    request_list_page(agent, dev_id, root, storage, path, std::make_shared<ListingAccum>(), 0,
+    auto accum = std::make_shared<ListingAccum>();
+    accum->snapshot = m_capabilities.list_is_snapshot;
+    auto map_error = [](int result) -> int {
+        return PrinterFileSystem::listing_error(result);
+    };
+    request_list_page(agent, dev_id, root, storage, path, accum, 0,
         [deliver](int result, std::vector<PrinterFileEntry> entries, bool truncated) {
             deliver(result, std::move(entries), truncated);
-        });
+        }, map_error);
 }
 
 void PrinterFileSystem::SchedulePendingListing()
@@ -1539,9 +1629,11 @@ void PrinterFileSystem::EnterDirectory(std::string const &path)
     if (m_directory == path)
         return;
     ++m_list_generation;
+    CancelPendingChecks();
     m_directory = path;
     SelectAll(false);
     m_file_list.clear();
+    InvalidateFileIdentityIndex();
     m_list_truncated = false;
     m_lock_start = m_lock_end = 0;
     BuildGroups();
@@ -1564,28 +1656,94 @@ std::string PrinterFileSystem::JoinPath(std::string const &directory, std::strin
     return directory.empty() ? name : directory + "/" + name;
 }
 
+PrinterFileSystem::FileIdentity PrinterFileSystem::MakeFileIdentity(File const &file) const
+{
+    FileIdentity identity;
+    identity.attach_generation = m_attach_generation;
+    identity.type              = m_file_type;
+    identity.storage           = m_file_storage;
+    identity.directory         = m_file_type == F_MODEL ? m_directory : std::string();
+    const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+    identity.identifier = make_file_identifier(file.path, file.name, kind);
+    identity.size       = file.size;
+    identity.modified   = file.time;
+    identity.is_dir     = file.is_dir;
+    return identity;
+}
+
+std::vector<PrinterFileSystem::FileIdentity> PrinterFileSystem::CaptureFiles(size_t index) const
+{
+    std::vector<FileIdentity> captured;
+    if (index == size_t(-1)) {
+        for (File const &file : m_file_list)
+            if ((file.flags & FF_SELECT) != 0)
+                captured.push_back(MakeFileIdentity(file));
+    } else if (index < GetCount()) {
+        captured.push_back(MakeFileIdentity(GetFile(index)));
+    }
+    return captured;
+}
+
+std::optional<size_t> PrinterFileSystem::ResolveFile(FileIdentity const &identity) const
+{
+    if (identity.attach_generation != m_attach_generation || identity.type != m_file_type ||
+        identity.storage != m_file_storage ||
+        identity.directory != (m_file_type == F_MODEL ? m_directory : std::string()))
+        return std::nullopt;
+    if (!m_file_identity_index_valid) {
+        m_file_identity_index.clear();
+        for (size_t i = 0; i < m_file_list.size(); ++i) {
+            File const &file = m_file_list[i];
+            const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+            const PrinterFileIdentifier identifier = make_file_identifier(file.path, file.name, kind);
+            m_file_identity_index.emplace(std::make_pair(identifier.kind, identifier.value), i);
+        }
+        m_file_identity_index_valid = true;
+    }
+    auto it = m_file_identity_index.find(std::make_pair(identity.identifier.kind, identity.identifier.value));
+    if (it == m_file_identity_index.end() || it->second >= m_file_list.size())
+        return std::nullopt;
+    File const &file = m_file_list[it->second];
+    const PrinterFileIdentifierKind kind = normalized_identifier_kind(file.path, file.name, file.identifier_kind);
+    const PrinterFileIdentifier identifier = make_file_identifier(file.path, file.name, kind);
+    if (identifier.kind != identity.identifier.kind || identifier.value != identity.identifier.value ||
+        file.size != identity.size || file.time != identity.modified || file.is_dir != identity.is_dir)
+        return std::nullopt;
+    return it->second;
+}
+
+bool PrinterFileSystem::DeleteFiles(std::vector<FileIdentity> const &files)
+{
+    if (files.empty())
+        return false;
+    std::vector<size_t> indexes;
+    indexes.reserve(files.size());
+    std::vector<bool> seen(m_file_list.size(), false);
+    for (FileIdentity const &identity : files) {
+        const std::optional<size_t> index = ResolveFile(identity);
+        if (!index)
+            return false;
+        if (seen[*index])
+            continue;
+        seen[*index] = true;
+        indexes.push_back(*index);
+    }
+    bool added = false;
+    for (size_t index : indexes) {
+        File &file = m_file_list[index];
+        if ((file.flags & FF_DELETED) != 0)
+            continue;
+        file.flags |= FF_DELETED;
+        added = true;
+    }
+    if (added && (m_task_flags & FF_DELETED) == 0)
+        DeleteFilesContinue();
+    return true;
+}
+
 void PrinterFileSystem::DeleteFiles(size_t index)
 {
-    if (index == size_t(-1)) {
-        size_t n = 0;
-        for (size_t i = 0; i < m_file_list.size(); ++i) {
-            auto &file = m_file_list[i];
-            if ((file.flags & FF_SELECT) != 0 && (file.flags & FF_DELETED) == 0) {
-                file.flags |= FF_DELETED;
-                ++n;
-            }
-        }
-        if (n == 0) return;
-    } else {
-        if (index >= m_file_list.size())
-            return;
-        auto &file = m_file_list[index];
-        if ((file.flags & FF_DELETED) != 0)
-            return;
-        file.flags |= FF_DELETED;
-    }
-    if ((m_task_flags & FF_DELETED) == 0)
-        DeleteFilesContinue();
+    DeleteFiles(CaptureFiles(index));
 }
 
 struct PrinterFileSystem::Download : Progress
@@ -1597,12 +1755,6 @@ struct PrinterFileSystem::Download : Progress
     std::string                 error;
     TempFileHandle              temp;
     boost::uuids::detail::md5   boost_md5;
-};
-
-struct PrinterFileSystem::Upload : Progress
-{
-    std::string                 error;
-    boost::filesystem::ifstream ifs;
 };
 
 void PrinterFileSystem::DownloadActivity::remove_temp()
@@ -1652,6 +1804,7 @@ void PrinterFileSystem::DownloadFiles(size_t index, std::string const &path)
             download->progress = -1;
             download->local_path = (boost::filesystem::path(path) / safe_download_filename(file.name)).string();
             file.download = download;
+            CancelPendingCheck(download_path_key(download->local_path));
             ++n;
         }
         if (n == 0) return;
@@ -1666,64 +1819,167 @@ void PrinterFileSystem::DownloadFiles(size_t index, std::string const &path)
         download->progress   = -1;
         download->local_path = (boost::filesystem::path(path) / safe_download_filename(file.name)).string();
         file.download        = download;
+        CancelPendingCheck(download_path_key(download->local_path));
     }
     boost::filesystem::create_directories(path);
     if ((m_task_flags & FF_DOWNLOAD) == 0)
         DownloadNextFile();
 }
 
+void PrinterFileSystem::CancelPendingCheck(std::string const &path_key)
+{
+    auto it = m_check_requests.find(path_key);
+    if (it == m_check_requests.end())
+        return;
+    it->second->cancelled->store(true);
+    m_check_requests.erase(it);
+}
+
+void PrinterFileSystem::CancelPendingChecks()
+{
+    for (auto &entry : m_check_requests)
+        entry.second->cancelled->store(true);
+    m_check_requests.clear();
+    if (m_check_worker)
+        m_check_worker->cancel_all();
+}
+
+void PrinterFileSystem::BumpDownloadState(std::string const &path_key)
+{
+    ++m_download_state_versions[path_key];
+    CancelPendingCheck(path_key);
+}
+
+void PrinterFileSystem::StartCheck(FileIdentity identity, std::string local_path,
+                                   std::function<void(std::optional<std::string>)> done)
+{
+    if (!m_check_worker)
+        m_check_worker = std::make_unique<Slic3r::GUI::BoostThreadWorker>(nullptr, "printer_file_check");
+    auto request = std::make_shared<CheckRequest>();
+    request->identity         = std::move(identity);
+    request->list_generation  = m_list_generation;
+    request->request_serial   = ++m_check_serial;
+    request->path_key         = download_path_key(local_path);
+    request->local_path       = std::move(local_path);
+    request->cancelled        = std::make_shared<std::atomic_bool>(false);
+    request->done             = std::move(done);
+    if (auto digest = m_downloaded_checksums.find(request->path_key); digest != m_downloaded_checksums.end()) {
+        request->has_expected_digest = true;
+        request->expected_digest     = digest->second;
+    }
+    if (auto version = m_download_state_versions.find(request->path_key); version != m_download_state_versions.end())
+        request->state_version = version->second;
+    CancelPendingCheck(request->path_key);
+    m_check_requests[request->path_key] = request;
+    auto weak = weak_from_this();
+    const bool queued = Slic3r::GUI::queue_job(*m_check_worker,
+        [request](Slic3r::GUI::Job::Ctl &ctl) {
+            if (request->cancelled->load() || ctl.was_canceled())
+                return;
+            boost::system::error_code ec;
+            const boost::filesystem::path local(request->local_path);
+            bool valid = boost::filesystem::exists(local, ec) && !ec;
+            if (valid) {
+                ec.clear();
+                valid = boost::filesystem::file_size(local, ec) == request->identity.size && !ec;
+            }
+            if (valid && request->has_expected_digest) {
+                std::string digest;
+                valid = file_md5_hex(request->local_path, digest, request->cancelled.get()) &&
+                        boost::algorithm::iequals(digest, request->expected_digest);
+            }
+            if (request->cancelled->load() || ctl.was_canceled())
+                return;
+            request->valid = valid;
+        },
+        [weak, request](bool canceled, std::exception_ptr &eptr) {
+            if (eptr) {
+                BOOST_LOG_TRIVIAL(warning) << "PrinterFileSystem: local download verification failed";
+                eptr = nullptr;
+                return;
+            }
+            if (canceled || request->cancelled->load())
+                return;
+            if (auto self = weak.lock())
+                self->ApplyCheckResult(request, request->valid);
+        });
+    if (!queued) {
+        CancelPendingCheck(request->path_key);
+        return;
+    }
+    if (!m_check_timer.IsRunning())
+        m_check_timer.Start(10);
+}
+
+void PrinterFileSystem::ApplyCheckResult(std::shared_ptr<CheckRequest> const &request, bool valid)
+{
+    if (!request || request->cancelled->load() || m_quit)
+        return;
+    if (request->identity.attach_generation != m_attach_generation ||
+        request->list_generation != m_list_generation)
+        return;
+    auto pending = m_check_requests.find(request->path_key);
+    if (pending == m_check_requests.end() || pending->second != request)
+        return;
+    m_check_requests.erase(pending);
+    auto version = m_download_state_versions.find(request->path_key);
+    if ((version == m_download_state_versions.end() ? 0 : version->second) != request->state_version)
+        return;
+    auto digest = m_downloaded_checksums.find(request->path_key);
+    if ((digest != m_downloaded_checksums.end()) != request->has_expected_digest ||
+        (digest != m_downloaded_checksums.end() && digest->second != request->expected_digest))
+        return;
+    const std::optional<size_t> index = ResolveFile(request->identity);
+    if (!index)
+        return;
+    File &file = m_file_list[*index];
+    if (file.is_dir || file.download)
+        return;
+    bool changed = false;
+    if (valid) {
+        if (!file.IsDownload() || file.local_path != request->local_path) {
+            file.flags |= FF_DOWNLOAD;
+            file.local_path = request->local_path;
+            changed = true;
+        }
+    } else if ((file.flags & FF_DOWNLOAD) != 0 || !file.local_path.empty()) {
+        file.flags &= ~FF_DOWNLOAD;
+        file.local_path.clear();
+        changed = true;
+    }
+    if (changed) {
+        BumpDownloadState(request->path_key);
+        SendChangedEvent(EVT_DOWNLOAD, *index, valid ? request->local_path : std::string(), 0);
+    }
+    if (request->done)
+        request->done(valid ? std::optional<std::string>(request->local_path) : std::nullopt);
+}
+
 void PrinterFileSystem::DownloadCheckFiles(std::string const &path)
 {
     for (size_t i = 0; i < m_file_list.size(); ++i) {
-        auto &file = m_file_list[i];
-        if (((file.flags & FF_DOWNLOAD) != 0 && file.download) || file.is_dir) continue;
-        auto            path2 = boost::filesystem::path(path) / safe_download_filename(file.name);
-        const std::string path_text = path2.string();
-        boost::system::error_code ec;
-        bool valid = boost::filesystem::exists(path2, ec) && !ec && boost::filesystem::file_size(path2, ec) == file.size && !ec;
-        if (valid) {
-            const auto checksum = m_downloaded_checksums.find(download_path_key(path_text));
-            if (checksum != m_downloaded_checksums.end()) {
-                std::string digest;
-                valid = file_md5_hex(path_text, digest) && boost::algorithm::iequals(digest, checksum->second);
-            }
-        }
-        if (valid) {
-            file.flags |= FF_DOWNLOAD;
-            file.local_path = path_text;
-        } else if ((file.flags & FF_DOWNLOAD) != 0 || !file.local_path.empty()) {
-            file.flags &= ~FF_DOWNLOAD;
-            file.local_path.clear();
-        }
+        File const &file = m_file_list[i];
+        if (((file.flags & FF_DOWNLOAD) != 0 && file.download) || file.is_dir)
+            continue;
+        const std::string local_path = (boost::filesystem::path(path) / safe_download_filename(file.name)).string();
+        StartCheck(MakeFileIdentity(file), local_path, {});
     }
 }
 
-bool PrinterFileSystem::DownloadCheckFile(size_t index)
+void PrinterFileSystem::DownloadCheckFile(size_t index, std::function<void(std::optional<std::string>)> done)
 {
-    if (index >= m_file_list.size()) return false;
-    auto &file = m_file_list[index];
-    if ((file.flags & FF_DOWNLOAD) == 0 || file.local_path.empty())
-        return false;
-    boost::system::error_code ec;
-    bool valid = boost::filesystem::exists(file.local_path, ec) && !ec;
-    if (valid) {
-        ec.clear();
-        valid = boost::filesystem::file_size(file.local_path, ec) == file.size && !ec;
+    if (index >= m_file_list.size() || index >= GetCount()) {
+        if (done)
+            done(std::nullopt);
+        return;
     }
-    if (valid) {
-        const auto checksum = m_downloaded_checksums.find(download_path_key(file.local_path));
-        if (checksum != m_downloaded_checksums.end()) {
-            std::string digest;
-            valid = file_md5_hex(file.local_path, digest) && boost::algorithm::iequals(digest, checksum->second);
-        }
+    File const &file = GetFile(index);
+    if ((file.flags & FF_DOWNLOAD) == 0 || file.local_path.empty()) {
+        if (done)
+            done(std::nullopt);
+        return;
     }
-    if (!valid) {
-        file.flags &= ~FF_DOWNLOAD;
-        file.local_path.clear();
-        SendChangedEvent(EVT_DOWNLOAD, index, file.local_path);
-        return false;
-    }
-    return true;
+    StartCheck(MakeFileIdentity(file), file.local_path, std::move(done));
 }
 
 void PrinterFileSystem::DownloadCancel(size_t index)
@@ -1748,6 +2004,8 @@ void PrinterFileSystem::DownloadCancel(size_t index)
     }
     file.flags &= ~FF_DOWNLOAD;
     file.download.reset();
+    if (!file.local_path.empty())
+        CancelPendingCheck(download_path_key(file.local_path));
 }
 
 bool PrinterFileSystem::FetchModel(size_t index, std::function<void(int, std::string const &)> callback)
@@ -1924,13 +2182,6 @@ std::string PrinterFileSystem::File::Metadata(std::string const &key, std::strin
     return iter == metadata.end() || iter->second.empty() ? dflt : iter->second;
 }
 
-PrinterFileSystem::UploadFile::~UploadFile()
-{
-    if (upload && upload->ifs.is_open()) {
-        upload->ifs.close();
-    }
-}
-
 size_t PrinterFileSystem::GetIndexAtTime(boost::uint32_t time)
 {
     auto   iter = std::upper_bound(m_file_list.begin(), m_file_list.end(), File{"", "", time});
@@ -2007,7 +2258,7 @@ void PrinterFileSystem::SetFocusRange(size_t start, size_t count)
         UpdateFocusThumbnail();
 }
 
-PrinterFileSystem::File const &PrinterFileSystem::GetFile(size_t index)
+PrinterFileSystem::File const &PrinterFileSystem::GetFile(size_t index) const
 {
     if (m_group_mode == G_NONE)
         return m_file_list[index];
@@ -2116,7 +2367,6 @@ void PrinterFileSystem::AttachImpl(std::string dev_id, std::shared_ptr<IPrinterF
     m_connection_ready  = false;
     m_waiting_enable        = false;
     m_waiting_support       = false;
-    m_prepare_retry_pending = false;
     m_prepare_failure_retry_pending = false;
     m_prepare_auto_retry_used = false;
     m_connection_status.clear();
@@ -2146,7 +2396,6 @@ void PrinterFileSystem::Detach()
     m_connection_ready = false;
     m_waiting_enable        = false;
     m_waiting_support       = false;
-    m_prepare_retry_pending = false;
     m_prepare_failure_retry_pending = false;
     m_prepare_auto_retry_used = false;
     m_connection_status.clear();
@@ -2155,10 +2404,13 @@ void PrinterFileSystem::Detach()
     m_last_error       = 0;
     m_known_files.clear();
     m_downloaded_checksums.clear();
+    m_download_state_versions.clear();
     ++m_list_generation;
+    CancelPendingChecks();
     m_retry_listing = false;
     m_file_list.clear();
     m_file_list_cache.clear();
+    InvalidateFileIdentityIndex();
     m_group_year.clear();
     m_group_month.clear();
     m_group_flags.clear();
@@ -2167,8 +2419,6 @@ void PrinterFileSystem::Detach()
     m_list_truncated = false;
     m_directory.clear();
     m_task_flags = 0;
-    m_media_ability_list.clear();
-    m_upload_file.reset();
 }
 
 void PrinterFileSystem::UpdateDeviceState()
@@ -2236,12 +2486,10 @@ void PrinterFileSystem::RetryInternal(bool explicit_retry)
     Transition(Initializing);
     if (m_operations && m_prepare_serial > 0 && m_prepare_enabled) {
         // A preparation that already ran with the device ready is waiting or failed: let the
-        // implementation retry it with the callbacks it kept from prepare. Implementations that
-        // inherit the default no-op retry are retried through prepare instead.
-        const std::uint32_t default_retries = m_operations->printer_file_connection_default_retry_count();
+        // implementation retry it with the callbacks it kept from prepare. Only an implementation
+        // that reports it did not handle the retry gets a fresh preparation.
         m_prepare_in_flight = true;
-        m_operations->retry_printer_file_connection(m_dev_id);
-        if (m_operations->printer_file_connection_default_retry_count() != default_retries) {
+        if (m_operations->retry_printer_file_connection(m_dev_id) == PrinterFileRetry::NotHandled) {
             m_prepare_in_flight = false;
             PrepareConnection();
         }
@@ -2275,11 +2523,7 @@ void PrinterFileSystem::Stop(bool quit)
             m_fetch_activity.reset();
         }
         m_task_flags &= ~(FF_FETCH_MODEL | FF_DOWNLOAD | FF_DELETED);
-        if (m_upload_file) {
-            if (m_upload_file->upload && m_upload_file->upload->ifs.is_open())
-                m_upload_file->upload->ifs.close();
-            m_upload_file.reset();
-        }
+        CancelPendingChecks();
     } else if (m_stopped) {
         return;
     }
@@ -2323,7 +2567,6 @@ void PrinterFileSystem::PrepareConnection()
     const std::uint64_t generation = m_attach_generation;
     const std::uint64_t serial     = ++m_prepare_serial;
     m_prepare_enabled         = m_device_ready;
-    m_prepare_retry_pending   = false;
     m_prepare_failure_retry_pending = false;
     m_connection_status.clear();
     if (!m_prepare_enabled)
@@ -2369,11 +2612,11 @@ void PrinterFileSystem::ConnectReady()
     m_connection_ready      = true;
     m_waiting_enable        = false;
     m_waiting_support       = false;
-    m_prepare_retry_pending = false;
     m_prepare_failure_retry_pending = false;
     m_prepare_in_flight     = false;
     m_last_error       = 0;
     ++m_list_generation;
+    CancelPendingChecks();
     Transition(Connecting);
     Transition(ListSyncing);
     SchedulePendingListing();
@@ -2393,7 +2636,6 @@ void PrinterFileSystem::ApplyPrepareInfo(std::uint64_t generation, std::uint64_t
         m_connection_status.clear();
     if (!m_prepare_enabled || m_waiting_enable || m_waiting_support || !status.empty()) {
         m_connection_ready      = false;
-        m_prepare_retry_pending = true;
         m_prepare_failure_retry_pending = false;
         m_last_error            = 0;
         Transition(Failed, 1);
@@ -2410,20 +2652,9 @@ void PrinterFileSystem::ApplyPrepareFailure(std::uint64_t generation, std::uint6
     if (!status.empty())
         m_connection_status = status;
     m_connection_ready      = false;
-    m_prepare_retry_pending = m_prepare_enabled;
     m_prepare_failure_retry_pending = m_prepare_enabled && !m_prepare_auto_retry_used;
     m_last_error            = 0;
     Transition(Failed, 1);
-}
-
-void PrinterFileSystem::SetUploadFile(const std::string &path, const std::string &name, const std::string &select_storage)
-{
-    if (!m_upload_file) {
-        m_upload_file = std::make_unique<UploadFile>();
-    }
-    m_upload_file->path           = path;
-    m_upload_file->name           = name;
-    m_upload_file->select_storage = select_storage;
 }
 
 void PrinterFileSystem::BuildGroups()
@@ -2494,6 +2725,7 @@ void PrinterFileSystem::DeleteFilesContinue()
     size_t name_count = 0;
     size_t path_count = 0;
     std::vector<DeleteTarget> targets;
+    const PrinterFileRoot root = m_file_type == F_TIMELAPSE ? PrinterFileRoot::Timelapse : PrinterFileRoot::GCodes;
     for (size_t i = 0; i < m_file_list.size(); ++i)
         if ((m_file_list[i].flags & FF_DELETED) && !m_file_list[i].name.empty()) {
             auto &file = m_file_list[i];
@@ -2503,7 +2735,7 @@ void PrinterFileSystem::DeleteFilesContinue()
             indexes.push_back(i);
             identifiers.push_back(identifier.value);
             by_paths.push_back(by_path);
-            targets.push_back({LookupKnown(file.path, file.name, kind).root, identifier});
+            targets.push_back({root, identifier});
             if (by_path)
                 ++path_count;
             else
@@ -2577,7 +2809,7 @@ void PrinterFileSystem::DownloadNextFile()
     activity->list_type     = std::make_pair(m_file_type, m_file_storage);
     activity->expected_size = expected_size;
     m_task_flags |= FF_DOWNLOAD;
-    ++m_download_seq;
+    CancelPendingCheck(download_path_key(download->local_path));
     m_download_activity = activity;
     auto weak = weak_from_this();
     auto post_complete = [weak, activity](int result, std::string local_path, std::string error) {
@@ -2659,7 +2891,7 @@ void PrinterFileSystem::DownloadNextFile()
                      : raw_result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED ? PRINTER_UPDATE_REQUIRED
                      : raw_result == FILE_CHECK_ERR     ? FILE_CHECK_ERR
                      : raw_result == MD5_COMPARE_ERR    ? MD5_COMPARE_ERR
-                                                        : ERROR_PIPE;
+                                                        : PrinterFileSystem::listing_error(raw_result);
         const int io_error = activity->io_error.load();
         if (io_error != 0)
             result = io_error;
@@ -2697,14 +2929,8 @@ void PrinterFileSystem::DownloadNextFile()
             activity->remove_temp();
             return;
         }
-        if (result == 0) {
+        if (result == 0)
             activity->checksum = boost_md5_hex(download.boost_md5);
-            if (!activity->expected_checksum.empty() &&
-                !boost::algorithm::iequals(activity->checksum, activity->expected_checksum)) {
-                wxLogWarning("PrinterFileSystem::DownloadNextFile checksum error\n");
-                result = FILE_CHECK_ERR;
-            }
-        }
         if (result == 0 && activity->finished.load()) {
             std::string close_error;
             close_download_temp(close_error);
@@ -2761,6 +2987,7 @@ void PrinterFileSystem::CompleteDownload(std::shared_ptr<DownloadActivity> const
     if (!activity || m_download_activity != activity)
         return;
     std::shared_ptr<Download> download = activity->download;
+    const std::string         local_key = download_path_key(download->local_path);
     download->progress = result == SUCCESS ? 100 : 0;
     download->error    = error;
     if (result != SUCCESS) {
@@ -2792,6 +3019,7 @@ void PrinterFileSystem::CompleteDownload(std::shared_ptr<DownloadActivity> const
         if (&file_index.first == &m_file_list)
             SendChangedEvent(EVT_DOWNLOAD, download->index, result ? download->error : file.local_path, result);
     }
+    BumpDownloadState(local_key);
     if (m_download_activity == activity)
         m_download_activity.reset();
     m_task_flags &= ~FF_DOWNLOAD;
@@ -2954,10 +3182,8 @@ void PrinterFileSystem::UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>>
             auto iter = std::find_if(m_file_list.begin(), m_file_list.end(), [&failed, by_path](auto &f) {
                 return (by_path ? f.path : f.name) == (by_path ? failed.first : failed.second);
             });
-            if (iter != m_file_list.end()) {
-                if (type == ModelThumbnail) iter->metadata.clear();
+            if (iter != m_file_list.end())
                 iter->flags |= fails.size() == 1 ? FF_THUMNAIL : FF_THUMNAIL_RETRY;
-            }
         }
         UpdateFocusThumbnail();
         return;
@@ -3111,8 +3337,11 @@ void PrinterFileSystem::FileRemoved(std::pair<FileType, std::string> type, size_
                 m_group_flags.erase(m_group_flags.begin() + index2);
         }
     }
-    if (remove_index < file_index.first.size())
+    if (remove_index < file_index.first.size()) {
         file_index.first.erase(file_index.first.begin() + remove_index);
+        if (&file_index.first == &m_file_list)
+            InvalidateFileIdentityIndex();
+    }
 }
 
 struct CallbackEvent : wxCommandEvent
@@ -3145,43 +3374,4 @@ void PrinterFileSystem::SendChangedEvent(wxEventType type, size_t index, std::st
         ProcessEventLocally(event);
     else
         wxPostEvent(this, event);
-}
-
-boost::uint32_t PrinterFileSystem::RequestMediaAbility(int api_version)
-{
-    (void) api_version;
-    m_last_error = API_VERSION_UNSUPPORT;
-    m_media_ability_list.clear();
-    SendChangedEvent(EVT_MEDIA_ABILITY_CHANGED, RequestMediaAbilityStatus::S_FAILED, "", m_last_error);
-    return 0;
-}
-
-void PrinterFileSystem::RequestUploadFile()
-{
-    if (!m_upload_file)
-        return;
-    m_upload_file->upload = std::make_unique<Upload>();
-    const int result = API_VERSION_UNSUPPORT;
-    wxLogWarning("PrinterFileSystem::UploadFile error: %d\n", result);
-    SendChangedEvent(EVT_UPLOAD_CHANGED, FF_UPLOADCANCEL, "", result);
-    if (m_upload_file) {
-        if (m_upload_file->upload && m_upload_file->upload->ifs.is_open())
-            m_upload_file->upload->ifs.close();
-        m_upload_file.reset();
-    }
-}
-
-PrinterFileSystem::MediaAbilityList PrinterFileSystem::GetMediaAbilityList() const
-{
-    return m_media_ability_list;
-}
-
-void PrinterFileSystem::CancelUploadTask(bool send_cancel_req)
-{
-    (void) send_cancel_req;
-    if (!m_upload_file)
-        return;
-    if (m_upload_file->upload && m_upload_file->upload->ifs.is_open())
-        m_upload_file->upload->ifs.close();
-    m_upload_file.reset();
 }

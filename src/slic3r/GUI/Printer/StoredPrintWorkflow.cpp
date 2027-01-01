@@ -17,6 +17,7 @@
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/Widgets/ProgressDialog.hpp"
 #include "slic3r/GUI/format.hpp"
+#include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/IPrinterFileOperations.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -170,8 +171,10 @@ void StoredPrintWorkflow::fetchModelArchive(size_t index)
         return;
     if (!fs->IsPrintable(fs->GetFile(index)))
         return;
-    const std::string initial_name = fs->GetFile(index).name;
-    const std::string initial_path = fs->GetFile(index).path;
+    const std::vector<PrinterFileSystem::FileIdentity> captured = fs->CaptureFiles(index);
+    if (captured.size() != 1)
+        return;
+    const PrinterFileSystem::FileIdentity identity = captured.front();
     const std::weak_ptr<int> token(m_token);
     auto dlg = new MediaProgressDialog(_L_CONTEXT("Print", "Verb"), m_parent, [fs] { fs->FetchModelCancel(); });
     m_progress_dialog = dlg;
@@ -190,8 +193,20 @@ void StoredPrintWorkflow::fetchModelArchive(size_t index)
         m_legacy_files.reset();
         return;
     }
+    // The listing may have reordered or changed while the progress dialog yielded: resolve the
+    // captured file immediately before fetching, not only when it was captured.
+    const std::optional<size_t> resolved = fs->ResolveFile(identity);
+    if (!resolved) {
+        if (m_progress_dialog == dlg) {
+            m_progress_dialog = nullptr;
+            dlg->Destroy();
+        }
+        m_legacy_pending = false;
+        m_legacy_files.reset();
+        return;
+    }
     const PrinterFileSystem *fs_identity = fs.get();
-    if (!fs->FetchModel(index, [this, token, fs_identity, dlg, initial_name, initial_path](int result, std::string const &data) {
+    if (!fs->FetchModel(*resolved, [this, token, fs_identity, dlg, identity](int result, std::string const &data) {
         if (token.expired() || !m_legacy_pending)
             return;
         m_legacy_pending = false;
@@ -205,6 +220,11 @@ void StoredPrintWorkflow::fetchModelArchive(size_t index)
         auto current_fs = m_host.files();
         if (!current_fs || current_fs.get() != fs_identity)
             return;
+        // The list may have changed while the archive was fetched: resolve the captured file
+        // before reading its name and path or allocating anything from the archive.
+        const std::optional<size_t> current = current_fs->ResolveFile(identity);
+        if (!current || token.expired() || m_host.files() != current_fs)
+            return;
         if (result != 0) {
             wxString msg = data.empty() ? _L("Failed to fetch model information from printer.") :
                                           from_u8(data);
@@ -216,10 +236,13 @@ void StoredPrintWorkflow::fetchModelArchive(size_t index)
             });
             return;
         }
+        auto &file = current_fs->GetFile(*current);
+
         Slic3r::DynamicPrintConfig config;
         Slic3r::Model              model;
         Slic3r::PlateDataPtrs      plate_data_list;
-        Slic3r::Semver file_version;
+        ScopeGuard                 release_plates([&plate_data_list] { Slic3r::release_PlateData_list(plate_data_list); });
+        Slic3r::Semver             file_version;
         std::istringstream is(data);
         if (!Slic3r::load_gcode_3mf_from_stream(is, &config, &model, &plate_data_list, &file_version)
                 || plate_data_list.empty()) {
@@ -228,27 +251,23 @@ void StoredPrintWorkflow::fetchModelArchive(size_t index)
                 _L_CONTEXT("Print", "Verb"), wxOK).ShowModal();
             return;
         }
-
-        // The list may have changed while the archive was fetched: use the index only when it still
-        // holds the same file, preferring to find that file by its identity.
-        size_t current = size_t(-1);
-        for (size_t i = 0; i < current_fs->GetCount(); ++i) {
-            const PrinterFileSystem::File &candidate = current_fs->GetFile(i);
-            if (candidate.name == initial_name && candidate.path == initial_path) {
-                current = i;
-                break;
-            }
-        }
-        if (current == size_t(-1) || token.expired() || m_host.files() != current_fs)
+        if (token.expired() || m_host.files() != current_fs || !current_fs->ResolveFile(identity))
             return;
-        auto &file = current_fs->GetFile(current);
+
+        StoredPrintPlates plates;
+        plates.reserve(plate_data_list.size());
+        for (Slic3r::PlateData*& plate : plate_data_list)
+            if (plate)
+                plates.emplace_back(std::exchange(plate, nullptr));
+        release_plates.reset();
 
         std::string file_path = file.path;
         if (!file_path.empty() && file_path[0] == '/') {
             file_path.erase(0, 1);
         }
 
-        int gcode_file_count = Slic3r::GUI::wxGetApp().plater()->update_print_required_data(config, model, plate_data_list, file.name, file_path);
+        int gcode_file_count = Slic3r::GUI::wxGetApp().plater()->update_print_required_data(
+            config, model, std::move(plates), file.name, file_path);
 
         if (gcode_file_count > 0) {
             wxPostEvent(Slic3r::GUI::wxGetApp().plater(), SimpleEvent(EVT_PRINT_FROM_SDCARD_VIEW));

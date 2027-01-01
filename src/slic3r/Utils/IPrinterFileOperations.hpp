@@ -2,7 +2,6 @@
 
 #include "PrinterAgentErrors.hpp"
 
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -71,7 +70,15 @@ struct PrinterFileCapabilities {
     bool mkdir = false;
     bool rmdir = false;
     bool directories = false;
+    // Whether a listing is a snapshot rather than a page of a paged listing. A snapshot reply marked
+    // `truncated` means the snapshot is incomplete, not that another page can be requested.
+    bool list_is_snapshot = false;
 };
+
+// The outcome of retrying a preparation that already ran. Handled means the implementation completes
+// it through the callbacks it retained from prepare_printer_file_connection(), possibly before
+// returning. NotHandled makes the caller start a fresh preparation.
+enum class PrinterFileRetry { NotHandled, Handled };
 
 // The printer-storage connection state for one device, as the filesystem reports it while a
 // connection is prepared or waiting. It is transient UI state, not authentication or transport
@@ -217,20 +224,15 @@ public:
     }
 
     /**
-     * Retry a preparation that was waiting for the printer or that failed. The default does
-     * nothing but records that the call reached it, so a caller can retry through
-     * prepare_printer_file_connection() when the implementation has no retry of its own.
+     * Retry a preparation that was waiting for the printer or that failed. Handled guarantees the
+     * preparation completes through the callbacks retained from prepare_printer_file_connection(),
+     * including a synchronous completion; NotHandled (the default) makes the caller start a fresh
+     * preparation through prepare_printer_file_connection().
      */
-    virtual void retry_printer_file_connection(const std::string& dev_id)
+    virtual PrinterFileRetry retry_printer_file_connection(const std::string& dev_id)
     {
         (void) dev_id;
-        m_default_retry_count.fetch_add(1, std::memory_order_relaxed);
-    }
-
-    // Number of calls that reached the default (no-op) retry_printer_file_connection above.
-    std::uint32_t printer_file_connection_default_retry_count() const
-    {
-        return m_default_retry_count.load(std::memory_order_relaxed);
+        return PrinterFileRetry::NotHandled;
     }
 
     /**
@@ -434,9 +436,6 @@ public:
         (void) dev_id; (void) path; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
-
-private:
-    mutable std::atomic<std::uint32_t> m_default_retry_count{0};
 };
 
 } // namespace Slic3r

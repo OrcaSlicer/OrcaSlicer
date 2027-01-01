@@ -1045,11 +1045,11 @@ std::shared_ptr<IPrinterUploadSession> NetworkAgent::create_upload_session(const
     return {};
 }
 
-bool NetworkAgent::probe_internal_upload(const PrinterTransportContext& context)
+std::function<bool()> NetworkAgent::make_internal_upload_probe(const PrinterTransportContext& context)
 {
     if (m_printer_agent)
-        return m_printer_agent->probe_internal_upload(context);
-    return false;
+        return m_printer_agent->make_internal_upload_probe(context);
+    return {};
 }
 
 bool NetworkAgent::uses_status_tunnel() const
@@ -1422,6 +1422,13 @@ std::string NetworkAgent::get_local_camera_stream_url() const
     return {};
 }
 
+bool NetworkAgent::owns_virtual_camera_stream(const std::string& dev_id, const std::string& service_url) const
+{
+    if (m_printer_agent)
+        return m_printer_agent->owns_virtual_camera_stream(dev_id, service_url);
+    return false;
+}
+
 std::vector<CameraInfo> NetworkAgent::get_cameras() const
 {
     if (m_printer_agent)
@@ -1483,10 +1490,11 @@ void NetworkAgent::prepare_printer_file_connection(const std::string& dev_id, bo
         done(PrinterFileConnectionInfo{});
 }
 
-void NetworkAgent::retry_printer_file_connection(const std::string& dev_id)
+PrinterFileRetry NetworkAgent::retry_printer_file_connection(const std::string& dev_id)
 {
     if (m_printer_agent)
-        m_printer_agent->retry_printer_file_connection(dev_id);
+        return m_printer_agent->retry_printer_file_connection(dev_id);
+    return PrinterFileRetry::NotHandled;
 }
 
 void NetworkAgent::reset_printer_file_connection(const std::string& dev_id)

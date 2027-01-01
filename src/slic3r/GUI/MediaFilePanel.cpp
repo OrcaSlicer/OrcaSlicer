@@ -20,6 +20,7 @@
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <cstddef>
+#include <optional>
 #include <algorithm>
 #include <boost/filesystem/path.hpp>
 #include <boost/smart_ptr/shared_ptr.hpp>
@@ -36,6 +37,7 @@
 #include <wx/utils.h>
 #include <wx/filename.h>
 #include <wx/textctrl.h>
+#include <wx/weakref.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 
 #ifdef __WXMSW__
@@ -448,12 +450,15 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
     const bool sdcard_exist = obj && obj->GetStorage() &&
                               obj->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL;
     const auto agent = device_agent(obj);
-    const bool machine_changed = machine != m_machine_id;
-    const bool sdcard_changed  = sdcard_exist != m_sdcard_exist;
-    const bool agent_changed   = agent != m_agent;
-    const bool filesystem_changed = machine_changed || sdcard_changed || agent_changed;
-    m_sdcard_exist = sdcard_exist;
-    m_agent        = agent;
+    const std::uint64_t connection_generation = obj ? obj->connection_generation() : 0;
+    const bool machine_changed    = machine != m_machine_id;
+    const bool sdcard_changed     = sdcard_exist != m_sdcard_exist;
+    const bool agent_changed      = agent != m_agent;
+    const bool generation_changed = connection_generation != m_connection_generation;
+    const bool filesystem_changed = machine_changed || sdcard_changed || agent_changed || generation_changed;
+    m_sdcard_exist          = sdcard_exist;
+    m_agent                 = agent;
+    m_connection_generation = connection_generation;
 
     boost::shared_ptr<PrinterFileSystem> old_fs;
     if (!filesystem_changed) {
@@ -788,26 +793,40 @@ void MediaFilePanel::doAction(size_t index, int action)
         if (index == size_t(-1)) {
             if (!caps.files.remove)
                 return;
+            const auto files = fs->CaptureFiles(index);
+            if (files.empty())
+                return;
             MessageDialog dlg(this,
                 wxString::Format(_L_PLURAL("You are going to delete %u file from printer. Are you sure to continue?",
-                                                         "You are going to delete %u files from printer. Are you sure to continue?", fs->GetSelectCount()),
-                                               fs->GetSelectCount()),
+                                                         "You are going to delete %u files from printer. Are you sure to continue?", files.size()),
+                                               files.size()),
                 _L("Delete files"), wxYES_NO | wxICON_WARNING);
             if (dlg.ShowModal() != wxID_YES)
                 return;
+            if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().remove)
+                return;
+            fs->DeleteFiles(files);
         } else {
             if (index >= fs->GetCount())
                 return;
             const bool is_dir = fs->GetFile(index).is_dir;
             if (is_dir ? !caps.rmdir : !caps.files.remove)
                 return;
+            const auto files = fs->CaptureFiles(index);
+            if (files.empty())
+                return;
+            const std::string name = fs->GetFile(index).name;
             MessageDialog dlg(this,
-                wxString::Format(_L("Do you want to delete the file '%s' from printer?"), from_u8(fs->GetFile(index).name)),
+                wxString::Format(_L("Do you want to delete the file '%s' from printer?"), from_u8(name)),
                 _L("Delete file"), wxYES_NO | wxICON_WARNING);
             if (dlg.ShowModal() != wxID_YES)
                 return;
+            if (m_image_grid->GetFileSystem() != fs)
+                return;
+            if (is_dir ? !fs->GetCapabilities().rmdir : !fs->GetCapabilities().remove)
+                return;
+            fs->DeleteFiles(files);
         }
-        fs->DeleteFiles(index);
     } else if (action == 1) {
         if (fs->GetFileType() == PrinterFileSystem::F_MODEL && index != size_t(-1)) {
             m_print_workflow.Start(index);
@@ -821,20 +840,7 @@ void MediaFilePanel::doAction(size_t index, int action)
             auto &file = fs->GetFile(index);
             if (file.IsDownload() && file.DownloadProgress() >= -1) {
                 if (!file.local_path.empty()) {
-                    if (!fs->DownloadCheckFile(index)) {
-                        MessageDialog(this,
-                            wxString::Format(_L("File '%s' was lost! Please download it again."), from_u8(file.name)),
-                            _L("Error"), wxOK).ShowModal();
-                        Refresh();
-                        return;
-                    }
-#ifdef __WXMSW__
-                    auto             wfile = boost::filesystem::path(file.local_path).wstring();
-                    SHELLEXECUTEINFO info{sizeof(info), 0, NULL, NULL, wfile.c_str(), L"", SW_HIDE};
-                    ::ShellExecuteEx(&info);
-#else
-                    wxLaunchDefaultApplication(from_u8(file.local_path));
-#endif
+                    openDownloadedFile(index, false);
                 } else {
                     fs->DownloadCancel(index);
                 }
@@ -851,14 +857,7 @@ void MediaFilePanel::doAction(size_t index, int action)
             auto &file = fs->GetFile(index);
             if (file.IsDownload() && file.DownloadProgress() >= -1) {
                 if (!file.local_path.empty()) {
-                    if (!fs->DownloadCheckFile(index)) {
-                        MessageDialog(this,
-                            wxString::Format(_L("File '%s' was lost! Please download it again."), from_u8(file.name)),
-                            _L("Error"), wxOK).ShowModal();
-                        Refresh();
-                        return;
-                    }
-                    desktop_open_any_folder(file.local_path);
+                    openDownloadedFile(index, true);
                 } else if (fs->GetFileType() == PrinterFileSystem::F_MODEL) {
                     fs->DownloadCancel(index);
                 }
@@ -867,6 +866,40 @@ void MediaFilePanel::doAction(size_t index, int action)
         }
         fs->DownloadFiles(index, wxGetApp().app_config->get("download_path"));
     }
+}
+
+void MediaFilePanel::openDownloadedFile(size_t index, bool reveal)
+{
+    auto fs = m_image_grid->GetFileSystem();
+    if (!fs || index >= fs->GetCount())
+        return;
+    const auto &file = fs->GetFile(index);
+    if (!file.IsDownload() || file.DownloadProgress() < -1 || file.local_path.empty())
+        return;
+    const std::string name = file.name;
+    wxWeakRef<MediaFilePanel> self(this);
+    fs->DownloadCheckFile(index, [self, reveal, name](std::optional<std::string> verified) {
+        MediaFilePanel *panel = self.get();
+        if (!panel || panel->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(panel))
+            return;
+        if (!verified) {
+            MessageDialog(panel, wxString::Format(_L("File '%s' was lost! Please download it again."), from_u8(name)),
+                          _L("Error"), wxOK).ShowModal();
+            panel->Refresh();
+            return;
+        }
+        if (reveal) {
+            desktop_open_any_folder(*verified);
+            return;
+        }
+#ifdef __WXMSW__
+        auto             wfile = boost::filesystem::path(*verified).wstring();
+        SHELLEXECUTEINFO info{sizeof(info), 0, NULL, NULL, wfile.c_str(), L"", SW_HIDE};
+        ::ShellExecuteEx(&info);
+#else
+        wxLaunchDefaultApplication(from_u8(*verified));
+#endif
+    });
 }
 
 // The free and the total room of the printer's timelapse storage, shown beside its videos.
@@ -951,10 +984,16 @@ void MediaFilePanel::createFolder()
     auto fs = m_image_grid->GetFileSystem();
     if (!fs || !storageCapabilities().mkdir)
         return;
+    const std::string directory = fs->GetDirectory();
+    const std::string device    = fs->GetDeviceId();
+    const auto        type      = fs->GetFileType();
     StoragePathDialog dlg(this, _L("New folder"), _L("Name of the new folder:"), wxEmptyString);
     if (dlg.ShowModal() != wxID_OK || dlg.value().empty())
         return;
-    const std::string path = PrinterFileSystem::JoinPath(fs->GetDirectory(), dlg.value());
+    if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().mkdir ||
+        fs->GetDirectory() != directory || fs->GetDeviceId() != device || fs->GetFileType() != type)
+        return;
+    const std::string path = PrinterFileSystem::JoinPath(directory, dlg.value());
     fs->MakeDirectory(path);
 }
 
@@ -963,12 +1002,17 @@ void MediaFilePanel::deleteFolder(size_t index)
     auto fs = m_image_grid->GetFileSystem();
     if (!fs || !storageCapabilities().rmdir || index >= fs->GetCount() || !fs->GetFile(index).is_dir)
         return;
+    const auto        files = fs->CaptureFiles(index);
+    if (files.empty())
+        return;
     const std::string path = fs->GetFile(index).path;
     // TRN %1% is the name of a folder in the printer's storage.
     MessageDialog dlg(this, format_wxstr(_L("Do you want to delete the folder '%1%' from the printer? Only an empty folder can be deleted."),
                                          fs->GetFile(index).name),
                       _L("Delete folder"), wxYES_NO | wxICON_WARNING);
     if (dlg.ShowModal() != wxID_YES)
+        return;
+    if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().rmdir || !fs->ResolveFile(files.front()))
         return;
     fs->RemoveDirectory(path);
 }
@@ -978,11 +1022,16 @@ void MediaFilePanel::moveFile(size_t index)
     auto fs = m_image_grid->GetFileSystem();
     if (!fs || !storageCapabilities().move || index >= fs->GetCount() || fs->GetFile(index).is_dir)
         return;
+    const auto        files = fs->CaptureFiles(index);
+    if (files.empty())
+        return;
     const std::string path = fs->GetFile(index).path;
     StoragePathDialog dlg(this, _L("Move file"), _L("New path of the file in the printer's storage, its folders separated by '/':"), from_u8(path));
     if (dlg.ShowModal() != wxID_OK || dlg.value().empty() || dlg.value() == path)
         return;
     const std::string to = dlg.value();
+    if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().move || !fs->ResolveFile(files.front()))
+        return;
     fs->MoveFile(path, to);
 }
 

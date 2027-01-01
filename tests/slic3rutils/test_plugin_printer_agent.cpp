@@ -1136,6 +1136,7 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
     CHECK(caps.mkdir);
     CHECK(caps.rmdir);
     CHECK(caps.directories);
+    CHECK_FALSE(caps.list_is_snapshot);
     const PrinterStorageActions actions = agent->storage_actions("dev-1");
     CHECK(actions.start_stored_file);
     CHECK(actions.stored_print == StoredPrintMode::StoredPath);

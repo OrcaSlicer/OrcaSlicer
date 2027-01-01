@@ -217,6 +217,9 @@ public:
     // Called by the fetch-thread RAII guard when a background filament fetch finishes.
     // Serialized with the reservation so shutdown()'s wait cannot miss the transition to 0.
     void release_fetch_slot() noexcept;
+    // Called by the file-worker RAII guard when a detached file operation finishes.
+    // Serialized with the reservation so shutdown()'s wait cannot miss the transition to 0.
+    void release_file_operation_slot() noexcept;
     // Runs work(apply_inline) inline for pull mode and hands the device over, or on a detached worker for
     // subscription mode after reserving the in-flight slot shutdown waits on. Returns false for a mismatched mode.
     // Everything a read asks the printer belongs in `work`, so that it counts for the connection of its start.
@@ -438,8 +441,9 @@ protected:
     std::shared_ptr<CallbackGuard> callback_guard = std::make_shared<CallbackGuard>();
     void wait_for_running_callback() const;
 
-    // Detached fetch threads hold a raw `this`; shutdown() waits for this to reach 0.
+    // Detached fetch and file-operation threads hold a raw `this`; shutdown() waits for both to reach 0.
     std::atomic<int> filament_fetch_in_flight{0};
+    std::atomic<int> file_operations_in_flight{0};
 
     // Idempotent teardown; must be called from the most-derived destructor.
     void shutdown();
@@ -511,16 +515,59 @@ private:
     {
         unsigned    status = 0;
         bool        transport_error = false;
+        bool        cancelled = false;
         std::string body;
         std::string error;
     };
     // One request of Moonraker's HTTP file API, with the connection's TLS settings and API key.
     static FileApiReply file_api_request(const ConnectionSettings& connection, const std::string& method,
                                          const std::string& url, const std::string& json_body, long timeout_max,
-                                         std::size_t max_bytes = 0, const std::string& range = {});
+                                         std::size_t max_bytes = 0, const std::string& range = {},
+                                         const std::function<bool()>& cancelled = {});
     static int         file_api_result(const FileApiReply& reply);
     static std::string file_api_reason(const FileApiReply& reply);
-    QueueOnMainFn      file_callback_queue() const;
+
+    // The main-thread dispatcher for file callbacks. A worker keeps only a weak reference to it, so
+    // clearing or replacing the dispatcher revokes what the worker can use; taking the callback and
+    // calling it are separate so no mutex is held while consumer code runs.
+    struct FileDispatcher
+    {
+        explicit FileDispatcher(QueueOnMainFn fn_to_run) : fn(std::move(fn_to_run)) {}
+        bool take(QueueOnMainFn& out) const
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!fn)
+                return false;
+            out = fn;
+            return true;
+        }
+        bool active() const
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            return static_cast<bool>(fn);
+        }
+        void clear()
+        {
+            QueueOnMainFn old;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                old = std::move(fn);
+            }
+        }
+        mutable std::mutex mutex;
+        QueueOnMainFn      fn;
+    };
+    struct FileCallbackRoute
+    {
+        std::weak_ptr<FileDispatcher> dispatcher;
+        bool                          had_dispatcher = false;
+    };
+    FileCallbackRoute file_callback_route() const;
+    static void       deliver_file_callback(const FileCallbackRoute& route, std::function<void()> fn);
+    // The connection settings and the generation of the connection they belong to.
+    ConnectionSettings connection_snapshot(std::uint64_t& generation) const;
+    // Runs detached work for one file operation, counted by shutdown() unless the agent is going away.
+    bool start_file_operation(std::uint64_t generation, std::function<void(const std::function<bool()>&)> work);
     int                dispatch_file_change(const std::string& dev_id, const std::string& method,
                                             const std::string& path, const nlohmann::json& body,
                                             PrinterFileChangeFn callback);
@@ -673,6 +720,7 @@ private:
     OnMessageFn          on_local_message_fn;
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
+    std::shared_ptr<FileDispatcher> file_dispatcher; // guarded by state_mutex
 
     bool filaments_changed = false; // a filament object changed and is not re-read yet; stream thread only
     uint64_t filaments_changed_seq = 0; // bumped with it, so a read in flight does not clear a newer change
@@ -752,6 +800,9 @@ private:
 
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};
+    // Shared with queued file callbacks, so they can drop work from a connection that was replaced
+    // or shut down without reading the agent.
+    std::shared_ptr<std::atomic<uint64_t>> file_generation = std::make_shared<std::atomic<uint64_t>>(0);
     std::thread            connect_thread;
 
     struct QueuedCommand

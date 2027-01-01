@@ -93,6 +93,18 @@ bool& handles_unloading()
     return unloading;
 }
 
+std::condition_variable& handles_drain_cv()
+{
+    static std::condition_variable cv;
+    return cv;
+}
+
+int& active_native_probes()
+{
+    static int count = 0;
+    return count;
+}
+
 struct CallbackScope
 {
     CallbackScope() { active_callback_count().fetch_add(1, std::memory_order_relaxed); }
@@ -259,6 +271,40 @@ void release_retired_handles_now()
         ++handles_epoch();
     }
     // Destroy outside the lock while the networking module is still loaded.
+}
+
+bool run_internal_upload_probe(const std::string& url, const std::weak_ptr<int>& agent_life, std::uint64_t created_epoch)
+{
+    if (agent_life.expired())
+        return false;
+    {
+        std::lock_guard<std::mutex> lock(handles_mutex());
+        if (handles_unloading() || handles_epoch() != created_epoch)
+            return false;
+        if (agent_life.expired())
+            return false;
+        ++active_native_probes();
+    }
+    struct ActiveProbeScope
+    {
+        ~ActiveProbeScope()
+        {
+            {
+                std::lock_guard<std::mutex> lock(handles_mutex());
+                --active_native_probes();
+            }
+            handles_drain_cv().notify_all();
+        }
+    } scope;
+    try {
+        FileTransferTunnel tunnel(module(), url);
+        return tunnel.sync_start_connect();
+    } catch (const std::exception& e) {
+        BOOST_LOG_TRIVIAL(warning) << "eMMC tunnel unavailable, falling back to FTP: " << e.what();
+        return false;
+    } catch (...) {
+        return false;
+    }
 }
 
 std::string upload_error_message(int code)
@@ -1565,10 +1611,12 @@ void cancel_bbl_printer_upload_operations()
 void release_bbl_printer_upload_handles()
 {
     {
-        std::lock_guard<std::mutex> lock(handles_mutex());
+        std::unique_lock<std::mutex> lock(handles_mutex());
         handles_unloading() = true;
         active_upload_states().clear();
         active_discovery_states().clear();
+        // A probe already inside the native module must return before the module is unloaded.
+        handles_drain_cv().wait(lock, [] { return active_native_probes() == 0; });
     }
     release_retired_handles_now();
     {
@@ -1588,6 +1636,22 @@ std::shared_ptr<IPrinterUploadSession> create_bbl_printer_upload_session(
 {
     return std::make_shared<BBLPrinterUploadSession>(std::move(transport), std::move(agent_life),
                                                      std::move(queue_on_main));
+}
+
+std::function<bool()> create_bbl_internal_upload_probe(std::string url, std::weak_ptr<int> agent_life)
+{
+    if (url.empty() || agent_life.expired())
+        return {};
+    std::uint64_t created_epoch = 0;
+    {
+        std::lock_guard<std::mutex> lock(handles_mutex());
+        if (handles_unloading())
+            return {};
+        created_epoch = handles_epoch();
+    }
+    return [url = std::move(url), agent_life = std::move(agent_life), created_epoch]() {
+        return run_internal_upload_probe(url, agent_life, created_epoch);
+    };
 }
 
 } // namespace Slic3r

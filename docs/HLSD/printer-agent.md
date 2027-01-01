@@ -93,9 +93,9 @@ every agent delivers.
   (file capabilities, connection lifecycle, storage-aware paged listing, identifier-aware
   thumbnail/read/delete/batch-delete, batch metadata, model-archive fetch, project-file reads and
   mutations), storage actions, optional transport hooks (`plan_endpoint`, `create_upload_session`,
-  `probe_internal_upload`, `uses_status_tunnel`) and cloud operations. Upload-storage discovery is not
-  forwarded by `NetworkAgent`; it belongs to the `IPrinterUploadSession` returned by
-  `create_upload_session`.
+  `make_internal_upload_probe`, `uses_status_tunnel`), virtual-camera ownership
+  (`owns_virtual_camera_stream`) and cloud operations. Upload-storage discovery is not forwarded by
+  `NetworkAgent`; it belongs to the `IPrinterUploadSession` returned by `create_upload_session`.
 
 With `use_printer_agents` on, the live agent is the owner of the connected printer, which may differ
 from the agent the printer preset names. The preset's agent says what the G-code is for; the live
@@ -302,17 +302,18 @@ printer communication to obtain cloud tokens without depending on a concrete clo
 - storage actions beyond the typed file operations (`start_stored_file`, `print_history`,
   `timelapse_space`, stored-print mode and model-download support);
 - filament synchronization;
-- camera capability and local camera URL reporting, the camera list and selection, and camera
-  orientation;
-- optional transport operations (`plan_endpoint`, `create_upload_session`, `probe_internal_upload`,
-  `uses_status_tunnel`);
+- camera capability and local camera URL reporting, the camera list and selection, camera
+  orientation, and whether a live virtual-camera service belongs to a device
+  (`owns_virtual_camera_stream`);
+- optional transport operations (`plan_endpoint`, `create_upload_session`,
+  `make_internal_upload_probe`, `uses_status_tunnel`);
 - optional device-scoped web interface and administration page URL reporting;
 - printer command methods.
 
 `IPrinterFileOperations` is the typed storage contract implemented directly by agents and the plugin
 bridge. `file_capabilities(dev_id)` reports `PrinterFileCapabilities` (list, thumbnail, read, remove,
-metadata, read_project, move, mkdir, rmdir, directories) and `storage_actions(dev_id)` reports
-`PrinterStorageActions`; both answer from cached state without network I/O. The connection hooks
+metadata, read_project, move, mkdir, rmdir, directories, list_is_snapshot) and `storage_actions(dev_id)`
+reports `PrinterStorageActions`; both answer from cached state without network I/O. The connection hooks
 `printer_file_connection_info`, `prepare_printer_file_connection`, `retry_printer_file_connection` and
 `reset_printer_file_connection` let `PrinterFileSystem` prepare, display, retry and clear a device
 connection without a connection object between them: `prepare` reports waiting-enable, waiting-support
@@ -321,12 +322,17 @@ its failure callback. The filesystem does not start a prepare or retry while ano
 flight. A preparation failure keeps its status text; an enabled failed preparation is retried once
 automatically on the next device update when the device is ready, and a failure reported before the
 device is ready is prepared again when the device becomes ready. Repeated device updates do not
-restart an already-ready waiting, busy or resolving preparation. On an explicit retry, a preparation
-that already ran with the device ready is re-driven through `retry_printer_file_connection`; an
-implementation that inherits the default no-op retry is then prepared again through
-`prepare_printer_file_connection`, and a preparation that ran while the device was not ready is
-prepared fresh. A listing that fails with `ERROR_PIPE` marks the connection failed and schedules a
-fresh preparation and listing after reconnect. Every typed file
+restart an already-ready waiting, busy or resolving preparation. `retry_printer_file_connection`
+returns `PrinterFileRetry`: `Handled` guarantees that the implementation completes the preparation
+through the callbacks it retained from `prepare_printer_file_connection`, including a synchronous
+completion, while `NotHandled` (the default) makes the filesystem start a fresh preparation. A missing,
+shut-down or reset session returns `NotHandled` and never claims responsibility for callbacks. Listing
+failures are classified by their result code: connection failures are `ERROR_PIPE`, missing files
+`FILE_NO_EXIST`, unsupported requests `FILE_TYPE_ERR`, malformed replies `ERROR_JSON`, cancellation
+`ERROR_CANCEL`, and other non-connection refusals `ERROR_LIST`; only `ERROR_PIPE` marks the connection
+failed and schedules a fresh preparation and listing after reconnect. A listing advertised with
+`list_is_snapshot` is one complete snapshot from a single request; its `truncated` flag means the
+printer's snapshot is incomplete, not that another page can be requested. Every typed file
 operation and mutation defaults to `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` or false, and the connection
 hooks default to an immediately ready connection, so an agent implements only what its printer
 supports. The interface has no backend or filesystem factory: connect wiring attaches the device
@@ -353,35 +359,51 @@ the G-code body; its default reports unsupported so callers may fall back to rea
 `PrinterTransportContext` and the endpoint types (`PrinterEndpointUse`, `PrinterEndpointState`,
 `PrinterEndpointResult`, `PrinterEndpointDone`, `PrinterEndpointPlan`) live in `PrinterTransport.hpp`.
 `plan_endpoint(context, use)` returns a plan for `LiveView`, `VirtualCamera` or `FileBrowser`;
-`create_upload_session(context)` returns an `IPrinterUploadSession`; `probe_internal_upload(context)`
-probes an internal-storage upload path; `uses_status_tunnel()` reports the agent's recorded status
-tunnel use for the selected Cloud connection. Their defaults return an unsupported plan, no session,
-false and false. The
+`create_upload_session(context)` returns an `IPrinterUploadSession`; `make_internal_upload_probe(context)`
+prepares an internal-storage upload probe callable; `uses_status_tunnel()` reports the agent's recorded
+status tunnel use for the selected Cloud connection. Their defaults return an unsupported plan, no
+session, an empty callable and false. `make_internal_upload_probe` is prepared on the GUI thread without
+network I/O and captures immutable endpoint data, not GUI objects; the worker invokes the returned
+callable once. `owns_virtual_camera_stream(dev_id, service_url)` reports whether a live virtual-camera
+service URL belongs to `dev_id`; its default is false, and the BBL agent parses its own `bambu:///` URL
+and matches the exact `device` parameter so the GUI never interprets vendor URL parameters. The
 transport decision and all vendor state stay inside the owning agent: `BBLPrinterAgent` keeps its
 `BblMediaTransport` snapshot and endpoint planning in `BBLPrinterTransport`, its upload session in
 `BBLPrinterUploadSession`, its private file-protocol session in `BBLPrinterFileSession`, and its
-status-tunnel state in its connection callback ownership. BBL file operations prepare that private
-session transparently when an operation arrives outside the Storage browser, such as a project-file
-read before the Storage tab is opened: the transparent preparation is non-interactive, without an
-IP-address dialog, and defers the operation while an asynchronous tunnel target resolution is in
-flight. A healthy prepared session is reused, duplicate preparation calls for the same session state
-report its current state, and a retry or IP-address dialog does not invalidate an in-flight
+status-tunnel state in its connection callback ownership. The BBL file session decodes one native
+listing request into a sorted, newest-first snapshot, keeps the printer's own truncation flag and
+advertises `list_is_snapshot`, without a persistent pagination cache; its model-archive metadata lists
+only sliced plates with one-based indices, sorted and deduplicated. BBL file operations prepare that
+private session transparently when an operation arrives outside the Storage browser, such as a
+project-file read before the Storage tab is opened: the transparent preparation is non-interactive,
+without an IP-address dialog, and defers the operation while an asynchronous tunnel target resolution
+is in flight. A healthy prepared session is reused, duplicate preparation calls for the same session
+state report its current state, and a retry or IP-address dialog does not invalidate an in-flight
 preparation or reopen an active dialog.
 
 Concrete built-in implementations include the Bambu wrapper, the native Orca/Moonraker path, and
 other printer-agent implementations registered by the application. The Moonraker family
 (`MoonrakerPrinterAgent` and its Creality, Qidi and Snapmaker subclasses) implements the typed
 storage operations directly over Moonraker's HTTP file API: directory listing through
-`/server/files/directory`, metadata and thumbnails from `/server/files/metadata` and the thumbnail
-URL, ranged reads from `/server/files/gcodes/...` and `/server/files/timelapse/...`, single deletion,
-and move/mkdir/rmdir on the `gcodes` root. It also offers `files.mkdir`, `files.rmdir` and
-`files.move` through OPCP command dispatch, answering an OPCP request through the same HTTP file path
-and rejecting roots other than `gcodes`, so command gating matches its file capabilities. Its
-`file_capabilities` reports list, thumbnail, read, remove, metadata, move, mkdir, rmdir and
-directories, with no project-file or batch support; a timelapse thumbnail returns empty, and
-`storage_actions` is empty (`StoredPrintMode::NoPrint`, no stored-file printing, history, timelapse space
-or model download). It implements none of the optional transport hooks. A printer agent may use
-either the cloud agent, a direct LAN connection, or both.
+`/server/files/directory` (fetching the directory once, sorting newest first and applying the offset
+locally), metadata and thumbnails from `/server/files/metadata` and the thumbnail URL, single
+streamed GET reads from `/server/files/gcodes/...` and `/server/files/timelapse/...` with exact-size,
+oversized-body and consumer-cancellation checks, single deletion, and move/mkdir/rmdir on the `gcodes`
+root. Each operation is bound to the connection generation it started with: callbacks from a replaced
+or shut-down connection are dropped, cancellation stops the in-flight HTTP request, and shutdown waits
+for in-flight file workers. The exception is a streamed read's completion callback: when a same-device
+reconnect advances the connection generation, the interrupted read calls it once with
+`BAMBU_NETWORK_ERR_CANCELED` so the caller can recover on the new connection, while shutting down still
+suppresses consumer callbacks. HTTP failures map 404 to `FILE_NO_EXIST`, transport failures to connection
+errors, cancellation to `ERROR_CANCEL` and other non-success statuses to a non-connection refusal. It
+also offers `files.mkdir`, `files.rmdir` and `files.move` through OPCP command dispatch, answering an
+OPCP request through the same HTTP file path and rejecting roots other than `gcodes`, so command
+gating matches its file capabilities. Its `file_capabilities` reports list, thumbnail, read, remove,
+metadata, move, mkdir, rmdir and directories, with no project-file, batch or snapshot-listing
+support; a timelapse thumbnail returns empty, and `storage_actions` is empty (`StoredPrintMode::NoPrint`,
+no stored-file printing, history, timelapse space or model download). It implements none of the
+optional transport hooks. A printer agent may use either the cloud agent, a direct LAN connection, or
+both.
 
 An agent may report `tool_display_order(dev_id, tool_count)` from cached device state. Each entry
 is a zero-based device tool ID in display order; for a two-tool printer the first entry is the left
@@ -609,10 +631,13 @@ them. It composes the storage capabilities and actions from the agent's `file_ca
 storage (selector `""`) or internal storage (`"internal"`), the filesystem caches listings per file
 type and storage selector and passes the selector through the storage-aware list overload; an agent
 without that overload ignores it. Listing requests carry a generation and keep their type, storage and
-directory, so a late reply from another listing is dropped. A connection preparation failure reported
-through `on_failure` keeps its status text; its retry follows the preparation serialization and
-single automatic failure retry described above, and a listing failure with `ERROR_PIPE` marks the
-connection failed and schedules a fresh preparation and listing after reconnect. Downloads use a local
+directory, so a late reply from another listing is dropped. For an agent advertising
+`list_is_snapshot`, one listing request supplies the whole snapshot and its truncated flag marks the
+snapshot incomplete rather than triggering another page; other agents keep paged listings up to the
+read cap. A connection preparation failure reported through `on_failure` keeps its status text; its
+retry follows the `PrinterFileRetry` ownership and preparation serialization described above, and only
+a listing failure classified as `ERROR_PIPE` marks the connection failed and schedules a fresh
+preparation and listing after reconnect. Downloads use a local
 basename derived from the printer's file name, with unsafe or overlong names replaced by a hashed
 `download_<hash>` name. Each transfer writes to an exclusive unique `.part` file in the destination
 directory, rejects a chunk at an unexpected offset, checks write and close results and exact listed
@@ -1108,8 +1133,17 @@ internal-storage capabilities; it applies the raw `rtsp_url` override, accepts t
 spelling and promotes Agora-capable remote transports. The transport builds the legacy local
 `bambu:///` URLs, resolves remote URLs through the cloud provider's `get_camera_url()`, keeps the
 existing `refresh_agora_url` callback, and returns the LAN-only, busy, disabled, address-required and
-unsupported states as endpoint results. The private BBL file and upload sessions own their tunnel
-lifetimes and use the transport for device snapshots, URLs and remote resolution.
+unsupported states as endpoint results. Local routing is chosen whenever LAN mode is on or no remote
+transport exists; otherwise the remote endpoint is used. The private BBL file and upload sessions own
+their tunnel lifetimes and use the transport for device snapshots, URLs and remote resolution.
+
+`MediaPlayCtrl` derives virtual-camera streaming state from the live service URL: on target or mode
+switches and before stopping it asks the active printer agent
+`owns_virtual_camera_stream(dev_id, service_url)`. The BBL agent matches the exact `device` parameter of
+its URL, so switching away from printer A to B and back still recognizes A's running service and its
+stop control stops A, while a similarly prefixed device id never matches. Machine or mode switches,
+stops and superseding starts invalidate pending virtual-camera endpoint resolutions. Direct URL and
+WebRTC camera paths are unchanged, and the GUI never parses vendor URL parameters.
 
 Cloud URL and connection requests are routed through `NetworkAgent` to the cloud provider selected for
 the device. Local URL requests are routed to the active printer agent. The distinction keeps cloud
@@ -1118,13 +1152,17 @@ account services device-scoped while preserving the current one-LAN-agent/one-pr
 ### Upload and status transport
 
 `SendToPrinter` asks the selected printer agent for an `IPrinterUploadSession` for a single-file
-upload to the selected storage. The session is used when its provider discovers storages successfully
-and prepares the selected destination; when the agent returns no session, the provider reports storage
-discovery unsupported or failed, or `prepare()` returns false, the dialog falls back to the ordinary
-`SendJob` path. An upload that names a directory also uses `SendJob`. `IPrinterUploadSession` has
-`prepare(context, path, filename)`, `upload(progress, done)`, `cancel()` and an optional
-`discover_storages(context, done)` whose default reports unsupported. The provider owns storage
-discovery and validates the selected `PrinterTransportContext::upload_storage`: the BBL session asks
+upload to the selected storage. `IPrinterUploadSession` has `prepare(context, path, filename)`,
+`upload(progress, done)`, `cancel()` and an optional `discover_storages(context, done)` whose default
+reports unsupported. A provider that has no upload session (unsupported storage discovery), and an
+upload that names a directory, use the ordinary `SendJob` path; storage discovery that fails is
+reported in the dialog without offering a destination. Once the dialog has selected an explicit
+storage destination, the session must remain current and prepare that destination: a stale session
+or target, a destination the printer no longer offers or that is unavailable, or `prepare()` returning
+false aborts through `abort_sending_to_prepare()`, cancelling the worker and upload session and
+returning the dialog to preparation with the error; it never falls back to `SendJob` after an explicit
+selection. The provider owns storage discovery and validates the selected
+`PrinterTransportContext::upload_storage`: the BBL session asks
 the printer for its upload destinations over the file-transfer tunnel (local first, with a remote
 Tutk fallback when the printer is not in LAN-only mode), caches the discovered list, supplies the
 first discovered storage (or `emmc`) when the selection is empty, and rejects a selected storage that
@@ -1136,9 +1174,11 @@ before `?port=6000`. `SendToPrinter` owns the dialog: it populates the storage s
 discovered list and derives each destination's availability from canonical device storage state: an
 internal destination is available with the internal-print capability, internal `print_medium` or a
 card state other than no-card, while an external destination requires a card state other than
-no-card and a `print_medium` that is not `internal`. Unavailable destinations are disabled in the
-selection; the dialog checks the selected destination's availability before sending and again before
-starting the upload. It supplies
+no-card and a `print_medium` that is not `internal`. An upload never targets a destination the printer
+did not offer or that is unavailable: unavailable destinations are disabled in the selection, an
+unknown selected storage is rejected against the discovered list, and the dialog checks the selected
+destination's availability before sending and again before starting the upload, aborting through
+`abort_sending_to_prepare()` when the frozen destination can no longer be prepared. It supplies
 `upload_storage` and `upload_progress`, and binds the session and its callbacks to the target device,
 owning agent and `MachineObject::connection_generation()` (advanced on a new status session, a device
 reset and an online-state change). Storage discovery, progress and completion callbacks are
@@ -1149,10 +1189,14 @@ selection; while sending, a target change or reconnect cancels the worker and up
 the reconnect message, and returns the dialog to preparation instead of continuing with the stale
 session. The BBL upload session retires tunnel and job handles instead of destroying them inside
 plug-in callbacks, releasing them through the caller's main queue when one is set once active callback
-wrappers drain; plug-in unload cancels active upload and discovery operations and performs a final
-synchronous handle drain after the plug-in agent stops. `PrintJob` asks the agent `probe_internal_upload(context)` for the
-internal-storage connectivity probe instead of constructing a tunnel itself, and the agent honors the
-`disable_emmc_print` setting. Status-tunnel display asks the live agent `uses_status_tunnel()`: the
+wrappers drain; plug-in unload cancels active upload and discovery operations, rejects stale native
+upload probes, drains active native probe calls and performs a final synchronous handle drain after the
+plug-in agent stops. `PrintJob` asks the agent `make_internal_upload_probe(context)` for the
+internal-storage connectivity probe instead of constructing a tunnel itself. The probe is prepared on
+the GUI thread without network I/O, capturing immutable endpoint data rather than GUI objects; the
+worker invokes the returned callable once, the agent honors the `disable_emmc_print` setting, and a
+probe whose agent expired or whose plug-in is unloading is rejected. Status-tunnel display asks the
+live agent `uses_status_tunnel()`: the
 BBL agent records per-cloud tunnel use in its connection callback state from the `tunnel/<dev>`
 connection topic, clears or resets it when a cloud device is selected, unsubscribed or disconnected,
 and returns the selected Cloud device's recorded value when one is known, otherwise the last recorded
@@ -1187,8 +1231,8 @@ and the agent refuses the commands it cannot carry.
 - [`IPrinterAgent`](../../src/slic3r/Utils/IPrinterAgent.hpp) — printer-agent contract, storage actions,
   transport hooks and generic command defaults
 - [`IPrinterFileOperations`](../../src/slic3r/Utils/IPrinterFileOperations.hpp) — typed file operations,
-  identifier kinds, storage-aware paged listing, metadata and model-archive fetch, file capabilities
-  and file-connection lifecycle
+  identifier kinds, storage-aware paged and snapshot listing, metadata and model-archive fetch, file
+  capabilities and file-connection lifecycle
 - [`PrinterTransport.hpp`](../../src/slic3r/Utils/PrinterTransport.hpp) — generic transport context,
   endpoint plan/state/result types
 - [`IPrinterUploadSession.hpp`](../../src/slic3r/Utils/IPrinterUploadSession.hpp) — single-file upload
@@ -1212,8 +1256,8 @@ and the agent refuses the commands it cannot carry.
   stale-response checks; [`MachineObject`](../../src/slic3r/GUI/DeviceManager.cpp) canonical device
   state and `make_transport_context()`
 - [`PrinterFileSystem`](../../src/slic3r/GUI/Printer/PrinterFileSystem.cpp) — Storage tab filesystem,
-  capability composition, storage-selected paged listings with stale-reply filtering, connection
-  lifecycle/retry, model-archive fetch, mutations and queues
+  capability composition, storage-selected paged and snapshot listings with stale-reply filtering,
+  connection lifecycle/retry, model-archive fetch, mutations and queues
 - [`PrinterAgentPluginCapability`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp)
   — Python bindings, file capabilities/actions and file hook defaults
 - [`PrinterAgentFileRuntime`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp)

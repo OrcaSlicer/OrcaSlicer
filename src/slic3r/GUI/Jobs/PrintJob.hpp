@@ -16,6 +16,7 @@
 
 namespace Slic3r {
 class MachineObject;
+struct PrinterTransportContext;
 
 namespace GUI {
 
@@ -106,6 +107,8 @@ public:
     bool        cloud_print_only { false };
     bool        has_sdcard { false };
     bool        could_emmc_print { false };
+    // The internal-storage upload probe, prepared on the GUI thread; the worker invokes it once.
+    std::function<bool()> m_internal_upload_probe;
     bool        task_use_ams { true };
 
     DevStorage::SdcardState sdcard_state = DevStorage::SdcardState::NO_SDCARD;        
@@ -161,6 +164,23 @@ public:
     void set_calibration_job_target_id(int job_target_id) { m_calibration_job_target_id = job_target_id; }
 
 };
+
+// Prepares the internal-storage upload probe for a print job without network I/O. Only a BBL
+// agent whose printer allows eMMC printing probes; otherwise the callable is empty.
+std::function<bool()> make_print_job_internal_upload_probe(const PrinterTransportContext& context, bool could_emmc_print);
+
+// Builds the immutable probe snapshot on the GUI thread from a job's device and transport fields.
+// Only a normal LAN print with eMMC enabled probes; calibration and dialog producers share it.
+std::function<bool()> prepare_print_job_internal_upload_probe(
+    const PrinterTransportContext& context, const std::string& dev_id, const std::string& dev_ip,
+    const std::string& connection_type, const std::string& print_type, bool could_emmc_print);
+
+// Invokes the prepared probe at most once.
+bool consume_internal_upload_probe(std::function<bool()>& probe);
+
+// Returns whether the LAN upload pre-flight passed for the eMMC probe result and FTP upload result,
+// calling the optional failure callback only when both paths failed.
+bool finish_lan_upload_preflight(bool emmc_ok, int ftp_result, const std::function<void()>& on_fail);
 
 // What the print and send jobs tell the user when a file did not reach the printer for a cause they can
 // act on (ORCA_NETWORK_ERR_UPLOAD_*, ORCA_NETWORK_ERR_CLOUD_FETCH_*); empty for any other result.

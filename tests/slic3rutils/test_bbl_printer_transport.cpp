@@ -3,13 +3,17 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
+#include <slic3r/Utils/BBLPrinterFileSession.hpp>
 #include <slic3r/Utils/BBLPrinterTransport.hpp>
 #include <slic3r/Utils/BBLPrinterUploadSession.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterUploadSession.hpp>
+#include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <slic3r/Utils/PrinterTransport.hpp>
 
+#include <libslic3r/Utils.hpp>
+#include <libslic3r/Zipper.hpp>
 #include <nlohmann/json.hpp>
 
 #include "bambu_reports.hpp"
@@ -18,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <utility>
@@ -66,6 +71,66 @@ void write_file(const boost::filesystem::path& path, const std::string& data)
 {
     std::ofstream out(path.string(), std::ios::binary | std::ios::trunc);
     out.write(data.data(), static_cast<std::streamsize>(data.size()));
+}
+
+std::string read_file(const boost::filesystem::path& path)
+{
+    std::ifstream in(path.string(), std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// A minimal .gcode.3mf archive with plate 1 and plate 3 sliced and plate 2 unsliced.
+std::string mixed_plate_model_archive()
+{
+    ScopedTemporaryFile file(".3mf");
+    {
+        Zipper archive(file.string());
+        archive.add_entry("[Content_Types].xml");
+        archive << R"xml(<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>)xml";
+        archive.add_entry("_rels/.rels");
+        archive << R"xml(<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>)xml";
+        archive.add_entry("3D/3dmodel.model");
+        archive << R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+<resources>
+<object id="1" type="model"><mesh><vertices>
+<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/>
+<vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/>
+</vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+<triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh></object>
+</resources><build><item objectid="1"/></build></model>)xml";
+        archive.add_entry("Metadata/model_settings.config");
+        archive << R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <plate>
+    <metadata key="plater_id" value="1"/>
+    <metadata key="gcode_file" value="Metadata/plate_1.gcode"/>
+  </plate>
+  <plate>
+    <metadata key="plater_id" value="2"/>
+  </plate>
+  <plate>
+    <metadata key="plater_id" value="3"/>
+    <metadata key="gcode_file" value="Metadata/plate_3.gcode"/>
+  </plate>
+</config>)xml";
+        archive.add_entry("Metadata/slice_info.config");
+        archive << R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<config>
+  <plate>
+    <metadata key="index" value="1"/>
+    <metadata key="prediction" value="120"/>
+    <metadata key="weight" value="1.25"/>
+  </plate>
+  <plate>
+    <metadata key="index" value="3"/>
+    <metadata key="prediction" value="240"/>
+    <metadata key="weight" value="2.5"/>
+  </plate>
+</config>)xml";
+        archive.finalize();
+    }
+    return read_file(file.path());
 }
 
 class DummyUploadSession final : public IPrinterUploadSession
@@ -631,6 +696,7 @@ TEST_CASE("A Bambu agent reports native file capabilities and model archive acti
     CHECK(caps.metadata);
     CHECK(caps.read_project);
     CHECK(caps.directories);
+    CHECK(caps.list_is_snapshot);
     CHECK_FALSE(caps.move);
     CHECK_FALSE(caps.mkdir);
     CHECK_FALSE(caps.rmdir);
@@ -696,7 +762,7 @@ TEST_CASE("A Bambu agent reports a disabled file connection while the printer is
     CHECK_FALSE(info.status.empty());
     CHECK(agent.printer_file_connection_info("dev").waiting_enable);
     CHECK_FALSE(agent.uses_status_tunnel());
-    CHECK_FALSE(agent.probe_internal_upload(PrinterTransportContext{}));
+    CHECK_FALSE(static_cast<bool>(agent.make_internal_upload_probe(PrinterTransportContext{})));
 
     agent.reset_printer_file_connection("dev");
     CHECK_FALSE(agent.printer_file_connection_info("dev").waiting_enable);
@@ -727,4 +793,140 @@ TEST_CASE("A Bambu agent reports a disabled file connection while the printer is
         {});
     CHECK(called);
     CHECK_FALSE(info.waiting_enable);
+}
+
+TEST_CASE("Bambu file listing returns one sorted native snapshot without paging", "[BBLPrinterTransport]")
+{
+    nlohmann::json reply;
+    reply["file_lists"] = nlohmann::json::array();
+    for (int i = 0; i < 1000; ++i) {
+        const std::string name = "file_" + std::to_string(i) + ".gcode";
+        reply["file_lists"].push_back(
+            {{"name", name}, {"path", name}, {"time", i}, {"size", i * 10}, {"is_dir", false}});
+    }
+    reply["truncated"] = false;
+
+    std::vector<PrinterFileEntry> entries;
+    bool                          truncated = true;
+    REQUIRE(BBLPrinterFileSession::decode_file_list(reply, PrinterFileRoot::GCodes, 0, entries, truncated));
+    CHECK(entries.size() == 1000u);
+    CHECK_FALSE(truncated);
+    CHECK(entries.front().name == "file_999.gcode");
+    CHECK(entries.back().name == "file_0.gcode");
+
+    // The printer's own truncation flag is preserved and never asks for another page.
+    reply["truncated"] = true;
+    std::vector<PrinterFileEntry> truncated_entries;
+    REQUIRE(BBLPrinterFileSession::decode_file_list(reply, PrinterFileRoot::GCodes, 0, truncated_entries, truncated));
+    CHECK(truncated_entries.size() == 1000u);
+    CHECK(truncated_entries.front().name == "file_999.gcode");
+    CHECK(truncated);
+
+    // Unsupported file types are filtered out; offset applies to the sorted snapshot.
+    reply["truncated"] = false;
+    reply["file_lists"].push_back({{"name", "notes.txt"}, {"path", "notes.txt"}, {"time", 2000}, {"size", 1}, {"is_dir", false}});
+    std::vector<PrinterFileEntry> tail;
+    REQUIRE(BBLPrinterFileSession::decode_file_list(reply, PrinterFileRoot::GCodes, 998, tail, truncated));
+    REQUIRE(tail.size() == 2u);
+    CHECK(tail[0].name == "file_1.gcode");
+    CHECK(tail[1].name == "file_0.gcode");
+    CHECK_FALSE(truncated);
+}
+
+TEST_CASE("Bambu model archive metadata lists only sliced plates one-based", "[BBLPrinterTransport]")
+{
+    PrinterFileMetadata meta;
+    REQUIRE(BBLPrinterFileSession::parse_model_archive_metadata(mixed_plate_model_archive(), meta));
+    CHECK(meta.plates == std::vector<int>{1, 3});
+    CHECK(meta.estimated_time == 360);
+    CHECK(meta.filament_weight > 3.7);
+    CHECK(meta.filament_weight < 3.8);
+}
+
+TEST_CASE("A Bambu agent retries only a live prepared file session", "[BBLPrinterTransport]")
+{
+    BBLPrinterAgent agent;
+    CHECK(agent.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
+
+    int completions = 0;
+    agent.prepare_printer_file_connection("dev", false, [&](PrinterFileConnectionInfo) { ++completions; }, {});
+    CHECK(completions == 1);
+    CHECK(agent.retry_printer_file_connection("dev") == PrinterFileRetry::Handled);
+    CHECK(completions == 2);
+
+    agent.reset_printer_file_connection("dev");
+    CHECK(agent.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
+    CHECK(completions == 2);
+    CHECK(agent.retry_printer_file_connection("missing") == PrinterFileRetry::NotHandled);
+
+    NetworkAgent network(nullptr, std::make_shared<BBLPrinterAgent>());
+    CHECK(network.retry_printer_file_connection("dev") == PrinterFileRetry::NotHandled);
+}
+
+TEST_CASE("A Bambu file session allows first-use transparent preparation", "[BBLPrinterTransport]")
+{
+    auto transport = std::make_shared<BBLPrinterTransport>(nullptr, BBLPrinterTransport::AccessCodeFn{});
+    auto session   = std::make_shared<BBLPrinterFileSession>("dev", transport);
+    REQUIRE(session->begin_transparent_preparation());
+    CHECK(session->take_scheduled_preparation());
+
+    int       list_calls  = 0;
+    int       list_result = 0;
+    const int list_sent   = session->list_printer_files(
+        PrinterFileRoot::GCodes, std::string(), std::string(), 0,
+        [&](int result, std::vector<PrinterFileEntry>, bool) {
+            ++list_calls;
+            list_result = result;
+        });
+    CHECK(list_sent == 0); // deferred until the transparent preparation runs
+
+    BblTransportDeviceInfo snapshot;
+    snapshot.dev_id = "dev";
+    // Rejecting an explicit retry before the scheduled transparent preparation runs must not
+    // clear that scheduled preparation.
+    CHECK(session->prepare_retry(snapshot, false) == PrinterFileRetry::NotHandled);
+    CHECK(session->take_scheduled_preparation());
+    session->prepare_transparent(snapshot, false);
+    CHECK(list_calls == 1);
+    CHECK(list_result == BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED);
+    const PrinterFileConnectionInfo info = session->connection_info();
+    CHECK(info.waiting_enable);
+    CHECK_FALSE(info.status.empty());
+    CHECK(session->prepare_retry(snapshot, false) == PrinterFileRetry::NotHandled);
+}
+
+TEST_CASE("A Bambu internal upload probe rejects expired agents and plug-in unloads", "[BBLPrinterTransport]")
+{
+    auto life = std::make_shared<int>(0);
+    auto probe = create_bbl_internal_upload_probe("bambu:///local/192.168.1.9?port=6000", life);
+    REQUIRE(static_cast<bool>(probe));
+
+    cancel_bbl_printer_upload_operations();
+    ScopeGuard restore([] { release_bbl_printer_upload_handles(); });
+    CHECK_FALSE(probe());
+    release_bbl_printer_upload_handles();
+    restore.reset();
+    CHECK_FALSE(probe()); // stale epoch stays rejected after the unloading flag clears
+
+    std::weak_ptr<int> expired;
+    CHECK_FALSE(static_cast<bool>(create_bbl_internal_upload_probe("bambu:///local/192.168.1.9?port=6000", expired)));
+    CHECK_FALSE(static_cast<bool>(create_bbl_internal_upload_probe("", life)));
+}
+
+TEST_CASE("A Bambu agent matches virtual-camera service URLs by exact device parameter", "[BBLPrinterTransport]")
+{
+    BBLPrinterAgent  agent;
+    const std::string url =
+        "bambu:///local/192.168.1.9.?port=6000&user=bblp&passwd=secret&device=00M09A123456789&dev_ver=01.02.03";
+    CHECK(agent.owns_virtual_camera_stream("00M09A123456789", url));
+    CHECK_FALSE(agent.owns_virtual_camera_stream("00M09A12345678", url));
+    CHECK_FALSE(agent.owns_virtual_camera_stream("00M09A1234567890", url));
+    CHECK_FALSE(agent.owns_virtual_camera_stream("00M09A123456789",
+                                                 "http://192.168.1.9:6000/?device=00M09A123456789"));
+    CHECK_FALSE(agent.owns_virtual_camera_stream("00M09A123456789",
+                                                 "bambu:///local/192.168.1.9.?port=6000&device=00M09A1234567891"));
+
+    NetworkAgent network(nullptr, std::make_shared<BBLPrinterAgent>());
+    CHECK(network.owns_virtual_camera_stream("00M09A123456789", url));
+    CHECK_FALSE(static_cast<bool>(network.make_internal_upload_probe(PrinterTransportContext{})));
 }
