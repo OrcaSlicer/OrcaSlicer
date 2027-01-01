@@ -2193,7 +2193,7 @@ msgid "Fatal error"
 msgstr "Schwerwiegender Fehler"
 
 msgid "OrcaSlicer will terminate because of a localization error. It will be appreciated if you report the specific scenario this issue happened."
-msgstr "OrcaSlicer wird aufgrund eines Lokalisierungsfehlers beendet.Bitte melden Sie diesen Fehler dem technischen Support."
+msgstr "OrcaSlicer wird aufgrund eines Lokalisierungsfehlers beendet. Bitte melden Sie diesen Fehler dem technischen Support."
 
 msgid "Critical error"
 msgstr "Kritischer Fehler"
@@ -3027,7 +3027,7 @@ msgid "Scale to build volume"
 msgstr "Auf Druckvolumen skalieren"
 
 msgid "Scale an object to fit the build volume"
-msgstr "Objekt so so skalieren, dass es in den Druckraum passt"
+msgstr "Objekt so skalieren, dass es in den Druckraum passt"
 
 msgid "Flush Options"
 msgstr "Optionen für die Düsenreinigung"
@@ -4451,7 +4451,7 @@ msgid "Remaining time: Calculating..."
 msgstr "Berechnung der verbleibenden Zeit..."
 
 msgid "The heated bed's thermal preconditioning helps optimize the first layer print quality. Printing will start once preconditioning is complete."
-msgstr "Die thermische Vorkonditionierung des beheizten Betts hilft,die Druckqualität der ersten Schicht zu optimieren. Der Druck beginnt,sobald die Vorkonditionierung abgeschlossen ist."
+msgstr "Die thermische Vorkonditionierung des beheizten Betts hilft, die Druckqualität der ersten Schicht zu optimieren. Der Druck beginnt, sobald die Vorkonditionierung abgeschlossen ist."
 
 #, c-format, boost-format
 msgid "Remaining time: %dmin%ds"
@@ -6608,7 +6608,7 @@ msgid "Total time"
 msgstr "Gesamtdauer"
 
 msgid "Total cost"
-msgstr "Geamtkosten"
+msgstr "Gesamtkosten"
 
 msgid "Automatically re-slice according to the optimal filament grouping, and the grouping results will be displayed after slicing."
 msgstr "Automatisches Neuschneiden entsprechend der optimalen Filamentgruppierung, und die Gruppierungsergebnisse werden nach dem Schneiden angezeigt."
@@ -6883,7 +6883,7 @@ msgid "Number keys can quickly change the color of objects"
 msgstr "Nummerntasten können schnell die Farbe von Objekten ändern."
 
 msgid "Following objects are laid over the boundary of plate or exceeds the height limit:\n"
-msgstr "Die folgenden Objekte liegen über die Begrenzung der Druckplatte oder  überschreiten die Höhenbeschränkung:\n"
+msgstr "Die folgenden Objekte liegen über die Begrenzung der Druckplatte oder überschreiten die Höhenbeschränkung:\n"
 
 msgid "Please solve the problem by moving it totally on or off the plate, and confirming that the height is within the build volume.\n"
 msgstr "Bitte lösen Sie das Problem, indem Sie es vollständig auf oder von der Druckplatte verschieben und bestätigen, dass die Höhe innerhalb des Bauvolumens liegt.\n"
@@ -7168,7 +7168,7 @@ msgstr "Größe:"
 
 #, c-format, boost-format
 msgid "Conflicts of G-code paths have been found at layer %d, Z = %.2lfmm. Please separate the conflicted objects farther (%s <-> %s)."
-msgstr "Konflikte von G-Code-Pfaden wurden bei Layer %d, Z = %.2lf mm gefunden.Bitte trennen Sie die konfliktbehafteten Objekte weiter voneinander (%s <-> %s)."
+msgstr "Konflikte von G-Code-Pfaden wurden bei Layer %d, Z = %.2lf mm gefunden. Bitte trennen Sie die konfliktbehafteten Objekte weiter voneinander (%s <-> %s)."
 
 msgid "An object is laid over the plate boundaries."
 msgstr "Ein Objekt ragt über die Begrenzung der Druckplatte."
@@ -9337,7 +9337,7 @@ msgid "On"
 msgstr "An"
 
 msgid "Open Door Detection"
-msgstr "Türöffnungserkernnung"
+msgstr "Türöffnungserkennung"
 
 msgid "Notification"
 msgstr "Benachrichtigung"
@@ -9661,7 +9661,7 @@ msgid "Tips"
 msgstr "Tipps"
 
 msgid "Sync printer information"
-msgstr "Syncronisiere die Druckerinformationen"
+msgstr "Synchronisiere die Druckerinformationen"
 
 msgid ""
 "The currently selected machine preset is inconsistent with the connected printer type.\n"
@@ -10930,7 +10930,7 @@ msgid "Auto backup"
 msgstr "Automatische Datensicherung"
 
 msgid "Backup your project periodically to help with restoring from an occasional crash."
-msgstr "Erstellen Sie regelmäßig Sicherungskopien Ihres Projekts,um es im Falle eines Absturzes wiederherstellen zu können."
+msgstr "Erstellen Sie regelmäßig Sicherungskopien Ihres Projekts, um es im Falle eines Absturzes wiederherstellen zu können."
 
 # AI Translated
 msgid "Store full source file paths in projects"
@@ -14993,7 +14993,7 @@ msgid "Beta version"
 msgstr "Beta-Version"
 
 msgid "Updating"
-msgstr "Aktualiseren"
+msgstr "Aktualisieren"
 
 msgid "Update failed"
 msgstr "Aktualisierung fehlgeschlagen"
@@ -16053,7 +16053,7 @@ msgid "First layer"
 msgstr "Erste Schicht"
 
 msgid "First layer bed temperature"
-msgstr "Druckbettemperatur für die erste Schicht"
+msgstr "Druckbetttemperatur für die erste Schicht"
 
 # AI Translated
 msgid "This is the bed temperature of the first layer. A value of 0 means the filament does not support printing on the Cool Plate SuperTack."
@@ -16075,7 +16075,7 @@ msgid "This is the bed temperature of the first layer. A value of 0 means the fi
 msgstr "Druckbetttemperatur der ersten Schicht. 0 bedeutet, dass das Filament nicht auf der texturierten PEI-Platte unterstützt wird."
 
 msgid "Plate types supported by the printer"
-msgstr "Vom Drucker unterstützte Druckbettypen"
+msgstr "Vom Drucker unterstützte Druckbetttypen"
 
 msgid "Default bed type"
 msgstr "Standard Druckbett-Typ"
@@ -16770,7 +16770,7 @@ msgid "Brim type"
 msgstr "Randtyp"
 
 msgid "This controls the generation of the brim at outer and/or inner side of models. Auto means the brim width is analyzed and calculated automatically."
-msgstr "Dies steuert die Erstellung des Brims an der äußeren und/oder inneren Seitevon Modellen. Auto bedeutet, dass die Breite des Brims automatisch analysiert und berechnet wird."
+msgstr "Dies steuert die Erstellung des Brims an der äußeren und/oder inneren Seite von Modellen. Auto bedeutet, dass die Breite des Brims automatisch analysiert und berechnet wird."
 
 # AI Translated
 msgid "Leading edge only"
@@ -16975,7 +16975,7 @@ msgid "Enable this to override the fan speed set in custom G-code after print co
 msgstr "Aktivieren Sie dies, um die im benutzerdefinierten G-Code nach Abschluss des Drucks eingestellte Lüftergeschwindigkeit zu überschreiben."
 
 msgid "Speed of exhaust fan during printing. This speed will override the speed in filament custom G-code."
-msgstr "Geschwindigkeit des Abluftventilators während des Drucks. Diese Geschwindig-keit überschreibt die Geschwindigkeit im Filament-Benutzerdefinierten G-Code."
+msgstr "Geschwindigkeit des Abluftventilators während des Drucks. Diese Geschwindigkeit überschreibt die Geschwindigkeit im Filament-Benutzerdefinierten G-Code."
 
 msgid "Speed of exhaust fan after printing completes."
 msgstr "Geschwindigkeit des Abluftventilators nach Abschluss des Drucks"
@@ -16990,7 +16990,7 @@ msgid "Don't support bridges"
 msgstr "Brücken nicht unterstützen"
 
 msgid "This disables supporting bridges, which decreases the amount of support required. Bridges can usually be printed directly without support over a reasonable distance."
-msgstr "Stützt den Brückenbereich nicht ab, was die die Menge der benötigten Stützen reduziert. Brücken können in der Regel direkt ohne Stützen gedruckt werden, wenn diese nicht sehr lang sind."
+msgstr "Stützt den Brückenbereich nicht ab, was die Menge der benötigten Stützen reduziert. Brücken können in der Regel direkt ohne Stützen gedruckt werden, wenn diese nicht sehr lang sind."
 
 msgid "Thick external bridges"
 msgstr "Dicke externe Brücken"
@@ -17014,7 +17014,7 @@ msgid ""
 msgstr ""
 "Wenn aktiviert, verwendet die interne Brückenextrusion eine Linienhöhe, die dem Düsendurchmesser entspricht.\n"
 "Dies erhöht die interne Brückenfestigkeit und Zuverlässigkeit, wenn über seltenes Infill gedruckt wird, kann aber das Aussehen verschlechtern.\n"
-"Wenn deaktiviert, können interne Brücken besser aussehen, sind aber überdünnes Infill weniger zuverlässig."
+"Wenn deaktiviert, können interne Brücken besser aussehen, sind aber über dünnem Infill weniger zuverlässig."
 
 msgid "Extra bridge layers (beta)"
 msgstr "Zusätzliche Brückenschichten (Beta)"
@@ -17034,7 +17034,7 @@ msgid ""
 msgstr ""
 "Diese Option aktiviert die Erzeugung einer zusätzlichen Brückenschicht über internen und/oder externen Brücken.\n"
 "\n"
-"Zusätzliche Brückenschichten verbessern das Aussehen und die Zuverlässigkeit von Brücken, da das feste Infill besser unterstützt wird. Dies ist besonders nützlich bei schnellen Druckern, bei denen die Brücken- und Feststofffüllungs-geschwindigkeiten stark variieren. Die zusätzliche Brückenschicht führt zu einer Verringerung des Pillowing auf den oberen Oberflächen sowie zu einer Verringerung der Ablösung der externen Brückenschicht von ihren umgebenden Umfängen.\n"
+"Zusätzliche Brückenschichten verbessern das Aussehen und die Zuverlässigkeit von Brücken, da das feste Infill besser unterstützt wird. Dies ist besonders nützlich bei schnellen Druckern, bei denen die Brücken- und Feststofffüllungsgeschwindigkeiten stark variieren. Die zusätzliche Brückenschicht führt zu einer Verringerung des Pillowing auf den oberen Oberflächen sowie zu einer Verringerung der Ablösung der externen Brückenschicht von ihren umgebenden Umfängen.\n"
 "\n"
 "Es wird im Allgemeinen empfohlen, dies zumindest auf 'Nur externe Brücke' zu setzen, es sei denn, es werden spezifische Probleme mit dem geschnittenen Modell gefunden.\n"
 "\n"
@@ -17356,7 +17356,7 @@ msgid ""
 "\n"
 "Printing infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part."
 msgstr ""
-"Reihenfolge der Wand/Füllung. Wenn das Kontrollkästchen nicht aktiviert ist,werden die Wände zuerst gedruckt, was in den meisten Fällen am besten funktioniert.\n"
+"Reihenfolge der Wand/Füllung. Wenn das Kontrollkästchen nicht aktiviert ist, werden die Wände zuerst gedruckt, was in den meisten Fällen am besten funktioniert.\n"
 "\n"
 "Das Drucken der Füllung zuerst kann bei extremen Überhängen helfen, da die Wände an die benachbarte Füllung haften. Die Füllung drückt jedoch leicht gegen die gedruckten Wände, an denen sie befestigt ist, was zu einer schlechteren Oberflächenqualität führt. Es kann auch dazu führen, dass die Füllung durch die äußeren Oberflächen des Teils scheint."
 
@@ -17369,8 +17369,8 @@ msgid ""
 "\n"
 "This option will be disabled if spiral vase mode is enabled."
 msgstr ""
-"Die Richtung, in die die Konturwandschleifen extrudiertwerden, wenn man von oben nach unten schaut.\n"
-"Löcher werden in die entgegengesetzte Richtung zur Kontur gedruckt,um die Ausrichtung mit Schichten beizubehalten, deren Konturpolygoneunvollständig sind und die Richtung ändern, wodurch auch teilweise die Kontur eines Lochs gebildet wird.\n"
+"Die Richtung, in die die Konturwandschleifen extrudiert werden, wenn man von oben nach unten schaut.\n"
+"Löcher werden in die entgegengesetzte Richtung zur Kontur gedruckt, um die Ausrichtung mit Schichten beizubehalten, deren Konturpolygone unvollständig sind und die Richtung ändern, wodurch auch teilweise die Kontur eines Lochs gebildet wird.\n"
 "\n"
 "Diese Option wird deaktiviert, wenn der Spiralen-Vasenmodus aktiviert ist."
 
@@ -17474,7 +17474,7 @@ msgid "Enable pressure advance"
 msgstr "Pressure Advance aktivieren"
 
 msgid "Enable pressure advance, auto calibration result will be overwritten once enabled."
-msgstr "Wenn Pressure Advance aktiviert ist,werden  Auto-Kalibrierungsergebnisse überschrieben."
+msgstr "Wenn Pressure Advance aktiviert ist, werden Auto-Kalibrierungsergebnisse überschrieben."
 
 # AI Translated
 msgid "Pressure advance (Klipper) AKA Linear advance factor (Marlin)."
@@ -17733,7 +17733,7 @@ msgstr "Schrumpfung (Z)"
 
 #, no-c-format, no-boost-format
 msgid "Enter the shrinkage percentage that the filament will get after cooling (94% if you measure 94mm instead of 100mm). The part will be scaled in Z to compensate."
-msgstr "Gib das Schrumpfungsprozent ein, die das Filament nach dem Abkühlen haben wird(94%, wenn du 94mm anstatt 100mm misst). Das Teil wird in der Z-Ebene skaliert, um das zukompensieren."
+msgstr "Gib das Schrumpfungsprozent ein, das das Filament nach dem Abkühlen haben wird (94%, wenn du 94mm anstatt 100mm misst). Das Teil wird in der Z-Ebene skaliert, um das zu kompensieren."
 
 msgid "Adhesiveness Category"
 msgstr "Haftungskategorie"
@@ -17992,8 +17992,10 @@ msgstr "Hersteller des Filaments. Nur zur Anzeige."
 msgid "(Undefined)"
 msgstr "(undefiniert)"
 
+# AI Translated
+# Needs human review: Rewrote a person's translation: The old text was garbled ("Fülling"); now uses the glossary term for sparse infill.
 msgid "Sparse infill direction"
-msgstr "Richtung des einfachereren Fülling"
+msgstr "Richtung der Füllung"
 
 msgid "This is the angle for sparse infill pattern, which controls the start or main direction of lines."
 msgstr "Winkel des Füllmusters, das die Richtung der Linien bestimmt."
@@ -18253,7 +18255,7 @@ msgstr "Beschleunigung zu Verzögerung"
 
 #, no-c-format, no-boost-format
 msgid "Klipper's max_accel_to_decel will be adjusted to this % of acceleration."
-msgstr "Klipper's max_accel_to_decel wird auf diesen % der Beschleunigung verändert"
+msgstr "Klippers max_accel_to_decel wird auf diesen % der Beschleunigung verändert"
 
 msgid "Default jerk."
 msgstr "Default Ruckwert"
@@ -18458,7 +18460,7 @@ msgid ""
 msgstr ""
 "Fuzzy Skin Generierungsmodus. Funktioniert nur mit Arachne!\n"
 "Verschiebung: Klassischer Modus, bei dem das Muster durch Verschieben der Düse seitlich vom ursprünglichen Pfad gebildet wird.\n"
-"Extrusion: Der Modus, bei dem das Muster durch die Menge des extrudierten Plastiks gebildet wird. Dies ist der schnelle und gerade Algorithmus ohne unnötiges Zittern der Düse, der ein glattes Muster ergibt. Aber esist nützlicher, um lockere Wände in der gesamten Array zu bilden.\n"
+"Extrusion: Der Modus, bei dem das Muster durch die Menge des extrudierten Plastiks gebildet wird. Dies ist der schnelle und gerade Algorithmus ohne unnötiges Zittern der Düse, der ein glattes Muster ergibt. Aber es ist nützlicher, um lockere Wände in der gesamten Array zu bilden.\n"
 "Kombiniert: Gemeinsamer Modus [Verschiebung] + [Extrusion]. Das Aussehen der Wände ist ähnlich wie im Modus [Verschiebung], aber es hinterlässt keine Poren zwischen den Perimetern.\n"
 "\n"
 "Achtung! Die Modi [Extrusion] und [Kombiniert] funktionieren nur, wenn die fuzzy_skin_thickness-Parameter nicht dicker als die Dicke der gedruckten Schleife ist. Gleichzeitig sollte die Breite der Extrusion für eine bestimmte Schicht auch nicht unter einem bestimmten Niveau liegen. Normalerweise beträgt sie 15-25% der Schichthöhe. Daher beträgt die maximale Fuzzy Skin Dicke bei einer Perimeterbreite von 0,4 mm und einer Schichthöhe von 0,2 mm 0,4-(0,2*0,25)=±0,35 mm! Wenn Sie einen höheren Parameter als diesen eingeben, wird der Fehler Flow::spacing() angezeigt, und das Modell wird nicht gesliced. Sie können diese Zahl wählen, bis dieser Fehler wiederholt wird."
@@ -18906,7 +18908,7 @@ msgid ""
 "\n"
 "Note that not all solid infill patterns support rotation."
 msgstr ""
-"Dieser Parameter fügt jeder Schicht der massiven Füllung eine Rotation hinzu, um eine Kreuzstruktur zu erzeugen.Die Vorlage ist eine durch Kommas getrennte Liste von Winkeln in Grad, z.B. '0,90'. Der erste Winkel wird auf die erste Schicht angewendet, der zweite Winkel auf die zweite Schicht usw. Wenn es mehr Schichten als Winkel gibt, werden die Winkel wiederholt.\n"
+"Dieser Parameter fügt jeder Schicht der massiven Füllung eine Rotation hinzu, um eine Kreuzstruktur zu erzeugen. Die Vorlage ist eine durch Kommas getrennte Liste von Winkeln in Grad, z.B. '0,90'. Der erste Winkel wird auf die erste Schicht angewendet, der zweite Winkel auf die zweite Schicht usw. Wenn es mehr Schichten als Winkel gibt, werden die Winkel wiederholt.\n"
 "\n"
 "Beachten Sie, dass nicht alle massiven Füllmuster eine Rotation unterstützen."
 
@@ -18914,13 +18916,13 @@ msgid "Skeleton infill density"
 msgstr "Dichte der Skelettfüllung"
 
 msgid "The remaining part of the model contour after removing a certain depth from the surface is called the skeleton. This parameter is used to adjust the density of this section. When two regions have the same sparse infill settings but different skeleton densities, their skeleton areas will develop overlapping sections. Default is as same as infill density."
-msgstr "Der verbleibende Teil des Modellkonturs nach dem Entfernen einer bestimmten Tiefe von der Oberfläche wird als Skelett bezeichnet. Dieser Parameter wird verwendet, um die Dichte dieses Abschnitts anzupassen.Wenn zwei Regionen die gleichen spärlichen Füllungseinstellungen, aber unterschiedliche Skelettdichten aufweisen, werden sich ihre Skelettbereiche überlappen."
+msgstr "Der verbleibende Teil des Modellkonturs nach dem Entfernen einer bestimmten Tiefe von der Oberfläche wird als Skelett bezeichnet. Dieser Parameter wird verwendet, um die Dichte dieses Abschnitts anzupassen. Wenn zwei Regionen die gleichen spärlichen Füllungseinstellungen, aber unterschiedliche Skelettdichten aufweisen, werden sich ihre Skelettbereiche überlappen."
 
 msgid "Skin infill density"
 msgstr "Dichte der Außenhautfüllung"
 
 msgid "The portion of the model's outer surface within a certain depth range is called the skin. This parameter is used to adjust the density of this section. When two regions have the same sparse infill settings but different skin densities, this area will not be split into two separate regions. Default is as same as infill density."
-msgstr "Der Teil der äußeren Oberfläche des Modells innerhalb eines bestimmten Tiefenbereichs wird als Haut bezeichnet. Dieser Parameter wird verwendet, um die Dichte dieses Abschnitts anzupassen.Wenn zwei Regionen die gleichen spärlichen Füllungseinstellungen, aber unterschiedliche Hautdichten aufweisen, wird dieser Bereich nicht in zwei separate Regionen aufgeteilt."
+msgstr "Der Teil der äußeren Oberfläche des Modells innerhalb eines bestimmten Tiefenbereichs wird als Haut bezeichnet. Dieser Parameter wird verwendet, um die Dichte dieses Abschnitts anzupassen. Wenn zwei Regionen die gleichen spärlichen Füllungseinstellungen, aber unterschiedliche Hautdichten aufweisen, wird dieser Bereich nicht in zwei separate Regionen aufgeteilt."
 
 msgid "Skin infill depth"
 msgstr "Tiefe der Außenhautfüllung"
@@ -19142,13 +19144,13 @@ msgid "Interlocking beam layers"
 msgstr "Interlock-Struktur Schichten"
 
 msgid "The height of the beams of the interlocking structure, measured in number of layers. Less layers is stronger, but more prone to defects."
-msgstr "Die Höhe der Balken der Interlock-Strukture, gemessen in Anzahl von Schichten. Weniger Schichten sind stärker, aber anfälliger für Fehler."
+msgstr "Die Höhe der Balken der Interlock-Strukturen, gemessen in Anzahl von Schichten. Weniger Schichten sind stärker, aber anfälliger für Fehler."
 
 msgid "Interlocking depth"
 msgstr "Interlock-Struktur Tiefe"
 
 msgid "The distance from the boundary between filaments to generate interlocking structure, measured in cells. Too few cells will result in poor adhesion."
-msgstr "Der Abstand von der Grenze zwischen den Filamenten, um die Interlock-Strukturen-zu generieren, gemessen in Zellen. Zu wenige Zellen führen zu einer schlechten Haftung."
+msgstr "Der Abstand von der Grenze zwischen den Filamenten, um die Interlock-Strukturen zu generieren, gemessen in Zellen. Zu wenige Zellen führen zu einer schlechten Haftung."
 
 msgid "Interlocking boundary avoidance"
 msgstr "Vermeidung von Interlock-Strukturgrenzen"
@@ -19607,7 +19609,7 @@ msgid "Apply only on external features"
 msgstr "Nur auf externe Funktionen anwenden"
 
 msgid "Applies extrusion rate smoothing only on external perimeters and overhangs. This can help reduce artefacts due to sharp speed transitions on externally visible overhangs without impacting the print speed of features that will not be visible to the user."
-msgstr "Wendet die Extrusionsraten-Glättung nur auf externe Umfänge und Überhänge an. Dies kann dazu beitragen, Artefakte aufgrund scharfer Geschwindigkeits-übergänge an extern sichtbaren Überhängen zu reduzieren, ohne die Druck-geschwindigkeit von Funktionen zu beeinträchtigen, die für den Benutzer nicht sichtbar sind."
+msgstr "Wendet die Extrusionsraten-Glättung nur auf externe Umfänge und Überhänge an. Dies kann dazu beitragen, Artefakte aufgrund scharfer Geschwindigkeitsübergänge an extern sichtbaren Überhängen zu reduzieren, ohne die Druckgeschwindigkeit von Funktionen zu beeinträchtigen, die für den Benutzer nicht sichtbar sind."
 
 msgid "Minimum speed for part cooling fan."
 msgstr "Mindestdrehzahl der Bauteilkühlung"
@@ -19617,7 +19619,7 @@ msgid ""
 "Please enable auxiliary_fan in printer settings to use this feature.\n"
 "G-code command: M106 P2 S(0-255)"
 msgstr ""
-"Geschwindigkeit des Hilfsventilators für die Bauteilkühlung. Der Hilfsventi-lator läuft mit dieser Geschwindigkeit während des Druckens, außer in den ersten Schichten, die durch die Option \"Keine Kühlung\" definiert sind.\n"
+"Geschwindigkeit des Hilfsventilators für die Bauteilkühlung. Der Hilfsventilator läuft mit dieser Geschwindigkeit während des Druckens, außer in den ersten Schichten, die durch die Option \"Keine Kühlung\" definiert sind.\n"
 "Bitte aktivieren Sie den Hilfsventilator in den Druckereinstellungen, um diese Funktion zu verwenden.\n"
 "G-Code-Befehl: M106 P2 S(0-255)"
 
@@ -19631,14 +19633,14 @@ msgid ""
 "Auxiliary fan speed will be ramped up linearly from layer \"For the first\" to maximum at layer \"Full fan speed at layer\".\n"
 "\"Full fan speed at layer\" will be ignored if lower than \"For the first\", in which case the fan will run at maximum allowed speed at layer \"For the first\" + 1."
 msgstr ""
-"Die Geschwindigkeit des Hilfsventilators wird linear von der Schicht \"Für das Erste\" bis zur maximalen Geschwindigkeit bei der Schicht \"Volle Ventilator-geschwindigkeit bei Schicht\" erhöht.\n"
+"Die Geschwindigkeit des Hilfsventilators wird linear von der Schicht \"Für das Erste\" bis zur maximalen Geschwindigkeit bei der Schicht \"Volle Ventilatorgeschwindigkeit bei Schicht\" erhöht.\n"
 "\"Volle Ventilatorgeschwindigkeit bei Schicht\" wird ignoriert, wenn sie niedriger ist als \"Für das Erste\", in diesem Fall wird der Ventilator bei der Schicht \"Für das Erste\" + 1 mit maximaler Geschwindigkeit laufen."
 
 msgid "Special auxiliary cooling fan speed, effective only for the first x layers."
 msgstr "Spezielle Hilfsventilatorgeschwindigkeit, nur für die ersten x Schichten wirksam."
 
 msgid "The lowest printable layer height for the extruder. Used to limit the minimum layer height when enable adaptive layer height."
-msgstr "Die niedrigste druckbare Schichthöhe für den Extruder. Wird verwendet,um die minimale Schichthöhe zu begrenzen, wenn die adaptive Schichthöhe aktiviert ist."
+msgstr "Die niedrigste druckbare Schichthöhe für den Extruder. Wird verwendet, um die minimale Schichthöhe zu begrenzen, wenn die adaptive Schichthöhe aktiviert ist."
 
 msgid "Min print speed"
 msgstr "Minimale Druckgeschwindigkeit"
@@ -20074,7 +20076,7 @@ msgid "Use firmware retraction"
 msgstr "Filament Rückzug durch Firmware"
 
 msgid "This experimental setting uses G10 and G11 commands to have the firmware handle the retraction. This is only supported in recent Marlin."
-msgstr "Diese experimentelle Einstellung nutzt die Befehle G10 und G11, um die Firmware das Zurückziehen zu handhaben.Dies wird nur von aktuellen Marlin-Firmware unterstützt."
+msgstr "Diese experimentelle Einstellung nutzt die Befehle G10 und G11, um die Firmware das Zurückziehen zu handhaben. Dies wird nur von aktuellen Marlin-Firmware unterstützt."
 
 msgid "Show auto-calibration marks"
 msgstr "Zeige automatische Kalibrierungsmarkierungen"
@@ -20272,7 +20274,7 @@ msgid "Wipe speed"
 msgstr "Wipe Geschwindigkeit"
 
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
-msgstr "Die Wischengeschwindigkeit wird durch die im Konfigurationsmenü angegebene Geschwindigkeit bestimmt.Wenn der Wert als Prozentsatz (z.B. 80%) angegeben ist, wird er aufgrund der oben angegebenen Reisegeschwindigkeit berechnet."
+msgstr "Die Wischengeschwindigkeit wird durch die im Konfigurationsmenü angegebene Geschwindigkeit bestimmt. Wenn der Wert als Prozentsatz (z.B. 80%) angegeben ist, wird er aufgrund der oben angegebenen Reisegeschwindigkeit berechnet."
 
 msgid "Skirt distance"
 msgstr "Abstand der Umrandung"
@@ -20809,7 +20811,7 @@ msgid "Support critical regions only"
 msgstr "Nur kritische Bereiche stützen"
 
 msgid "Only create support for critical regions including sharp tail, cantilever, etc."
-msgstr "Erstelle nur Stützstrukturen für kritische Bereiche, z. B. für steile Kanten, Ausragungen, usw."
+msgstr "Erstelle nur Stützstrukturen für kritische Bereiche, z. B. für steile Kanten, Auskragungen, usw."
 
 msgid "Ignore small overhangs"
 msgstr "Kleine Überhänge ignorieren"
@@ -20956,7 +20958,7 @@ msgstr ""
 "\n"
 "Für normale Stützstrukturen erzeugt die Projektion der Stützstrukturen in ein regelmäßiges Gitter stabilere Stützstrukturen (Standard), während schlanke Stütztürme Material sparen und Objektverletzungen reduzieren.\n"
 "\n"
-"Für Baumstützen werden die schlanken und organischen Stile die Äste aggressiver zusammenführen und viel Material sparen (Standardorganisch), während der Hybridstil eine ähnliche Struktur wie normale Stützstrukturen unter großen flachen Überhängen erzeugt."
+"Für Baumstützen werden die schlanken und organischen Stile die Äste aggressiver zusammenführen und viel Material sparen (Standard: organisch), während der Hybridstil eine ähnliche Struktur wie normale Stützstrukturen unter großen flachen Überhängen erzeugt."
 
 msgid "Default (Grid/Organic)"
 msgstr "Standard (Gitter/Organisch)"
@@ -20990,7 +20992,7 @@ msgid ""
 "\n"
 "Note: If set to 0, normal supports use the Threshold overlap instead, while tree supports fall back to a default value of 30."
 msgstr ""
-"Für Überhänge, deren Neigungswinkel unter diesem Schwellwert liegt, werden Stützen generiert.Je kleiner dieser Wert ist, desto steiler kann der Überhang ohne Stützen gedruckt werden.\n"
+"Für Überhänge, deren Neigungswinkel unter diesem Schwellwert liegt, werden Stützen generiert. Je kleiner dieser Wert ist, desto steiler kann der Überhang ohne Stützen gedruckt werden.\n"
 "\n"
 "Hinweis: Bei 0 verwenden normale Stützen stattdessen die Schwellwertüberlappung, während Baumstützen auf den Standardwert 30 zurückfallen."
 
@@ -21711,7 +21713,7 @@ msgid ""
 "\n"
 "It's expressed as a percentage over nozzle diameter."
 msgstr ""
-"Verhindern Sie das Hin- und Herwechseln zwischen einer zusätzlichen Wand und einer weniger. Diese Spanne erweitert den Bereich der  Extrusionsbreiten auf [Mindestwandbreite - Spanne, 2 * Mindestwandbreite + Spanne].\n"
+"Verhindern Sie das Hin- und Herwechseln zwischen einer zusätzlichen Wand und einer weniger. Diese Spanne erweitert den Bereich der Extrusionsbreiten auf [Mindestwandbreite - Spanne, 2 * Mindestwandbreite + Spanne].\n"
 "\n"
 "Durch die Vergrößerung dieses Bereichs wird die Anzahl der Übergänge reduziert, was die Anzahl der Extrusionsstarts/-stopps und die Verfahrzeit verringert. Eine große Variation der Extrusionsbreite kann jedoch zu Unter- oder Überextrusionsproblemen führen.\n"
 "\n"
@@ -22112,7 +22114,7 @@ msgid "Load uptodate filament settings from the specified file when using uptoda
 msgstr "Aktuelle Filamenteinstellungen aus der angegebenen Datei laden, wenn Aktuell verwendet wird"
 
 msgid "Downward machines check"
-msgstr "Abwärtz Kompatibilitätsprüfung"
+msgstr "Abwärtskompatibilitätsprüfung"
 
 msgid "If enabled, check whether current machine downward compatible with the machines in the list."
 msgstr "Wenn aktiviert, wird überprüft, ob die aktuelle Maschine abwärtskompatibel mit den Maschinen in der Liste ist"
@@ -22450,7 +22452,7 @@ msgid "Print time (total seconds)"
 msgstr "Druckzeit (Sekunden gesamt)"
 
 msgid "Total estimated print time in seconds. Replaced with actual value during post-processing."
-msgstr "Gesammt geschätzte Druckzeit in Sekunden. Ersetzt durch den tatsächlichen Wert während der Nachbearbeitung."
+msgstr "Gesamte geschätzte Druckzeit in Sekunden. Ersetzt durch den tatsächlichen Wert während der Nachbearbeitung."
 
 # AI Translated
 msgid "Print time (days component)"
@@ -24656,7 +24658,7 @@ msgstr ""
 
 #, c-format, boost-format
 msgid "NOTE: High values may cause Layer shift (>%s)"
-msgstr "Hinweis: Hohe Werte können zu Schichverschiebungen führen (>%s)"
+msgstr "Hinweis: Hohe Werte können zu Schichtverschiebungen führen (>%s)"
 
 msgid "Calibration Test Type"
 msgstr "Kalibrierungstesttyp"
@@ -25301,7 +25303,7 @@ msgid "Only display the filament names with changes to filament presets."
 msgstr "Nur die Filamentnamen mit Änderungen an den Filamentprofilen werden angezeigt."
 
 msgid "Only printer names with user printer presets will be displayed, and each preset you choose will be exported as a ZIP archive."
-msgstr "Nur Druckernamen mit Benutzerdruckerprofilen  werden angezeigt, und jedes Profil, das Sie auswählen, wird als ZIP exportiert."
+msgstr "Nur Druckernamen mit Benutzerdruckerprofilen werden angezeigt, und jedes Profil, das Sie auswählen, wird als ZIP exportiert."
 
 # AI Translated
 msgid ""
@@ -38869,7 +38871,7 @@ msgid ""
 "Did you know that <b>Reverse on even</b> feature can significantly improve the surface quality of your overhangs? However, it can cause wall inconsistencies so use carefully!"
 msgstr ""
 "Reverse on even\n"
-"Wussten Sie, dass die Funktion <b>Reverse on even</b> die Oberflächenqualität Ihrer Überhänge erheblich verbessern kann? Allerdings kann sie Wandinkonsistenzenverursachen, daher vorsichtig verwenden!"
+"Wussten Sie, dass die Funktion <b>Reverse on even</b> die Oberflächenqualität Ihrer Überhänge erheblich verbessern kann? Allerdings kann sie Wandinkonsistenzen verursachen, daher vorsichtig verwenden!"
 
 #: resources/data/hints.ini: [hint:Cut Tool]
 msgid ""
