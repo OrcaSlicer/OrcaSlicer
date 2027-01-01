@@ -3256,6 +3256,9 @@ void GUI_App::init_plugin_gui_wiring()
 
 bool GUI_App::on_init_inner()
 {
+#ifdef __APPLE__
+    install_file_panel_edit_menu();
+#endif
     wxLog::SetActiveTarget(new wxBoostLog());
 
 #ifdef __APPLE__
