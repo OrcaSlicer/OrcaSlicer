@@ -145,10 +145,10 @@ TEST_CASE("Moonraker webcam selection reports no webcam and malformed structure"
 // UNIT - handle_request's not-supported default.
 // The agent is the only thing that knows what it can translate, so an untranslated
 // command has to say so instead of returning success and letting the UI believe the
-// control worked. Guards the inverse too: a pushall asks for a report and a start is
-// satisfied by the websocket status stream. The keepalive timer repeats the pushall,
-// so it must stay a success or it would raise a dialog on a timer. Only branches that
-// touch neither the network nor wx are exercised.
+// control worked. Guards the inverse too: a pushall asks for a report, while a start
+// has no Moonraker equivalent and is reported as unsupported. The keepalive timer
+// repeats the pushall, so it must stay a success or it would raise a dialog on a
+// timer. Only branches that touch neither the network nor wx are exercised.
 // ===========================================================================
 TEST_CASE("Moonraker reports untranslated commands as not supported", "[MoonrakerPrinterAgent]")
 {
@@ -162,7 +162,8 @@ TEST_CASE("Moonraker reports untranslated commands as not supported", "[Moonrake
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 
     CHECK(agent.send_message("dev", R"({"pushing":{"command":"pushall"}})", 0, 0) == BAMBU_NETWORK_SUCCESS);
-    CHECK(agent.send_message("dev", R"({"pushing":{"command":"start"}})", 0, 0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.send_message("dev", R"({"pushing":{"command":"start"}})", 0, 0) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 
     // why: malformed input is a different failure than an untranslated command, and the
     // default must not swallow it into a misleading not-supported verdict.
