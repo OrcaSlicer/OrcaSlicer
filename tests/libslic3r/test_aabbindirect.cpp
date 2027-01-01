@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <libslic3r/TriangleMesh.hpp>
 #include <libslic3r/AABBTreeIndirect.hpp>
+#include <libslic3r/RaycastTree.hpp>
+#include <algorithm>
 #include <limits>
 #include <random>
 #include <utility>
@@ -153,6 +155,7 @@ TEST_CASE("First ray hit matches the depth-first search", "[AABBIndirect]")
 
     const auto tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(mesh.vertices, mesh.indices);
     REQUIRE(! tree.empty());
+    const RaycastTree raycast_tree(mesh, tree);
 
     // Directions with zero components make the inverse direction infinite. Origins on the grid, aimed
     // along the axes or the diagonals, put the rays through shared edges and vertices.
@@ -174,6 +177,9 @@ TEST_CASE("First ray hit matches the depth-first search", "[AABBIndirect]")
 
     size_t hits = 0;
     size_t mismatches = 0;
+    size_t raycast_tree_mismatches = 0;
+    std::vector<int> faces, expected_faces;
+    std::vector<igl::Hit<float>> expected_hits;
     for (const auto &[origin, dir] : rays) {
         igl::Hit<float> hit{-1, -1, 0.f, 0.f, 0.f};
         const bool      found = AABBTreeIndirect::intersect_ray_first_hit(mesh.vertices, mesh.indices, tree, origin, dir, hit);
@@ -186,7 +192,28 @@ TEST_CASE("First ray hit matches the depth-first search", "[AABBIndirect]")
         hits += found;
         if (found != expected_found || (found && (hit.id != expected.id || hit.t != expected.t || hit.u != expected.u || hit.v != expected.v)))
             ++mismatches;
+
+        const Vec3f origin_f = origin.cast<float>(), dir_f = dir.cast<float>();
+        const Vec3d ray_origin = origin_f.cast<double>(), ray_dir = dir_f.cast<double>();
+        const int   face = AABBTreeIndirect::intersect_ray_first_hit(mesh.vertices, mesh.indices, tree, ray_origin, ray_dir, hit) ? hit.id : -1;
+        AABBTreeIndirect::intersect_ray_all_hits(mesh.vertices, mesh.indices, tree, ray_origin, ray_dir, expected_hits);
+        expected_faces.clear();
+        for (const igl::Hit<float> &h : expected_hits)
+            expected_faces.push_back(h.id);
+        raycast_tree.all_hits(origin_f, dir_f, faces);
+        std::sort(faces.begin(), faces.end());
+        std::sort(expected_faces.begin(), expected_faces.end());
+        if (raycast_tree.first_hit(origin_f, dir_f) != face || faces != expected_faces)
+            ++raycast_tree_mismatches;
     }
     CHECK(hits > rays.size() / 2);
     CHECK(mismatches == 0);
+    CHECK(raycast_tree_mismatches == 0);
+}
+
+TEST_CASE("A ray cast at an empty mesh hits nothing", "[AABBIndirect]")
+{
+    const indexed_triangle_set mesh;
+    const auto                 tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(mesh.vertices, mesh.indices);
+    CHECK(RaycastTree(mesh, tree).first_hit(Vec3f::Zero(), Vec3f::UnitX()) == -1);
 }

@@ -122,6 +122,8 @@ TEST_CASE("the person's form is the call with no arguments", "[CommandCatalog]")
     CHECK_FALSE(Mcp::person_form({{"silent", true}}));
     CHECK_FALSE(Mcp::person_form({{"path", "a"}}));
     CHECK(Mcp::silent_args({{"silent", true}, {"path", "a"}}) == json{{"path", "a"}});
+    // A null is a param left out, as the schema reads it.
+    CHECK(Mcp::silent_args({{"overhang_angle", nullptr}, {"body", 1}}) == json{{"body", 1}});
 }
 
 TEST_CASE("a call with exactly an action's arguments is the person's form", "[CommandCatalog]")

@@ -25,6 +25,9 @@
 #include "ViewRange.hpp"
 #include "Layers.hpp"
 #include "ExtrusionRoles.hpp"
+#ifndef ENABLE_OPENGL_ES
+#include "SegmentCulling.hpp"
+#endif // ENABLE_OPENGL_ES
 
 #include <string>
 #include <optional>
@@ -361,6 +364,7 @@ private:
     std::vector<ColorWithAlpha> m_vertices_colors;
     // ORCA: the enabled segments list the translucent ones last, see update_enabled_entities().
     bool m_has_translucent_colors{ false };
+    // in the visible range
     size_t m_enabled_translucent_segments_count{ 0 };
 
     //
@@ -472,6 +476,7 @@ private:
     int m_uni_options_colors_tex_id{ -1 };
     int m_uni_options_segment_index_tex_id{ -1 };
     int m_uni_options_clipping_plane_id{ -1 };
+    int m_uni_options_first_instance_id{ -1 };
     LayerColorsUniforms m_uni_options_layer_colors;
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     //
@@ -585,17 +590,30 @@ private:
     unsigned int m_colors_buf_id{ 0 };
     unsigned int m_colors_tex_id{ 0 };
     //
+    // ORCA: a part of an index buffer, first and count
+    using IndexRange = std::array<size_t, 2>;
+    //
     // OpenGL buffers to store enabled segments
     //
     unsigned int m_enabled_segments_buf_id{ 0 };
     unsigned int m_enabled_segments_tex_id{ 0 };
-    size_t m_enabled_segments_count{ 0 };
     //
     // OpenGL buffers to store enabled options
     //
     unsigned int m_enabled_options_buf_id{ 0 };
     unsigned int m_enabled_options_tex_id{ 0 };
-    size_t m_enabled_options_count{ 0 };
+    //
+    // ORCA: the content of the two buffers above, which hold the whole print whatever the visible range, so that
+    // moving a slider uploads nothing. The segments list the opaque ones, then the translucent ones, both in
+    // print order. The ranges are the parts of them in the visible range.
+    //
+    std::vector<uint32_t> m_enabled_segments;
+    size_t m_enabled_opaque_segments_count{ 0 };
+    std::vector<uint32_t> m_enabled_options;
+    IndexRange m_visible_opaque_segments{ 0, 0 };
+    IndexRange m_visible_translucent_segments{ 0, 0 };
+    IndexRange m_visible_options{ 0, 0 };
+    SegmentCulling m_segment_culling;
     //
     // OpenGL buffers to store the reduced set drawn while Settings::reduced_detail is set
     //
@@ -622,21 +640,24 @@ private:
     bool use_reduced_set() const { return m_settings.reduced_detail && m_settings.reduced_detail_mode != EReducedDetailMode::Off; }
     struct ActiveSet
     {
-        size_t count{ 0 };
         unsigned int buf_id{ 0 };
         unsigned int tex_id{ 0 };
-        // of count, the last translucent_count are the translucent segments
-        size_t translucent_count{ 0 };
+        IndexRange opaque{ 0, 0 };
+        // the segments alone tell them apart
+        IndexRange translucent{ 0, 0 };
     };
     ActiveSet active_segments() const {
-        if (use_reduced_set())
-            return { m_enabled_segments_reduced_count, m_enabled_segments_reduced_buf_id, m_enabled_segments_reduced_tex_id, m_enabled_segments_reduced_translucent_count };
-        return { m_enabled_segments_count, m_enabled_segments_buf_id, m_enabled_segments_tex_id, m_enabled_translucent_segments_count };
+        if (use_reduced_set()) {
+            const size_t opaque_count = m_enabled_segments_reduced_count - m_enabled_segments_reduced_translucent_count;
+            return { m_enabled_segments_reduced_buf_id, m_enabled_segments_reduced_tex_id, { 0, opaque_count },
+                     { opaque_count, m_enabled_segments_reduced_translucent_count } };
+        }
+        return { m_enabled_segments_buf_id, m_enabled_segments_tex_id, m_visible_opaque_segments, m_visible_translucent_segments };
     }
     ActiveSet active_options() const {
         if (use_reduced_set())
-            return { m_enabled_options_reduced_count, m_enabled_options_reduced_buf_id, m_enabled_options_reduced_tex_id };
-        return { m_enabled_options_count, m_enabled_options_buf_id, m_enabled_options_tex_id };
+            return { m_enabled_options_reduced_buf_id, m_enabled_options_reduced_tex_id, { 0, m_enabled_options_reduced_count } };
+        return { m_enabled_options_buf_id, m_enabled_options_tex_id, m_visible_options };
     }
 #endif // ENABLE_OPENGL_ES
 
@@ -710,6 +731,10 @@ private:
     int m_translucent_pass{ 0 };
 
     void apply_pending_updates();
+    // ORCA: the vertices to draw, the last one excluded
+    Interval get_drawn_vertices_range() const;
+    // ORCA: finds the enabled entities in the visible range, once update_enabled_entities() has listed them
+    void update_enabled_range();
     void update_view_full_range();
     void update_color_ranges();
     void update_heights_widths();

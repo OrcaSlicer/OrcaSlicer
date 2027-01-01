@@ -905,6 +905,7 @@ public:
 	size_t		m_cache_extruder_count = 0;
 	std::vector<std::string> m_extruder_variant_list;
 	std::string m_base_preset_name;
+	bool		m_printer_switched = false; // makes the next on_preset_loaded() load the preset's remembered flow types
 
     PrinterTechnology               m_printer_technology = ptFFF;
 
@@ -937,6 +938,9 @@ public:
 	bool 		supports_printer_technology(const PrinterTechnology /* tech */) const override { return true; }
 
 	void		set_extruder_volume_type(int extruder_id, NozzleVolumeType type);
+	// Updates the plates for the extruders whose flow type differs from `previous`, and the flushing volumes for those
+	// whose PresetBundle::flushing_volume_types() differ from `flushing_types`, the types the volumes were calculated for.
+	void		on_volume_types_replaced(const std::vector<int> &previous, const std::vector<int> &flushing_types);
 	void		on_value_change(const std::string& opt_key, const boost::any& value) override;
 
 	wxSizer*	create_bed_shape_widget(wxWindow* parent);
