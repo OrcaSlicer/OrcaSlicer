@@ -187,6 +187,8 @@ src/slic3r/GUI/MediaFilePanel.cpp
 src/slic3r/GUI/ImageGrid.cpp
 src/slic3r/GUI/Widgets/ImageSwitchButton.cpp
 src/slic3r/GUI/Printer/PrinterFileSystem.cpp
+src/slic3r/GUI/Printer/BambuVirtualCamera.cpp
+src/slic3r/GUI/Printer/CameraPlaybackPolicy.cpp
 src/slic3r/GUI/Mouse3DController.cpp
 src/slic3r/GUI/SelectMachinePop.cpp
 src/slic3r/GUI/StatusPanel.cpp

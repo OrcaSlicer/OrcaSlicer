@@ -3267,7 +3267,7 @@ void StatusPanel::select_printer_camera(int index, bool remember)
     update_camera_state(obj);
     m_media_play_ctrl->SetMachineObject(obj);
     if (was_playing)
-        m_media_play_ctrl->jump_to_play();
+        m_media_play_ctrl->jump_to_play(obj->get_dev_id());
 }
 
 StatusPanel::StatusPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style, const wxString &name)

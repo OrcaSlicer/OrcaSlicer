@@ -51,6 +51,8 @@
 #include <wx/datetime.h>
 #include <wx/arrstr.h>
 #include "slic3r/GUI/PartPlate.hpp"
+#include "slic3r/GUI/Printer/BambuCameraUrl.hpp"
+#include "slic3r/GUI/Printer/CameraSource.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include <wx/image.h>
 #include <cstdio>
@@ -1134,7 +1136,7 @@ void SendToPrinterDialog::clear_ip_address_config(wxCommandEvent& e)
 void SendToPrinterDialog::update_user_machine_list()
 {
     NetworkAgent* m_agent = wxGetApp().getAgent();
-    const std::string provider = wxGetApp().get_printer_cloud_provider();
+    const std::string provider = camera_cloud_provider();
     if (m_agent && m_agent->is_user_login(provider)) {
         boost::thread get_print_info_thread = Slic3r::create_thread([this, token = std::weak_ptr<int>(m_token), provider] {
             NetworkAgent* agent = wxGetApp().getAgent();
@@ -1348,7 +1350,7 @@ void SendToPrinterDialog::update_show_status()
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!agent) return;
     if (!dev) return;
-    const std::string provider = wxGetApp().get_printer_cloud_provider();
+    const std::string provider = camera_cloud_provider();
     MachineObject* obj_ = dev->get_my_machine(m_printer_last_select);
 
     if (!obj_) {
@@ -1678,7 +1680,7 @@ void SendToPrinterDialog::set_default()
 
     NetworkAgent* agent = wxGetApp().getAgent();
     if (agent) {
-        if (agent->is_user_login(wxGetApp().get_printer_cloud_provider())) {
+        if (agent->is_user_login(camera_cloud_provider())) {
             show_status(PrintDialogStatus::PrintStatusInit);
         }
     }
@@ -1770,9 +1772,6 @@ bool SendToPrinterDialog::Show(bool show)
 
     return DPIDialog::Show(show);
 }
-
-extern wxString hide_passwd(wxString url, std::vector<wxString> const &passwords);
-extern void     refresh_agora_url(char const *device, char const *dev_ver, char const *channel, void *context, void (*callback)(void *context, char const *url));
 
 void SendToPrinterDialog::GetConnection()
 {
@@ -1905,8 +1904,18 @@ what();
                             res = url.substr(n + 1, url.length() - n - 2);
                     }
                     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " : Tutk url error: ress = " << res;
+                    // Route an unavailable lookup through the same failure transition as the
+                    // timeout: stop the tunnel and fall back instead of staying in Connecting.
+                    m_connection_status = ConnectionStatus::CONNECTION_FAILED;
+                    m_ftp_try_connect   = true;
+                    if (m_filetransfer_tunnel) {
+                        m_filetransfer_tunnel.reset();
+                        m_filetransfer_tunnel = nullptr;
+                    }
+                    if (m_url_timer && m_url_timer->IsRunning())
+                        m_url_timer->Stop();
                 }
-            }, wxGetApp().get_printer_cloud_provider());
+            }, camera_cloud_provider());
         }
     }
 }

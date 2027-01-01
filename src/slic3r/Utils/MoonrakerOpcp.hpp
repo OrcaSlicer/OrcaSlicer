@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "CameraStream.hpp"
 #include "IPrinterAgent.hpp" // CameraStreamMode
 
 // Turns the state of a Klipper printer, as Moonraker reports it, into OPCP messages. Plain

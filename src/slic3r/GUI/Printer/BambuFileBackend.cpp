@@ -72,21 +72,32 @@ class BambuFileBackend final : public IPrinterFileBackend
 public:
     int open(const std::string& url) override
     {
-        int ret = s.native.Bambu_Create(&s.tunnel, url.c_str());
+        s.close();
+        s.native = StaticBambuLib::get();
+        if (!s.native) {
+            PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event(
+                "tunnel", "create", {{"url", Slic3r::PrinterCommLogger::redact_url(url)}, {"rc", -2}}));
+            return -2;
+        }
+        int ret = s.native->Bambu_Create(&s.tunnel, url.c_str());
         PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event(
             "tunnel", "create", {{"url", Slic3r::PrinterCommLogger::redact_url(url)}, {"rc", ret}}));
         if (ret == 0) {
-            s.native.Bambu_SetLogger(s.tunnel, &Session::dump_log, &s);
-            ret = s.native.Bambu_Open(s.tunnel);
+            s.native->Bambu_SetLogger(s.tunnel, &Session::dump_log, &s);
+            ret = s.native->Bambu_Open(s.tunnel);
             PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event("tunnel", "open", {{"rc", ret}}));
         }
+        if (ret != 0)
+            s.close();
         return ret;
     }
 
     int start() override
     {
-        return s.native.Bambu_StartStreamEx ? s.native.Bambu_StartStreamEx(s.tunnel, CTRL_TYPE)
-                                            : s.native.Bambu_StartStream(s.tunnel, false);
+        if (!s.native)
+            return -2;
+        return s.native->Bambu_StartStreamEx ? s.native->Bambu_StartStreamEx(s.tunnel, CTRL_TYPE)
+                                             : s.native->Bambu_StartStream(s.tunnel, false);
     }
 
     void close() noexcept override
@@ -128,7 +139,9 @@ public:
 
     int read() override
     {
-        return s.native.Bambu_ReadSample(s.tunnel, &s.sample);
+        if (!s.native)
+            return -2;
+        return s.native->Bambu_ReadSample(s.tunnel, &s.sample);
     }
 
     bool decode_header(files::Header& header) override
@@ -181,12 +194,8 @@ public:
 private:
     struct Session
     {
-        Session() : native(StaticBambuLib::get(&native)) {}
-        ~Session()
-        {
-            close();
-            StaticBambuLib::forget(&native);
-        }
+        Session() = default;
+        ~Session() { close(); }
 
         Session(const Session&)            = delete;
         Session& operator=(const Session&) = delete;
@@ -196,9 +205,13 @@ private:
         void close() noexcept
         {
             if (Bambu_Tunnel handle = std::exchange(tunnel, nullptr)) {
-                native.Bambu_Close(handle);
-                native.Bambu_Destroy(handle);
+                if (native) {
+                    native->Bambu_Close(handle);
+                    native->Bambu_Destroy(handle);
+                }
             }
+            // Drop the lease only after the tunnel has fully stopped using native code.
+            native.reset();
             payload  = nullptr;
             response = nlohmann::json();
             sample   = {};
@@ -214,10 +227,11 @@ private:
             PRINTER_COMM_LOG(Slic3r::PrinterCommLogger::instance().log_event("tunnel", "bambusource_log",
                                                     {{"msg", Slic3r::PrinterCommLogger::body_for_log(wxString(msg).ToUTF8().data(), 4096)}}));
 
-            s.native.Bambu_FreeLogMsg(msg);
+            if (s.native)
+                s.native->Bambu_FreeLogMsg(msg);
         }
 
-        BambuLib native;
+        StaticBambuLib::Lease native;
         Bambu_Tunnel     tunnel = nullptr;
         Bambu_Sample     sample{};
         const unsigned char* payload = nullptr;
@@ -252,7 +266,9 @@ private:
                                                    Slic3r::PrinterCommLogger::body_for_log(*text, 65536)));
         };
         outgoing.send = [this, text]() -> int {
-            return s.native.Bambu_SendMessage(s.tunnel, CTRL_TYPE, text->c_str(), static_cast<int>(text->size()));
+            if (!s.native)
+                return -2;
+            return s.native->Bambu_SendMessage(s.tunnel, CTRL_TYPE, text->c_str(), static_cast<int>(text->size()));
         };
         return outgoing;
     }

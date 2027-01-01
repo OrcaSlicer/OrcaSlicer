@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
+#include <slic3r/Utils/CameraStream.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/MoonrakerPrinterAgent.hpp>
 #include <memory>

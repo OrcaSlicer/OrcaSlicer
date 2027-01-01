@@ -658,6 +658,10 @@ int BBLCloudServiceAgent::get_camera_url(std::string dev_id, std::function<void(
                          };)
         return func(agent, dev_id, callback);
     }
+    // The plugin is not loaded or lacks the entry point. Complete with an empty URL so
+    // callers keep their failure mapping (bbl_cloud_lookup maps empty to code 3).
+    if (callback)
+        callback(std::string());
     return -1;
 }
 

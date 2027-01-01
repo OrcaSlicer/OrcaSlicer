@@ -47,6 +47,10 @@ add_executable(${_TEST_NAME}_tests
     test_agent_file_backend.cpp
     test_web_media_controller.cpp
     test_media_ctrl3.cpp
+    test_bbl_printer_camera.cpp
+    test_camera_playback_backend.cpp
+    test_camera_source.cpp
+    test_static_bambu_lib.cpp
     test_part_plate.cpp
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp

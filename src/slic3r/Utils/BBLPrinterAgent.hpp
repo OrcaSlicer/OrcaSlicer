@@ -2,6 +2,7 @@
 #define __BBL_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "CameraStream.hpp"
 #include "bambu_networking.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -192,6 +193,9 @@ public:
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
+    CameraAcquisition camera_acquisition() const override;
+    CameraDescriptor describe_camera(CameraStreamMode reported, const CameraDeviceSnapshot& snapshot) const override;
+    CameraPlan plan_camera_stream(const CameraDeviceSnapshot& snapshot, const CameraOpenOptions& options) const override;
     bool get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const override;
     // The conversion to Bambu's own commands has no form for these two.
     bool supports_command(const std::string& /*dev_id*/, const std::string& command) const override

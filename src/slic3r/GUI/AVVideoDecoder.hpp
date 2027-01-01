@@ -1,7 +1,6 @@
 #ifndef AVVIDEODECODER_HPP
 #define AVVIDEODECODER_HPP
 
-#include "Printer/BambuTunnel.h"
 #include <cstdint>
 
 extern "C" {
@@ -26,10 +25,10 @@ public:
     ~AVVideoDecoder();
 
 public:
-    int  open(Bambu_StreamInfo const &info);
+    int  open(AVCodecID codec_id);
     int  open(AVCodecParameters const &parameters);
 
-    int  decode(Bambu_Sample const &sample);
+    int  decode(const uint8_t *buffer, int size);
     int  decode(AVPacket const &packet);
 
     int  flush();
