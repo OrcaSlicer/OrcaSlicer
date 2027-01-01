@@ -2552,20 +2552,24 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     int main_index = obj->is_main_extruder_on_left() ? 0 : 1;
     int deputy_index = obj->is_main_extruder_on_left() ? 1 : 0;
 
+    // Checks only the sizes used below, where 0 means that the printer doesn't report the size.
+    const bool diameters_known = nozzle_diameters[0] != 0.f && (extruder_nums == 1 || nozzle_diameters[1] != 0.f);
     if (extruder_nums > 1) {
-        int left_index  = left_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[0]));
-        int right_index = left_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[1]));
-        assert(left_index != -1 && right_index != -1);
-        left_extruder->combo_diameter->SetSelection(left_index);
-        right_extruder->combo_diameter->SetSelection(right_index);
-        is_switching_diameter = true;
-        switch_diameter(false, true);
-        is_switching_diameter = false;
+        if (diameters_known) {
+            int left_index  = left_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[0]));
+            int right_index = left_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[1]));
+            assert(left_index != -1 && right_index != -1);
+            left_extruder->combo_diameter->SetSelection(left_index);
+            right_extruder->combo_diameter->SetSelection(right_index);
+            is_switching_diameter = true;
+            switch_diameter(false, true);
+            is_switching_diameter = false;
+        }
         AMSCountPopupWindow::SetAMSCount(deputy_index, deputy_4, deputy_1);
         AMSCountPopupWindow::SetAMSCount(main_index, main_4, main_1);
         AMSCountPopupWindow::UpdateAMSCount(0, left_extruder);
         AMSCountPopupWindow::UpdateAMSCount(1, right_extruder);
-    } else {
+    } else if (diameters_known) {
         int index = single_extruder->combo_diameter->FindString(get_diameter_string(nozzle_diameters[0]));
         assert(index != -1);
         single_extruder->combo_diameter->SetSelection(index);
@@ -2576,9 +2580,12 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
 
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
-    for (size_t idx = 0; idx < target_types.size(); ++idx) {
-        printer_tab->set_extruder_volume_type(idx, target_types[idx]);
-        select_flow_type(int(idx), target_types[idx]);
+    // When the printer doesn't report flow types, every entry of target_types is the Standard default.
+    if (nozzle_option || obj->is_nozzle_flow_type_supported()) {
+        for (size_t idx = 0; idx < target_types.size(); ++idx) {
+            printer_tab->set_extruder_volume_type(idx, target_types[idx]);
+            select_flow_type(int(idx), target_types[idx]);
+        }
     }
 
     if (extruder_nums > 1) {
