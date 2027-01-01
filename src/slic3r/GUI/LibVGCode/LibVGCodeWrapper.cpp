@@ -247,6 +247,20 @@ static bool starts_path(const Slic3r::GCodeProcessorResult::MoveVertex& prev,
                                       prev.overhang_width_ratio != curr.overhang_width_ratio));
 }
 
+std::map<int, uint8_t>& LayersClosedByInfill::objects_on(uint32_t layer_id)
+{
+    if (m_layers.empty())
+        m_first_layer = layer_id;
+    else if (layer_id < m_first_layer) {
+        m_layers.insert(m_layers.begin(), m_first_layer - layer_id, {});
+        m_first_layer = layer_id;
+    }
+    const size_t index = layer_id - m_first_layer;
+    if (index >= m_layers.size())
+        m_layers.resize(index + 1);
+    return m_layers[index];
+}
+
 void LayersClosedByInfill::add(uint32_t layer_id, int object_id, EGCodeExtrusionRole role, EMoveType type)
 {
     if (type != EMoveType::Extrude)
@@ -276,19 +290,15 @@ void LayersClosedByInfill::add(uint32_t layer_id, int object_id, EGCodeExtrusion
     default:
         return;
     }
-    if (layer_id >= m_layers.size())
-        m_layers.resize(static_cast<size_t>(layer_id) + 1);
-    m_layers[layer_id][object_id] |= bit;
+    objects_on(layer_id)[object_id] |= bit;
     m_labelled |= object_id >= 0;
 }
 
 void LayersClosedByInfill::merge(const LayersClosedByInfill& other)
 {
-    if (other.m_layers.size() > m_layers.size())
-        m_layers.resize(other.m_layers.size());
     for (size_t i = 0; i < other.m_layers.size(); ++i) {
         for (const auto& [object_id, bits] : other.m_layers[i])
-            m_layers[i][object_id] |= bits;
+            objects_on(other.m_first_layer + static_cast<uint32_t>(i))[object_id] |= bits;
     }
     for (const auto& [object_id, span] : other.m_sparse_span) {
         auto [it, inserted] = m_sparse_span.emplace(object_id, span);
@@ -305,11 +315,12 @@ std::vector<uint8_t> LayersClosedByInfill::finish(size_t layers_count) const
     if (!m_labelled)
         return {};
     std::vector<uint8_t> ret(layers_count, 0);
-    for (size_t i = 0; i < std::min(layers_count, m_layers.size()); ++i) {
+    for (size_t i = m_first_layer; i < std::min(layers_count, m_first_layer + m_layers.size()); ++i) {
+        const std::map<int, uint8_t>& objects = m_layers[i - m_first_layer];
         // closed when something is printed and every object printed is closed
-        bool from_above = !m_layers[i].empty();
+        bool from_above = !objects.empty();
         bool from_below = from_above;
-        for (const auto& [object_id, bits] : m_layers[i]) {
+        for (const auto& [object_id, bits] : objects) {
             if ((bits & 2) != 0)
                 continue;
             const bool solid = (bits & 4) != 0;

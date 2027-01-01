@@ -93,8 +93,12 @@ public:
     std::vector<uint8_t> finish(size_t layers_count) const;
 
 private:
-    // per layer, per object: bit 0 for walls, bit 1 for sparse infill, bit 2 for other infill
+    std::map<int, uint8_t>& objects_on(uint32_t layer_id);
+
+    // per layer from m_first_layer on, per object: bit 0 for walls, bit 1 for sparse infill, bit 2 for other infill
     std::vector<std::map<int, uint8_t>> m_layers;
+    // the layers before it take no room: one tally is kept for each block of moves, most of them far up the print
+    uint32_t m_first_layer{ 0 };
     // per object, the first and last layer with sparse infill
     std::map<int, std::pair<uint32_t, uint32_t>> m_sparse_span;
     bool m_labelled{ false };
