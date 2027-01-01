@@ -1,0 +1,62 @@
+{
+    "type": "machine",
+    "name": "Anycubic Mega Zero 2.0 0.4 nozzle",
+    "from": "system",
+    "instantiation": "true",
+    "printer_model": "Anycubic Mega Zero 2.0",
+    "printer_variant": "0.4",
+    "gcode_flavor": "marlin",
+    "printable_area": [
+        "0x0",
+        "220x0",
+        "220x220",
+        "0x220"
+    ],
+    "printable_height": "250",
+    "nozzle_diameter": [
+        "0.4"
+    ],
+    "min_layer_height": [
+        "0.08"
+    ],
+    "max_layer_height": [
+        "0.36"
+    ],
+    "retraction_length": [
+        "4.5"
+    ],
+    "retraction_speed": [
+        "45"
+    ],
+    "deretraction_speed": [
+        "25"
+    ],
+    "retraction_minimum_travel": [
+        "1.5"
+    ],
+    "retract_before_wipe": [
+        "60%"
+    ],
+    "z_hop": [
+        "0.4"
+    ],
+    "z_hop_types": [
+        "Slope Lift"
+    ],
+    "travel_slope": [
+        "3"
+    ],
+    "wipe": [
+        "1"
+    ],
+    "wipe_distance": [
+        "1"
+    ],
+    "use_relative_e_distances": "0",
+    "before_layer_change_gcode": ";BEFORE_LAYER_CHANGE\n;[layer_z]\n",
+    "layer_change_gcode": ";AFTER_LAYER_CHANGE\n;[layer_z]\n",
+    "change_filament_gcode": "M600",
+    "pause_print_gcode": "M25",
+    "machine_start_gcode": "G90 ; use absolute coordinates\nM83 ; extruder relative mode\nM204 S[machine_max_acceleration_extruding] T[machine_max_acceleration_retracting]\nM104 S[first_layer_temperature] ; set extruder temp\nM140 S[first_layer_bed_temperature] ; set bed temp\nG28 ; home all\nG1 Y2.0 Z0.3 F1000 ; intro line\nG1 X5.0 E30 F1000\nG92 E0.0\nG1 Y10.0 Z0.3 F1000 ; move nozzle slightly before starting\nG1 X10.0 Z0.3 F1000\nG1 X15.0 Z0.3 F1000",
+    "machine_end_gcode": "G1 E-1.0 F2100 ; retract\nG92 E0.0\nG1{if max_layer_z < max_print_height} Z{z_offset+min(max_layer_z+10, max_print_height)}{endif} F600 ; Move print head up\nG1 X0 Y220 F{travel_speed*60} ; present print\nM104 S0 ; turn off temperature\nM140 S0 ; turn off heatbed\nM84 ; disable motors"
+}
