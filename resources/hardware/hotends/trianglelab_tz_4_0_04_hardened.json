@@ -1,0 +1,16 @@
+{
+    "id": "trianglelab_tz_4_0_04_hardened",
+    "name": "Trianglelab TZ 4.0 (0.4 mm Hardened Steel)",
+    "vendor": "Trianglelab",
+    "inherits": "trianglelab_tz_4_0_04",
+    "instantiation": true,
+    "nozzle_material": "Hardened Steel",
+    "nozzle_temp_offset_c": 5,
+    "max_volumetric_flow_mm3_s": {
+        "PLA": 20.0,
+        "PETG": 13.0,
+        "ABS": 18.0,
+        "ASA": 18.0
+    },
+    "notes": "TZ 4.0 with 0.4 mm hardened steel nozzle (+5 C offset for lower thermal conductivity)."
+}

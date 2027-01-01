@@ -443,6 +443,8 @@ set(lisbslic3r_sources
     PortableRandom.hpp
     PresetBundle.cpp
     PresetBundle.hpp
+    HardwareRegistry.cpp
+    HardwareRegistry.hpp
     PrinterBedAssets.hpp
     PrinterAssetRef.hpp
     PresetCacheFormat.cpp
