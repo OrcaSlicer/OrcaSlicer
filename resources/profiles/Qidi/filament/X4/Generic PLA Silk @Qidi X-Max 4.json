@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "Generic PLA Silk @Qidi X-Max 4",
+	"renamed_from": "Generic PLA Silk Qidi X-Max 4 0.4 nozzle;Generic PLA Silk @Qidi X-Max 4 0.4 nozzle;Generic PLA Silk @Qidi X-Max 4 0.6 nozzle;Generic PLA Silk Qidi X-Max 4 0.6 nozzle",
+	"inherits": "Generic PLA Silk@X-Max 4-Series",
+	"from": "system",
+	"setting_id": "6aLdzlrTBJ5jSShJ",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Qidi X-Max 4 0.4 nozzle",
+		"Qidi X-Max 4 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6"
+	],
+	"pressure_advance": [
+		"0.032",
+		"0.014"
+	]
+}

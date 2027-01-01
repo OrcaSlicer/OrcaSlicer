@@ -1,9 +1,13 @@
 {
-  "type": "filament",
-  "name": "fdm_filament_generic_granule",
-  "inherits": "fdm_filament_abs_cf_granule",
-  "from": "system",
-  "instantiation": "false",
-  "default_filament_colour": ["#FF6D00"],
-  "filament_notes": ["Granule"]
+	"type": "filament",
+	"name": "fdm_filament_generic_granule",
+	"inherits": "fdm_filament_abs_cf_granule",
+	"from": "system",
+	"instantiation": "false",
+	"default_filament_colour": [
+		"#FF6D00"
+	],
+	"filament_notes": [
+		"Granule"
+	]
 }

@@ -1,0 +1,24 @@
+{
+	"type": "filament",
+	"name": "HATCHBOX ABS @Qidi Q2C",
+	"renamed_from": "HATCHBOX ABS Qidi Q2C 0.4 nozzle;HATCHBOX ABS @Qidi Q2C 0.2 nozzle;HATCHBOX ABS Qidi Q2C 0.2 nozzle;HATCHBOX ABS @Qidi Q2C 0.4 nozzle",
+	"inherits": "HATCHBOX ABS@Q2C-Series",
+	"from": "system",
+	"setting_id": "SuswIshdnS2jLcPf",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.03"
+	],
+	"compatible_printers": [
+		"Qidi Q2C 0.2 nozzle",
+		"Qidi Q2C 0.4 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"24.5"
+	]
+}

@@ -1,0 +1,46 @@
+{
+	"type": "filament",
+	"name": "Bambu PETG @Qidi Q1 Pro",
+	"renamed_from": "Bambu PETG Qidi Q1 Pro 0.4 nozzle;Bambu PETG @Qidi Q1 Pro 0.2 nozzle;Bambu PETG Qidi Q1 Pro 0.2 nozzle;Bambu PETG @Qidi Q1 Pro 0.4 nozzle;Bambu PETG @Qidi Q1 Pro 0.6 nozzle;Bambu PETG Qidi Q1 Pro 0.6 nozzle;Bambu PETG @Qidi Q1 Pro 0.8 nozzle;Bambu PETG Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "Bambu PETG",
+	"from": "system",
+	"setting_id": "IHJWWxpy1XsnBp0K",
+	"filament_id": "OFLYDngx",
+	"instantiation": "true",
+	"fan_max_speed": [
+		"40"
+	],
+	"fan_min_speed": [
+		"10"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"13",
+		"13",
+		"13"
+	],
+	"filament_settings_id": [
+		"Bambu PETG @Qidi Q1 Pro"
+	],
+	"overhang_fan_speed": [
+		"90"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.042",
+		"0.032",
+		"0.024"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.2 nozzle",
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

@@ -52,8 +52,8 @@
 		"20"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
-		"50",
-		"50"
+		"15",
+		"15"
 	],
 	"filament_multitool_ramming_volume": [
 		"5",
@@ -164,5 +164,11 @@
 	"fan_max_speed": [
 		"100",
 		"100"
+	],
+	"supertack_plate_temp": [
+		"45"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"45"
 	]
 }

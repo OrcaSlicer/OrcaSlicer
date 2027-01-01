@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "Panchroma PLA Temp Shift @BBL X1",
+	"renamed_from": "Panchroma PLA Temp Shift BBL X1;Panchroma PLA Temp Shift @BBL X1 0.2 nozzle;Panchroma PLA Temp Shift BBL X1 0.2 nozzle",
 	"inherits": "Panchroma PLA Temp Shift @BBL base",
 	"from": "system",
 	"setting_id": "BdVwwKFmYpKF3lRd",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab X1 0.2 nozzle",
 		"Bambu Lab X1 0.4 nozzle",
 		"Bambu Lab X1 0.6 nozzle",
 		"Bambu Lab X1 0.8 nozzle"
@@ -23,9 +25,18 @@
 		"0.98"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"20",
+		"20",
 		"20"
 	],
 	"slow_down_layer_time": [
 		"4"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

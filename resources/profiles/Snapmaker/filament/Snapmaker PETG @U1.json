@@ -13,10 +13,46 @@
 		"Direct Drive High Flow"
 	],
 	"fan_min_speed": [
+		"20",
+		"20"
+	],
+	"fan_max_speed": [
+		"40",
+		"40"
+	],
+	"filament_max_volumetric_speed": [
+		"12",
+		"12"
+	],
+	"nozzle_temperature_initial_layer": [
+		"245",
+		"245"
+	],
+	"nozzle_temperature_range_low": [
+		"230",
+		"230"
+	],
+	"enable_pressure_advance": [
 		"0",
 		"0"
 	],
-	"fan_max_speed": [
+	"pressure_advance": [
+		"0.02",
+		"0.02"
+	],
+	"additional_cooling_fan_speed": [
+		"10",
+		"10"
+	],
+	"filament_multitool_ramming": [
+		"1",
+		"1"
+	],
+	"filament_multitool_ramming_volume": [
+		"5",
+		"5"
+	],
+	"filament_multitool_ramming_flow": [
 		"20",
 		"20"
 	]

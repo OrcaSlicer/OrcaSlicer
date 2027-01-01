@@ -178,6 +178,8 @@ set(lisbslic3r_sources
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
     Fill/FillCornerSmoothing.hpp
+    FilamentNozzleValues.cpp
+    FilamentNozzleValues.hpp
     Fill/Fill.cpp
     Fill/FillCrossHatch.cpp
     Fill/FillCrossHatch.hpp

@@ -1,17 +1,35 @@
 {
 	"type": "filament",
 	"name": "Generic PLA @Anker",
-	"renamed_from": "Anker Generic PLA",
+	"renamed_from": "Anker Generic PLA;Generic PLA @Anker 0.2 nozzle;Anker Generic PLA 0.2 nozzle;Generic PLA @Anker 0.25 nozzle;Anker Generic PLA 0.25 nozzle",
 	"inherits": "Generic PLA @Anker base",
 	"from": "system",
 	"setting_id": "GfVhcxRmt6mHSemI",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Anker M5 0.2 nozzle",
+		"Anker M5 All-Metal 0.2 nozzle",
+		"Anker M5C 0.2 nozzle",
+		"Anker M5 0.25 nozzle",
+		"Anker M5 All-Metal 0.25 nozzle",
+		"Anker M5C 0.25 nozzle",
 		"Anker M5 0.4 nozzle",
-		"Anker M5 0.6 nozzle",
 		"Anker M5 All-Metal 0.4 nozzle",
-		"Anker M5 All-Metal 0.6 nozzle",
 		"Anker M5C 0.4 nozzle",
+		"Anker M5 0.6 nozzle",
+		"Anker M5 All-Metal 0.6 nozzle",
 		"Anker M5C 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.25",
+		"0.4",
+		"0.6"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"3",
+		"12",
+		"12"
 	]
 }

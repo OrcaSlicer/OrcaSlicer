@@ -1,11 +1,25 @@
 {
-  "type": "filament",
-  "name": "Namma N-PVA @Namma ANA 300HT",
-  "inherits": "fdm_filament_pva",
-  "from": "system",
-  "setting_id": "9mYX5WH5h3khr0pj",
-  "filament_id": "OFrml3o5",
-  "instantiation": "true",
-  "pressure_advance": ["0.018"],
-  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+	"type": "filament",
+	"name": "Namma N-PVA @Namma ANA 300HT",
+	"renamed_from": "Namma N-PVA Namma ANA 300HT;Namma N-PVA @Namma ANA 300HT 0.4 nozzle;Namma N-PVA Namma ANA 300HT 0.4 nozzle;Namma N-PVA @Namma ANA 300HT 0.6 nozzle;Namma N-PVA Namma ANA 300HT 0.6 nozzle",
+	"inherits": "fdm_filament_pva",
+	"from": "system",
+	"setting_id": "9mYX5WH5h3khr0pj",
+	"filament_id": "OFrml3o5",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.035",
+		"0.025",
+		"0.018"
+	],
+	"compatible_printers": [
+		"Namma ANA 300 HT 0.4 nozzle",
+		"Namma ANA 300 HT 0.6 nozzle",
+		"Namma ANA 300 HT 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
 }

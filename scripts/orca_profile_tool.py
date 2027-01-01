@@ -257,6 +257,27 @@ def _variant_scheme():
     }
 
 
+# The filament settings holding a value per extruder variant and nozzle diameter, variant
+# first (src/libslic3r/FilamentNozzleValues.cpp).
+FILAMENT_NOZZLE_VALUE_KEYS = frozenset({
+    "pressure_advance", "adaptive_pressure_advance", "adaptive_pressure_advance_model",
+    "adaptive_pressure_advance_overhangs", "adaptive_pressure_advance_bridges",
+    "filament_max_volumetric_speed", "filament_max_external_volumetric_speed"})
+
+
+def _variant_stride(ptype, key, stride, config):
+    """The values a key holds per variant of a composed config: its stride, times the
+    filament's nozzle diameters (filament_nozzle_variant) for the settings that hold a
+    value per diameter. A list holding a 0, the default, has no diameters."""
+    if ptype != "filament" or key not in FILAMENT_NOZZLE_VALUE_KEYS or "filament_nozzle_variant" not in config:
+        return stride
+    try:
+        diameters = [float(d) for d in _as_list(config["filament_nozzle_variant"][0])]
+    except (TypeError, ValueError):
+        return stride
+    return stride * len(diameters) if diameters and all(d > 0 for d in diameters) else stride
+
+
 @functools.lru_cache(maxsize=None)
 def _variant_names():
     """The parts a variant string is built from, read from PrintConfig.cpp.
@@ -1929,8 +1950,10 @@ def check_variant_arrays(profiles_dir, vendor, strict=False):
             if key not in data and not strict:
                 continue
             value, path = config[key]
+            stride = _variant_stride(ptype, key, stride, config)
             width, need = len(_as_list(value)), variant_length * stride
-            if width == need:
+            # A value per variant and nozzle diameter may also be one value per variant, for every nozzle.
+            if width == need or (key in FILAMENT_NOZZLE_VALUE_KEYS and width == variant_length):
                 continue
             print_error(f'{rel}: "{key}" has {width} values for variant length {variant_length}'
                         f"{' (' + reason + ')' if reason else ''} at stride {stride}, "
@@ -3224,7 +3247,10 @@ def fix_variant_arrays(profiles_dir=PROFILES_DIR, vendors=None, dry_run=False, s
                     if key not in config or key in VARIANT_LAYOUT_KEYS:
                         continue
                     value, path = config[key]
+                    stride = _variant_stride(ptype, key, stride, config)
                     values, need = _as_list(value), variant_length * stride
+                    if key in FILAMENT_NOZZLE_VALUE_KEYS and len(values) == variant_length:
+                        continue
                     if key in data:
                         if len(values) != need and instantiated and vendor in scope:
                             fitted = fit(rel, key, values, need, stride)

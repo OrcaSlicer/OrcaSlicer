@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "PolyLite PLA @Qidi",
+	"renamed_from": "PolyLite PLA Qidi;PolyLite PLA @Qidi 0.2 nozzle;PolyLite PLA Qidi 0.2 nozzle;PolyLite PLA @Qidi 0.6 nozzle;PolyLite PLA Qidi 0.6 nozzle;PolyLite PLA @Qidi 0.8 nozzle;PolyLite PLA Qidi 0.8 nozzle",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
 	"setting_id": "Kg6WHLbWxKAE8cCr",
@@ -13,6 +14,9 @@
 		"0.99"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
+		"11",
+		"11",
 		"11"
 	],
 	"slow_down_layer_time": [
@@ -22,7 +26,10 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.036"
+		"0.057",
+		"0.036",
+		"0.017",
+		"0.009"
 	],
 	"additional_cooling_fan_speed": [
 		"100"
@@ -31,11 +38,26 @@
 		"Polymaker"
 	],
 	"compatible_printers": [
+		"Qidi X-Smart 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Max 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle",
+		"Qidi X-Smart 3 0.8 nozzle",
+		"Qidi X-Plus 3 0.8 nozzle",
+		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

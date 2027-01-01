@@ -1,61 +1,61 @@
 {
-    "type": "filament",
-    "name": "Bambu PPS-CF @BBL H2DP",
-    "inherits": "Bambu PPS-CF @base",
-    "from": "system",
-    "setting_id": "GFST02_02",
-    "instantiation": "true",
-    "chamber_temperatures": [
-        "65"
-    ],
-    "counter_coef_2": [
-        "0.00565"
-    ],
-    "counter_coef_3": [
-        "-0.0202"
-    ],
-    "counter_limit_max": [
-        "0.03"
-    ],
-    "filament_cooling_before_tower": [
-        "10",
-        "10"
-    ],
-    "filament_flow_ratio": [
-        "0.96",
-        "0.96"
-    ],
-    "filament_max_volumetric_speed": [
-        "6",
-        "6"
-    ],
-    "filament_printable": [
-        "1"
-    ],
-    "filament_ramming_travel_time": [
-        "0",
-        "0"
-    ],
-    "include": [
-        "fdm_filament_template_direct_dual"
-    ],
-    "nozzle_temperature": [
-        "320",
-        "320"
-    ],
-    "nozzle_temperature_initial_layer": [
-        "320",
-        "320"
-    ],
-    "compatible_printers": [
-        "Bambu Lab H2D Pro 0.4 nozzle",
-        "Bambu Lab H2D Pro 0.6 nozzle",
-        "Bambu Lab H2D Pro 0.8 nozzle"
-    ],
-    "filament_start_gcode": [
-        "; filament start gcode\n"
-    ],
-    "filament_end_gcode": [
-        "; filament end gcode \n"
-    ]
+	"type": "filament",
+	"name": "Bambu PPS-CF @BBL H2DP",
+	"inherits": "Bambu PPS-CF @base",
+	"from": "system",
+	"setting_id": "GFST02_02",
+	"instantiation": "true",
+	"chamber_temperatures": [
+		"65"
+	],
+	"counter_coef_2": [
+		"0.00565"
+	],
+	"counter_coef_3": [
+		"-0.0202"
+	],
+	"counter_limit_max": [
+		"0.03"
+	],
+	"filament_cooling_before_tower": [
+		"10",
+		"10"
+	],
+	"filament_flow_ratio": [
+		"0.96",
+		"0.96"
+	],
+	"filament_max_volumetric_speed": [
+		"6",
+		"6"
+	],
+	"filament_printable": [
+		"1"
+	],
+	"filament_ramming_travel_time": [
+		"0",
+		"0"
+	],
+	"include": [
+		"fdm_filament_template_direct_dual"
+	],
+	"nozzle_temperature": [
+		"320",
+		"320"
+	],
+	"nozzle_temperature_initial_layer": [
+		"320",
+		"320"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2D Pro 0.4 nozzle",
+		"Bambu Lab H2D Pro 0.6 nozzle",
+		"Bambu Lab H2D Pro 0.8 nozzle"
+	],
+	"filament_start_gcode": [
+		"; filament start gcode\n"
+	],
+	"filament_end_gcode": [
+		"; filament end gcode \n"
+	]
 }

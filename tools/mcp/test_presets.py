@@ -1635,12 +1635,12 @@ class PresetsTest:
             label, {"test": "cornering", "test_model": "scv_v2", "end": 25}, {"start": 1, "end": 25, "test_model": "scv_v2"},
             project="Cornering test", names=["SCV-V2.drc"],
             changes={"slow_down_layer_time": "0", "slow_down_min_speed": "0", "slow_down_for_layer_cooling": "0",
-                     "filament_max_volumetric_speed": "200", "enable_pressure_advance": Every("1"),
+                     "filament_max_volumetric_speed": times(200, 6), "enable_pressure_advance": Every("1"),
                      "pressure_advance": Every("0")},
             sets={("printer", "machine_max_jerk_x"): "25", ("printer", "machine_max_jerk_y"): "25",
                   ("printer", "input_shaping_emit"): "1", ("printer", "input_shaping_type"): "Disable",
                   ("filament", "slow_down_layer_time"): "0", ("filament", "slow_down_min_speed"): "0",
-                  ("filament", "slow_down_for_layer_cooling"): "0", ("filament", "filament_max_volumetric_speed"): "200",
+                  ("filament", "slow_down_for_layer_cooling"): "0", ("filament", "filament_max_volumetric_speed"): times(200, 6),
                   ("filament", "enable_pressure_advance"): Every("1"), ("filament", "pressure_advance"): Every("0")},
             result_keys={"type": "printer", "keys": ["machine_max_jerk_x", "machine_max_jerk_y"]})
         t.equal(f"{label}: warnings", reply.get("warnings"), ["end 25 is above 20: high values may cause layer shifts"])

@@ -120,5 +120,11 @@
 	],
 	"filament_start_gcode": [
 		"; filament start gcode\n"
+	],
+	"supertack_plate_temp": [
+		"45"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"45"
 	]
 }

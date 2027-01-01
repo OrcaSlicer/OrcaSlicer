@@ -1,12 +1,29 @@
 {
-  "type": "filament",
-  "name": "Namma N-PVA @Namma ANA 300XV2",
-  "renamed_from": "Namma N-PVA @Namma ANA 300V2",
-  "inherits": "fdm_filament_pva",
-  "from": "system",
-  "setting_id": "OK4HNjOn0UV6cHv9",
-  "filament_id": "OFrml3o5",
-  "instantiation": "true",
-  "pressure_advance": ["0.018"],
-  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+	"type": "filament",
+	"name": "Namma N-PVA @Namma ANA 300XV2",
+	"renamed_from": "Namma N-PVA @Namma ANA 300V2;Namma N-PVA @Namma ANA 300XV2 0.4 nozzle;Namma N-PVA @Namma ANA 300V2 0.4 nozzle;Namma N-PVA @Namma ANA 300XV2 0.6 nozzle;Namma N-PVA @Namma ANA 300V2 0.6 nozzle",
+	"inherits": "fdm_filament_pva",
+	"from": "system",
+	"setting_id": "OK4HNjOn0UV6cHv9",
+	"filament_id": "OFrml3o5",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.035",
+		"0.025",
+		"0.018"
+	],
+	"compatible_printers": [
+		"Namma ANA 300X V2 0.4 nozzle",
+		"Namma ANA 300X V2 0.4 nozzle - COPY MODE",
+		"Namma ANA 300X V2 0.4 nozzle - MIRROR MODE",
+		"Namma ANA 300X V2 0.6 nozzle",
+		"Namma ANA 300X V2 0.6 nozzle - COPY MODE",
+		"Namma ANA 300X V2 0.6 nozzle - MIRROR MODE",
+		"Namma ANA 300X V2 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
 }

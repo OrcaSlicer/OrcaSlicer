@@ -59,6 +59,7 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
     wxSize  m_bmp_blinking_sz;
 
     ScalableBitmap m_bmp_multi_extruder; // ORCA multi extruder icon drawn on left margin for variant options
+    ScalableBitmap m_bmp_nozzle_diameter; // ORCA in its place for options with a value per nozzle diameter
     // Breathing room between the row toggle and the neighbour it shares a row with, derived from
     // the same em unit as every other gap here.
     int     toggle_gap() const { return m_em_unit * 3 / 5; }
@@ -74,11 +75,13 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
     bool m_row_toggle_bitmaps_ready{false};
 
     // Whether the row draws the per-extruder icon: it is keyed by a variant column and the group
-    // shows more than one. Same rule render() and get_pos() must agree on.
+    // shows more than one, or it has a value per nozzle diameter. Same rule render() and get_pos() must agree on.
     bool line_has_multi_extruder_icon(const Line& line) const;
     // The icon's logical width, resolved on first use (0 when the asset is missing).
     wxCoord multi_extruder_width();
     void    init_multi_extruder_bitmap();
+    // The icon a row draws in the per-extruder icon's place.
+    const wxBitmap& multi_extruder_bitmap(const Line& line);
 
     int     m_max_win_width{0};
 

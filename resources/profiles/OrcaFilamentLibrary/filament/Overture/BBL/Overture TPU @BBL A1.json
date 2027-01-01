@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "Overture TPU @BBL A1",
+	"renamed_from": "Overture TPU BBL A1;Overture TPU @BBL A1 0.2 nozzle;Overture TPU BBL A1 0.2 nozzle",
 	"inherits": "Overture TPU @base",
 	"from": "system",
 	"setting_id": "6ff8qgjKmzyaMfEs",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab A1 0.2 nozzle",
 		"Bambu Lab A1 0.4 nozzle",
 		"Bambu Lab A1 0.6 nozzle",
 		"Bambu Lab A1 0.8 nozzle"
@@ -20,6 +22,15 @@
 		"1"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"10",
+		"10",
 		"10"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

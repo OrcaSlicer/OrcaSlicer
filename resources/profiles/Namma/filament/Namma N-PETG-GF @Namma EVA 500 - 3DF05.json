@@ -1,0 +1,25 @@
+{
+	"type": "filament",
+	"name": "Namma N-PETG-GF @Namma EVA 500 - 3DF05",
+	"renamed_from": "Namma N-PETG-GF Namma EVA 500 - 3DF05 - 0.4 nozzle;Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.4 nozzle;Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.6 nozzle;Namma N-PETG-GF Namma EVA 500 - 3DF05 - 0.6 nozzle;Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.8 nozzle;Namma N-PETG-GF Namma EVA 500 - 3DF05 - 0.8 nozzle",
+	"inherits": "fdm_filament_petg_gf",
+	"from": "system",
+	"setting_id": "1TkiVvt2BE166tR9",
+	"filament_id": "OFBBUBcY",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.04",
+		"0.028",
+		"0.02"
+	],
+	"compatible_printers": [
+		"Namma EVA 500 - 3DF05 - 0.4 nozzle",
+		"Namma EVA 500 - 3DF05 - 0.6 nozzle",
+		"Namma EVA 500 - 3DF05 - 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}
