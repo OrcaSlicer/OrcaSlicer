@@ -1,3 +1,4 @@
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include "slic3r/GUI/CAD/CadmpegImport.hpp"
 #include "slic3r/GUI/CAD/DesignPanel.hpp"
 #include <iterator>
