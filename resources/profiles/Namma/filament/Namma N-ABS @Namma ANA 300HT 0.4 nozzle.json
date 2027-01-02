@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-ABS @Namma ANA 300HT 0.4 nozzle",
+  "inherits": "Namma N-ABS @Namma ANA 300HT",
+  "from": "system",
+  "setting_id": "kpKlVQpH0HIDmZHd",
+  "filament_id": "OFTAJ9HA",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 HT 0.4 nozzle"],
+  "pressure_advance": ["0.02"],
+  "filament_max_volumetric_speed": ["15"]
+}

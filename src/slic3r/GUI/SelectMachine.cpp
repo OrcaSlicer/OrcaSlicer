@@ -36,6 +36,7 @@
 #include "libslic3r/MultiNozzleUtils.hpp" // filament-change-gap model for the best-position popup
 #include "BackgroundSlicingProcess.hpp"   // complete type for background_process().get_current_gcode_result()
 #include "DeviceCore/DevStorage.h"
+#include "format.hpp"
 
 #include <wx/event.h>
 #include <string>
@@ -59,6 +60,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
 #include <boost/lexical_cast.hpp>
+#include <boost/lexical_cast/try_lexical_convert.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -667,7 +669,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
         auto option_auto_bed_level = new PrintOption(
         m_options_other, _L("Auto Bed Leveling"),
-        _L("This checks the flatness of heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a leveling check(about 10 seconds). Skip if surface is fine."),
+        _L("This checks the flatness of the heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a leveling check (about 10 seconds). Skip if surface is fine."),
         ops_auto, "bed_leveling");
 
     auto option_flow_dynamics_cali =
@@ -1125,6 +1127,9 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
         return;
     }
 
+    // The printer labels a direct-connected rack's slots and external spools by hotend.
+    DeviceManager* dev       = wxGetApp().getDeviceManager();
+    MachineObject* label_obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 
@@ -1138,11 +1143,8 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID)
-                {
-                    ams_id = _L("Ext");
-                }else if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id);
+                if (f->tray_id >= 0) {
+                    ams_id = wxGetApp().transition_tridid(f->tray_id, label_obj);
                 } else {
                     ams_id = "-";
                 }
@@ -1498,7 +1500,8 @@ ShowType SelectMachineDialog::get_filament_mapping_show_type(MachineObject* obj_
     try {
         const auto& full_config = wxGetApp().preset_bundle->full_config();
         size_t total_ext_count = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
-        if (total_ext_count < 2) {
+        if (total_ext_count < 2 ||
+            (obj_ && obj_->GetExtderSystem()->GetTotalExtderCount() == 1)) {
             return ShowType::RIGHT;
         }
 
@@ -1552,6 +1555,23 @@ int SelectMachineDialog::convert_filament_map_nozzle_id_to_task_nozzle_id(int no
     }
 }
 
+// H3C: hotends are numbered from 1 for the user ("Hotend 1").
+static constexpr int kNozzleDisplayOffset = 1;
+
+// The AMS slot or external spool a filament is mapped to.
+static std::optional<DevAmsSlotId> s_mapped_slot(const FilamentInfo& fila)
+{
+    if (fila.tray_id < 0 || fila.ams_id.empty() || fila.get_ams_id() < 0) return std::nullopt;
+    return DevAmsSlotId{fila.get_ams_id(), std::max(fila.get_slot_id(), 0)};
+}
+
+// The rack address of the hotend a mapped filament prints on, from the AMS slot it is mapped to.
+static std::optional<int> s_mapped_nozzle_addr_id(MachineObject* obj_, const FilamentInfo& fila)
+{
+    const auto slot = s_mapped_slot(fila);
+    return obj_ && slot ? obj_->GetNozzleSystem()->GetAddrIdByBindSlot(*slot) : std::nullopt;
+}
+
 // Physical nozzle(s) a mapped filament prints on. key: nozzle pos id, value: nozzle.
 // (fila_id is the filament index, i.e. FilamentInfo::id.) Non-rack printers resolve from the
 // filament->extruder map; a rack printer (H2C) resolves from the print-dispatch mapping the printer
@@ -1595,6 +1615,15 @@ std::map<int, DevNozzle> SelectMachineDialog::get_mapped_nozzles(int fila_id) co
                 }
             }
         }
+    } else if (m_print_type == FROM_NORMAL && nozzle_system->GetNozzleRack()->IsDirectConnectedRack()) {
+        // Rack wired to an AMS (H3C, P3C): the printer is not asked for a nozzle mapping, so the hotend is the
+        // one the mapped AMS slot feeds, in the rack or on the toolhead, as Bambu Studio resolves it.
+        if (const auto fila = get_mapped_filament_info(fila_id)) {
+            if (const auto addr_id = s_mapped_nozzle_addr_id(obj_, *fila)) {
+                if (const auto nozzle = nozzle_system->GetNozzleByAddrId(*addr_id))
+                    nozzle_map[RACK_NOZZLE_POS_BASE + *addr_id] = *nozzle;
+            }
+        }
     } else if (m_print_type == FROM_NORMAL) {
         // Rack printer (H2C): resolve the physical rack nozzle(s) the print-dispatch mapping assigned
         // to this filament. Empty until the printer returns the auto-mapping result.
@@ -1624,7 +1653,11 @@ wxString SelectMachineDialog::get_mapped_nozzle_str(int fila_id) const
         return "?";
 
     if (fila_switch_installed || rack_supported) {
-        if (rack_supported) {
+        if (rack_supported && nozzle_system->GetNozzleRack()->IsDirectConnectedRack()) {
+            const auto nozzles = get_mapped_nozzles(fila_id);
+            if (nozzles.empty()) return "?";
+            return wxString::Format("R%d", nozzles.begin()->first - RACK_NOZZLE_POS_BASE + kNozzleDisplayOffset);
+        } else if (rack_supported) {
             return obj_->get_nozzle_mapping_result()->GetMappedNozzlePosStrByFilaId(fila_id);
         } else {
             const auto& nozzle_map = get_mapped_nozzles(fila_id);
@@ -1705,7 +1738,7 @@ bool SelectMachineDialog::CheckErrorDynamicSwitchNozzle(MachineObject* obj_)
     }
 
     if (!obj_->GetFilaSwitch()->IsReady()) {
-        show_status(PrintDialogStatus::PrintStatusFilaSwitcherError, {_L("The Filament Track Switch has not been setup. Please setup it first.")});
+        show_status(PrintDialogStatus::PrintStatusFilaSwitcherError, {_L("The Filament Track Switch has not been set up. Please set it up first.")});
         return false;
     }
 
@@ -1849,6 +1882,9 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
 
     if (use_dynamic_nozzle_map())
         return true; // handled by the V1 path
+
+    if (obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack())
+        return true; // the AMS slot decides the hotend, see CheckErrorSlotHotendWithSlicing()
 
     auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
     if (nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
@@ -2036,6 +2072,193 @@ bool SelectMachineDialog::CheckWarningSmartNozzleBlobAuto(MachineObject* obj_)
         }
     }
     return true;
+}
+
+bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_) return true;
+
+    auto fila_sys = obj_->GetFilaSystem();
+    for (const auto& fila : m_ams_mapping_result) {
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value()) continue; // cannot resolve the hotend -> avoid a false positive
+
+        const auto nozzle_opt = obj_->GetNozzleSystem()->GetNozzleByAddrId(addr_opt.value());
+        if (!nozzle_opt.has_value() || !nozzle_opt->HasFilamentAtNozzleInlet()) continue;
+
+        const auto slot_now = nozzle_opt->GetSlotNowId();
+        if (!slot_now.has_value()) continue; // occupant unknown: stay permissive
+
+        // The mapped slot is already the one in the feed path: nothing to swap.
+        if (slot_now->first == fila.get_ams_id() && slot_now->second == fila.get_slot_id()) continue;
+
+        // Filament from an AMS that pulls it back out is not stuck.
+        const DevAms* occupant_ams = fila_sys ? fila_sys->GetAmsById(std::to_string(slot_now->first)) : nullptr;
+        if (!occupant_ams || occupant_ams->CanAutoRetract()) continue;
+
+        warning_msg = wxString::Format(_L("Hotend %d is loaded with %s filament and cannot unload automatically. "
+                                          "Please pull it out manually."),
+                                       addr_opt.value() + kNozzleDisplayOffset, occupant_ams->GetDisplayName());
+        return false;
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_ || !obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) return true;
+
+    auto fila_sys = obj_->GetFilaSystem();
+    if (!fila_sys) return true;
+
+    // Judged on the mapping alone, not on what currently feeds the hotend: printing from both
+    // sources on one hotend always needs a swap, and the AMS 3H cannot retract its own filament.
+    struct HotendSources
+    {
+        const DevAms* rack_ams    = nullptr;
+        bool          has_ext_ams = false;
+    };
+    std::map<int, HotendSources> sources_by_hotend; // key: rack position (addr id)
+
+    for (const auto& fila : m_ams_mapping_result) {
+        if (fila.tray_id < 0 || fila.ams_id.empty()) continue;    // never mapped
+        if (devPrinterUtil::IsVirtualSlot(fila.ams_id)) continue; // the external spool has its own warning
+
+        const DevAms* ams = fila_sys->GetAmsById(fila.ams_id);
+        if (!ams) continue;
+
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value()) continue; // cannot resolve the hotend
+
+        if (ams->CanAutoRetract())
+            sources_by_hotend[addr_opt.value()].has_ext_ams = true;
+        else
+            sources_by_hotend[addr_opt.value()].rack_ams = ams;
+    }
+
+    for (const auto& [addr_id, sources] : sources_by_hotend) {
+        if (!sources.rack_ams || !sources.has_ext_ams) continue;
+
+        const wxString ams_name = sources.rack_ams->GetDisplayName();
+        // boost::format so translations can reorder the arguments (%2$d, %1$s, %3$s)
+        warning_msg = format_wxstr(_L("External AMS and %1$s filaments are both selected for Hotend %2$d. Because %3$s cannot "
+                                      "unload automatically, you will need to change the filament manually."),
+                                   ams_name, addr_id + kNozzleDisplayOffset, ams_name);
+        return false;
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckWarningTpuSlipOnToolChange(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_) return true;
+
+    // 1-based hotend position from the printer config. Missing or 0 skips the check.
+    const int warn_nozzle = DevPrinterConfigUtil::get_tpu_slip_on_toolchange_nozzle(obj_->printer_type);
+    if (warn_nozzle <= 0) return true;
+
+    // A single color never changes tools, so the filament stays seated.
+    if (m_filaments.size() < 2) return true;
+
+    for (const auto& fila : m_ams_mapping_result) {
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
+        if (!addr_opt.has_value() || addr_opt.value() + kNozzleDisplayOffset != warn_nozzle) continue;
+
+        // The loaded filament's type, else the sliced one.
+        std::string fila_type;
+        if (obj_->contains_tray(fila.ams_id, fila.slot_id))
+            fila_type = obj_->get_tray(fila.ams_id, fila.slot_id).get_filament_type();
+        if (fila_type.empty()) {
+            for (const auto& sliced : m_filaments) {
+                if (sliced.id == fila.id) {
+                    fila_type = sliced.type;
+                    break;
+                }
+            }
+        }
+        if (fila_type.find("TPU") == std::string::npos) continue;
+
+        warning_msg = wxString::Format(_L("TPU in slot %d may slip out during a hotend change. Move it to another slot and retry."),
+                                       warn_nozzle);
+        return false;
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckWarningHotendLowTempResidue(MachineObject* obj_, wxString& warning_msg)
+{
+    warning_msg.clear();
+    if (!obj_ || m_print_type != PrintFromType::FROM_NORMAL) return true;
+    if (!obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) return true;
+
+    const auto  full_config = wxGetApp().preset_bundle->full_config();
+    const auto* type_opt    = full_config.option<ConfigOptionStrings>("filament_type");
+    const auto* chamber_opt = full_config.option<ConfigOptionInts>("chamber_temperature");
+    if (!type_opt || !chamber_opt) return true;
+
+    // Only a print with high-temperature filament and a hot chamber is at risk.
+    std::vector<int> used_fila_ids;
+    bool has_high_temp    = false;
+    int  max_chamber_temp = 0;
+    for (const auto& fila : m_filaments) {
+        const int fid = fila.id;
+        if (fid < 0) continue;
+        used_fila_ids.push_back(fid);
+        if (fid < (int) type_opt->size() && Print::get_filament_temp_type(type_opt->get_at(fid)) == FilamentTempType::HighTemp)
+            has_high_temp = true;
+        if (fid < (int) chamber_opt->size())
+            max_chamber_temp = std::max(max_chamber_temp, chamber_opt->get_at(fid));
+    }
+    if (!has_high_temp || max_chamber_temp < 40) return true;
+
+    // The hotends of the first filament are loaded at the start of the print, so their residue is
+    // purged anyway; only the hotends used later are checked.
+    GCodeProcessorResult* gcode_result = m_plater->background_process().get_current_gcode_result();
+    if (!gcode_result || gcode_result->filament_change_sequence.empty()) return true;
+    const int first_fila_id = static_cast<int>(gcode_result->filament_change_sequence.front());
+
+    const auto first_mapped = get_mapped_nozzles(first_fila_id);
+    if (first_mapped.empty()) return true;
+
+    std::unordered_set<int> skip_pos_ids;
+    for (const auto& [pos_id, nozzle] : first_mapped)
+        skip_pos_ids.insert(pos_id);
+
+    std::set<int> residue_display_ids;
+    for (int fid : used_fila_ids) {
+        for (const auto& [pos_id, nozzle] : get_mapped_nozzles(fid)) {
+            if (skip_pos_ids.count(pos_id)) continue;
+
+            const bool filament_in_nozzle = !nozzle.GetFilamentId().empty() || !nozzle.GetFilamentColor().empty();
+            if (!filament_in_nozzle) continue;
+
+            std::string fila_type;
+            if (!nozzle.GetFilamentId().empty()) {
+                if (auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(nozzle.GetFilamentId()))
+                    fila_type = info->filament_type;
+            }
+            if (Print::get_filament_temp_type(fila_type) != FilamentTempType::LowTemp) continue;
+
+            residue_display_ids.insert((pos_id >= RACK_NOZZLE_POS_BASE ? pos_id - RACK_NOZZLE_POS_BASE : pos_id) + kNozzleDisplayOffset);
+        }
+    }
+    if (residue_display_ids.empty()) return true;
+
+    wxString nums;
+    for (int id : residue_display_ids) {
+        if (!nums.empty()) nums += ",";
+        nums += wxString::Format("%d", id);
+    }
+    warning_msg = wxString::Format(_L("Low-temperature filament residue detected in Hotend %s. High chamber temperature printing may cause nozzle "
+                                      "clogging. Please load filament first."),
+                                   nums);
+    return false;
 }
 
 std::optional<FilamentInfo> SelectMachineDialog::get_mapped_filament_info(int fila_logic_id) const
@@ -2486,6 +2709,13 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintStatusTPUUnsuggestCali) { // advisory — Send stays enabled
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
+    } else if (status == PrintStatusRackAmsNeedManualUnloadWarning ||
+               status == PrintStatusRackAmsMixExtAmsWarning ||
+               status == PrintStatusTpuSlipOnToolChangeWarning ||
+               status == PrintStatusFilamentWarningHotendLowTempResidue) {
+        // Advisory only: the print still runs, it just needs a manual swap.
+        Enable_Refresh_Button(true);
+        Enable_Send_Button(true);
     } else if (status == PrintStatusSmartNozzleBlobNeedAuto) { // advisory — Send stays enabled
         Enable_Refresh_Button(true);
         Enable_Send_Button(true);
@@ -2542,6 +2772,15 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
         Enable_Send_Button(false);
     } else if (status == PrintDialogStatus::PrintStatusRackReading) {
         // Rack hotend info is being read: block Send until it finishes.
+        Enable_Refresh_Button(true);
+        Enable_Send_Button(false);
+    } else if (status == PrintDialogStatus::PrintStatusRackMoving ||
+               status == PrintDialogStatus::PrintStatusNoAvailableHotend ||
+               status == PrintDialogStatus::PrintStatusHotendLost ||
+               status == PrintDialogStatus::PrintStatusCutterLost ||
+               status == PrintDialogStatus::PrintStatusPenLost ||
+               status == PrintDialogStatus::PrintStatusNoneHotendDockingCali) {
+        // The rack is busy, or the tools it reports cannot print: block Send.
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
     } else if (status == PrintDialogStatus::PrintStatusRackNozzleNumUnmeetWarning ||
@@ -2743,7 +2982,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 
     if (main_external_spool_filas.size() > 1 || deputy_external_spool_filas.size() > 1) {
         if (!is_ext_change_assist()) { // ORCA
-            confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament types have been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
+            confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament type has been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
             has_slice_warnings = true;
         }
     } else {
@@ -2755,7 +2994,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 
             const auto& mapped_fila_type = obj_->get_filament_type(mapping_info.ams_id, mapping_info.slot_id);
             if (!mapped_fila_type.empty() && (mapped_fila_type != mapping_info.type)) {
-                confirm_text.push_back(ConfirmBeforeSendInfo(_L("The filament type setting of external spool is different from the filament in the slicing file.")));
+                confirm_text.push_back(ConfirmBeforeSendInfo(_L("The filament type setting of the external spool is different from the filament in the slicing file.")));
                 has_slice_warnings = true;
                 break;
             }
@@ -3106,11 +3345,11 @@ void SelectMachineDialog::update_option_opts(MachineObject *obj)
     /*bed_leveling*/
     if (obj->is_support_bed_leveling == 2) {
         m_checkbox_list["bed_leveling"]->Show();
-        m_checkbox_list["bed_leveling"]->update_options(ops_auto, _L("This checks the flatness of heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a "
-                                                                     "leveling check(about 10 seconds). Skip if surface is fine."));
+        m_checkbox_list["bed_leveling"]->update_options(ops_auto, _L("This checks the flatness of the heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a "
+                                                                     "leveling check (about 10 seconds). Skip if surface is fine."));
     } else if (obj->is_support_bed_leveling == 1) {
         m_checkbox_list["bed_leveling"]->Show();
-        m_checkbox_list["bed_leveling"]->update_options(ops_no_auto, _L("This checks the flatness of heatbed. Leveling makes extruded height uniform."));
+        m_checkbox_list["bed_leveling"]->update_options(ops_no_auto, _L("This checks the flatness of the heatbed. Leveling makes extruded height uniform."));
     } else {
         m_checkbox_list["bed_leveling"]->Hide();
     }
@@ -3194,10 +3433,18 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
     wxString error_messgae;
     const bool can_timelapse = obj->canEnableTimelapse(error_messgae) && !has_timelapse_warning(error_messgae);
 
+    // Orca: a print whose filaments the printer can't calibrate automatically (the filament blacklist's
+    // calib_mode "auto_pa" prohibitions, e.g. only TPU on the H3C) locks Flow Dynamics Calibration Off.
+    const wxString flow_cali_lock = get_auto_flow_cali_prohibition(obj);
+
     for (auto item : m_checkbox_list) {
         PrintOption       *opt = item.second;
         // ORCA set the forced value only. Setting the saved value first, then "off", repainted it on every timer tick
         if (item.first == "timelapse" && !can_timelapse) {
+            opt->setValue("off");
+            continue;
+        }
+        if (item.first == "flow_cali" && !flow_cali_lock.empty()) {
             opt->setValue("off");
             continue;
         }
@@ -3210,6 +3457,19 @@ void SelectMachineDialog::load_option_vals(MachineObject *obj)
             opt->setValue("on");
         }
     }
+
+    PrintOption* flow_cali  = m_checkbox_list["flow_cali"];
+    const bool   was_locked = m_flow_cali_locked;
+    m_flow_cali_locked      = !flow_cali_lock.empty();
+    if (m_flow_cali_locked) {
+        flow_cali->enable(false);
+        flow_cali->update_tooltip(flow_cali_lock);
+    } else if (was_locked) {
+        // the saved choice was loaded above; update_option_opts gives back its tooltip
+        flow_cali->enable(true);
+        update_option_opts(obj);
+    }
+    if (was_locked != m_flow_cali_locked) { on_flow_cali_option_changed(); }
 
     if (can_timelapse) {
         m_checkbox_list["timelapse"]->enable(true);
@@ -3234,6 +3494,7 @@ void SelectMachineDialog::save_option_vals(MachineObject *obj) {
     if (!config) return;
     if (!obj) return;
     for (auto item : m_checkbox_list) {
+        if (item.first == "flow_cali" && m_flow_cali_locked) { continue; } // Orca: keep the user's own choice for later
         config->set(obj->printer_type, item.first, item.second->getValue());
     }
 }
@@ -3360,7 +3621,7 @@ void SelectMachineDialog::check_timelapse_storage_warning(MachineObject* obj)
     if (obj->is_timelapse_storage_low(m_timelapse_storage)) {
         wxString storage_name = (m_timelapse_storage == "internal") ? _L("Internal") : _L("External");
         wxString msg = wxString::Format(
-            _L("%s space less than 20MB. Timelapse may not save properly. You can turn it off or"),
+            _L("%s space is less than 20MB. Timelapse may not save properly. You can turn it off or"),
             storage_name);
         // show_status sets button state; then directly add with link callback
         show_status(PrintDialogStatus::PrintStatusTimelapseStorageLow);
@@ -3462,7 +3723,7 @@ void SelectMachineDialog::show_timelapse_storage_dialog(MachineObject* obj)
     else if (has_video_files)
         body_text = _L("Low external storage. This timelapse will overwrite the oldest video files.");
     else
-        body_text = _L("Insufficient external storage for time-lapse photography. Connect to computer to delete files, or use a larger memory card.");
+        body_text = _L("Insufficient external storage for time-lapse photography. Connect to a computer to delete files, or use a larger memory card.");
 
     wxDialog dlg(this, wxID_ANY, _L("Storage Space Not Enough"),
         wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE);
@@ -3587,6 +3848,19 @@ void SelectMachineDialog::on_send_print()
     assert(obj_->get_dev_id() == m_printer_last_select);
     if (obj_ == nullptr) { return; }
 
+    auto* network_agent = wxGetApp().getAgent();
+    const auto printer_agent = network_agent ? network_agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    std::string upload_name = m_current_project_name.utf8_string();
+    std::string upload_directory;
+    if (m_print_type == PrintFromType::FROM_NORMAL && !split_upload_path(upload_name, upload_directory,
+            supports_directories && obj_->is_lan_mode_printer())) {
+        MessageDialog dialog(this, _L("Invalid upload path. Use a relative directory and a file name."), "", wxICON_WARNING | wxOK);
+        dialog.ShowModal();
+        Enable_Send_Button(true);
+        return;
+    }
+
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", print_job: for send task, current printer id =  " << m_printer_last_select << std::endl;
     show_status(PrintDialogStatus::PrintStatusSending);
 
@@ -3655,7 +3929,7 @@ void SelectMachineDialog::on_send_print()
 
     m_print_job = std::make_shared<PrintJob>(m_printer_last_select);
     m_print_job->m_dev_ip = obj_->get_dev_ip();
-    m_print_job->m_ftp_folder = obj_->get_ftp_folder();
+    m_print_job->m_ftp_folder = supports_directories && obj_->is_lan_mode_printer() ? upload_directory : obj_->get_ftp_folder();
     m_print_job->m_access_code = obj_->get_access_code();
 #if !BBL_RELEASE_TO_PUBLIC
     m_print_job->m_local_use_ssl_for_ftp = wxGetApp().app_config->get("enable_ssl_for_ftp") == "true" ? true : false;
@@ -3670,7 +3944,7 @@ void SelectMachineDialog::on_send_print()
     if (m_print_type == PrintFromType::FROM_NORMAL) {
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_type = from_normal";
         m_print_job->m_print_type = "from_normal";
-        m_print_job->set_project_name(m_current_project_name.utf8_string());
+        m_print_job->set_project_name(upload_name);
     }
     else if(m_print_type == PrintFromType::FROM_SDCARD_VIEW){
         BOOST_LOG_TRIVIAL(info) << "print_job: m_print_type = from_sdcard_view";
@@ -3707,8 +3981,10 @@ void SelectMachineDialog::on_send_print()
     }
 
     /* build nozzles info for multi extruders printers */
-    if (build_nozzles_info(m_print_job->task_nozzles_info)) {
-        BOOST_LOG_TRIVIAL(error) << "build_nozzle_info errors";
+    // build_nozzles_info() returns true when it built the info; it logs its own errors when the config is
+    // missing, and returns false without one for printers that don't send per-nozzle info.
+    if (!build_nozzles_info(m_print_job->task_nozzles_info)) {
+        BOOST_LOG_TRIVIAL(info) << "build_nozzles_info: no per-nozzle info for this printer";
     }
 
     m_print_job->sdcard_state = obj_->GetStorage()->get_sdcard_state();
@@ -4091,6 +4367,10 @@ void SelectMachineDialog::update_user_printer()
 
 void SelectMachineDialog::on_rename_click(wxMouseEvent& event)
 {
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    m_rename_input->GetTextCtrl()->SetToolTip(supports_directories ? _L("Use forward slashes ( / ) as a directory separator if needed.") : wxString{});
     m_is_rename_mode = true;
     m_rename_input->GetTextCtrl()->SetValue(m_current_project_name);
     m_rename_switch_panel->SetSelection(1);
@@ -4119,11 +4399,15 @@ void SelectMachineDialog::on_rename_enter()
             temp += t;
         }
     }
-    new_file_name         = temp;
+    if (new_file_name.find('/') == wxString::npos)
+        new_file_name = temp;
     auto     m_valid_type = Valid;
     wxString info_line;
 
-    const char* unusable_symbols = "<>[]:/\\|?*\"";
+    auto* agent = wxGetApp().getAgent();
+    const auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+    const bool supports_directories = m_print_type == PrintFromType::FROM_NORMAL && printer_agent && printer_agent->supports_upload_directories();
+    const char* unusable_symbols = supports_directories ? "<>[]:\\|?*\"" : "<>[]:/\\|?*\"";
 
     const std::string unusable_suffix = PresetCollection::get_suffix_modified(); //"(modified)";
     for (size_t i = 0; i < std::strlen(unusable_symbols); i++) {
@@ -4132,6 +4416,13 @@ void SelectMachineDialog::on_rename_enter()
             m_valid_type = NoValid;
             break;
         }
+    }
+
+    std::string name = new_file_name.utf8_string();
+    std::string directory;
+    if (m_valid_type == Valid && !split_upload_path(name, directory, supports_directories)) {
+        info_line = _L("Invalid upload path. Use a relative directory and a file name.");
+        m_valid_type = NoValid;
     }
 
     if (m_valid_type == Valid && new_file_name.find(unusable_suffix) != std::string::npos) {
@@ -4355,8 +4646,8 @@ void SelectMachineDialog::update_filament_change_count()
         m_mapping_sugs_sizer->Show(true);
         m_change_filament_times_sizer->Show(true);
         m_txt_change_filament_times->Show(true);
-        m_txt_change_filament_times->SetLabel(wxString::Format(_L_PLURAL("Cost %dg filament and %d change more than optimal grouping.",
-                                                                         "Cost %dg filament and %d changes more than optimal grouping.", hand_changes_count),
+        m_txt_change_filament_times->SetLabel(wxString::Format(_L_PLURAL("Costs %dg filament and %d change more than optimal grouping.",
+                                                                         "Costs %dg filament and %d changes more than optimal grouping.", hand_changes_count),
                                                                saving_weight, hand_changes_count));
         m_txt_change_filament_times->Wrap(FromDIP(580));
         m_txt_change_filament_times->Layout();
@@ -4370,18 +4661,20 @@ static wxString _check_kval_not_default(const MachineObject* obj, const std::vec
 {
     if (!obj) { return wxEmptyString;}
 
+    // On a direct-connected rack the external spools are labelled by hotend, not by side.
+    const bool rack_labels = obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
     wxString ams_names;
     for (const auto& info : mapping_result) {
         if (!obj->contains_tray(info.ams_id, std::to_string(info.tray_id))) { continue; }
         if (obj->get_tray(info.ams_id, std::to_string(info.tray_id)).cali_idx == -1) { continue; } /*-1 means default*/
 
         wxString ams_name;
-        if (info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
+        if (!rack_labels && info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
             ams_name = _L("Right-Ext");
-        } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
+        } else if (!rack_labels && info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             ams_name = _L("Left-Ext");
         } else {
-            ams_name = wxGetApp().transition_tridid(info.tray_id);
+            ams_name = wxGetApp().transition_tridid(info.tray_id, obj);
         }
 
         if (!ams_names.empty()) { ams_names += ", ";}
@@ -4502,14 +4795,81 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
         return true;
     }
 
-    auto rack = obj_->GetNozzleSystem()->GetNozzleRack();
+    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
+    auto rack = nozzle_sys->GetNozzleRack();
     if (!rack->IsSupported()) {
         return true;
     }
 
     if (rack->GetReadingCount() > 0) {
-        const wxString& msg = wxString::Format(_L("Refreshing information of hotends(%d/%d)."), rack->GetReadingIdx(), rack->GetReadingCount());
+        const wxString& msg = wxString::Format(_L("Refreshing information of hotends (%d/%d)."), rack->GetReadingIdx(), rack->GetReadingCount());
         show_status(PrintDialogStatus::PrintStatusRackReading, { msg + " " + _L("Please wait a moment...") });
+        return false;
+    }
+
+    // Block printing while the tool rack is in an auto tool-change / moving state. UNKNOWN (-1) is
+    // skipped so a printer that has not reported its rack status yet is not blocked forever.
+    if (rack->GetStatus() > DevNozzleRack::RACK_STATUS_IDLE) {
+        show_status(PrintDialogStatus::PrintStatusRackMoving, { _L("Hotend rack moving, please wait.") });
+        return false;
+    }
+
+    // The tool checks below only apply to a rack wired straight to an AMS 3H (H3C); the H2C's
+    // AB rack is covered by CheckErrorExtruderNozzleWithSlicing.
+    if (!rack->IsDirectConnectedRack()) {
+        return true;
+    }
+
+    // Block printing when neither the toolhead nor any rack position holds a hotend (a rack of
+    // only cutter / pen tools would otherwise fail later with a confusing message).
+    auto has_hotend = [](const std::map<int, DevNozzle>& nozzles) {
+        for (const auto& item : nozzles) {
+            if (item.second.IsExist() && item.second.IsHotend()) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    if (!has_hotend(nozzle_sys->GetExtNozzles()) && !has_hotend(nozzle_sys->GetRackNozzles())) {
+        show_status(PrintDialogStatus::PrintStatusNoAvailableHotend, { _L("No hotend available. Please install a compatible hotend and try again.") });
+        return false;
+    }
+
+    // Block printing when a rack position reports a detached tool (holder connected, tool not
+    // there). Hotend, cutter and pen are reported separately when several kinds are lost at once.
+    bool hotend_lost = false;
+    bool cutter_lost = false;
+    bool pen_lost    = false;
+    for (const auto& item : nozzle_sys->GetRackNozzles()) {
+        if (!item.second.IsToolLostInHolder()) {
+            continue;
+        }
+        switch (item.second.GetToolKind()) {
+        case DevNozzle::ToolKind::Cutter: cutter_lost = true; break;
+        case DevNozzle::ToolKind::Pen: pen_lost = true; break;
+        default: hotend_lost = true; break; // an unknown lost tool still blocks; treat it as a hotend
+        }
+    }
+
+    if (hotend_lost) {
+        show_status(PrintDialogStatus::PrintStatusHotendLost, { _L("Hotend detached. Please install it before printing.") });
+    }
+    if (cutter_lost) {
+        show_status(PrintDialogStatus::PrintStatusCutterLost, { _L("Cutter detached. Please install it before printing.") });
+    }
+    if (pen_lost) {
+        show_status(PrintDialogStatus::PrintStatusPenLost, { _L("Pen detached. Please install it before printing.") });
+    }
+    if (hotend_lost || cutter_lost || pen_lost) {
+        return false;
+    }
+
+    // Block printing until at least one rack position has finished docking calibration
+    // (holder.info2 bits 5..; only when all positions are uncalibrated).
+    if (!rack->HasHotendSlotDockingCalibrated()) {
+        show_status(PrintDialogStatus::PrintStatusNoneHotendDockingCali,
+                    { _L("None of the current tools have completed Docking Calibration. Please calibrate and try again.") });
         return false;
     }
 
@@ -4537,9 +4897,9 @@ void SelectMachineDialog::CheckWarningRackStatus(MachineObject* obj_)
         return;// there are no slicing data when print from sdcard
     }
 
-    const auto& nozzle_vec = nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID);
+    const auto& nozzle_vec = nozzle_group_res->get_used_nozzles_in_extruder(nozzle_sys->GetRackLogicExtruderId());
     if (nozzle_vec.empty()) {
-        return;// no need to check if no right nozzles used in slicing
+        return;// no need to check if no rack nozzles used in slicing
     }
 
     std::unordered_map<NozzleDef, int> need_nozzle_map;
@@ -4661,13 +5021,13 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                     const wxString& pos = _get_nozzle_name(ext_sys->GetTotalExtderCount(), slicing_ext_idx);
                     const wxString& installed_nozzle_str = installed_ext_nozzle.GetNozzleFlowTypeStr();
                     const wxString& slicing_nozzle_str = DevNozzle::GetNozzleFlowTypeStr(slicing_ext.nozzle_flow_type);
-                    wxString error_message = wxString::Format(_L("The nozzle flow setting of %s(%s) doesn't match with the slicing file(%s). "
-                        "Please make sure the nozzle installed matches with settings in printer, "
+                    wxString error_message = wxString::Format(_L("The nozzle flow setting of %s(%s) doesn't match with the slicing file (%s). "
+                        "Please make sure the nozzle installed matches with settings in the printer, "
                         "then set the corresponding printer preset while slicing."),
                         pos, installed_nozzle_str, slicing_nozzle_str);
 
                     std::vector<wxString> params{ error_message };
-                    params.emplace_back(_L("Tips: If you changed your nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
+                    params.emplace_back(_L("Tips: If you changed the nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
                     show_status(PrintDialogStatus::PrintStatusNozzleMatchInvalid, params);
                     return false;
                 }
@@ -4682,20 +5042,20 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                     std::vector<wxString> msg_params;
                     if (ext_sys->GetTotalExtderCount() == 2) {
                         const wxString& mismatch_nozzle_str = _get_nozzle_name(ext_sys->GetTotalExtderCount(), slicing_ext_idx);
-                        const wxString& nozzle_message = wxString::Format(_L("The %s diameter(%.1fmm) of current printer doesn't match with the slicing file (%.1fmm). "
-                            "Please make sure the nozzle installed matches with settings in printer, then set the "
+                        const wxString& nozzle_message = wxString::Format(_L("The %s diameter (%.1fmm) of the current printer doesn't match with the slicing file (%.1fmm). "
+                            "Please make sure the nozzle installed matches with settings in the printer, then set the "
                             "corresponding printer preset when slicing."),
                             mismatch_nozzle_str, installed_ext_nozzle.GetNozzleDiameter(), slicing_ext.nozzle_diameter);
                         msg_params.emplace_back(nozzle_message);
                     } else {
                         const wxString& nozzle_message = wxString::Format(_L("The current nozzle diameter (%.1fmm) doesn't match with the slicing file (%.1fmm). "
-                            "Please make sure the nozzle installed matches with settings in printer, then set the "
+                            "Please make sure the nozzle installed matches with settings in the printer, then set the "
                             "corresponding printer preset when slicing."),
                             installed_ext_nozzle.GetNozzleDiameter(), slicing_ext.nozzle_diameter);
                         msg_params.emplace_back(nozzle_message);
                     }
 
-                    msg_params.emplace_back(_L("Tips: If you changed your nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
+                    msg_params.emplace_back(_L("Tips: If you changed the nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
 
                     // Orca: non-blocking. A diameter that differs from the one the printer
                     // remembers is legitimate with a non-standard nozzle, so the print is held back
@@ -4706,6 +5066,51 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                     continue;
                 }
             }
+        }
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckErrorSlotHotendWithSlicing(MachineObject* obj_)
+{
+    if (!obj_ || m_print_type != FROM_NORMAL)
+        return true; // there is no slicing data when printing from sdcard
+
+    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
+    if (!nozzle_sys->GetNozzleRack()->IsDirectConnectedRack())
+        return true;
+
+    const auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
+    if (!nozzle_group_res)
+        return true;
+
+    for (const auto& fila : m_ams_mapping_result) {
+        // The position, not the hotend: an empty position must block too.
+        const auto slot    = s_mapped_slot(fila);
+        const auto addr_id = slot ? nozzle_sys->GetRackPositionByBindSlot(*slot) : std::nullopt;
+        if (!addr_id)
+            continue; // cannot tell which position the slot feeds
+
+        for (const auto& slicing_nozzle : nozzle_group_res->get_nozzles_for_filament(fila.id)) {
+            if (slicing_nozzle.extruder_id != nozzle_sys->GetRackLogicExtruderId())
+                continue;
+
+            float diameter = 0.0f;
+            if (!boost::conversion::try_lexical_convert(slicing_nozzle.diameter, diameter))
+                continue;
+
+            const NozzleFlowType flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
+            if (nozzle_sys->IsMatchingHotendAt(*addr_id, flow_type, diameter))
+                continue;
+
+            const wxString nozzle_str = DevNozzle::GetNozzleFlowTypeStr(flow_type) + wxString::Format(" %.1fmm", diameter);
+            const wxString msg = format_wxstr(
+                // TRN %1% is the number of a hotend rack position, %2% the nozzle the file was sliced for, e.g. "Standard 0.4mm".
+                _L("Hotend %1% is missing or does not match the slicing file (%2%). Please install a matching hotend there, or map the filament to another slot."),
+                *addr_id + kNozzleDisplayOffset, nozzle_str);
+            show_status(PrintDialogStatus::PrintStatusNozzleNoMatchedHotends, { msg });
+            return false;
         }
     }
 
@@ -4791,6 +5196,20 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusConnectingServer);
         reset_timeout();
         return;
+    }
+
+    // Orca: Creality K-series agents publish their first status only when asked, and
+    // MachineObject::is_info_ready() counts those status pushes, so the request has to
+    // come before the readiness wait -- otherwise the dialog times out on a healthy printer.
+    if (m_pull_filament_pending && agent->needs_status_pull_before_ready()) {
+        m_pull_filament_pending = false;
+        if (agent->get_filament_sync_mode() == FilamentSyncMode::pull) {
+            wxBusyCursor busy;
+            if (agent->fetch_filament_info(obj_->get_dev_id())) {
+                m_ams_mapping_result.clear();
+                m_check_flag = false;
+            }
+        }
     }
 
     if (!obj_->is_info_ready()) {
@@ -4919,7 +5338,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // shows the actual count.
     int max_color = obj_->get_max_filament_color_count();
     if (max_color < 16) max_color = 16;
-    if (wxGetApp().preset_bundle->filament_presets.size() > (size_t)max_color && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
+    // Slicing resolves mixed colors to their source filaments. Only physical spools use printer slots.
+    if (m_print_type != PrintFromType::FROM_SDCARD_VIEW && wxGetApp().preset_bundle->num_physical_filaments() > static_cast<size_t>(max_color)) {
         if (!obj_->is_enable_ams_np && !obj_->is_enable_np)
         {
             show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_color)});
@@ -4965,9 +5385,6 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         }
     }
 
-    const auto &full_config = wxGetApp().preset_bundle->full_config();
-    size_t      nozzle_nums = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
-
     // Filament Track Switch: warn on a slicing/hardware mismatch, and block Send when dynamic
     // nozzle mapping needs a switch that isn't installed or set up. No-op for printers without one.
     if (!CheckErrorDynamicSwitchNozzle(obj_)) return;
@@ -4990,7 +5407,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             std::string filament_type;
             if (!is_nozzle_hrc_matched(&extder, filament_type)) {
                 std::vector<wxString> error_msg;
-                error_msg.emplace_back(wxString::Format(_L("The hardness of current material (%s) exceeds the hardness of %s(%s). Please verify the nozzle or material settings and try again."),
+                error_msg.emplace_back(wxString::Format(_L("The hardness of the current material (%s) exceeds the hardness of %s (%s). Please verify the nozzle or material settings and try again."),
                                                            filament_type, _get_nozzle_name(obj_->GetExtderSystem()->GetTotalExtderCount(), extder.GetNozzleId()), format_steel_name(extder.GetNozzleType())));
                 show_status(PrintDialogStatus::PrintStatusNozzleTypeMismatch, error_msg);
                 return;
@@ -5020,6 +5437,9 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
         return;
     }
+
+    // Uses the validated AMS mapping too: the slot picks the hotend on a direct-connected rack.
+    if (!CheckErrorSlotHotendWithSlicing(obj_)) return;
 
     // Rack print-dispatch nozzle mapping (static rack V0): consumes the validated AMS mapping, so it
     // runs after the AMS-validity check and before the per-nozzle blacklist loop (which needs the result).
@@ -5131,7 +5551,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
                         const int      pos_id     = nozzle.GetNozzlePosId();
                         const wxString nozzle_str = (pos_id < 0x10) ? wxString("R") : wxString::Format("R%d", pos_id - 0x10 + 1);
                         show_status(PrintDialogStatus::PrintStatusFilamentWarningNozzleHRC,
-                                    {wxString::Format(_L("The hardness of current material (%s) exceeds the hardness of %s(%s). It may cause nozzle wear, "
+                                    {wxString::Format(_L("The hardness of the current material (%s) exceeds the hardness of %s (%s). It may cause nozzle wear, "
                                                          "leading to material leakage and unstable flow. Please exercise caution when using it."),
                                                       filament_type, nozzle_str, format_steel_name(nozzle.GetNozzleType()))});
                     }
@@ -5141,26 +5561,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     }
 
     /** warning check **/
-    struct ExtruderStatus
-    {
-        bool has_ams{false};
-        bool has_vt_slot{false};
-    };
-    std::vector<ExtruderStatus> extruder_status(nozzle_nums);
-    for (const FilamentInfo &item : m_ams_mapping_result) {
-        if (item.ams_id.empty()) continue;
-
-        int extruder_id = obj_->get_extruder_id_by_ams_id(item.ams_id);
-        if (devPrinterUtil::IsVirtualSlot(item.ams_id))
-            extruder_status[extruder_id].has_vt_slot = true;
-        else
-            extruder_status[extruder_id].has_ams = true;
-    }
-    for (auto extruder : extruder_status) {
-        if (extruder.has_ams && extruder.has_vt_slot) {
-            show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
-          //  return;
-        }
+    if (DevMappingUtil::has_ext_and_ams_on_one_hotend(obj_, m_ams_mapping_result)) {
+        show_status(PrintDialogStatus::PrintStatusMixAmsAndVtSlotWarning);
     }
     if (!CheckWarningFilamentCrossExtruder(obj_)) {
         wxString warning_msg = _L("Some filaments may switch between extruders during printing. Manual K-value calibration cannot be applied throughout the entire print, which "
@@ -5204,6 +5606,22 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
                 }
             }
         }
+    }
+
+    // H3C rack AMS feed warnings (non-blocking)
+    wxString rack_ams_unload_warning_msg;
+    if (!CheckWarningRackAmsNeedManualUnload(obj_, rack_ams_unload_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusRackAmsNeedManualUnloadWarning, { rack_ams_unload_warning_msg });
+    }
+
+    wxString rack_ams_mix_warning_msg;
+    if (!CheckWarningRackAmsMixExtAms(obj_, rack_ams_mix_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusRackAmsMixExtAmsWarning, { rack_ams_mix_warning_msg });
+    }
+
+    wxString tpu_slip_warning_msg;
+    if (!CheckWarningTpuSlipOnToolChange(obj_, tpu_slip_warning_msg)) {
+        show_status(PrintDialogStatus::PrintStatusTpuSlipOnToolChangeWarning, { tpu_slip_warning_msg });
     }
 
     if (m_ams_mapping_res) {
@@ -5312,6 +5730,11 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             show_status(PrintDialogStatus::PrintStatusFilamentWarningUnknownHighChamberTempSoft, std::vector<wxString> {msg});
             if (PrePrintChecker::is_error(PrintDialogStatus::PrintStatusFilamentWarningUnknownHighChamberTempSoft)) { return; }
         }
+
+        wxString hotend_residue_msg;
+        if (!CheckWarningHotendLowTempResidue(obj_, hotend_residue_msg)) {
+            show_status(PrintDialogStatus::PrintStatusFilamentWarningHotendLowTempResidue, { hotend_residue_msg });
+        }
     }
 
     // check extension tool warning
@@ -5365,6 +5788,23 @@ bool SelectMachineDialog::can_support_pa_auto_cali()
         return iter == m_filaments.end();
     }
     return true;
+}
+
+wxString SelectMachineDialog::get_auto_flow_cali_prohibition(MachineObject* obj) const
+{
+    if (!obj || !obj->is_support_pa_calibration) { return wxString(); }
+    // As in check_filaments_in_blacklist: with "skip AMS blacklist check" on, a prohibition is only a warning
+    if (wxGetApp().app_config && wxGetApp().app_config->get("skip_ams_blacklist_check") == "true") { return wxString(); }
+
+    std::vector<DevFilaBlacklist::AutoFlowCaliFilament> filaments;
+    for (const FilamentInfo& fila : m_filaments) {
+        std::string fila_name;
+        if (wxGetApp().preset_bundle) {
+            if (auto info = wxGetApp().preset_bundle->get_filament_by_filament_id(fila.filament_id)) { fila_name = info->filament_name; }
+        }
+        filaments.push_back({boost::to_upper_copy(fila.type), fila_name, fila.brand});
+    }
+    return DevFilaBlacklist::GetAutoFlowCaliProhibition(obj->printer_type, filaments);
 }
 
 void SelectMachineDialog::reset_ams_material()
@@ -5531,7 +5971,7 @@ void SelectMachineDialog::change_materialitem_tip(bool no_ams_only_ext)
                 if (item->item->m_match) {
                     tip_text = _L("Upper half area:  Original\nLower half area:  Filament in AMS\nAnd you can click it to modify");
                 } else {
-                    tip_text = _L("Unable to automatically match to suitable filament. Please click to manually match.");
+                    tip_text = _L("Unable to automatically match to a suitable filament. Please click to manually match.");
                 }
 
                 if (item->item->GetToolTipText() != tip_text) {
@@ -5936,6 +6376,8 @@ wxColour SelectMachineDialog::adjust_color_for_render(const wxColour &color)
 {
     ColorRGBA _temp_color_color(color.Red() / 255.0f, color.Green() / 255.0f, color.Blue() / 255.0f, color.Alpha() / 255.0f);
     auto                 _temp_color_color_ = adjust_color_for_rendering(_temp_color_color);
+    // this color goes into the thumbnail, at the opacity the thumbnail is drawn with
+    _temp_color_color_.a(thumbnail_opacity(_temp_color_color_.a()));
     wxColour             render_color((int) (_temp_color_color_[0] * 255.0f), (int) (_temp_color_color_[1] * 255.0f), (int) (_temp_color_color_[2] * 255.0f),
                           (int) (_temp_color_color_[3] * 255.0f));
     return render_color;
@@ -6144,14 +6586,14 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
     wxString   time;
     PartPlate *plate = m_plater->get_partplate_list().get_curr_plate();
     if (plate) {
-        if (plate->get_slice_result()) { time = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time))); }
+        if (plate->get_slice_result()) { time = from_u8(get_short_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time, localized_time_units())); }
     }
 
     char weight[64];
     if (wxGetApp().app_config->get("use_inches") == "1") {
-        ::sprintf(weight, "%.2f oz", aprint_stats.total_weight * 0.035274); // ORCA remove spacing before text
+        ::sprintf(weight, "%.2f%s", aprint_stats.total_weight * 0.035274, L_CONTEXT("oz", "ounce")); // ORCA remove spacing before text
     } else {
-        ::sprintf(weight, "%.2f g", aprint_stats.total_weight); // ORCA remove spacing before text
+        ::sprintf(weight, "%.2f%s", aprint_stats.total_weight, L_CONTEXT("g", "gram")); // ORCA remove spacing before text
     }
 
     m_stext_time->SetLabel(time);
@@ -6359,7 +6801,7 @@ void SelectMachineDialog::set_default_from_sdcard()
         float float_time = std::stof(m_required_data_plate_data_list[m_print_plate_idx]->get_gcode_prediction_str());
         double float_weight = std::stof(m_required_data_plate_data_list[m_print_plate_idx]->get_gcode_weight_str());
         wxString   time;
-        time = wxString::Format("%s", short_time(get_time_dhms(float_time)));
+        time = from_u8(get_short_time_dhms(float_time, localized_time_units()));
         char weight[64];
         ::sprintf(weight, "%.2f g", float_weight); // ORCA remove spacing before text
         m_stext_time->SetLabel(time);

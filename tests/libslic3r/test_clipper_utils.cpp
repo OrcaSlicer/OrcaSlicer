@@ -885,3 +885,28 @@ TEST_CASE("An even-odd union of a path retracing its edges covers the same area 
                                       { 0, 0 }, { 0, 3 }, { 5, 3 }, { 0, 0 }, { 3, 3 }, { 2, 3 } }) };
     CHECK_THAT(area(union_ex(subject, pftEvenOdd)), Catch::Matchers::WithinRel(area(union_(subject, pftEvenOdd)), 1e-9));
 }
+
+TEST_CASE("A safety offset keeps the hole of a ring cut to the bounding box of a subject inside it", "[ClipperUtils]") {
+    // Cutting the ring to the bounding box of the subject leaves a quadrilateral of each circle, and every vertex of the
+    // hole's lies outside the contour's. Clipper2 drops such a hole from an offset group, and the contour alone would
+    // cover the subject.
+    const Polygon contour = make_circle(scaled<double>(75.), scaled<double>(0.05));
+    Polygon       hole    = make_circle(scaled<double>(67.), scaled<double>(0.05));
+    hole.reverse();
+    const Polygons ring{ contour, hole };
+    const coord_t  half = scaled<coord_t>(10.);
+    const Polygons subject{ Polygon({ { -half, -half }, { half, -half }, { half, half }, { -half, half } }) };
+
+    const Polygons cut = ClipperUtils::clip_clipper_polygons_with_subject_bbox(ring, get_extents(subject).inflated(SCALED_EPSILON));
+    REQUIRE(cut.size() == 2);
+    REQUIRE(cut.front().is_counter_clockwise());
+    REQUIRE(cut.back().is_clockwise());
+    for (const Point &pt : cut.back().points)
+        REQUIRE(! cut.front().contains(pt));
+
+    const double subject_area = area(subject);
+    CHECK_THAT(area(diff(subject, ring, ApplySafetyOffset::Yes)), Catch::Matchers::WithinRel(subject_area, 1e-9));
+    CHECK_THAT(area(diff_clipped(subject, ring, ApplySafetyOffset::Yes)), Catch::Matchers::WithinRel(subject_area, 1e-9));
+    CHECK(intersection_clipped(subject, ring, ApplySafetyOffset::Yes).empty());
+    CHECK_THAT(area(diff(subject, offset(cut, float(scaled<double>(0.1))))), Catch::Matchers::WithinRel(subject_area, 1e-9));
+}

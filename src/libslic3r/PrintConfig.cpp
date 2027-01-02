@@ -8,6 +8,7 @@
 #include "Config.hpp"
 #include "Geometry.hpp"
 #include "FilamentMixer.hpp"
+#include "MachineTopology.hpp"
 #include "MaterialType.hpp"
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
@@ -35,6 +36,7 @@
 #include <boost/preprocessor/tuple/to_seq.hpp>
 #include <cstdint>
 #include <set>
+#include <array>
 #include <optional>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/case_conv.hpp>
@@ -46,6 +48,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/thread.hpp>
 #include <float.h>
+#include <exception>
 #include <string>
 #include <vector>
 #include <utility>
@@ -145,12 +148,52 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
     return 0;
 }
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id)
 {
+    const int extruder = config.filament_map.get_at(size_t(filament_id - 1));
+    if (!is_auto_filament_map_mode(config.filament_map_mode.value) || config.filament_printable.empty())
+        return extruder;
+    const int printable = config.filament_printable.get_at(size_t(filament_id - 1));
+    if (filament_printable_on_extruder(printable, extruder - 1))
+        return extruder;
+    const double diameter      = config.nozzle_diameter.get_at(size_t(extruder - 1));
+    int          first_allowed = 0;
+    for (int candidate = 1; candidate <= int(config.nozzle_diameter.size()); ++candidate) {
+        if (!filament_printable_on_extruder(printable, candidate - 1))
+            continue;
+        if (is_approx(config.nozzle_diameter.get_at(size_t(candidate - 1)), diameter))
+            return candidate;
+        if (first_allowed == 0)
+            first_allowed = candidate;
+    }
+    return first_allowed != 0 ? first_allowed : extruder;
+}
+
+std::vector<int> starting_filament_map(const PrintConfig& config)
+{
+    std::vector<int> map(config.filament_map.size());
+    for (size_t filament = 0; filament < map.size(); ++filament)
+        map[filament] = starting_extruder_for_filament(config, int(filament) + 1);
+    return map;
+}
+
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
+{
+    // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
+    // in that mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
+    if (filament_id >= 1) {
+        const auto &selected = config.filament_diameter_map.values;
+        const size_t idx = size_t(filament_id - 1);
+        if (idx < selected.size() && !selected[idx].empty() && selected[idx].find(';') == std::string::npos) {
+            const double diameter = string_to_double_decimal_point(selected[idx]);
+            if (diameter > 0.)
+                return diameter;
+        }
+    }
     int extruder = filament_id;
-    if (is_bbl_printer && config.nozzle_diameter.size() > 1 &&
+    if (assigns_tools && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
-        extruder = config.filament_map.get_at(filament_id - 1);
+        extruder = starting_extruder_for_filament(config, filament_id);
     return config.nozzle_diameter.get_at(extruder - 1);
 }
 
@@ -168,6 +211,93 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+// The number in one field of a lane_feeds entry, or -1 when the field is blank, longer than 9 digits or not all digits.
+static int lane_feeds_number(std::string field)
+{
+    field.erase(0, field.find_first_not_of(" \t\r\n"));
+    field.erase(field.find_last_not_of(" \t\r\n") + 1);
+    if (field.empty() || field.size() > 9 || !std::all_of(field.begin(), field.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+        return -1;
+    return std::atoi(field.c_str());
+}
+
+// The lanes of a lane_feeds text, where a null positions_of_toolhead makes an entry that names a position void the list.
+static std::vector<LaneFeed> parse_lane_feed_entries(const std::string &text, int toolhead_count, const std::vector<int> *positions_of_toolhead)
+{
+    std::vector<LaneFeed> lanes;
+    size_t                entry_begin = 0;
+    while (entry_begin <= text.size()) {
+        size_t entry_end = text.find(',', entry_begin);
+        if (entry_end == std::string::npos)
+            entry_end = text.size();
+        const std::string entry = text.substr(entry_begin, entry_end - entry_begin);
+        const size_t      colon = entry.find(':');
+        LaneFeed          lane;
+        lane.toolhead = lane_feeds_number(entry.substr(0, colon));
+        if (lane.toolhead < 1 || lane.toolhead > toolhead_count)
+            return {};
+        if (colon != std::string::npos) {
+            if (positions_of_toolhead == nullptr)
+                return {};
+            const int positions = (*positions_of_toolhead)[size_t(lane.toolhead - 1)];
+            lane.position       = lane_feeds_number(entry.substr(colon + 1));
+            // A position on a toolhead that holds one nozzle voids the list, so each wiring is written one way.
+            if (positions < 2 || lane.position < 1 || lane.position > positions)
+                return {};
+        }
+        if (lanes.size() == MAXIMUM_EXTRUDER_NUMBER)
+            return {};
+        lanes.push_back(lane);
+        entry_begin = entry_end + 1;
+    }
+    return lanes;
+}
+
+std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead)
+{
+    return parse_lane_feed_entries(text, int(positions_of_toolhead.size()), &positions_of_toolhead);
+}
+
+std::string lane_feed_list_text(const std::vector<LaneFeed> &lanes)
+{
+    std::string text;
+    for (const LaneFeed &lane : lanes) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(lane.toolhead);
+        if (lane.position > 0)
+            text += ':' + std::to_string(lane.position);
+    }
+    return text;
+}
+
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
+{
+    std::vector<int> toolheads;
+    for (const LaneFeed &lane : parse_lane_feed_entries(text, toolhead_count, nullptr))
+        toolheads.push_back(lane.toolhead);
+    return toolheads;
+}
+
+bool filament_printable_on_extruder(int printable, int extruder_id)
+{
+    if (extruder_id < 0 || extruder_id >= 32)
+        return true;
+    if (extruder_id >= 2 && (unsigned(printable) >> 2) == 0)
+        return true;
+    return (printable >> extruder_id & 1) != 0;
+}
+
+std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices)
+{
+    std::map<int, std::vector<size_t>> filaments_of_toolhead;
+    for (const size_t filament : filament_indices)
+        if (filament < toolheads.size())
+            filaments_of_toolhead[toolheads[filament]].push_back(filament);
+    for (auto it = filaments_of_toolhead.begin(); it != filaments_of_toolhead.end();)
+        it = it->second.size() < 2 ? filaments_of_toolhead.erase(it) : std::next(it);
+    return filaments_of_toolhead;
+}
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
@@ -347,10 +477,16 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "tpmsfk", ipTpmsFK },
     { "gyroid", ipGyroid },
     { "concentric", ipConcentric },
+    { "contourconcentric", ipContourConcentric },
     { "spiralinset", ipSpiralInset },
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
-    { "octagramspiral", ipOctagramSpiral }
+    { "octagramspiral", ipOctagramSpiral },
+    { "wave", ipWave },
+    { "wavezigzag", ipWaveZigZag },
+    { "onewayrectilinear", ipOneWayRectilinear },
+    { "auto", ipAuto },
+    { "same", ipSame }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -594,6 +730,12 @@ static const t_config_enum_values s_keys_map_TimelapseType = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TimelapseType)
 
+static const t_config_enum_values s_keys_map_SideScrapeFace = {
+    {"left_right", sssfLeftRight},
+    {"front_back", sssfFrontBack}
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(SideScrapeFace)
+
 static const t_config_enum_values s_keys_map_SkirtType = {
     { "combined", stCombined },
     { "perobject", stPerObject }
@@ -746,6 +888,7 @@ static const t_config_enum_values s_keys_map_NozzleVolumeType = {
     { "Standard",  nvtStandard },
     { "High Flow", nvtHighFlow },
     { "TPU High Flow", nvtTPUHighFlow },
+    { "TPU285", nvtTPU285 },
     { "Hybrid", nvtHybrid },
     { "E3D High Flow", nvtE3DHighFlow },
     { "Extra High Flow", nvtExtraHighFlow }
@@ -858,6 +1001,354 @@ int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_ty
     return std::max(index, 0);
 }
 
+bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts)
+{
+    for (int count : max_nozzle_counts)
+        if (count > 1 && count != ConfigOptionIntsNullable::nil_value())
+            return true;
+    return false;
+}
+
+bool has_multi_nozzle_extruder(const ConfigBase &config)
+{
+    // Read through the base vector type: the option is nullable, and a cast to the plain ConfigOptionInts never matches.
+    const auto *max_nozzle_counts = dynamic_cast<const ConfigOptionVector<int> *>(config.option("extruder_max_nozzle_count"));
+    return max_nozzle_counts != nullptr && has_multi_nozzle_extruder(max_nozzle_counts->values);
+}
+
+// Rack slots of one extruder: its extruder_max_nozzle_count, at least 1.
+// Plain functions and loops here: Apple clang 26.6 crashed compiling the lambda version of this code.
+static int default_nozzle_slot_count(const ConfigOptionIntsNullable *max_counts, int extruder_id)
+{
+    if (max_counts == nullptr || extruder_id >= int(max_counts->values.size()) || max_counts->is_nil(extruder_id))
+        return 1;
+    return std::max(1, max_counts->values[extruder_id]);
+}
+
+static int default_nozzle_extruder_count(const ConfigBase &config)
+{
+    const auto *diameters = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
+    return diameters != nullptr ? std::max(1, int(diameters->size())) : 1;
+}
+
+std::vector<NozzleVolumeType> get_default_nozzle_volume_slots(const ConfigBase &config, int extruder_id)
+{
+    const auto *max_counts     = dynamic_cast<const ConfigOptionIntsNullable *>(config.option("extruder_max_nozzle_count"));
+    const int   extruder_count = default_nozzle_extruder_count(config);
+    if (extruder_id < 0 || extruder_id >= extruder_count)
+        return {};
+
+    std::vector<NozzleVolumeType> slots(size_t(default_nozzle_slot_count(max_counts, extruder_id)), nvtStandard);
+    const auto *opt   = dynamic_cast<const ConfigOptionEnumsGeneric *>(config.option("default_nozzle_volume_type"));
+    const int   count = opt != nullptr ? int(opt->values.size()) : 0;
+    if (count == 0)
+        return slots;
+
+    // One value, or one per extruder: every slot of the extruder takes it.
+    if (count <= extruder_count) {
+        const NozzleVolumeType type = NozzleVolumeType(opt->values[size_t(std::min(extruder_id, count - 1))]);
+        for (size_t slot = 0; slot < slots.size(); ++slot)
+            slots[slot] = type;
+        return slots;
+    }
+
+    // One value per rack slot, extruders back to back.
+    int offset = 0;
+    int total  = 0;
+    for (int eid = 0; eid < extruder_count; ++eid) {
+        if (eid == extruder_id)
+            offset = total;
+        total += default_nozzle_slot_count(max_counts, eid);
+    }
+    if (count != total) {
+        BOOST_LOG_TRIVIAL(warning) << "default_nozzle_volume_type has " << count << " values, expected 1, "
+                                   << extruder_count << " or " << total;
+        return slots;
+    }
+    for (size_t slot = 0; slot < slots.size(); ++slot)
+        slots[slot] = NozzleVolumeType(opt->values[size_t(offset) + slot]);
+    return slots;
+}
+
+NozzleVolumeType get_extruder_default_nozzle_volume_type(const ConfigBase &config, int extruder_id)
+{
+    const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(config, extruder_id);
+    if (slots.empty())
+        return nvtStandard;
+    for (size_t slot = 1; slot < slots.size(); ++slot)
+        if (slots[slot] != slots.front())
+            return nvtHybrid;
+    return slots.front();
+}
+
+std::vector<int> get_default_nozzle_volume_types_per_extruder(const ConfigBase &config)
+{
+    const int        extruder_count = default_nozzle_extruder_count(config);
+    std::vector<int> types;
+    for (int eid = 0; eid < extruder_count; ++eid)
+        types.push_back(int(get_extruder_default_nozzle_volume_type(config, eid)));
+    return types;
+}
+
+void sync_mixed_filament_nozzle_diameters(DynamicPrintConfig &config)
+{
+    auto       *selected   = config.option<ConfigOptionStrings>("filament_diameter_map");
+    const auto *is_mixed   = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto *components = config.option<ConfigOptionStrings>("filament_mixed_components");
+    if (selected == nullptr || is_mixed == nullptr || components == nullptr)
+        return;
+    const size_t slot_count = std::max(selected->values.size(), std::max(is_mixed->values.size(), components->values.size()));
+    if (std::none_of(is_mixed->values.begin(), is_mixed->values.end(), [](unsigned char v) { return v != 0; }))
+        return;
+    selected->values.resize(slot_count);
+    for (size_t index = 0; index < slot_count; ++index) {
+        if (index >= is_mixed->values.size() || !is_mixed->values[index])
+            continue;
+        selected->values[index].clear();
+        if (index >= components->values.size())
+            continue;
+        const std::vector<unsigned int> component_ids = parse_mixed_components(components->values[index]);
+        std::string common;
+        bool        valid = component_ids.size() >= 2;
+        for (unsigned int component_id : component_ids) {
+            const size_t component_index = component_id > 0 ? size_t(component_id - 1) : size_t(-1);
+            if (component_id == 0 || component_index >= selected->values.size() ||
+                (component_index < is_mixed->values.size() && is_mixed->values[component_index])) {
+                valid = false;
+                break;
+            }
+            const std::string &component_diameter = selected->values[component_index];
+            const double       diameter           = string_to_double_decimal_point(component_diameter);
+            if (diameter <= 0. || component_diameter.find(';') != std::string::npos) {
+                valid = false;
+                break;
+            }
+            const std::string normalized = float_to_string_decimal_point(diameter, 2);
+            if (common.empty())
+                common = normalized;
+            else if (normalized != common) {
+                valid = false;
+                break;
+            }
+        }
+        if (valid)
+            selected->values[index] = common;
+    }
+}
+
+bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config)
+{
+    const auto *opt = config.option<ConfigOptionBool>("multi_nozzle_diameter_mode");
+    return opt != nullptr && opt->value;
+}
+
+double primary_nozzle_diameter(const ConfigBase &config)
+{
+    if (const auto *opt = config.option<ConfigOptionString>("printer_variant")) {
+        const double variant = string_to_double_decimal_point(opt->value);
+        if (variant > 0.0)
+            return variant;
+    }
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloats *>(config.option("nozzle_diameter")); diam && !diam->values.empty())
+        return diam->values.front();
+    if (const auto *diam = config.option<ConfigOptionFloatsNullable>("nozzle_diameter"); diam && !diam->values.empty())
+        return diam->values.front();
+    return 0.0;
+}
+
+double layer_grid_nozzle_diameter(const ConfigBase &config)
+{
+    const double primary = primary_nozzle_diameter(config);
+    if (!multi_nozzle_diameter_mode_enabled(config) || primary <= EPSILON)
+        return primary;
+    // Pinned to the 0.2 nozzle even when the rack does not carry one, so band counts do not rescale
+    // the moment one is mounted.
+    return 0.2;
+}
+
+int layer_grid_subdivision(const ConfigBase &config)
+{
+    const double primary = primary_nozzle_diameter(config);
+    const double anchor  = layer_grid_nozzle_diameter(config);
+    if (primary <= EPSILON || anchor <= EPSILON)
+        return 1;
+    return std::max(1, int(primary / anchor + 0.5));
+}
+
+namespace {
+template<typename T>
+T multi_nozzle_value(double nozzle_diameter, T preset_value, const std::array<T, 4> &values)
+{
+    constexpr std::array<double, 4> diameters { 0.2, 0.4, 0.6, 0.8 };
+    for (size_t i = 0; i < diameters.size(); ++i)
+        if (std::abs(nozzle_diameter - diameters[i]) < 1e-3)
+            return values[i];
+    return preset_value;
+}
+} // namespace
+
+int multi_nozzle_wall_loops(double nozzle_diameter, int preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<int, 4> { 4, 2, 2, 2 }); }
+int multi_nozzle_top_shell_layers(double nozzle_diameter, int preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<int, 4> { 7, 5, 3, 3 }); }
+double multi_nozzle_top_shell_thickness(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.8, 1.0, 0.8, 0.8 }); }
+int multi_nozzle_bottom_shell_layers(double nozzle_diameter, int preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<int, 4> { 5, 3, 3, 3 }); }
+double multi_nozzle_bottom_shell_thickness(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 }); }
+double multi_nozzle_support_z_distance(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.1, 0.2, 0.2, 0.2 }); }
+double multi_nozzle_ironing_inset(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.11, 0.21, 0.31, 0.41 }); }
+double multi_nozzle_retraction_length(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.4, 0.8, 1.4, 3.0 }); }
+// Prime tower. 0.2 mm nozzle uses a 0.4 mm line; 0.4 / 0.6 / 0.8 mm keep 0.8 mm.
+double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.4, 0.8, 0.8, 0.8 }); }
+// 0 keeps the built-in ramming-width table.
+double multi_nozzle_prime_tower_ramming_line_width(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.0, 0.0, 0.0, 0.0 }); }
+double multi_nozzle_prime_tower_feedrate_factor(double nozzle_diameter, double preset_value)
+{ return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 1.0, 1.0, 1.0, 1.0 }); }
+
+MultiNozzleRackSlots build_multi_nozzle_rack_for_filaments(const ConfigBase &printer_config, const std::vector<double> &filament_sizes)
+{
+    MultiNozzleRackSlots rack;
+    const std::vector<NozzleVolumeType> slot_types = get_default_nozzle_volume_slots(printer_config, 0);
+    if (slot_types.size() < 2)
+        return rack;
+    const double primary = primary_nozzle_diameter(printer_config);
+
+    // Most used size first; ties keep the primary size, then the smaller size.
+    std::vector<std::pair<double, int>> uses;
+    for (double size : filament_sizes) {
+        const double d = size > EPSILON ? size : primary;
+        auto it = std::find_if(uses.begin(), uses.end(), [d](const auto &u) { return std::abs(u.first - d) < EPSILON; });
+        if (it == uses.end())
+            uses.emplace_back(d, 1);
+        else
+            ++it->second;
+    }
+    std::stable_sort(uses.begin(), uses.end(), [primary](const auto &a, const auto &b) {
+        if (a.second != b.second)
+            return a.second > b.second;
+        const bool a_primary = std::abs(a.first - primary) < EPSILON, b_primary = std::abs(b.first - primary) < EPSILON;
+        if (a_primary != b_primary)
+            return a_primary;
+        return a.first < b.first;
+    });
+    const double base = uses.empty() ? primary : uses.front().first;
+
+    rack.counts = { int(slot_types.size()) };
+    rack.diameters.assign(slot_types.size(), base > EPSILON ? base : primary);
+    for (NozzleVolumeType type : slot_types)
+        rack.volume_types.emplace_back(int(type));
+
+    // Every filament of another size needs a hotend of its own; the TPU285 slot is reserved for 2.85 mm TPU.
+    size_t next_slot = 1;
+    for (size_t i = 1; i < uses.size(); ++i)
+        for (int n = 0; n < uses[i].second; ++n) {
+            while (next_slot < slot_types.size() && slot_types[next_slot] == nvtTPU285)
+                ++next_slot;
+            if (next_slot >= slot_types.size())
+                return rack;
+            rack.diameters[next_slot++] = uses[i].first;
+        }
+    return rack;
+}
+
+int get_effective_ams_nozzle_idx(const ConfigBase &config)
+{
+    // The rack slot reserved for the AMS-fed hotend; -1 when the model has none.
+    const auto *ams_idx_opt = dynamic_cast<const ConfigOptionInts *>(config.option("ams_nozzle_idx"));
+    const int   ams_idx     = (ams_idx_opt != nullptr && !ams_idx_opt->values.empty()) ? ams_idx_opt->get_at(0) : -1;
+    if (ams_idx < 0)
+        return -1;
+    // Without an AMS connected every hotend, that one included, holds a single filament.
+    const auto *ams_count_opt = dynamic_cast<const ConfigOptionStrings *>(config.option("extruder_ams_count"));
+    if (ams_count_opt == nullptr)
+        return ams_idx;
+    for (const auto &extruder : get_extruder_ams_count(ams_count_opt->values))
+        for (const auto &slot : extruder)
+            if (slot.second > 0)
+                return ams_idx;
+    return -1;
+}
+
+bool is_single_ext_multi_nozzle(const ConfigBase &config)
+{
+    const auto *hotend_as_extruder = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (hotend_as_extruder == nullptr || !hotend_as_extruder->value)
+        return false;
+    const auto *nozzle_diameters = dynamic_cast<const ConfigOptionVectorBase *>(config.option("nozzle_diameter"));
+    if (nozzle_diameters == nullptr || nozzle_diameters->size() != 1)
+        return false;
+    const auto *max_nozzle_count = config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
+    return max_nozzle_count != nullptr && !max_nozzle_count->values.empty() && !max_nozzle_count->is_nil(0) &&
+           max_nozzle_count->values.front() > 1;
+}
+
+bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder, const std::vector<int> &slot_counts,
+                                                 const std::vector<double> &slot_diameters)
+{
+    if (slot_diameters.empty())
+        return false;
+    if (handle_hotend_as_extruder)
+        return true;
+    // A self-consistent per-slot list is authoritative on its own (a dual-extruder machine may carry
+    // one diameter per side).
+    size_t expected_slot_count = 0;
+    for (int count : slot_counts)
+        if (count > 0)
+            expected_slot_count += size_t(count);
+    return expected_slot_count > 0 && slot_diameters.size() == expected_slot_count;
+}
+
+// The nozzle sizes the machine offers: per rack slot where that list is authoritative, per extruder otherwise.
+// Ported from BambuStudio.
+static std::vector<double> configured_nozzle_diameters(const ConfigBase &config)
+{
+    const auto *per_slot           = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *slot_counts        = config.option<ConfigOptionInts>("extruder_nozzle_count");
+    const auto *hotend_as_extruder = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (per_slot != nullptr &&
+        has_authoritative_per_slot_nozzle_diameters(hotend_as_extruder != nullptr && hotend_as_extruder->value,
+                                                    slot_counts != nullptr ? slot_counts->values : std::vector<int>(),
+                                                    per_slot->values))
+        return per_slot->values;
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloats *>(config.option("nozzle_diameter")))
+        return diam->values;
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloatsNullable *>(config.option("nozzle_diameter")))
+        return diam->values;
+    return {};
+}
+
+// Keeps each chosen nozzle size the printer has a nozzle for and clears the rest, or clears them all while multi
+// nozzle diameter mode is off. An entry that lists several sizes ("0.4;0.6") stays only if the printer has each one.
+static void clear_chosen_nozzle_sizes_not_offered(const ConfigBase &config, std::vector<std::string> &chosen)
+{
+    if (!multi_nozzle_diameter_mode_enabled(config)) {
+        std::fill(chosen.begin(), chosen.end(), std::string());
+        return;
+    }
+    const std::vector<double> offered = configured_nozzle_diameters(config);
+    auto is_offered = [&offered](const std::string &size) {
+        const double diameter = size.empty() ? 0. : string_to_double_decimal_point(size);
+        return diameter > EPSILON && std::any_of(offered.begin(), offered.end(), [diameter](double nozzle) {
+                   return std::abs(nozzle - diameter) <= EPSILON;
+               });
+    };
+    for (std::string &entry : chosen) {
+        if (entry.empty())
+            continue;
+        std::vector<std::string> sizes;
+        boost::split(sizes, entry, boost::is_any_of(";"));
+        if (!std::all_of(sizes.begin(), sizes.end(), is_offered))
+            entry.clear();
+    }
+}
+
 std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
 {
     std::set<NozzleVolumeType> supported_types;
@@ -901,8 +1392,13 @@ std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::st
         for (const std::string& ams_info : ams_infos) {
             std::vector<std::string> numbers;
             boost::algorithm::split(numbers, ams_info, boost::algorithm::is_any_of("#"));
-            assert(numbers.size() == 2);
-            ams_count_info.insert(std::make_pair(stoi(numbers[0]), stoi(numbers[1])));
+            // Every Print::apply() reads this, so a malformed entry is skipped.
+            if (numbers.size() != 2)
+                continue;
+            try {
+                ams_count_info.insert(std::make_pair(std::stoi(numbers[0]), std::stoi(numbers[1])));
+            } catch (const std::exception &) {
+            }
         }
         extruder_ams_counts.emplace_back(ams_count_info);
     }
@@ -1059,7 +1555,7 @@ void PrintConfigDef::init_common_params()
 
     def           = this->add("parallel_printheads_count", coInt);
     def->label    = L("Parallel printheads count");
-    def->tooltip  = L("Set the number of parallel printheads for machines like OrangeStorm Giga printer.");
+    def->tooltip  = L("Set the number of parallel printheads for machines like the OrangeStorm Giga printer.");
     def->mode     = comAdvanced;
     def->min      = 1;
     def->max      = 4;
@@ -1074,7 +1570,7 @@ void PrintConfigDef::init_common_params()
     //BBS: add "bed_exclude_area"
     def = this->add("bed_exclude_area", coPoints);
     def->label = L("Excluded bed area");
-    def->tooltip = L("Unprintable area in XY plane. For example, X1 Series printers use the front left corner to cut filament during filament change. "
+    def->tooltip = L("Unprintable area in the XY plane. For example, X1 Series printers use the front left corner to cut filament during filament change. "
         "The area is expressed as a polygon in the format \"XxY, XxY, ...\". It constrains material and model placement, "
         "but allows machine travel. Configure toolhead collision volumes separately for G-code checking and travel avoidance.");
     def->mode = comAdvanced;
@@ -1189,10 +1685,11 @@ void PrintConfigDef::init_common_params()
 
     def           = this->add("extruder_printable_height", coFloats);
     def->label    = L("Extruder printable height");
-    def->tooltip  = L("Maximum printable height of this extruder which is limited by mechanism of printer.");
+    def->tooltip  = L("Maximum printable height of this extruder which is limited by the mechanism of the printer.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min      = 0;
-    def->max      = 1000;
+    // ORCA: printable_height's maximum, the printer-wide limit this one bounds per extruder.
+    def->max      = 214700;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
 
@@ -1252,7 +1749,7 @@ void PrintConfigDef::init_common_params()
 
     def = this->add("print_host_webui", coString);
     def->label = L("Device UI");
-    def->tooltip = L("Specify the URL of your device user interface if it's not same as print_host.");
+    def->tooltip = L("Specify the URL of your device user interface if it's not the same as print_host.");
     def->mode = comAdvanced;
     def->cli = ConfigOptionDef::nocli;
     def->set_default_value(new ConfigOptionString());
@@ -1370,8 +1867,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("max_travel_detour_distance", coFloatOrPercent);
     def->label = L("Avoid crossing walls - Max detour length");
     def->category = L("Quality");
-    def->tooltip = L("Maximum detour distance for avoiding crossing wall: The printer won\'t detour if the detour distance is larger than this value. Detour length could be specified either as an absolute value or as percentage (for example 50%) of a direct travel path. A value of 0 will disable this.");
-    def->sidetext = L("mm or %");
+    def->tooltip = L("Maximum detour distance for avoiding crossing walls: The printer won\'t detour if the detour distance is larger than this value. Detour length could be specified either as an absolute value or as a percentage (for example 50%) of a direct travel path. A value of 0 will disable this.");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max_literal = 1000;
     def->mode = comAdvanced;
@@ -1615,7 +2112,7 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Maximum distance to move points in XY to try to achieve a smooth spiral. "
                      "If expressed as a %, it will be computed over nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -1662,7 +2159,7 @@ void PrintConfigDef::init_fff_params()
                      "set the filter out tiny gaps value to a large number, like 999999.\n\n"
                      "However this is not advised, as gap fill between perimeters is contributing to the model's strength. "
                      "For models where excessive gap fill is generated between perimeters, a better option would be to "
-                     "switch to the arachne wall generator and use this option to control whether the cosmetic top and "
+                     "switch to the Arachne wall generator and use this option to control whether the cosmetic top and "
                      "bottom surface gap fill is generated.");
     def->enum_keys_map = &ConfigOptionEnum<GapFillTarget>::get_enum_values();
     def->enum_values.push_back("everywhere");
@@ -1676,7 +2173,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("enable_overhang_bridge_fan", coBools);
     def->label = L("Force cooling for overhangs and bridges");
-    def->tooltip = L("Enable this option to allow adjustment of the part cooling fan speed for specifically for overhangs, internal and external "
+    def->tooltip = L("Enable this option to allow adjustment of the part cooling fan speed specifically for overhangs, internal and external "
                      "bridges. Setting the fan speed specifically for these features can improve overall print quality and reduce warping.");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBools{ true });
@@ -1721,7 +2218,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("External bridge infill direction");
     def->category = L("Strength");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("External Bridging angle override.\n"
+    def->tooltip = L("External bridging angle override.\n"
         "If left to zero, the bridging angle will be calculated automatically for each specific bridge.\n"
         "Otherwise the provided angle will be used according to:\n"
         " - The absolute coordinates\n"
@@ -1738,7 +2235,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("internal_bridge_angle", coFloat);
     def->label = L("Internal bridge infill direction");
     def->category = L("Strength");
-    def->tooltip = L("Internal Bridging angle override.\n"
+    def->tooltip = L("Internal bridging angle override.\n"
         "If left to zero, the bridging angle will be calculated automatically for each specific bridge.\n"
         "Otherwise the provided angle will be used according to:\n"
         " - The absolute coordinates\n"
@@ -1809,11 +2306,11 @@ void PrintConfigDef::init_fff_params()
     def = this->add("bridge_line_width", coFloatOrPercent);
     def->label = L("Bridge");
     def->category = L("Quality");
-    def->tooltip = L("Line width of the Bridge. If expressed as a %, it will be computed over the nozzle diameter.\n"
+    def->tooltip = L("Line width of the bridge. If expressed as a %, it will be computed over the nozzle diameter.\n"
                      "Recommended to use with a higher Bridge density or Bridge flow ratio.\n\n"
                      "The maximum value is 100% or the nozzle diameter.\n"
                      "If set to 0, the line width will match the Internal solid infill width, or the nozzle diameter for thick bridges.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 100;
@@ -1837,7 +2334,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface flow ratio");
     def->category = L("Advanced");
     def->tooltip = L("This factor affects the amount of material for top solid infill. "
-                     "You can decrease it slightly to have smooth surface finish.\n\n"
+                     "You can decrease it slightly to have a smooth surface finish.\n\n"
                      "The actual top surface flow used is calculated by multiplying this value with the filament flow ratio, and if set, the object's flow ratio.");
     def->min = 0;
     def->max = 2;
@@ -1970,11 +2467,11 @@ void PrintConfigDef::init_fff_params()
     def->label = L("One wall threshold");
     def->category = L("Quality");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("If a top surface has to be printed and it's partially covered by another layer, it won't be considered at a top layer where its width is below this value."
-        " This can be useful to not let the 'one perimeter on top' trigger on surface that should be covered only by perimeters."
-        " This value can be a mm or a % of the perimeter extrusion width."
+    def->tooltip = L("If a top surface has to be printed and it's partially covered by another layer, it won't be considered as a top layer where its width is below this value."
+        " This can be useful to not let the 'one perimeter on top' trigger on a surface that should be covered only by perimeters."
+        " This value can be in mm or a % of the perimeter extrusion width."
         "\n\nWarning: If enabled, artifacts can be created if you have some thin features on the next layer, like letters. Set this setting to 0 to remove these artifacts.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "inner_wall_line_width";
     def->min = 0;
     def->max_literal = 15;
@@ -2047,10 +2544,10 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Overhang reversal threshold");
     def->category = L("Quality");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Number of mm the overhang need to be for the reversal to be considered useful. Can be a % of the perimeter width."
-                     "\nValue 0 enables reversal on every even layers regardless."
-                     "\nWhen Detect overhang wall is not enabled, this option is ignored and reversal happens on every even layers regardless.");
-    def->sidetext = L("mm or %");
+    def->tooltip = L("Number of mm the overhang needs to be for the reversal to be considered useful. Can be a % of the perimeter width."
+                     "\nValue 0 enables reversal on every even layer regardless."
+                     "\nWhen Detect overhang wall is not enabled, this option is ignored and reversal happens on every even layer regardless.");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "line_width";
     def->min = 0;
     def->max_literal = 20;
@@ -2076,7 +2573,7 @@ void PrintConfigDef::init_fff_params()
                      "print speed is slow enough that perimeter curling does not happen.\n"
                      "If printing with a high external perimeter speed, this parameter may introduce wall artifacts when slowing down, "
                      "due to the potentially large variance in print speeds causing the extruder to be unable to keep up with the requested flow change.\n"
-                     "Root cause of these artifacts is most likely PA tuning being slightly off, especially when combined "
+                     "The root cause of these artifacts is most likely PA tuning being slightly off, especially when combined "
                      "with a high PA smooth time.\n\n"
                      "Recommendations when enabling this option:\n"
                      "1. Reduce Pressure Advance smooth time to 0.015 - 0.02 so the extruder reacts quickly to the speed changes.\n"
@@ -2084,26 +2581,61 @@ void PrintConfigDef::init_fff_params()
                      "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\n"
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge.\n"
-                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75-87% overhang speed will be applied, limited by the bridge speed.");
+                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–87% overhang speed will be applied, limited by the bridge speed. "
+                     "If the 100% overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
+                     "instead, limited to the 75–87% overhang speed.");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
 
+    def = this->add("allow_overhang_speedup", coBools);
+    def->label = L("Allow overhang speeds above wall speed");
+    def->category = L("Speed");
+    def->tooltip = L("Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, "
+                     "up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall "
+                     "print faster than it would without the overhang.\n"
+                     "Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, "
+                     "such as small perimeters or resonance avoidance, are never sped up.");
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ false });
+
+    def = this->add("overhang_0_4_speed", coFloatsOrPercents);
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"0–10%");
+    def->category = L("Speed");
+    def->full_label = L(u8"0–10%");
     // xgettext:no-c-format, no-boost-format
-    const char *overhang_speed_tooltip = L("Speeds for walls that overhang the layer below, by how much of their line width overhangs. "
-                                           "The speed blends from the wall speed at 10% to each speed in turn, and reaches each one at the "
-                                           "top of its range.\n"
-                                           "Above 87%, the last speed holds while \"Slow down for curled perimeters\" is on. Otherwise the "
-                                           "speed blends into the external bridge speed at 100%.\n"
-                                           "A percentage is taken of the outer wall speed for outer walls, and of the inner wall speed for "
-                                           "inner walls. 0 keeps the wall speed at that point.");
+    def->tooltip = L("Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution "
+                     "plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne "
+                     "wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there "
+                     "to 10%, speed is linearly interpolated from the actual wall speed to this value. If the "
+                     "inaccuracy reaches 10%, the speed changes to this value at 10%. "
+                     "A value of 0 disables this initial interpolation. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
-    def->label = "10-25%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"10–25%");
     def->category = L("Speed");
-    def->full_label = "10-25%";
-    def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->full_label = L(u8"10–25%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2111,11 +2643,19 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
-    def->label = "25-50%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"25–50%");
     def->category = L("Speed");
-    def->full_label = "25-50%";
-    def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->full_label = L(u8"25–50%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2123,11 +2663,19 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
-    def->label = "50-75%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"50–75%");
     def->category = L("Speed");
-    def->full_label = "50-75%";
-    def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->full_label = L(u8"50–75%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2135,11 +2683,44 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
-    def->label = "75-87%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"75–87%");
     def->category = L("Speed");
-    def->full_label = "75-87%";
-    def->tooltip = overhang_speed_tooltip;
-    def->sidetext = L("mm/s or %");
+    def->full_label = L(u8"75–87%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% "
+                     "to the external bridge speed at 100%; the bridge target is limited to the original path speed. "
+                     "With it enabled, this value is used throughout the 87% to 100% range, except that a value above "
+                     "the wall speed falls back to the original path speed at 100%. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
+
+    def = this->add("overhang_totally_speed", coFloatsOrPercents);
+    // TRN Overhang speed setting: the wall line has no overlap with the layer below.
+    def->label = L("100%");
+    def->category = L("Speed");
+    def->full_label = L("Fully overhanging wall speed");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Speed of overhang walls that have no overlap with the layer below. "
+                     "A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the "
+                     "external bridge speed. Needs Detect overhang walls and Slow down for overhangs. "
+                     "It is limited to the reference wall speed, and with Slow down for curled perimeters enabled, "
+                     "to the 75–87% speed. "
+                     "A value of 0 prints these walls at the external bridge speed, or with Slow down for curled "
+                     "perimeters enabled, at the 75–87% speed, limited by the bridge speed. "
+                     "Values in % are relative to the reference wall speed.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -2152,7 +2733,8 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Speed of the externally visible bridge extrusions.\n\n"
                      "In addition, if Slow down for curled perimeters is disabled, "
                      "it will be the print speed of overhang walls that are supported by less than 13%, "
-                     "whether they are part of a bridge or an overhang.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+                     "whether they are part of a bridge or an overhang. A fully overhanging wall that is not "
+                     "straight prints at the 100% overhang speed instead, if that is set.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
     def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->min = 1;
     def->mode = comAdvanced;
@@ -2162,13 +2744,26 @@ void PrintConfigDef::init_fff_params()
     def = this->add("internal_bridge_speed", coFloatsOrPercents);
     def->label = L("Internal");
     def->category = L("Speed");
-    def->tooltip = L("Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->tooltip = L("Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "bridge_speed";
     def->min = 1;
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(150, true)});
+
+    def = this->add("wave_bridge_speed", coFloatsOrPercents);
+    def->label = L("Wave bridge");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
+                     "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
+                     "The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
+    def->ratio_over = "bridge_speed";
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(7, false)});
 
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
@@ -2222,7 +2817,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("brim_type", coEnum);
     def->label = L("Brim type");
     def->category = L("Support");
-    def->tooltip = L("This controls the generation of the brim at outer and/or inner side of models. "
+    def->tooltip = L("This controls the generation of the brim at the outer and/or inner side of models. "
                      "Auto means the brim width is analyzed and calculated automatically.");
     def->enum_keys_map = &ConfigOptionEnum<BrimType>::get_enum_values();
     def->enum_values.emplace_back("auto_brim");
@@ -2445,7 +3040,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("initial_layer_travel_acceleration", coFloatsOrPercents);
     def->label = L("First layer travel");
     def->tooltip = L("Travel acceleration of first layer.\nThe percentage value is relative to Travel Acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "travel_acceleration";
@@ -2456,7 +3051,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bridge");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of bridges. If the value is expressed as a percentage (e.g. 50%), it will be calculated based on the outer wall acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "outer_wall_acceleration";
@@ -2587,7 +3182,7 @@ void PrintConfigDef::init_fff_params()
                      "too much compromise on top surface quality.\n"
                      "However, in heavily slanted or curved models, especially where too low a sparse infill density "
                      "is used, this may result in curling of the unsupported solid infill, causing pillowing.\n"
-                     "Enabling limited filtering or no filtering will print internal bridge layer over slightly "
+                     "Enabling limited filtering or no filtering will print an internal bridge layer over slightly "
                      "unsupported internal solid infill. The options below control the sensitivity of the filtering, "
                      "i.e. they control where internal bridges are created:\n"
                      "1. Filter - enables this option. This is the default behavior and works well in most cases\n"
@@ -2672,6 +3267,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("rectilinear");
     def->enum_values.push_back("alignedrectilinear");
     def->enum_values.push_back("concentric");
+    def->enum_values.push_back("contourconcentric");
     def->enum_values.push_back("spiralinset");
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
@@ -2681,6 +3277,7 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Rectilinear"));
     def->enum_labels.push_back(L("Aligned Rectilinear"));
     def->enum_labels.push_back(L("Concentric"));
+    def->enum_labels.push_back(L("Contour Concentric"));
     def->enum_labels.push_back(L("Spiral Inset"));
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
@@ -2694,7 +3291,7 @@ void PrintConfigDef::init_fff_params()
                      "Reducing this value results in a textured top surface, according to the chosen top surface pattern. "
                      "A value of 0% will result in only the walls on the top layer being created. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.");
-    def->sidetext = ("%");
+    def->sidetext = "%";
     def->min = 0;
     def->max = 100;
     def->set_default_value(new ConfigOptionPercent(100));
@@ -2706,7 +3303,7 @@ void PrintConfigDef::init_fff_params()
                      "Useful for cases where the top surface is interrupted by a raised feature, such as text on a plane. "
                      "Expanding it removes the holes beneath these features and creates a continuous path with a better finish for printing on top. "
                      "The expansion is applied to the original top surface, before any other processing such as bridging or overhang detection.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -2717,7 +3314,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Using “Top surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
                      "This can cause contraction marks (such as the hull line) on the outer walls.\n"
                      "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;
@@ -2747,7 +3344,7 @@ void PrintConfigDef::init_fff_params()
                      "Useful for cases where a bottom surface is interrupted by the part it rests on, such as a plate printed over posts. "
                      "Expanding it lets the bottom or bridge infill run across the posts as one continuous layer, anchored on them.\n"
                      "A bottom surface never grows into a top surface.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0));
@@ -2758,7 +3355,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Using “Bottom surface expansion” may cause a surface that did not previously touch the model's outer walls to now do so.\n"
                      "This can cause contraction marks on the outer walls.\n"
                      "By adding a small margin, this contraction will not occur directly on the walls, thereby preventing a visible mark.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 10;
     def->mode = comAdvanced;
@@ -2796,7 +3393,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Density of the bottom surface layer. "
                      "Intended for aesthetic or functional purposes, not to fix issues such as over-extrusion.\n"
                      "WARNING: Lowering this value may negatively affect bed adhesion.");
-    def->sidetext = ("%");
+    def->sidetext = "%";
     def->min      = 10;
     def->max      = 100;
     def->set_default_value(new ConfigOptionPercent(100));
@@ -2805,7 +3402,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface fill order");
     def->category = L("Strength");
     def->tooltip = L("Direction in which top surfaces are filled when using a center-based pattern "
-                     "(Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
+                     "(Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
                      "Outward starts at the center of the surface, so any excess material is pushed "
                      "towards the edge where it is least visible. Inward starts at the edge and ends "
                      "with the tight curves at the center.\n"
@@ -2824,7 +3421,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Bottom surface fill order");
     def->category = L("Strength");
     def->tooltip = L("Direction in which bottom surfaces are filled when using a center-based pattern "
-                     "(Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
+                     "(Concentric, Contour Concentric, Spiral Inset, Archimedean Chords, Octagram Spiral).\n"
                      "Inward starts each surface with the wider outer curves, which improves first layer "
                      "adhesion on build plates where the tight curves at the center may not stick. "
                      "Outward starts at the center, pushing any excess material towards the edge.\n"
@@ -2835,10 +3432,117 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
 
+    def = this->add("top_surface_global_fill", coBool);
+    def->label = L("Top surface global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each top surface in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other. This avoids a visible line where those areas meet, but the extra travel "
+                     "takes longer.\n"
+                     "Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, "
+                     "Archimedean Chords and Octagram Spiral patterns. The Outward and Inward fill orders already print this way.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("bottom_surface_global_fill", coBool);
+    def->label = L("Bottom surface global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each bottom surface in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other. This avoids a visible line where those areas meet, but the extra travel "
+                     "takes longer.\n"
+                     "Available for the Monotonic line, Rectilinear, Aligned Rectilinear, Contour Concentric, "
+                     "Archimedean Chords and Octagram Spiral patterns. The Outward and Inward fill orders already print this way.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    auto def_bridge_pattern = def = this->add("bridge_pattern", coEnum);
+    def->label = L("External bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of external bridges.\n\n"
+                     "- Auto: Rectilinear between supports, and Wave where the bridge is held from one side only, such as a ledge. "
+                     "With supports enabled, Rectilinear everywhere.\n"
+                     "- Rectilinear: Straight lines from support to support, in the bridge direction.\n"
+                     "- One-way Rectilinear: The same lines, each printed on its own and all starting on the same side, so each one has "
+                     "time to cool before the next. The extra travel takes longer.\n"
+                     "- Contour Concentric: Loops that follow the outer edge of the bridge, interrupted at its holes.\n"
+                     "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n"
+                     "- Wave: Lines that spread like waves from where the bridge rests on the layer below. They can also reach out into "
+                     "the air from one side, so an overhang may need no support. The walls are printed after them.\n"
+                     "- Wave Zig Zag: The same lines, joined at their ends.\n\n"
+                     "The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with "
+                     "walls all around, such as round ones.\n\n"
+                     "Waves need time to cool: use a very low wave bridge speed and full cooling. With Thick wave bridges, their lines "
+                     "are round and thicker than the layer, whatever Thick external bridges says.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("rectilinear");
+    def->enum_values.push_back("onewayrectilinear");
+    def->enum_values.push_back("contourconcentric");
+    def->enum_values.push_back("spiralinset");
+    def->enum_values.push_back("wave");
+    def->enum_values.push_back("wavezigzag");
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Rectilinear"));
+    def->enum_labels.push_back(L("One-way Rectilinear"));
+    def->enum_labels.push_back(L("Contour Concentric"));
+    def->enum_labels.push_back(L("Spiral Inset"));
+    def->enum_labels.push_back(L("Wave"));
+    def->enum_labels.push_back(L("Wave Zig Zag"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    def = this->add("cantilever_bridge_pattern", coEnum);
+    def->aliases = { "one_sided_bridge_pattern" };
+    def->label = L("Cantilever bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of the external cantilever bridges where lines from support to support would end in the air: ledges "
+                     "held from one side, caps on posts held in the middle, and bridges with holes that nothing holds.\n"
+                     "By default, it is the same as the external bridge pattern. Auto uses Wave without supports and the external bridge "
+                     "pattern with supports enabled. Wave always uses Wave. The other patterns are those of the external bridge pattern.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values = def_bridge_pattern->enum_values;
+    def->enum_labels = def_bridge_pattern->enum_labels;
+    def->enum_values.insert(def->enum_values.begin(), "same");
+    def->enum_labels.insert(def->enum_labels.begin(), L("Same as external bridge pattern"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipSame));
+
+    def = this->add("bridge_fill_order", coEnum);
+    def->label = L("External bridge fill order");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which external bridges are filled with the Contour Concentric and Spiral Inset patterns.\n"
+                     "Inward starts at the edge, for bridges held by the walls around them. Outward starts at the center, "
+                     "for those held in the middle, such as a cap on a post.\n"
+                     "Default is Inward.");
+    def->enum_keys_map = &ConfigOptionEnum<SurfaceFillOrder>::get_enum_values();
+    def->enum_values = def_top_fill_order->enum_values;
+    def->enum_labels = def_top_fill_order->enum_labels;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
+
+    def = this->add("bridge_global_fill", coBool);
+    def->label = L("External bridge global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each external bridge in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other, so every line is printed next to the one before it. The extra travel "
+                     "takes longer.\n"
+                     "Available for the Rectilinear pattern. One-way Rectilinear and Contour Concentric already print this way, and Spiral Inset "
+                     "goes around the holes.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("thick_wave_bridges", coBool);
+    def->label = L("Thick wave bridges");
+    def->category = L("Quality");
+    def->tooltip = L("If enabled, waves are round lines thicker than the layer, laid closer than they are wide so that each one melts "
+                     "into the one before it, as in the wave overhang research.\n"
+                     "If disabled, waves use the same lines as the other external bridges, which follow Thick external bridges.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
 	def                = this->add("internal_solid_infill_pattern", coEnum);
     def->label         = L("Internal solid infill pattern");
     def->category      = L("Strength");
-    def->tooltip       = L("Line pattern of internal solid infill. if the detect narrow internal solid infill be enabled, the concentric pattern will be used for the small area.");
+    def->tooltip       = L("Line pattern of internal solid infill. If the detect narrow internal solid infill is enabled, the concentric pattern will be used for small areas.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values   = def_top_fill_pattern->enum_values;
     def->enum_labels   = def_top_fill_pattern->enum_labels;
@@ -2848,7 +3552,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Outer wall");
     def->category = L("Quality");
     def->tooltip = L("Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -2870,9 +3574,9 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Small perimeters");
     def->category = L("Speed");
     def->tooltip = L("This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold "
-                   "(usually holes). If expressed as percentage (for example: 80%) it will be calculated "
+                   "(usually holes). If expressed as a percentage (for example: 80%) it will be calculated "
                    "on the outer wall speed setting above.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "outer_wall_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -2882,7 +3586,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_perimeter_threshold", coFloats);
     def->label = L("Small perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small perimeter length. Default threshold is 0mm.");
+    def->tooltip = L("Sets which walls count as small perimeters. A closed wall loop is printed at the "
+                     "\"Small perimeters\" speed when it is no longer than the circumference of a circle of this "
+                     "radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. "
+                     "Set to 0 to disable.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -2893,9 +3600,11 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Small support perimeters");
     def->category = L("Speed");
     def->tooltip = L("Same as \"Small perimeters\", but for supports. "
-                    "This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. "
+                    "This separate setting is used for support and support interface extrusions that the "
+                    "\"Small support perimeters threshold\" counts as small, so with that threshold at 0, the "
+                    "default, it has no effect. "
                     "If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "support_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -2904,7 +3613,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_support_perimeter_threshold", coFloats);
     def->label = L("Small support perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small support perimeter length. The default threshold is 0mm.");
+    def->tooltip = L("Sets which support lines count as small. A support line or loop is printed at the "
+                     "\"Small support perimeters\" speed when it is no longer than the circumference of a circle of "
+                     "this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. "
+                     "Set to 0 to disable.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3083,7 +3795,7 @@ void PrintConfigDef::init_fff_params()
                      "This option requires a minimum of 3 walls to be effective as it prints the internal walls from the 3rd perimeter onwards first, "
                      "then the external perimeter and, finally, the first internal perimeter. "
                      "This option is recommended over the Outer/Inner option in most cases.\n\n"
-                     "Use Outer/Inner for the same external wall quality and dimensional accuracy benefits of Inner/Outer/Inner option. "
+                     "Use Outer/Inner for the same external wall quality and dimensional accuracy benefits of the Inner/Outer/Inner option. "
                      "However, the Z seams will appear less consistent as the first extrusion of a new layer starts on a visible surface.");
     def->enum_keys_map = &ConfigOptionEnum<WallSequence>::get_enum_values();
     def->enum_values.push_back("inner wall/outer wall");
@@ -3097,15 +3809,22 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("is_infill_first",coBool);
     def->label    = L("Print infill first");
-    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.");
+    def->tooltip  = L("Order of wall/infill. When the tickbox is unchecked the walls are printed first, which works best in most cases.\n\nPrinting infill first may help with extreme overhangs as the walls have the neighbouring infill to adhere to. However, the infill will slightly push out the printed walls where it is attached to them, resulting in a worse external surface finish. It can also cause the infill to shine through the external surfaces of the part.\n\nThe first layer still prints its walls first, for bed adhesion, unless \"Print infill first on first layer\" is enabled.");
     def->category = L("Quality");
     def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool{false});
+
+    def = this->add("first_layer_infill_first", coBool);
+    def->label    = L("Print infill first on first layer");
+    def->tooltip  = L("Also print the infill before the walls on the first layer. When unchecked, the first layer always prints its walls first, which helps them stick to the bed.");
+    def->category = L("Quality");
+    def->mode     = comExpert;
     def->set_default_value(new ConfigOptionBool{false});
 
     def = this->add("wall_direction", coEnum);
     def->label = L("Wall loop direction");
     def->category = L("Quality");
-    def->tooltip = L("The direction which the contour wall loops are extruded when looking down from the top.\nHoles are printed in the opposite direction to the contour to maintain alignment with layers whose contour polygons are incomplete and change direction, also partially forming the contour of a hole.\n\nThis option will be disabled if spiral vase mode is enabled.");
+    def->tooltip = L("The direction in which the contour wall loops are extruded when looking down from the top.\nHoles are printed in the opposite direction to the contour to maintain alignment with layers whose contour polygons are incomplete and change direction, also partially forming the contour of a hole.\n\nThis option will be disabled if spiral vase mode is enabled.");
     def->enum_keys_map = &ConfigOptionEnum<WallDirection>::get_enum_values();
     def->enum_values.push_back("ccw");
     def->enum_values.push_back("cw");
@@ -3133,7 +3852,7 @@ void PrintConfigDef::init_fff_params()
     // the BambuStudio import; without a definition here it was parsed as an unknown key and dropped.
     def = this->add("extruder_clearance_dist_to_rod", coFloat);
     def->label = L("Distance to rod");
-    def->tooltip = L("Horizontal distance of the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing.");
+    def->tooltip = L("Horizontal distance from the nozzle tip to the rod's farther edge. Used for collision avoidance in by-object printing.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3158,7 +3877,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("extruder_clearance_radius", coFloat);
     def->label = L("Radius");
-    def->tooltip = L("Clearance radius around extruder: used for collision avoidance in by-object printing.");
+    def->tooltip = L("Clearance radius around the extruder: used for collision avoidance in by-object printing.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3166,7 +3885,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("nozzle_height", coFloat);
     def->label = L("Nozzle height");
-    def->tooltip = L("The height of nozzle tip.");
+    def->tooltip = L("The height of the nozzle tip.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comDevelop;
@@ -3221,7 +3940,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("extruder_colour", coStrings);
     def->label = L("Extruder Color");
-    def->tooltip = L("Only used as a visual help on UI.");
+    def->tooltip = L("Only used as a visual help in the UI.");
     def->gui_type = ConfigOptionDef::GUIType::color;
     // Empty string means no color assigned yet.
     def->mode = comAdvanced;
@@ -3239,7 +3958,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_flow_ratio", coFloats);
     def->label = L("Flow ratio");
-    def->tooltip = L("The material may have volumetric change after switching between molten and crystalline states. "
+    def->tooltip = L("The material may have a volumetric change after switching between molten and crystalline states. "
                      "This setting changes all extrusion flow of this filament in G-code proportionally. "
                      "The recommended value range is between 0.95 and 1.05. "
                      "You may be able to tune this value to get a nice flat surface if there is slight overflow or underflow.");
@@ -3252,7 +3971,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("print_flow_ratio", coFloat);
     def->label = L("Flow ratio");
     def->category = L("Quality");
-    def->tooltip = L("The material may have volumetric change after switching between molten and crystalline states. "
+    def->tooltip = L("The material may have a volumetric change after switching between molten and crystalline states. "
                      "This setting changes all extrusion flow of this filament in G-code proportionally. "
                      "The recommended value range is between 0.95 and 1.05. "
                      "You may be able to tune this value to get a nice flat surface if there is slight overflow or underflow."
@@ -3264,7 +3983,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("enable_pressure_advance", coBools);
     def->label = L("Enable pressure advance");
-    def->tooltip = L("Enable pressure advance, auto calibration result will be overwritten once enabled.");
+    def->tooltip = L("Enable pressure advance. Auto calibration result will be overwritten once enabled.");
     def->set_default_value(new ConfigOptionBools{ false });
 
     def = this->add("pressure_advance", coFloats);
@@ -3300,10 +4019,10 @@ void PrintConfigDef::init_fff_params()
                      "How to calibrate:\n"
                      "1. Run the pressure advance test for at least 3 speeds per acceleration value. It is recommended that the test is run "
                      "for at least the speed of the external perimeters, the speed of the internal perimeters and the fastest feature "
-                     "print speed in your profile (usually its the sparse or solid infill). Then run them for the same speeds for the slowest and fastest print accelerations, "
+                     "print speed in your profile (usually it's the sparse or solid infill). Then run them for the same speeds for the slowest and fastest print accelerations, "
                      "and no faster than the recommended maximum acceleration as given by the Klipper input shaper\n"
                      "2. Take note of the optimal PA value for each volumetric flow speed and acceleration. You can find the flow number by selecting "
-                     "flow from the color scheme drop down and move the horizontal slider over the PA pattern lines. The number should be visible "
+                     "flow from the color scheme drop down and moving the horizontal slider over the PA pattern lines. The number should be visible "
                      "at the bottom of the page. The ideal PA value should be decreasing the higher the volumetric flow is. "
                      "If it is not, confirm that your extruder is functioning correctly. The slower and with less acceleration you print, "
                      "the larger the range of acceptable PA values. If no difference is visible, use the PA value from the faster test\n"
@@ -3338,7 +4057,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Default");
     def->category = L("Quality");
     def->tooltip = L("Default line width if other line widths are set to 0. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -3348,7 +4067,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("reduce_fan_stop_start_freq", coBools);
     def->label = L("Keep fan always on");
-    def->tooltip = L("Enabling this setting means that part cooling fan will never stop entirely and will instead run at least at minimum speed to reduce the frequency of starting and stopping.");
+    def->tooltip = L("Enabling this setting means that the part cooling fan will never stop entirely and will instead run at least at minimum speed to reduce the frequency of starting and stopping.");
     def->set_default_value(new ConfigOptionBools { false });
 
     def = this->add("dont_slow_down_outer_wall", coBools);
@@ -3379,7 +4098,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_colour", coStrings);
     def->label = L("Color");
-    def->tooltip = L("Only used as a visual help on UI.");
+    def->tooltip = L("Only used as a visual help in the UI.");
     def->gui_type = ConfigOptionDef::GUIType::color;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionStrings{ "#F2754E" });
@@ -3506,7 +4225,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_max_volumetric_speed", coFloats);
     def->label = L("Max volumetric speed");
-    def->tooltip = L("This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of too high and unreasonable speed setting. This value cannot be zero.");
+    def->tooltip = L("This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of a too high and unreasonable speed setting. This value cannot be zero.");
     def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3525,7 +4244,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("machine_load_filament_time", coFloat);
     def->label = L("Filament load time");
-    def->tooltip = L("Time to load new filament when switch filament. It's usually applicable for single-extruder multi-material machines. "
+    def->tooltip = L("Time to load new filament when switching filament. It's usually applicable for single-extruder multi-material machines. "
                      "For tool changers or multi-tool machines, it's typically 0. For statistics only.");
     def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min = 0;
@@ -3534,7 +4253,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("machine_unload_filament_time", coFloat);
     def->label = L("Filament unload time");
-    def->tooltip = L("Time to unload old filament when switch filament. It's usually applicable for single-extruder multi-material machines. "
+    def->tooltip = L("Time to unload old filament when switching filament. It's usually applicable for single-extruder multi-material machines. "
                      "For tool changers or multi-tool machines, it's typically 0. For statistics only.");
     def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min = 0;
@@ -3588,7 +4307,7 @@ void PrintConfigDef::init_fff_params()
         pellet_flow_coefficient is basically a measure of the packing density of a particular pellet.
         Shape, material and density of an individual pellet will determine the packing density and
         the only thing that matters for 3d printing is how much of that pellet material is extruded by 
-        one turn of whatever feeding mehcanism/gear your printer uses. You can emperically derive that
+        one turn of whatever feeding mechanism/gear your printer uses. You can empirically derive that
         for your own pellets for a particular printer model.
 
         We are translating the pellet_flow_coefficient into filament_diameter so that everything works just like it 
@@ -3664,7 +4383,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_loading_speed_start", coFloats);
     def->label = L("Loading speed at the start");
-    def->tooltip = L("Speed used at the very beginning of loading phase.");
+    def->tooltip = L("Speed used at the very beginning of the loading phase.");
     def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3672,7 +4391,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_unloading_speed", coFloats);
     def->label = L("Unloading speed");
-    def->tooltip = L("Speed used for unloading the filament on the wipe tower (does not affect initial part of unloading just after ramming).");
+    def->tooltip = L("Speed used for unloading the filament on the wipe tower (does not affect the initial part of unloading just after ramming).");
     def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -3699,7 +4418,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filament_cooling_moves", coInts);
     def->label = L("Number of cooling moves");
     def->tooltip = L("Filament is cooled by being moved back and forth in the "
-                   "cooling tubes. Specify desired number of these moves.");
+                   "cooling tubes. Specify the desired number of these moves.");
     def->min = 0;
     def->max = 20;
     def->mode = comAdvanced;
@@ -3714,7 +4433,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_stamping_distance", coFloats);
     def->label = L("Stamping distance measured from the center of the cooling tube");
-    def->tooltip = L("If set to non-zero value, filament is moved toward the nozzle between the individual cooling moves (\"stamping\"). "
+    def->tooltip = L("If set to a non-zero value, filament is moved toward the nozzle between the individual cooling moves (\"stamping\"). "
                      "This option configures how long this movement should be before the filament is retracted again.");
     def->min = 0;
     def->mode = comAdvanced;
@@ -3804,7 +4523,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_multitool_ramming", coBools);
     def->label = L("Enable ramming for multi-tool setups");
-    def->tooltip = L("Perform ramming when using multi-tool printer (i.e. when the 'Single Extruder Multimaterial' in Printer Settings is unchecked). "
+    def->tooltip = L("Perform ramming when using a multi-tool printer (i.e. when the 'Single Extruder Multimaterial' in Printer Settings is unchecked). "
                      "When checked, a small amount of filament is rapidly extruded on the wipe tower just before the tool change. "
                      "This option is only used when the wipe tower is enabled.");
     def->mode = comAdvanced;
@@ -3930,7 +4649,7 @@ void PrintConfigDef::init_fff_params()
     // 1 bit: can support in right extruder
     def          = this->add("filament_printable", coInts);
     def->label   = L("Filament printable");
-    def->tooltip = L("The filament is printable in extruder.");
+    def->tooltip = L("The filament is printable in the extruder.");
     def->mode    = comDevelop;
     def->set_default_value(new ConfigOptionInts{3});
 
@@ -3954,6 +4673,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInts{ 100 });
 
+    // Per-filament safe hotend temperature for fin extrusion on hotend-rack printers (H3C).
+    // Read by the machine G-code templates as {fins_extrude_safe_temp[...]}. Ported from BambuStudio.
+    def = this->add("fins_extrude_safe_temp", coInts);
+    def->label = L("Fin extrude safe temperature");
+    def->tooltip = L("Safe hotend temperature for fin extrusion. 0 means disabled. Accessible in custom G-code via fins_extrude_safe_temp.");
+    def->sidetext = L(u8"\u2103" /* °C */);	// degrees Celsius, CIS languages need translation
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->max = 350;
+    def->set_default_value(new ConfigOptionInts{ 0 });
+
     def = this->add("filament_cost", coFloats);
     def->label = L("Price");
     def->tooltip = L("Filament price, for statistical purposes only.");
@@ -3969,6 +4699,13 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("filament_ids", coStrings);
     def->set_default_value(new ConfigOptionStrings());
+    def->cli = ConfigOptionDef::nocli;
+
+    // Project only: per variable-length filament option, the number of values each filament owns.
+    def = this->add("filament_dev_value_count", coStrings);
+    def->label = "Filament device value count";
+    def->tooltip = "Filament device value count";
+    def->set_default_value(new ConfigOptionStrings {});
     def->cli = ConfigOptionDef::nocli;
 
     def = this->add("filament_vendor", coStrings);
@@ -3991,7 +4728,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("solid_infill_direction", coFloat);
     def->label = L("Solid infill direction");
     def->category = L("Strength");
-    def->tooltip = L("Angle for solid infill pattern, which controls the start or main direction of line.");
+    def->tooltip = L("Angle for solid infill pattern, which controls the start or main direction of lines.");
     def->sidetext = u8"°";	// degrees, don't need translation
     def->min = 0;
     def->max = 360;
@@ -4049,7 +4786,7 @@ void PrintConfigDef::init_fff_params()
     def             = this->add("fill_multiline", coInt);
     def->label      = L("Fill Multiline");
     def->category   = L("Strength");
-    def->tooltip    = L("Using multiple lines for the infill pattern, if supported by infill pattern.");
+    def->tooltip    = L("Using multiple lines for the infill pattern, if supported by the infill pattern.");
     def->min = 1;
     def->max = 10; // Maximum number of lines for infill pattern
     def->set_default_value(new ConfigOptionInt(1));
@@ -4179,9 +4916,9 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("lateral-honeycomb");
     def->enum_values.push_back("lateral-lattice");
     def->enum_values.push_back("crosshatch");
+    def->enum_values.push_back("gyroid");
     def->enum_values.push_back("tpmsd");
     def->enum_values.push_back("tpmsfk");
-    def->enum_values.push_back("gyroid");
     def->enum_values.push_back("concentric");
     def->enum_values.push_back("hilbertcurve");
     def->enum_values.push_back("archimedeanchords");
@@ -4205,9 +4942,9 @@ void PrintConfigDef::init_fff_params()
     def->enum_labels.push_back(L("Lateral Honeycomb"));
     def->enum_labels.push_back(L("Lateral Lattice"));
     def->enum_labels.push_back(L("Cross Hatch"));
+    def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("TPMS-D"));
     def->enum_labels.push_back(L("TPMS-FK"));
-    def->enum_labels.push_back(L("Gyroid"));
     def->enum_labels.push_back(L("Concentric"));
     def->enum_labels.push_back(L("Hilbert Curve"));
     def->enum_labels.push_back(L("Archimedean Chords"));
@@ -4259,7 +4996,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of sparse infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "default_acceleration";
@@ -4270,7 +5007,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Internal solid infill");
     def->category = L("Speed");
     def->tooltip = L("Acceleration of internal solid infill. If the value is expressed as a percentage (e.g. 100%), it will be calculated based on the default acceleration.");
-    def->sidetext = L(u8"mm/s² or %");
+    def->sidetext = L(u8"mm/s² or %");	// millimeters per second per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "default_acceleration";
@@ -4389,7 +5126,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("initial_layer_travel_jerk", coFloatsOrPercents);
     def->label = L("First layer travel");
     def->tooltip = L("Travel jerk of first layer.\nThe percentage value is relative to Travel Jerk.");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->ratio_over = "travel_jerk";
@@ -4400,7 +5137,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer");
     def->category = L("Quality");
     def->tooltip = L("Line width of the first layer. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -4446,7 +5183,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("First layer travel speed");
     def->tooltip = L("Travel speed of the first layer.");
     def->category = L("Speed");
-    def->sidetext = L("mm/s or %");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "travel_speed";
     def->min = 1;
     def->mode = comAdvanced;
@@ -4542,7 +5279,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Ironing flow");
     def->category = L("Quality");
     def->tooltip = L("Filament-specific override for ironing flow. This allows you to customize the ironing flow "
-                     "for each filament type. Too high value results in overextrusion on the surface.");
+                     "for each filament type. Too high a value results in overextrusion on the surface.");
     def->sidetext = "%";
     def->min = 0;
     def->max = 100;
@@ -4637,15 +5374,15 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Others");
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Fuzzy skin generation mode. Works only with Arachne!\n"
-                     "Displacement: Сlassic mode when the pattern is formed by shifting the nozzle sideways from the original path.\n"
-                     "Extrusion: The mode when the pattern formed by the amount of extruded plastic. "
+                     "Displacement: Classic mode when the pattern is formed by shifting the nozzle sideways from the original path.\n"
+                     "Extrusion: The mode when the pattern is formed by the amount of extruded plastic. "
                      "This is the fast and straight algorithm without unnecessary nozzle shake that gives a smooth pattern. "
-                     "But it is more useful for forming loose walls in the entire they array.\n"
-                     "Combined: Joint mode [Displacement] + [Extrusion]. The appearance of the walls is similar to [Displacement] Mode, but it leaves no pores between the perimeters.\n\n"
-                     "Attention! The [Extrusion] and [Combined] modes works only the fuzzy_skin_thickness parameter not more than the thickness of printed loop. "
+                     "But it is more useful for forming loose walls in their entire array.\n"
+                     "Combined: Joint mode [Displacement] + [Extrusion]. The appearance of the walls is similar to [Displacement] mode, but it leaves no pores between the perimeters.\n\n"
+                     "Attention! The [Extrusion] and [Combined] modes work only if the fuzzy_skin_thickness parameter is not more than the thickness of the printed loop. "
                      "At the same time, the width of the extrusion for a particular layer should also not be below a certain level. "
-                     "It is usually equal 15-25% of a layer height. Therefore, the maximum fuzzy skin thickness with a perimeter width of 0.4 mm and a layer height of 0.2 mm will be 0.4-(0.2*0.25)=±0.35mm! "
-                     "If you enter a higher parameter than this, the error Flow::spacing() will displayed, and the model will not be sliced. You can choose this number until this error is repeated." );
+                     "It is usually equal to 15-25% of a layer height. Therefore, the maximum fuzzy skin thickness with a perimeter width of 0.4 mm and a layer height of 0.2 mm will be 0.4-(0.2*0.25)=±0.35mm! "
+                     "If you enter a higher parameter than this, the error Flow::spacing() will be displayed, and the model will not be sliced. You can choose this number until this error is repeated." );
     def->enum_keys_map = &ConfigOptionEnum<FuzzySkinMode>::get_enum_values();
     def->enum_values.push_back("displacement");
     def->enum_values.push_back("extrusion");
@@ -4662,9 +5399,9 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Noise type to use for fuzzy skin generation:\n"
                      "Classic: Classic uniform random noise.\n"
                      "Perlin: Perlin noise, which gives a more consistent texture.\n"
-                     "Billow: Similar to perlin noise, but clumpier.\n"
+                     "Billow: Similar to Perlin noise, but clumpier.\n"
                      "Ridged Multifractal: Ridged noise with sharp, jagged features. Creates marble-like textures.\n"
-                     "Voronoi: Divides the surface into voronoi cells, and displaces each one by a random amount. Creates a patchwork texture.\n"
+                     "Voronoi: Divides the surface into Voronoi cells, and displaces each one by a random amount. Creates a patchwork texture.\n"
                      "Ripple: Uniform ripple pattern that ripples left and right of the original path. Repeating pattern, woven appearance.");
     def->enum_keys_map = &ConfigOptionEnum<NoiseType>::get_enum_values();
     def->enum_values.push_back("classic");
@@ -4746,7 +5483,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("filter_out_gap_fill", coFloat);
     def->label = L("Filter out tiny gaps");
     def->category = L("Layers and Perimeters");
-    def->tooltip = L("Don't print gap fill with a length is smaller than the threshold specified (in mm). This setting applies to top, "
+    def->tooltip = L("Don't print gap fill with a length smaller than the threshold specified (in mm). This setting applies to top, "
                      "bottom and solid infill and, if using the classic perimeter generator, to wall gap fill.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;
@@ -4795,7 +5532,7 @@ void PrintConfigDef::init_fff_params()
     // BBS
     def = this->add("gcode_add_line_number", coBool);
     def->label = L("Add line number");
-    def->tooltip = L("Enable this to add line number(Nx) at the beginning of each G-code line.");
+    def->tooltip = L("Enable this to add line number (Nx) at the beginning of each G-code line.");
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(0));
 
@@ -4880,8 +5617,15 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("auxiliary_fan", coBool);
     def->label = L("Auxiliary part cooling fan");
-    def->tooltip = L("Enable this option if machine has auxiliary part cooling fan.\nG-code command: M106 P2 S(0-255).");
+    def->tooltip = L("Enable this option if the machine has an auxiliary part cooling fan.\nG-code command: M106 P2 S(0-255).");
     def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    // The P3C has a second auxiliary fan, fan 10, that has to run with the auxiliary fan.
+    def = this->add("sync_auxiliary_fan_to_second_fan", coBool);
+    def->label = L("Sync auxiliary fan to second fan");
+    def->tooltip = L("Enable this if the printer has a second auxiliary part cooling fan that should use the same speed as the auxiliary fan.\nG-code command: M106 P10 S(0-255).");
+    def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("fan_direction", coEnum);
@@ -4920,7 +5664,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("fan_kickstart", coFloat);
     def->label = L("Fan kick-start time");
-    def->tooltip = L("Emit a max fan speed command for this amount of seconds before reducing to target speed to kick-start the cooling fan."
+    def->tooltip = L("Emit a max fan speed command for this number of seconds before reducing to target speed to kick-start the cooling fan."
                     "\nThis is useful for fans where a low PWM/power may be insufficient to get the fan started spinning from a stop, or to "
                     "get the fan up to speed faster."
                     "\nSet to 0 to deactivate.");
@@ -4963,14 +5707,14 @@ void PrintConfigDef::init_fff_params()
     // Orca: may remove this option later
     def =this->add("support_chamber_temp_control",coBool);
     def->label=L("Support controlling chamber temperature");
-    def->tooltip=L("This option is enabled if the machine supports controlling the chamber temperature\nG-code command: M141 S(0-255)");
+    def->tooltip=L("This option is enabled if the machine supports controlling the chamber temperature.\nG-code command: M141 S(0-255)");
     def->mode=comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
     def->readonly=false;
 
     def =this->add("support_air_filtration",coBool);
     def->label=L("Support air filtration");
-    def->tooltip=L("Enable this if the printer supports air filtration\nG-code command: M106 P3 S(0-255)");
+    def->tooltip=L("Enable this if the printer supports air filtration.\nG-code command: M106 P3 S(0-255)");
     def->mode=comDevelop;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -5050,7 +5794,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("exclude_object", coBool);
     def->label = L("Exclude objects");
-    def->tooltip = L("Enable this option to add EXCLUDE OBJECT command in G-code.");
+    def->tooltip = L("Enable this option to add the EXCLUDE OBJECT command in G-code.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -5059,11 +5803,17 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Maximum deviation of the object outline written to EXCLUDE_OBJECT_DEFINE from the "
                      "original outline. Larger values give fewer points, which helps firmware that stalls "
                      "while parsing G-code with many objects. 0 keeps every point.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 5;
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionFloat(0.1));
+
+    def = this->add("gcode_overhangs", coBool);
+    def->label = L("Overhang metadata");
+    def->tooltip = L("Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("gcode_comments", coBool);
     def->label = L("Verbose G-code");
@@ -5136,7 +5886,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip  = L("The remaining part of the model contour after removing a certain depth from the surface is called the skeleton. "
                       "This parameter is used to adjust the density of this section. "
                       "When two regions have the same sparse infill settings but different skeleton densities, their skeleton areas will develop overlapping sections. "
-                      "Default is as same as infill density.");
+                      "Default is the same as infill density.");
     def->sidetext = "%";
     def->min      = 0;
     def->max      = 100;
@@ -5149,7 +5899,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip  = L("The portion of the model's outer surface within a certain depth range is called the skin. "
                       "This parameter is used to adjust the density of this section. "
                       "When two regions have the same sparse infill settings but different skin densities, this area will not be split into two separate regions. "
-                      "Default is as same as infill density.");
+                      "Default is the same as infill density.");
     def->sidetext = "%";
     def->min  = 0;
     def->max  = 100;
@@ -5217,10 +5967,10 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->tooltip = L("Maximum layer height for the combined sparse infill.\n\n"
                      "Set it to 0 or 100% to use the nozzle diameter (for maximum reduction in print time) or a value of ~80% to maximize sparse infill strength.\n\n"
-                     "The number of layers over which infill is combined is derived by dividing this value with the layer height and rounded down to the nearest decimal.\n\n"
-                     "Use either absolute mm values (eg. 0.32mm for a 0.4mm nozzle) or % values (eg 80%). This value must not be larger "
+                     "The number of layers over which infill is combined is derived by dividing this value by the layer height and rounded down to the nearest integer.\n\n"
+                     "Use either absolute mm values (e.g. 0.32mm for a 0.4mm nozzle) or % values (e.g. 80%). This value must not be larger "
                      "than the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(100., true));
@@ -5311,12 +6061,12 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill anchor length");
     def->category = L("Strength");
     def->tooltip = L("Connect an infill line to an internal perimeter with a short segment of an additional perimeter. "
-                     "If expressed as percentage (example: 15%) it is calculated over infill extrusion width. "
+                     "If expressed as a percentage (example: 15%) it is calculated over infill extrusion width. "
                      "Orca Slicer tries to connect two close infill lines to a short perimeter segment. If no such perimeter segment "
                      "shorter than infill_anchor_max is found, the infill line is connected to a perimeter segment at just one side "
                      "and the length of the perimeter segment taken is limited to this parameter, but no longer than anchor_length_max.\n"
                      "Set this parameter to zero to disable anchoring perimeters connected to a single infill line.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "sparse_infill_line_width";
     def->max_literal = 1000;
     def->gui_type = ConfigOptionDef::GUIType::f_enum_open;
@@ -5339,7 +6089,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Maximum length of the infill anchor");
     def->category = L("Strength");
     def->tooltip = L("Connect an infill line to an internal perimeter with a short segment of an additional perimeter. "
-                     "If expressed as percentage (example: 15%) it is calculated over infill extrusion width. "
+                     "If expressed as a percentage (example: 15%) it is calculated over infill extrusion width. "
                      "Orca Slicer tries to connect two close infill lines to a short perimeter segment. If no such perimeter segment "
                      "shorter than this parameter is found, the infill line is connected to a perimeter segment at just one side "
                      "and the length of the perimeter segment taken is limited to infill_anchor, but no longer than this parameter.\n"
@@ -5371,7 +6121,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Sparse infill");
     def->category = L("Quality");
     def->tooltip = L("Line width of internal sparse infill. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -5393,7 +6143,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top/Bottom solid infill/wall overlap");
     def->category = L("Strength");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Top solid infill area is enlarged slightly to overlap with wall for better bonding "
+    def->tooltip = L("Top solid infill area is enlarged slightly to overlap with walls for better bonding "
                      "and to minimize the appearance of pinholes where the top infill meets the walls. "
                      "A value of 25-30% is a good starting point, minimizing the appearance of pinholes. "
                      "The percentage value is relative to the inner wall line width.");
@@ -5437,7 +6187,8 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("mmu_segmented_region_max_width", coFloat);
     def->label    = L("Maximum width of a segmented region");
-    def->tooltip  = L("Maximum width of a segmented region. A value of 0 disables this feature.");
+    def->tooltip  = L("How far the color painted on a side surface reaches into the model, measured from the outer surface. "
+                      "Set to 0 to let the color reach the middle of the model.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min      = 0;
     def->category = L("Advanced");
@@ -5483,7 +6234,7 @@ void PrintConfigDef::init_fff_params()
 
     def           = this->add("interlocking_beam_layer_count", coInt);
     def->label    = L("Interlocking beam layers");
-    def->tooltip  = L("The height of the beams of the interlocking structure, measured in number of layers. Less layers is stronger, but more prone to defects.");
+    def->tooltip  = L("The height of the beams of the interlocking structure, measured in number of layers. Fewer layers is stronger, but more prone to defects.");
     def->min      = 1;
     def->category = L("Advanced");
     def->mode     = comAdvanced;
@@ -5513,7 +6264,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("ironing_type", coEnum);
     def->label = L("Ironing type");
     def->category = L("Quality");
-    def->tooltip = L("Ironing uses a small flow to print at the same height of a surface to make flat surfaces smoother. This setting controls which layers are being ironed.");
+    def->tooltip = L("Ironing uses a small flow to print at the same height as a surface to make flat surfaces smoother. This setting controls which layers are being ironed.");
     def->enum_keys_map = &ConfigOptionEnum<IroningType>::get_enum_values();
     def->enum_values.push_back("no ironing");
     def->enum_values.push_back("top");
@@ -5670,14 +6421,14 @@ void PrintConfigDef::init_fff_params()
     def = this->add("emit_machine_limits_to_gcode", coBool);
     def->label = L("Emit limits to G-code");
     def->category = L("Machine limits");
-    def->tooltip = L("If enabled, the machine limits will be emitted to G-code file.\nThis option will be ignored if the G-code flavor is "
+    def->tooltip = L("If enabled, the machine limits will be emitted to the G-code file.\nThis option will be ignored if the G-code flavor is "
         "set to Klipper.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("machine_pause_gcode", coString);
     def->label = L("Pause G-code");
-    def->tooltip = L("This G-code will be used as a code for the pause print. Users can insert pause G-code in the G-code viewer.");
+    def->tooltip = L("This G-code will be used as a code for the print pause. Users can insert pause G-code in the G-code viewer.");
     def->multiline = true;
     def->full_width = true;
     def->height = 12;
@@ -5701,17 +6452,19 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("small_area_infill_flow_compensation_model", coStrings);
+    def->gui_type = ConfigOptionDef::GUIType::curve;
     def->label = L("Flow Compensation Model");
     def->tooltip = L(
         "Flow Compensation Model, used to adjust the flow for small infill "
-        "areas. The model is expressed as a comma separated pair of values for "
-        "extrusion length and flow correction factor. Each pair is on a "
-        "separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\"");
+        "areas. The model is a curve through points, each a pair of an "
+        "extrusion length in mm and a flow correction factor. An extrusion "
+        "gets the factor the curve gives for its length. The points are "
+        "edited on a graph or in a table in the editor that the button opens.");
     def->mode = comAdvanced;
     def->gui_flags = "serialized";
+    // Edited in a dialog, not in a text box. Still marked as multi-line text for
+    // scripts/orca_profile_tool.py, which reads this mark from this file.
     def->multiline = true;
-    def->full_width = true;
-    def->height = 15;
     def->set_default_value(new ConfigOptionStrings{"0,0", "\n0.2,0.4444", "\n0.4,0.6145", "\n0.6,0.7059", "\n0.8,0.7619", "\n1.5,0.8571", "\n2,0.8889", "\n3,0.9231", "\n5,0.9520", "\n10,1"});
 
     def = this->add("has_scarf_joint_seam", coBool);
@@ -5794,7 +6547,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("machine_max_junction_deviation", coFloats);
     def->full_label = L("Maximum Junction Deviation");
     def->category = L("Machine limits");
-    def->tooltip = L("Maximum junction deviation (M205 J, only apply if JD > 0 for Marlin Firmware\nIf your Marlin 2 printer uses Classic Jerk set this value to 0.)");
+    def->tooltip = L("Maximum junction deviation (M205 J, only applies if JD > 0 for Marlin Firmware\nIf your Marlin 2 printer uses Classic Jerk, set this value to 0.)");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0.f;
     def->max = 0.3f;
@@ -5828,7 +6581,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Maximum force of the Y axis");
     def->category   = L("Machine limits");
     def->readonly   = false;
-    def->tooltip    = L("The allowed maximum output force of Y axis");
+    def->tooltip    = L("The allowed maximum output force of the Y axis");
     def->sidetext   = L_CONTEXT("N", "Newton");	// Newtons, CIS languages need translation
     def->min        = 0;
     def->mode       = comDevelop;
@@ -5838,7 +6591,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Bed mass of the Y axis");
     def->category   = L("Machine limits");
     def->readonly   = false;
-    def->tooltip    = L("The machine bed mass load of Y axis");
+    def->tooltip    = L("The machine bed mass load of the Y axis");
     def->sidetext   = L_CONTEXT("g", "gram");	// grams, CIS languages need translation
     def->min        = 0;
     def->mode       = comDevelop;
@@ -5894,7 +6647,7 @@ void PrintConfigDef::init_fff_params()
     def          = this->add("resonance_avoidance", coBool);
     def->label   = L("Resonance avoidance");
     def->tooltip = L("By reducing the speed of the outer wall to avoid the resonance zone of the printer, ringing on the surface of the "
-                     "model are avoided.\n"
+                     "model is avoided.\n"
                      "Please turn this option off when testing ringing.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
@@ -5977,7 +6730,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("max_layer_height", coFloats);
     def->label = L("Max");
     def->tooltip = L("The highest printable layer height for the extruder. "
-                     "Used to limit the maximum layer height when enable adaptive layer height.");
+                     "Used to limit the maximum layer height when enabling adaptive layer height.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -5991,10 +6744,10 @@ void PrintConfigDef::init_fff_params()
                      "It defines the maximum rate by which the extruded volumetric flow in mm³/s can change over time. "
                      "Higher values mean higher extrusion rate changes are allowed, resulting in faster speed transitions.\n\n" 
                      "A value of 0 disables the feature.\n\n"
-                     "For a high speed, high flow direct drive printer (like the Bambu lab or Voron) this value is usually not needed. "
+                     "For a high speed, high flow direct drive printer (like the Bambu Lab or Voron) this value is usually not needed. "
                      "However it can provide some marginal benefit in certain cases where feature speeds vary greatly. For example, "
                      "when there are aggressive slowdowns due to overhangs. In these cases a high value of around 300-350 mm³/s² is "
-                     "recommended as this allows for just enough smoothing to assist pressure advance achieve a smoother flow transition.\n\n"
+                     "recommended as this allows for just enough smoothing to assist pressure advance in achieving a smoother flow transition.\n\n"
                      "For slower printers without pressure advance, the value should be set much lower. "
                      "A value of 10-15 mm³/s² is a good starting point for direct drive extruders and 5-10 mm³/s² for Bowden style.\n\n"
                      "This feature is known as Pressure Equalizer in Prusa slicer.\n\n"
@@ -6008,8 +6761,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Smoothing segment length");
     def->tooltip = L("A lower value results in smoother extrusion rate transitions. "
                      "However, this results in a significantly larger G-code file and more instructions for the printer to process.\n\n"
-                     "Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n\n"
-                     "Allowed values: 0.5-5");
+                     "A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.");
     def->min = 0.5;
     def->max = 5;
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
@@ -6036,7 +6788,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("additional_cooling_fan_speed", coInts);
     def->label = L("Fan speed");
     def->tooltip = L("Speed of auxiliary part cooling fan. Auxiliary fan will run at this speed during printing except the first several layers "
-                     "which is defined by no cooling layers.\nPlease enable auxiliary_fan in printer settings to use this feature.\nG-code command: M106 P2 S(0-255)");
+                     "which are defined by no cooling layers.\nPlease enable auxiliary_fan in printer settings to use this feature.\nG-code command: M106 P2 S(0-255)");
     def->sidetext = "%";
     def->min = 0;
     def->max = 100;
@@ -6073,7 +6825,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("min_layer_height", coFloats);
     def->label = L("Min");
     def->tooltip = L("The lowest printable layer height for the extruder. "
-                     "Used to limit the minimum layer height when enable adaptive layer height.");
+                     "Used to limit the minimum layer height when enabling adaptive layer height.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -6090,7 +6842,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("nozzle_diameter", coFloats);
     def->label = L("Nozzle diameter");
-    def->tooltip = L("The diameter of nozzle.");
+    def->tooltip = L("The diameter of the nozzle.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;
     def->max = 100;
@@ -6201,7 +6953,7 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloat(-2.));
 
     def = this->add("start_end_points", coPoints);
-    def->label = L("Start end points");
+    def->label = L("Start and end points");
     def->tooltip  = L("The start and end points which are from the cutter area to the excess chute.");
     def->mode     = comDevelop;
     def->readonly = true;
@@ -6210,7 +6962,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("reduce_infill_retraction", coBool);
     def->label = L("Reduce infill retraction");
-    def->tooltip = L("Don\'t retract when the travel is entirely within an infill area. That means the oozing can\'t been seen. This can reduce times of retraction for complex model and save printing time, but make slicing and G-code generating slower.\n\nNote that Z-hop is also not performed in areas where retraction is skipped.");
+    def->tooltip = L("Don\'t retract when the travel is entirely within an infill area. That means the oozing can\'t be seen. This can reduce times of retraction for complex models and save printing time, but make slicing and G-code generation slower.\n\nNote that Z-hop is also not performed in areas where retraction is skipped.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -6237,7 +6989,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("make_overhang_printable_angle", coFloat);
     def->label = L("Make overhangs printable - Maximum angle");
     def->category = L("Quality");
-    def->tooltip = L("Maximum angle of overhangs to allow after making more steep overhangs printable."
+    def->tooltip = L("Maximum angle of overhangs to allow after making more steep overhangs printable. "
                      "90° will not change the model at all and allow any overhang, while 0 will "
                      "replace all overhangs with conical material.");
     def->sidetext = u8"°";	// degrees, don't need translation
@@ -6296,7 +7048,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Inner wall");
     def->category = L("Quality");
     def->tooltip = L("Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -6491,8 +7243,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("retraction_length", coFloats);
     def->label = L("Length");
     def->full_label = L("Retraction Length");
-    def->tooltip = L("Some amount of material in extruder is pulled back to avoid ooze during long travel. "
-                     "Set zero to disable retraction.");
+    def->tooltip = L("Some amount of material in the extruder is pulled back to avoid ooze during long travel. "
+                     "Set to zero to disable retraction.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionFloats { 0.8 });
@@ -6512,18 +7264,19 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Retraction distance when cut");
     def->tooltip = L("Experimental feature: Retraction length before cutting off during filament change.");
     def->mode = comDevelop;
-    def->min = 10;
-    def->max = 18;
+    // ORCA: 0 is the "no long retraction" value GCode.cpp tests for.
+    def->min = 0;
+    def->max = 100;
     def->set_default_value(new ConfigOptionFloats {18});
 
     def = this->add("long_retractions_when_ec", coBools);
-    def->label = L("Long retraction when extruder change");
+    def->label = L("Long retraction on extruder change");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable {false});
 
     def = this->add("retraction_distances_when_ec", coFloats);
-    def->label = L("Retraction distance when extruder change");
+    def->label = L("Retraction distance on extruder change");
     def->mode = comAdvanced;
     def->nullable = true;
     def->min = 0;
@@ -6542,7 +7295,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("z_hop", coFloats);
     def->label = L("Z-hop height");
-    def->tooltip = L("Whenever there is a retraction, the nozzle is lifted a little to create clearance between the nozzle and the print. This prevents the nozzle from hitting the print when traveling more. Using spiral lines to lift Z can prevent stringing.");
+    def->tooltip = L("Whenever there is a retraction, the nozzle is lifted a little to create clearance between the nozzle and the print. This prevents the nozzle from hitting the print when traveling. Using spiral lines to lift Z can prevent stringing.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comSimple;
     def->min = 0;
@@ -6582,7 +7335,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("travel_slope", coFloats);
     def->label = L("Traveling angle");
-    def->tooltip = L("Traveling angle for Slope and Spiral Z-hop type. Setting it to 90° results in Normal Lift.");
+    def->tooltip = L("Traveling angle for Slope and Spiral Z-hop types. Setting it to 90° results in Normal Lift.");
     def->sidetext = u8"°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->min = 1;
@@ -6642,12 +7395,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back(L("High Flow"));
     def->enum_values.push_back(L("Hybrid"));
     def->enum_values.push_back(L("TPU High Flow"));
+    def->enum_values.push_back(L("TPU285"));
     def->enum_values.push_back(L("E3D High Flow"));
     def->enum_values.push_back(L("Extra High Flow"));
     def->enum_labels.push_back(L("Standard"));
     def->enum_labels.push_back(L("High Flow"));
     def->enum_labels.push_back(L("Hybrid"));
     def->enum_labels.push_back(L("TPU High Flow"));
+    def->enum_labels.push_back(L("TPU285"));
     def->enum_labels.push_back(L("E3D High Flow"));
     def->enum_labels.push_back(L("Extra High Flow"));
     def->mode = comSimple;
@@ -6662,12 +7417,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back(L("High Flow"));
     def->enum_values.push_back(L("Hybrid"));
     def->enum_values.push_back(L("TPU High Flow"));
+    def->enum_values.push_back(L("TPU285"));
     def->enum_values.push_back(L("E3D High Flow"));
     def->enum_values.push_back(L("Extra High Flow"));
     def->enum_labels.push_back(L("Standard"));
     def->enum_labels.push_back(L("High Flow"));
     def->enum_labels.push_back(L("Hybrid"));
     def->enum_labels.push_back(L("TPU High Flow"));
+    def->enum_labels.push_back(L("TPU285"));
     def->enum_labels.push_back(L("E3D High Flow"));
     def->enum_labels.push_back(L("Extra High Flow"));
     def->mode = comDevelop;
@@ -6693,23 +7450,57 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = "Physical nozzle counts per extruder, keyed by nozzle volume type.";
     def->set_default_value(new ConfigOptionStrings { });
 
-    // Multi-nozzle: number of physical nozzles per extruder. Forward-compat-only registration
-    // with no slicing consumer: the nozzle-assignment engine derives its per-extruder physical nozzle
-    // inventory from the richer `extruder_nozzle_stats` key, not from this scalar count, so nothing in
-    // src/ reads it. Kept registered so an H2C project/config that carries the key loads without an
-    // unknown-option substitution warning. Default {1} == today's single-nozzle-per-extruder assumption,
-    // so absent/default is a no-op for every shipping printer. Internal use only, no translation.
+    // Multi nozzle diameter mode (H3C rack with mixed nozzle sizes). Ported from BambuStudio.
+    def = this->add("filament_diameter_map", coStrings);
+    def->label = "Filament selected nozzle diameters";
+    def->tooltip = "Per-filament explicitly selected nozzle diameter. Empty means not selected.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionStrings {});
+
+    def = this->add("multi_nozzle_diameter_mode", coBool);
+    def->label = "Multi nozzle diameter mode";
+    def->tooltip = "Let one plate print with several nozzle diameters. When disabled, the machine is treated "
+                   "as offering a single nozzle diameter and slicing keeps the single-diameter behavior.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool { false });
+
+    // Bambu Studio stamps this on the printer presets it saves (made in single or multi diameter mode), so its
+    // printer presets and 3MF projects carry it. Registered only so those load without an unrecognized key: nothing
+    // in Orca reads or writes it, and it is not in the printer option list in Preset.cpp.
+    def = this->add("printer_nozzle_diameter_mode", coString);
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionString(""));
+    def->cli = ConfigOptionDef::nocli;
+
+    def = this->add("extruder_nozzle_diameter", coFloats);
+    def->label = "Extruder nozzle diameter";
+    def->tooltip = "Per-slot nozzle diameter, flat list in physical nozzle order. Lets one extruder mix "
+                   "nozzles of different diameters; falls back to nozzle_diameter when not provided.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloats {});
+
+    def = this->add("extruder_nozzle_slot", coInts);
+    def->label = "Extruder nozzle slot";
+    def->tooltip = "Physical slot index for each installed nozzle (flat list, same order as "
+                   "extruder_nozzle_volume_type). Makes the nozzle id equal the physical slot even when some "
+                   "slots are empty; falls back to dense ordering when not provided.";
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInts {});
+
+    // Hotend rack (H3C): how many nozzles each extruder has installed. With extruder_nozzle_volume_type,
+    // extruder_nozzle_diameter and extruder_nozzle_slot it makes up the per-slot rack model described in
+    // PrintConfig.hpp; configured_nozzle_diameters() reads it to find the installed nozzle sizes.
+    // Default {1}, one nozzle per extruder, so printers without a rack are unaffected.
+    // Internal use only, no translation.
     def = this->add("extruder_nozzle_count", coInts);
     def->label = "extruder nozzle count";
     def->tooltip = "extruder nozzle count";
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{1});
 
-    // Per-nozzle volume type. Forward-compat-only registration with no slicing consumer — nothing in
-    // src/ reads it; the engine resolves per-nozzle volume types from `extruder_nozzle_stats` tokens
-    // instead. Kept registered so a project/config carrying it loads without an unknown-option
-    // substitution warning. Registers the physical types only (no Hybrid).
-    // Internal use only, no translation.
+    // Hotend rack (H3C): the volume type of each installed nozzle, one entry per nozzle with the extruders
+    // back to back, in the counts extruder_nozzle_count gives. Part of the per-slot rack model described in
+    // PrintConfig.hpp. Registers the physical types only (no Hybrid). Internal use only, no translation.
     def = this->add("extruder_nozzle_volume_type", coEnums);
     def->label = "Extruder nozzle volume type";
     def->tooltip = "Nozzle volume type per physical nozzle of an extruder.";
@@ -6717,11 +7508,13 @@ void PrintConfigDef::init_fff_params()
     def->enum_values.push_back("Standard");
     def->enum_values.push_back("High Flow");
     def->enum_values.push_back("TPU High Flow");
+    def->enum_values.push_back("TPU285");
     def->enum_values.push_back("E3D High Flow");
     def->enum_values.push_back("Extra High Flow");
     def->enum_labels.push_back("Standard");
     def->enum_labels.push_back("High Flow");
     def->enum_labels.push_back("TPU High Flow");
+    def->enum_labels.push_back("TPU285");
     def->enum_labels.push_back("E3D High Flow");
     def->enum_labels.push_back("Extra High Flow");
     def->mode = comDevelop;
@@ -6735,7 +7528,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("has_filament_switcher", coBool);
     def->label = L("Has filament switcher");
-    def->tooltip = L("Printer has a filament switcher hardware (e.g., AMS).");
+    def->tooltip = L("Printer has filament switcher hardware (e.g., AMS).");
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -6820,7 +7613,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("deretraction_speed", coFloats);
     def->label = L("Deretraction speed");
     def->full_label = L("Deretraction speed");
-    def->tooltip = L("Speed for reloading filament into the nozzle. Zero means same speed of retraction.");
+    def->tooltip = L("Speed for reloading filament into the nozzle. Zero means same speed as retraction.");
     def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 0. });
@@ -6853,7 +7646,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("disable_m73", coBool);
     def->label = L("Disable set remaining print time");
-    def->tooltip = L("Disable generating of the M73: Set remaining print time in the final G-code.");
+    def->tooltip = L("Disable generating the M73: Set remaining print time in the final G-code.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -6886,8 +7679,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Seam gap");
     def->category = L("Quality");
     def->tooltip = L("In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-                     "This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%.");
-    def->sidetext = L("mm or %");
+                     "This amount can be specified in millimeters or as a percentage of the nozzle diameter.");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(10,true));
@@ -6918,7 +7711,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     def->tooltip = L(
         "This option sets the threshold angle for applying a conditional scarf joint seam.\nIf the maximum angle within the perimeter loop "
-        "exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°.");
+        "exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used.");
     def->mode = comAdvanced;
     def->sidetext = u8"°";	// degrees, don't need translation
     def->min = 0;
@@ -6930,7 +7723,7 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Quality");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion "
-                       "of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% "
+                       "of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage "
                        "of the external wall's width. Due to performance considerations, the degree of overhang is estimated.");
     def->sidetext = "%";
     def->min = 0;
@@ -6945,8 +7738,8 @@ void PrintConfigDef::init_fff_params()
          "mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the "
          "outer or inner walls.\n\nIf the speed specified here is higher than the speed of the outer or inner walls, the printer will default "
          "to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective "
-         "outer or inner wall speed. The default value is set to 100%.");
-    def->sidetext = L("mm/s or %");
+         "outer or inner wall speed.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->min = 1;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(100, true));
@@ -6964,8 +7757,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Scarf start height");
     def->category = L("Quality");
     def->tooltip = L("Start height of the scarf.\n"
-                     "This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0.");
-    def->sidetext = L("mm or %");
+                     "This amount can be specified in millimeters or as a percentage of the current layer height.");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "layer_height";
     def->min = 0;
     def->mode = comAdvanced;
@@ -7005,7 +7798,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("role_based_wipe_speed", coBool);
     def->label = L("Role based wipe speed");
     def->category = L("Speed");
-    def->tooltip = L("The wipe speed is determined by the speed of the current extrusion role. "
+    def->tooltip = L("The wipe speed is determined by the speed of the current extrusion role, "
                      "e.g. if a wipe action is executed immediately following an outer wall extrusion, the speed of the outer wall extrusion will be utilized for the wipe action.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
@@ -7041,7 +7834,7 @@ void PrintConfigDef::init_fff_params()
                      "With Outer/Inner or Inner/Outer/Inner wall order, the offset is limited to 50% of the actual "
                      "outer-wall width because the adjacent inner wall is printed after the outer wall. "
                      "This also applies to equivalent distances specified in millimeters.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "outer_wall_line_width";
     def->min = 0;
     def->max = 100;
@@ -7075,9 +7868,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Wipe speed");
     def->category = L("Speed");
     def->tooltip = L("The wipe speed is determined by the speed setting specified in this configuration. "
-                     "If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. "
-                     "The default value for this parameter is 80%.");
-    def->sidetext = L("mm/s or %");
+                     "If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above.");
+    def->sidetext = L("mm/s or %");	// millimeters per second, CIS languages need translation
     def->ratio_over = "travel_speed";
     def->min = 0;
     def->mode = comAdvanced;
@@ -7095,7 +7887,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("skirt_start_angle", coFloat);
     def->label = L("Skirt start point");
     def->category = L("Support");
-    def->tooltip = L("Angle from the object center to skirt start point. Zero is the most right position, counter clockwise is positive angle.");
+    def->tooltip = L("Angle from the object center to the skirt start point. Zero is the rightmost position, counter clockwise is a positive angle.");
     def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -180;
     def->max = 180;
@@ -7118,7 +7910,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("draft_shield", coEnum);
     def->label = L("Draft shield");
-    def->tooltip = L("A draft shield is useful to protect an ABS or ASA print from warping and detaching from print bed due to wind draft. "
+    def->tooltip = L("A draft shield is useful to protect an ABS or ASA print from warping and detaching from the print bed due to wind draft. "
                      "It is usually needed only with open frame printers, i.e. without an enclosure.\n\n"
                      "Enabled = skirt is as tall as the highest printed object. Otherwise 'Skirt height' is used.");
     def->enum_keys_map = &ConfigOptionEnum<DraftShield>::get_enum_values();
@@ -7164,7 +7956,7 @@ void PrintConfigDef::init_fff_params()
     def->full_label = L("Skirt minimum extrusion length");
     def->tooltip = L("Minimum filament extrusion length in mm when printing the skirt. Zero means this feature is disabled.\n\n"
                      "Using a non-zero value is useful if the printer is set up to print without a prime line.\n"
-                     "Final number of loops is not taking into account while arranging or validating objects distance. Increase loop number in such case.");
+                     "Final number of loops is not taken into account while arranging or validating object distance. Increase loop number in such a case.");
     def->min = 0;
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;
@@ -7220,7 +8012,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Internal solid infill");
     def->category = L("Quality");
     def->tooltip = L("Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -7256,7 +8048,7 @@ void PrintConfigDef::init_fff_params()
     // xgettext:no-c-format, no-boost-format
     def->tooltip = L("Maximum distance to move points in XY to try to achieve a smooth spiral. "
                      "If expressed as a %, it will be computed over nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -7288,7 +8080,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("timelapse_type", coEnum);
     def->label = L("Timelapse");
-    def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes.\n\nIf smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melt filament may leak from the nozzle during the process of taking a snapshot, a prime tower is required for smooth mode to wipe the nozzle.");
+    def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the chamber camera. All of these snapshots are composed into a timelapse video when printing completes.\n\nIf smooth mode is selected, the toolhead will move to the excess chute after each layer is printed and then take a snapshot. Since the melted filament may leak from the nozzle during the process of taking a snapshot, a prime tower is required for smooth mode to wipe the nozzle.");
     def->enum_keys_map = &ConfigOptionEnum<TimelapseType>::get_enum_values();
     def->enum_values.emplace_back("0");
     def->enum_values.emplace_back("1");
@@ -7305,7 +8097,7 @@ void PrintConfigDef::init_fff_params()
     // existing printer's g-code is byte-identical). Only H2C/H2D machine profiles set it =1.
     def = this->add("farthest_point_timelapse", coBool);
     def->label = L("Farthest point timelapse");
-    def->tooltip = L("When enabled, the timelapse snapshot is taken at the farthest point from camera "
+    def->tooltip = L("When enabled, the timelapse snapshot is taken at the farthest point from the camera "
                      "instead of traveling to the wipe tower or excess chute. "
                      "Only effective in traditional timelapse mode on non-I3 printers.");
     def->mode = comSimple;
@@ -7316,7 +8108,7 @@ void PrintConfigDef::init_fff_params()
     // TRN PrintSettings : "Ooze prevention" > "Temperature variation"
     def->tooltip = L("Temperature difference to be applied when an extruder is not active. "
                      "The value is not used when 'idle_temperature' in filament settings "
-                     "is set to non-zero value.");
+                     "is set to a non-zero value.");
     def->sidetext = L(u8"\u2206\u2103" /* ∆°C */);	// delta degrees Celsius, CIS languages need translation
     def->min = -max_temp;
     def->max = max_temp;
@@ -7326,7 +8118,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("preheat_time", coFloat);
     def->label = L("Preheat time");
     def->tooltip = L("To reduce the waiting time after tool change, Orca can preheat the next tool while the current tool is still in use. "
-                     "This setting specifies the time in seconds to preheat the next tool. Orca will insert a M104 command to preheat the tool in advance.");
+                     "This setting specifies the time in seconds to preheat the next tool. Orca will insert an M104 command to preheat the tool in advance.");
     def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min = 0;
     def->max = 120;
@@ -7375,9 +8167,25 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("single_extruder_multi_material", coBool);
     def->label = L("Single Extruder Multi Material");
-    def->tooltip = L("Use single nozzle to print multi filament.");
+    def->tooltip = L("Use a single nozzle to print multiple filaments.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
+
+    def = this->add("lane_feeds", coString);
+    def->label = L("Toolhead each lane feeds");
+    def->tooltip = L("For a printer where a toolhead is fed from more than one lane, by a filament switcher (MMU, AFC) or by a nozzle rack's own feeder. "
+                     "List the toolhead each lane feeds, in lane order, separated by commas. "
+                     "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
+                     "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
+                     "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
+                     "On a printer with several toolheads, filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
+                     "Flushing volumes are then used when a toolhead changes filament. "
+                     "Leave empty when lane 1 feeds toolhead 1, lane 2 feeds toolhead 2 and so on, "
+                     "or when any lane can feed any toolhead and the filament grouping picks the toolhead for each filament.");
+    // A setting edited with a button shows a reset arrow only with this flag.
+    def->gui_flags = "serialized";
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
 
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers.
     // Every key in this group is read at slice time from m_config, and the two per-plate process
@@ -7444,7 +8252,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("imex_nozzle_clearance_x", coFloat);
     def->label = L("Nozzle Clearance X");
     def->tooltip = L("Distance (mm) from the nozzle to the collision-side carriage edge in X. Used to calculate the width of the collision exclusion strip at each X boundary.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(30.0));
@@ -7452,7 +8260,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("imex_nozzle_clearance_y", coFloat);
     def->label = L("Nozzle Clearance Y");
     def->tooltip = L("Distance (mm) from the nozzle to the collision-side carriage edge in Y. Used to calculate the width of the collision exclusion strip at each Y boundary.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(30.0));
@@ -7460,7 +8268,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("imex_carriage_margin", coFloat);
     def->label = L("Safety Margin");
     def->tooltip = L("Non-blocking advisory clearance strip (mm) drawn inside the primary zone at each carriage boundary. Parts placed within this strip will still slice; it is a visual reminder to leave extra clearance near the zone edge.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 200;
     def->mode = comAdvanced;
@@ -7523,7 +8331,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("wipe_tower_type", coEnum);
     def->label = L("Wipe tower type");
-    def->tooltip = L("Choose the wipe tower implementation for multi-material prints. Type 1 is recommended for Bambu and Qidi printers with a filament cutter. Type 2 offers better compatibility with multi-tool and MMU printers and provide overall better compatibility.");
+    def->tooltip = L("Choose the wipe tower implementation for multi-material prints. Type 1 is recommended for Bambu and Qidi printers with a filament cutter. Type 2 offers better compatibility with multi-tool and MMU printers and provides overall better compatibility.");
     def->enum_keys_map = &ConfigOptionEnum<WipeTowerType>::get_enum_values();
     def->enum_values.emplace_back("type1");
     def->enum_values.emplace_back("type2");
@@ -7569,7 +8377,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("wipe_tower_no_sparse_layers", coBool);
     def->label = L("No sparse layers (beta)");
     def->tooltip = L("If enabled, the wipe tower will not be printed on layers with no tool changes. "
-                    "On layers with a tool change, extruder will travel downward to print the wipe tower, "
+                    "On layers with a tool change, the extruder will travel downward to print the wipe tower, "
                     "so the tower ends up below the model and the toolhead has to reach down to it. "
                     "Layouts where that would collide with an already printed object are rejected. "
                     "Has no effect with smooth timelapse or clumping detection, which need a tower on every layer.");
@@ -7640,6 +8448,19 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("toolchange_cyclic_reduce_purge", coBool);
+    def->label = L("Optimize tool ordering for reduced purge");
+    def->category = L("Advanced");
+    def->tooltip = L(
+        "With cyclic ordering on a printer whose toolheads are fed from several lanes, the toolheads still print "
+        "in the same order on every layer, but a toolhead that prints several of its filaments on a layer starts "
+        "with the one it already holds. This saves one lane swap, and its purge, per layer on that toolhead.\n"
+        "Its filaments then no longer print at the same point of every layer, which can show as banding on those "
+        "filaments only."
+    );
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("slice_closing_radius", coFloat);
     def->label = L("Slice gap closing radius");
     def->category = L("Quality");
@@ -7666,9 +8487,9 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("z_offset", coFloat);
     def->label = L("Z offset");
-    def->tooltip = L("This value will be added (or subtracted) from all the Z coordinates "
-                   "in the output G-code. It is used to compensate for bad Z endstop position: "
-                   "for example, if your endstop zero actually leaves the nozzle 0.3mm far "
+    def->tooltip = L("This value will be added to (or subtracted from) all the Z coordinates "
+                   "in the output G-code. It is used to compensate for a bad Z endstop position: "
+                   "for example, if your endstop zero actually leaves the nozzle 0.3mm away "
                    "from the print bed, set this to -0.3 (or fix your endstop).");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comAdvanced;
@@ -7741,7 +8562,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("support_critical_regions_only", coBool);
     def->label    = L("Support critical regions only");
     def->category = L("Support");
-    def->tooltip  = L("Only create support for critical regions including sharp tail, cantilever, etc.");
+    def->tooltip  = L("Only create support for critical regions including sharp tails, cantilevers, etc.");
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -7759,7 +8580,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top Z distance");
     def->min = 0;
     def->category = L("Support");
-    def->tooltip = L("Z gap between the support\'s top and object.");
+    def->tooltip = L("Z gap between the support\'s top and the object.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
 //    def->min = 0;
 #if 0
@@ -7816,7 +8637,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Support");
     def->category = L("Quality");
     def->tooltip = L("Line width of support. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -7827,7 +8648,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_interface_loop_pattern", coBool);
     def->label = L("Loop pattern interface");
     def->category = L("Support");
-    def->tooltip = L("This covers the top contact layer of the supports with loops. It is disabled by default.");
+    def->tooltip = L("This covers the top contact layer of the supports with loops.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -7911,7 +8732,7 @@ void PrintConfigDef::init_fff_params()
                      "For other support types, the Default option is the Rectilinear pattern.\n\n"
                      "NOTE: For Organic supports, the two walls are supported only with the Hollow/Default base pattern. "
                      "The Lightning base pattern is supported only by Tree Slim/Strong/Hybrid supports. "
-                     "For the other support types, the Rectilinear will be used instead of Lightning.");
+                     "For the other support types, Rectilinear will be used instead of Lightning.");
     def->enum_keys_map = &ConfigOptionEnum<SupportMaterialPattern>::get_enum_values();
     def->enum_values.push_back("default");
     def->enum_values.push_back("rectilinear");
@@ -7982,8 +8803,8 @@ void PrintConfigDef::init_fff_params()
                      "For normal support, projecting the supports into a regular grid "
                      "will create more stable supports (default), while snug support towers will save material and reduce "
                      "object scarring.\n\n"
-                     "For tree support, slim and organic style will merge branches more aggressively and save "
-                     "a lot of material (default organic), while hybrid style will create similar structure to normal support "
+                     "For tree support, slim and organic styles will merge branches more aggressively and save "
+                     "a lot of material (default organic), while hybrid style will create a similar structure to normal support "
                      "under large flat overhangs.");
     def->enum_keys_map = &ConfigOptionEnum<SupportMaterialStyle>::get_enum_values();
     def->enum_values.push_back("default");
@@ -8007,8 +8828,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("independent_support_layer_height", coBool);
     def->label = L("Independent support layer height");
     def->category = L("Support");
-    def->tooltip = L("Support layer uses layer height independent with object layer. This is to support customizing Z-gap and save print time. "
-                     "This option will be invalid when the prime tower is enabled.");
+    def->tooltip = L("Support layer uses layer height independent of object layer. This is to support customizing Z-gap and save print time. "
+                     "This option will be invalid when the prime tower is enabled, unless \"No sparse layers\" is on and the prime tower filament is left on Default.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -8026,7 +8847,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Threshold overlap");
     def->category = L("Support");
     def->tooltip = L("If threshold angle is zero, support will be generated for overhangs whose overlap is below the threshold. The smaller this value is, the steeper the overhang that can be printed without support.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->min = 0;
     def->max = 100;
     def->max_literal = 0.5;
@@ -8040,7 +8861,7 @@ void PrintConfigDef::init_fff_params()
                      "A positive value tilts the plate so the +X side is higher, shifting gravity toward -X and increasing overhangs on the +X side. "
                      "A negative value tilts the -X side higher. Set to 0 for no X-axis tilt. "
                      "In belt printer mode, this is automatically synced to the belt angle.");
-    def->sidetext = u8"\u00B0";
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -89;
     def->max = 89;
     def->mode = comExpert;
@@ -8052,7 +8873,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Tilt angle of the build plate along the Y axis. "
                      "A positive value tilts the plate so the +Y side is higher, shifting gravity toward -Y and increasing overhangs on the +Y side. "
                      "A negative value tilts the -Y side higher. Set to 0 for no Y-axis tilt.");
-    def->sidetext = u8"\u00B0";
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -89;
     def->max = 89;
     def->mode = comExpert;
@@ -8070,9 +8891,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("belt_printer_infinite_y", coBool);
     def->label = L("Infinite Y axis");
     def->category = L("Printable space");
-    def->tooltip = L("Enable infinite Y axis for belt printers. "
-                     "When enabled, the Y axis build volume limit is effectively removed, "
-                     "allowing objects of any length to be printed along the belt direction.");
+    def->tooltip = L("Lets parts run past the end of the bed along the belt, so they can be longer than the bed. "
+                     "The edge where printing starts and the bed width are still checked.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -8100,7 +8920,7 @@ void PrintConfigDef::init_fff_params()
                      "45°. Positive values rotate counter-clockwise looking down the "
                      "positive tilt axis; the magnitude is also the physical belt tilt "
                      "used for bed rendering and support gravity.");
-    def->sidetext = L("°");
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -180.;
     def->max = 180.;
     def->mode = comAdvanced;
@@ -8123,7 +8943,7 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Tilt angle (degrees) used to derive the machine-frame shear (cot) and "
                      "scale (1/|sin|) applied to G-code. Only used when 'Decouple machine-frame "
                      "tilt' is enabled; otherwise the belt tilt angle is used.");
-    def->sidetext = L("°");
+    def->sidetext = u8"°";	// degrees, don't need translation
     def->min = -89.9;
     def->max = 89.9;
     def->mode = comExpert;
@@ -8162,7 +8982,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Support Floor Z offset");
     def->category = L("Printable space");
     def->tooltip = L("Shifts the computed belt floor up or down (mm). Negative values lower the floor, allowing more supports to survive. Use this to diagnose belt floor formula issues.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = -500;
     def->max = 500;
     def->mode = comAdvanced;
@@ -8188,7 +9008,7 @@ void PrintConfigDef::init_fff_params()
                      "extrusions instead of a classic wipe tower. Its height is computed "
                      "automatically from the worst-case purge volume per layer: a wider prism "
                      "results in a shorter one.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 1.;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(35.));
@@ -8322,7 +9142,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("tree_support_wall_count", coInt);
     def->label = L("Support wall loops");
     def->category = L("Support");
-    def->tooltip = L("This setting specifies the count of support walls in the range of [0,2]. 0 means auto.");
+    def->tooltip = L("This setting specifies the count of support walls. 0 means auto.");
     def->min = 0;
     def->max = 2;
     def->mode = comAdvanced;
@@ -8338,8 +9158,8 @@ void PrintConfigDef::init_fff_params()
     def = this->add("support_ironing", coBool);
     def->label = L("Ironing Support Interface");
     def->category = L("Support");
-    def->tooltip = L("Ironing is using small flow to print on same height of support interface again to make it more smooth. "
-                     "This setting controls whether support interface being ironed. When enabled, support interface will be extruded as solid too.");
+    def->tooltip = L("Ironing is using a small flow to print at the same height of the support interface again to make it more smooth. "
+                     "This setting controls whether support interface is being ironed. When enabled, support interface will be extruded as solid too.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -8359,7 +9179,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Support Ironing flow");
     def->category = L("Support");
     def->tooltip = L("The amount of material to extrude during ironing. Relative to flow of normal support interface layer height. "
-                     "Too high value results in overextrusion on the surface.");
+                     "Too high a value results in overextrusion on the surface.");
     def->sidetext = "%";
     def->ratio_over = "layer_height";
     def->min = 0;
@@ -8490,7 +9310,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Top surface");
     def->category = L("Quality");
     def->tooltip = L("Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->ratio_over = "nozzle_diameter";
     def->min = 0;
     def->max = 1000;
@@ -8596,7 +9416,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("wipe_distance", coFloats);
     def->label = L("Wipe distance");
-    def->tooltip = L("Describe how long the nozzle will move along the last path when retracting.\n\n"
+    def->tooltip = L("Describes how long the nozzle will move along the last path when retracting.\n\n"
                      "Depending on how long the wipe operation lasts, how fast and long the extruder/filament retraction settings are, "
                      "a retraction move may be needed to retract the remaining filament.\n\n"
                      "Setting a value in the retract amount before wipe setting below will perform any excess retraction before the wipe, else it will be performed after.");
@@ -8609,7 +9429,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Mixed color sublayer");
     def->tooltip = L("Enable mixed color sublayer splitting. When enabled, layers containing mixed color "
                      "filaments will be split into sub-layers to achieve color mixing effects.");
-    def->category = L("Quality");
+    def->category = L("Multimaterial");
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionBool(false));
 
@@ -8647,7 +9467,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("flush_multiplier", coFloats);
     def->label = L("Flush multiplier");
-    def->tooltip = L("The actual flushing volumes is equal to the flush multiplier value multiplied by the flushing volumes in the table.");
+    def->tooltip = L("The actual flushing volumes are equal to the flush multiplier value multiplied by the flushing volumes in the table.");
     //def->sidetext = "";
     def->set_default_value(new ConfigOptionFloats{0.3});
 
@@ -8710,7 +9530,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("wipe_tower_rotation_angle", coFloat);
     def->label = L("Wipe tower rotation angle");
-    def->tooltip = L("Wipe tower rotation angle with respect to X axis.");
+    def->tooltip = L("Wipe tower rotation angle with respect to the X axis.");
     def->sidetext = u8"°";	// degrees, don't need translation
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
@@ -8768,7 +9588,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("wipe_tower_extra_rib_length", coFloat);
     def->label    = L("Extra rib length");
     def->tooltip  = L("Positive values can increase the size of the rib wall, while negative values can reduce the size. "
-                       "However, the size of the rib wall can not be smaller than that determined by the cleaning volume.");
+                       "However, the size of the rib wall cannot be smaller than that determined by the cleaning volume.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->max      = 300;
     def->mode     = comAdvanced;
@@ -8785,16 +9605,16 @@ void PrintConfigDef::init_fff_params()
 
     def          = this->add("wipe_tower_fillet_wall", coBool);
     def->label   = L("Fillet wall");
-    def->tooltip = L("The wall of prime tower will fillet.");
+    def->tooltip = L("The wall of prime tower will be filleted.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
 
     def = this->add("wipe_tower_filament", coInt);
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
-    def->label = L("Wipe tower");
+    def->label = L("Prime tower");
     def->category = L("Extruders");
-    def->tooltip = L("The extruder to use when printing perimeter of the wipe tower. "
+    def->tooltip = L("The extruder to use when printing the perimeter of the wipe tower. "
                      "Set to 0 to use the one that is available (non-soluble would be preferred).");
     def->min = 0;
     def->mode = comAdvanced;
@@ -8809,9 +9629,201 @@ void PrintConfigDef::init_fff_params()
 
     def          = this->add("prime_tower_skip_points", coBool);
     def->label   = L("Skip points");
-    def->tooltip = L("The wall of prime tower will skip the start points of wipe path.");
+    def->tooltip = L("The wall of prime tower will skip the start points of the wipe path.");
     def->mode    = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
+
+    def          = this->add("filament_idle_travel_cooling_enabled", coBools);
+    def->label   = L("Idle travel cooling");
+    def->tooltip = L("When filament change length is zero, perform idle travel cooling to help the nozzle cool down. Disabling this will turn off the heater directly without idle travel, which saves print time but may cause stringing for some materials.");
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionBools{true});
+
+
+    def          = this->add("filament_prime_tower_speed_factor_curve", coStrings);
+    def->label   = L("Prime tower speed factor curve");
+    def->tooltip = L("Controls the speed factor ramp when priming on the wipe tower after a tool change. "
+                     "Enter comma-separated multipliers of the target speed, one per wipe line. "
+                     "For example: \"0.33,0.375,0.458,0.875,0.875\" means the 1st line runs at 33%, "
+                     "the 2nd at 37.5%, and so on. If fewer than 5 values are given, the last value "
+                     "is reused for remaining lines. Each value is clamped to 0.01 ~ 5.0. "
+                     "Leave empty to use the built-in default curve (0.33, 0.375, 0.458, 0.875, 0.875).");
+    def->mode    = comDevelop;
+    def->set_default_value(new ConfigOptionStrings{""});
+
+
+    def           = this->add("prime_tower_acceleration", coFloat);
+    def->label    = L("Acceleration");
+    def->tooltip  = L("The acceleration used for prime tower extrusions. Does not affect the first layer. 0 means using the global default acceleration.");
+    def->sidetext = L(u8"mm/s²");	// millimeters per second per second, CIS languages need translation
+    def->mode     = comDevelop;
+    def->min      = 0;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def           = this->add("prime_tower_feedrate_factor", coFloat);
+    def->label    = L("Prime tower feedrate factor");
+    def->tooltip  = L("Feedrate scaling factor for prime/wipe tower extrusion when hotends are handled as extruders. "
+                      "It does not affect all tower travel moves. 1.0 means no change; values below 1.0 slow down, above 1.0 speed up.");
+    def->mode     = comAdvanced;
+    def->min      = 0.01;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+
+    def           = this->add("prime_tower_ironing_speed", coFloat);
+    def->label    = L("Ironing speed");
+    def->tooltip  = L("Speed of prime tower ironing movements");
+    def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 1;
+    def->max      = 100;
+    def->set_default_value(new ConfigOptionFloat(10.));
+
+
+    def          = this->add("prime_tower_line_ironing", coBool);
+    def->label   = L("Line ironing");
+    def->tooltip = L("Enable line ironing for prime tower wipe paths");
+    def->mode    = comAdvanced;
+    // On by default, as Orca's tower always line-ironed before the option existed.
+    def->set_default_value(new ConfigOptionBool(true));
+
+
+    def           = this->add("prime_tower_line_width", coFloat);
+    def->label    = L("Line width");
+    def->tooltip  = L("Line width for prime tower normal wiping paths. 0 means auto-calculated from nozzle diameter.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comDevelop;
+    def->min      = 0;
+    def->max      = 5;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+
+    def           = this->add("prime_tower_ramming_line_width", coFloat);
+    def->label    = L("Ramming line width");
+    def->tooltip  = L("Line width for prime tower nozzle-change (ramming) paths. 0 means using the default mapping table.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comDevelop;
+    def->min      = 0;
+    def->max      = 5;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+
+    def          = this->add("prime_tower_side_scrape", coBool);
+    def->label   = L("Side scrape after tool change");
+    def->tooltip = L("After a tool change and before the wipe line, move the nozzle to the prime tower side wall and "
+                     "do a diagonal lift scrape (travel only, no extrusion). This scrapes the oozed filament stub onto "
+                     "the side wall instead of letting it pile up on the prime tower top surface.");
+    def->mode    = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+
+    def           = this->add("prime_tower_side_scrape_along_length", coFloat);
+    def->label    = L("Side scrape along-wall length");
+    def->tooltip  = L("Upper bound for the empty travel along the side wall performed right after the diagonal "
+                      "scrape, before the nozzle moves to the wipe line start. It smears the ooze stub further "
+                      "along the wall. The travel never leaves the straight part of the side wall, so the actual "
+                      "length is only the room left between the scrape start and the end of that straight part. "
+                      "On a rib prime tower the straight part can be just a few millimeters, in which case the "
+                      "travel is much shorter than the value set here.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 0;
+    def->max      = 50;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+
+    def                = this->add("prime_tower_side_scrape_face", coEnum);
+    def->label         = L("Side scrape walls");
+    def->tooltip       = L("Which pair of opposite prime tower walls the diagonal scrape runs on. "
+                           "Note that enabling the side scrape always disables depth shrinkage of the prime "
+                           "tower (the outer wall stays at the full depth on every layer), regardless of this "
+                           "setting, so that the scrape can descend safely outside the walls.");
+    def->enum_keys_map = &ConfigOptionEnum<SideScrapeFace>::get_enum_values();
+    def->enum_values.emplace_back("left_right");
+    def->enum_values.emplace_back("front_back");
+    def->enum_labels.emplace_back(L("Left and right"));
+    def->enum_labels.emplace_back(L("Front and back"));
+    def->mode          = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SideScrapeFace>(sssfFrontBack));
+
+
+    def           = this->add("prime_tower_side_scrape_height", coFloat);
+    def->label    = L("Side scrape lift height");
+    def->tooltip  = L("How far the nozzle descends below the current wipe-tower top before the "
+                      "diagonal scrape. The actual descent is clamped so the nozzle stays above the "
+                      "wipe tower's brim and first layer (avoids hitting the brim or the bed when the "
+                      "tower is still short). Layers with no room left for a descent get no scrape.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 0.1;
+    def->max      = 10;
+    def->set_default_value(new ConfigOptionFloat(1.5));
+
+
+    def           = this->add("prime_tower_side_scrape_length", coFloat);
+    def->label    = L("Side scrape length");
+    def->tooltip  = L("Horizontal distance the nozzle travels inward from the prime tower side wall during the diagonal scrape.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 0.1;
+    def->max      = 20;
+    def->set_default_value(new ConfigOptionFloat(2.));
+
+
+    def           = this->add("prime_tower_side_scrape_point_spacing", coFloat);
+    def->label    = L("Side scrape point spacing");
+    def->tooltip  = L("Target distance between consecutive side scrape start points along one side wall. "
+                      "Scrape starts are spread over both side walls so the ooze stubs do not pile up at a "
+                      "single spot. The number of points is derived from this spacing and the length of the "
+                      "straight part of the side wall, so the effective spacing can be smaller than requested "
+                      "when the straight part is short.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 0.5;
+    def->max      = 50;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+
+    def           = this->add("prime_tower_side_scrape_speed", coFloat);
+    def->label    = L("Side scrape speed");
+    def->tooltip  = L("Movement speed of the diagonal side scrape.");
+    def->sidetext = L("mm/s");	// millimeters per second, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 1;
+    def->max      = 2000;
+    def->set_default_value(new ConfigOptionFloat(1400.));
+
+
+    def           = this->add("prime_tower_side_scrape_wall_gap", coFloat);
+    def->label    = L("Side scrape wall gap");
+    def->tooltip  = L("Distance kept between the diagonal side scrape line and the prime tower outer wall. "
+                      "A positive value keeps the scrape outside the wall; the outer wall position is taken as "
+                      "the outermost of the current and previous layer walls at the scrape location so the "
+                      "scrape never cuts into the tower.");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = -2;
+    def->max      = 10;
+    def->set_default_value(new ConfigOptionFloat(0.2));
+
+
+    def           = this->add("prime_tower_tail_slowdown_volume", coFloat);
+    def->label    = L("Tail slowdown volume");
+    def->tooltip  = L("Only the final part printed each time before the toolhead leaves the prime tower, measured as this extruded volume, is slowed down by the tail speed factor; the rest keeps the normal tower speed. That trailing part may be the outer wall, a tool-change wipe or infill. Set to 0 to slow down the whole tower path of each visit. Does not affect the first layer.");
+    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
+    def->mode     = comAdvanced;
+    def->min      = 0;
+    def->set_default_value(new ConfigOptionFloat(10));
+
+
+    def           = this->add("prime_tower_tail_speed_factor", coPercent);
+    def->label    = L("Tail speed factor");
+    def->tooltip  = L("Scale the printing speed of the last section printed each time before the toolhead leaves the prime tower (the length is set by the tail slowdown volume) relative to the tower printing speed. That trailing section may be the outer wall, a tool-change wipe or infill, whichever comes last. Lower values slow it down to soften the flow change when moving back to the model. Does not affect the first layer.");
+    def->sidetext = L("%");
+    def->mode     = comAdvanced;
+    def->min      = 10;
+    def->max      = 100;
+    def->set_default_value(new ConfigOptionPercent(100));
+
 
     def      = this->add("prime_tower_flat_ironing", coBool);
     def->mode = comAdvanced;
@@ -8931,11 +9943,11 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Polyhole detection margin");
     def->category = L("Quality");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Maximum defection of a point to the estimated radius of the circle."
+    def->tooltip = L("Maximum deflection of a point to the estimated radius of the circle."
                      "\nAs cylinders are often exported as triangles of varying size, points may not be on the circle circumference."
                      " This setting allows you some leeway to broaden the detection."
                      "\nIn mm or in % of the radius.");
-    def->sidetext = L("mm or %");
+    def->sidetext = L("mm or %");	// millimeters, CIS languages need translation
     def->max_literal = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0.01, false));
@@ -8948,10 +9960,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionBool(true));
 
     def = this->add("hole_to_polyhole_max_edges", coInt);
-    def->label = L("Maximum Polyhole edge count");
+    def->label = L("Maximum polyhole edge count");
     def->category = L("Quality");
     def->tooltip = L("Maximum number of polyhole edges"
-            "\nThis setting limits the amount of edges a polyhole can have");
+            "\nThis setting limits the number of edges a polyhole can have.");
     def->mode = comExpert;
     def->min = 3;
     def->set_default_value(new ConfigOptionInt(50));
@@ -8982,7 +9994,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("use_relative_e_distances", coBool);
     def->label = L("Use relative E distances");
-    def->tooltip = L("Relative extrusion is recommended when using \"label_objects\" option. "
+    def->tooltip = L("Relative extrusion is recommended when using the \"label_objects\" option. "
                    "Some extruders work better with this option unchecked (absolute extrusion mode). "
                    "Wipe tower is only compatible with relative mode. It is recommended on "
                    "most printers. Default is checked.");
@@ -9051,7 +10063,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Minimum feature size");
     def->category = L("Quality");
     def->tooltip = L("Minimum thickness of thin features. Model features that are thinner than this value will not be printed, "
-                     "while features thicker than than this value will be widened to the minimum wall width. "
+                     "while features thicker than this value will be widened to the minimum wall width. "
                      "It's expressed as a percentage over nozzle diameter.");
     def->sidetext = "%";
     def->mode = comAdvanced;
@@ -9062,10 +10074,11 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Minimum wall length");
     def->category = L("Quality");
     def->tooltip = L("Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. "
-    "The value is a multiple of the wall width. Higher values remove more and longer walls.\n\n"
+    "The value is a multiple of the wall width. Higher values remove more and longer walls. "
+    "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. "
-    "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
+    "'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled.");
     def->mode = comAdvanced;
     def->min = 0.0;
     def->max = 25.0;
@@ -9093,6 +10106,15 @@ void PrintConfigDef::init_fff_params()
     def->min = 0.005f;
     def->max = 0.05f;
     def->set_default_value(new ConfigOptionFloat(0.025f));
+
+    def = this->add("wall_sharp_inner_corners", coBool);
+    def->label = L("Sharp inner corners");
+    def->category = L("Quality");
+    def->tooltip = L("Walls turn sharply at inner corners instead of rounding them. This avoids tiny loops where thin walls meet. "
+        "Corners stay round in shallow notches and at very acute angles.\n"
+        "Leave it off for models without thin walls that meet: rounded corners give smoother motion there. Very small parts can take longer to print.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("initial_layer_min_bead_width", coPercent);
     def->label = L("First layer minimum wall width");
@@ -9180,7 +10202,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("machine_hotend_change_time", coFloat);
     def->label    = L("Hotend change time");
     def->tooltip  = L("Time to change hotend.");
-    def->sidetext = L_CONTEXT("s", "second");
+    def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.0));
@@ -9201,8 +10223,9 @@ void PrintConfigDef::init_fff_params()
     def = this->add("enable_pre_heating", coBool);
     def->set_default_value(new ConfigOptionBool(false));
 
-    // Pre-heat injector context key. handle_hotend_as_extruder is read defensively by the injector;
-    // registered here (comDevelop, default off) as a known inert key.
+    // Single-extruder multi-nozzle printers (H3C): every hotend on the rack is treated as its own
+    // extruder, so a hotend swap counts as an extruder change for flushing, the prime tower and
+    // pre-heating. Default off; set only by printer profiles.
     def = this->add("handle_hotend_as_extruder", coBool);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool(false));
@@ -9218,6 +10241,14 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{2});
 
+    // Orca: cooling rate while the hotend sits parked on the rack, away from the toolhead (H3C).
+    // Nil (the default) means "same as hotend_cooling_rate", so printers without a rack keep
+    // their existing pre-heat timing.
+    def = this->add("hotend_cooling_rate_on_rack", coFloats);
+    def->nullable = true;
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionFloatsNullable{ ConfigOptionFloatsNullable::nil_value() });
+
     def = this->add("hotend_heating_rate", coFloats);
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{2});
@@ -9225,7 +10256,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_change_length_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("When changing the hotend, it is recommended to extrude a certain length of filament from the original nozzle. This helps minimize nozzle oozing.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min      = 0;
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloats{10});
@@ -9233,9 +10264,9 @@ void PrintConfigDef::init_fff_params()
     def          = this->add("filament_ramming_travel_time", coFloats);
     def->label   = L("Extruder change");
     def->tooltip = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                     "the ramming is complete. The setting define the travel time.");
+                     "the ramming is complete. The setting defines the travel time.");
     def->mode    = comAdvanced;
-    def->sidetext = "s";
+    def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
@@ -9252,7 +10283,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_volumetric_speed", coFloats);
     def->label    = L("Extruder change");
     def->tooltip  = L("The maximum volumetric speed for ramming before extruder change, where -1 means using the maximum volumetric speed.");
-    def->sidetext = L("mm³/s");
+    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min      = -1;
     def->max      = 200;
     def->mode     = comAdvanced;
@@ -9262,9 +10293,9 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_travel_time_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("To prevent oozing, the nozzle will perform a reverse travel movement for a certain period after "
-                       "the ramming is complete. The setting define the travel time.");
+                       "the ramming is complete. The setting defines the travel time.");
     def->mode     = comAdvanced;
-    def->sidetext = "s";
+    def->sidetext = L_CONTEXT("s", "second");	// seconds, CIS languages need translation
     def->min      = 0;
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsNullable{0});
@@ -9282,7 +10313,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_ramming_volumetric_speed_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("The maximum volumetric speed for ramming before a hotend change, where -1 means using the maximum volumetric speed.");
-    def->sidetext = L("mm³/s");
+    def->sidetext = L(u8"mm³/s");	// cubic millimeters per second, CIS languages need translation
     def->min      = -1;
     def->max      = 200;
     def->mode     = comAdvanced;
@@ -9290,10 +10321,10 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsNullable{-1});
 
     def = this->add("filament_retract_length_nc", coFloats);
-    def->label = L("length when change hotend");
+    def->label = L("Length when changing hotend");
     def->tooltip = L("When this retraction value is modified, it will be used as the amount of filament retracted "
                    "inside the hotend before changing hotends.");
-    def->sidetext = L("mm");
+    def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->mode = comDevelop;
     def->nullable = true;
     def->min = 0;
@@ -9304,6 +10335,12 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{ 1 });
+
+    // Bambu Studio's key for the rack position of the hotend the AMS feeds on a hotend rack printer (H3C), negative for
+    // none; the machine topology keeps the feed in MaterialUnit::lane_nozzles.
+    def = this->add("ams_nozzle_idx", coInts);
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionInts{ 0 });
 
     // Printer flag gating the fast-purge mode selector in the Multi-Filament
     // UI. comDevelop, default false; profiles of printers that support fast purge
@@ -9319,7 +10356,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_prime_volume", coFloats);
     def->label    = L("Filament change");
     def->tooltip  = L("The volume of material required to prime the extruder on the tower, excluding a hotend change.");
-    def->sidetext = L("mm³");
+    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
     def->min      = 1.0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{45.});
@@ -9327,7 +10364,7 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("filament_prime_volume_nc", coFloats);
     def->label    = L("Hotend change");
     def->tooltip  = L("The volume of material required to prime the extruder for a hotend change on the tower.");
-    def->sidetext = L("mm³");
+    def->sidetext = L(u8"mm³");	// cubic millimeters, CIS languages need translation
     def->min      = 1.0;
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
@@ -9411,61 +10448,6 @@ void PrintConfigDef::init_extruder_option_keys()
         "z_hop_types"
     };
     assert(std::is_sorted(m_extruder_retract_keys.begin(), m_extruder_retract_keys.end()));
-}
-
-void PrintConfigDef::init_filament_option_keys()
-{
-    m_filament_option_keys = {
-        "default_filament_profile",
-        "deretraction_speed",
-        "filament_colour",
-        "filament_diameter",
-        "filament_retract_length_nc",
-        // "filament_seam_gap",
-        "long_retractions_when_cut",
-        "max_layer_height",
-        "min_layer_height",
-        "retract_after_wipe",
-        "retract_before_wipe",
-        "retract_length_toolchange",
-        "retract_lift_above",
-        "retract_lift_below",
-        "retract_lift_enforce",
-        "retract_restart_extra",
-        "retract_restart_extra_toolchange",
-        "retract_when_changing_layer",
-        "retraction_distances_when_cut",
-        "retraction_length",
-        "retraction_minimum_travel",
-        "retraction_speed",
-        "volumetric_speed_coefficients",
-        "wipe",
-        "wipe_distance",
-        "z_hop",
-        "z_hop_types",
-    };
-
-    m_filament_retract_keys = {
-        "deretraction_speed",
-        "filament_retract_length_nc",
-        "long_retractions_when_cut",
-        "retract_after_wipe",
-        "retract_before_wipe",
-        "retract_lift_above",
-        "retract_lift_below",
-        "retract_lift_enforce",
-        "retract_restart_extra",
-        "retract_when_changing_layer",
-        "retraction_distances_when_cut",
-        "retraction_length",
-        "retraction_minimum_travel",
-        "retraction_speed",
-        "wipe",
-        "wipe_distance",
-        "z_hop",
-        "z_hop_types"
-    };
-    assert(std::is_sorted(m_filament_retract_keys.begin(), m_filament_retract_keys.end()));
 }
 
 void PrintConfigDef::init_sla_params()
@@ -10215,6 +11197,9 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         }
     } else if (opt_key == "overhang_fan_threshold" && value == "5%") {
         value = "10%";
+    } else if ((opt_key == "top_surface_pattern" || opt_key == "bottom_surface_pattern" || opt_key == "internal_solid_infill_pattern") &&
+               value == "globalmonotonicline") { // Bambu Studio
+        value = "monotonicline";
     } else if( opt_key == "wall_infill_order" ) {
         if (value == "inner wall/outer wall/infill" || value == "infill/inner wall/outer wall") {
             opt_key = "wall_sequence";
@@ -10378,7 +11363,7 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         "z_hop_type", "z_lift_type", "bed_temperature_difference","long_retraction_when_cut",
         "retraction_distance_when_cut",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
-        "smooth_coefficient", "overhang_totally_speed", "silent_mode",
+        "smooth_coefficient", "silent_mode",
         "overhang_speed_classic",
         "anisotropic_surfaces", // superseded by top_surface_fill_order / bottom_surface_fill_order
         // Belt printer keys retired before the first release: the global-mode and
@@ -10476,13 +11461,17 @@ std::set<std::string> print_options_with_variant = {
     "internal_solid_infill_speed",
     "top_surface_speed",
     "enable_overhang_speed", //coBools
+    "overhang_0_4_speed",
     "overhang_1_4_speed",
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
+    "overhang_totally_speed",
     "slowdown_for_curled_perimeters",
+    "allow_overhang_speedup",
     "bridge_speed",
     "internal_bridge_speed",
+    "wave_bridge_speed", //coFloatsOrPercents
     "gap_infill_speed",
     "support_speed",
     "support_interface_speed",
@@ -10641,6 +11630,7 @@ std::set<std::string> printer_options_with_variant_1 = {
     "printer_extruder_variant",
     // Per-variant hotend heat-up / cool-down rates (pre-heat time model)
     "hotend_cooling_rate",
+    "hotend_cooling_rate_on_rack",
     "hotend_heating_rate",
     "nozzle_flush_dataset"
 };
@@ -10848,6 +11838,14 @@ void DynamicPrintConfig::normalize_fdm_1()
         // Resolution will be above 1um.
         opt_gcode_resolution->value = std::max(opt_gcode_resolution->value, 0.001);
 
+    // Multi nozzle diameter: a filament's chosen size applies only while the mode is on and the printer has a nozzle of
+    // that size. Otherwise a project saved with the mode off, or for another printer, slices with the printer's
+    // nozzle, while a rack built from the chosen sizes (all 0.8, say) keeps them. Print::apply() calls this, so the
+    // GUI and the CLI both get it. Based on BambuStudio's guard.
+    if (auto *selected = this->option<ConfigOptionStrings>("filament_diameter_map");
+        selected != nullptr && !selected->values.empty())
+        clear_chosen_nozzle_sizes_not_offered(*this, selected->values);
+
     return;
 }
 
@@ -10866,6 +11864,12 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         ConfigOptionBool *enable_wrapping_opt = this->option<ConfigOptionBool>("enable_wrapping_detection");
         bool enable_wrapping = enable_wrapping_opt != nullptr && enable_wrapping_opt->value;
 
+        // Orca: wipe_tower_sparse_layers_skipped(), and no tower filament visited on every layer.
+        ConfigOptionBool *no_sparse_opt = this->option<ConfigOptionBool>("wipe_tower_no_sparse_layers");
+        ConfigOptionInt  *tower_fil_opt = this->option<ConfigOptionInt>("wipe_tower_filament");
+        bool tower_compacted = no_sparse_opt != nullptr && no_sparse_opt->value && !is_smooth_timelapse && !enable_wrapping &&
+                               (tower_fil_opt == nullptr || tower_fil_opt->value == 0);
+
         bool has_mixed_filament = false;
         {
             auto *mixed_opt = this->option<ConfigOptionBools>("filament_is_mixed");
@@ -10882,7 +11886,7 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
             //ept_opt->value = false;
         }
 
-        if (ept_opt->value) {
+        if (ept_opt->value && !tower_compacted) {
             if (islh_opt) {
                 if (islh_opt->value) {
                     islh_opt->value = false;
@@ -10934,35 +11938,6 @@ void  handle_legacy_sla(DynamicPrintConfig &config)
             }
         }
     }
-}
-
-size_t DynamicPrintConfig::get_parameter_size(const std::string& param_name, size_t extruder_nums)
-{
-    constexpr size_t default_param_length = 1;
-    size_t filament_variant_length = default_param_length;
-    size_t process_variant_length = default_param_length;
-    size_t machine_variant_length = default_param_length;
-
-    if (this->has("filament_extruder_variant"))
-        filament_variant_length = this->option<ConfigOptionStrings>("filament_extruder_variant")->size();
-    if (this->has("print_extruder_variant"))
-        process_variant_length = this->option<ConfigOptionStrings>("print_extruder_variant")->size();
-    if (this->has("printer_extruder_variant"))
-        machine_variant_length = this->option<ConfigOptionStrings>("printer_extruder_variant")->size();
-
-    if (printer_options_with_variant_1.count(param_name) > 0) {
-        return machine_variant_length;
-    }
-    else if (printer_options_with_variant_2.count(param_name) > 0) {
-        return machine_variant_length * 2;
-    }
-    else if (filament_options_with_variant.count(param_name) > 0) {
-        return filament_variant_length;
-    }
-    else if (print_options_with_variant.count(param_name) > 0) {
-        return process_variant_length;
-    }
-    return extruder_nums;
 }
 
 // Orca: Special handling for extruder variants
@@ -11023,29 +11998,6 @@ void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)
         if (opt != nullptr && opt->is_vector()) {
             static_cast<ConfigOptionVectorBase*>(opt)->resize(get_parameter_size(key, num_extruders), defaults.option(key));
         }
-    }
-}
-
-// BBS
-void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)
-{
-    const auto& defaults = FullPrintConfig::defaults();
-    for (const std::string& key : print_config_def.filament_option_keys()) {
-        if (key == "default_filament_profile")
-            // Don't resize this field, as it is presented to the user at the "Dependencies" page of the Printer profile and we don't want to present
-            // empty fields there, if not defined by the system profile.
-            continue;
-        // A variant-bearing key holds one value per (slot, variant): its length is the preset's
-        // variant list, not the filament count. Resizing it here truncated every variant but the
-        // first, which the readers then hid by clamping to the first value. Preset::normalize
-        // skips the same keys in its own pass below this call.
-        if (filament_options_with_variant.count(key) != 0)
-            continue;
-        auto* opt = this->option(key, false);
-        assert(opt != nullptr);
-        assert(opt->is_vector());
-        if (opt != nullptr && opt->is_vector())
-            static_cast<ConfigOptionVectorBase*>(opt)->resize(num_filaments, defaults.option(key));
     }
 }
 
@@ -11189,7 +12141,7 @@ bool DynamicPrintConfig::support_different_extruders(int& extruder_count) const
         int size = nozzle_diameters_opt->size();
         extruder_count = size;
         auto extruder_variant_opt = dynamic_cast<const ConfigOptionStrings*>(this->option("extruder_variant_list"));
-        if (extruder_variant_opt != nullptr) {
+        if (extruder_variant_opt != nullptr && !extruder_variant_opt->values.empty()) {
             for (int index = 0; index < size; index++) {
                 std::string variant = extruder_variant_opt->get_at(index);
                 std::vector<std::string> variants_list;
@@ -11817,20 +12769,39 @@ void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament
         variants->values.resize(filament_count, get_extruder_variant_string(etDirectDrive, nvtStandard));
 }
 
-void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs)
+void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs,
+                              const std::set<std::string> &preserve)
 {
+    auto &counts = config.option<ConfigOptionStrings>("filament_dev_value_count", true)->values;
     for (const std::string &key : filament_dev_options) {
+        if (preserve.count(key))
+            continue;
         if (std::none_of(filament_configs.begin(), filament_configs.end(), [&key](const DynamicPrintConfig *filament) { return filament->has(key); }))
             continue;
         const ConfigOption *default_value = print_config_def.get(key)->default_value.get();
         auto *dst = static_cast<ConfigOptionVectorBase *>(config.option(key, true));
         dst->clear();
+        const std::string prefix = key + ':';
+        counts.erase(std::remove_if(counts.begin(), counts.end(), [&](const std::string &entry) {
+            return entry.compare(0, prefix.size(), prefix) == 0;
+        }), counts.end());
+        std::string entry = prefix;
         for (const DynamicPrintConfig *filament : filament_configs) {
-            const auto *src = static_cast<const ConfigOptionVectorBase *>(filament->has(key) ? filament->option(key) : default_value);
-            if (!src->empty())
-                dst->append(src);
+            // Device options need at least one value per slot. Treat an empty vector like a
+            // missing key so the next filament's first value never shifts into this slot.
+            const auto *src = filament->opt<ConfigOptionVectorBase>(key);
+            if (!src || src->empty())
+                src = static_cast<const ConfigOptionVectorBase *>(default_value);
+            dst->append(src);
+            if (entry.size() > prefix.size())
+                entry += ',';
+            entry += std::to_string(src->size());
         }
+        if (filament_configs.size() > 1 && dst->size() > filament_configs.size())
+            counts.emplace_back(std::move(entry));
     }
+    if (counts.empty())
+        config.erase("filament_dev_value_count");
 }
 
 void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_count, size_t new_slot_count)
@@ -11846,6 +12817,62 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
     resize(config.option<ConfigOptionStrings>("filament_mixed_gradient_range", true));
     resize(config.option<ConfigOptionStrings>("filament_mixed_gradient_curve", true));
     resize(config.option<ConfigOptionBools>("filament_mixed_gradient_per_part", true));
+}
+
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id,
+                                 const ConfigBase *printer_config)
+{
+    if (to_delete_filament_id == size_t(-1))
+        to_delete_filament_id = num_filaments;
+
+    // The old layout is read off the matrix itself: one block per nozzle, each old_filaments^2 cells. A matrix
+    // that is not that shape for the multiplier count has no per-nozzle blocks to read, so it is one block.
+    const std::vector<double> old_matrix   = config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values;
+    std::vector<double>      &multipliers  = config.option<ConfigOptionFloats>("flush_multiplier", true)->values;
+    const size_t stored_nozzle_nums        = multipliers.size();
+    size_t old_nozzle_nums                 = std::max<size_t>(stored_nozzle_nums, 1);
+    size_t old_number_of_filaments         = size_t(std::sqrt(double(old_matrix.size()) / double(old_nozzle_nums)) + EPSILON);
+    if (old_number_of_filaments * old_number_of_filaments * old_nozzle_nums != old_matrix.size()) {
+        old_nozzle_nums         = 1;
+        old_number_of_filaments = static_cast<size_t>(std::sqrt(static_cast<double>(old_matrix.size())) + EPSILON);
+    }
+    if (multipliers.size() != nozzle_nums) {
+        const bool lanes_pick_toolheads = !configured_lane_feeds(printer_config != nullptr ? *printer_config : config).empty();
+        multipliers.resize(nozzle_nums, lanes_pick_toolheads && !multipliers.empty() ? multipliers.front() : 1.);
+    }
+
+    // The total size alone is not enough: another filament/nozzle split can give the same count
+    // (2 filaments x 4 nozzles and 4 x 1 are both 16 values), so the nozzle count must match too.
+    if (old_matrix.size() == num_filaments * num_filaments * nozzle_nums && stored_nozzle_nums == nozzle_nums)
+        return;
+
+    // Two values per filament: the flush it needs after another filament and before one.
+    std::vector<double> &filaments = config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values;
+    if (filaments.size() % 2 != 0)
+        filaments.pop_back(); // a value without its pair
+    while (filaments.size() < 2 * num_filaments) {
+        filaments.push_back(filaments.size() > 1 ? filaments[0] : 140.);
+        filaments.push_back(filaments.size() > 1 ? filaments[1] : 140.);
+    }
+    filaments.resize(2 * num_filaments);
+
+    const size_t        old_matrix_size = old_number_of_filaments * old_number_of_filaments;
+    const size_t        new_matrix_size = num_filaments * num_filaments;
+    std::vector<double> new_matrix(new_matrix_size * nozzle_nums, 0.);
+    for (size_t i = 0; i < num_filaments; ++i)
+        for (size_t j = 0; j < num_filaments; ++j) {
+            const bool   old_pair = i < old_number_of_filaments && j < old_number_of_filaments;
+            const size_t old_i    = i >= to_delete_filament_id ? i + 1 : i;
+            const size_t old_j    = j >= to_delete_filament_id ? j + 1 : j;
+            for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
+                double &cell = new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id];
+                if (old_pair && nozzle_id < old_nozzle_nums && old_i < old_number_of_filaments && old_j < old_number_of_filaments)
+                    cell = old_matrix[old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id];
+                else
+                    cell = i == j ? 0. : filaments[2 * i] + filaments[2 * j + 1];
+            }
+        }
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = new_matrix;
 }
 
 
@@ -11967,7 +12994,8 @@ int DynamicPrintConfig::get_extruder_nozzle_volume_count(int extruder_count, std
     int count = extruder_count;
     auto opt_extruder_nozzle_stats = dynamic_cast<const ConfigOptionStrings*>(this->option("extruder_nozzle_stats"));
     nozzle_volume_types.resize(extruder_count, std::vector<NozzleVolumeType>{});
-    if (opt_extruder_nozzle_stats && (int(opt_extruder_nozzle_stats->values.size()) == extruder_count)) {
+    const bool use_stats = opt_extruder_nozzle_stats && (int(opt_extruder_nozzle_stats->values.size()) == extruder_count);
+    if (use_stats) {
         std::vector<std::map<NozzleVolumeType, int>> extruder_nozzle_counts = get_extruder_nozzle_stats(opt_extruder_nozzle_stats->values);
         count = 0;
         for (int i = 0; i < extruder_count; i++)
@@ -11977,6 +13005,44 @@ int DynamicPrintConfig::get_extruder_nozzle_volume_count(int extruder_count, std
             for (auto& iter : extruder_nozzle_counts[i])
                 nozzle_volume_types[i].push_back(iter.first);
         }
+    }
+
+    // A Hybrid one-tool nozzle rack gets one slot per flow type of the nozzles installed at its rack positions, as the
+    // topology lists them, whatever the stats say.
+    const auto *opt_tool_flow = dynamic_cast<const ConfigOptionEnumsGeneric*>(this->option("nozzle_volume_type"));
+    if (extruder_count == 1 && is_single_ext_multi_nozzle(*this) && opt_tool_flow != nullptr && !opt_tool_flow->values.empty() &&
+        NozzleVolumeType(opt_tool_flow->get_at(0)) == nvtHybrid) {
+        PrintConfig print_config;
+        print_config.apply(*this, true);
+        std::set<NozzleVolumeType> held;
+        for (const MachineTopology::Nozzle &nozzle : describe_topology(print_config, *this).nozzles)
+            if (nozzle.installed && nozzle.flow_type != nvtHybrid)
+                held.insert(nozzle.flow_type);
+        if (!held.empty()) {
+            nozzle_volume_types[0].assign(held.begin(), held.end());
+            return int(held.size());
+        }
+    }
+
+    // Orca: a Hybrid extruder takes one slot per volume type it holds. Until a printer reports its
+    // nozzles (a fresh preset selection, an offline session, the CLI, the profile validator) there is
+    // no inventory, so fall back to the types its default_nozzle_volume_type slots declare. Leaving
+    // the list empty would size every per-variant option of that extruder to zero values.
+    const auto *opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(this->option("nozzle_volume_type"));
+    if (opt_nozzle_volume_type == nullptr || opt_nozzle_volume_type->values.empty())
+        return count;
+    for (int i = 0; i < extruder_count; i++) {
+        if (!nozzle_volume_types[i].empty() || NozzleVolumeType(opt_nozzle_volume_type->get_at(i)) != nvtHybrid)
+            continue;
+        std::set<NozzleVolumeType> declared;
+        for (NozzleVolumeType type : get_default_nozzle_volume_slots(*this, i))
+            if (type != nvtHybrid)
+                declared.insert(type);
+        if (declared.empty())
+            declared.insert(nvtStandard);
+        nozzle_volume_types[i].assign(declared.begin(), declared.end());
+        // Without stats this extruder already counted as one slot; with stats its empty entry counted none.
+        count += int(declared.size()) - (use_stats ? 0 : 1);
     }
     return count;
 }
@@ -12029,7 +13095,7 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
 
     auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
     auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
-    if (!opt_extruder_type || !opt_nozzle_volume_type) {
+    if (!opt_extruder_type || !opt_nozzle_volume_type || opt_extruder_type->values.empty() || opt_nozzle_volume_type->values.empty()) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type or nozzle_volume_type option not found, skipping")%__LINE__;
         return variant_index;
     }
@@ -12105,6 +13171,9 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: can not find opt define for %2%")%__LINE__%key;
             continue;
         }
+        // An unset option with an empty default has no value to pick; leave it unset.
+        if (const auto *vec = dynamic_cast<const ConfigOptionVectorBase *>(this->option(key)); vec && vec->empty())
+            continue;
         switch (optdef->type) {
             case coStrings:
             {
@@ -12262,7 +13331,7 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
         //apply process settings
         auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
         auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
-        if (!opt_extruder_type || !opt_nozzle_volume_type) {
+        if (!opt_extruder_type || !opt_nozzle_volume_type || opt_extruder_type->values.empty() || opt_nozzle_volume_type->values.empty()) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type or nozzle_volume_type option not found, skipping")%__LINE__;
             return;
         }
@@ -12371,7 +13440,7 @@ void DynamicPrintConfig::update_filament_config_values_for_multiple_extruders(Dy
     size_t filament_count = filament_maps.size();
     auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
     auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
-    if (!opt_extruder_type || !opt_nozzle_volume_type) {
+    if (!opt_extruder_type || !opt_nozzle_volume_type || opt_extruder_type->values.empty() || opt_nozzle_volume_type->values.empty()) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type or nozzle_volume_type option not found, skipping")%__LINE__;
         return;
     }
@@ -12743,6 +13812,30 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
     return;
 }
 
+// Multi nozzle diameter: the machine retraction_length belongs to the printer's own nozzle size, while one hotend
+// rack carries several sizes. Filament rows without their own filament_retraction_length take the length for the
+// size of the nozzle the filament is given. Ported from BambuStudio.
+static void apply_multi_nozzle_retraction_length(const DynamicPrintConfig &config, const ConfigOptionFloatsNullable &filament_retraction,
+                                                 ConfigOptionFloats &retraction)
+{
+    const auto *selected = config.option<ConfigOptionStrings>("filament_diameter_map");
+    if (selected == nullptr)
+        return;
+    const auto *self_index = config.option<ConfigOptionInts>("filament_self_index");
+    const bool  by_index   = self_index != nullptr && self_index->values.size() == retraction.values.size();
+    for (size_t row = 0; row < retraction.values.size() && row < filament_retraction.values.size(); ++row) {
+        if (! filament_retraction.is_nil(row))
+            continue;
+        const int filament_id = by_index ? self_index->values[row] : int(row) + 1;
+        if (filament_id < 1 || size_t(filament_id) > selected->values.size())
+            continue;
+        const std::string &diameter = selected->values[filament_id - 1];
+        if (diameter.empty() || diameter.find(';') != std::string::npos)
+            continue;
+        retraction.values[row] = multi_nozzle_retraction_length(string_to_double_decimal_point(diameter), retraction.values[row]);
+    }
+}
+
 void compute_filament_override_value(const std::string& opt_key, const ConfigOption *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig& new_full_config,
     t_config_option_keys& diff_keys, DynamicPrintConfig& filament_overrides, std::vector<int>& f_map_indices)
 {
@@ -12767,6 +13860,12 @@ void compute_filament_override_value(const std::string& opt_key, const ConfigOpt
 
     auto opt_copy = opt_new_machine->clone();
     opt_copy->apply_override(opt_new_filament, f_map_indices);
+    if (opt_key == "retraction_length" && multi_nozzle_diameter_mode_enabled(new_full_config)) {
+        const auto *filament_retraction = dynamic_cast<const ConfigOptionFloatsNullable *>(opt_new_filament);
+        auto       *retraction          = dynamic_cast<ConfigOptionFloats *>(opt_copy);
+        if (filament_retraction != nullptr && retraction != nullptr)
+            apply_multi_nozzle_retraction_length(new_full_config, *filament_retraction, *retraction);
+    }
     bool changed = *opt_old_machine != *opt_copy;
 
     if (changed) {
@@ -12798,6 +13897,65 @@ void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPr
     }
     else
         config.apply(dest_config, true);
+}
+
+std::map<std::string, std::string> validate_option_ranges(const ConfigBase &config)
+{
+    std::map<std::string, std::string> error_message;
+    for (const std::string &opt_key : config.keys()) {
+        const ConfigOption    *opt    = config.optptr(opt_key);
+        const ConfigOptionDef *optdef = print_config_def.get(opt_key);
+        if (opt == nullptr || optdef == nullptr)
+            continue;
+        bool out_of_range = false;
+        switch (opt->type()) {
+        case coFloat:
+        case coPercent:
+        case coFloatOrPercent:
+            out_of_range = !optdef->is_value_valid(static_cast<const ConfigOptionFloat*>(opt)->value);
+            break;
+        case coFloats:
+        case coPercents: {
+            // is_value_valid() accepts the NaN a nullable float vector stores for "not set".
+            const auto *vec = static_cast<const ConfigOptionVector<double>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!optdef->is_value_valid(vec->values[i])) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
+        case coFloatsOrPercents: {
+            // A nullable FloatOrPercent vector's "not set" is a NaN value, which is_value_valid() accepts.
+            const auto *vec = static_cast<const ConfigOptionVector<FloatOrPercent>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!optdef->is_value_valid(vec->values[i].value)) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
+        case coInt:
+            out_of_range = !optdef->is_value_valid(static_cast<const ConfigOptionInt*>(opt)->value);
+            break;
+        case coInts: {
+            // A nullable int vector stores INT_MAX for "not set", which is_value_valid() cannot tell
+            // from a real value.
+            const auto *vec = static_cast<const ConfigOptionVector<int>*>(opt);
+            for (size_t i = 0; i < vec->values.size(); ++ i)
+                if (!vec->is_nil(i) && !optdef->is_value_valid(vec->values[i])) {
+                    out_of_range = true;
+                    break;
+                }
+            break;
+        }
+        default:;
+        }
+        if (out_of_range)
+            // TRN %1% is the current value, %2% and %3% the lowest and highest allowed values.
+            error_message.emplace(opt_key, Slic3r::format(_u8L("%1% not in range [%2%, %3%]"), opt->serialize(), optdef->min, optdef->max));
+    }
+    return error_message;
 }
 
 //BBS: pass map to recording all invalid valies
@@ -12900,6 +14058,13 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         error_message.emplace("bottom_surface_pattern", _u8L("invalid value ") + cfg.bottom_surface_pattern.serialize());
     }
 
+    if (! print_config_def.get("bridge_pattern")->has_enum_value(cfg.bridge_pattern.serialize())) {
+        error_message.emplace("bridge_pattern", _u8L("invalid value ") + cfg.bridge_pattern.serialize());
+    }
+    if (! print_config_def.get("cantilever_bridge_pattern")->has_enum_value(cfg.cantilever_bridge_pattern.serialize())) {
+        error_message.emplace("cantilever_bridge_pattern", _u8L("invalid value ") + cfg.cantilever_bridge_pattern.serialize());
+    }
+
     // --soild-fill-pattern
     if (!print_config_def.get("internal_solid_infill_pattern")->has_enum_value(cfg.internal_solid_infill_pattern.serialize())) {
         error_message.emplace("internal_solid_infill_pattern", _u8L("invalid value ") + cfg.internal_solid_infill_pattern.serialize());
@@ -12993,7 +14158,12 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
             "skeleton_infill_line_width"};
         for (size_t i = 0; i < sizeof(widths) / sizeof(widths[i]); ++ i) {
             std::string key(widths[i]);
-            double abs_width = cfg.get_abs_value(key, max_nozzle_diameter);
+            // A percentage width is a share of the nozzle that prints the road. Resolve it against the
+            // same nozzle it is then compared with, otherwise a 100% bridge width on a printer with
+            // two nozzle sizes resolves against the larger nozzle and is refused against the smaller.
+            // Absolute widths are returned as written, so their limits do not change.
+            double reference = (key == "bridge_line_width") ? min_nozzle_diameter : max_nozzle_diameter;
+            double abs_width = cfg.get_abs_value(key, reference);
             double allowed_max = (key == "bridge_line_width") ? min_nozzle_diameter : MAX_LINE_WIDTH_MULTIPLIER * max_nozzle_diameter;
             if (abs_width > allowed_max) {
                 if (key == "bridge_line_width")
@@ -13006,51 +14176,9 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     }
 
     // Out of range validation of numeric values.
-    for (const std::string &opt_key : cfg.keys()) {
-        const ConfigOption      *opt    = cfg.optptr(opt_key);
-        assert(opt != nullptr);
-        const ConfigOptionDef   *optdef = print_config_def.get(opt_key);
-        assert(optdef != nullptr);
-        bool out_of_range = false;
-        switch (opt->type()) {
-        case coFloat:
-        case coPercent:
-        case coFloatOrPercent:
-        {
-            auto *fopt = static_cast<const ConfigOptionFloat*>(opt);
-            out_of_range = !optdef->is_value_valid(fopt->value);
-            break;
-        }
-        case coFloats:
-        case coPercents:
-            for (double v : static_cast<const ConfigOptionVector<double>*>(opt)->values)
-                if (!optdef->is_value_valid(v)) {
-                    out_of_range = true;
-                    break;
-                }
-            break;
-        case coInt:
-        {
-            auto *iopt = static_cast<const ConfigOptionInt*>(opt);
-            out_of_range = !optdef->is_value_valid(iopt->value);
-            break;
-        }
-        case coInts:
-            for (int v : static_cast<const ConfigOptionVector<int>*>(opt)->values)
-                if (!optdef->is_value_valid(v)) {
-                    out_of_range = true;
-                    break;
-                }
-            break;
-        default:;
-        }
-        if (out_of_range) {
-            if (error_message.find(opt_key) == error_message.end())
-                // TRN %1% is the current value, %2% and %3% the lowest and highest allowed values.
-                error_message.emplace(opt_key, Slic3r::format(_u8L("%1% not in range [%2%, %3%]"), opt->serialize(), optdef->min, optdef->max));
-            //return std::string("Value out of range: " + opt_key);
-        }
-    }
+    for (const auto &kv : validate_option_ranges(cfg))
+        if (error_message.find(kv.first) == error_message.end())
+            error_message.emplace(kv.first, kv.second);
 
     // Mixed-color (混色) parameter validation.
     {
@@ -13064,6 +14192,12 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
         std::map<std::string, std::string> mixed_errors = validate_mixed_filament_params(
             is_mixed, comp_strs, ratio_strs, gradient_flags,
             range_strs, curve_strs);
+        // Multi nozzle diameter: the sizes are only filled in the mode, and all components of a mix must share one.
+        const auto mismatch = check_mixed_filament_diameter_consistency(is_mixed, comp_strs, cfg.filament_diameter_map.values);
+        if (! mismatch.empty() && mixed_errors.find("filament_mixed_components") == mixed_errors.end())
+            mixed_errors.emplace("filament_mixed_components",
+                Slic3r::format(_u8L("Mixed filament components must use the same nozzle size when mixed nozzle sizes are on. Invalid slot: %1%"),
+                               mismatch.front() + 1));
         for (const auto &kv : mixed_errors)
             if (error_message.find(kv.first) == error_message.end())
                 error_message.emplace(kv.first, kv.second);
@@ -13350,13 +14484,13 @@ CLITransformConfigDef::CLITransformConfigDef()
 
     def = this->add("assemble", coBool);
     def->label = L("Assemble");
-    def->tooltip = L("Arrange the supplied models in a plate and merge them in a single model in order to perform actions once.");
+    def->tooltip = L("Arrange the supplied models in a plate and merge them into a single model in order to perform actions once.");
     //def->cli = "merge|m";
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("convert_unit", coBool);
     def->label = L("Convert Unit");
-    def->tooltip = L("Convert the units of model.");
+    def->tooltip = L("Convert the units of the model.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("orient", coInt);
@@ -13485,7 +14619,7 @@ CLIMiscConfigDef::CLIMiscConfigDef()
 
     def = this->add("uptodate_settings", coStrings);
     def->label = L("Load uptodate process/machine settings when using uptodate");
-    def->tooltip = L("load up-to-date process/machine settings from the specified file when using up-to-date");
+    def->tooltip = L("Load up-to-date process/machine settings from the specified file when using up-to-date");
     def->cli_params = "\"setting1.json;setting2.json\"";
     def->set_default_value(new ConfigOptionStrings());
 
@@ -13497,7 +14631,7 @@ CLIMiscConfigDef::CLIMiscConfigDef()
 
     def = this->add("downward_check", coBool);
     def->label = L("Downward machines check");
-    def->tooltip = L("If enabled, check whether current machine downward compatible with the machines in the list.");
+    def->tooltip = L("If enabled, check whether current machine is downward compatible with the machines in the list.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("downward_settings", coStrings);
@@ -13635,8 +14769,8 @@ CLIMiscConfigDef::CLIMiscConfigDef()
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("avoid_extrusion_cali_region", coBool);
-    def->label = L("Avoid extrusion calibrate region when arranging");
-    def->tooltip = L("If enabled, Arrange will avoid extrusion calibrate region when placing objects.");
+    def->label = L("Avoid extrusion calibration region when arranging");
+    def->tooltip = L("If enabled, Arrange will avoid extrusion calibration region when placing objects.");
     def->set_default_value(new ConfigOptionBool(false));
 
     def = this->add("skip_modified_gcodes", coBool);
@@ -13743,11 +14877,11 @@ OtherSlicingStatesConfigDef::OtherSlicingStatesConfigDef()
 
     def = this->add("current_object_idx", coInt);
     def->label = L("Current object index");
-    def->tooltip = L("Specific for sequential printing. Zero-based index of currently printed object.");
+    def->tooltip = L("Specific to sequential printing. Zero-based index of currently printed object.");
 
     def = this->add("has_wipe_tower", coBool);
     def->label = L("Has wipe tower");
-    def->tooltip = L("Whether or not wipe tower is being generated in the print.");
+    def->tooltip = L("Whether or not a wipe tower is being generated in the print.");
 
     def = this->add("initial_extruder", coInt);
     def->label = L("Initial extruder");
@@ -13905,12 +15039,12 @@ DimensionsConfigDef::DimensionsConfigDef()
 {
     ConfigOptionDef* def;
 
-    const std::string point_tooltip   = L("The vector has two elements: X and Y coordinate of the point. Values in mm.");
-    const std::string bb_size_tooltip = L("The vector has two elements: X and Y dimension of the bounding box. Values in mm.");
+    const std::string point_tooltip   = L("The vector has two elements: X and Y coordinates of the point. Values in mm.");
+    const std::string bb_size_tooltip = L("The vector has two elements: X and Y dimensions of the bounding box. Values in mm.");
 
     def = this->add("first_layer_print_convex_hull", coPoints);
     def->label = L("First layer convex hull");
-    def->tooltip = L("Vector of points of the first layer convex hull. Each element has the following format:"
+    def->tooltip = L("Vector of points of the first layer convex hull. Each element has the following format: "
                      "'[x, y]' (x and y are floating-point numbers in mm).");
 
     def = this->add("first_layer_print_min", coFloats);
@@ -13926,11 +15060,11 @@ DimensionsConfigDef::DimensionsConfigDef()
     def->tooltip = bb_size_tooltip;
 
     def = this->add("print_bed_min", coFloats);
-    def->label = L("Bottom-left corner of print bed bounding box");
+    def->label = L("Bottom-left corner of the print bed bounding box");
     def->tooltip = point_tooltip;
 
     def = this->add("print_bed_max", coFloats);
-    def->label = L("Top-right corner of print bed bounding box");
+    def->label = L("Top-right corner of the print bed bounding box");
     def->tooltip = point_tooltip;
 
     def = this->add("print_bed_size", coFloats);
@@ -14616,19 +15750,18 @@ static std::vector<BedExcludeRegion> flatten_bed_excluded_regions(
 
 int bed_exclusion_extruder_for_filament(
     const size_t filament_id, const std::vector<int> &configured_map, const FilamentMapMode map_mode,
-    const bool is_bambu, const bool automatic_map_resolved, const size_t extruder_count)
+    const bool filament_map_assigns_tools, const bool automatic_map_resolved, const size_t extruder_count)
 {
     if (extruder_count == 0)
         return -1;
 
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    if (automatic && is_bambu && !automatic_map_resolved)
+    if (automatic && filament_map_assigns_tools && !automatic_map_resolved)
         return -1;
 
-    // Generic multi-tool printers use filament ids as tool ids. Their global
-    // filament_map still carries the Bambu grouping seed [1, 1, ...], which is
-    // not a meaningful assignment for these machines.
-    if (automatic && !is_bambu && filament_id < extruder_count)
+    // Where filament_map does not assign the tools, filament ids are tool ids,
+    // and filament_map holds only the [1, 1, ...] grouping seed.
+    if (automatic && !filament_map_assigns_tools && filament_id < extruder_count)
         return int(filament_id);
 
     if (filament_id < configured_map.size() && configured_map[filament_id] > 0 &&

@@ -100,9 +100,11 @@ public:
     CalibrationFilamentMode get_select_mode() { return m_mode; }
     void load_tray_from_ams(int id, DynamicPrintConfig& tray);
     void update_from_preset();
+    // the rack hotend this slot feeds (direct-connected rack); empty hides it
+    void set_nozzle_info(const wxString& info);
     int get_index() { return m_index; }
     int get_tray_id() { return m_tray_id; }
-    bool is_bbl_filament() { return m_is_bbl_filamnet; }
+    bool is_bbl_filament() { return m_is_bbl_filament; }
     std::string get_tray_name() { return m_tray_name; }
     CalibrateFilamentComboBox* GetComboBox() { return m_comboBox; }
     CheckBox* GetCheckBox() { return m_checkBox; }
@@ -121,11 +123,12 @@ protected:
     int m_index{0};
     int m_tray_id { -1 };
     std::string m_tray_name;
-    bool m_is_bbl_filamnet{ false };
+    bool m_is_bbl_filament{ false };
 
     CheckBox* m_checkBox{ nullptr };
     wxRadioButton* m_radioBox{ nullptr };
     CalibrateFilamentComboBox* m_comboBox{ nullptr };
+    Label* m_nozzle_info{ nullptr };
     CalibrationFilamentMode m_mode { CalibrationFilamentMode::CALI_MODEL_SINGLE };
 };
 
@@ -260,6 +263,7 @@ public:
         const wxPoint& pos = wxDefaultPosition,
         const wxSize& size = wxDefaultSize,
         long style = wxTAB_TRAVERSAL);
+    ~CaliPageSendingPanel() override;
     void create(wxWindow* parent);
     void update_print_error_info(int code, const std::string& msg, const std::string& extra);
     void show_send_failed_info(bool show, int code = 0, wxString description = wxEmptyString, wxString extra = wxEmptyString);
@@ -315,6 +319,9 @@ public:
         next->set_prev_page(this);
         return next;
     }
+
+    // Returns the CalibrationWizard ancestor, or null when not hosted by one.
+    CalibrationWizard* owning_wizard() const;
 
     virtual void update(MachineObject* obj) { curr_obj = obj; }
     /* device changed and connected */

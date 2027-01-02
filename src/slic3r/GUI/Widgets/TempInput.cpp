@@ -3,6 +3,7 @@
 #include "PopupWindow.hpp"
 #include "../I18N.hpp"
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
+#include <algorithm>
 #include <utility>
 #include <string>
 #include <wx/anybutton.h>
@@ -114,6 +115,7 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
         auto temp = text_ctrl->GetValue();
         if (temp.length() > 0 && temp[0] == (0x5f)) {
             text_ctrl->SetValue(wxEmptyString);
+            m_settled_text.clear();
         }
         if (wdialog != nullptr) { wdialog->Dismiss(); }
     });
@@ -128,7 +130,9 @@ void TempInput::Create(wxWindow *parent, wxString text, wxString label, wxString
         if (!m_on_changing) /*the wxCUSTOMEVT_SET_TEMP_FINISH event may popup a dialog, which may generate dead loop*/
         {
             ResetWaringDlg();
-            SetFinish();
+            // Sending an unchanged target would undo one set elsewhere in the meantime
+            if (text_ctrl->GetValue() != m_settled_text)
+                SetFinish();
         }
     });
     text_ctrl->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent &e)
@@ -182,9 +186,13 @@ bool TempInput::AllisNum(std::string str)
 
 void TempInput::SetFinish()
 {
+    m_settled_text = text_ctrl->GetValue();
     wxCommandEvent event(wxCUSTOMEVT_SET_TEMP_FINISH);
     event.SetInt(temp_type);
-    event.SetString(wxString::Format("%d", m_input_type));
+    // The target itself, as a status update may replace the text before the event is handled; -1 when there is none
+    long target = -1;
+    event.SetExtraLong(m_settled_text.ToLong(&target) ? target : -1);
+    event.SetString(wxString::Format("%d", m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE ? m_extruder_id : int(m_input_type)));
     wxPostEvent(this->GetParent(), event);
 }
 
@@ -205,16 +213,12 @@ wxString TempInput::erasePending(wxString &str)
 
 void TempInput::SetTagTemp(int temp)
 {
-    auto tp = wxString::Format("%d", temp);
-    if (text_ctrl->GetValue() != tp) {
-        text_ctrl->SetValue(tp);
-        messureSize();
-        Refresh();
-    }
+    SetTagTemp(wxString::Format("%d", temp));
 }
 
 void TempInput::SetTagTemp(wxString temp)
 {
+    m_settled_text = temp;
     if (text_ctrl->GetValue() != temp) {
         text_ctrl->SetValue(temp);
         messureSize();
@@ -241,6 +245,37 @@ void TempInput::SetCurrTemp(wxString temp)
 
 void TempInput::SetCurrType(TempInputType type) {
     m_input_type = type;
+}
+
+void TempInput::SetBadgeText(const wxString& text)
+{
+    if (m_badge_text != text) {
+        m_badge_text = text;
+        Refresh();
+    }
+}
+
+void TempInput::SetBadgeActive(bool active)
+{
+    if (m_badge_active != active) {
+        m_badge_active = active;
+        Refresh();
+    }
+}
+
+int TempInput::badge_width(wxDC& dc) const
+{
+    const int round = round_scale_hint_icon.GetBmpSize().x;
+    if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        // Wide enough for "T15", so the toolheads' temperatures line up
+        dc.SetFont(::Label::Body_12);
+        const int text = std::max(dc.GetTextExtent(m_badge_text).x, dc.GetTextExtent("T15").x);
+        return std::max(round, text + FromDIP(8));
+    }
+    if (m_input_type == TEMP_OF_MAIN_NOZZLE_TYPE || m_input_type == TEMP_OF_DEPUTY_NOZZLE_TYPE) {
+        return round;
+    }
+    return 0;
 }
 
 void TempInput::Warning(bool warn, WarningType type)
@@ -394,6 +429,8 @@ void TempInput::DoSetSize(int x, int y, int width, int height, int sizeFlags)
     if (m_input_type == TEMP_OF_MAIN_NOZZLE_TYPE || m_input_type == TEMP_OF_DEPUTY_NOZZLE_TYPE) {
         wxSize szIcon = round_scale_hint_icon.GetBmpSize();
         left += szIcon.x + 3;
+    } else if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        left += badge_width(dc) + 3;
     }
 
     // label
@@ -503,6 +540,26 @@ void TempInput::render(wxDC &dc)
         pt.x += szIcon.x + 3;
     }
 
+    if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        // A pill naming the toolhead: the brand colour for the active one, grey for those in standby
+        const int    width  = badge_width(dc);
+        const int    height = round_scale_hint_icon.GetBmpSize().y;
+        const wxRect badge(pt.x, (size.y - height) / 2, width, height);
+        const bool   dark   = Slic3r::GUI::wxGetApp().dark_mode();
+        const wxColour fill = !IsEnabled() ? wxColour(0xAC, 0xAC, 0xAC) :
+                              m_badge_active ? wxColour(0x00, 0x96, 0x88) :
+                                               (dark ? wxColour(0x5C, 0x63, 0x66) : wxColour(0x9A, 0xA0, 0xA2));
+        dc.SetPen(wxPen(fill));
+        dc.SetBrush(wxBrush(fill));
+        dc.DrawRoundedRectangle(badge, height / 2.0);
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.SetFont(::Label::Body_12);
+        const wxSize text_size = dc.GetTextExtent(m_badge_text);
+        dc.SetTextForeground(*wxWHITE);
+        dc.DrawText(m_badge_text, badge.x + (badge.width - text_size.x) / 2, badge.y + (badge.height - text_size.y) / 2);
+        pt.x += width + 3;
+    }
+
     // label
     auto text = wxWindow::GetLabel();
     dc.SetFont(::Label::Head_14);
@@ -572,6 +629,8 @@ void TempInput::messureMiniSize()
     if (m_input_type == TEMP_OF_MAIN_NOZZLE_TYPE || m_input_type == TEMP_OF_DEPUTY_NOZZLE_TYPE) {
         wxSize szIcon = round_scale_hint_icon.GetBmpSize();
         width += szIcon.x;
+    } else if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        width += badge_width(dc);
     }
     width += 3;
 
@@ -632,6 +691,8 @@ void TempInput::messureSize()
     if (m_input_type == TEMP_OF_MAIN_NOZZLE_TYPE || m_input_type == TEMP_OF_DEPUTY_NOZZLE_TYPE) {
         wxSize szIcon = round_scale_hint_icon.GetBmpSize();
         width += szIcon.x;
+    } else if (m_input_type == TEMP_OF_TOOLHEAD_NOZZLE_TYPE) {
+        width += badge_width(dc);
     }
     width += 3;
 

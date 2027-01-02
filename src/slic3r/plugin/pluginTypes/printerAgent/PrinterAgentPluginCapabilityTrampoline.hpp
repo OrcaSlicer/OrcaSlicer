@@ -177,6 +177,11 @@ public:
         ORCA_PY_AGENT_OVERRIDE(int, start_local_print, params, update_fn, cancel_fn);
     }
 
+    bool supports_upload_directories() const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(bool, supports_upload_directories);
+    }
+
     FilamentSyncMode get_filament_sync_mode() const override
     {
         ORCA_PY_AGENT_OVERRIDE_DEFAULT(FilamentSyncMode, get_filament_sync_mode);

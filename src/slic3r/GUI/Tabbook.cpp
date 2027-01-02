@@ -12,7 +12,6 @@
 #include <wx/bookctrl.h>
 #include <cmath>
 #include <cstddef>
-#include <algorithm>
 #include <wx/button.h>
 #include <wx/event.h>
 #include <wx/colour.h>
@@ -20,8 +19,31 @@
 #include <wx/dcclient.h>
 #include <wx/sizer.h>
 #include <wx/string.h>
+#include <wx/weakref.h>
 
 wxDEFINE_EVENT(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, wxCommandEvent);
+
+// Carries the clicked button so Tabbook can resolve its page index when the queued
+// event is delivered, after any page insertions or removals have shifted the indices.
+class TabbookSelectionEvent : public wxCommandEvent
+{
+public:
+    TabbookSelectionEvent(int page_idx, TabButton* button)
+        : wxCommandEvent(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, page_idx)
+        , m_button(button)
+    {
+    }
+
+    TabbookSelectionEvent(const TabbookSelectionEvent& other) = default;
+
+    wxEvent* Clone() const override { return new TabbookSelectionEvent(*this); }
+
+    TabButton* button() const { return m_button.get(); }
+    void set_page_index(int page_idx) { SetId(page_idx); }
+
+private:
+    wxWeakRef<TabButton> m_button;
+};
 
 const static wxColour TAB_BUTTON_BG  = wxColour("#FEFFFF");
 const static wxColour TAB_BUTTON_SEL = wxColour("#BFE1DE"); // ORCA
@@ -110,16 +132,29 @@ void TabButtonsListCtrl::Rescale()
 
 void TabButtonsListCtrl::SetSelection(int sel)
 {
+    if (sel < 0 || sel >= static_cast<int>(m_pageButtons.size()))
+        sel = wxNOT_FOUND;
     if (m_selection == sel)
         return;
-    if (m_selection >= 0) {
+    if (m_selection >= 0 && m_selection < static_cast<int>(m_pageButtons.size())) {
         m_pageButtons[m_selection]->SetBackgroundColor(TAB_BUTTON_BG);
         m_pageButtons[m_selection]->SetFont(TAB_BUTTON_FONT);
     }
     m_selection = sel;
-    m_pageButtons[m_selection]->SetBackgroundColor(TAB_BUTTON_SEL);
-    m_pageButtons[m_selection]->SetFont(TAB_BUTTON_FONT_SEL);
+    if (m_selection >= 0) {
+        m_pageButtons[m_selection]->SetBackgroundColor(TAB_BUTTON_SEL);
+        m_pageButtons[m_selection]->SetFont(TAB_BUTTON_FONT_SEL);
+    }
     Refresh();
+}
+
+int TabButtonsListCtrl::FindPageButton(const TabButton* button) const
+{
+    for (size_t i = 0; i < m_pageButtons.size(); ++i) {
+        if (m_pageButtons[i] == button)
+            return static_cast<int>(i);
+    }
+    return wxNOT_FOUND;
 }
 
 void TabButtonsListCtrl::showNewTag(int sel, bool tag)
@@ -144,11 +179,10 @@ bool TabButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect
     btn->SetBackgroundColor(TAB_BUTTON_BG);
     btn->SetTextColor(*wxBLACK);
     btn->Bind(wxEVT_BUTTON, [this, btn](wxCommandEvent& event) {
-        if (auto it = std::find(m_pageButtons.begin(), m_pageButtons.end(), btn); it != m_pageButtons.end()) {
-            auto sel = it - m_pageButtons.begin();
+        const int sel = FindPageButton(btn);
+        if (sel != wxNOT_FOUND) {
             SetSelection(sel);
-            wxCommandEvent evt = wxCommandEvent(wxCUSTOMEVT_TABBOOK_SEL_CHANGED);
-            evt.SetId(sel);
+            TabbookSelectionEvent evt(sel, btn);
             wxPostEvent(this->GetParent(), evt);
         }
     });
@@ -163,13 +197,21 @@ bool TabButtonsListCtrl::InsertPage(size_t n, const wxString &text, bool bSelect
 void TabButtonsListCtrl::RemovePage(size_t n)
 {
     if (n >= m_pageButtons.size()) return;
+
+    if (m_selection == static_cast<int>(n))
+        m_selection = wxNOT_FOUND;
+    else if (m_selection > static_cast<int>(n))
+        --m_selection;
+
     TabButton *btn = m_pageButtons[n];
     m_pageButtons.erase(m_pageButtons.begin() + n);
     m_buttons_sizer->Remove(n);
     m_buttons_sizer->SetRows(m_pageButtons.size() + 1);
-    btn->Reparent(nullptr);
+    if (btn->HasCapture())
+        btn->ReleaseMouse();
     btn->Destroy();
     m_sizer->Layout();
+    Refresh();
 }
 
 bool TabButtonsListCtrl::SetPageImage(size_t n, const std::string &bmp_name)
@@ -219,6 +261,26 @@ void TabButtonsListCtrl::SetFooterText(const wxString& text)
         m_footer_text->SetLabel(text);
     }
     m_sizer->Layout();
+}
+
+bool Tabbook::ProcessEvent(wxEvent& event)
+{
+    if (event.GetEventType() == wxCUSTOMEVT_TABBOOK_SEL_CHANGED) {
+        if (auto* selection = dynamic_cast<TabbookSelectionEvent*>(&event)) {
+            TabButtonsListCtrl* buttons = GetBtnsListCtrl();
+            TabButton* button = selection->button();
+            if (buttons == nullptr || button == nullptr)
+                return true;
+
+            const int page_idx = buttons->FindPageButton(button);
+            if (page_idx == wxNOT_FOUND || static_cast<size_t>(page_idx) >= GetPageCount())
+                return true;
+
+            selection->set_page_index(page_idx);
+        }
+    }
+
+    return wxBookCtrlBase::ProcessEvent(event);
 }
 
 //#endif // _WIN32

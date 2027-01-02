@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <boost/log/trivial.hpp>
 #include "slic3r/GUI/Printer/BambuTunnel.h"
+#include "slic3r/Utils/IPrinterAgent.hpp"
+#include "libslic3r/FramePacer.hpp"
 #include <cassert>
 #include <memory>
 #include <string>
@@ -10,9 +12,11 @@
 #include <thread>
 #include <wx/dcclient.h>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <utility>
 #include <wx/event.h>
 #include <wx/uri.h>
 #include <wx/gdicmn.h>
@@ -58,6 +62,7 @@ wxMediaCtrl3::~wxMediaCtrl3()
     {
         std::unique_lock<std::mutex> lk(m_mutex);
         m_url.reset(new wxURI);
+        m_generation.next();
         m_frame = wxImage(m_idle_image);
         m_cond.notify_all();
     }
@@ -74,6 +79,7 @@ void wxMediaCtrl3::Load(wxURI url)
     m_video_size = wxDefaultSize;
     m_error = 0;
     m_url.reset(new wxURI(url));
+    m_generation.next();
     m_cond.notify_all();
 }
 
@@ -86,6 +92,7 @@ void wxMediaCtrl3::Play()
         m_state = wxMEDIASTATE_PLAYING;
         wxMediaEvent event(wxEVT_MEDIA_STATECHANGED);
         event.SetId(GetId());
+        event.SetInt(m_generation.current());
         event.SetEventObject(this);
         wxPostEvent(this, event);
     }
@@ -95,7 +102,10 @@ void wxMediaCtrl3::Stop()
 {
     std::unique_lock<std::mutex> lk(m_mutex);
     m_url.reset();
+    m_generation.next();
     m_frame = wxImage(m_idle_image);
+    m_frame_size = wxDefaultSize;
+    m_video_size = wxDefaultSize;
     NotifyStopped();
     m_cond.notify_all();
     Refresh();
@@ -138,6 +148,7 @@ void wxMediaCtrl3::BeginExternalStream()
     std::unique_lock<std::mutex> lk(m_mutex);
     m_external = true;
     m_url.reset();
+    m_generation.next();
     m_active_url.reset();
     m_video_size = wxDefaultSize;
     m_frame = wxImage(m_idle_image);
@@ -150,11 +161,42 @@ void wxMediaCtrl3::EndExternalStream()
     std::unique_lock<std::mutex> lk(m_mutex);
     m_external = false;
     m_url.reset();
+    m_generation.next();
     m_active_url.reset();
     m_video_size = wxDefaultSize;
     m_frame = wxImage(m_idle_image);
     m_cond.notify_all();
     Refresh();
+}
+
+wxImage orient_camera_frame(const wxImage& frame, wxSize size, const Slic3r::CameraOrientation& orientation)
+{
+    // The decoder pads each row to a multiple of 16 pixels, which turning would move onto the picture
+    wxImage image = size.IsFullySpecified() && frame.GetWidth() > size.x ? frame.GetSubImage({0, 0, size.x, frame.GetHeight()}) : frame;
+    if (orientation.rotation == 90)
+        image = image.Rotate90(true);
+    else if (orientation.rotation == 180)
+        image = image.Rotate180();
+    else if (orientation.rotation == 270)
+        image = image.Rotate90(false);
+    if (orientation.flip_horizontal)
+        image = image.Mirror(true);
+    if (orientation.flip_vertical)
+        image = image.Mirror(false);
+    return image;
+}
+
+wxSize unrotated_video_size(wxSize video_size, const Slic3r::CameraOrientation& orientation)
+{
+    if (video_size.IsFullySpecified() && (orientation.rotation == 90 || orientation.rotation == 270))
+        return {video_size.y, video_size.x};
+    return video_size;
+}
+
+void wxMediaCtrl3::SetOrientation(const Slic3r::CameraOrientation& orientation)
+{
+    std::unique_lock<std::mutex> lk(m_mutex);
+    m_orientation = orientation;
 }
 
 void wxMediaCtrl3::SetIdleImage(wxString const &image)
@@ -186,6 +228,18 @@ wxSize wxMediaCtrl3::GetVideoSize() const
 {
     std::unique_lock<std::mutex> lk(m_mutex);
     return m_video_size;
+}
+
+wxSize wxMediaCtrl3::GetUnrotatedVideoSize() const
+{
+    std::unique_lock<std::mutex> lk(m_mutex);
+    return unrotated_video_size(m_video_size, m_orientation);
+}
+
+bool wxMediaCtrl3::IsCurrentStream(int generation) const
+{
+    std::unique_lock<std::mutex> lk(m_mutex);
+    return m_generation.is_current(generation);
 }
 
 wxSize wxMediaCtrl3::DoGetBestSize() const
@@ -405,9 +459,13 @@ int wxMediaCtrl3::PlayFfmpeg(std::shared_ptr<wxURI> const &url, std::unique_lock
     // that case fill them in from the first frame that decodes (below) rather
     // than failing the open outright.
     auto apply_video_size = [&](wxSize size) {
+        // Load() or Stop() moved on while the stream opened: the stream after it reports its own size
+        if (m_url != url)
+            return false;
         if (!size.IsFullySpecified() || size.x <= 0 || size.y <= 0)
             return false;
-        m_video_size = size;
+        // A camera turned a quarter shows its picture the other way round
+        m_video_size = m_orientation.rotation == 90 || m_orientation.rotation == 270 ? wxSize(size.y, size.x) : size;
         adjust_frame_size(m_frame_size, m_video_size, GetSize());
         NotifyStopped();
         return true;
@@ -444,25 +502,29 @@ int wxMediaCtrl3::PlayFfmpeg(std::shared_ptr<wxURI> const &url, std::unique_lock
                     }
                 }
                 auto frame_size = m_frame_size;
+                const Slic3r::CameraOrientation orientation = m_orientation;
+                if (orientation.rotation == 90 || orientation.rotation == 270)
+                    frame_size = {frame_size.y, frame_size.x}; // decoded as the camera sends it, turned after
                 lock.unlock();
 #ifdef _WIN32
                 wxBitmap frame;
-                decoder.toWxBitmap(frame, frame_size);
+                if (orientation.is_identity()) {
+                    decoder.toWxBitmap(frame, frame_size);
+                } else if (wxImage image; decoder.toWxImage(image, frame_size)) {
+                    frame = wxBitmap(orient_camera_frame(image, frame_size, orientation));
+                }
 #else
                 wxImage frame;
                 decoder.toWxImage(frame, frame_size);
+                if (frame.IsOk() && !orientation.is_identity())
+                    frame = orient_camera_frame(frame, frame_size, orientation);
 #endif
                 lock.lock();
                 if (m_url != url)
                     break;
                 if (frame.IsOk())
                     m_frame = frame;
-                if (!m_refresh_pending.exchange(true)) {
-                    CallAfter([this] {
-                        m_refresh_pending.store(false);
-                        Refresh();
-                    });
-                }
+                RequestRefresh();
             }
         }
         av_packet_unref(packet);
@@ -470,6 +532,47 @@ int wxMediaCtrl3::PlayFfmpeg(std::shared_ptr<wxURI> const &url, std::unique_lock
 
     av_packet_free(&packet);
     return finish(m_url == url ? 2 : 1);
+}
+
+// At most one repaint is queued at a time, so frames that arrive faster than the UI paints
+// don't pile up CallAfter events.
+void wxMediaCtrl3::RequestRefresh()
+{
+    if (!m_refresh_pending.exchange(true)) {
+        CallAfter([this] {
+            m_refresh_pending.store(false);
+            Refresh();
+        });
+    }
+}
+
+// Shows the frames of a tunnel stream when the FramePacer says: at the stream's frame rate, but
+// never settling behind it.
+void wxMediaCtrl3::DisplayThread(std::shared_ptr<wxURI> url, int frame_rate, size_t queue_capacity)
+{
+    using namespace std::chrono_literals;
+    Slic3r::FramePacer     pacer(frame_rate, queue_capacity);
+    std::unique_ptr<Frame> frame;
+    while (!m_display_exit.load()) {
+        if (!m_frame_queue.pop(frame, 100ms)) {
+            pacer.reset(); // The stream paused: start a fresh schedule with the next frame.
+            continue;
+        }
+        const auto schedule = pacer.schedule(Slic3r::FramePacer::Clock::now(), m_frame_queue.size());
+        if (schedule.skip_to_newest)
+            while (m_frame_queue.pop(frame, 0ms)) {}
+        std::this_thread::sleep_until(schedule.show_at);
+        {
+            std::lock_guard<std::mutex> lk(m_mutex);
+            // Stop() or a new Load() has moved on: leave its idle image in place.
+            if (m_url != url)
+                break;
+            // Share the data with m_frame and drop this thread's reference while still locked.
+            m_frame = *frame;
+            frame.reset();
+        }
+        RequestRefresh();
+    }
 }
 
 void wxMediaCtrl3::PlayThread()
@@ -480,6 +583,7 @@ void wxMediaCtrl3::PlayThread()
     while (true) {
         m_cond.wait(lk, [this, &url] { return m_url != url; });
         url = m_url;
+        const int generation = m_generation.current();
         if (url == nullptr)
             continue;
         if (!url->HasScheme())
@@ -493,7 +597,7 @@ void wxMediaCtrl3::PlayThread()
         } else {
             lk.unlock();
             Bambu_Tunnel tunnel = nullptr;
-            error = Bambu_Create(&tunnel, m_url->BuildURI().ToUTF8());
+            error = Bambu_Create(&tunnel, url->BuildURI().ToUTF8());
             if (error == 0) {
                 Bambu_SetLogger(tunnel, &wxMediaCtrl3::bambu_log, this);
                 error = Bambu_Open(tunnel);
@@ -511,25 +615,42 @@ void wxMediaCtrl3::PlayThread()
                 error = Bambu_StartStream(tunnel, true);
                 lk.lock();
             }
+            // Moved on while the last start ran unlocked: the next stream reports its own size
+            if (error == 0 && m_url != url)
+                error = 1;
             Bambu_StreamInfo info;
             if (error == 0)
                 error = Bambu_GetStreamInfo(tunnel, 0, &info);
             AVVideoDecoder decoder;
-            int minFrameDuration = 0;
-            if (error == 0) {
+            size_t         capacity = 1;
+            const bool     opened   = error == 0;
+            if (opened) {
                 decoder.open(info);
                 m_video_size = { info.format.video.width, info.format.video.height };
                 adjust_frame_size(m_frame_size, m_video_size, GetSize());
-                minFrameDuration = 800 / info.format.video.frame_rate; // 80%
                 NotifyStopped();
+                // Hold at most ~300 ms of frames (at least one), which bounds how far behind the picture can fall.
+                const int    frame_rate = std::max(info.format.video.frame_rate, 1);
+                capacity                = static_cast<size_t>(std::max(300 * frame_rate / 1000, 1));
+                m_frame_queue.clear();
+                m_frame_queue.set_capacity(capacity);
+                m_display_exit.store(false);
+                m_display_thread = std::thread([this, url, frame_rate, capacity] { DisplayThread(url, frame_rate, capacity); });
             }
             Bambu_Sample sample;
-            while (error == 0) {
+            if (error == 0) {
                 lk.unlock();
                 error = Bambu_ReadSample(tunnel, &sample);
                 lk.lock();
-                while (error == int(Bambu_would_block)) {
-                    m_cond.wait_for(lk, 100ms);
+            }
+            // Bound for how long a backlog may hold the picture still while it is decoded.
+            const auto max_hold = 300ms;
+            auto       last_shown = std::chrono::steady_clock::now();
+            size_t     ready_in_a_row = 0;
+            while (opened && (error == 0 || error == int(Bambu_would_block))) {
+                if (error == int(Bambu_would_block)) {
+                    // Poll often enough that frames arrive one by one rather than in bursts.
+                    m_cond.wait_for(lk, 10ms);
                     if (m_url != url) {
                         error = 1;
                         break;
@@ -537,49 +658,44 @@ void wxMediaCtrl3::PlayThread()
                     lk.unlock();
                     error = Bambu_ReadSample(tunnel, &sample);
                     lk.lock();
+                    continue;
                 }
-                if (error == 0) {
-                    auto frame_size = m_frame_size;
-                    lk.unlock();
-                    decoder.decode(sample);
+                auto frame_size = m_frame_size;
+                lk.unlock();
+                decoder.decode(sample);
+                // Never wait here: the tunnel must be drained as fast as frames arrive, or they
+                // queue up inside it and the picture falls further behind for good. More samples
+                // already waiting in a row than the queue holds means the stream is behind, after a
+                // stall or while the app was in the background, not a burst the pacer can smooth:
+                // every frame must still be decoded, but only the newest is converted and shown,
+                // so the picture jumps back to live instead of playing the backlog fast.
+                error          = Bambu_ReadSample(tunnel, &sample);
+                ready_in_a_row = error == 0 ? ready_in_a_row + 1 : 0;
+                std::unique_ptr<Frame> frame;
+                const auto now = std::chrono::steady_clock::now();
+                if (ready_in_a_row <= capacity || now - last_shown >= max_hold) {
+                    frame = std::make_unique<Frame>();
 #ifdef _WIN32
-                    wxBitmap bm;
-                    decoder.toWxBitmap(bm, frame_size);
+                    decoder.toWxBitmap(*frame, frame_size);
 #else
-                    wxImage bm;
-                    decoder.toWxImage(bm, frame_size);
+                    decoder.toWxImage(*frame, frame_size);
 #endif
-                    lk.lock();
-                    if (m_url != url) {
-                        error = 1;
-                        break;
-                    }
-                    if (bm.IsOk()) {
-                        auto now = std::chrono::system_clock::now();
-                        if (m_last_PTS && (sample.decode_time - m_last_PTS) < 30000000ULL) { // 3s
-                            auto next_PTS_expected = m_last_PTS_expected + std::chrono::milliseconds((sample.decode_time - m_last_PTS) / 10000ULL);
-                            // The frame is late, catch up a little
-                            auto next_PTS_practical = m_last_PTS_practical + std::chrono::milliseconds(minFrameDuration);
-                            auto next_PTS = std::max(next_PTS_expected, next_PTS_practical);
-                            if(now < next_PTS)
-                                std::this_thread::sleep_until(next_PTS);
-                            else
-                                next_PTS = now;
-                            //auto text = wxString::Format(L"wxMediaCtrl3 pts diff %ld\n", std::chrono::duration_cast<std::chrono::milliseconds>(next_PTS - next_PTS_expected).count());
-                            //OutputDebugString(text);
-                            m_last_PTS = sample.decode_time;
-                            m_last_PTS_expected = next_PTS_expected;
-                            m_last_PTS_practical = next_PTS;
-                        } else {
-                            // Resync
-                            m_last_PTS           = sample.decode_time;
-                            m_last_PTS_expected  = now;
-                            m_last_PTS_practical = now;
-                        }
-                        m_frame = bm;
-                    }
-                    CallAfter([this] { Refresh(); });
+                    last_shown = now;
                 }
+                lk.lock();
+                if (m_url != url) {
+                    error = 1;
+                    break;
+                }
+                if (frame && frame->IsOk())
+                    m_frame_queue.push(std::move(frame));
+            }
+            if (m_display_thread.joinable()) {
+                lk.unlock();
+                m_display_exit.store(true);
+                m_display_thread.join();
+                m_frame_queue.clear();
+                lk.lock();
             }
             if (tunnel) {
                 lk.unlock();
@@ -589,13 +705,21 @@ void wxMediaCtrl3::PlayThread()
                 lk.lock();
             }
         }
-        if (m_url == url)
-            m_error = error;
-        m_frame_size = wxDefaultSize;
-        m_video_size = wxDefaultSize;
-        NotifyStopped();
+        if (finish_stream(m_generation, generation, error, m_error, m_frame_size, m_video_size))
+            NotifyStopped();
     }
 
+}
+
+bool finish_stream(const MediaStreamGeneration& generations, int generation, int error, int& last_error, wxSize& frame_size,
+                   wxSize& video_size)
+{
+    if (!generations.is_current(generation))
+        return false;
+    last_error = error;
+    frame_size = wxDefaultSize;
+    video_size = wxDefaultSize;
+    return true;
 }
 
 void wxMediaCtrl3::NotifyStopped()
@@ -603,6 +727,7 @@ void wxMediaCtrl3::NotifyStopped()
     m_state = wxMEDIASTATE_STOPPED;
     wxMediaEvent event(wxEVT_MEDIA_STATECHANGED);
     event.SetId(GetId());
+    event.SetInt(m_generation.current());
     event.SetEventObject(this);
     wxPostEvent(this, event);
 }

@@ -59,6 +59,13 @@ struct Calib_Params
     // When false the 0.4 mm / 0.2 mm reference model is printed as-is.
     bool nozzle_based_resize = true;
 
+    // Flow ratio test's options; the other tests ignore them. The member defaults are pass 1 of the
+    // non-linear test, with Archimedean chords as the top-surface pattern; calib_default_params selects
+    // the dialog's default linear YOLO test for the flow mode.
+    bool          is_linear = false;
+    int           pass      = 1;
+    InfillPattern pattern   = ipArchimedeanChords;
+
     CalibMode mode;
 };
 
@@ -188,7 +195,7 @@ public:
         CALI_RESULT_FAILED  = 2,
     };
     int         extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type;
+    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
     int         tray_id = 0;
     int         ams_id = 0;
     int         slot_id = 0;

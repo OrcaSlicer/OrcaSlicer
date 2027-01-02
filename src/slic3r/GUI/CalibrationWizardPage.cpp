@@ -1,4 +1,5 @@
 #include "CalibrationWizardPage.hpp"
+#include "CalibrationWizard.hpp"
 #include "CalibUtils.hpp"
 #include "I18N.hpp"
 #include "Widgets/Label.hpp"
@@ -210,7 +211,7 @@ CaliPageButton::CaliPageButton(wxWindow* parent, CaliPageActionType type, wxStri
         break;
     case CaliPageActionType::CALI_ACTION_AUTO_CALI:
         this->SetLabel(_L("Auto-Calibration"));
-        this->SetToolTip(_L("We would use Lidar to read the calibration result"));
+        this->SetToolTip(_L("We will use Lidar to read the calibration result"));
         break;
     case CaliPageActionType::CALI_ACTION_START:
         this->SetLabel(_L("Start Calibration"));
@@ -307,6 +308,11 @@ FilamentComboBox::FilamentComboBox(wxWindow* parent, int index, const wxPoint& p
     main_sizer->Add(m_comboBox->clr_picker, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
     main_sizer->Add(m_comboBox, 0, wxALIGN_CENTER);
 
+    m_nozzle_info = new Label(this, "");
+    m_nozzle_info->SetFont(Label::Body_13);
+    m_nozzle_info->Hide();
+    main_sizer->Add(m_nozzle_info, 0, wxALIGN_CENTER | wxLEFT, FromDIP(8));
+
     this->SetSizer(main_sizer);
     this->Layout();
     main_sizer->Fit(this);
@@ -342,7 +348,7 @@ void FilamentComboBox::load_tray_from_ams(int id, DynamicPrintConfig& tray)
 
     m_tray_id = id;
     m_tray_name = m_comboBox->get_tray_name();
-    m_is_bbl_filamnet = DevFilaSystem::IsBBL_Filament(m_comboBox->get_tag_uid());
+    m_is_bbl_filament = DevFilaSystem::IsBBL_Filament(m_comboBox->get_tag_uid());
     Enable(m_comboBox->is_tray_exist());
 
     if (m_comboBox->is_tray_exist()) {
@@ -365,6 +371,13 @@ void FilamentComboBox::load_tray_from_ams(int id, DynamicPrintConfig& tray)
 }
 
 void FilamentComboBox::update_from_preset() { m_comboBox->update(); }
+
+void FilamentComboBox::set_nozzle_info(const wxString& info)
+{
+    m_nozzle_info->SetLabel(info);
+    m_nozzle_info->Show(!info.empty());
+    GetSizer()->Fit(this);
+}
 
 bool FilamentComboBox::Show(bool show)
 {
@@ -853,6 +866,13 @@ CaliPageSendingPanel::CaliPageSendingPanel(wxWindow* parent, wxWindowID id, cons
         });
 }
 
+CaliPageSendingPanel::~CaliPageSendingPanel()
+{
+    // The worker reports into m_send_progress_bar, whose controls are children of this panel, and
+    // wxWindow destroys them only after this body returns.
+    CalibUtils::stop_print_worker();
+}
+
 void CaliPageSendingPanel::create(wxWindow* parent)
 {
     auto panel_sizer = new wxBoxSizer(wxVERTICAL);
@@ -995,6 +1015,15 @@ CalibrationWizardPage::CalibrationWizardPage(wxWindow* parent, wxWindowID id, co
 {
     SetBackgroundColour(*wxWHITE);
     SetMinSize({ MIN_CALIBRATION_PAGE_WIDTH, -1 });
+}
+
+CalibrationWizard* CalibrationWizardPage::owning_wizard() const
+{
+    for (wxWindow* parent = GetParent(); parent != nullptr; parent = parent->GetParent()) {
+        if (CalibrationWizard* wizard = dynamic_cast<CalibrationWizard*>(parent))
+            return wizard;
+    }
+    return nullptr;
 }
 
 void CalibrationWizardPage::msw_rescale()

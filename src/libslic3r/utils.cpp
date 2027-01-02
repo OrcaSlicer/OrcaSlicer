@@ -17,14 +17,15 @@
 #include <boost/log/expressions/formatters/stream.hpp>
 #include <boost/log/expressions/attr.hpp>
 #include <boost/log/expressions/formatters/date_time.hpp>
-#include <boost/date_time/posix_time/posix_time_duration.hpp>
-#include <boost/date_time/posix_time/posix_time_io.hpp>
-#include <boost/date_time/posix_time/posix_time_types.hpp>
+#include <boost/date_time/c_time.hpp>
+#include <boost/date_time/gregorian/conversion.hpp>
+#include <boost/date_time/gregorian/gregorian_types.hpp>
 #include <boost/date_time/posix_time/ptime.hpp>
 #include <boost/log/attributes/current_thread_id.hpp>
 #include <boost/log/expressions/message.hpp>
 #include <boost/log/keywords/auto_flush.hpp>
 #include <initializer_list>
+#include <optional>
 #include <boost/filesystem/file_status.hpp>
 #include <cstdint>
 #include <boost/filesystem/directory.hpp>
@@ -196,6 +197,22 @@ void set_logging_level(unsigned int level)
     (
         boost::log::trivial::severity >= logSeverity
     );
+}
+
+// init_app_config() sets the level first and runs from the GUI_App constructor, which is before
+// GUI_Run assigns the GUI_InitParams.
+static std::optional<unsigned int> g_command_line_log_level;
+
+void set_command_line_logging_level(std::optional<unsigned int> level)
+{
+    g_command_line_log_level = level;
+    if (level.has_value())
+        set_logging_level(*level);
+}
+
+unsigned int command_line_logging_level(unsigned int fallback)
+{
+    return g_command_line_log_level.value_or(fallback);
 }
 
 void set_logging_file(const std::string &file)
@@ -509,24 +526,30 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 
 	//BBS log file at C:\\Users\\[yourname]\\AppData\\Roaming\\OrcaSlicer\\log\\[log_filename].log
 	auto log_folder = boost::filesystem::path(g_data_dir) / "log";
-	if (!boost::filesystem::exists(log_folder)) {
-		boost::filesystem::create_directory(log_folder);
+	boost::system::error_code log_folder_ec;
+	if (!boost::filesystem::exists(log_folder, log_folder_ec)) {
+		boost::filesystem::create_directories(log_folder, log_folder_ec);
 	}
-	auto full_path = (log_folder / file).make_preferred();
-
-	g_log_sink = boost::log::add_file_log(
-		keywords::file_name = full_path.string() + ".%N",
-		keywords::rotation_size = 100 * 1024 * 1024,
-		keywords::format =
-		(
-			expr::stream
-			<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
-			<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
-			<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
-			<< ":" << expr::smessage
-		),
-		keywords::auto_flush = true
-	);
+	if (log_folder_ec) {
+		BOOST_LOG_TRIVIAL(error) << "cannot create the log directory " << log_folder.string() << ": " << log_folder_ec.message();
+	} else {
+		auto full_path = (log_folder / file).make_preferred();
+		g_log_sink = boost::log::add_file_log(
+			keywords::file_name = full_path.string() + ".%N",
+			keywords::rotation_size = 100 * 1024 * 1024,
+			keywords::format =
+			(
+				expr::stream
+				<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
+				<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
+				<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
+				<< ":" << expr::smessage
+			),
+			keywords::auto_flush = true
+		);
+		// Drop a record the file cannot take instead of throwing out of the logging call.
+		g_log_sink->set_exception_handler([] {});
+	}
 
 	shutdown_console_logging();
 
@@ -543,6 +566,7 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 		<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
 		<< ": " << expr::smessage
 	);
+	g_console_log_sink->set_exception_handler([] {});
 	boost::log::core::get()->add_sink(g_console_log_sink);
 #endif
 
@@ -1384,19 +1408,157 @@ bool is_shapes_dir(const std::string& dir)
 
 namespace Slic3r {
 
-std::string get_bbl_monitor_end_time_dhm(float time_in_secs)
+namespace {
+
+struct TimeParts
 {
-    if (time_in_secs == 0.0f)
+    int   days;
+    int   hours;
+    int   minutes;
+    float seconds;
+};
+
+TimeParts split_time(float time_in_secs)
+{
+    TimeParts parts;
+    parts.days = static_cast<int>(time_in_secs / 86400);
+    time_in_secs -= parts.days * 86400;
+    parts.hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= parts.hours * 3600;
+    parts.minutes = static_cast<int>(time_in_secs / 60);
+    parts.seconds = time_in_secs - parts.minutes * 60;
+    return parts;
+}
+
+// Joins the parts from the largest one that is not zero. Without seconds, the minutes are always written.
+std::string join_time(const TimeParts& parts, bool with_seconds, const char* separator, const TimeUnits& units)
+{
+    std::string out;
+    const auto  add = [&out, separator](int value, const std::string& unit) {
+        if (!out.empty())
+            out += separator;
+        out += std::to_string(value) + unit;
+    };
+    if (parts.days > 0)
+        add(parts.days, units.day);
+    if (parts.days > 0 || parts.hours > 0)
+        add(parts.hours, units.hour);
+    if (parts.days > 0 || parts.hours > 0 || parts.minutes > 0 || !with_seconds)
+        add(parts.minutes, units.minute);
+    if (with_seconds)
+        add(static_cast<int>(parts.seconds), units.second);
+    return out;
+}
+
+} // namespace
+
+std::string get_short_time_dhms(float time_in_secs, const TimeUnits& units)
+{
+    TimeParts  parts      = split_time(time_in_secs);
+    const bool full_hours = parts.days > 0 || parts.hours > 0;
+    if (!full_hours && parts.minutes <= 0 && parts.seconds < 1)
+        return (parts.seconds > 0 ? "<1" : "0") + units.second;
+
+    // Round to full minutes.
+    if (full_hours && parts.seconds >= 30 && ++parts.minutes == 60) {
+        parts.minutes = 0;
+        if (++parts.hours == 24) {
+            parts.hours = 0;
+            ++parts.days;
+        }
+    }
+    return join_time(parts, !full_hours, "", units);
+}
+
+std::string get_time_dhms(float time_in_secs, const TimeUnits& units)
+{
+    const TimeParts parts = split_time(time_in_secs);
+    if (parts.days <= 0 && parts.hours <= 0 && parts.minutes <= 0 && parts.seconds <= 1)
+        return std::to_string(parts.seconds) + units.second;
+    return join_time(parts, true, " ", units);
+}
+
+std::string get_bbl_time_dhms(float time_in_secs, const TimeUnits& units)
+{
+    return join_time(split_time(time_in_secs), true, "", units);
+}
+
+std::string get_timezone_utc_hm(long second)
+{
+    bool pos = true;
+    if (second < 0) {
+        pos = false;
+        second = -second;
+    }
+
+    const auto hours = static_cast<int>(second / 3600);
+    second -= hours * 3600;
+    const auto minutes = static_cast<int>(second / 60);
+    second -= minutes * 60;
+
+    char buffer[64];
+    ::sprintf(buffer, "UTC%s%02d:%02d", pos ? "+" : "-", hours, minutes);
+    return buffer;
+}
+
+std::string get_time_dhm(float time_in_secs, const TimeUnits& units)
+{
+    return join_time(split_time(time_in_secs), false, " ", units);
+}
+
+std::string get_time_hms(float time_in_secs)
+{
+    const auto hours = static_cast<int>(time_in_secs / 3600);
+    time_in_secs -= hours * 3600;
+    const auto minutes = static_cast<int>(time_in_secs / 60);
+    time_in_secs -= minutes * 60;
+    const int secs = static_cast<int>(time_in_secs);
+
+    char buffer[64];
+    ::sprintf(buffer, "%02d:%02d:%02d", hours, minutes, secs);
+    return buffer;
+}
+
+std::string get_bbl_monitor_time_dhm(float time_in_secs, const TimeUnits& units)
+{
+    const TimeParts parts = split_time(time_in_secs);
+    return parts.minutes < 0 ? std::string() : join_time(parts, false, "", units);
+}
+
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now)
+{
+    // Less than a second left, or no estimate: there is no end time to show.
+    if (time_in_secs < 1)
         return {};
 
-    std::stringstream stream;
-    boost::posix_time::ptime now = boost::posix_time::second_clock::local_time();
-    auto endTime = now + boost::posix_time::seconds(static_cast<int>(time_in_secs));
-    auto facet = new boost::posix_time::time_facet("%H:%M");//%Y-%m-%d %H:%M:%S
-    stream.imbue(std::locale(std::locale::classic(), facet));
-    stream << endTime;
+    // Both instants go through the local time zone on their own, so the end time is what the wall clock
+    // will read then, also when a daylight saving change falls in between.
+    // Boost fills the buffer it is given only where the C library has localtime_r; elsewhere, as on Windows, it
+    // returns the library's own buffer instead, so the result is copied from what it returns.
+    const auto local_tm = [](std::time_t t) {
+        std::tm buffer{};
+        return *boost::date_time::c_time::localtime(&t, &buffer);
+    };
+    const std::time_t end    = now + static_cast<std::time_t>(time_in_secs);
+    const std::tm     now_tm = local_tm(now);
+    const std::tm     end_tm = local_tm(end);
 
-    return stream.str();
+    std::string result = format_clock_time(end_tm.tm_hour, end_tm.tm_min, use_12h_format);
+
+    const long day_offset = (boost::gregorian::date_from_tm(end_tm) - boost::gregorian::date_from_tm(now_tm)).days();
+    if (day_offset != 0)
+        result += " +" + std::to_string(day_offset);
+    return result;
+}
+
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format)
+{
+    return get_bbl_monitor_end_time_dhm(time_in_secs, use_12h_format, std::time(nullptr));
+}
+
+std::string get_bbl_remain_time_dhms(float time_in_secs, const TimeUnits& units)
+{
+    return get_bbl_time_dhms(time_in_secs, units);
 }
 
 size_t get_utf8_sequence_length(const std::string& text, size_t pos)
@@ -1834,6 +1996,23 @@ std::string format_diameter_to_str(double diameter, int precision)
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(precision) << best;
     return oss.str();
+}
+
+std::string get_str_value_wo_zeros(double in)
+{
+    std::string repl_str = Slic3r::format("%f", in);
+    size_t s             = repl_str.find_first_not_of('0');
+    size_t e             = repl_str.length() - 1;
+    size_t d             = repl_str.find('.');
+    if (d < repl_str.length()) {
+        e = repl_str.find_last_not_of('0');
+        if (d == e)
+            e--;
+    }
+    repl_str = repl_str.substr(s, e - s + 1);
+    if (repl_str == "" || repl_str[0] == '.')
+        repl_str = "0" + repl_str;
+    return repl_str;
 }
 
 // Returns platform-specific string to be used as log output.

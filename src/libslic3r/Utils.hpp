@@ -7,6 +7,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <algorithm>
 #include <iomanip>
 #include <limits>
@@ -20,6 +21,7 @@
 #include <type_traits>
 #include <system_error>
 #include <initializer_list>
+#include <optional>
 #include <string_view>
 
 #include <boost/system/error_code.hpp>
@@ -94,6 +96,11 @@ namespace boost { namespace filesystem { class directory_entry; }}
 namespace Slic3r {
 
 extern void set_logging_level(unsigned int level);
+// Applies the level given on the command line and remembers it, so GUI start-up can prefer it over
+// the log_severity_level preference. An empty level clears it and leaves the level in force.
+extern void set_command_line_logging_level(std::optional<unsigned int> level);
+// The level from --debug, or fallback when no --debug was given.
+extern unsigned int command_line_logging_level(unsigned int fallback);
 extern void set_logging_file(const std::string &file);
 extern unsigned int level_string_to_boost(std::string level);
 extern std::string  get_string_logging_level(unsigned level);
@@ -118,6 +125,9 @@ std::string var(const std::string &file_name);
 
 // Snap a nozzle diameter to the closest supported value and format it as a string (e.g. 0.4 -> "0.4").
 std::string format_diameter_to_str(double diameter, int precision = 1);
+
+// Get string from value without leading and tailing zeros
+std::string get_str_value_wo_zeros(double in);
 
 // Set a path with various static definition data (for example the initial config bundles).
 void set_resources_dir(const std::string &path);
@@ -568,197 +578,53 @@ public:
     void reset() { closure = Closure(); }
 };
 
-// Shorten the dhms time by removing the seconds, rounding the dhm to full minutes
-// and removing spaces.
-inline std::string short_time(const std::string &time)
+// The unit texts of the time formatters below. G-code, placeholders and anything another program reads
+// keep these defaults; text shown to the user takes GUI::localized_time_units().
+struct TimeUnits
 {
-    // Parse the dhms time format.
-    int days = 0;
-    int hours = 0;
-    int minutes = 0;
-    int seconds = 0;
-    float f_seconds = 0.0;
-    if (time.find('d') != std::string::npos)
-        ::sscanf(time.c_str(), "%dd %dh %dm %ds", &days, &hours, &minutes, &seconds);
-    else if (time.find('h') != std::string::npos)
-        ::sscanf(time.c_str(), "%dh %dm %ds", &hours, &minutes, &seconds);
-    else if (time.find('m') != std::string::npos)
-        ::sscanf(time.c_str(), "%dm %ds", &minutes, &seconds);
-    else if (time.find('s') != std::string::npos) {
-        ::sscanf(time.c_str(), "%fs", &f_seconds);
-        seconds = int(f_seconds);
-    }
-    // Round to full minutes.
-    if (days + hours > 0 && seconds >= 30) {
-        if (++minutes == 60) {
-            minutes = 0;
-            if (++hours == 24) {
-                hours = 0;
-                ++days;
-            }
-        }
-    }
-    // Format the dhm time.
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm", days, hours, minutes);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm", hours, minutes);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm%ds", minutes, (int)seconds);
-    else if (seconds >= 1)
-        ::sprintf(buffer, "%ds", (int)seconds);
-    else if (f_seconds > 0 && f_seconds < 1)
-        ::sprintf(buffer, "<1s");
-    else if (seconds == 0)
-        ::sprintf(buffer, "0s");
-    return buffer;
+    std::string day    = "d";
+    std::string hour   = "h";
+    std::string minute = "m";
+    std::string second = "s";
+};
+
+// "1d2h3m", "2h3m", "3m4s", "4s" or "<1s": from an hour on, rounded to full minutes.
+std::string get_short_time_dhms(float time_in_secs, const TimeUnits& units = {});
+
+// "1d 2h 3m 4s", starting at the largest unit that is not zero; "0.500000s" up to one second.
+std::string get_time_dhms(float time_in_secs, const TimeUnits& units = {});
+
+// "1d2h3m4s", starting at the largest unit that is not zero.
+std::string get_bbl_time_dhms(float time_in_secs, const TimeUnits& units = {});
+
+std::string get_timezone_utc_hm(long second);
+
+// "1d 2h 3m", starting at the largest unit that is not zero.
+std::string get_time_dhm(float time_in_secs, const TimeUnits& units = {});
+
+std::string get_time_hms(float time_in_secs);
+
+// "1d2h3m", starting at the largest unit that is not zero; empty for a negative time of a minute or more.
+std::string get_bbl_monitor_time_dhm(float time_in_secs, const TimeUnits& units = {});
+
+// Clock time as "HH:MM" (24 h) or "hh:MM AM/PM" (12 h).
+inline std::string format_clock_time(int hour, int minute, bool use_12h_format)
+{
+    std::ostringstream stream;
+    stream << std::setfill('0') << std::setw(2) << (use_12h_format ? (hour % 12 == 0 ? 12 : hour % 12) : hour)
+           << ':' << std::setw(2) << minute;
+    if (use_12h_format)
+        stream << (hour >= 12 ? " PM" : " AM");
+    return stream.str();
 }
 
-// Returns the given time is seconds in format DDd HHh MMm SSs
-inline std::string get_time_dhms(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-    time_in_secs -= (float)minutes * 60.0f;
+// The time of day a print ends (24 h, or 12 h when `use_12h_format`), followed by "+N" when that is N days
+// after `now`, e.g. "14:30 +1".
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format, std::time_t now);
 
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd %dh %dm %ds", days, hours, minutes, (int)time_in_secs);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh %dm %ds", hours, minutes, (int)time_in_secs);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm %ds", minutes, (int)time_in_secs);
-    else if (time_in_secs > 1)
-        ::sprintf(buffer, "%ds", (int)time_in_secs);
-    else
-        ::sprintf(buffer, "%fs", time_in_secs);
+std::string get_bbl_monitor_end_time_dhm(float time_in_secs, bool use_12h_format = false);
 
-    return buffer;
-}
-
-inline std::string get_bbl_time_dhms(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-    time_in_secs -= (float)minutes * 60.0f;
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm%ds", days, hours, minutes, (int)time_in_secs);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm%ds", hours, minutes, (int)time_in_secs);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm%ds", minutes, (int)time_in_secs);
-    else
-        ::sprintf(buffer, "%ds", (int)time_in_secs);
-
-    return buffer;
-}
-
-inline std::string get_timezone_utc_hm(long second)
-{
-    bool pos = true;
-    if (second < 0) {
-        pos = false;
-        second = -second;
-    }
-
-    int hours = (int)(second / 3600.0f);
-    second -= (float)hours * 3600.0f;
-    int minutes = (int)(second / 60.0f);
-    second -= (float)minutes * 60.0f;
-
-    char buffer[64];
-    ::sprintf(buffer, "UTC%s%02d:%02d", pos ? "+" : "-", hours, minutes);
-    return buffer;
-}
-
-inline std::string get_time_dhm(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd %dh %dm", days, hours, minutes);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh %dm", hours, minutes);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm", minutes);
-    else
-        ::sprintf(buffer, "%dm", 0);
-
-    return buffer;
-}
-
-inline std::string get_time_hms(float time_in_secs)
-{
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-    time_in_secs -= (float)minutes * 60.0f;
-    int secs = (int)time_in_secs;
-
-    char buffer[64];
-    ::sprintf(buffer, "%02d:%02d:%02d", hours, minutes, secs);
-    return buffer;
-}
-
-inline std::string get_bbl_monitor_time_dhm(float time_in_secs)
-{
-    int days = (int)(time_in_secs / 86400.0f);
-    time_in_secs -= (float)days * 86400.0f;
-    int hours = (int)(time_in_secs / 3600.0f);
-    time_in_secs -= (float)hours * 3600.0f;
-    int minutes = (int)(time_in_secs / 60.0f);
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm", days, hours, minutes);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm", hours, minutes);
-    else if (minutes >= 0)
-        ::sprintf(buffer, "%dm", minutes);
-    else {
-        return "";
-    }
-
-    return buffer;
-}
-
-std::string get_bbl_monitor_end_time_dhm(float time_in_secs);
-
-inline std::string get_bbl_remain_time_dhms(float time_in_secs)
-{
-    int days = (int) (time_in_secs / 86400.0f);
-    time_in_secs -= (float) days * 86400.0f;
-    int hours = (int) (time_in_secs / 3600.0f);
-    time_in_secs -= (float) hours * 3600.0f;
-    int minutes = (int) (time_in_secs / 60.0f);
-    time_in_secs -= (float) minutes * 60.0f;
-
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm%ds", days, hours, minutes, (int) time_in_secs);
-    else if (hours > 0)
-        ::sprintf(buffer, "%dh%dm%ds", hours, minutes, (int) time_in_secs);
-    else if (minutes > 0)
-        ::sprintf(buffer, "%dm%ds", minutes, (int) time_in_secs);
-    else
-        ::sprintf(buffer, "%ds", (int) time_in_secs);
-
-    return buffer;
-}
+std::string get_bbl_remain_time_dhms(float time_in_secs, const TimeUnits& units = {});
 
 bool bbl_calc_md5(std::string &filename, std::string &md5_out);
 

@@ -75,6 +75,7 @@ WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfi
         input_params.wall_distribution_count = print_object_config.wall_distribution_count.value;
 
         input_params.is_top_or_bottom_layer = false; // Set to default value
+        input_params.sharp_corners          = print_object_config.wall_sharp_inner_corners.value;
 
         if (const auto& wall_maximum_resolution_opt = print_object_config.wall_maximum_resolution)
             input_params.wall_maximum_resolution = scaled<coord_t>(wall_maximum_resolution_opt.value);
@@ -298,12 +299,14 @@ void fixSelfIntersections(const coord_t epsilon, Polygons &thiss)
     const auto    move_dist         = std::max<int64_t>(2L, half_epsilon - 2);
     const int64_t half_epsilon_sqrd = half_epsilon * half_epsilon;
 
+    std::vector<PolygonsPointIndex> nearby_lines;
     const size_t n = thiss.size();
     for (size_t poly_idx = 0; poly_idx < n; poly_idx++) {
         const size_t pathlen = thiss[poly_idx].size();
         for (size_t point_idx = 0; point_idx < pathlen; ++point_idx) {
             Point &pt = thiss[poly_idx][point_idx];
-            for (const auto &line : query_grid->getNearby(pt, epsilon)) {
+            query_grid->getNearby(pt, epsilon, nearby_lines);
+            for (const auto &line : nearby_lines) {
                 const size_t line_next_idx = (line.point_idx + 1) % thiss[line.poly_idx].size();
                 if (poly_idx == line.poly_idx && (point_idx == line.point_idx || point_idx == line_next_idx))
                     continue;
@@ -559,7 +562,8 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
         discretization_step_size,
         transition_filter_dist,
         allowed_filter_deviation,
-        wall_transition_length
+        wall_transition_length,
+        m_params.sharp_corners
     );
     wall_maker.generateToolpaths(toolpaths);
 
@@ -694,14 +698,36 @@ template<typename T> bool shorterThan(const T &shape, const coord_t check_length
 
 void WallToolPaths::removeSmallLines(std::vector<VariableWidthLines> &toolpaths)
 {
+    // Zero-width lines are the inner contour, which is not printed.
+    const auto is_printed = [](const ExtrusionLine &line) {
+        return std::any_of(line.begin(), line.end(), [](const ExtrusionJunction &j) { return j.w > 0; });
+    };
+    size_t printed_lines = 0;
+    if (m_params.keep_last_printed_line)
+        for (const VariableWidthLines &inset : toolpaths)
+            printed_lines += std::count_if(inset.begin(), inset.end(), is_printed);
+
     for (VariableWidthLines &inset : toolpaths) {
         for (size_t line_idx = 0; line_idx < inset.size(); line_idx++) {
             ExtrusionLine &line      = inset[line_idx];
             coord_t        min_width = std::numeric_limits<coord_t>::max();
-            for (const ExtrusionJunction &j : line)
+            coord_t        max_width = 0;
+            for (const ExtrusionJunction &j : line) {
                 min_width = std::min(min_width, j.w);
+                max_width = std::max(max_width, j.w);
+            }
             // Only use min_length_factor for non-topmost, to prevent top gaps. Otherwise use default value.
             if (line.is_odd && !line.is_closed && shorterThan(line, m_params.is_top_or_bottom_layer ? (min_width / 2) : (min_width * m_params.min_length_factor))) { // remove line
+                if (m_params.keep_last_printed_line && is_printed(line)) {
+                    // A near-square or near-round outline's only bead can be nanometres long, as long as its sides differ.
+                    // Removing it would leave the outline unprinted, so keep it, as a dot when it is shorter than one.
+                    if (printed_lines == 1) {
+                        if (line.getLength() < max_width * 5 / 8) // the length of make_dot()'s open hexagon
+                            line.make_dot((line.front().p + line.back().p) / 2, max_width);
+                        continue;
+                    }
+                    --printed_lines;
+                }
                 line = std::move(inset.back());
                 inset.erase(--inset.end());
                 line_idx--; // reconsider the current position
@@ -871,11 +897,12 @@ WallToolPaths::ExtrusionLineSet WallToolPaths::getRegionOrder(const std::vector<
 
     for (const ExtrusionLine *line : input)
         for (const ExtrusionJunction &junction : *line) grid.insert(LineLoc{junction, line});
+    std::vector<LineLoc> nearby_verts;
     for (const std::pair<const SquareGrid::GridPoint, LineLoc> &pair : grid) {
         const LineLoc       &lineloc_here = pair.second;
         const ExtrusionLine *here         = lineloc_here.line;
         Point                loc_here     = pair.second.j.p;
-        std::vector<LineLoc> nearby_verts = grid.getNearby(loc_here, searching_radius);
+        grid.getNearby(loc_here, searching_radius, nearby_verts);
         for (const LineLoc &lineloc_nearby : nearby_verts) {
             const ExtrusionLine *nearby = lineloc_nearby.line;
             if (nearby == here)

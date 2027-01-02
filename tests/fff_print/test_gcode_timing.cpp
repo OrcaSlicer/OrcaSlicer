@@ -6,10 +6,10 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/catch_message.hpp>
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
-#include "libslic3r/Utils.hpp"
 
 #include "test_utils.hpp"
 
@@ -60,14 +60,8 @@ FullPrintConfig make_config(double load_time, double unload_time, double tool_ch
 
 void run_processor(GCodeProcessor& proc, const FullPrintConfig& config, const char* gcode, bool is_bbl_printer = true)
 {
-    // reserved_tag() selects between two tag tables based on this shared static, and
-    // other tests in the binary mutate it -- pin it so role tags are parsed
-    // deterministically regardless of test execution order.
-    const bool previous_is_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    GCodeProcessor::s_IsBBLPrinter = is_bbl_printer;
-    const ScopeGuard restore_flag([previous_is_bbl_printer] {
-        GCodeProcessor::s_IsBBLPrinter = previous_is_bbl_printer;
-    });
+    // The machine picks the tag table the role tags are parsed with.
+    proc.set_machine(Machine::from_bambu_flag(is_bbl_printer));
     ScopedTemporaryFile temp(".gcode");
     {
         std::ofstream os(temp.string());
@@ -481,6 +475,35 @@ TEST_CASE("Per-slot machine limits follow the active nozzle", "[GCodeTiming][Mul
         REQUIRE_THAT(times[1], Catch::Matchers::WithinRel(100.0 / 200.0, 0.10));
         REQUIRE_THAT(times[2], Catch::Matchers::WithinRel(101.0 / 200.0, 0.10));
     }
+}
+
+TEST_CASE("A rack hotend that holds its filament costs only a tool change", "[GCodeTiming][MultiNozzle][Rack]")
+{
+    constexpr double load_time   = 15.;
+    constexpr double unload_time = 28.;
+    constexpr double swap_time   = 4.;
+    FullPrintConfig config = make_config(load_time, unload_time, swap_time);
+    config.extruder_max_nozzle_count.values   = {2};
+    config.handle_hotend_as_extruder.value    = true;
+
+    // With a hotend each, the filaments are loaded once. On a shared hotend every change replaces the filament.
+    const bool shared_hotend = GENERATE(false, true);
+    CAPTURE(shared_hotend);
+    const auto nozzles = MultiNozzleUtils::build_nozzle_list(std::vector<MultiNozzleUtils::NozzleGroupInfo>{{"0.4", nvtStandard, 0, 2}});
+    const auto group = MultiNozzleUtils::LayeredNozzleGroupResult::create({0, shared_hotend ? 0 : 1}, nozzles, {0, 1});
+    REQUIRE(group.has_value());
+
+    GCodeProcessor processor;
+    processor.initialize_from_context(std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*group));
+    // Selecting the active filament again is not a change, with or without its hotend in the H parameter.
+    const std::string last_select = shared_hotend ? "T1 H0\n" : "T1 H1\n";
+    run_processor(processor, config, ("T0\nG1 X10 F600\nT0 H0\nT1\nG1 X20\nT0\nG1 X30\nT1\nG1 X40\n" + last_select).c_str());
+
+    const auto &stats = processor.get_result().print_statistics;
+    CHECK(stats.total_filament_changes == 3);
+    CHECK_THAT(stats.total_filament_load_time, WithinAbs((shared_hotend ? 4 : 2) * load_time, 1e-4));
+    CHECK_THAT(stats.total_filament_unload_time, WithinAbs((shared_hotend ? 3 : 1) * unload_time, 1e-4));
+    CHECK_THAT(stats.total_tool_change_time, WithinAbs(shared_hotend ? 0. : 3 * swap_time, 1e-4));
 }
 
 // Junction planning decides the speeds the "actual speed" / "actual flow" preview shows. Per-axis

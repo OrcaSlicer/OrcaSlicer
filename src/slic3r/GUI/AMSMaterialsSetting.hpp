@@ -6,6 +6,7 @@
 #include "wxExtensions.hpp"
 #include "GUI_Utils.hpp"
 #include "DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "wx/clrpicker.h"
 #include "wx/colourdata.h"
 #include "Widgets/RadioBox.hpp"
@@ -19,6 +20,7 @@
 #include <wx/anybutton.h>
 #include <wx/colour.h>
 #include <cstddef>
+#include <optional>
 #include <vector>
 #include <wx/checklst.h>
 #include <wx/gdicmn.h>
@@ -38,15 +40,14 @@
 
 #define AMS_MATERIALS_SETTING_DEF_COLOUR wxColour(255, 255, 255)
 #define AMS_MATERIALS_SETTING_GREY900 wxColour(38, 46, 48)
-#define AMS_MATERIALS_SETTING_GREY800 wxColour(50, 58, 61)
+#define AMS_MATERIALS_SETTING_GREY800 wxColour(54, 54, 54) // #363636 label color
 #define AMS_MATERIALS_SETTING_GREY700 wxColour(107, 107, 107)
 #define AMS_MATERIALS_SETTING_GREY300 wxColour(174,174,174)
 #define AMS_MATERIALS_SETTING_GREY200 wxColour(248, 248, 248)
 #define AMS_MATERIALS_SETTING_BODY_WIDTH FromDIP(380)
-#define AMS_MATERIALS_SETTING_LABEL_WIDTH FromDIP(80)
-#define AMS_MATERIALS_SETTING_COMBOX_WIDTH wxSize(FromDIP(250), FromDIP(30))
-#define AMS_MATERIALS_SETTING_BUTTON_SIZE wxSize(FromDIP(90), FromDIP(24))
-#define AMS_MATERIALS_SETTING_INPUT_SIZE wxSize(FromDIP(90), FromDIP(24))
+#define AMS_MATERIALS_SETTING_LABEL_WIDTH FromDIP(100)
+#define AMS_MATERIALS_SETTING_COMBOX_WIDTH wxSize(FromDIP(270), FromDIP(30))
+#define AMS_MATERIALS_SETTING_INPUT_SIZE wxSize(FromDIP(130), FromDIP(24))
 
 namespace Slic3r { namespace GUI {
 
@@ -189,6 +190,9 @@ protected:
     void on_select_close(wxCommandEvent &event);
     void on_clr_picker(wxMouseEvent &event);
     bool is_virtual_tray();
+    // the hotend this slot feeds on a direct-connected rack, empty on other printers
+    std::optional<DevNozzle> slot_nozzle() const;
+    std::string nozzle_diameter_str() const;
     void update_widgets();
     void rebuild_filament_dropdown_items(const std::string& selected_filament_id);
     void update_favorite_stars();

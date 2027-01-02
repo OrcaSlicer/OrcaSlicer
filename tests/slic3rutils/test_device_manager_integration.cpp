@@ -16,12 +16,18 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <slic3r/GUI/DeviceCore/DevCalib.h>
+#include <slic3r/GUI/DeviceCore/DevConfig.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
+#include <slic3r/GUI/DeviceCore/DevNozzleRack.h>
+#include <slic3r/GUI/DeviceCore/DevNozzleSystem.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/Mcp/McpTools.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
 #include <libslic3r/AppConfig.hpp>
+#include <libslic3r/PrintConfig.hpp>
+#include <libslic3r/calib.hpp>
 #include "catch2/catch_message.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
@@ -475,6 +481,85 @@ TEST_CASE("A device saved without an agent id connects with the CA file of the a
     CHECK(agent->connected_ca_file == (agent_id == BBL_PRINTER_AGENT_ID ? "device-ca.crt" : ""));
 }
 
+TEST_CASE("Flow Dynamics preserves the nozzle type when saving, deleting and reading results", "[DeviceManager][H2D][H3C][integration]")
+{
+    const auto [nozzle_volume_type, nozzle_id] = GENERATE(table<NozzleVolumeType, std::string>({
+        {NozzleVolumeType::nvtStandard, "HS00-0.4"},
+        {NozzleVolumeType::nvtHighFlow, "HH00-0.4"},
+        {NozzleVolumeType::nvtTPUHighFlow, "HU00-0.4"},
+        {NozzleVolumeType::nvtTPU285, "HT00-0.4"},
+        {NozzleVolumeType::nvtE3DHighFlow, "HB00-0.4"},
+    }));
+    CAPTURE(nozzle_id);
+
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    object.dev_connection_type = "cloud";
+
+    PACalibResult result;
+    result.nozzle_volume_type = nozzle_volume_type;
+    result.nozzle_diameter    = 0.4f;
+    result.filament_id        = "GFA00";
+    result.k_value            = 0.02f;
+    REQUIRE(object.command_set_pa_calibration({result}, false) == 0);
+    CHECK(agent->published_message.at("print").at("filaments").at(0).at("nozzle_id") == nozzle_id);
+
+    PACalibIndexInfo saved;
+    saved.nozzle_volume_type = nozzle_volume_type;
+    saved.nozzle_diameter    = result.nozzle_diameter;
+    REQUIRE(object.command_delete_pa_calibration(saved) == 0);
+    CHECK(agent->published_message.at("print").at("nozzle_id") == nozzle_id);
+
+    const json filament = {{"filament_id", result.filament_id}, {"nozzle_id", nozzle_id}, {"tray_id", 0},
+                           {"k_value", result.k_value}, {"n_coef", 0.0}};
+    const json reply = {{"command", "extrusion_cali_get_result"}, {"nozzle_diameter", result.nozzle_diameter},
+                        {"filaments", {filament}}};
+    object.parse_json("cloud", json{{"print", reply}}.dump());
+    REQUIRE(object.pa_calib_results.size() == 1);
+    CHECK(object.pa_calib_results.front().nozzle_volume_type == nozzle_volume_type);
+
+    DevCalib::ParseV1_0(reply, object.GetCalib(), false);
+    const auto results = object.GetCalib()->GetPAResult();
+    REQUIRE(results.size() == 1);
+    CHECK(results.front().nozzle_volume_type == nozzle_volume_type);
+}
+
+TEST_CASE("A full Flow Dynamics table also keeps the rows of other nozzle diameters", "[DeviceManager][H3C][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    object.dev_connection_type = "cloud";
+    object.GetNozzleSystem()->GetNozzleRack()->SetSupported(true);
+
+    PACalibExtruderInfo request;
+    request.nozzle_diameter        = 0.4f;
+    request.use_extruder_id        = false;
+    request.use_nozzle_volume_type = false;
+    REQUIRE(object.command_get_pa_calibration_tab(request) == 0);
+
+    const auto row = [](int cali_idx, const char* nozzle_diameter, float k_value) {
+        return json{{"filament_id", "GFA00"}, {"name", "profile"}, {"cali_idx", cali_idx},
+                    {"nozzle_diameter", nozzle_diameter}, {"k_value", k_value}, {"n_coef", 0.0}};
+    };
+    const json reply = {{"command", "extrusion_cali_get"}, {"filaments", {row(1, "0.4", 0.02f), row(2, "0.6", 0.01f), row(3, "0.6", 11.f)}}};
+    object.parse_json("cloud", json{{"print", reply}}.dump());
+
+    REQUIRE(object.pa_calib_tab.size() == 1);
+    CHECK(object.pa_calib_tab[0].cali_idx == 1);
+    REQUIRE(object.pa_calib_tab_unfiltered.size() == 2);
+    CHECK(object.pa_calib_tab_unfiltered[0].cali_idx == 1);
+    CHECK(object.pa_calib_tab_unfiltered[1].cali_idx == 2);
+
+    object.reset_pa_cali_history_result();
+    CHECK(object.pa_calib_tab_unfiltered.empty());
+}
+
 TEST_CASE("AMS filament settings keep legacy single-color commands compatible", "[DeviceManager][AMSMaterialsSetting][integration]")
 {
     ScopedAppConfig app_config;
@@ -665,6 +750,10 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
     CHECK(reply.dump().find("SERIAL-0123") == std::string::npos);
     CHECK(p.agent->published_message.is_null());
 
+    // A time left the printer does not know yet (-1 minute, shown as N/A) is null, not a negative time
+    p.printer.mc_left_time = -60;
+    CHECK(GUI::Mcp::printer_status_reply(GUI::Ops::printer_status(&p.printer)).at("remaining_seconds").is_null());
+
     // A model the tab names without a bundle.
     p.printer.printer_type = "orcasonar";
     CHECK(GUI::Ops::printer_model_name(p.printer, nullptr) == "OrcaSonar Printer");
@@ -700,4 +789,81 @@ TEST_CASE("Selecting a preset migrates only the saved name of the same printer m
     const auto& saved = config.get_local_machines().at(machine.get_dev_id());
     CHECK(saved.printer_type == expected_model);
     CHECK(saved.printer_agent_id == owner);
+}
+
+TEST_CASE("Device capabilities allow chamber temperature display and optional external spools", "[DeviceManager][integration]")
+{
+    DevConfig config(nullptr);
+    CHECK_FALSE(config.SupportChamberTempDisplay());
+    CHECK_FALSE(config.SupportChamberTempDisplayExplicit());
+    CHECK(config.SupportExternalSpool());
+
+    // An enclosure does not imply a chamber temperature sensor (e.g. P1S).
+    config.ParseConfig(json{{"support_chamber", true}});
+    CHECK(config.SupportChamberTempDisplay());
+    CHECK_FALSE(config.SupportChamberTempDisplayExplicit());
+
+    config.ParseConfig(json{{"support_chamber_temp_display", true}, {"support_external_spool", false}});
+    CHECK(config.SupportChamberTempDisplay());
+    CHECK(config.SupportChamberTempDisplayExplicit());
+    CHECK_FALSE(config.SupportExternalSpool());
+
+    // Partial status updates must not reset advertised capabilities.
+    config.ParseConfig(json::object());
+    CHECK(config.SupportChamberTempDisplay());
+    CHECK(config.SupportChamberTempDisplayExplicit());
+    CHECK_FALSE(config.SupportExternalSpool());
+
+    config.ParseConfig(json{{"support_chamber_temp_display", false}, {"support_external_spool", true}});
+    CHECK_FALSE(config.SupportChamberTempDisplay());
+    CHECK_FALSE(config.SupportChamberTempDisplayExplicit());
+    CHECK(config.SupportExternalSpool());
+}
+
+TEST_CASE("A print host reuses another dev_id's entry for its address only from the active agent", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent_a = std::make_shared<TestPrinterAgent>("integration-agent-a");
+    NetworkAgent network(nullptr, agent_a);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    // Bound from the Device tab: saved under the printer's own id, not its address.
+    BBLocalMachine machine;
+    machine.dev_id   = "integration-serial";
+    machine.dev_name = "Integration printer";
+    machine.dev_ip   = "192.0.2.10";
+    REQUIRE(manager.insert_local_device(machine, "lan", "free", "", "access-code") != nullptr);
+
+    std::string dev_id = "192.0.2.10";
+    CHECK(manager.find_local_machine_for_host("integration-agent-b", dev_id) == nullptr);
+    CHECK(dev_id == "192.0.2.10");
+
+    MachineObject* found = manager.find_local_machine_for_host("integration-agent-a", dev_id);
+    REQUIRE(found != nullptr);
+    CHECK(found->get_dev_id() == "integration-serial");
+    CHECK(dev_id == "integration-serial");
+
+    // An entry saved under dev_id itself is found for any agent.
+    dev_id = "integration-serial";
+    CHECK(manager.find_local_machine_for_host("integration-agent-b", dev_id) == found);
+}
+
+TEST_CASE("Only an unbound or another preset's LAN entry moves to the active printer agent", "[DeviceManager]")
+{
+    auto [owner, dev_id, connection, expected] = GENERATE(table<std::string, std::string, std::string, bool>({
+        {"moonraker", "192.0.2.10", "lan", true},
+        {"orca", "192.0.2.10", "lan", true},
+        {"orca", "integration-serial", "lan", true},
+        {"snapmaker", "192.0.2.10", "lan", false},
+        {"bbl", "192.0.2.10", "lan", false},
+        {"moonraker", "integration-serial", "lan", false},
+        {"moonraker", "192.0.2.10", "cloud", false},
+    }));
+    CAPTURE(owner, dev_id, connection);
+
+    MachineObject machine(nullptr, nullptr, "Saved printer", dev_id, "192.0.2.10");
+    machine.printer_agent_id    = owner;
+    machine.dev_connection_type = connection;
+
+    CHECK(DeviceManager::local_machine_needs_rebind(machine, "snapmaker") == expected);
 }

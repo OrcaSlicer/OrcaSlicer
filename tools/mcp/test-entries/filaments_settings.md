@@ -403,6 +403,24 @@ after every step; a value it gives is written out in full in the table.
 The mixed filaments' scenarios follow, each from the mixed start (Starts from); `W` is the test's temporary
 folder.
 
+**Scenario: mixed filament purge warning**
+
+Add a 50/50 mix of slots 1 and 2 in slot 4 and assign it to a cube. With one 0.4 mm extruder, change only
+the printer's rack settings. After each step, wait for idle, read the settings with `settings_get`, check
+the cube still uses slot 4 with `object_list` and look for "frequent filament changes and flushing" in
+`app_state.notifications`.
+
+| Step | `handle_hotend_as_extruder` | `extruder_max_nozzle_count` | Warning |
+|---|---|---|---|
+| Single nozzle | 0 | 1 | present |
+| Set capacity to seven with the hotend flag off | 0 | 7 | absent |
+| Turn the hotend flag on without changing capacity | 1 | 7 | absent |
+| Reduce capacity to one hotend | 1 | 1 | present |
+| Restore the single nozzle | 0 | 1 | present |
+
+The warning follows the number of hotends available to the toolhead regardless of
+`handle_hotend_as_extruder`. This checks Prepare only. No printer connection or slice is needed.
+
 **Scenario: adding and reading**
 
 Step 5 is the sidebar's Add itself, `filament_add` alone, where the new physical slot goes among the mixes; no check
@@ -599,8 +617,8 @@ nothing it checks is a Bambu Lab printer's own.
 **Starts from:** every scenario's `start(client)`: a new project on `MyKlipper 0.4 nozzle` with `0.20mm Standard
 @MyKlipper` and one slot holding `B` (Generic PLA @System), the printer's default filament. `presets()` is `{printer:
 "MyKlipper 0.4 nozzle", process: "0.20mm Standard @MyKlipper", filaments: [B]}`, and `object_list` lists no object.
-Nothing beyond the baseline reaches its checks: the settings commands read the presets and the project alike in every
-mode, and no preference changes what they give.
+The filament override scenario switches to Expert mode to show the toolchange fields. The next scenario starts
+in Simple mode again.
 
 **Leaves:** what the targets scenario leaves on the baseline its `start()` set: the Klipper printer with `0.20mm
 Standard @MyKlipper` and one slot of `B`, and `settings.3mf` open as the project, with its cube, saved in the test's
@@ -630,6 +648,18 @@ replaces, and its project file goes to a new temporary folder.
   It is compared whole after every step of the targets scenario.
 - `layers()` gives `plate_slice_stats {include: ["layer_features"], limit: 1000}`'s layers as `{z, height, inner,
   sparse}`, `inner` and `sparse` being the layer's "Inner wall" and "Sparse infill" seconds.
+
+**Scenario: editing toolchange retraction independently of ordinary retraction**
+
+On the baseline Klipper printer, set toolchange retraction to 10 mm. In the filament preset, set ordinary
+retraction to 0 mm, toolchange retraction to 7 mm and toolchange extra length on restart to 0.5 mm. Read the three
+filament values back with `settings_get`. Open Setting Overrides in Expert mode through the toolchange length's
+setting action. Its field and the extra length field must be enabled and show 7 and 0.5. Set toolchange length to
+0 through its field. The filament preset must now read 0, 0 and 0.5, and the printer must still read 10. Save a
+project with a cube in the test's temporary folder. Its `Metadata/project_settings.config` must store the same
+three filament overrides and the 10 mm printer length. The next scenario's start discards the edits and clears
+the cube. The file is removed with the temporary folder and its name stays in recent projects. This scenario
+does not slice the cube or depend on a specific toolchange G-code sequence.
 
 **Scenario: a type's settings, whole**
 

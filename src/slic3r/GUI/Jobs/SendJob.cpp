@@ -36,7 +36,7 @@ static auto file_is_not_exists_str      = _u8L("Print file not found; please sli
 static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
 static auto print_canceled_str    = _u8L("Task canceled.");
 static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
-static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
+static auto upload_ftp_failed_str = _u8L("Failed to upload file to FTP. Please try again.");
 
 static auto desc_network_error     = _u8L("Check the current status of the Bambu Lab server by clicking on the link above.");
 static auto desc_file_too_large    = _u8L("The size of the print file is too large. Please adjust the file size and try again.");
@@ -138,8 +138,13 @@ void SendJob::process(Ctl &ctl)
 
     // In check mode (InputIpAddressDialog / lan-mode send) verify the connection with a dummy
     // "verify_job" upload and fire the caller's success/fail callback; when not continuing, stop
-    // here. Cloud sends skip this.
-    if (m_is_check_mode) {
+    // here. Cloud sends skip this. Agents that upload over HTTP validate the credentials on the
+    // real transfer, so the probe would only leave a stray file on the printer.
+    if (m_is_check_mode && m_check_and_continue && !agent->requires_upload_check()) {
+        // A real upload follows and this agent validates the access code on that transfer,
+        // so skip the dummy probe and fall through to the real send. A check-only run
+        // (InputIpAddressDialog) must still verify, so it goes through the probe below.
+    } else if (m_is_check_mode) {
         PrintParams verify_params;
         verify_params.dev_ip           = m_dev_ip;
         verify_params.username         = agent->default_lan_username();
@@ -217,6 +222,7 @@ void SendJob::process(Ctl &ctl)
 
     params.dev_id               = m_dev_id;
     params.project_name         = m_project_name + ".gcode.3mf";
+    params.ftp_folder           = m_ftp_folder;
     params.preset_name          = wxGetApp().preset_bundle->prints.get_selected_preset_name();
 
     if (wxGetApp().plater()->using_exported_file())
@@ -357,21 +363,21 @@ void SendJob::process(Ctl &ctl)
                 case DevStorage::SdcardState::HAS_SDCARD_ABNORMAL:
                     if(this->has_sdcard) {
                         // means the sdcard is abnormal but can be used option is enabled
-                         ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
+                         ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN, but the storage in the printer is abnormal and print issues may be caused by this."));
                          result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
                         break;
                     }
-                    ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending to printer."));
+                    ctl.update_status(curr_percent, _u8L("The storage in the printer is abnormal. Please replace it with a normal storage before sending to printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_READONLY:
-                    ctl.update_status(curr_percent, _u8L("The Storage in the printer is read-only. Please replace it with a normal Storage before sending to printer."));
+                    ctl.update_status(curr_percent, _u8L("The storage in the printer is read-only. Please replace it with a normal storage before sending to printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending G-code file over LAN"));
                     result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);       
                     break;
                 default:
-                    ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));
+                    ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the storage status. Please try again."));
                     return;
             }
     }

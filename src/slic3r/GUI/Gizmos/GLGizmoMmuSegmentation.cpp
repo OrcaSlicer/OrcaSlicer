@@ -56,10 +56,10 @@ static inline void show_notification_extruders_limit_exceeded()
         .plater()
         ->get_notification_manager()
         ->push_notification(NotificationType::MmSegmentationExceededExtrudersLimit, NotificationManager::NotificationLevel::PrintInfoNotificationLevel,
-                            GUI::format(_L_PLURAL("Filament count exceeds the maximum number that painting tool supports. Only the "
-                                                  "first %1% filament will be available in painting tool.",
-                                                  "Filament count exceeds the maximum number that painting tool supports. Only the "
-                                                  "first %1% filaments will be available in painting tool.",
+                            GUI::format(_L_PLURAL("Filament count exceeds the maximum number that the painting tool supports. Only the "
+                                                  "first %1% filament will be available in the painting tool.",
+                                                  "Filament count exceeds the maximum number that the painting tool supports. Only the "
+                                                  "first %1% filaments will be available in the painting tool.",
                                                   unsigned(GLGizmoMmuSegmentation::EXTRUDERS_LIMIT)),
                                         GLGizmoMmuSegmentation::EXTRUDERS_LIMIT));
 }
@@ -810,10 +810,11 @@ PainterGizmoType GLGizmoMmuSegmentation::get_painter_type() const
 // BBS
 ColorRGBA GLGizmoMmuSegmentation::get_cursor_hover_color() const
 {
-    if (m_selected_extruder_idx < m_extruders_colors.size())
-        return m_extruders_colors[m_selected_extruder_idx];
-    else
-        return m_extruders_colors[0];
+    ColorRGBA color = m_selected_extruder_idx < m_extruders_colors.size() ? m_extruders_colors[m_selected_extruder_idx] : m_extruders_colors[0];
+    // ORCA: translucent hover sphere, so the colors under it stay visible
+    if (m_current_tool == ImGui::SphereButtonIcon)
+        color.a(0.4f);
+    return color;
 }
 
 void GLGizmoMmuSegmentation::on_set_state()

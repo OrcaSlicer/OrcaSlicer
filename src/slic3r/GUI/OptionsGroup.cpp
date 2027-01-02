@@ -96,7 +96,10 @@ const t_field& OptionsGroup::build_field(const t_config_option_key& id, const Co
 				break;
             case coEnum:
             case coEnums:
-                m_fields.emplace(id, Choice::Create<Choice>(this->ctrl_parent(), opt, id));
+                if (opt.opt_key == "sparse_infill_pattern")
+                    m_fields.emplace(id, StarredChoice::Create<StarredChoice>(this->ctrl_parent(), opt, id));
+                else
+                    m_fields.emplace(id, Choice::Create<Choice>(this->ctrl_parent(), opt, id));
 				break;
             case coPoint:
             case coPoints:
@@ -823,7 +826,7 @@ std::string OptionsGroup::pick_plugin(const ConfigOptionDef& opt)
 
     if (caps.empty()) {
         MessageDialog dlg(m_parent,
-            _L("No plugins capabilities available for this type.\nEnable or install some to use."),
+            _L("No plugin capabilities available for this type.\nEnable or install some to use."),
             _L("Plugin Selection"),
             wxOK | wxICON_INFORMATION
         );
@@ -927,6 +930,7 @@ void ConfigOptionsGroup::back_to_config_value(const DynamicPrintConfig& config, 
     }
 
     // BBS: restore all pages in preset
+    // An option without a Field (a page not built yet, or a widget row) takes the config value as it is.
     if (set_value(opt_key, value))
         on_change_OG(opt_key, get_value(opt_key));
     else if (m_opt_map.find(opt_key) != m_opt_map.end()) {

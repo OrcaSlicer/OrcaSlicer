@@ -15,7 +15,7 @@
         legacy_compat                 scripts/orca_profile_tool.py legacy-compat --check against
                                       the v2.4.2 profiles
         validate_system               validator -p <profiles> -l <level>
-        validate_slice                validator -p <profiles> -s -l <level>
+        validate_slice                validator -p <profiles> -s --grouping -l <level>
         validate_filament_subtypes    validator -p <profiles> -l <level> -f
         validate_custom               validator against every released custom-preset fixture
 
@@ -292,7 +292,8 @@ function Remove-EmptyDirs([string] $Path) {
 
 # Cached; -Refresh, or -Force, pulls a new copy. Release assets never change, so caching them is
 # safe; the fixture manifest is the index that grows with every release, and CI re-reads it on
-# every run.
+# every run. The nightly validator is replaced with each build of main, so
+# Get-NightlyFixturesSkipReason checks it against the checkout.
 function Save-Asset {
     param([string] $Url, [string] $Dest, [switch] $Force)
 
@@ -399,6 +400,7 @@ function Resolve-Validator {
     }
     try { $downloaded = Save-NightlyValidator } catch { Die "could not obtain a profile validator: $_" }
     Write-Host "using downloaded validator: $downloaded"
+    $script:ValidatorDownloaded = $true
     return $downloaded
 }
 
@@ -477,6 +479,37 @@ function Get-VersionBumpSkipReason {
     return 'neither upstream/main nor origin/main exists to compare with; pass -Base'
 }
 
+# Why the downloaded nightly may have other grouping fixtures than this checkout, or $null when git
+# shows no reason. A nightly is uploaded within about three hours of the merge it is built from, so
+# one downloaded less than four hours after the checkout's last commit to
+# OrcaSlicer_profile_validator.cpp may predate it.
+function Get-NightlyFixturesSkipReason {
+    $ErrorActionPreference = 'Continue'
+    $file = 'src/dev-utils/OrcaSlicer_profile_validator.cpp'
+    $mains = @(if (Get-Command git -ErrorAction SilentlyContinue) {
+        foreach ($main in 'upstream/main', 'origin/main') {
+            & git -C $RepoRoot rev-parse -q --verify "$main^{commit}" 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) { $main }
+        }
+    })
+    if (-not $mains) {
+        return 'git cannot compare this checkout with upstream/main or origin/main, so the grouping fixtures are not sliced'
+    }
+    $ahead = & git -C $RepoRoot log -1 --format=%H HEAD --not @mains -- $file 2>$null
+    & git -C $RepoRoot diff --quiet HEAD -- $file 2>$null
+    if ($ahead -or $LASTEXITCODE -ne 0) {
+        return 'this checkout changes OrcaSlicer_profile_validator.cpp, so the nightly''s grouping fixtures are not sliced; build the validator from it'
+    }
+    if (& git -C $RepoRoot log -1 --format=%H @mains --not HEAD -- $file 2>$null) {
+        return 'main has changed the grouping fixtures since this checkout, so they are not sliced; rebase onto it'
+    }
+    $changed = & git -C $RepoRoot log -1 --format=%ct -- $file 2>$null
+    if ($changed -and [DateTimeOffset]::FromUnixTimeSeconds([long] $changed + 4 * 3600).UtcDateTime -gt (Get-Item -LiteralPath $Validator).LastWriteTimeUtc) {
+        return 'the downloaded validator may predate this checkout''s grouping fixtures, so they are not sliced; pass -Refresh once a nightly has been built from them'
+    }
+    return $null
+}
+
 function Get-LegacyBaseProfiles {
     $ErrorActionPreference = 'Continue'
     $base = Join-Path (Join-Path $WorkDir 'legacy-base') $LegacyBaseTag
@@ -536,8 +569,19 @@ $CheckBodies = @{
     # Slices a two-colour cube through every printer so all custom g-code (incl.
     # change_filament_gcode) is expanded - catches undefined-placeholder / invalid-flow bugs the
     # static checks cannot see.
+    # --grouping also slices the multi-material grouping fixtures, which load shipped presets by name.
+    # The fixtures are compiled into the validator, so a downloaded nightly that may not match this
+    # checkout is run without --grouping.
     validate_slice = {
-        Invoke-Tool -Exe $Validator -Arguments (@('-p', $ProfilesDir) + $VendorArgs + @('-s', '-l', "$LogLevel"))
+        $grouping = @('--grouping')
+        if (-not ((& $Validator --help | Out-String) -match '--grouping')) {
+            $grouping = @()
+            Write-CheckLog 'this validator predates --grouping, so the grouping fixtures are not sliced; rebuild it or pass -Download -Refresh'
+        } elseif ($script:ValidatorDownloaded -and ($why = Get-NightlyFixturesSkipReason)) {
+            $grouping = @()
+            Write-CheckLog $why
+        }
+        Invoke-Tool -Exe $Validator -Arguments (@('-p', $ProfilesDir) + $VendorArgs + @('-s') + $grouping + @('-l', "$LogLevel"))
     }
 
     validate_filament_subtypes = {
@@ -666,7 +710,7 @@ $CommentHeadings = @{
     version_bump               = '### Profile Version Not Bumped'
     legacy_compat              = '### Legacy Compatible Printers Map Out of Date'
     validate_system            = '### System Profile Validation Failed'
-    validate_slice             = '### Slice Validation Failed (custom g-code expansion)'
+    validate_slice             = '### Slice Validation Failed'
     validate_filament_subtypes = '### Filament Subtype Validation Failed'
     validate_custom            = '### Custom Preset Validation Failed'
 }

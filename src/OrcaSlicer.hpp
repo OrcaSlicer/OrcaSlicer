@@ -5,6 +5,7 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
 #include <set>
 #include <string>
 #include <vector>
@@ -71,6 +72,8 @@ private:
     // Options the user typed; setup() fills the CLI's own options with defaults afterwards.
     std::set<std::string>       m_given_option_keys;
     std::vector<Model>          m_models;
+    // The machine of the last plate sliced, which the project export writes for.
+    Machine                     m_sliced_machine = Machine::from_bambu_flag(true);
 
     bool setup(int argc, char **argv);
 

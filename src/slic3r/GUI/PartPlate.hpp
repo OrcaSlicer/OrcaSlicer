@@ -8,6 +8,7 @@
 #include "libslic3r/Point.hpp"
 #include <string>
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Color.hpp"
@@ -213,6 +214,8 @@ private:
     PickingModel m_move_front_icon;
     PickingModel m_imex_mode_icon;
     GLModel      m_imex_warn_icon;   // warning badge: IMEX parallel mode + multi-material conflict
+    // Whether the icons are placed with the filament map icon among them; render_icons() keeps it up to date.
+    bool         m_shows_filament_map_icon{ false };
     GLModel m_plate_idx_icon;
     GLTexture m_texture;
 
@@ -258,6 +261,8 @@ private:
     void ensure_imex_ghosts();          // cached rebuild on key change
     void render_imex_zones(bool force_default_color);
     void refresh_imex_icon();
+    void place_filament_map_icons();
+    void refresh_filament_map_icon();
     float icon_scale_factor() const;
     void calc_vertex_for_number(int index, bool one_number, GLModel &buffer);
     void calc_vertex_for_plate_name_edit_icon(GLTexture *texture, int index, PickingModel &model);
@@ -501,11 +506,15 @@ public:
     //                      counted, so 0 sizes for exactly those.
     // use_global_objects skips the containment test, which the CLI needs before objects are
     // assigned to plates - the layer height is then the project's thinnest, which over-reserves.
-    WipeTowerFootprint estimate_wipe_tower_footprint(const DynamicPrintConfig & config, int plate_extruder_size = 0, bool use_global_objects = false) const;
+    // variable_layers sizes the tower for the thinnest layer of a variable layer height or a layer range too.
+    WipeTowerFootprint estimate_wipe_tower_footprint(const DynamicPrintConfig & config, int plate_extruder_size = 0, bool use_global_objects = false, bool variable_layers = true) const;
     // relocation: callers that store the returned position pass it, so a re-placed tower is
     // moved clear of the plate's objects where there is room, and they are told it moved.
     arrangement::ArrangePolygon estimate_wipe_tower_polygon(const DynamicPrintConfig & config, int plate_index, Vec3d& wt_pos, Vec3d& wt_size, int plate_extruder_size = 0, bool use_global_objects = false,
-                                                            WipeTowerRelocation *relocation = nullptr) const;
+                                                            WipeTowerRelocation *relocation = nullptr, bool variable_layers = true) const;
+    // Moves the plate's prime tower where its estimate fits the plate, as estimate_wipe_tower_polygon() places
+    // it, and stores the position in `project_config`, announcing a re-placed tower. Returns whether it moved.
+    bool fit_wipe_tower_estimate(const DynamicPrintConfig &full_config, DynamicPrintConfig &project_config);
     bool check_objects_empty_and_gcode3mf(std::vector<int> &result) const;
     // get used filaments from config, 1 based idx
     // expand_mixed_slots = false keeps mixed filament slots as slots instead of their components.
@@ -603,10 +612,10 @@ public:
     bool contains(const GLVolume& v) const;
     bool contains(const BoundingBoxf3& bb) const;
     bool intersects(const BoundingBoxf3& bb) const;
-    // A belt printer with belt_printer_infinite_y: the plate is open along Y for the
-    // containment tests (the drawn plate keeps its shape).
-    bool belt_open_y() const;
-    void open_belt_y(BoundingBoxf3 &box) const { if (this->belt_open_y()) { box.min.y() = -1e5; box.max.y() = 1e5; } }
+    // A belt printer with belt_printer_infinite_y: the plate edge the belt carries the part past is
+    // open for the containment tests (the drawn plate keeps its shape).
+    std::optional<BedOpenEdge> belt_open_edge() const;
+    void open_belt_edge(BoundingBoxf3 &box) const;
 
     void render(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool only_body = false, bool force_background_color = false, HeightLimitMode mode = HEIGHT_LIMIT_NONE, int hover_id = -1, bool render_cali = false, bool show_grid = true, bool hide_chrome = false);
 
@@ -1192,7 +1201,6 @@ public:
     void on_filament_deleted(int filament_count, int filament_id);
     void on_filament_added(int filament_count);
 
-    std::map<int, bool> m_allow_bed_type_in_double_nozzle;
     BedTextureInfo bed_texture_info[btCount];
     BedTextureInfo cali_texture_info;
     BedTextureInfo extruder_only_area_info[(unsigned char) Slic3r::ExtruderOnlyAreaType::btAreaCount];

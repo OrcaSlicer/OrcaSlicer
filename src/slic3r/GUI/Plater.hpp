@@ -53,6 +53,7 @@
 #include "libslic3r/calib.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
 
 #define FILAMENT_SYSTEM_COLORS_NUM      16
 
@@ -177,11 +178,12 @@ class Sidebar : public wxPanel
     FinishSyncAmsDialog*                    m_fna_dialog{nullptr};
     std::vector<BedType>                    m_cur_combox_bed_types;
     std::string                             m_cur_image_bed_type;
-    int                                     m_last_combo_bedtype_count{0};
     bool                                    m_begin_sync_printer_status{false};
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
 
     void update_sync_ams_btn_enable(wxUpdateUIEvent &e);
+    // Fills the printer setting "Toolhead each lane feeds" from what the printer reported with its lanes.
+    void update_lane_feeds_from_printer();
 
 public:
     enum DockingState
@@ -211,7 +213,8 @@ public:
     BedType get_cur_select_bed_type();
     std::string get_cur_select_bed_image();
     void set_bed_type_accord_combox(BedType bed_type);
-    bool reset_bed_type_combox_choices(bool is_sidebar_init = false);
+    // Returns false when the listed bed types don't change.
+    bool reset_bed_type_combox_choices();
     void change_top_border_for_mode_sizer(bool increase_border);
     void update_filaments_area_height();
     void update_filaments_counter(bool force_layout = false);
@@ -246,6 +249,8 @@ public:
     // BBS
     void on_bed_type_change(BedType bed_type);
     void load_ams_list(MachineObject* obj);
+    // Shows, beside each synced filament, the level its slot on the selected printer reports now.
+    void update_filament_levels();
     std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     // Synchronize Filament List from AMS: the printer's slots read again, the sync dialog where it asks, and the sync
     // with its choice (Ops::apply_ams_sync()). Returns why it did not sync, after the warning it showed the person, or
@@ -464,7 +469,8 @@ public:
     void add_file();
     // Returns false when no object was added (e.g. the user cancelled the load dialog). Without fname the
     // person picks the files; fname names one of Orca's own models, which loads as LoadStrategy::BundledModel.
-    bool add_model(bool imperial_units = false, std::string fname = "");
+    // Skip loads without asking: informational dialogs are skipped and a choice that needs a person is refused.
+    bool add_model(bool imperial_units = false, std::string fname = "", Ops::Prompts prompts = Ops::Prompts::Ask);
     // Without `archive`, the archive a file dialog asks for, then the files of it the archive's file list picks; with it,
     // the files `entries` names (as the archive's own paths give them) in place of the file list, which shows where
     // `entries` is null.
@@ -481,21 +487,19 @@ public:
     // toolpath geometry at load time. Keeps the current layer range and only-gcode mode.
 
     // SoftFever
-    // Each test starts a new project; Prompts::Skip skips its prompts (save the project, keep or
-    // discard modified presets), keeping the modified presets, for a caller that has decided both.
-    void calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    //ORCA: Add pattern parameter to calib_flowrate
-    void calib_flowrate(bool is_linear, int pass, InfillPattern pattern = ipArchimedeanChords, int filament_id = 0, int extruder_id = 0,
-                        Ops::Prompts prompts = Ops::Prompts::Ask);
-    // True from calib_flowrate() until other files are loaded, like the print's calibration mode
+    // True from the flow-rate calibration until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
-    void calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_VFA(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    // Clears the flow-rate test state that lives outside the project.
+    void clear_calibration_state();
+    // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
+    bool _calib_select_filament(int filament_id);
+    // Makes every test object print with that filament.
+    void _calib_assign_filament(int filament_id);
+    // Sets the calibration parameters on the active plate's print, the one the background process slices.
+    void _calib_set_active_print_params(const Calib_Params& params);
+    // Marks or clears the project as the flow-rate calibration test.
+    void _calib_set_flowrate_state(bool enabled);
+    void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
     BuildVolume_Type get_build_volume_type() const;
 
@@ -849,6 +853,9 @@ public:
     wxString get_export_gcode_filename(const wxString& extension = wxEmptyString, bool only_filename = false, bool export_all = false) const;
     void set_project_filename(const wxString& filename);
     void update_print_error_info(int code, std::string msg, std::string extra);
+    // Routes an error to the calibration wizard that started the job, dropping it if that wizard is
+    // no longer active. Must be called on the UI thread.
+    void update_calibration_print_error_info(int job_target_id, int code, std::string msg, std::string extra);
 
     bool is_export_gcode_scheduled() const;
 
@@ -1112,6 +1119,8 @@ public:
     bool check_ams_status(bool is_slice_all);
     // only check sync status and printer model id
     bool get_machine_sync_status();
+    // What the selected printer reports ready at each hotend of its rack, by hotend address. Empty without a rack.
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> get_nozzle_loaded_filament_info();
 
     void update_machine_sync_status();
 
@@ -1120,10 +1129,9 @@ public:
     // re-assigns concrete volumes in the grouping dialog).
     void update_filament_volume_map(int extruder_id, int volume_type);
 
-#if ENABLE_ENVIRONMENT_MAP
-    void init_environment_texture();
-    unsigned int get_environment_texture_id() const;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP names, loaded on the
+    // first call and again once another is picked; 0 when disabled or when it cannot be loaded. GL context current.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 
@@ -1313,6 +1321,9 @@ public:
 
 private:
     struct priv;
+    // Declared before p, whose constructor builds the sidebar that reads them.
+    bool m_only_gcode { false };//just for .gcode file not for .gcode.3mf
+    bool m_exported_file { false };
     std::unique_ptr<priv> p;
     std::string           m_3mf_path;
     // Set true during PopupMenu() tracking to suppress immediate error message boxes.
@@ -1322,11 +1333,8 @@ private:
     wxString m_tracking_popup_menu_error_message;
 
     wxString m_last_loaded_gcode;
-    //BBS: add only gcode mode
-    bool m_only_gcode { false };//just for .gcode file not for .gcode.3mf
     // Set by load_gcode() for the file it previews, so it means nothing once m_only_gcode is cleared.
     bool m_gcode_settings_loaded { false };
-    bool m_exported_file { false };
     bool skip_thumbnail_invalid { false };
     bool m_loading_project { false };
     bool m_new_project_and_check_state{false};
@@ -1344,18 +1352,7 @@ private:
     // BBS: add project slice related functions
     int start_next_slice();
 
-    void _calib_pa_pattern(const Calib_Params& params);
     void _calib_pa_pattern_gen_gcode();
-    void _calib_pa_tower(const Calib_Params& params);
-    void _calib_pa_select_added_objects();
-    void _calib_apply_belt_mode();
-    // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
-    bool _calib_select_filament(int filament_id);
-    // Makes every test object print with that filament.
-    void _calib_assign_filament(int filament_id);
-    void _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
-
-    void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
     void on_filament_map_mode_change();
     friend class SuppressBackgroundProcessingUpdate;

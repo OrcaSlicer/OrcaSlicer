@@ -31,13 +31,14 @@ as for predictable geometry.
 
 `deps_src/clipper2` builds the static target `Clipper2` from version 3.0.0 of
 [PolyClipping/Clipper2](https://github.com/PolyClipping/Clipper2). It carries
-two changes to the upstream sources, marked with `Orca:` comments, that must be
+three changes to the upstream sources, marked with `Orca:` comments, that must be
 carried over when Clipper2 is updated.
 
 | Change | File | Why |
 | --- | --- | --- |
 | Concave joins at the edge crossing | `clipper.offset.cpp` | For closed paths, a concave corner is joined at the crossing of the two offset edges when that point lies within half of both adjacent edges. The upstream 3-point loop makes inward offsets of dense curves very slow to union. Upstream's `NonNegativeInput` only covers growing with round joins. |
 | Rounded arc steps | `clipper.offset.cpp` | Round joins use the rounded number of steps, not the ceiling, which keeps the vertex count of round offsets that the rest of the code is tuned for. |
+| Stray hole query | `clipper.offset.h` | `ClipperOffset::HasStrayPaths()` tells whether the last `Execute()` dropped a hole that had no vertex inside an outer contour, so that `ClipperUtils` can offset such paths one by one. |
 
 `clipper2_z.cpp` and `clipper2_z.hpp` are Orca's own. They compile the library
 a second time with `USINGZ`, its namespace renamed to `Clipper2Lib_Z` by a
@@ -100,7 +101,10 @@ the output `ExPolygons` differs from the plain call.
   the usual case of contours with their holes, all paths are offset in one
   Clipper2 group. Otherwise each path is offset on its own and the results are
   united, with the non-zero rule when growing and the positive rule when
-  shrinking.
+  shrinking. Clipper2 drops a hole of a group when none of its vertices is
+  inside an outer contour, which happens to contours and holes that cross after
+  `clip_clipper_polygons_with_subject_bbox()`. `ClipperOffset::HasStrayPaths()`
+  reports it, and the paths are then offset on their own as well.
 - `ExPolygons` and `Surfaces` are offset as one group after the contours are
   oriented CCW and the holes CW, whatever their input orientation.
 - Zero-area paths vanish under a negative offset instead of growing.

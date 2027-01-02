@@ -730,6 +730,12 @@
         "HATCHBOX PETG @0.2 nozzle": [
             "Qidi Q1 Pro 0.2 nozzle"
         ],
+        "Prusa Generic ABS": [
+            "Prusa MINI 0.25 nozzle",
+            "Prusa MINI 0.4 nozzle",
+            "Prusa MINI 0.6 nozzle",
+            "Prusa MINI 0.8 nozzle"
+        ],
         "Prusa Generic PA": [
             "Prusa MINIIS 0.25 nozzle",
             "Prusa MINIIS 0.4 nozzle",
@@ -741,6 +747,12 @@
             "Prusa MINIIS 0.4 nozzle",
             "Prusa MINIIS 0.6 nozzle",
             "Prusa MINIIS 0.8 nozzle"
+        ],
+        "Prusa Generic PETG": [
+            "Prusa MINI 0.25 nozzle",
+            "Prusa MINI 0.4 nozzle",
+            "Prusa MINI 0.6 nozzle",
+            "Prusa MINI 0.8 nozzle"
         ],
         "Prusa Generic PLA-CF": [
             "Prusa MINIIS 0.25 nozzle",

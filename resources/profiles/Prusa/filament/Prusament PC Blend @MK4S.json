@@ -51,7 +51,13 @@
     "hot_plate_temp": [
         "115"
     ],
+    "textured_plate_temp": [
+        "115"
+    ],
     "hot_plate_temp_initial_layer": [
+        "110"
+    ],
+    "textured_plate_temp_initial_layer": [
         "110"
     ],
     "nozzle_temperature": [
