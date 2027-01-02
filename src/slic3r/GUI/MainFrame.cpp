@@ -420,6 +420,16 @@ static wxIcon main_frame_icon(GUI_App::EAppMode app_mode)
 #define BORDERLESS_FRAME_STYLE (wxMINIMIZE_BOX | wxMAXIMIZE_BOX | wxCLOSE_BOX)
 #endif
 
+// With a caption the desktop draws the frame: title bar, window buttons and resize borders.
+static long main_frame_style()
+{
+#ifdef __WXGTK__
+    if (wxGetApp().app_config->get_bool("use_system_titlebar"))
+        return wxDEFAULT_FRAME_STYLE;
+#endif
+    return BORDERLESS_FRAME_STYLE;
+}
+
 wxDEFINE_EVENT(EVT_SYNC_CLOUD_PRESET,     SimpleEvent);
 
 MainFrame::~MainFrame()
@@ -429,7 +439,7 @@ MainFrame::~MainFrame()
 }
 
 MainFrame::MainFrame() :
-DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_STYLE, "mainframe")
+DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, main_frame_style(), "mainframe")
     , m_plugin_pages(std::make_unique<PluginPages>())
     , m_printhost_queue_dlg(new PrintHostQueueDialog(this))
     // BBS
@@ -443,11 +453,13 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 #endif
 
 #ifdef __WXGTK__
-    m_gdkDecor = 0;
+    if (!has_system_titlebar()) {
+        m_gdkDecor = 0;
 
-    m_edge_bottom = new ResizeEdgePanel(this, ResizeEdgePanel::Bottom);
-    m_edge_left   = new ResizeEdgePanel(this, ResizeEdgePanel::Left);
-    m_edge_right  = new ResizeEdgePanel(this, ResizeEdgePanel::Right);
+        m_edge_bottom = new ResizeEdgePanel(this, ResizeEdgePanel::Bottom);
+        m_edge_left   = new ResizeEdgePanel(this, ResizeEdgePanel::Left);
+        m_edge_right  = new ResizeEdgePanel(this, ResizeEdgePanel::Right);
+    }
 #endif
 
 #ifdef __WXMSW__
@@ -487,7 +499,7 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     wxGetApp().update_fonts(this);
 
 #ifndef __APPLE__
-    m_topbar         = new BBLTopbar(this);
+    m_topbar         = new BBLTopbar(this, !has_system_titlebar());
 #else
     auto panel_topbar = new wxPanel(this, wxID_ANY);
     panel_topbar->SetBackgroundColour(wxColour(38, 46, 48));
@@ -666,7 +678,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
     wxSizer* sizer = new wxBoxSizer(wxVERTICAL);
 #ifndef __APPLE__
-     sizer->Add(m_topbar, 0, wxEXPAND);
+    if (!has_system_titlebar()) // else it sits in the tab row
+        sizer->Add(m_topbar, 0, wxEXPAND);
 #else
      sizer->Add(panel_topbar, 0, wxEXPAND);
 #endif // __WINDOWS__
@@ -1605,6 +1618,10 @@ void MainFrame::init_tabpanel() {
 #ifndef __WXOSX__ // Don't call SetFont under OSX to avoid name cutting in ObjectList
     m_tabpanel->SetFont(Slic3r::GUI::wxGetApp().normal_font());
 #endif
+#ifndef __APPLE__
+    if (has_system_titlebar())
+        m_tabpanel->GetBtnsListCtrl()->SetLeadingControl(m_topbar);
+#endif
     m_tabpanel->Hide();
     m_settings_dialog.set_tabpanel(m_tabpanel);
 
@@ -1926,7 +1943,7 @@ void MainFrame::fit_tab_labels()
     // Compact (last to first)
     for (size_t i = count - 1; i >= 1; --i) {
         int right = ScreenToClient(side->ClientToScreen({})).x;
-        int left  = sizer->GetSize().GetWidth();
+        int left  = sizer->GetPosition().x + sizer->GetSize().GetWidth();
         // The overflow button sits between the tab buttons and the side tools, so it is not free space.
         if (const wxWindow* overflow = ctrl->GetOverflowButton())
             left += overflow->GetSize().GetWidth();

@@ -38,8 +38,8 @@ private:
 class BBLTopbar : public wxAuiToolBar
 {
 public:
-    BBLTopbar(wxWindow* pwin, wxFrame* parent);
-    BBLTopbar(wxFrame* parent);
+    // `is_titlebar`: also shows the title and the window buttons.
+    explicit BBLTopbar(wxFrame* parent, bool is_titlebar = true);
     void Init(wxFrame *parent);
     ~BBLTopbar();
     void UpdateToolbarWidth(int width);
@@ -90,6 +90,7 @@ protected:
 
 private:
     wxFrame* m_frame;
+    const bool m_is_titlebar;
     wxAuiToolBarItem* m_file_menu_item;
     wxAuiToolBarItem* m_dropdown_menu_item;
     wxRect m_normalRect;
@@ -106,7 +107,7 @@ private:
     wxAuiToolBarItem* m_undo_item;
     wxAuiToolBarItem* m_redo_item;
     wxAuiToolBarItem* m_calib_item;
-    wxAuiToolBarItem* maximize_btn;
+    wxAuiToolBarItem* maximize_btn{nullptr}; // null unless the bar is the title bar
 
 
     wxBitmap maximize_bitmap;
@@ -114,6 +115,7 @@ private:
 
     int m_toolbar_h;
 
+    bool is_title(wxAuiToolBarItem& item) const;
     void ProcessToolClick(wxMouseEvent& event);
     void PopupToolMenu(int tool_id, wxMenu& menu);
 };

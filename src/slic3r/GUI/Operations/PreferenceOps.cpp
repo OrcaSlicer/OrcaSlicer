@@ -191,6 +191,11 @@ std::vector<Preference> build_table()
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
 #ifdef __linux__
+    t.checkbox("use_system_titlebar", L("Use the system title bar"),
+               {L("Show your desktop's own title bar and window buttons. The File menu and the buttons next to it move to "
+                  "the row of tabs.")})
+        .note = L("(Requires restart)");
+    table.back().restart_needed = true;
     t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
     table.back().restart_needed = true;
 #endif

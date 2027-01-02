@@ -388,6 +388,8 @@ public:
 
     // BBS
     BBLTopbar* topbar() { return m_topbar; }
+    // Whether the desktop draws the title bar, instead of the top bar doing so.
+    bool       has_system_titlebar() const { return HasFlag(wxCAPTION); }
 
     // for cali to update tab when save new preset
     void update_filament_tab_ui();

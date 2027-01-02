@@ -764,6 +764,9 @@ void AppConfig::set_defaults()
     }
 
 #ifdef __linux__
+    if (get("use_system_titlebar").empty())
+        set_bool("use_system_titlebar", false);
+
     if (get("window_buttons_on_left").empty())
         set_bool("window_buttons_on_left", false);
 

@@ -294,6 +294,14 @@ wxString ButtonsListCtrl::GetPageLabel(size_t n) const
 }
 
 // ORCA
+void ButtonsListCtrl::SetLeadingControl(wxWindow* control)
+{
+    m_leading_control = control;
+    control->Reparent(this);
+    m_sizer->Insert(0, control, 0, wxALIGN_CENTER_VERTICAL);
+    m_sizer->Layout();
+}
+
 void ButtonsListCtrl::SetOverflowButton(wxWindow* button)
 {
     if (m_overflow_button == button)
@@ -305,8 +313,8 @@ void ButtonsListCtrl::SetOverflowButton(wxWindow* button)
     m_overflow_button = button;
 
     if (m_overflow_button != nullptr)
-        // Right after the tab buttons (index 0), ahead of any stretch spacer / side_tools.
-        m_sizer->Insert(1, m_overflow_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxBOTTOM, m_btn_margin);
+        // Right after the tab buttons, ahead of any stretch spacer / side_tools.
+        m_sizer->Insert(m_leading_control ? 2 : 1, m_overflow_button, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxBOTTOM, m_btn_margin);
 
     m_sizer->Layout();
 }
