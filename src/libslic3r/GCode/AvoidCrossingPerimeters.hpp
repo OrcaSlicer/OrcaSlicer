@@ -6,6 +6,9 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 
@@ -27,6 +30,28 @@ public:
     void        disable_once()          { m_disabled_once = true; }
     bool        disabled_once() const   { return m_disabled_once; }
     void        reset_once_modifiers()  { m_use_external_mp_once = false; m_disabled_once = false; }
+
+    // The areas that travels on a layer are planned with, worked out from finished layers only.
+    struct LayerAreas {
+        LayerAreas() = default;
+        // grid_lslice points into lslices_offset.
+        LayerAreas(const LayerAreas &) = delete;
+        LayerAreas &operator=(const LayerAreas &) = delete;
+
+        const Layer             *layer { nullptr };
+        // Lslices shrunk by about half an external perimeter width, to tell whether a travel stays inside.
+        ExPolygons               lslices_offset;
+        std::vector<BoundingBox> lslices_offset_bboxes;
+        EdgeGrid::Grid           grid_lslice;
+        // Boundaries for travels inside and outside the object, or no value if they were not prepared.
+        std::optional<Polygons>  internal;
+        std::optional<Polygons>  external;
+    };
+    using LayerAreasPtr = std::shared_ptr<const LayerAreas>;
+
+    static LayerAreasPtr prepare_layer(const Layer &layer, bool internal, bool external);
+    // Replaces the prepared areas with those of the layers printed next.
+    void        set_prepared_layers(std::vector<LayerAreasPtr> &&layers) { m_prepared_layers = std::move(layers); }
 
     void        init_layer(const Layer &layer);
 
@@ -63,11 +88,14 @@ private:
     // we enable it by default for the first travel move in print
     bool           m_disabled_once { true };
 
-    // Lslices offseted by half an external perimeter width. Used for detection if line or polyline is inside of any polygon.
-    ExPolygons               m_lslices_offset;
-    std::vector<BoundingBox> m_lslices_offset_bboxes;
-    // Used for detection of line or polyline is inside of any polygon.
-    EdgeGrid::Grid m_grid_lslice;
+    // The prepared areas of `layer`, or null.
+    LayerAreasPtr  prepared_areas(const Layer &layer) const;
+    // A copy of the prepared boundary, or a new one if it was not prepared.
+    Polygons       boundary_for(const Layer &layer, bool external) const;
+
+    std::vector<LayerAreasPtr> m_prepared_layers;
+    // The areas of the layer that init_layer() was called with last.
+    LayerAreasPtr              m_areas { std::make_shared<const LayerAreas>() };
     // Store all needed data for travels inside object
     Boundary m_internal;
     // Store all needed data for travels outside object
