@@ -477,8 +477,8 @@ private:
     bool m_contained_in_bed{ true };
 mutable bool m_no_render_path { false };
     bool m_is_dark = false;
-    // ORCA: color range of the palette in use, see update_ranges_colors(). Empty until the first update, so the default range is applied too
-    std::optional<PreviewColorRange> m_preview_color_range;
+    // ORCA: color range of the palette in use, see update_ranges_colors(). Starts as the default range, whose palette libvgcode starts with
+    PreviewColorRange m_preview_color_range{};
 
     bool  m_belt_view_enabled = false;
     bool  m_belt_show_designed = true;   // Designed (upright, back-transformed) view by default; off shows

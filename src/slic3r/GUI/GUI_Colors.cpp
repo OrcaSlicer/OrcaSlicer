@@ -147,13 +147,20 @@ void set_ui_color_set(const std::string& name)
     }
 }
 
-// ORCA: color scales of the sliced preview (height, width, speed, temperature...), in the order of PreviewColorRange.
-// The same in both modes. To add a range: PreviewColorRange, the "preview_color_range" choices in PreferenceOps.cpp, and here
-static const std::array<libvgcode::Palette, size_t(PreviewColorRange::Count)> PREVIEW_COLOR_RANGES = {{
+// ORCA: a color range of the sliced preview
+struct PreviewColorRangeDef
+{
+    const char*        name;    // as the "preview_color_range" preference stores it
+    libvgcode::Palette palette; // color scale (height, width, speed, temperature...), the same in both modes
+};
+
+// ORCA: the color ranges, in the order of PreviewColorRange.
+// To add a range: PreviewColorRange, the "preview_color_range" choices in PreferenceOps.cpp, and here
+static const PreviewColorRangeDef PREVIEW_COLOR_RANGES[] = {
     // DEFAULT: as libvgcode has it
-    libvgcode::DEFAULT_RANGES_COLORS,
+    { "default", libvgcode::DEFAULT_RANGES_COLORS },
     // SPECTRAL: blue to red through pale colors, with even steps and both ends equally dark
-    palette({
+    { "spectral", palette({
         "#264BA4", // bluish
         "#2775BE",
         "#419DD3",
@@ -165,9 +172,9 @@ static const std::array<libvgcode::Palette, size_t(PreviewColorRange::Count)> PR
         "#ED8222",
         "#CD541D",
         "#A52B1E"  // reddish
-    }),
+    }) },
     // THERMAL: from dark to light, so the brightness alone orders the values
-    palette({
+    { "thermal", palette({
         "#3E1778", // purplish
         "#621983",
         "#871983",
@@ -179,9 +186,9 @@ static const std::array<libvgcode::Palette, size_t(PreviewColorRange::Count)> PR
         "#FBA845",
         "#FCCA60",
         "#FFEA6B"  // yellowish
-    }),
+    }) },
     // GAUGE: dark teal to red through bright green, yellow and orange, as the dial of a gauge, with even steps
-    palette({
+    { "gauge", palette({
         "#123E54", // dark teal
         "#055C6F",
         "#047C85",
@@ -193,10 +200,10 @@ static const std::array<libvgcode::Palette, size_t(PreviewColorRange::Count)> PR
         "#FE8C3C",
         "#F85C26",
         "#DE280C"  // reddish
-    }),
+    }) },
     // ANALYSIS: blue to red through cyan, green and yellow in vivid colors, as the contour plots of FEA tools.
     // Even steps and every color bright: the shading of the toolpaths makes darker greens look alike
-    palette({
+    { "analysis", palette({
         "#0000E0", // bluish
         "#0056EA",
         "#0085F0",
@@ -208,9 +215,9 @@ static const std::array<libvgcode::Palette, size_t(PreviewColorRange::Count)> PR
         "#FF9D00",
         "#F76100",
         "#E60000"  // reddish
-    }),
+    }) },
     // COLORBLIND: blue to red, apart for deuteranopia, protanopia and tritanopia
-    palette({
+    { "colorblind", palette({
         "#1A0684", // bluish
         "#4126CA",
         "#1281D5",
@@ -222,23 +229,21 @@ static const std::array<libvgcode::Palette, size_t(PreviewColorRange::Count)> PR
         "#CC8600",
         "#DA4C5F",
         "#AA2E37"  // reddish
-    })
-}};
-
-// ORCA: the names the preference stores the color ranges with, in the order of PreviewColorRange
-static const std::array<const char*, size_t(PreviewColorRange::Count)> PREVIEW_COLOR_RANGE_NAMES = {{ "default", "spectral", "thermal", "gauge", "analysis", "colorblind" }};
+    }) }
+};
+static_assert(std::size(PREVIEW_COLOR_RANGES) == size_t(PreviewColorRange::Count), "a range of PreviewColorRange has no entry in PREVIEW_COLOR_RANGES");
 
 static PreviewColorRange s_preview_color_range = PreviewColorRange::Default;
 
 PreviewColorRange         preview_color_range()   { return s_preview_color_range; }
-const libvgcode::Palette& preview_range_palette() { return PREVIEW_COLOR_RANGES[size_t(s_preview_color_range)]; }
+const libvgcode::Palette& preview_range_palette() { return PREVIEW_COLOR_RANGES[size_t(s_preview_color_range)].palette; }
 
 void set_preview_color_range(const std::string& name)
 {
     // unknown names, and nothing stored, mean the default range
     s_preview_color_range = PreviewColorRange::Default;
-    for (size_t i = 0; i < PREVIEW_COLOR_RANGE_NAMES.size(); ++i) {
-        if (name == PREVIEW_COLOR_RANGE_NAMES[i])
+    for (size_t i = 0; i < std::size(PREVIEW_COLOR_RANGES); ++i) {
+        if (name == PREVIEW_COLOR_RANGES[i].name)
             s_preview_color_range = PreviewColorRange(i);
     }
 }

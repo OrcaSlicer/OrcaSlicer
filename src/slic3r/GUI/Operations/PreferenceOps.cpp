@@ -208,7 +208,7 @@ std::vector<Preference> build_table()
            "Red-weak: protanopia and protanomaly\n"
            "Blue-weak: tritanopia and tritanomaly")}
     );
-    // ORCA: the values are the names in PREVIEW_COLOR_RANGE_NAMES of GUI_Colors.cpp
+    // ORCA: the values are the names in PREVIEW_COLOR_RANGES of GUI_Colors.cpp
     t.choice("preview_color_range", L("Preview color range"),
              {{"default",    L("Default")},
               {"spectral",   L("Spectral")},
