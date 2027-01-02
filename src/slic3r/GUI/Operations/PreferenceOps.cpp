@@ -490,6 +490,10 @@ std::vector<Preference> build_table()
     t.checkbox("preview_translucent_filaments", L("Translucent filaments"),
                {L("Draw the toolpaths of filaments whose color is partly transparent as see-through, as the 3D view draws their objects. "
                   "Turn it off to draw every filament opaque.")});
+    t.checkbox("preview_reduce_toolpath_moire", L("Reduce toolpath moire"),
+               {L("Remove the ripple patterns (moire) that the toolpaths show in the preview when zoomed out so far that the layers can no longer be told apart. "
+                  "The layers are shaded as the surface they make up, and those of a mixed filament blend into its color. "
+                  "Turn it off to always draw every layer in full.")});
 
     //// GRAPHICS > Realistic view
     t.section(kGraphics, L("Realistic View"));
@@ -929,6 +933,12 @@ void apply_preference(const std::string& key)
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
             canvas->get_gcode_viewer().set_translucent_filaments(config.get_bool(key));
+            redraw_preview(*canvas);
+        }
+    } else if (key == "preview_reduce_toolpath_moire") {
+        // ORCA: apply the change immediately to the currently loaded preview
+        if (GLCanvas3D* canvas = preview_canvas()) {
+            canvas->get_gcode_viewer().set_smooth_distant_layers(config.get_bool(key));
             redraw_preview(*canvas);
         }
     } else if (key == "preview_dim_previous_layers") {

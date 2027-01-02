@@ -7,6 +7,8 @@
 
 #include "../include/PathVertex.hpp"
 #include "../include/Types.hpp"
+#include <array>
+#include <cmath>
 #include <vector>
 #include <cstdint>
 #include <cstddef>
@@ -45,6 +47,33 @@ extern Vec3 operator - (const Vec3& v1, const Vec3& v2);
 extern Vec3 operator * (float f, const Vec3& v);
 // ORCA: where the center line of the vertex is drawn: that of an extrusion is half its height below it.
 extern Vec3 drawn_position(const PathVertex& v, const Vec3& layer_up);
+// ORCA: calls fn with a point in each of the cells of a grid that the line from start to end crosses between its two
+// ends. Only the first AXES axes, x first, are divided. crossings is a buffer to reuse from one call to the next.
+template<std::size_t AXES, typename Fn>
+void for_each_cell_between(const Vec3& start, const Vec3& end, const Vec3& origin, const Vec3& cell_size, std::vector<float>& crossings, const Fn& fn)
+{
+    // where the line passes from one cell to the next, from 0 at its start to 1 at its end; an end on a border
+    // counts, as the line has crossed the cell before it
+    crossings.clear();
+    for (std::size_t axis = 0; axis < AXES; ++axis) {
+        const float from = start[axis] - origin[axis];
+        const float to = end[axis] - origin[axis];
+        if (from == to)
+            continue;
+        const float high = std::max(from, to);
+        for (int64_t cell = static_cast<int64_t>(std::floor(std::min(from, to) / cell_size[axis])) + 1;
+             static_cast<float>(cell) * cell_size[axis] <= high; ++cell)
+            crossings.emplace_back((static_cast<float>(cell) * cell_size[axis] - from) / (to - from));
+    }
+    std::sort(crossings.begin(), crossings.end());
+    for (std::size_t i = 1; i < crossings.size(); ++i) {
+        // through the corner of a cell
+        if (crossings[i - 1] == crossings[i])
+            continue;
+        const float t = 0.5f * (crossings[i - 1] + crossings[i]);
+        fn(start + t * (end - start));
+    }
+}
 // The index of the weighted median of the samples (value, weight): in value order, the first
 // sample at which the cumulative weight reaches half of the total. Samples that weigh nothing
 // between them fall back to the middle one by value; no samples gives their count.

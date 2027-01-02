@@ -700,6 +700,13 @@ public:
     float get_dim_previous_layers_brightness() const { return m_viewer.get_dim_previous_layers_brightness(); }
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
+    // ORCA: shade layers too thin on screen to be told apart as a smooth surface
+    void set_smooth_distant_layers(bool value) { m_viewer.set_smooth_distant_layers(value); }
+    // ORCA: how high the layers are around each point, see libvgcode::Viewer::bind_layer_heights(). Leaves origin
+    // and cell_size as they are when it returns false.
+    bool bind_layer_heights(int texture_unit, Vec3f& origin, Vec3f& cell_size);
+    // ORCA: see libvgcode::Viewer::get_layer_up()
+    Vec3f get_layer_up() const;
     // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
     void update_ranges_colors();
 

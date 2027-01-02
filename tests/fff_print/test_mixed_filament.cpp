@@ -16,6 +16,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/GCode/ToolOrdering.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/BoundingBox.hpp"
@@ -284,6 +285,50 @@ TEST_CASE("By-layer prints record a mixed slot's components and the slot itself"
 
     CHECK(print.get_slice_used_filaments(false) == std::vector<unsigned int>{0, 1});
     CHECK(print.get_slice_used_mixed_filaments() == std::vector<unsigned int>{2});
+}
+
+TEST_CASE("A G-code file read back still reports its mixed slots", "[MixedFilament]")
+{
+    // The Bambu printers have the settings at the start of the file, the others at its end.
+    const bool bbl_printer = GENERATE(false, true);
+    CAPTURE(bbl_printer);
+    Print print;
+    Model model;
+    init_print({cube(5)}, print, model, mixed_config(false));
+    print.set_machine(Machine::from_bambu_flag(bbl_printer));
+    print.process();
+    ScopedTemporaryFile temp(".gcode");
+    GCodeProcessorResult result;
+    print.export_gcode(temp.string(), &result);
+    REQUIRE(result.used_mixed_filaments == std::vector<unsigned int>{2});
+
+    // on its own, as the G-code viewer opens it
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bbl_printer));
+    processor.process_file(temp.string());
+    CHECK(processor.get_result().used_mixed_filaments == std::vector<unsigned int>{2});
+
+    // with its project, which knows the slots that were used
+    print.export_gcode_from_previous_file(temp.string(), &result);
+    CHECK(result.used_mixed_filaments == std::vector<unsigned int>{2});
+    result.used_mixed_filaments.clear();
+    print.export_gcode_from_previous_file(temp.string(), &result);
+    CHECK(result.used_mixed_filaments.empty());
+}
+
+TEST_CASE("A G-code file without mixed slots reports none", "[MixedFilament]")
+{
+    Print print;
+    Model model;
+    init_print({cube(5)}, print, model, multifilament_config(2));
+    print.process();
+    ScopedTemporaryFile temp(".gcode");
+    print.export_gcode(temp.string(), nullptr);
+
+    GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
+    processor.process_file(temp.string());
+    CHECK(processor.get_result().used_mixed_filaments.empty());
 }
 
 TEST_CASE("By-object prints expand a mixed slot to its components in the slice bookkeeping", "[MixedFilament]")

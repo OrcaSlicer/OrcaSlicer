@@ -172,6 +172,19 @@ public:
     bool is_translucent_filaments() const;
     void set_translucent_filaments(bool value);
     //
+    // Distant layers (ORCA)
+    // Whether layers too thin on screen to be told apart are shaded as the smooth surface they
+    // make up, in place of the moire they would show.
+    //
+    bool is_smooth_distant_layers() const;
+    void set_smooth_distant_layers(bool value);
+    //
+    // Bind to the given texture unit a 3D texture of how high the layers are around each point of the print, 0 where
+    // there are none, for a pass that has to tell them from the shape of the model. origin is the corner of its first
+    // cell. Returns false when the distant layers are not smooth or there are no toolpaths.
+    //
+    bool bind_layer_heights(int texture_unit, Vec3& origin, Vec3& cell_size);
+    //
     // Returns true if the given option is visible.
     //
     bool is_option_visible(EOptionType type) const;

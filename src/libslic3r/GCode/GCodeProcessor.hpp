@@ -523,6 +523,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::vector<unsigned int> filament_change_sequence;
         // 0-based mixed (virtual) filament slots actually used on this plate.
         // Recorded before resolve_mixed_filaments expands them to physical components.
+        // All the mixed slots of the file for a G-code file read on its own.
         std::vector<unsigned int> used_mixed_filaments;
         std::vector<int> optimal_assignment;
         // first key stores `from` filament, second keys stores the `to` filament

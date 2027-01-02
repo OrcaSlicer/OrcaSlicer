@@ -4,6 +4,7 @@
 ///|/
 #include "ViewerImpl.hpp"
 #include "../include/GCodeInputData.hpp"
+#include "LayerHeights.hpp"
 #ifndef ENABLE_OPENGL_ES
 #include "SegmentCulling.hpp"
 #endif // ENABLE_OPENGL_ES
@@ -305,6 +306,8 @@ static void delete_buffers(unsigned int& id)
 // ORCA: the opaque depth, then the accumulated colors of the translucent segments, see render_translucent().
 // Past the units render_segments() and the shadow map take.
 static constexpr int TRANSLUCENT_TEXTURE_UNIT = 5;
+// ORCA: past the three units of the translucent segments
+static constexpr int DISTANT_COLORS_TEXTURE_UNIT = TRANSLUCENT_TEXTURE_UNIT + 3;
 #endif // ENABLE_OPENGL_ES
 
 // ORCA: the source with a #define after its #version line
@@ -802,8 +805,11 @@ void ViewerImpl::ShadedSegmentsUniforms::init(unsigned int shader_id)
     saturation       = glGetUniformLocation(shader_id, "saturation");
     light_top_dir    = glGetUniformLocation(shader_id, "light_top_dir");
     gloss            = glGetUniformLocation(shader_id, "gloss_strength");
+    distant_viewport_height = glGetUniformLocation(shader_id, "distant_viewport_height");
+    end_layers              = glGetUniformLocation(shader_id, "end_layers");
     layer_colors.init(shader_id);
 #ifndef ENABLE_OPENGL_ES
+    distant_color_tex = glGetUniformLocation(shader_id, "distant_color_tex");
     oit_pass        = glGetUniformLocation(shader_id, "oit_pass");
     opaque_depth    = glGetUniformLocation(shader_id, "opaque_depth");
     front_depth     = glGetUniformLocation(shader_id, "front_depth");
@@ -1011,6 +1017,10 @@ void ViewerImpl::reset()
     // should go back, not sit reserved until the next load
     std::vector<PathVertex>().swap(m_vertices);
     std::vector<ColorWithAlpha>().swap(m_vertices_colors);
+#ifndef ENABLE_OPENGL_ES
+    m_distant_colors.reset();
+    m_has_mixed_filaments = false;
+#endif // ENABLE_OPENGL_ES
     m_has_translucent_colors = false;
     m_enabled_translucent_segments_count = 0;
     m_extrusions_box = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
@@ -1051,6 +1061,11 @@ void ViewerImpl::reset()
     delete_buffers(m_enabled_options_buf_id);
     delete_textures(m_enabled_segments_tex_id);
     delete_buffers(m_enabled_segments_buf_id);
+    delete_textures(m_distant_colors_tex_id);
+    delete_buffers(m_distant_colors_buf_id);
+    m_distant_colors_tex_size = 0;
+    delete_textures(m_layer_heights_tex_id);
+    m_layer_heights_tex_size = 0;
     delete_textures(m_colors_tex_id);
     delete_buffers(m_colors_buf_id);
     delete_textures(m_heights_widths_angles_tex_id);
@@ -1086,6 +1101,23 @@ static bool is_joint(const std::vector<PathVertex>& vertices, size_t i)
     return before && after;
 }
 
+// ORCA: whether a role lies side by side in the top and bottom surfaces, rather than stacked in a wall
+static bool is_flat_role(EGCodeExtrusionRole role)
+{
+    switch (role) {
+    case EGCodeExtrusionRole::SolidInfill:
+    case EGCodeExtrusionRole::TopSolidInfill:
+    case EGCodeExtrusionRole::BottomSurface:
+    case EGCodeExtrusionRole::Ironing:
+    case EGCodeExtrusionRole::BridgeInfill:
+    case EGCodeExtrusionRole::InternalBridgeInfill:
+    case EGCodeExtrusionRole::Brim:
+        return true;
+    default:
+        return false;
+    }
+}
+
 static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius, const Vec3& layer_up, BitSet<>& valid_lines_bitset,
     std::vector<Vec4>* positions = nullptr, std::vector<Vec4>* heights_widths_angles = nullptr, bool update_bitset = false) {
   static constexpr const Vec3 ZERO = { 0.0f, 0.0f, 0.0f };
@@ -1118,10 +1150,12 @@ static void extract_pos_and_or_hwa(const std::vector<PathVertex>& vertices, floa
         
         if (positions != nullptr) {
             // ORCA: the last component, there to comply with GL_RGBA32F format, carries the layer the shaders grey and dim by,
-            // plus 0.5 at the joint of two segments, which the shaders read as an int, see joint_a in Segments_Vertex_Shader
+            // plus 0.5 at the joint of two segments, which the shaders read as an int, see joint_a in Segments_Vertex_Shader,
+            // and 0.125 in a top or bottom surface, see flat_face there
             const Vec3 position = drawn_position(v, layer_up);
             positions->push_back({ position[0], position[1], position[2],
-                                   static_cast<float>(v.layer_id) + (is_joint(vertices, i) ? 0.5f : 0.0f) });
+                                   static_cast<float>(v.layer_id) + (is_joint(vertices, i) ? 0.5f : 0.0f) +
+                                       (v.is_extrusion() && is_flat_role(v.role) ? 0.125f : 0.0f) });
         }
 
         if (heights_widths_angles != nullptr) {
@@ -1172,6 +1206,9 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
 
     m_settings.spiral_vase_mode = gcode_data.spiral_vase_mode;
     m_layer_up = gcode_data.layer_up;
+#ifndef ENABLE_OPENGL_ES
+    m_has_mixed_filaments = gcode_data.has_mixed_filaments;
+#endif // ENABLE_OPENGL_ES
 
     m_extrusions_box = get_bounding_box({ EMoveType::Extrude });
     for (size_t i = 0; i < m_vertices.size(); ++i) {
@@ -1370,6 +1407,21 @@ Interval ViewerImpl::get_drawn_vertices_range() const
     return range;
 }
 
+Interval ViewerImpl::get_end_layers() const
+{
+    Interval ret = m_layers.get_view_range();
+    const Interval& visible = m_view_range.get_visible();
+    // the moves slider, short of the end
+    if (visible[1] < m_view_range.get_full()[1] && visible[1] < m_vertices.size()) {
+        // each segment belongs to the vertex it starts from
+        const Interval::value_type last = m_vertices[visible[1] > 0 ? visible[1] - 1 : 0].layer_id;
+        ret[1] = std::clamp(last, ret[0], ret[1]);
+        if (ret[1] > ret[0] && m_vertices[visible[1]].layer_id == last)
+            --ret[1];
+    }
+    return ret;
+}
+
 void ViewerImpl::update_enabled_entities()
 {
     if (m_vertices.empty())
@@ -1555,6 +1607,85 @@ void ViewerImpl::update_colors_texture()
     #endif // ENABLE_OPENGL_ES
 }
 
+#ifndef ENABLE_OPENGL_ES
+// ORCA: the views that color by filament show the average of the layers a mixed filament alternates over
+void ViewerImpl::update_distant_colors()
+{
+    const bool by_tool = m_settings.view_type == EViewType::Tool;
+    const bool by_filament = by_tool || m_settings.view_type == EViewType::ColorPrint || m_settings.view_type == EViewType::Summary;
+    if (!m_settings.smooth_distant_layers)
+        m_distant_colors.reset();
+    else if (m_has_mixed_filaments && by_filament && !m_distant_colors.has_value())
+        m_distant_colors.emplace().build(m_vertices, m_layer_up);
+
+    std::vector<ColorWithAlpha> colors;
+    if (by_filament && m_distant_colors.has_value() && !m_distant_colors->empty()) {
+        colors = m_vertices_colors;
+        for (size_t i = 0; i < m_vertices.size(); ++i) {
+            const DistantColors::Mix* mix = m_distant_colors->get_mix(i);
+            if (mix == nullptr || (!by_tool && m_layers.layer_contains_colorprint_options(static_cast<size_t>(m_vertices[i].layer_id))))
+                continue;
+            const Color color = DistantColors::average(*mix, [this, by_tool](const DistantColors::Part& part) -> ColorWithAlpha {
+                const ColorWithAlpha& c = by_tool ? m_tool_colors[part.extruder_id] : m_color_print_colors[part.color_id % m_color_print_colors.size()];
+                return { c[0], c[1], c[2], m_settings.translucent_filaments ? c[3] : uint8_t(255) };
+            });
+            colors[i] = { color[0], color[1], color[2], colors[i][3] };
+        }
+    }
+    m_distant_colors_tex_size = colors.size() * sizeof(ColorWithAlpha);
+
+    if (m_distant_colors_buf_id == 0) {
+        if (colors.empty())
+            return;
+        glsafe(glGenBuffers(1, &m_distant_colors_buf_id));
+        glsafe(glGenTextures(1, &m_distant_colors_tex_id));
+    }
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, m_distant_colors_buf_id));
+    glsafe(glBufferData(GL_TEXTURE_BUFFER, m_distant_colors_tex_size, colors.empty() ? nullptr : colors.data(), GL_STATIC_DRAW));
+    glsafe(glBindBuffer(GL_TEXTURE_BUFFER, 0));
+}
+#endif // ENABLE_OPENGL_ES
+
+void ViewerImpl::set_smooth_distant_layers(bool value)
+{
+#ifndef ENABLE_OPENGL_ES
+    // to find the colors seen from afar, or to free them
+    if (m_has_mixed_filaments && m_settings.smooth_distant_layers != value)
+        m_settings.update_colors = true;
+#endif // ENABLE_OPENGL_ES
+    m_settings.smooth_distant_layers = value;
+}
+
+bool ViewerImpl::bind_layer_heights(int texture_unit, Vec3& origin, Vec3& cell_size)
+{
+#ifdef ENABLE_OPENGL_ES
+    return false;
+#else
+    if (!m_settings.smooth_distant_layers || m_vertices.empty())
+        return false;
+
+    glsafe(glActiveTexture(GL_TEXTURE0 + texture_unit));
+    if (m_layer_heights_tex_id == 0) {
+        LayerHeights heights;
+        heights.build(m_vertices);
+        const std::array<size_t, 3>& size = heights.get_size();
+        m_layer_heights_origin = heights.get_origin();
+        m_layer_heights_cell_size = heights.get_cell_size();
+        m_layer_heights_tex_size = heights.get_heights().size() * sizeof(float);
+        glsafe(glGenTextures(1, &m_layer_heights_tex_id));
+        glsafe(glBindTexture(GL_TEXTURE_3D, m_layer_heights_tex_id));
+        glsafe(glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
+        glsafe(glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
+        glsafe(glTexImage3D(GL_TEXTURE_3D, 0, GL_R32F, static_cast<GLsizei>(size[0]), static_cast<GLsizei>(size[1]),
+                            static_cast<GLsizei>(size[2]), 0, GL_RED, GL_FLOAT, heights.get_heights().data()));
+    }
+    glsafe(glBindTexture(GL_TEXTURE_3D, m_layer_heights_tex_id));
+    origin = m_layer_heights_origin;
+    cell_size = m_layer_heights_cell_size;
+    return m_layer_heights_tex_size > 0;
+#endif // ENABLE_OPENGL_ES
+}
+
 void ViewerImpl::LayerColorsUniforms::init(unsigned int shader_id)
 {
     lit_layers       = glGetUniformLocation(shader_id, "lit_layers");
@@ -1623,6 +1754,9 @@ void ViewerImpl::update_colors()
     }
 
     update_colors_texture();
+#ifndef ENABLE_OPENGL_ES
+    update_distant_colors();
+#endif // ENABLE_OPENGL_ES
     m_settings.update_colors = false;
 
     // ORCA: the enabled segments are sorted by opacity
@@ -2228,6 +2362,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += STDVEC_MEMSIZE(m_enabled_segments, uint32_t);
     ret += STDVEC_MEMSIZE(m_enabled_options, uint32_t);
     ret += m_segment_culling.size_in_bytes_cpu();
+    if (m_distant_colors.has_value())
+        ret += m_distant_colors->size_in_bytes_cpu();
 #endif // ENABLE_OPENGL_ES
     for (const std::vector<float>& times : m_layer_start_times)
         ret += STDVEC_MEMSIZE(times, float);
@@ -2273,6 +2409,8 @@ size_t ViewerImpl::get_used_gpu_memory() const
     ret += m_positions_tex_size;
     ret += m_height_width_angle_tex_size;
     ret += m_colors_tex_size;
+    ret += m_distant_colors_tex_size;
+    ret += m_layer_heights_tex_size;
     ret += m_enabled_segments_tex_size;
     ret += m_enabled_options_tex_size;
     ret += m_enabled_segments_reduced_tex_size;
@@ -2567,7 +2705,14 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         glsafe(glUniform3fv(shaded_uni.light_top_dir, 1, m_light_top_dir.data()));
         glsafe(glUniform1f(shaded_uni.gloss, m_gloss ? 0.6f : 0.0f));
         set_layer_colors(shaded_uni.layer_colors);
+        // ORCA: distant layers
+        std::array<int, 4> viewport = { 0, 0, 0, 0 };
+        glsafe(glGetIntegerv(GL_VIEWPORT, viewport.data()));
+        const Interval end_layers = get_end_layers();
+        glsafe(glUniform1f(shaded_uni.distant_viewport_height, m_settings.smooth_distant_layers ? static_cast<float>(viewport[3]) : 0.0f));
+        glsafe(glUniform2i(shaded_uni.end_layers, static_cast<int>(end_layers[0]), static_cast<int>(end_layers[1])));
 #ifndef ENABLE_OPENGL_ES
+        glsafe(glUniform1i(shaded_uni.distant_color_tex, DISTANT_COLORS_TEXTURE_UNIT));
         glsafe(glUniform1i(shaded_uni.oit_pass, m_translucent_pass));
         glsafe(glUniform1i(shaded_uni.opaque_depth, TRANSLUCENT_TEXTURE_UNIT));
         glsafe(glUniform1i(shaded_uni.front_depth, TRANSLUCENT_TEXTURE_UNIT + 1));
@@ -2667,6 +2812,17 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     glsafe(glBindTexture(GL_TEXTURE_BUFFER, segments.tex_id));
     glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_R32UI, segments.buf_id));
 
+    // ORCA: the colors seen from afar, those above where no filament alternates
+    const bool shaded = !m_rendering_shadow_casters && !depth_only;
+    int curr_distant_texture = 0;
+    if (shaded) {
+        const bool own_colors = m_distant_colors_tex_size > 0;
+        glsafe(glActiveTexture(GL_TEXTURE0 + DISTANT_COLORS_TEXTURE_UNIT));
+        glsafe(glGetIntegerv(GL_TEXTURE_BINDING_BUFFER, &curr_distant_texture));
+        glsafe(glBindTexture(GL_TEXTURE_BUFFER, own_colors ? m_distant_colors_tex_id : m_colors_tex_id));
+        glsafe(glTexBuffer(GL_TEXTURE_BUFFER, GL_RGBA8, own_colors ? m_distant_colors_buf_id : m_colors_buf_id));
+    }
+
     // ORCA: blending needs the segments behind others too; of the rest, the hidden ones are left out
     auto draw_range = [&](const IndexRange& range, SegmentCulling::EView view) {
         if (translucent || use_reduced_set() || !SegmentCulling::is_worth_it(range[1])) {
@@ -2679,6 +2835,11 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         draw_range(segments.opaque, m_rendering_shadow_casters ? SegmentCulling::EView::Light : SegmentCulling::EView::Camera);
     if (translucent || m_rendering_shadow_casters)
         draw_range(segments.translucent, SegmentCulling::EView::LightTranslucent);
+
+    if (shaded) {
+        glsafe(glActiveTexture(GL_TEXTURE0 + DISTANT_COLORS_TEXTURE_UNIT));
+        glsafe(glBindTexture(GL_TEXTURE_BUFFER, curr_distant_texture));
+    }
 #endif // ENABLE_OPENGL_ES
 
     glsafe(glBindVertexArray(curr_vertex_array));

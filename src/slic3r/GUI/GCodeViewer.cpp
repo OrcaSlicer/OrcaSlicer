@@ -1708,6 +1708,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.set_dim_previous_layers(get_app_config()->get_bool("preview_dim_previous_layers"));
     m_viewer.set_dim_previous_layers_brightness(0.01f * std::stoi(get_app_config()->get("preview_dim_previous_layers_brightness")));
     m_viewer.set_translucent_filaments(get_app_config()->get_bool("preview_translucent_filaments"));
+    m_viewer.set_smooth_distant_layers(get_app_config()->get_bool("preview_reduce_toolpath_moire"));
     update_ranges_colors();
 
     // avoid processing if called with the same gcode_result.
@@ -3002,6 +3003,21 @@ void GCodeViewer::set_light_top_dir(const Vec3d& direction)
 {
     m_light_top_dir = direction;
     m_viewer.set_light_top_dir(libvgcode::convert(static_cast<Vec3f>(direction.cast<float>())));
+}
+
+bool GCodeViewer::bind_layer_heights(int texture_unit, Vec3f& origin, Vec3f& cell_size)
+{
+    libvgcode::Vec3 from{}, size{};
+    if (!m_viewer.bind_layer_heights(texture_unit, from, size))
+        return false;
+    origin = { from[0], from[1], from[2] };
+    cell_size = { size[0], size[1], size[2] };
+    return true;
+}
+
+Vec3f GCodeViewer::get_layer_up() const
+{
+    return libvgcode::convert(m_viewer.get_layer_up());
 }
 
 void GCodeViewer::set_tone(float exposure, float saturation)

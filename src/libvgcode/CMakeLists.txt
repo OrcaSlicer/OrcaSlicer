@@ -28,9 +28,13 @@ set(LIBVGCODE_SOURCES
 	src/CogMarker.cpp
 	src/ColorPrint.cpp
 	src/ColorRange.cpp
+	src/DistantColors.hpp
+	src/DistantColors.cpp
 	src/ExtrusionRoles.hpp
 	src/ExtrusionRoles.cpp
 	src/GCodeInputData.cpp
+	src/LayerHeights.hpp
+	src/LayerHeights.cpp
 	src/Layers.hpp
 	src/Layers.cpp
 	src/OpenGLUtils.hpp
@@ -46,6 +50,7 @@ set(LIBVGCODE_SOURCES
 	src/SegmentTemplate.cpp
 	src/Settings.hpp
 	src/Settings.cpp
+	src/ShaderDistantLayers.hpp
 	src/Shaders.hpp
 	src/ShadersES.hpp
 	src/ToolMarker.hpp

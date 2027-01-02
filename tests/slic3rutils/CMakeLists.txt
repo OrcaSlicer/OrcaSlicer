@@ -30,6 +30,10 @@ add_executable(${_TEST_NAME}_tests
     test_gcode_text_view.cpp
     # The stops and colours of libvgcode's colour ranges, and the Overhang view's colours.
     test_libvgcode_color_range.cpp
+    # The colours the layers of a mixed filament make up from afar.
+    test_libvgcode_distant_colors.cpp
+    # The layer height around each point of a print, for SSAO.
+    test_libvgcode_layer_heights.cpp
     # The reduced toolpath set's end bands, from libvgcode's layer table.
     test_libvgcode_layers.cpp
     # The vertex that stands for a role when the solid model takes the toolpaths' colours.
