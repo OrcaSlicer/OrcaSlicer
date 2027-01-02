@@ -231,8 +231,7 @@ void ColorDecomposeDialog::on_dpi_changed(const wxRect& suggested_rect)
     rescale_controls(this);
     if (m_limit_warning_icon)
         m_limit_warning_icon->SetBitmap(create_scaled_bitmap("obj_warning", m_limit_warning_panel, 16));
-    // The swatches on the mode cards are sized when they are built, so build them again. Also lays out and fits the dialog.
-    update_mode_card_contents();
+    Fit();
     Refresh();
 }
 
