@@ -638,7 +638,7 @@ std::optional<Refusal> mirror_refusal(const Model& model, const Targets& targets
 {
     if (names_cut_object(model, targets))
         return Refusal{RefusalKind::Precondition, "cut_object", L("Cut objects can't be mirrored.")};
-    return std::nullopt;
+    return position_locked_refusal(model, targets);
 }
 
 Outcome<Done> mirror_objects(const MirrorObjectsArgs& args)
@@ -677,6 +677,8 @@ Outcome<std::map<int, std::vector<int>>> center_objects(const CenterObjectsArgs&
     PartPlateList& plates = plater.get_partplate_list();
     if (args.plate && (*args.plate < 0 || *args.plate >= plates.get_plate_count()))
         return no_such_plate(*args.plate, plates.get_plate_count());
+    if (std::optional<Refusal> refusal = position_locked_refusal(plater.model(), args.targets))
+        return *refusal;
     GLCanvas3D& canvas  = *plater.get_view3D_canvas3D();
     const int   current = plates.get_curr_plate_index();
     if (args.targets.from_selection) {
@@ -704,7 +706,7 @@ std::optional<Refusal> scale_to_fit_refusal(const Model& model, const Targets& t
 {
     if (names_cut_object(model, targets))
         return Refusal{RefusalKind::Precondition, "cut_object", L("Cut objects can't be scaled to fit the print volume.")};
-    return std::nullopt;
+    return position_locked_refusal(model, targets);
 }
 
 Outcome<Done> scale_to_fit(const Targets& targets)
@@ -753,6 +755,8 @@ Refusal already_on_bed() { return {RefusalKind::Precondition, "on_bed", L("Nothi
 Outcome<bool> drop_objects(const Targets& targets)
 {
     Plater& plater = the_plater();
+    if (std::optional<Refusal> refusal = position_locked_refusal(plater.model(), targets))
+        return *refusal;
     if (targets.from_selection) {
         if (!plater.get_selection().can_drop())
             return false;
@@ -843,6 +847,11 @@ Outcome<Done> orient_objects(const OrientObjectsArgs& args)
     }
     const bool                          named  = !args.targets.from_selection || !args.plates.empty();
     const std::function<bool(int, int)> locked = on_locked_plate(plates);
+    // The job leaves an object whose position is locked as it is (OrientJob::prepare_selection()).
+    if (named && !objects.empty() &&
+        std::all_of(objects.begin(), objects.end(), [&model](int object) { return model.objects[std::size_t(object)]->position_locked; }))
+        return Refusal{RefusalKind::Precondition, "position_locked",
+                       L("All the selected objects have their position locked.\nCannot auto-orient these objects.")};
     if (named && orientable(model, objects, locked).empty()) {
         // The job turns every other object when it can turn none of those it is given: a call that names its objects
         // turns none it did not name.
@@ -959,6 +968,50 @@ Outcome<std::vector<int>> set_objects_auto_drop(const SetAutoDropArgs& args)
     Plater::TakeSnapshot   snapshot(&plater, args.auto_drop ? "Set Selection Auto-Drop Enabled" : "Set Selection Auto-Drop Disabled");
     const std::vector<int> set = set_auto_drop(plater.model(), args.targets, args.auto_drop);
     plater.update();
+    return set;
+}
+
+std::vector<int> set_position_locked(Model& model, const Targets& targets, bool locked)
+{
+    std::vector<int> out;
+    const auto       set = [&](int object) {
+        if (std::find(out.begin(), out.end(), object) != out.end())
+            return;
+        model.objects[std::size_t(object)]->position_locked = locked;
+        out.push_back(object);
+    };
+    for (int object : targets.objects)
+        set(object);
+    for (const auto& [object, instance] : targets.instances)
+        set(object);
+    for (const auto& [object, part] : targets.parts)
+        set(object);
+    return out;
+}
+
+std::optional<Refusal> position_locked_refusal(const Model& model, const Targets& targets)
+{
+    const auto locked = [&model](int object) { return model.objects[std::size_t(object)]->position_locked; };
+    if (std::any_of(targets.objects.begin(), targets.objects.end(), locked) ||
+        std::any_of(targets.instances.begin(), targets.instances.end(), [&](const std::pair<int, int>& instance) { return locked(instance.first); }))
+        return Refusal{RefusalKind::Precondition, "position_locked", L("The object's position is locked. Unlock it first.")};
+    return std::nullopt;
+}
+
+Outcome<std::vector<int>> set_objects_position_locked(const SetPositionLockedArgs& args)
+{
+    Plater&                plater = the_plater();
+    Plater::TakeSnapshot   snapshot(&plater, args.locked ? "Lock position" : "Unlock position");
+    const std::vector<int> set = set_position_locked(plater.model(), args.targets, args.locked);
+    ObjectList&            list = *wxGetApp().obj_list();
+    for (int object : set)
+        list.update_position_lock_state(object);
+    // The open gizmo shows or hides its grabbers, and its panel's fields turn read-only or editable.
+    GLCanvas3D& canvas = *plater.get_view3D_canvas3D();
+    canvas.get_gizmos_manager().refresh_on_off_state();
+    canvas.get_gizmos_manager().update_data();
+    wxGetApp().obj_manipul()->set_dirty();
+    canvas.set_as_dirty();
     return set;
 }
 

@@ -338,6 +338,10 @@ json transform_instance(Plater& plater, int oi, const json& args)
     const int    ii     = arg_int(args, "instance", 0);
     if (ii < 0 || ii >= int(object->instances.size()))
         throw ToolFailure("instance index out of range");
+    Targets moved;
+    moved.instances = {{oi, ii}};
+    if (const std::optional<Ops::Refusal> locked = Ops::position_locked_refusal(plater.model(), moved))
+        throw refused(*locked);
     ModelInstance* inst     = object->instances[size_t(ii)];
     const bool     absolute = arg_string(args, "mode", "relative") == "absolute";
 

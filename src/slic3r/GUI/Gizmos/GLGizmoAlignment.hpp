@@ -98,6 +98,9 @@ private:
                                   const std::string& operation_name);
 
     Selection& get_selection() const;
+    bool       is_position_locked(int obj_idx) const;
+    // The objects the others align to: the locked ones when any is selected, since they stay in place, else all of them.
+    std::vector<ObjectInfo> reference_objects(const std::vector<ObjectInfo> &objects) const;
     bool take_snapshot(const std::string& name);
     void apply_transformation(int obj_idx, int inst_idx, const Vec3d& displacement);
     void       finish_operation(bool force_volume_move = false);

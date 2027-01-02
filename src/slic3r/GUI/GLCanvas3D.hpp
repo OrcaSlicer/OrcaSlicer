@@ -465,6 +465,9 @@ class GLCanvas3D
             Point start_position_2D{ Invalid_2D_Point };
             Vec3d start_position_3D{ Invalid_3D_Point };
             int move_volume_idx{ -1 };
+            // The left button went down on a selection whose position is locked: the drag orbits the camera, as on
+            // the empty bed, instead of moving the selection.
+            bool on_locked_selection{ false };
             bool move_requires_threshold{ false };
             Point move_start_threshold_position_2D{ Invalid_2D_Point };
             Point camera_start_position_2D{ Invalid_2D_Point };

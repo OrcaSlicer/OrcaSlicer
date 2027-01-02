@@ -188,6 +188,7 @@ private:
     wxMenuItem* append_menu_item_instance_to_object(wxMenu* menu);
     wxMenuItem* append_menu_item_printable(wxMenu* menu);
     wxMenuItem* append_menu_item_auto_drop(wxMenu* menu);
+    wxMenuItem* append_menu_item_position_lock(wxMenu* menu);
     void        append_menu_item_rename(wxMenu* menu);
     wxMenuItem* append_menu_item_fix_through_cgal(wxMenu* menu);
     //wxMenuItem* append_menu_item_simplify(wxMenu* menu);
@@ -224,6 +225,7 @@ private:
     void        append_menu_item_change_filament(wxMenu* menu, size_t pos = -1);
     void        append_menu_item_set_printable(wxMenu* menu);
     void        append_menu_item_set_auto_drop(wxMenu* menu);
+    void        append_menu_item_set_position_lock(wxMenu* menu);
     void        append_menu_item_locked(wxMenu* menu, size_t pos = -1);
     void        append_menu_item_fill_bed(wxMenu *menu);
     void        append_menu_item_plate_name(wxMenu *menu, size_t pos = -1);

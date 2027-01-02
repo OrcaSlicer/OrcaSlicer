@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -208,7 +209,10 @@ bool GLGizmoAlignment::align_to_center(AlignType type,bool align_parent)
     auto          objects = get_selected_objects_info(big_bb, basis);
     if (objects.empty()) return false;
     // Handle multiple instances
-    selection_center = get_current_coord(operation_name, big_bb);
+    BoundingBoxf3 reference_bb;
+    for (const ObjectInfo& obj : reference_objects(objects))
+        reference_bb.merge(obj.bbox);
+    selection_center = get_current_coord(operation_name, reference_bb);
 
     if (!take_snapshot("Align Objects Center" + type_str)) {
         return false;
@@ -419,8 +423,9 @@ bool GLGizmoAlignment::align_objects_generic(GetCoordFunc get_coord, SetCoordFun
 
     get_selection().setup_cache();
 
-    double reference_coord = get_coord(objects[0]);
-    for (const auto& obj : objects) {
+    const std::vector<ObjectInfo> reference = reference_objects(objects);
+    double reference_coord = get_coord(reference[0]);
+    for (const auto& obj : reference) {
         double coord = get_coord(obj);
         if (operation_name.find("Max") != std::string::npos) {
             reference_coord = std::max(reference_coord, coord);
@@ -530,15 +535,22 @@ bool GLGizmoAlignment::distribute_objects_generic(GetCoordFunc get_coord, int ax
     return true;
 }
 
+// Whether nothing would move: whole objects are selected and the position of each is locked (see apply_transformation()).
+// The parts of a locked object still align within it.
+static bool all_objects_locked(const Selection& selection)
+{
+    return selection.get_mode() == Selection::Instance && selection.get_position_locked();
+}
+
 bool GLGizmoAlignment::can_align(AlignType type, bool align_parent) const
 {
-    return get_items_count(type, align_parent) >= (align_parent ? 1 : 2);
+    return !all_objects_locked(get_selection()) && get_items_count(type, align_parent) >= (align_parent ? 1 : 2);
 }
 
 bool GLGizmoAlignment::can_distribute(AlignType type) const
 {
     return (type == AlignType::DISTRIBUTE_X || type == AlignType::DISTRIBUTE_Y || type == AlignType::DISTRIBUTE_Z) &&
-           get_items_count(type, false) >= 3;
+           !all_objects_locked(get_selection()) && get_items_count(type, false) >= 3;
 }
 
 double GLGizmoAlignment::get_current_coord(std::string operation_name, BoundingBoxf3 &bbox)
@@ -703,7 +715,23 @@ bool GLGizmoAlignment::take_snapshot(const std::string& name)
 
 void GLGizmoAlignment::apply_transformation(int obj_idx, int inst_idx, const Vec3d& displacement)
 {
+    // An object whose position is locked stays where it is: the other objects align to it, see reference_objects().
+    if (is_position_locked(obj_idx))
+        return;
     get_selection().translate(obj_idx, inst_idx, displacement);
+}
+
+bool GLGizmoAlignment::is_position_locked(int obj_idx) const
+{
+    const ModelObjectPtrs& objects = get_selection().get_model()->objects;
+    return obj_idx >= 0 && obj_idx < int(objects.size()) && objects[obj_idx]->position_locked;
+}
+
+std::vector<GLGizmoAlignment::ObjectInfo> GLGizmoAlignment::reference_objects(const std::vector<ObjectInfo> &objects) const
+{
+    std::vector<ObjectInfo> locked;
+    std::copy_if(objects.begin(), objects.end(), std::back_inserter(locked), [this](const ObjectInfo& obj) { return is_position_locked(obj.object_idx); });
+    return locked.empty() ? objects : locked;
 }
 
 void GLGizmoAlignment::finish_operation(bool force_volume_move)
@@ -736,6 +764,10 @@ size_t GLGizmoAlignment::get_items_count(AlignType type, bool align_parent, std:
 
     const bool is_z = type == AlignType::Z_MIN || type == AlignType::CENTER_Z || type == AlignType::Z_MAX ||
                       type == AlignType::DISTRIBUTE_Z;
+    // The other objects align to a locked one, but moving the group to the plate or spacing it evenly would need
+    // the locked one to move as well.
+    if (selection.is_position_locked() && (align_parent || type >= AlignType::DISTRIBUTE_X))
+        return cannot_move(_u8L("Unlock the position of the selected objects to align them to the plate or distribute them"));
     // The plate gives no Z target, and aligning to its bottom would duplicate Drop.
     if (is_z && align_parent)
         return cannot_move(_u8L("Aligning to the plate is available in X and Y only"));
