@@ -10,13 +10,8 @@
 		"6000",
 		"6000"
 	],
-	"prime_tower_width": "60",
-	"prime_tower_acceleration": "20000",
 	"prime_tower_line_width": "0.8",
 	"prime_tower_line_ironing": "0",
-	"prime_tower_side_scrape": "1",
-	"prime_tower_tail_slowdown_volume": "3",
-	"prime_tower_tail_speed_factor": "50%",
 	"support_interface_speed": [
 		"80",
 		"80",
@@ -57,15 +52,6 @@
 		"10",
 		"10"
 	],
-	"bridge_acceleration": [
-		"0",
-		"0",
-		"0"
-	],
-	"retract_after_outer_wall": "0",
-	"max_volumetric_extrusion_rate_slope": "400",
-	"max_volumetric_extrusion_rate_slope_segment_length": "0.5",
-	"extrusion_rate_smoothing_external_perimeter_only": "1",
 	"overhang_totally_speed": [
 		"10",
 		"10",
@@ -106,16 +92,16 @@
 		"0",
 		"0"
 	],
-	"precise_outer_wall": "0",
-	"internal_solid_infill_pattern": "rectilinear",
-	"seam_gap": "15%",
-	"seam_slope_conditional": "1",
-	"seam_slope_inner_walls": "1",
-	"min_width_top_surface": "100%",
-	"gap_fill_target": "topbottom",
-	"internal_bridge_speed": [
-		"100%",
-		"100%",
-		"100%"
-	]
+	"retract_after_outer_wall": "0",
+	"bridge_acceleration": [
+		"0",
+		"0",
+		"0"
+	],
+	"max_volumetric_extrusion_rate_slope": "400",
+	"max_volumetric_extrusion_rate_slope_segment_length": "0.5",
+	"extrusion_rate_smoothing_external_perimeter_only": "1",
+	"prime_tower_side_scrape": "1",
+	"prime_tower_tail_slowdown_volume": "3",
+	"prime_tower_tail_speed_factor": "50%"
 }

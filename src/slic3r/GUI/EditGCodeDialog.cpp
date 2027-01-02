@@ -331,7 +331,7 @@ wxDataViewItem EditGCodeDialog::add_presets_placeholders()
     wxDataViewItem print = m_params_list->AppendSubGroup(group, _L("Print settings"), "process");
     init_from_tab(print, tab_print, print_options);
 
-    wxDataViewItem material = m_params_list->AppendSubGroup(group, _(is_fff ? L("Filament settings") : L("SLA Materials settings")), is_fff ? "filament" : "resin");
+    wxDataViewItem material = m_params_list->AppendSubGroup(group, _(is_fff ? L("Filament settings") : L("SLA Material settings")), is_fff ? "filament" : "resin");
     init_from_tab(material, tab_filament, material_options);
 
     wxDataViewItem printer = m_params_list->AppendSubGroup(group, _L("Printer settings"), is_fff ? "printer" : "sla_printer");

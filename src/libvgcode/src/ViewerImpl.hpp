@@ -196,6 +196,7 @@ public:
     void set_view_visible_range(Interval::value_type min, Interval::value_type max);
 
     size_t get_vertices_count() const { return m_vertices.size(); }
+    const Vec3& get_layer_up() const { return m_layer_up; }
     const PathVertex& get_current_vertex() const { return get_vertex_at(get_current_vertex_id()); }
     size_t get_current_vertex_id() const { return static_cast<size_t>(m_view_range.get_visible()[1]); }
     const PathVertex& get_vertex_at(size_t id) const {
@@ -429,6 +430,7 @@ private:
         int instances_count{ -1 };
         int first_instance{ -1 };
         int clipping_plane{ -1 };
+        int layer_up{ -1 };
 
         void init(unsigned int shader_id);
     };
@@ -686,6 +688,9 @@ private:
 
     // ORCA: section view
     std::array<float, 4> m_clipping_plane{ 0.0f, 0.0f, 0.0f, 1.0f };
+
+    // ORCA: see GCodeInputData::layer_up
+    Vec3 m_layer_up{ 0.0f, 0.0f, 1.0f };
 
     // ORCA: the depth range the weights of render_translucent_segments() span
     AABox m_extrusions_box{ Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };

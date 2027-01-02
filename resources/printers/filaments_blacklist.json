@@ -60,7 +60,7 @@
 				"O1S"
 			],
 			"action": "warning",
-			"description": "PPS-CF is brittle and could break in bended PTFE tube above Toolhead.",
+			"description": "PPS-CF is brittle and could break in bent PTFE tube above Toolhead.",
 			"wiki": "https://e.bambulab.com/t?c=UC64kdlpHxN3Mb15"
 		},
 		{
@@ -69,7 +69,7 @@
 				"O1S"
 			],
 			"action": "warning",
-			"description": "PPA-CF is brittle and could break in bended PTFE tube above Toolhead.",
+			"description": "PPA-CF is brittle and could break in bent PTFE tube above Toolhead.",
 			"wiki": "https://e.bambulab.com/t?c=UC64kdlpHxN3Mb15"
 		},
 		{
@@ -255,7 +255,7 @@
 			"action": "warning",
 			"slot": "ams",
 			"has_filament_switch": true,
-			"description": "%s may fail to load or unload due to the Filament Track Switch. If you wish to continue.",
+			"description": "%s may fail to load or unload due to the Filament Track Switch. Do you wish to continue?",
 			"wiki": "https://e.bambulab.com/t?c=s0CgMOrctZiPablB"
 		},
 		{

@@ -78,7 +78,7 @@ void prepare_pa_pattern(Plater& plater, const Calib_Params& params)
     if (accels.empty()) {
         accels.assign({accel});
         const auto msg{_L("INFO:") + "\n" +
-                       format_wxstr(_L("No accelerations provided for calibration. Use default acceleration value %1%mm/s²"), long(accel))};
+                       format_wxstr(_L("No accelerations provided for calibration. Using default acceleration value %1%mm/s²"), long(accel))};
         plater.get_notification_manager()->push_notification(msg.utf8_string());
     } else {
         // set max acceleration in case of batch mode to get correct test pattern size
@@ -143,7 +143,7 @@ void prepare_pa_pattern(Plater& plater, const Calib_Params& params)
 
         speeds.assign({speed});
         const auto msg{_L("INFO:") + "\n" +
-                       format_wxstr(_L("No speeds provided for calibration. Use default optimal speed %1%mm/s"), long(speed))};
+                       format_wxstr(_L("No speeds provided for calibration. Using default optimal speed %1%mm/s"), long(speed))};
         plater.get_notification_manager()->push_notification(msg.utf8_string());
     } else if (speeds.size() == 1) {
         // If we have single value provided, set speed using global configuration.

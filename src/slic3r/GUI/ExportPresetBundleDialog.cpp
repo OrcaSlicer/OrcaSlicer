@@ -41,7 +41,7 @@ namespace Slic3r { namespace GUI {
 
 ExportPresetBundleDialog::ExportPresetBundleDialog(
     wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
-    : WebViewHostDialog(parent, id, _L("ExportPresetBundle"), pos, size, style)
+    : WebViewHostDialog(parent, id, _L("Export Preset Bundle"), pos, size, style)
 {
     Init();
     wxGetApp().UpdateDlgDarkUI(this);
@@ -489,23 +489,23 @@ void ExportPresetBundleDialog::show_export_result(const ExportCase& export_case)
     MessageDialog* msg_dlg = nullptr;
     switch (export_case) {
     case ExportCase::INITIALIZE_FAIL:
-        msg_dlg = new MessageDialog(this, _L("initialize fail"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
+        msg_dlg = new MessageDialog(this, _L("initialization failed"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
                                     wxOK | wxCENTRE);
         break;
     case ExportCase::ADD_FILE_FAIL:
-        msg_dlg = new MessageDialog(this, _L("add file fail"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
+        msg_dlg = new MessageDialog(this, _L("adding file failed"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
                                     wxOK | wxCENTRE);
         break;
     case ExportCase::ADD_BUNDLE_STRUCTURE_FAIL:
-        msg_dlg = new MessageDialog(this, _L("add bundle structure file fail"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
+        msg_dlg = new MessageDialog(this, _L("adding bundle structure file failed"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
                                     wxOK | wxCENTRE);
         break;
     case ExportCase::FINALIZE_FAIL:
-        msg_dlg = new MessageDialog(this, _L("finalize fail"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
+        msg_dlg = new MessageDialog(this, _L("finalization failed"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
                                     wxOK | wxCENTRE);
         break;
     case ExportCase::OPEN_ZIP_WRITTEN_FILE:
-        msg_dlg = new MessageDialog(this, _L("open zip written fail"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
+        msg_dlg = new MessageDialog(this, _L("opening written zip failed"), wxString(SLIC3R_APP_FULL_NAME) + " - " + _L("Info"),
                                     wxOK | wxCENTRE);
         break;
     case ExportCase::EXPORT_SUCCESS:

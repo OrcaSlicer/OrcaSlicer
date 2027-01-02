@@ -1,7 +1,7 @@
 {
 	"name": "Bambulab",
 	"url": "http://www.bambulab.com/Parameters/vendor/BBL.json",
-	"version": "02.08.00.21",
+	"version": "02.08.00.22",
 	"force_update": "0",
 	"description": "the initial version of BBL configurations",
 	"machine_model_list": [
@@ -92,12 +92,12 @@
 			"sub_path": "filament/fdm_filament_template_direct_dual_e3d.json"
 		},
 		{
-			"name": "fdm_filament_template_p3c",
-			"sub_path": "filament/fdm_filament_template_p3c.json"
+			"name": "fdm_filament_template_h3c",
+			"sub_path": "filament/fdm_filament_template_h3c.json"
 		},
 		{
-			"name": "fdm_h3c_filament",
-			"sub_path": "filament/fdm_h3c_filament.json"
+			"name": "fdm_filament_template_p3c",
+			"sub_path": "filament/fdm_filament_template_p3c.json"
 		},
 		{
 			"name": "fdm_filament_abs",
@@ -170,298 +170,6 @@
 		{
 			"name": "fdm_filament_template_p3c_tpu285",
 			"sub_path": "filament/fdm_filament_template_p3c_tpu285.json"
-		},
-		{
-			"name": "Bambu ABS @BBL H3C base",
-			"sub_path": "filament/Bambu ABS @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu ABS-GF @BBL H3C",
-			"sub_path": "filament/Bambu ABS-GF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu ASA @BBL H3C base",
-			"sub_path": "filament/Bambu ASA @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu ASA-Aero @BBL H3C",
-			"sub_path": "filament/Bambu ASA-Aero @BBL H3C.json"
-		},
-		{
-			"name": "Bambu ASA-CF @BBL H3C",
-			"sub_path": "filament/Bambu ASA-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PA6-CF @BBL H3C",
-			"sub_path": "filament/Bambu PA6-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PA6-GF @BBL H3C",
-			"sub_path": "filament/Bambu PA6-GF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PAHT-CF @BBL H3C",
-			"sub_path": "filament/Bambu PAHT-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PC @BBL H3C base",
-			"sub_path": "filament/Bambu PC @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PC FR @BBL H3C base",
-			"sub_path": "filament/Bambu PC FR @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PET-CF @BBL H3C",
-			"sub_path": "filament/Bambu PET-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PETG Basic @BBL H3C base",
-			"sub_path": "filament/Bambu PETG Basic @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PETG HF @BBL H3C base",
-			"sub_path": "filament/Bambu PETG HF @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PETG Matte @BBL H3C base",
-			"sub_path": "filament/Bambu PETG Matte @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PETG Translucent @BBL H3C base",
-			"sub_path": "filament/Bambu PETG Translucent @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PETG-CF @BBL H3C",
-			"sub_path": "filament/Bambu PETG-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Aero @BBL H3C",
-			"sub_path": "filament/Bambu PLA Aero @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Basic @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Basic @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Galaxy @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Galaxy @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Glow @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Glow @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Lite @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Lite @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Marble @BBL H3C",
-			"sub_path": "filament/Bambu PLA Marble @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Matte @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Matte @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Metal @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Metal @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Palette @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Palette @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Pure @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Pure @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Silk+ @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Silk+ @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Sparkle @BBL H3C",
-			"sub_path": "filament/Bambu PLA Sparkle @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Tough+ @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Translucent @BBL H3C base",
-			"sub_path": "filament/Bambu PLA Translucent @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu PLA Wood @BBL H3C",
-			"sub_path": "filament/Bambu PLA Wood @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA-CF @BBL H3C",
-			"sub_path": "filament/Bambu PLA-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PPA-CF @BBL H3C",
-			"sub_path": "filament/Bambu PPA-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PPS-CF @BBL H3C",
-			"sub_path": "filament/Bambu PPS-CF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PVA @BBL H3C",
-			"sub_path": "filament/Bambu PVA @BBL H3C.json"
-		},
-		{
-			"name": "Bambu Support For PA/PET @BBL H3C",
-			"sub_path": "filament/Bambu Support For PA PET @BBL H3C.json"
-		},
-		{
-			"name": "Bambu Support For PLA @BBL H3C base",
-			"sub_path": "filament/Bambu Support For PLA @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu Support For PLA/PETG @BBL H3C base",
-			"sub_path": "filament/Bambu Support For PLA PETG @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu Support for ABS @BBL H3C",
-			"sub_path": "filament/Bambu Support for ABS @BBL H3C.json"
-		},
-		{
-			"name": "Bambu TPU 75A(2.85mm) @BBL H3C",
-			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL H3C.json"
-		},
-		{
-			"name": "Bambu TPU 85A @BBL H3C base",
-			"sub_path": "filament/Bambu TPU 85A @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu TPU 90A @BBL H3C base",
-			"sub_path": "filament/Bambu TPU 90A @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu TPU 95A HF @BBL H3C base",
-			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C base.json"
-		},
-		{
-			"name": "Bambu TPU for AMS @BBL H3C",
-			"sub_path": "filament/Bambu TPU for AMS @BBL H3C.json"
-		},
-		{
-			"name": "Generic ABS @BBL H3C base",
-			"sub_path": "filament/Generic ABS @BBL H3C base.json"
-		},
-		{
-			"name": "Generic ASA @BBL H3C base",
-			"sub_path": "filament/Generic ASA @BBL H3C base.json"
-		},
-		{
-			"name": "Generic BVOH @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic BVOH @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic EVA @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic EVA @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic HIPS @BBL H3C base",
-			"sub_path": "filament/Generic HIPS @BBL H3C base.json"
-		},
-		{
-			"name": "Generic PA @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PA @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PA-CF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PA-CF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PC @BBL H3C base",
-			"sub_path": "filament/Generic PC @BBL H3C base.json"
-		},
-		{
-			"name": "Generic PCTG @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PCTG @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PE @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PE @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PE-CF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PE-CF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @BBL H3C base",
-			"sub_path": "filament/Generic PETG @BBL H3C base.json"
-		},
-		{
-			"name": "Generic PETG HF @BBL H3C base",
-			"sub_path": "filament/Generic PETG HF @BBL H3C base.json"
-		},
-		{
-			"name": "Generic PETG-CF @BBL H3C",
-			"sub_path": "filament/Generic PETG-CF @BBL H3C.json"
-		},
-		{
-			"name": "Generic PHA @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PHA @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @BBL H3C base",
-			"sub_path": "filament/Generic PLA @BBL H3C base.json"
-		},
-		{
-			"name": "Generic PLA High Speed @BBL H3C base",
-			"sub_path": "filament/Generic PLA High Speed @BBL H3C base.json"
-		},
-		{
-			"name": "Generic PLA Silk @BBL H3C",
-			"sub_path": "filament/Generic PLA Silk @BBL H3C.json"
-		},
-		{
-			"name": "Generic PLA-CF @BBL H3C",
-			"sub_path": "filament/Generic PLA-CF @BBL H3C.json"
-		},
-		{
-			"name": "Generic PP @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PP @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PP-CF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PP-CF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PP-GF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PP-GF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PPA-CF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PPA-CF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PPA-GF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PPA-GF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PPS @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PPS @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PPS-CF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PPS-CF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PVA @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PVA @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic TPU @BBL H3C base",
-			"sub_path": "filament/Generic TPU @BBL H3C base.json"
-		},
-		{
-			"name": "Generic TPU for AMS @BBL H3C",
-			"sub_path": "filament/Generic TPU for AMS @BBL H3C.json"
 		},
 		{
 			"name": "Bambu ABS @base",
@@ -876,374 +584,6 @@
 			"sub_path": "filament/Generic TPU(2.85mm) @base.json"
 		},
 		{
-			"name": "Bambu ABS @BBL H3C",
-			"sub_path": "filament/Bambu ABS @BBL H3C.json"
-		},
-		{
-			"name": "Bambu ABS @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu ABS @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu ABS @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu ABS @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu ABS @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu ASA @BBL H3C",
-			"sub_path": "filament/Bambu ASA @BBL H3C.json"
-		},
-		{
-			"name": "Bambu ASA @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu ASA @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu ASA @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu ASA @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu ASA @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu ASA @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PC @BBL H3C",
-			"sub_path": "filament/Bambu PC @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PC @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PC @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PC @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PC @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PC @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu PC @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PC FR @BBL H3C",
-			"sub_path": "filament/Bambu PC FR @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PC FR @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PC FR @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG Basic @BBL H3C",
-			"sub_path": "filament/Bambu PETG Basic @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PETG Basic @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PETG Basic @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG Basic @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PETG Basic @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG HF @BBL H3C",
-			"sub_path": "filament/Bambu PETG HF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PETG HF @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PETG HF @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG HF @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PETG HF @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG HF @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu PETG HF @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG Matte @BBL H3C",
-			"sub_path": "filament/Bambu PETG Matte @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PETG Matte @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PETG Matte @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG Matte @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PETG Matte @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PETG Translucent @BBL H3C",
-			"sub_path": "filament/Bambu PETG Translucent @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PETG Translucent @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PETG Translucent @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Basic @BBL H3C",
-			"sub_path": "filament/Bambu PLA Basic @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Basic @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Basic @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Basic @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PLA Basic @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Basic @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu PLA Basic @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Galaxy @BBL H3C",
-			"sub_path": "filament/Bambu PLA Galaxy @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Galaxy @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Galaxy @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Glow @BBL H3C",
-			"sub_path": "filament/Bambu PLA Glow @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Glow @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Glow @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Lite @BBL H3C",
-			"sub_path": "filament/Bambu PLA Lite @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Lite @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Lite @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Matte @BBL H3C",
-			"sub_path": "filament/Bambu PLA Matte @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Matte @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Matte @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Matte @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PLA Matte @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Matte @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu PLA Matte @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Metal @BBL H3C",
-			"sub_path": "filament/Bambu PLA Metal @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Metal @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Metal @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Palette @BBL H3C",
-			"sub_path": "filament/Bambu PLA Palette @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Palette @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Palette @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Palette @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PLA Palette @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Palette @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu PLA Palette @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Pure @BBL H3C",
-			"sub_path": "filament/Bambu PLA Pure @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Pure @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Pure @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Silk @BBL H3C",
-			"sub_path": "filament/Bambu PLA Silk @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Silk @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Silk @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Silk+ @BBL H3C",
-			"sub_path": "filament/Bambu PLA Silk+ @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Silk+ @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Silk+ @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Tough+ @BBL H3C",
-			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Tough+ @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Tough+ @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Tough+ @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu PLA Translucent @BBL H3C",
-			"sub_path": "filament/Bambu PLA Translucent @BBL H3C.json"
-		},
-		{
-			"name": "Bambu PLA Translucent @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu PLA Translucent @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu Support For PLA @BBL H3C",
-			"sub_path": "filament/Bambu Support For PLA @BBL H3C.json"
-		},
-		{
-			"name": "Bambu Support For PLA @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu Support For PLA @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu Support For PLA/PETG @BBL H3C",
-			"sub_path": "filament/Bambu Support For PLA PETG @BBL H3C.json"
-		},
-		{
-			"name": "Bambu Support For PLA/PETG @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Bambu Support For PLA PETG @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 75A(2.85mm) @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 75A(2.85mm) @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 85A @BBL H3C",
-			"sub_path": "filament/Bambu TPU 85A @BBL H3C.json"
-		},
-		{
-			"name": "Bambu TPU 85A @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu TPU 85A @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 85A @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu TPU 85A @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 90A @BBL H3C",
-			"sub_path": "filament/Bambu TPU 90A @BBL H3C.json"
-		},
-		{
-			"name": "Bambu TPU 90A @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu TPU 90A @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 90A @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu TPU 90A @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 95A HF @BBL H3C",
-			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C.json"
-		},
-		{
-			"name": "Bambu TPU 95A HF @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu TPU 95A HF @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic ABS @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ABS @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic ABS @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic ASA @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic ASA @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic ASA @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic HIPS @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic HIPS @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic HIPS @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic HIPS @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PC @BBL H3C",
-			"sub_path": "filament/Generic PC @BBL H3C.json"
-		},
-		{
-			"name": "Generic PC @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic PC @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG @BBL H3C",
-			"sub_path": "filament/Generic PETG @BBL H3C.json"
-		},
-		{
-			"name": "Generic PETG @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic PETG @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG HF @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic PETG HF @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PETG HF @BBL H3C 0.4 nozzle",
-			"sub_path": "filament/Generic PETG HF @BBL H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Generic PLA @BBL H3C",
-			"sub_path": "filament/Generic PLA @BBL H3C.json"
-		},
-		{
-			"name": "Generic PLA @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic PLA @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic PLA High Speed @BBL H3C",
-			"sub_path": "filament/Generic PLA High Speed @BBL H3C.json"
-		},
-		{
-			"name": "Generic PLA High Speed @BBL H3C 0.2 nozzle",
-			"sub_path": "filament/Generic PLA High Speed @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Generic TPU @BBL H3C",
-			"sub_path": "filament/Generic TPU @BBL H3C.json"
-		},
-		{
-			"name": "Generic TPU @BBL H3C 0.6 nozzle",
-			"sub_path": "filament/Generic TPU @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Generic TPU @BBL H3C 0.8 nozzle",
-			"sub_path": "filament/Generic TPU @BBL H3C 0.8 nozzle.json"
-		},
-		{
 			"name": "Bambu ABS @BBL A1",
 			"sub_path": "filament/Bambu ABS @BBL A1.json"
 		},
@@ -1314,6 +654,22 @@
 		{
 			"name": "Bambu ABS @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu ABS @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu ABS @BBL H3C",
+			"sub_path": "filament/Bambu ABS @BBL H3C.json"
+		},
+		{
+			"name": "Bambu ABS @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu ABS @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu ABS @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu ABS @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu ABS @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu ABS @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu ABS @BBL P1P",
@@ -1436,6 +792,10 @@
 			"sub_path": "filament/Bambu ABS-GF @BBL H2S.json"
 		},
 		{
+			"name": "Bambu ABS-GF @BBL H3C",
+			"sub_path": "filament/Bambu ABS-GF @BBL H3C.json"
+		},
+		{
 			"name": "Bambu ABS-GF @BBL P1P",
 			"sub_path": "filament/Bambu ABS-GF @BBL P1P.json"
 		},
@@ -1512,6 +872,10 @@
 			"sub_path": "filament/Bambu Support for ABS @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu Support for ABS @BBL H3C",
+			"sub_path": "filament/Bambu Support for ABS @BBL H3C.json"
+		},
+		{
 			"name": "Bambu Support for ABS @BBL P2S",
 			"sub_path": "filament/Bambu Support for ABS @BBL P2S.json"
 		},
@@ -1586,6 +950,14 @@
 		{
 			"name": "Generic ABS @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic ABS @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic ABS @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic ABS @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Generic ABS @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic ABS @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic ABS @BBL P1P",
@@ -1740,6 +1112,22 @@
 			"sub_path": "filament/Bambu ASA @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu ASA @BBL H3C",
+			"sub_path": "filament/Bambu ASA @BBL H3C.json"
+		},
+		{
+			"name": "Bambu ASA @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu ASA @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu ASA @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu ASA @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu ASA @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu ASA @BBL H3C 0.8 nozzle.json"
+		},
+		{
 			"name": "Bambu ASA @BBL P2S 0.2 nozzle",
 			"sub_path": "filament/Bambu ASA @BBL P2S 0.2 nozzle.json"
 		},
@@ -1844,6 +1232,10 @@
 			"sub_path": "filament/Bambu ASA-Aero @BBL H2S.json"
 		},
 		{
+			"name": "Bambu ASA-Aero @BBL H3C",
+			"sub_path": "filament/Bambu ASA-Aero @BBL H3C.json"
+		},
+		{
 			"name": "Bambu ASA-Aero @BBL P1P",
 			"sub_path": "filament/Bambu ASA-Aero @BBL P1P.json"
 		},
@@ -1902,6 +1294,10 @@
 		{
 			"name": "Bambu ASA-CF @BBL H2S",
 			"sub_path": "filament/Bambu ASA-CF @BBL H2S.json"
+		},
+		{
+			"name": "Bambu ASA-CF @BBL H3C",
+			"sub_path": "filament/Bambu ASA-CF @BBL H3C.json"
 		},
 		{
 			"name": "Bambu ASA-CF @BBL P1P",
@@ -1982,6 +1378,14 @@
 		{
 			"name": "Generic ASA @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic ASA @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic ASA @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic ASA @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Generic ASA @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic ASA @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic ASA @BBL P1P",
@@ -2088,6 +1492,10 @@
 			"sub_path": "filament/Generic BVOH @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic BVOH @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic BVOH @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic BVOH @BBL P2S",
 			"sub_path": "filament/Generic BVOH @BBL P2S.json"
 		},
@@ -2138,6 +1546,10 @@
 		{
 			"name": "Generic EVA @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic EVA @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic EVA @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic EVA @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic EVA @BBL P2S",
@@ -2218,6 +1630,14 @@
 		{
 			"name": "Generic HIPS @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic HIPS @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic HIPS @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic HIPS @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Generic HIPS @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic HIPS @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic HIPS @BBL P2S",
@@ -2356,6 +1776,10 @@
 			"sub_path": "filament/Bambu PA6-CF @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PA6-CF @BBL H3C",
+			"sub_path": "filament/Bambu PA6-CF @BBL H3C.json"
+		},
+		{
 			"name": "Bambu PA6-CF @BBL P2S",
 			"sub_path": "filament/Bambu PA6-CF @BBL P2S.json"
 		},
@@ -2418,6 +1842,10 @@
 		{
 			"name": "Bambu PA6-GF @BBL H2S",
 			"sub_path": "filament/Bambu PA6-GF @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PA6-GF @BBL H3C",
+			"sub_path": "filament/Bambu PA6-GF @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PA6-GF @BBL P1P",
@@ -2496,6 +1924,10 @@
 			"sub_path": "filament/Bambu PAHT-CF @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PAHT-CF @BBL H3C",
+			"sub_path": "filament/Bambu PAHT-CF @BBL H3C.json"
+		},
+		{
 			"name": "Bambu PAHT-CF @BBL P1P",
 			"sub_path": "filament/P1P/Bambu PAHT-CF @BBL P1P.json"
 		},
@@ -2562,6 +1994,10 @@
 		{
 			"name": "Bambu Support For PA/PET @BBL H2S",
 			"sub_path": "filament/Bambu Support For PA PET @BBL H2S.json"
+		},
+		{
+			"name": "Bambu Support For PA/PET @BBL H3C",
+			"sub_path": "filament/Bambu Support For PA PET @BBL H3C.json"
 		},
 		{
 			"name": "Bambu Support For PA/PET @BBL P1P",
@@ -2692,6 +2128,10 @@
 			"sub_path": "filament/Generic PA @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PA @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PA @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PA @BBL P1P",
 			"sub_path": "filament/P1P/Generic PA @BBL P1P.json"
 		},
@@ -2718,6 +2158,10 @@
 		{
 			"name": "Generic PA-CF @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic PA-CF @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PA-CF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PA-CF @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic PA-CF @BBL P1P",
@@ -2810,6 +2254,22 @@
 		{
 			"name": "Bambu PC @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PC @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PC @BBL H3C",
+			"sub_path": "filament/Bambu PC @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PC @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PC @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PC @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PC @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu PC @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu PC @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu PC @BBL P1P",
@@ -2956,6 +2416,14 @@
 			"sub_path": "filament/Bambu PC FR @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Bambu PC FR @BBL H3C",
+			"sub_path": "filament/Bambu PC FR @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PC FR @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PC FR @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PC FR @BBL P1P",
 			"sub_path": "filament/Bambu PC FR @BBL P1P.json"
 		},
@@ -3088,6 +2556,14 @@
 			"sub_path": "filament/Generic PC @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Generic PC @BBL H3C",
+			"sub_path": "filament/Generic PC @BBL H3C.json"
+		},
+		{
+			"name": "Generic PC @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic PC @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Generic PC @BBL P1P",
 			"sub_path": "filament/P1P/Generic PC @BBL P1P.json"
 		},
@@ -3148,6 +2624,10 @@
 			"sub_path": "filament/Generic PCTG @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PCTG @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PCTG @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PCTG @BBL P2S",
 			"sub_path": "filament/Generic PCTG @BBL P2S.json"
 		},
@@ -3198,6 +2678,10 @@
 		{
 			"name": "Generic PE @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic PE @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PE @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PE @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic PE @BBL P2S",
@@ -3252,6 +2736,10 @@
 			"sub_path": "filament/Generic PE-CF @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PE-CF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PE-CF @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PE-CF @BBL P2S",
 			"sub_path": "filament/Generic PE-CF @BBL P2S.json"
 		},
@@ -3294,6 +2782,10 @@
 		{
 			"name": "Bambu PET-CF @BBL H2S",
 			"sub_path": "filament/Bambu PET-CF @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PET-CF @BBL H3C",
+			"sub_path": "filament/Bambu PET-CF @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PET-CF @BBL P1P",
@@ -3426,6 +2918,18 @@
 		{
 			"name": "Bambu PETG Basic @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PETG Basic @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG Basic @BBL H3C",
+			"sub_path": "filament/Bambu PETG Basic @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PETG Basic @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PETG Basic @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG Basic @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PETG Basic @BBL H3C 0.6 nozzle.json"
 		},
 		{
 			"name": "Bambu PETG Basic @BBL P2S 0.2 nozzle",
@@ -3586,6 +3090,22 @@
 		{
 			"name": "Bambu PETG HF @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PETG HF @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG HF @BBL H3C",
+			"sub_path": "filament/Bambu PETG HF @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PETG HF @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PETG HF @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG HF @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PETG HF @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG HF @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu PETG HF @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu PETG HF @BBL P1P 0.4 nozzle",
@@ -3764,6 +3284,18 @@
 			"sub_path": "filament/Bambu PETG Matte @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PETG Matte @BBL H3C",
+			"sub_path": "filament/Bambu PETG Matte @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PETG Matte @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PETG Matte @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG Matte @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PETG Matte @BBL H3C 0.6 nozzle.json"
+		},
+		{
 			"name": "Bambu PETG Matte @BBL P1P 0.2 nozzle",
 			"sub_path": "filament/Bambu PETG Matte @BBL P1P 0.2 nozzle.json"
 		},
@@ -3936,6 +3468,14 @@
 			"sub_path": "filament/Bambu PETG Translucent @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PETG Translucent @BBL H3C",
+			"sub_path": "filament/Bambu PETG Translucent @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PETG Translucent @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PETG Translucent @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PETG Translucent @BBL P2S 0.2 nozzle",
 			"sub_path": "filament/Bambu PETG Translucent @BBL P2S 0.2 nozzle.json"
 		},
@@ -4062,6 +3602,10 @@
 		{
 			"name": "Bambu PETG-CF @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PETG-CF @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PETG-CF @BBL H3C",
+			"sub_path": "filament/Bambu PETG-CF @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PETG-CF @BBL P1P",
@@ -4200,6 +3744,14 @@
 			"sub_path": "filament/Generic PETG @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Generic PETG @BBL H3C",
+			"sub_path": "filament/Generic PETG @BBL H3C.json"
+		},
+		{
+			"name": "Generic PETG @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic PETG @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Generic PETG @BBL P1P",
 			"sub_path": "filament/P1P/Generic PETG @BBL P1P.json"
 		},
@@ -4296,6 +3848,14 @@
 			"sub_path": "filament/Generic PETG HF @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PETG HF @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic PETG HF @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Generic PETG HF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PETG HF @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PETG HF @BBL P1P",
 			"sub_path": "filament/Generic PETG HF @BBL P1P.json"
 		},
@@ -4386,6 +3946,10 @@
 		{
 			"name": "Generic PETG-CF @BBL H2S",
 			"sub_path": "filament/Generic PETG-CF @BBL H2S.json"
+		},
+		{
+			"name": "Generic PETG-CF @BBL H3C",
+			"sub_path": "filament/Generic PETG-CF @BBL H3C.json"
 		},
 		{
 			"name": "Generic PETG-CF @BBL P1P",
@@ -4524,6 +4088,10 @@
 			"sub_path": "filament/Generic PHA @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PHA @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PHA @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PHA @BBL P2S",
 			"sub_path": "filament/Generic PHA @BBL P2S.json"
 		},
@@ -4582,6 +4150,10 @@
 		{
 			"name": "Bambu PLA Aero @BBL H2S",
 			"sub_path": "filament/Bambu PLA Aero @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PLA Aero @BBL H3C",
+			"sub_path": "filament/Bambu PLA Aero @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PLA Aero @BBL P1P",
@@ -4706,6 +4278,22 @@
 		{
 			"name": "Bambu PLA Basic @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PLA Basic @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Basic @BBL H3C",
+			"sub_path": "filament/Bambu PLA Basic @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Basic @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Basic @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Basic @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PLA Basic @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Basic @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu PLA Basic @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu PLA Basic @BBL P1P",
@@ -5000,6 +4588,14 @@
 			"sub_path": "filament/Bambu PLA Galaxy @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Bambu PLA Galaxy @BBL H3C",
+			"sub_path": "filament/Bambu PLA Galaxy @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Galaxy @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Galaxy @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PLA Galaxy @BBL P1P",
 			"sub_path": "filament/Bambu PLA Galaxy @BBL P1P.json"
 		},
@@ -5114,6 +4710,14 @@
 		{
 			"name": "Bambu PLA Glow @BBL H2S",
 			"sub_path": "filament/Bambu PLA Glow @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PLA Glow @BBL H3C",
+			"sub_path": "filament/Bambu PLA Glow @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Glow @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Glow @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "Bambu PLA Glow @BBL P1P",
@@ -5272,6 +4876,14 @@
 			"sub_path": "filament/Bambu PLA Lite @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PLA Lite @BBL H3C",
+			"sub_path": "filament/Bambu PLA Lite @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Lite @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Lite @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PLA Lite @BBL P1P",
 			"sub_path": "filament/Bambu PLA Lite @BBL P1P.json"
 		},
@@ -5382,6 +4994,10 @@
 		{
 			"name": "Bambu PLA Marble @BBL H2S",
 			"sub_path": "filament/Bambu PLA Marble @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PLA Marble @BBL H3C",
+			"sub_path": "filament/Bambu PLA Marble @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PLA Marble @BBL P1P",
@@ -5522,6 +5138,22 @@
 		{
 			"name": "Bambu PLA Matte @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PLA Matte @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Matte @BBL H3C",
+			"sub_path": "filament/Bambu PLA Matte @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Matte @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Matte @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Matte @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PLA Matte @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Matte @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu PLA Matte @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu PLA Matte @BBL P1P",
@@ -5680,6 +5312,14 @@
 			"sub_path": "filament/Bambu PLA Metal @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Bambu PLA Metal @BBL H3C",
+			"sub_path": "filament/Bambu PLA Metal @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Metal @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Metal @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PLA Metal @BBL P1P",
 			"sub_path": "filament/P1P/Bambu PLA Metal @BBL P1P.json"
 		},
@@ -5746,6 +5386,22 @@
 		{
 			"name": "Bambu PLA Metal @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Bambu PLA Metal @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Palette @BBL H3C",
+			"sub_path": "filament/Bambu PLA Palette @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Palette @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Palette @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Palette @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PLA Palette @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Palette @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu PLA Palette @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu PLA Palette @BBL P3C 0.2 nozzle",
@@ -5866,6 +5522,14 @@
 		{
 			"name": "Bambu PLA Pure @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PLA Pure @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Pure @BBL H3C",
+			"sub_path": "filament/Bambu PLA Pure @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Pure @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Pure @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "Bambu PLA Pure @BBL P1P",
@@ -5998,6 +5662,14 @@
 		{
 			"name": "Bambu PLA Silk @BBL H2S 0.2 nozzle",
 			"sub_path": "filament/Bambu PLA Silk @BBL H2S 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Silk @BBL H3C",
+			"sub_path": "filament/Bambu PLA Silk @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Silk @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Silk @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "Bambu PLA Silk @BBL P1P",
@@ -6156,6 +5828,14 @@
 			"sub_path": "filament/Bambu PLA Silk+ @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PLA Silk+ @BBL H3C",
+			"sub_path": "filament/Bambu PLA Silk+ @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Silk+ @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Silk+ @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PLA Silk+ @BBL P1P",
 			"sub_path": "filament/Bambu PLA Silk+ @BBL P1P.json"
 		},
@@ -6270,6 +5950,10 @@
 		{
 			"name": "Bambu PLA Sparkle @BBL H2S",
 			"sub_path": "filament/Bambu PLA Sparkle @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PLA Sparkle @BBL H3C",
+			"sub_path": "filament/Bambu PLA Sparkle @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PLA Sparkle @BBL P1P",
@@ -6516,6 +6200,22 @@
 			"sub_path": "filament/Bambu PLA Tough+ @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PLA Tough+ @BBL H3C",
+			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Tough+ @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Tough+ @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA Tough+ @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu PLA Tough+ @BBL H3C 0.8 nozzle.json"
+		},
+		{
 			"name": "Bambu PLA Tough+ @BBL P1P",
 			"sub_path": "filament/P1P/Bambu PLA Tough+ @BBL P1P.json"
 		},
@@ -6700,6 +6400,14 @@
 			"sub_path": "filament/Bambu PLA Translucent @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu PLA Translucent @BBL H3C",
+			"sub_path": "filament/Bambu PLA Translucent @BBL H3C.json"
+		},
+		{
+			"name": "Bambu PLA Translucent @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu PLA Translucent @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Bambu PLA Translucent @BBL P1P",
 			"sub_path": "filament/Bambu PLA Translucent @BBL P1P.json"
 		},
@@ -6814,6 +6522,10 @@
 		{
 			"name": "Bambu PLA Wood @BBL H2S",
 			"sub_path": "filament/Bambu PLA Wood @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PLA Wood @BBL H3C",
+			"sub_path": "filament/Bambu PLA Wood @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PLA Wood @BBL P1P",
@@ -6942,6 +6654,10 @@
 		{
 			"name": "Bambu PLA-CF @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PLA-CF @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PLA-CF @BBL H3C",
+			"sub_path": "filament/Bambu PLA-CF @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PLA-CF @BBL P1P",
@@ -7082,6 +6798,14 @@
 		{
 			"name": "Bambu Support For PLA @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu Support For PLA @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu Support For PLA @BBL H3C",
+			"sub_path": "filament/Bambu Support For PLA @BBL H3C.json"
+		},
+		{
+			"name": "Bambu Support For PLA @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu Support For PLA @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "Bambu Support For PLA @BBL P1P",
@@ -7226,6 +6950,14 @@
 		{
 			"name": "Bambu Support For PLA/PETG @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu Support For PLA-PETG @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu Support For PLA/PETG @BBL H3C",
+			"sub_path": "filament/Bambu Support For PLA-PETG @BBL H3C.json"
+		},
+		{
+			"name": "Bambu Support For PLA/PETG @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Bambu Support For PLA-PETG @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "Bambu Support For PLA/PETG @BBL P1P",
@@ -7452,6 +7184,14 @@
 			"sub_path": "filament/Generic PLA @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Generic PLA @BBL H3C",
+			"sub_path": "filament/Generic PLA @BBL H3C.json"
+		},
+		{
+			"name": "Generic PLA @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic PLA @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Generic PLA @BBL P1P",
 			"sub_path": "filament/P1P/Generic PLA @BBL P1P.json"
 		},
@@ -7544,6 +7284,14 @@
 			"sub_path": "filament/Generic PLA High Speed @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "Generic PLA High Speed @BBL H3C",
+			"sub_path": "filament/Generic PLA High Speed @BBL H3C.json"
+		},
+		{
+			"name": "Generic PLA High Speed @BBL H3C 0.2 nozzle",
+			"sub_path": "filament/Generic PLA High Speed @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "Generic PLA High Speed @BBL P1P",
 			"sub_path": "filament/Generic PLA High Speed @BBL P1P.json"
 		},
@@ -7612,6 +7360,10 @@
 			"sub_path": "filament/Generic PLA Silk @BBL H2S.json"
 		},
 		{
+			"name": "Generic PLA Silk @BBL H3C",
+			"sub_path": "filament/Generic PLA Silk @BBL H3C.json"
+		},
+		{
 			"name": "Generic PLA Silk @BBL P1P",
 			"sub_path": "filament/P1P/Generic PLA Silk @BBL P1P.json"
 		},
@@ -7666,6 +7418,10 @@
 		{
 			"name": "Generic PLA-CF @BBL H2S",
 			"sub_path": "filament/Generic PLA-CF @BBL H2S.json"
+		},
+		{
+			"name": "Generic PLA-CF @BBL H3C",
+			"sub_path": "filament/Generic PLA-CF @BBL H3C.json"
 		},
 		{
 			"name": "Generic PLA-CF @BBL P1P",
@@ -8164,6 +7920,10 @@
 			"sub_path": "filament/Generic PP @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PP @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PP @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PP @BBL P2S",
 			"sub_path": "filament/Generic PP @BBL P2S.json"
 		},
@@ -8206,6 +7966,10 @@
 		{
 			"name": "Generic PP-CF @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic PP-CF @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PP-CF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PP-CF @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic PP-CF @BBL P2S",
@@ -8252,6 +8016,10 @@
 			"sub_path": "filament/Generic PP-GF @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PP-GF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PP-GF @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PP-GF @BBL P2S",
 			"sub_path": "filament/Generic PP-GF @BBL P2S.json"
 		},
@@ -8290,6 +8058,10 @@
 		{
 			"name": "Bambu PPA-CF @BBL H2S",
 			"sub_path": "filament/Bambu PPA-CF @BBL H2S.json"
+		},
+		{
+			"name": "Bambu PPA-CF @BBL H3C",
+			"sub_path": "filament/Bambu PPA-CF @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PPA-CF @BBL P2S",
@@ -8340,6 +8112,10 @@
 			"sub_path": "filament/Generic PPA-CF @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PPA-CF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PPA-CF @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PPA-CF @BBL P2S",
 			"sub_path": "filament/Generic PPA-CF @BBL P2S.json"
 		},
@@ -8382,6 +8158,10 @@
 		{
 			"name": "Generic PPA-GF @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic PPA-GF @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PPA-GF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PPA-GF @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic PPA-GF @BBL P2S",
@@ -8428,6 +8208,10 @@
 			"sub_path": "filament/Bambu PPS-CF @BBL H2S.json"
 		},
 		{
+			"name": "Bambu PPS-CF @BBL H3C",
+			"sub_path": "filament/Bambu PPS-CF @BBL H3C.json"
+		},
+		{
 			"name": "Bambu PPS-CF @BBL X1E",
 			"sub_path": "filament/Bambu PPS-CF @BBL X1E.json"
 		},
@@ -8452,6 +8236,10 @@
 			"sub_path": "filament/Generic PPS @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PPS @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PPS @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PPS @BBL X1E",
 			"sub_path": "filament/Generic PPS @BBL X1E.json"
 		},
@@ -8474,6 +8262,10 @@
 		{
 			"name": "Generic PPS-CF @BBL H2S 0.4 nozzle",
 			"sub_path": "filament/Generic PPS-CF @BBL H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PPS-CF @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PPS-CF @BBL H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Generic PPS-CF @BBL X1E",
@@ -8546,6 +8338,10 @@
 		{
 			"name": "Bambu PVA @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu PVA @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu PVA @BBL H3C",
+			"sub_path": "filament/Bambu PVA @BBL H3C.json"
 		},
 		{
 			"name": "Bambu PVA @BBL P1P",
@@ -8648,6 +8444,10 @@
 			"sub_path": "filament/Generic PVA @BBL H2S 0.4 nozzle.json"
 		},
 		{
+			"name": "Generic PVA @BBL H3C 0.4 nozzle",
+			"sub_path": "filament/Generic PVA @BBL H3C 0.4 nozzle.json"
+		},
+		{
 			"name": "Generic PVA @BBL P1P",
 			"sub_path": "filament/P1P/Generic PVA @BBL P1P.json"
 		},
@@ -8678,6 +8478,18 @@
 		{
 			"name": "Generic PVA @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Generic PVA @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 75A(2.85mm) @BBL H3C",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL H3C.json"
+		},
+		{
+			"name": "Bambu TPU 75A(2.85mm) @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 75A(2.85mm) @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu TPU 75A(2.85mm) @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu TPU 75A(2.85mm) @BBL P3C",
@@ -8730,6 +8542,18 @@
 		{
 			"name": "Bambu TPU 85A @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu TPU 85A @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 85A @BBL H3C",
+			"sub_path": "filament/Bambu TPU 85A @BBL H3C.json"
+		},
+		{
+			"name": "Bambu TPU 85A @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu TPU 85A @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 85A @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu TPU 85A @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu TPU 85A @BBL P1P",
@@ -8830,6 +8654,18 @@
 		{
 			"name": "Bambu TPU 90A @BBL H2S 0.8 nozzle",
 			"sub_path": "filament/Bambu TPU 90A @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 90A @BBL H3C",
+			"sub_path": "filament/Bambu TPU 90A @BBL H3C.json"
+		},
+		{
+			"name": "Bambu TPU 90A @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu TPU 90A @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 90A @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu TPU 90A @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu TPU 90A @BBL P1P",
@@ -8992,6 +8828,18 @@
 			"sub_path": "filament/Bambu TPU 95A HF @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu TPU 95A HF @BBL H3C",
+			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C.json"
+		},
+		{
+			"name": "Bambu TPU 95A HF @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu TPU 95A HF @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Bambu TPU 95A HF @BBL H3C 0.8 nozzle.json"
+		},
+		{
 			"name": "Bambu TPU 95A HF @BBL P1P",
 			"sub_path": "filament/Bambu TPU 95A HF @BBL P1P.json"
 		},
@@ -9116,6 +8964,10 @@
 			"sub_path": "filament/Bambu TPU for AMS @BBL H2S 0.8 nozzle.json"
 		},
 		{
+			"name": "Bambu TPU for AMS @BBL H3C",
+			"sub_path": "filament/Bambu TPU for AMS @BBL H3C.json"
+		},
+		{
 			"name": "Bambu TPU for AMS @BBL P1P",
 			"sub_path": "filament/Bambu TPU for AMS @BBL P1P.json"
 		},
@@ -9228,6 +9080,10 @@
 			"sub_path": "filament/Generic TPU for AMS @BBL H2S.json"
 		},
 		{
+			"name": "Generic TPU for AMS @BBL H3C",
+			"sub_path": "filament/Generic TPU for AMS @BBL H3C.json"
+		},
+		{
 			"name": "Generic TPU for AMS @BBL P1P",
 			"sub_path": "filament/Generic TPU for AMS @BBL P1P.json"
 		},
@@ -9250,6 +9106,18 @@
 		{
 			"name": "Generic TPU for AMS @BBL X2D 0.4 nozzle",
 			"sub_path": "filament/Generic TPU for AMS @BBL X2D 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @BBL H3C",
+			"sub_path": "filament/Generic TPU(2.85mm) @BBL H3C.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Generic TPU(2.85mm) @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Generic TPU(2.85mm) @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Generic TPU(2.85mm) @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Generic TPU(2.85mm) @BBL P3C 0.4 nozzle",
@@ -9396,6 +9264,10 @@
 			"sub_path": "filament/Bambu PETG-CF @BBL A1M 0.4 nozzle.json"
 		},
 		{
+			"name": "Push Plastic PETG @BBL H3C",
+			"sub_path": "filament/Push Plastic PETG @BBL H3C.json"
+		},
+		{
 			"name": "PolyLite PETG @BBL A1M 0.2 nozzle",
 			"sub_path": "filament/PolyLite PETG @BBL A1M 0.2 nozzle.json"
 		},
@@ -9502,6 +9374,18 @@
 		{
 			"name": "Generic TPU @BBL H2S",
 			"sub_path": "filament/Generic TPU @BBL H2S.json"
+		},
+		{
+			"name": "Generic TPU @BBL H3C",
+			"sub_path": "filament/Generic TPU @BBL H3C.json"
+		},
+		{
+			"name": "Generic TPU @BBL H3C 0.6 nozzle",
+			"sub_path": "filament/Generic TPU @BBL H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Generic TPU @BBL H3C 0.8 nozzle",
+			"sub_path": "filament/Generic TPU @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Generic TPU @BBL P3C",
@@ -9672,6 +9556,26 @@
 		{
 			"name": "Bambu Lab H2S 0.4 nozzle template wrapping_detection_gcode",
 			"sub_path": "machine/Bambu Lab H2S 0.4 nozzle template wrapping_detection_gcode.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.4 nozzle template change_filament_gcode",
+			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle template change_filament_gcode.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.4 nozzle template layer_change_gcode",
+			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle template layer_change_gcode.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.4 nozzle template machine_end_gcode",
+			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle template machine_end_gcode.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.4 nozzle template machine_start_gcode",
+			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle template machine_start_gcode.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.4 nozzle template time_lapse_gcode",
+			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle template time_lapse_gcode.json"
 		},
 		{
 			"name": "Bambu Lab P1P 0.2 nozzle template machine_start_gcode",
@@ -9894,28 +9798,8 @@
 			"sub_path": "machine/Bambu Lab X2D 0.4 nozzle template time_lapse_gcode.json"
 		},
 		{
-			"name": "fdm_h3c_machine",
-			"sub_path": "machine/fdm_h3c_machine.json"
-		},
-		{
 			"name": "fdm_machine_common",
 			"sub_path": "machine/fdm_machine_common.json"
-		},
-		{
-			"name": "Bambu Lab H3C 0.2 nozzle",
-			"sub_path": "machine/Bambu Lab H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "Bambu Lab H3C 0.4 nozzle",
-			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle.json"
-		},
-		{
-			"name": "Bambu Lab H3C 0.6 nozzle",
-			"sub_path": "machine/Bambu Lab H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "Bambu Lab H3C 0.8 nozzle",
-			"sub_path": "machine/Bambu Lab H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "fdm_bbl_3dp_001_common",
@@ -9940,6 +9824,10 @@
 		{
 			"name": "Bambu Lab H2S 0.4 nozzle",
 			"sub_path": "machine/Bambu Lab H2S 0.4 nozzle.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.4 nozzle",
+			"sub_path": "machine/Bambu Lab H3C 0.4 nozzle.json"
 		},
 		{
 			"name": "Bambu Lab P1P 0.4 nozzle",
@@ -10032,6 +9920,18 @@
 		{
 			"name": "Bambu Lab H2S 0.8 nozzle",
 			"sub_path": "machine/Bambu Lab H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.2 nozzle",
+			"sub_path": "machine/Bambu Lab H3C 0.2 nozzle.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.6 nozzle",
+			"sub_path": "machine/Bambu Lab H3C 0.6 nozzle.json"
+		},
+		{
+			"name": "Bambu Lab H3C 0.8 nozzle",
+			"sub_path": "machine/Bambu Lab H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "Bambu Lab P1P 0.2 nozzle",
@@ -10172,32 +10072,12 @@
 	],
 	"process_list": [
 		{
-			"name": "fdm_h3c_process",
-			"sub_path": "process/fdm_h3c_process.json"
-		},
-		{
 			"name": "fdm_process_bbl_p3c_common",
 			"sub_path": "process/fdm_process_bbl_p3c_common.json"
 		},
 		{
 			"name": "fdm_process_common",
 			"sub_path": "process/fdm_process_common.json"
-		},
-		{
-			"name": "0.08mm High Quality @BBL H3C 0.2 nozzle",
-			"sub_path": "process/0.08mm High Quality @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "0.10mm Standard @BBL H3C 0.2 nozzle",
-			"sub_path": "process/0.10mm Standard @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "0.12mm Balanced Quality @BBL H3C 0.2 nozzle",
-			"sub_path": "process/0.12mm Balanced Quality @BBL H3C 0.2 nozzle.json"
-		},
-		{
-			"name": "fdm_h3c_tpu285_process",
-			"sub_path": "process/fdm_h3c_tpu285_process.json"
 		},
 		{
 			"name": "fdm_process_bbl_p3c_0_2_common",
@@ -10210,58 +10090,6 @@
 		{
 			"name": "fdm_process_single_common",
 			"sub_path": "process/fdm_process_single_common.json"
-		},
-		{
-			"name": "0.08mm High Quality @BBL H3C",
-			"sub_path": "process/0.08mm High Quality @BBL H3C.json"
-		},
-		{
-			"name": "0.12mm High Quality @BBL H3C",
-			"sub_path": "process/0.12mm High Quality @BBL H3C.json"
-		},
-		{
-			"name": "0.16mm High Quality @BBL H3C",
-			"sub_path": "process/0.16mm High Quality @BBL H3C.json"
-		},
-		{
-			"name": "0.16mm Standard @BBL H3C",
-			"sub_path": "process/0.16mm Standard @BBL H3C.json"
-		},
-		{
-			"name": "0.18mm Balanced Quality @BBL H3C 0.6 nozzle",
-			"sub_path": "process/0.18mm Balanced Quality @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "0.20mm High Quality @BBL H3C",
-			"sub_path": "process/0.20mm High Quality @BBL H3C.json"
-		},
-		{
-			"name": "0.20mm Standard @BBL H3C",
-			"sub_path": "process/0.20mm Standard @BBL H3C.json"
-		},
-		{
-			"name": "0.24mm Balanced Quality @BBL H3C 0.6 nozzle",
-			"sub_path": "process/0.24mm Balanced Quality @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "0.24mm Balanced Quality @BBL H3C 0.8 nozzle",
-			"sub_path": "process/0.24mm Balanced Quality @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "0.24mm Standard @BBL H3C",
-			"sub_path": "process/0.24mm Standard @BBL H3C.json"
-		},
-		{
-			"name": "0.30mm Standard @BBL H3C 0.6 nozzle",
-			"sub_path": "process/0.30mm Standard @BBL H3C 0.6 nozzle.json"
-		},
-		{
-			"name": "0.32mm Balanced Quality @BBL H3C 0.8 nozzle",
-			"sub_path": "process/0.32mm Balanced Quality @BBL H3C 0.8 nozzle.json"
-		},
-		{
-			"name": "0.40mm Standard @BBL H3C 0.8 nozzle",
-			"sub_path": "process/0.40mm Standard @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "fdm_process_dual_0.06_nozzle_0.2",
@@ -10760,6 +10588,10 @@
 			"sub_path": "process/0.08mm High Quality @BBL H2S.json"
 		},
 		{
+			"name": "0.08mm High Quality @BBL H3C",
+			"sub_path": "process/0.08mm High Quality @BBL H3C.json"
+		},
+		{
 			"name": "0.08mm High Quality @BBL P1P",
 			"sub_path": "process/0.08mm High Quality @BBL P1P.json"
 		},
@@ -10790,6 +10622,10 @@
 		{
 			"name": "0.08mm High Quality @BBL H2S 0.2 nozzle",
 			"sub_path": "process/0.08mm High Quality @BBL H2S 0.2 nozzle.json"
+		},
+		{
+			"name": "0.08mm High Quality @BBL H3C 0.2 nozzle",
+			"sub_path": "process/0.08mm High Quality @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "0.08mm High Quality @BBL P1P 0.2 nozzle",
@@ -10856,6 +10692,10 @@
 			"sub_path": "process/0.10mm Standard @BBL H2S 0.2 nozzle.json"
 		},
 		{
+			"name": "0.10mm Standard @BBL H3C 0.2 nozzle",
+			"sub_path": "process/0.10mm Standard @BBL H3C 0.2 nozzle.json"
+		},
+		{
 			"name": "0.10mm Standard @BBL P1P 0.2 nozzle",
 			"sub_path": "process/0.10mm Standard @BBL P1P 0.2 nozzle.json"
 		},
@@ -10904,6 +10744,10 @@
 			"sub_path": "process/0.12mm High Quality @BBL H2S.json"
 		},
 		{
+			"name": "0.12mm High Quality @BBL H3C",
+			"sub_path": "process/0.12mm High Quality @BBL H3C.json"
+		},
+		{
 			"name": "0.12mm High Quality @BBL P1P",
 			"sub_path": "process/0.12mm High Quality @BBL P1P.json"
 		},
@@ -10926,6 +10770,10 @@
 		{
 			"name": "0.12mm Balanced Quality @BBL H2S 0.2 nozzle",
 			"sub_path": "process/0.12mm Balanced Quality @BBL H2S 0.2 nozzle.json"
+		},
+		{
+			"name": "0.12mm Balanced Quality @BBL H3C 0.2 nozzle",
+			"sub_path": "process/0.12mm Balanced Quality @BBL H3C 0.2 nozzle.json"
 		},
 		{
 			"name": "0.12mm Balanced Quality @BBL P2S 0.2 nozzle",
@@ -10984,6 +10832,10 @@
 			"sub_path": "process/0.16mm High Quality @BBL H2S.json"
 		},
 		{
+			"name": "0.16mm High Quality @BBL H3C",
+			"sub_path": "process/0.16mm High Quality @BBL H3C.json"
+		},
+		{
 			"name": "0.16mm High Quality @BBL P1P",
 			"sub_path": "process/0.16mm High Quality @BBL P1P.json"
 		},
@@ -11024,6 +10876,10 @@
 			"sub_path": "process/0.16mm Standard @BBL H2S.json"
 		},
 		{
+			"name": "0.16mm Standard @BBL H3C",
+			"sub_path": "process/0.16mm Standard @BBL H3C.json"
+		},
+		{
 			"name": "0.16mm Standard @BBL P2S",
 			"sub_path": "process/0.16mm Standard @BBL P2S.json"
 		},
@@ -11038,6 +10894,10 @@
 		{
 			"name": "0.18mm Balanced Quality @BBL H2S 0.6 nozzle",
 			"sub_path": "process/0.18mm Balanced Quality @BBL H2S 0.6 nozzle.json"
+		},
+		{
+			"name": "0.18mm Balanced Quality @BBL H3C 0.6 nozzle",
+			"sub_path": "process/0.18mm Balanced Quality @BBL H3C 0.6 nozzle.json"
 		},
 		{
 			"name": "0.18mm Balanced Quality @BBL P2S 0.6 nozzle",
@@ -11072,6 +10932,10 @@
 			"sub_path": "process/0.20mm High Quality @BBL H2S.json"
 		},
 		{
+			"name": "0.20mm High Quality @BBL H3C",
+			"sub_path": "process/0.20mm High Quality @BBL H3C.json"
+		},
+		{
 			"name": "0.20mm High Quality @BBL P2S",
 			"sub_path": "process/0.20mm High Quality @BBL P2S.json"
 		},
@@ -11094,6 +10958,10 @@
 		{
 			"name": "0.20mm Standard @BBL H2S",
 			"sub_path": "process/0.20mm Standard @BBL H2S.json"
+		},
+		{
+			"name": "0.20mm Standard @BBL H3C",
+			"sub_path": "process/0.20mm Standard @BBL H3C.json"
 		},
 		{
 			"name": "0.20mm Standard @BBL P1P",
@@ -11156,6 +11024,10 @@
 			"sub_path": "process/0.24mm Standard @BBL H2S.json"
 		},
 		{
+			"name": "0.24mm Standard @BBL H3C",
+			"sub_path": "process/0.24mm Standard @BBL H3C.json"
+		},
+		{
 			"name": "0.24mm Standard @BBL P2S",
 			"sub_path": "process/0.24mm Standard @BBL P2S.json"
 		},
@@ -11170,6 +11042,10 @@
 		{
 			"name": "0.24mm Balanced Quality @BBL H2S 0.6 nozzle",
 			"sub_path": "process/0.24mm Balanced Quality @BBL H2S 0.6 nozzle.json"
+		},
+		{
+			"name": "0.24mm Balanced Quality @BBL H3C 0.6 nozzle",
+			"sub_path": "process/0.24mm Balanced Quality @BBL H3C 0.6 nozzle.json"
 		},
 		{
 			"name": "0.24mm Balanced Quality @BBL P2S 0.6 nozzle",
@@ -11202,6 +11078,10 @@
 		{
 			"name": "0.24mm Balanced Quality @BBL H2S 0.8 nozzle",
 			"sub_path": "process/0.24mm Balanced Quality @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "0.24mm Balanced Quality @BBL H3C 0.8 nozzle",
+			"sub_path": "process/0.24mm Balanced Quality @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "0.24mm Balanced Quality @BBL P2S 0.8 nozzle",
@@ -11260,6 +11140,10 @@
 			"sub_path": "process/0.30mm Standard @BBL H2S 0.6 nozzle.json"
 		},
 		{
+			"name": "0.30mm Standard @BBL H3C 0.6 nozzle",
+			"sub_path": "process/0.30mm Standard @BBL H3C 0.6 nozzle.json"
+		},
+		{
 			"name": "0.30mm Standard @BBL P1P 0.6 nozzle",
 			"sub_path": "process/0.30mm Standard @BBL P1P 0.6 nozzle.json"
 		},
@@ -11302,6 +11186,10 @@
 		{
 			"name": "0.32mm Balanced Quality @BBL H2S 0.8 nozzle",
 			"sub_path": "process/0.32mm Balanced Quality @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "0.32mm Balanced Quality @BBL H3C 0.8 nozzle",
+			"sub_path": "process/0.32mm Balanced Quality @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "0.32mm Balanced Quality @BBL P2S 0.8 nozzle",
@@ -11358,6 +11246,10 @@
 		{
 			"name": "0.40mm Standard @BBL H2S 0.8 nozzle",
 			"sub_path": "process/0.40mm Standard @BBL H2S 0.8 nozzle.json"
+		},
+		{
+			"name": "0.40mm Standard @BBL H3C 0.8 nozzle",
+			"sub_path": "process/0.40mm Standard @BBL H3C 0.8 nozzle.json"
 		},
 		{
 			"name": "0.40mm Standard @BBL P1P 0.8 nozzle",
@@ -11426,6 +11318,10 @@
 		{
 			"name": "0.56mm Standard @BBL X1C 0.8 nozzle",
 			"sub_path": "process/0.56mm Standard @BBL X1C 0.8 nozzle.json"
+		},
+		{
+			"name": "0.20mm Push Plastic PETG @BBL H3C",
+			"sub_path": "process/0.20mm Push Plastic PETG @BBL H3C.json"
 		}
 	]
 }

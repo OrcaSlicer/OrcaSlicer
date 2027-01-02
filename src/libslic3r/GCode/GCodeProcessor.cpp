@@ -57,6 +57,7 @@
 #include <float.h>
 #include <assert.h>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <iterator>
 #include <functional>
@@ -1452,7 +1453,7 @@ void GCodeProcessor::run_post_process()
         replace_tag(ETags::Normal_Print_Time_Placeholder, get_time_dhm(PrintEstimatedStatistics::ETimeMode::Normal));
         replace_tag(ETags::Silent_Print_Time_Placeholder, is_stealth_time_estimator_enabled() ?
                                                               get_time_dhm(PrintEstimatedStatistics::ETimeMode::Stealth) :
-                                                              short_time("N/A"));
+                                                              get_short_time_dhms(0));
         const double total_cost = filament_total_cost + m_print->config().time_cost.value * print_time_total_sec / 3600.0;
         replace_tag(ETags::Total_Weight_Placeholder, Slic3r::float_to_string_decimal_point(filament_total_g, 2));
         replace_tag(ETags::Total_Cost_Placeholder, Slic3r::float_to_string_decimal_point(total_cost, 2));
@@ -3461,7 +3462,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     m_filament_preheat_temperature_delta = config.filament_preheat_temperature_delta.values;
     m_min_temperature_when_ec            = config.min_temperature_when_ec.values;
     m_enable_pre_heating                 = config.enable_pre_heating.value;
-    m_handle_hotend_as_extruder           = config.handle_hotend_as_extruder.value;
+    m_handle_hotend_as_extruder          = config.handle_hotend_as_extruder.value;
     if (const ConfigOptionBool* has_switcher = config.option<ConfigOptionBool>("has_filament_switcher"))
         m_has_filament_switcher = has_switcher->value;
     m_result.extruder_types.resize(config.extruder_type.values.size());
@@ -3598,44 +3599,6 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
 
 }
 
-// A plain G-code file has no live grouping. Its filament_map names the carriage,
-// while filament_nozzle_map distinguishes the hotends parked on that carriage.
-static std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult>
-rack_group_from_gcode(const ConfigOptionInts *slots, const std::vector<int> &extruders, size_t filament_count)
-{
-    if (slots == nullptr || slots->size() != filament_count || extruders.size() != filament_count)
-        return {};
-
-    // Manual assignments can name sparse rack positions. Number only the hotends
-    // in the file, in slot order, so dense automatic assignments keep their IDs.
-    std::map<std::pair<int, int>, int> ids;
-    std::vector<unsigned int> used_filaments;
-    for (size_t i = 0; i < filament_count; ++i) {
-        if (slots->values[i] == -1)
-            continue; // An unused project filament may have no assigned hotend.
-        if (slots->values[i] < 0 || extruders[i] < 0)
-            return {};
-        used_filaments.push_back(static_cast<unsigned int>(i));
-        ids.emplace(std::make_pair(slots->values[i], extruders[i]), 0);
-    }
-
-    std::vector<MultiNozzleUtils::NozzleInfo> nozzles;
-    for (auto &[key, id] : ids) {
-        id = static_cast<int>(nozzles.size());
-        nozzles.push_back({format_diameter_to_str(DEFAULT_TOOLPATH_WIDTH), nvtStandard, key.second, id});
-    }
-
-    std::vector<int> nozzle_map(filament_count, -1);
-    for (unsigned int i : used_filaments)
-        nozzle_map[i] = ids.at({slots->values[i], extruders[i]});
-
-    auto group = MultiNozzleUtils::LayeredNozzleGroupResult::create(nozzle_map, nozzles, used_filaments);
-    if (!group)
-        return {};
-    group->set_handle_nozzle_as_extruder(true);
-    return std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(std::move(*group));
-}
-
 void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 {
     m_parser.apply_config(config);
@@ -3697,8 +3660,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     }
 
     // Pre-heat / pre-cool injector estimator inputs. Gated on enable_pre_heating; consumed later by the
-    // injector side-pass. handle_hotend_as_extruder is read only in this overload; nozzle_diameter uses
-    // the non-nullable ConfigOptionFloats type.
+    // injector side-pass. nozzle_diameter uses the non-nullable ConfigOptionFloats type.
     const ConfigOptionFloatsNullable* hotend_cooling_rate = config.option<ConfigOptionFloatsNullable>("hotend_cooling_rate");
     if (hotend_cooling_rate != nullptr)
         m_hotend_cooling_rate = hotend_cooling_rate->values;
@@ -4084,10 +4046,7 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     // result so the multi-nozzle device GUI can map filaments to physical nozzles. The normal
     // streaming export uses the PrintConfig overload and hands the live grouping over separately, so
     // it is intentionally not touched here.
-    if (m_handle_hotend_as_extruder && !m_nozzle_group_result && use_multi_nozzle_change_time_model())
-        m_nozzle_group_result = rack_group_from_gcode(config.option<ConfigOptionInts>("filament_nozzle_map"),
-                                                     m_filament_maps, m_result.filaments_count);
-    ensure_nozzle_group_result(static_cast<int>(m_result.filaments_count));
+    ensure_nozzle_group_result(static_cast<int>(m_result.filaments_count), config);
 }
 
 void GCodeProcessor::reset()
@@ -4200,6 +4159,7 @@ void GCodeProcessor::reset()
     m_outer_overhang_candidate = false;
 
     m_producer = EProducer::Unknown;
+    m_header_filaments.clear();
 
     m_time_processor.reset();
     m_used_filaments.reset();
@@ -4251,24 +4211,40 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
     CNumericLocalesSetter locales_setter;
 
     // pre-processing
-    // parse the gcode file to detect its producer
+    // parse the gcode file to detect its producer and the filaments its header lists as used
     {
-        m_parser.parse_file_raw(filename, [this](GCodeReader& reader, const char *begin, const char *end) {
+        // The custom file start G-code comes before the header and can name the slicer and hold commands, so look for the
+        // header past them. A file without one stops after this many lines.
+        size_t lines_left  = 1000;
+        bool   in_header   = false;
+        bool   header_read = false;
+        m_parser.parse_file_raw(filename, [&](GCodeReader& reader, const char *begin, const char *end) {
+            bool config_read = false;
             begin = skip_whitespaces(begin, end);
             if (begin != end && *begin == ';') {
                 // Comment.
                 begin = skip_whitespaces(++ begin, end);
                 end   = remove_eols(begin, end);
-                if (begin != end) {
-                    if (m_producer == EProducer::Unknown) {
-                        if (detect_producer(std::string_view(begin, end - begin))) {
-                            m_parser.quit_parsing();
-                        }
-                    } else if (std::string(begin, end).find("CONFIG_BLOCK_END") != std::string::npos) {
-                        m_parser.quit_parsing();
-                    }
+                const std::string_view      comment(begin, end - begin);
+                static constexpr const char filament_list[] = "filament: ";
+                if (m_producer == EProducer::Unknown)
+                    detect_producer(comment);
+                else
+                    config_read = boost::contains(comment, "CONFIG_BLOCK_END");
+                if (boost::contains(comment, "HEADER_BLOCK_START")) {
+                    in_header = true;
+                } else if (in_header && boost::starts_with(comment, filament_list)) {
+                    std::istringstream ids(std::string(comment.substr(std::strlen(filament_list))));
+                    for (unsigned int id = 0; ids >> id; ids.ignore())
+                        if (id > 0)
+                            m_header_filaments.push_back(id - 1);
+                    header_read = true;
+                } else if (in_header && boost::contains(comment, "HEADER_BLOCK_END")) {
+                    header_read = true;
                 }
             }
+            if (m_producer != EProducer::Unknown && (header_read || config_read || (!in_header && -- lines_left == 0)))
+                m_parser.quit_parsing();
         });
         m_parser.reset();
 
@@ -4445,7 +4421,7 @@ float GCodeProcessor::get_prepare_time(PrintEstimatedStatistics::ETimeMode mode)
 
 std::string GCodeProcessor::get_time_dhm(PrintEstimatedStatistics::ETimeMode mode) const
 {
-    return (mode < PrintEstimatedStatistics::ETimeMode::Count) ? short_time(get_time_dhms(float(m_time_processor.machines[static_cast<size_t>(mode)].time))) : std::string("N/A");
+    return (mode < PrintEstimatedStatistics::ETimeMode::Count) ? get_short_time_dhms(float(m_time_processor.machines[static_cast<size_t>(mode)].time)) : std::string("N/A");
 }
 
 std::vector<std::pair<CustomGCode::Type, std::pair<float, float>>> GCodeProcessor::get_custom_gcode_times(PrintEstimatedStatistics::ETimeMode mode, bool include_remaining) const
@@ -7956,7 +7932,7 @@ void GCodeProcessor::init_filament_maps_and_nozzle_type_when_import_only_gcode()
 // multi-nozzle device GUI would find nozzle_group_result == NULL and the rack print-dispatch mapping
 // request fails with code -1. Only invoked from the DynamicPrintConfig apply_config (the reprocess /
 // import path); the normal streaming export keeps handing the live grouping over separately.
-void GCodeProcessor::ensure_nozzle_group_result(int min_filament_count)
+void GCodeProcessor::ensure_nozzle_group_result(int min_filament_count, const DynamicPrintConfig &config)
 {
     if (m_nozzle_group_result) {
         // A grouping was already seeded from the reloaded result (initialize_from_context). Publish it
@@ -7987,34 +7963,66 @@ void GCodeProcessor::ensure_nozzle_group_result(int min_filament_count)
         value = std::max(0, value);
     }
 
-    int max_extruder_id = *std::max_element(filament_map.begin(), filament_map.end());
-    max_extruder_id = std::max(0, max_extruder_id);
+    // On a hotend rack only the filaments the header lists are used. Without a list, and on any other printer, all are.
+    std::vector<unsigned int> used_filaments;
+    if (m_handle_hotend_as_extruder)
+        std::copy_if(m_header_filaments.begin(), m_header_filaments.end(), std::back_inserter(used_filaments),
+                     [filament_count](unsigned int filament) { return filament < static_cast<unsigned int>(filament_count); });
+    if (used_filaments.empty()) {
+        used_filaments.resize(filament_count);
+        std::iota(used_filaments.begin(), used_filaments.end(), 0u);
+    }
+
+    // Orca: the hotends of a rack keep their filament, so the grouping needs the hotend each filament printed with. The
+    // settings in the file hold it in filament_nozzle_map. Any other printer gets one nozzle per extruder.
+    const auto *hotend_map = config.option<ConfigOptionInts>("filament_nozzle_map");
+    const auto is_hotend = [](int hotend) { return hotend >= 0 && hotend < static_cast<int>(MAXIMUM_EXTRUDER_NUMBER); };
+    const bool has_hotends = m_handle_hotend_as_extruder && hotend_map && hotend_map->size() >= static_cast<size_t>(filament_count) &&
+                             std::all_of(used_filaments.begin(), used_filaments.end(),
+                                         [&](unsigned int filament) { return is_hotend(hotend_map->values[filament]); });
+    std::vector<int> filament_nozzle_map = filament_map;
+    // An unused filament can name no hotend, and takes the first one.
+    if (has_hotends)
+        std::transform(hotend_map->values.begin(), hotend_map->values.begin() + filament_count, filament_nozzle_map.begin(),
+                       [&](int hotend) { return is_hotend(hotend) ? hotend : 0; });
+
+    // The list is indexed by nozzle id. A manual map holds rack positions, so some entries can have no filament. They
+    // stay in the list, because the H parameter of a filament change holds the same numbers.
+    const int max_nozzle_id = *std::max_element(filament_nozzle_map.begin(), filament_nozzle_map.end());
 
     std::string nozzle_diameter = format_diameter_to_str(DEFAULT_TOOLPATH_WIDTH);
     std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
-    nozzle_list.reserve(static_cast<size_t>(max_extruder_id + 1));
-    for (int extruder_id = 0; extruder_id <= max_extruder_id; ++extruder_id) {
+    nozzle_list.reserve(static_cast<size_t>(max_nozzle_id) + 1);
+    for (int nozzle_id = 0; nozzle_id <= max_nozzle_id; ++nozzle_id) {
         MultiNozzleUtils::NozzleInfo info;
         info.diameter    = nozzle_diameter;
         info.volume_type = NozzleVolumeType::nvtStandard;
-        info.extruder_id = extruder_id;
-        info.group_id    = extruder_id;
+        info.extruder_id = has_hotends ? 0 : nozzle_id;
+        info.group_id    = nozzle_id;
         nozzle_list.emplace_back(std::move(info));
     }
 
-    std::vector<int> filament_nozzle_map(filament_count, 0);
-    for (int i = 0; i < filament_count; ++i) {
-        filament_nozzle_map[i] = filament_map[i];
-    }
-
-    std::vector<unsigned int> used_filaments;
-    used_filaments.reserve(filament_count);
-    for (int i = 0; i < filament_count; ++i) {
-        used_filaments.push_back(static_cast<unsigned int>(i));
+    if (has_hotends) {
+        // The flow type picks the machine limits of a hotend.
+        const auto *volume_map = config.option<ConfigOptionInts>("filament_volume_map");
+        const bool has_volumes = volume_map && volume_map->size() >= static_cast<size_t>(filament_count);
+        const auto describe_hotend = [&](int filament) {
+            MultiNozzleUtils::NozzleInfo &hotend = nozzle_list[filament_nozzle_map[filament]];
+            hotend.extruder_id = filament_map[filament];
+            if (has_volumes)
+                hotend.volume_type = NozzleVolumeType(volume_map->values[filament]);
+        };
+        for (int i = 0; i < filament_count; ++i)
+            describe_hotend(i);
+        // The slicer sets the toolhead and flow type of the used filaments only. An unused one can name the same hotend
+        // with other values, so the used ones go last.
+        for (unsigned int filament : used_filaments)
+            describe_hotend(static_cast<int>(filament));
     }
 
     auto result = MultiNozzleUtils::LayeredNozzleGroupResult::create(filament_nozzle_map, nozzle_list, used_filaments);
     if (result) {
+        result->set_handle_nozzle_as_extruder(has_hotends);
         m_nozzle_group_result        = std::make_shared<MultiNozzleUtils::LayeredNozzleGroupResult>(*result);
         m_result.nozzle_group_result = m_nozzle_group_result;
     }
@@ -8068,10 +8076,11 @@ std::optional<MultiNozzleUtils::NozzleInfo> GCodeProcessor::resolve_target_nozzl
 
 void GCodeProcessor::process_filament_change(int id, int nozzle_id)
 {
-    // Independent rack hotends need their grouping during streaming to distinguish swapping a
-    // loaded hotend from unloading filament. The existing result-field gate covers other printers.
-    const auto& nozzle_group = m_handle_hotend_as_extruder && m_nozzle_group_result
-        ? m_nozzle_group_result : m_result.nozzle_group_result;
+    // Gate: outside the multi-nozzle context, or when the nozzle-grouping result is not available
+    // (the export of a printer without a rack sets it after the stream), run the existing single-arg model byte-for-byte.
+    // The hotends of a rack keep their filament, which the single-arg model cannot tell, so a rack printer
+    // takes the grouping handed over before the stream, or read from the settings of an opened file.
+    const auto& nozzle_group = m_handle_hotend_as_extruder ? m_nozzle_group_result : m_result.nozzle_group_result;
     if (!use_multi_nozzle_change_time_model() || !nozzle_group) {
         // Orca: occupancy bookkeeping is deliberately decoupled from the gated change-time model:
         // the per-slot machine-limit resolution needs the recorder during the streaming pass,
@@ -8094,11 +8103,16 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     if (prev_filament_id == id && nozzle_id == -1)
         return;
 
+    // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
+    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
+    // Nor does one that names the rack hotend already on the toolhead.
+    if (m_handle_hotend_as_extruder && prev_filament_id == id && target_nozzle_info && target_nozzle_info->extruder_id == prev_extruder_id &&
+        target_nozzle_info->group_id == m_nozzle_status_recorder.get_nozzle_in_extruder(prev_extruder_id))
+        return;
+
     if (prev_extruder_id != -1)
         m_last_filament_id[prev_extruder_id] = static_cast<unsigned char>(prev_filament_id);
 
-    // Resolve the destination nozzle: by explicit H<nozzle> id first, else the filament's first nozzle.
-    std::optional<MultiNozzleUtils::NozzleInfo> target_nozzle_info = resolve_target_nozzle(*nozzle_group, id, nozzle_id);
     if (!target_nozzle_info)
         return;
 
@@ -8110,8 +8124,9 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
     const int old_filament_in_nozzle   = m_nozzle_status_recorder.get_filament_in_nozzle(new_nozzle_id_in_extruder);
     const int old_filament_in_extruder = m_nozzle_status_recorder.get_filament_in_nozzle(old_nozzle_id_in_extruder);
 
-    const bool nozzle_change = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
-    const bool extruder_change = new_extruder_id != old_extruder_id || (m_handle_hotend_as_extruder && nozzle_change);
+    // Swapping rack hotends is a tool change. The filament is unloaded and loaded only if the hotend is empty or held another one.
+    const bool nozzle_change             = new_nozzle_id_in_extruder != old_nozzle_id_in_extruder;
+    const bool extruder_change           = new_extruder_id != old_extruder_id || (m_handle_hotend_as_extruder && nozzle_change);
     const bool nozzle_in_extruder_change = !m_handle_hotend_as_extruder && nozzle_change;
     const bool filament_in_nozzle_change = new_filament_id != old_filament_in_nozzle;
 
@@ -8799,7 +8814,7 @@ Vec3f GCodeProcessor::get_xyz_max_jerk(PrintEstimatedStatistics::ETimeMode mode)
     float jz = 0.0f;
     const float jd = get_option_value(m_time_processor.machine_limits.machine_max_junction_deviation, id);
 
-    // Classic Jerk: Junction Deviation is only supported by Marlin firmware when using a JD value grater than 0.
+    // Classic Jerk: Junction Deviation is only supported by Marlin firmware when using a JD value greater than 0.
     if (m_flavor != gcfMarlinFirmware || jd <= 0.0f)
     {
         jx = get_option_value(m_time_processor.machine_limits.machine_max_jerk_x, id);

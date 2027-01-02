@@ -2173,7 +2173,7 @@ void PrintObject::slice_volumes()
         if (has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
-                L("An object's XY size compensation will not be used because it is also color-painted.\nXY Size "
+                L("An object's XY size compensation will not be used because it is also color-painted.\nXY size "
                   "compensation cannot be combined with color-painting."));
             BOOST_LOG_TRIVIAL(info) << "xy compensation will not work for object " << this->model_object()->name << " for multi filament.";
         }
@@ -2189,7 +2189,7 @@ void PrintObject::slice_volumes()
         if (fuzzy_painting_applies && has_xy_compensation) {
             this->active_step_add_warning(
                 PrintStateBase::WarningLevel::CRITICAL,
-                _u8L("An object has enabled XY Size compensation which will not be used because it is also fuzzy skin painted.\nXY Size "
+                _u8L("An object has enabled XY size compensation which will not be used because it is also fuzzy skin painted.\nXY size "
                      "compensation cannot be combined with fuzzy skin painting.") +
                     "\n" + (_u8L("Object name")) + ": " + this->model_object()->name);
         }

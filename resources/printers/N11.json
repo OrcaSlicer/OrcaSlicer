@@ -95,6 +95,17 @@
 		"printer_connect_help_image": "input_access_code_x1",
 		"printer_use_ams_image": "ams_icon",
 		"printer_ext_image": ["ext_image_n7"],
+		"use_ams_type": "generic",
+		"printer_arch": "core_xy",
+		"printer_series": "series_x1",
+		"has_cali_line": true,
+		"printer_is_enclosed": true,
+		"enable_set_nozzle_info": false,
+		"support_safety_options": false,
+		"filament_load_image": ["filament_load_o_series_ext0"],
+		"hotend_ams_type_string":"n11a",
+		"support_ams_settings_hide_insert_power": true,
+		"support_nozzle_count_check": false,
 		"hotend_rack_image": "nozzle_rack_b",
 		"hotend_ams_image": "monitor_upgrade_rack_b_ams_png",
 		"drying_module_image": "monitor_upgrade_rack_b_drying",
@@ -106,17 +117,6 @@
 			"picking": "dev_rack_toolhead_picking_n11.png",
 			"placing": "dev_rack_toolhead_placing_n11.png",
 			"clamped_no_filament": "dev_rack_toolhead_clamped_no_filament_n11.png"
-		},
-		"use_ams_type": "generic",
-		"printer_arch": "core_xy",
-		"printer_series": "series_x1",
-		"has_cali_line": true,
-		"printer_is_enclosed": true,
-		"enable_set_nozzle_info": false,
-		"support_safety_options": false,
-		"filament_load_image": ["filament_load_o_series_ext0"],
-		"hotend_ams_type_string":"n11a",
-		"support_ams_settings_hide_insert_power": true,
-		"support_nozzle_count_check": false
+		}
 	}
 }

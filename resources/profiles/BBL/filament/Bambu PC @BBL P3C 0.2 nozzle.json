@@ -199,8 +199,7 @@
 	"compatible_printers": [
 		"Bambu Lab P3C 0.2 nozzle"
 	],
-	"override_process_overhang_speed": [
-		"1",
+	"filament_idle_travel_cooling_enabled": [
 		"0"
 	]
 }
