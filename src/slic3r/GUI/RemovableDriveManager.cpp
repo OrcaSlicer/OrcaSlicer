@@ -187,12 +187,13 @@ namespace search_for_drives_internal
 {
 	static bool compare_filesystem_id(const std::string &path_a, const std::string &path_b)
 	{
-		struct stat buf;
-		stat(path_a.c_str() ,&buf);
-		dev_t id_a = buf.st_dev;
-		stat(path_b.c_str() ,&buf);
-		dev_t id_b = buf.st_dev;
-		return id_a == id_b;
+		struct stat buf_a;
+		if (stat(path_a.c_str(), &buf_a) != 0)
+			return false;
+		struct stat buf_b;
+		if (stat(path_b.c_str(), &buf_b) != 0)
+			return false;
+		return buf_a.st_dev == buf_b.st_dev;
 	}
 
 	void inspect_file(const std::string &path, const std::string &parent_path, std::vector<DriveData> &out)
@@ -212,9 +213,7 @@ namespace search_for_drives_internal
 			if (!ec && si.available != 0) {
 				//user id
 				struct stat buf;
-				stat(path.c_str(), &buf);
-				uid_t uid = buf.st_uid;
-				if (getuid() == uid)
+				if (stat(path.c_str(), &buf) == 0 && getuid() == buf.st_uid)
 					out.emplace_back(DriveData{ boost::filesystem::path(path).stem().string(), path });
 			}
 		}
