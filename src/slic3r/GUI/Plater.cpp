@@ -7894,7 +7894,7 @@ struct Plater::priv
     void reset(bool apply_presets_change = false, bool reload_presets = true);
     void center_selection();
     void drop_selection();
-    // ORCA: While the assembly view is shown, selects in the hidden Prepare canvas what the assembly view selects.
+    // ORCA: Copy the assembly view selection to the hidden Prepare canvas.
     void sync_view3D_with_assemble_view();
     void mirror(Axis axis);
     void split_object(bool auto_drop = true);
@@ -11691,9 +11691,8 @@ void Plater::priv::drop_selection()
     view3D->drop_selected();
 }
 
-// ORCA: While the assembly view is shown, the object list selects in the canvas of that view, and the hidden Prepare canvas
-// keeps the selection it had. Yet the items of the object list's menu and its shortcuts read the selection of the Prepare
-// canvas, as they do in the Prepare view (Plater::priv::get_selection()). Select there what the assembly view selects.
+// ORCA: In the assembly view, the object list selects in that view's canvas only.
+// Its menu items and shortcuts still read the Prepare canvas selection, so copy the selection there.
 void Plater::priv::sync_view3D_with_assemble_view()
 {
     if (!is_assemble_view_show())
@@ -11703,9 +11702,8 @@ void Plater::priv::sync_view3D_with_assemble_view()
     Selection&       selection          = canvas->get_selection();
     const Selection& assemble_selection = assemble_view->get_canvas3d()->get_selection();
 
-    // A reload of the Prepare canvas is put off while it is hidden, and its volumes are then out of date. Leave it so when
-    // there is nothing to select: the reload may tell the object list to follow the selection of the assembly view, and
-    // the list would drop a row that view does not hold, a modifier for one.
+    // Run the pending reload of the hidden Prepare canvas, unless nothing is selected:
+    // the reload can make the object list drop a row the assembly view does not hold (a modifier, for example).
     if (!assemble_selection.is_empty() && canvas->is_reload_delayed())
         canvas->reload_scene(true);
 
@@ -11719,7 +11717,7 @@ void Plater::priv::sync_view3D_with_assemble_view()
         const GLVolume* v = assemble_selection.get_volume(idx);
         if (v == nullptr)
             continue;
-        // The assembly view holds the model parts only: an instance selected there is selected whole here.
+        // The assembly view holds model parts only. Select the whole instance here.
         const std::vector<unsigned int> idxs = mode == Selection::Instance ?
             selection.get_volume_idxs_from_instance(v->object_idx(), v->instance_idx()) :
             selection.get_volume_idxs_from_volume(v->object_idx(), v->instance_idx(), v->volume_idx());
@@ -11730,9 +11728,9 @@ void Plater::priv::sync_view3D_with_assemble_view()
 
 void Plater::priv::mirror(Axis axis)
 {
-    // ORCA: From the object list while the assembly view is shown. The mirroring is done in the hidden Prepare canvas and
-    // writes the transformation of every volume of that canvas back to the model. Reload it first: it is not told of a
-    // part moved in the assembly view. Then reload the assembly view, which has its own volumes.
+    // ORCA: From the assembly view, mirroring still runs on the hidden Prepare canvas.
+    // Reload that canvas first: do_mirror() writes all its volume transformations to the model.
+    // Reload the assembly view after: it has its own volumes.
     const bool in_assemble_view = is_assemble_view_show();
     if (in_assemble_view) {
         if (get_selection().is_empty())
@@ -16032,9 +16030,8 @@ bool Plater::priv::has_assemble_view() const
 #if ENABLE_ENHANCED_PRINT_VOLUME_FIT
 bool Plater::priv::can_scale_to_print_volume() const
 {
-    // ORCA: Not from the assembly view. Selection::scale_to_fit_print_volume() scales the selection of the Prepare canvas,
-    // but writes to the model through the shown canvas: from the assembly view, GLCanvas3D::do_scale() would make the
-    // pose each instance has in that view its pose on the plate.
+    // ORCA: Disabled in the assembly view. do_scale() would run on the assembly canvas
+    // and overwrite plate poses with assembly poses.
     if (is_assemble_view_show()) return false;
     const BuildVolume_Type type = this->bed.build_volume().type();
     const Selection& selection = get_selection();
@@ -16193,8 +16190,7 @@ void Plater::priv::set_bed_shape(const Pointfs       &shape,
 
 bool Plater::priv::can_delete() const
 {
-    // ORCA: Plater::remove_selected() deletes what the assembly view selects while that view is shown: don't refuse it
-    // for what the hidden Prepare canvas selects.
+    // ORCA: remove_selected() deletes from the shown view, so check that view's selection.
     const Selection& selection = is_assemble_view_show() ? assemble_view->get_canvas3d()->get_selection() : get_selection();
     return !selection.is_empty() && !selection.is_wipe_tower();
 }
@@ -16225,7 +16221,7 @@ bool Plater::priv::can_fix_through_cgal() const
 
 bool Plater::priv::can_simplify() const
 {
-    // ORCA: The tool opens in the Prepare canvas, which is hidden while the assembly view is shown.
+    // ORCA: The Simplify tool opens in the Prepare canvas, which is hidden in the assembly view.
     if (is_assemble_view_show()) return false;
     // is object for simplification selected
     if (get_selected_object_idx() < 0) return false;
@@ -22507,8 +22503,7 @@ void Plater::changed_object(ModelObject &object){
     } else
         p->view3D->reload_scene(false);
 
-    // ORCA: The assembly view keeps its own volumes, and only of the model parts. Reload them while it is shown,
-    // else a part deleted or changed to another type from the object list stays in it. Entering the view reloads it.
+    // ORCA: The assembly view has its own volumes. Reload them while it is shown.
     if (p->is_assemble_view_show())
         p->assemble_view->reload_scene(false);
 
@@ -22561,7 +22556,7 @@ void Plater::changed_objects(const std::vector<size_t>& object_idxs)
         p->view3D->get_canvas3d()->update_instance_printable_state_for_objects(object_idxs);
     }
 
-    // ORCA: The assembly view keeps its own volumes: reload them while it is shown (see changed_object()).
+    // ORCA: Reload the assembly view too (see changed_object()).
     if (p->is_assemble_view_show())
         p->assemble_view->reload_scene(false);
 
