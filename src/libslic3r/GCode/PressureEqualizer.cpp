@@ -279,16 +279,42 @@ float string_to_float_decimal_point(const char *line, const size_t str_len, size
     return out;
 }
 
-// Parse an int starting at the current position of a line.
+// Parse a float starting at the current position of a line.
 // If succeeded, the line pointer is advanced.
-static inline float parse_float(const char *&line, const size_t line_length)
+static inline float parse_float(const char *&line, size_t line_length)
 {
+    // fast_float does not accept a leading plus sign.
+    if (line_length > 1 && line[0] == '+' && line[1] != '-') {
+        ++line;
+        --line_length;
+    }
     size_t endptr = 0;
     auto   result = string_to_float_decimal_point(line, line_length, &endptr);
     if (endptr == 0 || !is_ws_or_eol(*(line + endptr)))
         throw Slic3r::RuntimeError("PressureEqualizer: Error parsing a float");
     line = line + endptr;
     return result;
+}
+
+static void follow_positioning(const char *line, bool &relative)
+{
+    eatws(line);
+    const int letter = toupper(static_cast<unsigned char>(*line));
+    if (!isalpha(letter) && letter != '_')
+        return;
+    if (!isdigit(static_cast<unsigned char>(line[1]))) {
+        // A macro such as RESTORE_GCODE_STATE may restore absolute positioning without a G90.
+        relative = false;
+        return;
+    }
+    char      *number_end = nullptr;
+    const long number     = strtol(line + 1, &number_end, 10);
+    if (!is_ws_or_eol(*number_end))
+        return;
+    if (letter == 'G' && number == 91)
+        relative = true;
+    else if ((letter == 'G' && number == 90) || (letter == 'M' && number == 121)) // M121 restores the state M120 saved.
+        relative = false;
 }
 
 bool PressureEqualizer::process_line(const char *line, const char *line_end, GCodeLine &buf)
@@ -334,6 +360,8 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
         this->opened_extrude_set_speed_block = true;
     else if (found_extrude_end_tag)
         this->opened_extrude_set_speed_block = false;
+
+    follow_positioning(line, m_relative_xyz);
 
     // Parse the G-code line, store the result into the buf.
     switch (toupper(*line ++)) {
@@ -381,7 +409,7 @@ bool PressureEqualizer::process_line(const char *line, const char *line_end, GCo
                 if (i != -1) {
                     buf.pos_provided[i] = true;
                     new_pos[i] = parse_float(line, line_end - line);
-                    if (i == 3 && m_use_relative_e_distances)
+                    if ((i < 3 && m_relative_xyz) || (i == 3 && m_use_relative_e_distances))
                         new_pos[i] += m_current_pos[i];
                     changed[i] = new_pos[i] != m_current_pos[i];
                     eatws(line);

@@ -13,8 +13,10 @@
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -347,4 +349,39 @@ TEST_CASE("Overhang metadata at the end of the last layer is flushed", "[Pressur
     REQUIRE(moves > 0);
     REQUIRE(metadata_at.size() == 1);
     CHECK(metadata_at.front() > last_move);
+}
+
+TEST_CASE("Numbers with a plus sign are equalized like those without one", "[PressureEqualizer][Regression]")
+{
+    const std::string plain     = "G92 E0\nG1 Z2 F1200\n" + split_line_layer(true, "");
+    const std::string with_plus = std::regex_replace(plain, std::regex(" ([XYZEF])(?=[0-9])"), " $1+");
+    REQUIRE(with_plus.find("G92 E+0\nG1 Z+2 F+1200\n") == 0);
+
+    const std::string expected = equalize(split_line_slope(true), false, plain);
+    REQUIRE(fast_line_pieces(expected, true).first > 1);
+    std::string output = equalize(split_line_slope(true), false, with_plus);
+    output.erase(std::remove(output.begin(), output.end(), '+'), output.end());
+    CHECK(equalized_commands(output) == equalized_commands(expected));
+}
+
+TEST_CASE("Relative moves in custom G-code leave the equalized extrusions where they were", "[PressureEqualizer][Regression]")
+{
+    const auto [before, indent, after] = GENERATE(table<std::string, std::string, std::string>({
+        {"", "", "G90\n"},
+        {"", "  ", "  G90\n"},
+        {"SAVE_GCODE_STATE NAME=hop\n", "", "RESTORE_GCODE_STATE NAME=hop\n"},
+        {"", "", "_MY_RESTORE\n"},
+        {"M120\n", "", "M121\n"},
+    }));
+    const std::string hop = before + "G91\n" + indent + "G1 X1 Z2 F1200\n" + indent + "G1 X-1 Z-2\n" + after;
+    CAPTURE(hop);
+
+    const std::string height   = "G1 Z0.3 F1200\n";
+    const std::string expected = equalize(split_line_slope(true), false, height + split_line_layer(true, ""));
+    REQUIRE(fast_line_pieces(expected, true).first > 1);
+    std::string output = equalize(split_line_slope(true), false, height + split_line_layer(true, hop));
+    const size_t hop_at = output.find(hop);
+    REQUIRE(hop_at != std::string::npos);
+    output.erase(hop_at, hop.size());
+    CHECK(equalized_commands(output) == equalized_commands(expected));
 }

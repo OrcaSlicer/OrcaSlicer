@@ -84,6 +84,7 @@ private:
     // Internal data.
     // X,Y,Z,E,F
     float                           m_current_pos[5];
+    bool                            m_relative_xyz{false};
     size_t                          m_current_extruder;
     ExtrusionRole     m_current_extrusion_role;
     bool                            m_retracted;
