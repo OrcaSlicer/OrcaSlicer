@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/TriangleMesh.hpp>
@@ -54,6 +55,10 @@
 #include <string>
 #include <vector>
 
+#include <wx/app.h>
+#include <wx/defs.h>
+#include <wx/dialog.h>
+#include <wx/init.h>
 #include <wx/string.h>
 #include <wx/uri.h>
 #include "libslic3r/ObjectID.hpp"
@@ -468,6 +473,47 @@ TEST_CASE("A reloaded plugin page is recognised when the resources path holds a 
     CHECK(is_content_url(content_base_url()));
     CHECK(is_content_url(content_base_url() + "#tab2"));
     CHECK_FALSE(is_content_url(content_base_url() + "guide.html"));
+}
+
+TEST_CASE("A plugin window destroyed while its hook runs is deleted once the hook has returned", "[PluginHost]")
+{
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
+    struct HookWindow final : wxDialog
+    {
+        bool&                                deleted;
+        Slic3r::GUI::web_hosting::HookRunner hooks{*this};
+
+        explicit HookWindow(bool& d) : wxDialog(nullptr, wxID_ANY, "Hook window"), deleted(d) {}
+        ~HookWindow() override { deleted = true; }
+        bool Destroy() override { return hooks.postpone_destroy() || wxDialog::Destroy(); }
+    };
+
+    if (wxTheApp == nullptr)
+        wxApp::SetInstance(new wxApp);
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+
+    bool  deleted         = false;
+    bool  deleted_in_hook = false;
+    bool  later_hook_ran  = false;
+    auto* window          = new HookWindow(deleted);
+    window->hooks.run([&] {
+        window->Destroy();
+        window->hooks.run([&] { later_hook_ran = true; });
+        // Deletes destroyed windows, as a message box's event loop does.
+        wxTheApp->ProcessIdle();
+        deleted_in_hook = deleted;
+    });
+    CHECK_FALSE(deleted_in_hook);
+    CHECK_FALSE(later_hook_ran);
+    REQUIRE_FALSE(deleted);
+
+    wxTheApp->ProcessPendingEvents();
+    wxTheApp->ProcessIdle();
+    CHECK(deleted);
 }
 
 TEST_CASE("Plugin host API exposes model geometry and structure to Python", "[PluginHost][Python]")

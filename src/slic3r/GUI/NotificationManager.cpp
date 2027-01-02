@@ -1086,9 +1086,9 @@ void NotificationManager::PopNotification::render_minimize_button(ImGuiWrapper& 
 }
 bool NotificationManager::PopNotification::on_text_click()
 {
-	if(m_data.callback != nullptr)
-		return m_data.callback(m_evt_handler);
-	return false;
+	// A callback that pushes the same notification again replaces m_data.callback while it runs.
+	const std::function<bool(wxEvtHandler*)> callback = m_data.callback;
+	return callback && callback(m_evt_handler);
 }
 void NotificationManager::PopNotification::update(const NotificationData& n)
 {

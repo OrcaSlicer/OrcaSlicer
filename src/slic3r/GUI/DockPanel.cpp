@@ -43,11 +43,19 @@ DockPanel::~DockPanel()
         m_on_destroyed();
 }
 
+bool DockPanel::Destroy()
+{
+    if (!m_hooks.postpone_destroy())
+        return WebPanel::Destroy();
+    Hide();
+    return true;
+}
+
 bool DockPanel::on_page_message(const std::string& kind, const nlohmann::json& data)
 {
     if (kind == "message") {
         if (m_on_message)
-            m_on_message(data);
+            m_hooks.run(m_on_message, data);
         return true;
     }
     if (kind == "close") {
@@ -71,7 +79,7 @@ void DockPanel::fire_close()
     if (m_on_close) {
         CloseHandler on_close = std::move(m_on_close);
         m_on_close            = nullptr;
-        on_close();
+        m_hooks.run(on_close);
     }
 }
 
