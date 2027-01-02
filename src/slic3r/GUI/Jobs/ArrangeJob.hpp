@@ -2,10 +2,12 @@
 #define ARRANGEJOB_HPP
 
 
+#include "libslic3r/Point.hpp"
 #include <map>
 #include "libslic3r/Polygon.hpp"
 #include <exception>
 #include <optional>
+#include <set>
 #include <vector>
 
 #include "Job.hpp"
@@ -55,6 +57,13 @@ class ArrangeJob : public Job
     // arranger works in.
     ImexArrangeInput m_imex;
 
+    // Shape-aware arrangement: where each selected item sat before arranging, by its itemid from
+    // prepare(), in plate-local coordinates on its arranger bed. An item that fits nowhere stays
+    // there, so nothing arranged may land on it.
+    std::map<int, ArrangePolygon> m_home;
+    // No layout passed the exact check: nothing moves.
+    bool m_failed = false;
+
     arrangement::ArrangeParams params;
     int current_plate_index = 0;
     Polygon bed_poly;
@@ -79,6 +88,11 @@ class ArrangeJob : public Job
     void prepare_imex_zones();
 
     ArrangePolygon prepare_arrange_polygon(void *instance, const PartPlate *mapping_plate = nullptr);
+    // Shape-aware arrangement only: checks the final layout with the items left unarranged where they
+    // were, and arranges again, or by convex hulls, when it does not pass. `homes` by m_selected index;
+    // `bedpts` is the bed m_selected was arranged on, `legacy_bedpts` the convex hull arranger's.
+    void settle(const std::vector<std::optional<ArrangePolygon>> &homes, const ArrangePolygons &before, const Points &bedpts,
+                const Points &legacy_bedpts, const ImexArranger &imex);
 
 protected:
 
@@ -118,6 +132,23 @@ double bed_stride_x(const Plater* plater);
 double bed_stride_y(const Plater* plater);
 
 arrangement::ArrangeParams init_arrange_params(Plater *p);
+
+class PartPlate;
+// The IDEX/IQEX zones of `plates`, in order, read on the UI thread so that the arrange never touches
+// PartPlate's IMEX cache from a worker; Arrange and shape-aware Fill bed share it.
+ImexArrangeInput capture_imex_zones(const std::vector<PartPlate *> &plates, bool adds_plates);
+
+// The prime tower a plate would get for `extruder_ids`, as an arrange obstacle on bed `plate_index`.
+arrangement::ArrangePolygon estimate_wipe_tower_info(int plate_index, std::set<int> &extruder_ids);
+
+// Orca: a prime tower compacted by "No sparse layers" stays low, so the toolhead comes down beside it
+// at every tool change. The objects in placed have to keep from it the clearance
+// compacted_tower_arrange_clearance() gives, as they do from one another when printing by object, so
+// the arranger is given the tower grown by that much, less the gap it keeps around those objects
+// anyway. params.compacted_tower says whether the tower is compacted at all; once grown,
+// params.compacted_tower_growth holds by how much (scaled) the polygon now reaches past the tower's
+// own zone, which the arranger needs to find the tower's Y span again.
+void grow_compacted_wipe_tower(arrangement::ArrangePolygon &ap, arrangement::ArrangeParams &params, const arrangement::ArrangePolygons &placed);
 
 }} // namespace Slic3r::GUI
 

@@ -98,6 +98,11 @@ template<>
 arrangement::ArrangePolygon get_arrange_poly(ModelInstance* inst, const DynamicPrintConfig& config);
 
 ArrangePolygon get_instance_arrange_poly(ModelInstance* instance, const DynamicPrintConfig& config);
+
+// Fill bed: adds one copy of `instance` of `object` at the arranged pose `ap`, as a new instance of
+// `object` when `as_instance`, else as a new object holding that one instance, named after
+// `object` and ap.itemid. Returns the instance added.
+ModelInstance *add_fill_copy(Model &model, ModelObject &object, const ModelInstance &instance, const ArrangePolygon &ap, bool as_instance);
 }
 
 #endif // MODELARRANGE_HPP

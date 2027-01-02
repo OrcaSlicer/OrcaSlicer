@@ -3345,7 +3345,7 @@
     }
    ],
    "completion": "immediate",
-   "description": "Arrange the objects of every unlocked plate as the toolbar's Arrange does, or of one plate (plates: an index or \"current\") as its Arrange icon does. With `fill_object` (or `fill_object_id`), fill that object's plate with more of it instead, as Fill bed with instances (or copies, by `fill_with`) does (reply: added, how many). spacing, rotate, `align_y` and `multi_material` are the Arrange options panel's settings: the values given stay in the panel, so later arranges use them too. Waits for the arrangement (a longer one replies with a job). Reply: the settings in force, instances left off every plate, plates the all-plates arrange skipped and the job's notifications. An arrange may reorder objects, so `object_list` again. One undo step. Called with no arguments it is Auto-Arrange, the toolbar's Arrange with the panel's settings, and waits and replies as any other call.",
+   "description": "Arrange the objects of every unlocked plate as the toolbar's Arrange does, or of one plate (plates: an index or \"current\") as its Arrange icon does. With `fill_object` (or `fill_object_id`), fill that object's plate with more of it instead, as Fill bed with instances (or copies, by `fill_with`) does (reply: added, how many). spacing, rotate, `align_y`, `multi_material` and `shape_aware` are the Arrange options panel's settings: the values given stay in the panel, so later arranges use them too. Waits for the arrangement (a longer one replies with a job). Reply: the settings in force, instances left off every plate, plates the all-plates arrange skipped and the job's notifications. An arrange may reorder objects, so `object_list` again. One undo step. Called with no arguments it is Auto-Arrange, the toolbar's Arrange with the panel's settings, and waits and replies as any other call.",
    "destructive": false,
    "group": "Objects",
    "guard": "mutate",
@@ -3389,6 +3389,10 @@
      },
      "rotate": {
       "description": "Auto rotate for arrangement.",
+      "type": "boolean"
+     },
+     "shape_aware": {
+      "description": "Shape-aware arrangement: nest by true outlines, concave areas and holes included (printing by layer only).",
       "type": "boolean"
      },
      "spacing": {

@@ -478,6 +478,20 @@ set(lisbslic3r_sources
     RaycastTree.cpp
     RaycastTree.hpp
     Semver.cpp
+    ShapeAwareArrange.hpp
+    ShapeAwareArrange/Engine.cpp
+    ShapeAwareArrange/Engine.hpp
+    ShapeAwareArrange/Exact.cpp
+    ShapeAwareArrange/Exact.hpp
+    ShapeAwareArrange/FillBed.cpp
+    ShapeAwareArrange/Footprint.cpp
+    ShapeAwareArrange/Layout.cpp
+    ShapeAwareArrange/Layout.hpp
+    ShapeAwareArrange/Raster.cpp
+    ShapeAwareArrange/Raster.hpp
+    ShapeAwareArrange/Scene.cpp
+    ShapeAwareArrange/Scene.hpp
+    ShapeAwareArrange/Verify.cpp
     ShortEdgeCollapse.cpp
     ShortEdgeCollapse.hpp
     ShortestPath.cpp

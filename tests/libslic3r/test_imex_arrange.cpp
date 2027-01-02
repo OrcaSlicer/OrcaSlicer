@@ -1,7 +1,11 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "catch2/catch_message.hpp"
@@ -286,4 +290,44 @@ TEST_CASE("Parts that spill onto a new plate in Primary use its whole bed", "[IM
     REQUIRE_FALSE(spilled.empty());
     // Centered on the whole bed, not packed into the copy plate's zone.
     CHECK_THAT(extents(spilled).center().x(), WithinAbs(150., 10.));
+}
+
+TEST_CASE("A centering pass with no valid layout keeps the first one", "[IMEXArrange][IMEX]")
+{
+    ImexArrangeInput input;
+    input.beds        = {kMirror, std::nullopt};
+    input.adds_plates = true;
+
+    arrangement::ArrangeParams params = test_params();
+    params.shape_aware                = true;
+    // Out of time, so only the convex hull arranger runs, and it packs these parts by polygons smaller
+    // than their outlines: no layout passes the check.
+    params.deadline   = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+    bool job_failed   = false;
+    params.on_failure = [&job_failed](const std::string&) { job_failed = true; };
+    const ImexArranger imex(input, params, shrunk_bed());
+
+    arrangement::ArrangePolygons items = squares(2, 20.);
+    for (arrangement::ArrangePolygon& ap : items) {
+        auto footprint   = std::make_shared<arrangement::ArrangeFootprint>();
+        footprint->shape = offset_ex(ap.poly, float(scaled(5.)));
+        ap.footprint     = footprint;
+    }
+    // Ids of a whole arrange, not of the plate's own parts.
+    items[0].itemid                             = 7;
+    items[1].itemid                             = 9;
+    const arrangement::ArrangePolygons before   = items;
+    items[0].translation                        = Point::new_scale(30., 50.);
+    items[1].translation                        = Point::new_scale(80., 50.);
+    const arrangement::ArrangePolygons expected = items;
+
+    arrangement::ArrangePolygons fixed;
+    imex.add_keep_outs(fixed);
+    imex.finish(items, before, fixed, params);
+    CHECK_FALSE(job_failed);
+    for (size_t i = 0; i < items.size(); ++i) {
+        CHECK(items[i].bed_idx == 0);
+        CHECK(items[i].itemid == expected[i].itemid);
+        CHECK(items[i].translation == expected[i].translation);
+    }
 }

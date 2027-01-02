@@ -8,6 +8,8 @@
 #include "libslic3r/IMEXArrange.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/ShapeAwareArrange.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 
 #include "slic3r/GUI/PartPlate.hpp"
@@ -175,14 +177,7 @@ static double arranged_object_gap(const arrangement::ArrangeParams& params, cons
     return unscale<double>(std::min_element(selected_copy.begin(), selected_copy.end(), by_inflation)->inflation);
 }
 
-// Orca: a prime tower compacted by "No sparse layers" stays low, so the toolhead comes down beside it
-// at every tool change. The objects in placed have to keep from it the clearance
-// compacted_tower_arrange_clearance() gives, as they do from one another when printing by object, so
-// the arranger is given the tower grown by that much, less the gap it keeps around those objects
-// anyway. params.compacted_tower says whether the tower is compacted at all; once grown,
-// params.compacted_tower_growth holds by how much (scaled) the polygon now reaches past the tower's
-// own zone, which the arranger needs to find the tower's Y span again.
-static void grow_compacted_wipe_tower(arrangement::ArrangePolygon& ap, arrangement::ArrangeParams& params, const ArrangePolygons& placed)
+void grow_compacted_wipe_tower(arrangement::ArrangePolygon& ap, arrangement::ArrangeParams& params, const ArrangePolygons& placed)
 {
     if (!params.compacted_tower || ap.poly.contour.points.empty())
         return;
@@ -287,6 +282,7 @@ void ArrangeJob::clear_input()
     m_unselected.clear();
     m_unprintable.clear();
     m_locked.clear();
+    m_home.clear();
     m_unarranged.clear();
     m_uncompatible_plates.clear();
     m_selected.reserve(count + 1 /* for optional wti */);
@@ -303,6 +299,9 @@ ArrangePolygon ArrangeJob::prepare_arrange_polygon(void *model_instance, const P
     ArrangePolygon polygon = get_instance_arrange_poly(instance, config);
     if (mapping_plate != nullptr)
         set_arrange_polygon_bed_exclusion_extruders(polygon, *instance->get_object(), *mapping_plate, config);
+    // Read the meshes here on the UI thread; process() builds the footprints from them.
+    if (arrangement::shape_aware::enabled(params))
+        polygon.footprint_source = arrangement::capture_footprint_source(*instance, config);
     return polygon;
 }
 
@@ -426,6 +425,12 @@ void ArrangeJob::prepare_all() {
                 ArrangePolygons& cont = mo->instances[i]->printable ? m_selected :m_unprintable;
 
                 ap.itemid = cont.size();
+                if (&cont == &m_selected && arrangement::shape_aware::enabled(params)) {
+                    ArrangePolygon home = ap;
+                    plate_list.preprocess_arrange_polygon(oidx, i, home, false);
+                    if (home.bed_idx != PartPlateList::MAX_PLATES_COUNT)
+                        m_home.emplace(ap.itemid, std::move(home));
+                }
                 cont.emplace_back(std::move(ap));
             }
             else
@@ -622,6 +627,15 @@ void ArrangeJob::prepare_partplate() {
             if (!locked)
             {
                 ap.itemid = cont.size();
+                if (&cont == &m_selected && arrangement::shape_aware::enabled(params)) {
+                    // The current plate is bed 0 of this arrange.
+                    ArrangePolygon home = ap;
+                    const int      cols = std::max(1, plate_list.get_plate_cols());
+                    home.translation(X) -= scaled<double>(plate_list.plate_stride_x() * (current_plate_index % cols));
+                    home.translation(Y) += scaled<double>(plate_list.plate_stride_y() * (current_plate_index / cols));
+                    home.bed_idx = 0;
+                    m_home.emplace(ap.itemid, std::move(home));
+                }
                 cont.emplace_back(std::move(ap));
             }
             else
@@ -653,18 +667,9 @@ void ArrangeJob::prepare_partplate() {
 // PartPlate's IMEX cache; see the members' declaration for why that matters. The beds are the
 // arranger's: arranging one plate packs into bed 0, and arranging all of them numbers the beds
 // over the unlocked plates, as postprocess_bed_index_for_selected() maps them back.
-void ArrangeJob::prepare_imex_zones()
+ImexArrangeInput capture_imex_zones(const std::vector<PartPlate *> &plates, bool adds_plates)
 {
-    m_imex = {};
-    PartPlateList& plate_list = m_plater->get_partplate_list();
-    std::vector<PartPlate*> plates;
-    if (only_on_partplate)
-        plates.push_back(plate_list.get_curr_plate());
-    else
-        for (int i = 0; i < plate_list.get_plate_count(); ++i)
-            if (!plate_list.get_plate(i)->is_locked())
-                plates.push_back(plate_list.get_plate(i));
-
+    ImexArrangeInput input;
     for (PartPlate* plate : plates) {
         std::optional<ImexArrangeZones> zones;
         if (const std::optional<BoundingBoxf> pz = plate ? plate->imex_primary_zone() : std::nullopt) {
@@ -673,10 +678,24 @@ void ArrangeJob::prepare_imex_zones()
             for (const BoundingBoxf3& strip : plate->imex_collision_zones())
                 zones->collision_zones.emplace_back(Vec2d(strip.min.head<2>() - o), Vec2d(strip.max.head<2>() - o));
         }
-        m_imex.beds.push_back(std::move(zones));
+        input.beds.push_back(std::move(zones));
     }
-    m_imex.adds_plates = !only_on_partplate;
-    m_imex.read_config(wxGetApp().preset_bundle->full_config());
+    input.adds_plates = adds_plates;
+    input.read_config(wxGetApp().preset_bundle->full_config());
+    return input;
+}
+
+void ArrangeJob::prepare_imex_zones()
+{
+    PartPlateList& plate_list = m_plater->get_partplate_list();
+    std::vector<PartPlate*> plates;
+    if (only_on_partplate)
+        plates.push_back(plate_list.get_curr_plate());
+    else
+        for (int i = 0; i < plate_list.get_plate_count(); ++i)
+            if (!plate_list.get_plate(i)->is_locked())
+                plates.push_back(plate_list.get_plate(i));
+    m_imex = capture_imex_zones(plates, !only_on_partplate);
 }
 
 //BBS: add partplate logic
@@ -687,6 +706,8 @@ void ArrangeJob::prepare()
     m_plater->get_notification_manager()->bbl_close_plateinfo_notification();
 
     params = init_arrange_params(m_plater);
+    // Printing by object or on a belt, everything below runs as with the option off; the setting stays.
+    params.shape_aware = arrangement::shape_aware::enabled(params);
 
     //BBS update extruder params and speed table before arranging
     const Slic3r::DynamicPrintConfig& config = wxGetApp().preset_bundle->full_config();
@@ -786,12 +807,35 @@ void ArrangeJob::process(Ctl &ctl)
 
     update_arrange_items(m_selected, m_unselected, m_plater->config(), params);
 
+    // Shape-aware arrangement: build the footprints captured in prepare(), off the UI thread. Any
+    // failure arranges by convex hulls as before.
+    if (params.shape_aware) {
+        const auto canceled = [&ctl]() { return ctl.was_canceled(); };
+        try {
+            if (!arrangement::build_footprints(m_selected, canceled) || !arrangement::build_footprints(m_unselected, canceled))
+                params.shape_aware = false;
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "arrange: shape-aware footprints failed, arranging by convex hulls: " << e.what();
+            params.shape_aware = false;
+        }
+    }
+
     Points      bedpts = get_shrink_bedpts(m_plater->config(),params);
 
     // Keep the parts on IDEX/IQEX plates in their primary zones; see ImexArranger.
     const ImexArranger imex(m_imex, params, bedpts);
     bedpts = imex.bed_shape();
     imex.add_keep_outs(m_unselected);
+
+    // The bed as the convex hull arranger takes it, should shape-aware arrangement have to give up.
+    // Without room on the bed arrange() refuses it, and nothing is left to give up on.
+    Points legacy_bedpts;
+    if (params.shape_aware && arrangement::shape_aware::has_room(arrangement::shape_aware::classify_bed(bedpts), params,
+                                                                 arrangement::shape_aware::defers_bed_shrink(bedpts, params))) {
+        arrangement::ArrangeParams legacy = params;
+        legacy.shape_aware                = false;
+        legacy_bedpts = ImexArranger(m_imex, legacy, get_shrink_bedpts(m_plater->config(), legacy)).bed_shape();
+    }
 
     bool   enable_wrapping = global_config.option<ConfigOptionBool>("enable_wrapping_detection")->value;
     partplate_list.preprocess_exclude_areas(params.excluded_regions, global_config, enable_wrapping, 1, scale_(1));
@@ -818,10 +862,31 @@ void ArrangeJob::process(Ctl &ctl)
             <<", bbox:"<<get_extents(item.poly).min.transpose()<<","<<get_extents(item.poly).max.transpose();
     }
 
-    const ArrangePolygons before = imex.active() ? m_selected : ArrangePolygons();
+    const ArrangePolygons before = imex.active() || params.shape_aware ? m_selected : ArrangePolygons();
+    // Where each selected item sat, with the inflation and footprint it is arranged with now.
+    std::vector<std::optional<ArrangePolygon>> homes;
+    if (params.shape_aware)
+        for (const ArrangePolygon &ap : m_selected) {
+            const auto it = m_home.find(ap.itemid);
+            std::optional<ArrangePolygon> home;
+            if (it != m_home.end()) {
+                home              = it->second;
+                home->inflation   = ap.inflation;
+                home->footprint   = ap.footprint;
+                home->has_support = ap.has_support;
+            }
+            homes.push_back(std::move(home));
+        }
+    m_failed          = false;
+    params.on_failure = [this](const std::string &) { m_failed = true; };
+    // One deadline for everything below: this arrange, the IMEX passes and the settlement.
+    if (params.shape_aware)
+        params.deadline = arrangement::shape_aware::job_deadline();
     arrangement::arrange(m_selected, m_unselected, bedpts, params);
-    if (!ctl.was_canceled())
+    if (!ctl.was_canceled() && !m_failed)
         imex.finish(m_selected, before, m_unselected, params);
+    if (params.shape_aware && !ctl.was_canceled() && !m_failed)
+        settle(homes, before, bedpts, legacy_bedpts, imex);
 
     // sort by item id
     std::sort(m_selected.begin(), m_selected.end(), [](auto a, auto b) {return a.itemid < b.itemid; });
@@ -849,7 +914,103 @@ void ArrangeJob::process(Ctl &ctl)
     // finalize just here.
     ctl.update_status(100,
         ctl.was_canceled() ? _u8L("Arranging canceled.") :
+        m_failed ? _u8L("Arranging failed: no valid layout was found, so the objects stay where they were.") :
         we_have_unpackable_items ? _u8L("Arranging complete, but some items were not able to be arranged. Reduce spacing and try again.") : _u8L("Arranging done."));
+}
+
+// PartPlateList::postprocess_arrange_polygon() leaves an item that could not be arranged where the
+// user had it, which a shape-aware layout knows nothing about, and the IMEX passes move items after
+// their layout was checked. So every layout is checked whole here, on the bed it was made for, around
+// the fixed items and the ones left where they were: the one found, then one arranged again around
+// those items, then one by convex hulls as before. When none passes, nothing moves.
+void ArrangeJob::settle(const std::vector<std::optional<ArrangePolygon>> &homes, const ArrangePolygons &before, const Points &bedpts,
+                        const Points &legacy_bedpts, const ImexArranger &imex)
+{
+    const auto canceled = [this]() { return params.stopcondition && params.stopcondition(); };
+    // What stays put around `layout`: the fixed items, and the items it leaves unarranged at home.
+    auto scene = [&](const ArrangePolygons &layout) {
+        ArrangePolygons fixed = m_unselected;
+        for (size_t i = 0; i < layout.size(); ++i)
+            if (!layout[i].is_arranged() && homes[i])
+                fixed.push_back(*homes[i]);
+        return fixed;
+    };
+    auto settled = [&](const ArrangePolygons &layout) {
+        try {
+            const std::vector<std::string> violations =
+                arrangement::shape_aware::verify(layout, scene(layout), bedpts, params,
+                                                 arrangement::shape_aware::defers_bed_shrink(bedpts, params));
+            for (const std::string &v : violations)
+                BOOST_LOG_TRIVIAL(warning) << "arrange: layout rejected: " << v;
+            return violations.empty();
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << "arrange: checking the layout failed: " << e.what();
+        }
+        return false;
+    };
+    // Placement order for the items arranged, then the others, without gaps.
+    auto renumber = [](ArrangePolygons &layout) {
+        std::vector<size_t> order(layout.size());
+        std::iota(order.begin(), order.end(), size_t(0));
+        std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+            const bool aa = layout[a].is_arranged(), ab = layout[b].is_arranged();
+            if (aa != ab)
+                return aa;
+            return layout[a].itemid < layout[b].itemid;
+        });
+        int id = 0;
+        for (size_t i : order)
+            layout[i].itemid = id++;
+    };
+    if (settled(m_selected)) {
+        renumber(m_selected);
+        return;
+    }
+
+    // Again, around the items left where they were.
+    {
+        ArrangePolygons     again;
+        std::vector<size_t> where;
+        for (size_t i = 0; i < m_selected.size(); ++i)
+            if (m_selected[i].is_arranged()) {
+                again.push_back(before[i]);
+                where.push_back(i);
+            }
+        arrangement::ArrangeParams p = params;
+        bool                       failed = false;
+        p.on_failure                      = [&failed](const std::string &) { failed = true; };
+        arrangement::arrange(again, scene(m_selected), bedpts, p);
+        if (canceled())
+            return;
+        ArrangePolygons candidate = m_selected;
+        for (size_t k = 0; k < again.size(); ++k)
+            candidate[where[k]] = again[k];
+        if (!failed && std::all_of(again.begin(), again.end(), [](const ArrangePolygon &ap) { return ap.is_arranged(); }) && settled(candidate)) {
+            m_selected = std::move(candidate);
+            renumber(m_selected);
+            return;
+        }
+    }
+
+    // By convex hulls, as before shape-aware arrangement.
+    BOOST_LOG_TRIVIAL(warning) << "arrange: no shape-aware layout passed the check, arranging by convex hulls";
+    arrangement::ArrangeParams legacy = params;
+    legacy.shape_aware                = false;
+    legacy.on_failure                 = {};
+    ArrangePolygons candidate         = before;
+    arrangement::arrange(candidate, m_unselected, legacy_bedpts, legacy);
+    if (!canceled())
+        imex.finish(candidate, before, m_unselected, legacy);
+    if (canceled())
+        return;
+    if (settled(candidate)) {
+        m_selected = std::move(candidate);
+        renumber(m_selected);
+        return;
+    }
+    BOOST_LOG_TRIVIAL(error) << "arrange: no layout passed the check; nothing moves";
+    m_selected = before;
+    m_failed   = true;
 }
 
 ArrangeJob::ArrangeJob() : m_plater{wxGetApp().plater()} { }
@@ -865,6 +1026,16 @@ static std::string concat_strings(const std::set<std::string> &strings,
 }
 
 void ArrangeJob::finalize(bool canceled, std::exception_ptr &eptr) {
+    // On every way out, canceled and failed too: release the plates prepare_all() locked and let the
+    // next arrange start.
+    ScopeGuard cleanup([this] {
+        PartPlateList &plate_list = m_plater->get_partplate_list();
+        for (int i : m_uncompatible_plates)
+            if (PartPlate *plate = plate_list.get_plate(i))
+                plate->lock(false);
+        m_uncompatible_plates.clear();
+        m_plater->m_arrange_running.store(false);
+    });
     try {
         if (eptr)
             std::rethrow_exception(eptr);
@@ -882,8 +1053,8 @@ void ArrangeJob::finalize(bool canceled, std::exception_ptr &eptr) {
     // Nothing could be placed: leave the plates and the instances exactly as they were.
     // Rebuilding the plates would only re-home the instances by their bounds, which moves
     // a too large item to whichever plate it happens to reach over.
-    const bool nothing_arranged = !m_selected.empty() &&
-        std::all_of(m_selected.begin(), m_selected.end(), [](const ArrangePolygon &ap) { return !ap.is_arranged(); });
+    const bool nothing_arranged = m_failed || (!m_selected.empty() &&
+        std::all_of(m_selected.begin(), m_selected.end(), [](const ArrangePolygon &ap) { return !ap.is_arranged(); }));
     if (nothing_arranged) {
         m_plater->get_notification_manager()->close_notification_of_type(NotificationType::ArrangeOngoing);
         m_plater->m_arrange_running.store(false);
@@ -1001,6 +1172,7 @@ void ArrangeJob::finalize(bool canceled, std::exception_ptr &eptr) {
     // unlock the plates we just locked
     for (int i : m_uncompatible_plates)
         plate_list.get_plate(i)->lock(false);
+    m_uncompatible_plates.clear();
 
     // BBS: update slice context and gcode result.
     m_plater->update_slicing_context_to_current_partplate();
@@ -1053,6 +1225,7 @@ arrangement::ArrangeParams init_arrange_params(Plater *p)
     params.object_skirt_offset                 = object_skirt_offset;
     params.printable_height                    = print_config.printable_height.value;
     params.allow_rotations                     = settings.enable_rotation;
+    params.shape_aware                         = settings.shape_aware;
     params.nozzle_height                       = print_config.nozzle_height.value;
     params.align_center                        = print_config.best_object_pos.value;
     params.allow_multi_materials_on_same_plate = settings.allow_multi_materials_on_same_plate;

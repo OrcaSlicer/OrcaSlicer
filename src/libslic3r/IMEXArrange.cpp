@@ -172,6 +172,9 @@ void ImexArranger::finish(arrangement::ArrangePolygons&       items,
 
     arrangement::ArrangeParams one_plate = params;
     one_plate.progressind                = {};
+    // A pass that finds no valid layout keeps the first one; the job has not failed.
+    bool failed          = false;
+    one_plate.on_failure = [&failed](const std::string&) { failed = true; };
     for (const Bed& b : m_beds) {
         const std::optional<BoundingBox> room = room_in(b.zones.primary_zone);
         std::vector<size_t>              on_bed;
@@ -192,19 +195,26 @@ void ImexArranger::finish(arrangement::ArrangePolygons&       items,
                 bed_fixed.push_back(ap);
                 bed_fixed.back().bed_idx = 0;
             }
+        failed = false;
         arrangement::arrange(parts, bed_fixed, room->polygon().points, one_plate);
         // A canceled pass leaves parts it never reached on bed 0 with their old ids.
         if (one_plate.stopcondition && one_plate.stopcondition())
             return;
 
-        // Keep the first layout when this one does not fit.
-        if (!std::all_of(parts.begin(), parts.end(), [&](const arrangement::ArrangePolygon& part) {
+        // Keep the first layout when this one failed or does not fit.
+        if (failed || !std::all_of(parts.begin(), parts.end(), [&](const arrangement::ArrangePolygon& part) {
                 return part.bed_idx == 0 && !crosses_keep_out(part, b.bed_idx);
             }))
             continue;
 
         // By-object printing follows the packing order, which this pass numbered 0..n-1: carry
-        // it over onto the ids the first pass gave these parts.
+        // it over onto the ids the first pass gave these parts. Without such a numbering the first
+        // layout stays.
+        std::vector<char> numbered(parts.size(), 0);
+        if (!std::all_of(parts.begin(), parts.end(), [&numbered](const arrangement::ArrangePolygon& part) {
+                return part.itemid >= 0 && size_t(part.itemid) < numbered.size() && numbered[part.itemid]++ == 0;
+            }))
+            continue;
         std::vector<int> ids;
         for (size_t i : on_bed)
             ids.push_back(items[i].itemid);

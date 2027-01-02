@@ -250,20 +250,42 @@ TEST_CASE("arrange options follow the Arrange options panel's rules", "[Mcp][Sce
     settings.allow_multi_materials_on_same_plate = false;
 
     // What is not given keeps its value.
-    CHECK(Mcp::apply_arrange_args(settings, {{"spacing", 10}}).empty());
+    CHECK(Mcp::apply_arrange_args(settings, {{"spacing", 10}}, false, false).empty());
     CHECK(settings.distance == 10.f);
     CHECK(settings.align_to_y_axis);
     CHECK_FALSE(settings.allow_multi_materials_on_same_plate);
-    Mcp::apply_arrange_args(settings, {{"spacing", -1}});
+    Mcp::apply_arrange_args(settings, {{"spacing", -1}}, false, false);
     CHECK(settings.distance == 0.f);
 
     // Rotation turns Align to Y axis off, and an align_y asked for meanwhile is reported, not applied.
-    CHECK(Mcp::apply_arrange_args(settings, {{"rotate", true}}).empty());
+    CHECK(Mcp::apply_arrange_args(settings, {{"rotate", true}}, false, false).empty());
     CHECK_FALSE(settings.align_to_y_axis);
-    CHECK_FALSE(Mcp::apply_arrange_args(settings, {{"align_y", true}}).empty());
+    CHECK_FALSE(Mcp::apply_arrange_args(settings, {{"align_y", true}}, false, false).empty());
     CHECK_FALSE(settings.align_to_y_axis);
-    CHECK(Mcp::apply_arrange_args(settings, {{"rotate", false}, {"align_y", true}, {"multi_material", true}, {"spacing", 0.3}}).empty());
-    CHECK(Mcp::arrange_settings_json(settings) == json{{"spacing", 0.3}, {"rotate", false}, {"align_y", true}, {"multi_material", true}});
+    CHECK(Mcp::apply_arrange_args(settings, {{"rotate", false}, {"align_y", true}, {"multi_material", true}, {"spacing", 0.3}}, false, false).empty());
+    CHECK(Mcp::arrange_settings_json(settings) ==
+          json{{"spacing", 0.3}, {"rotate", false}, {"align_y", true}, {"multi_material", true}, {"shape_aware", false}});
+
+    // Shape-aware arrangement is off unless asked for, and stays as set.
+    CHECK(Mcp::apply_arrange_args(settings, {{"shape_aware", true}}, false, false).empty());
+    CHECK(settings.shape_aware);
+    CHECK(Mcp::apply_arrange_args(settings, {{"spacing", 1}}, false, false).empty());
+    CHECK(Mcp::arrange_settings_json(settings)["shape_aware"] == true);
+    CHECK_FALSE(GLCanvas3D::ArrangeSettings{}.shape_aware);
+
+    // Where it does not apply it stays set and the note says so: by the sequence of the plate arranged, not by the
+    // project's, which the settings are for.
+    GLCanvas3D::ArrangeSettings by_object;
+    by_object.is_seq_print = true;
+    CHECK(Mcp::apply_arrange_args(by_object, {{"shape_aware", true}}, false, false).empty());
+    CHECK(Mcp::apply_arrange_args(settings, {{"shape_aware", true}}, true, false).find("printing by object") != std::string::npos);
+    CHECK(settings.shape_aware);
+    CHECK(Mcp::apply_arrange_args(settings, {{"shape_aware", true}}, false, true).find("belt printer") != std::string::npos);
+    CHECK(Mcp::apply_arrange_args(settings, {{"shape_aware", false}}, true, true).empty());
+    // Both notes are given.
+    const std::string both = Mcp::apply_arrange_args(settings, {{"rotate", true}, {"align_y", true}, {"shape_aware", true}}, true, false);
+    CHECK(both.find("align_y") != std::string::npos);
+    CHECK(both.find("shape_aware") != std::string::npos);
 }
 
 namespace {

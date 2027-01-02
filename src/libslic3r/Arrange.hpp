@@ -8,11 +8,15 @@
 #include "Print.hpp"
 #include <cmath>
 #include "libslic3r.h"
+#include <chrono>
+#include <cstddef>
 #include <vector>
 #include <string>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <ostream>
+#include <utility>
 
 #define BED_SHRINK_SEQ_PRINT 5
 
@@ -41,6 +45,20 @@ struct InfiniteBed {
     explicit InfiniteBed(const Point &p = {0, 0}): center{p} {}
 };
 
+/// The true 2D silhouette of an item for shape-aware arrangement: the union of the XY projections
+/// of its model parts in the frame of ModelInstance::get_arrange_polygon() (instance XY offset and
+/// Z rotation removed, Z offset, tilt, scale and mirror kept, pivot at the frame origin), grown
+/// outward a little so it always contains the real silhouette. Shared and never modified once built.
+struct ArrangeFootprint {
+    ExPolygons                                 shape;        // at rotation 0
+    bool                                       rigid = true; // shape at theta is shape rotated by theta
+    std::vector<std::pair<double, ExPolygons>> posed;        // exact shapes at absolute angles, when not rigid
+    size_t                                     key   = 0;    // equal keys mean identical items
+};
+
+// What a footprint is built from, captured where the Model may be read (see ShapeAwareArrange.hpp).
+struct ArrangeFootprintSource;
+
 /// A logical bed representing an object not being arranged. Either the arrange
 /// has not yet successfully run on this ArrangePolygon or it could not fit the
 /// object due to overly large size or invalid geometry.
@@ -68,6 +86,10 @@ struct ArrangePolygon {
     bool      is_extrusion_cali_object{ false };
     bool      is_wipe_tower{ false };
     bool      has_tree_support{false};
+    // Orca: whether supports or a raft reach past the object's outline (enable_support,
+    // enforce_support_layers or raft_layers), so shape-aware arrangement keeps its convex hull apart
+    // from its neighbours, as Print::validate() checks it.
+    bool      has_support{false};
     //BBS: add row/col for sudoku-style layout
     int       row{0};
     int       col{0};
@@ -94,6 +116,11 @@ struct ArrangePolygon {
     int       bed_exclusion_extruder_id{ -1 };
     double    brim_width{ 0 };     // brim width
     std::string name;
+
+    // Shape-aware arrangement only: the item's true silhouette, or where to build it from. Without a
+    // footprint the shape-aware arranger nests `poly` as it is.
+    std::shared_ptr<const ArrangeFootprint>       footprint;
+    std::shared_ptr<const ArrangeFootprintSource> footprint_source;
 
     // If empty, any rotation is allowed (currently unsupported)
     // If only a zero is there, no rotation is allowed
@@ -171,6 +198,15 @@ struct ArrangeParams {
     int   belt_axis       = 1;   // 0 = X, 1 = Y
     bool  belt_reversed   = false;
     float belt_tilt_slope = 1.f; // cot(belt tilt angle), 0 when the belt is not tilted
+    // Nest items by their true silhouettes (concavities and holes) instead of their convex hulls.
+    // Applies to by-layer printing on a box, round or polygonal bed; everything else arranges as before.
+    bool  shape_aware     = false;
+    // Shape-aware arrangement only: when the search has to end, for a job of several arranges to share.
+    // Each one gets shape_aware::job_deadline() when not set.
+    std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
+    // Shape-aware arrangement only: told why when no layout passed the exact check, the items then
+    // being left where they were.
+    std::function<void(const std::string &)> on_failure;
 
     ArrangePolygons excluded_regions;   // regions cant't be used
     ArrangePolygons nonprefered_regions; // regions can be used but not prefered
@@ -207,6 +243,7 @@ struct ArrangeParams {
         ret += "\"clearance_radius\":" + std::to_string(clearance_radius) + ",";
         ret += "\"compacted_tower_growth\":" + std::to_string(compacted_tower_growth) + ",";
         ret += "\"printable_height\":" + std::to_string(printable_height) + ",";
+        ret += "\"shape_aware\":" + std::to_string(shape_aware) + "}";
         return ret;
     }
 
@@ -231,6 +268,10 @@ void update_selected_items_axis_align(ArrangePolygons& selected, const DynamicPr
 
 bool has_bed_exclusion_regions(const ArrangePolygons& polygons);
 bool bed_exclusion_applies(const ArrangePolygon& item, const ArrangePolygon& fixed_item);
+
+// Whether the bed fills its bounding box, so the convex hull arranger packs it as a box and the item
+// inflation may grow it.
+bool is_box_bed(const Points &bed);
 
 Points get_shrink_bedpts(const DynamicPrintConfig* print_cfg, const ArrangeParams& params);
 

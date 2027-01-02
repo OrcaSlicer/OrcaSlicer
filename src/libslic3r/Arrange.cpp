@@ -33,6 +33,11 @@
 #include <numeric>
 
 #include <boost/geometry/index/rtree.hpp>
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <tbb/parallel_invoke.h>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <tuple>
@@ -47,6 +52,7 @@
 #include <boost/multiprecision/integer.hpp>
 #include <boost/rational.hpp>
 #include "MultiMaterialSegmentation.hpp"
+#include "ShapeAwareArrange.hpp"
 
 namespace libnest2d {
 #if !defined(_MSC_VER) && defined(__SIZEOF_INT128__) && !defined(__APPLE__)
@@ -200,8 +206,7 @@ static Point cap_to_room(ArrangePolygon &ap, const ItemSizes &item, const Point 
     return size;
 }
 
-// Whether the bed fills its bounding box, so the nester packs it as a box.
-static bool is_box_bed(const Points &bed)
+bool is_box_bed(const Points &bed)
 {
     const BoundingBox bb(bed);
     return 1.0 - std::abs(Polygon::area(bed)) / (double(bb.size().x()) * double(bb.size().y())) < 1e-3;
@@ -451,11 +456,9 @@ void update_selected_items_axis_align(ArrangePolygons& selected, const DynamicPr
     }
 }
 
-//it will bed accurate after call update_params
-Points get_shrink_bedpts(const DynamicPrintConfig* print_cfg, const ArrangeParams& params)
+// Moves every bed point toward the center by the bed margin, axis by axis. Exact for a box only.
+static Points shrink_bed_points(Points bedpts, const ArrangeParams& params)
 {
-    Points bedpts = get_bed_shape(*print_cfg);
-    // shrink bed by moving to center by dist
     auto shrinkFun = [](Points& bedpts, double dist, int direction) {
 #define SGN(x) ((x) >= 0 ? 1 : -1)
         Point center = Polygon(bedpts).bounding_box().center();
@@ -464,6 +467,20 @@ Points get_shrink_bedpts(const DynamicPrintConfig* print_cfg, const ArrangeParam
     shrinkFun(bedpts, scaled(params.bed_shrink_x), 0);
     shrinkFun(bedpts, scaled(params.bed_shrink_y), 1);
     return bedpts;
+}
+
+//it will bed accurate after call update_params
+Points get_shrink_bedpts(const DynamicPrintConfig* print_cfg, const ArrangeParams& params)
+{
+    Points bedpts = get_bed_shape(*print_cfg);
+    // The shape-aware arranger applies the margin of a round or polygonal bed itself, with true geometry.
+    if (shape_aware::defers_bed_shrink(bedpts, params))
+        return bedpts;
+    // Moved past each other, the sides of a box would make one again. Given no size instead, the bed is
+    // refused by the shape-aware arranger.
+    if (shape_aware::enabled(params) && !shape_aware::has_room(shape_aware::classify_bed(bedpts), params, true))
+        return Points(bedpts.size(), BoundingBox(bedpts).center());
+    return shrink_bed_points(std::move(bedpts), params);
 }
 
 // Fill in the placer algorithm configuration with values carefully chosen for
@@ -1095,20 +1112,28 @@ public:
 
         if (stopcond) m_pck.stopCondition(stopcond);
 
+        // Orca: a strict lexicographic order, as std::sort needs: priority, bed temperature, then by
+        // object the height and areas within 20% of each other (by logarithmic bucket), the whole
+        // extruder list, the area, and the caller's item id.
         m_pconf.sortfunc= [&params](Item& i1, Item& i2) {
-            int p1 = i1.priority(), p2 = i2.priority();
-            if (p1 != p2)
-                return p1 > p2;
+            if (i1.priority() != i2.priority())
+                return i1.priority() > i2.priority();
+            if (i1.bed_temp != i2.bed_temp)
+                return i1.bed_temp > i2.bed_temp;
+            const double a1 = i1.area(), a2 = i2.area();
             if (params.is_seq_print) {
-                return i1.bed_temp != i2.bed_temp                ? (i1.bed_temp > i2.bed_temp) :
-                       i1.height != i2.height                    ? (i1.height < i2.height) :
-                       std::abs(i1.area() / i2.area() - 1) > 0.2 ? (i1.area() > i2.area()) :
-                                                                   i1.extrude_ids.front() < i2.extrude_ids.front();
+                if (i1.height != i2.height)
+                    return i1.height < i2.height;
+                auto bucket = [](double a) { return a > 0. && std::isfinite(a) ? std::floor(std::log(a) / std::log(1.2)) : -1e300; };
+                const double b1 = bucket(a1), b2 = bucket(a2);
+                if (b1 != b2)
+                    return b1 > b2;
             }
-            else {
-                return i1.bed_temp != i2.bed_temp ? (i1.bed_temp > i2.bed_temp) :
-                    (i1.extrude_ids != i2.extrude_ids ? (i1.extrude_ids.front() < i2.extrude_ids.front()) : (i1.area() > i2.area()));
-            }
+            if (i1.extrude_ids != i2.extrude_ids)
+                return i1.extrude_ids < i2.extrude_ids;
+            if (a1 != a2)
+                return a1 > a2;
+            return i1.itemId() < i2.itemId();
         };
 
         m_pck.configure(m_pconf);
@@ -1357,8 +1382,8 @@ static CircleBed to_circle(const Point &center, const Points& points) {
     return ret;
 }
 
-// Create Item from Arrangeable
-static void process_arrangeable(const ArrangePolygon &arrpoly,
+// Create Item from Arrangeable. Returns false, adding nothing, for a polygon of fewer than 3 points.
+static bool process_arrangeable(const ArrangePolygon &arrpoly,
                                 std::vector<Item> &   outp)
 {
     Polygon        p        = arrpoly.poly.contour;
@@ -1368,7 +1393,7 @@ static void process_arrangeable(const ArrangePolygon &arrpoly,
     if (p.is_counter_clockwise()) p.reverse();
 
     if (p.size() < 3)
-        return;
+        return false;
 
     outp.emplace_back(std::move(p));
     Item& item = outp.back();
@@ -1394,6 +1419,7 @@ static void process_arrangeable(const ArrangePolygon &arrpoly,
     item.vitrify_temp = arrpoly.vitrify_temp;
     item.inflation(arrpoly.inflation);
     item.filament_temp_type = arrpoly.filament_temp_type;
+    return true;
 }
 
 template<class Fn> auto call_with_bed(const Points &bed, Fn &&fn)
@@ -1415,28 +1441,25 @@ template<class Fn> auto call_with_bed(const Points &bed, Fn &&fn)
     }
 }
 
-template<>
-void arrange(ArrangePolygons &      items,
-             const ArrangePolygons &excludes,
-             const Points &         bed,
-             const ArrangeParams &  params)
-{
-    call_with_bed(bed, [&](const auto &bin) {
-        arrange(items, excludes, bin, params);
-    });
-}
-
+// The convex hull arranger.
 template<class BedT>
-void arrange(ArrangePolygons &      arrangables,
-             const ArrangePolygons &excludes,
-             const BedT &           bed,
-             const ArrangeParams &  params)
+static void arrange_legacy(ArrangePolygons &      arrangables,
+                           const ArrangePolygons &excludes,
+                           const BedT &           bed,
+                           const ArrangeParams &  params)
 {
     std::vector<Item> items, fixeditems;
     items.reserve(arrangables.size());
 
-    for (ArrangePolygon &arrangeable : arrangables)
-        process_arrangeable(arrangeable, items);
+    // The input index of every item, since degenerate polygons are left out.
+    std::vector<size_t> source;
+    source.reserve(arrangables.size());
+    for (size_t i = 0; i < arrangables.size(); ++i) {
+        if (process_arrangeable(arrangables[i], items))
+            source.push_back(i);
+        else
+            arrangables[i].bed_idx = UNARRANGED;
+    }
 
     for (const ArrangePolygon &fixed: excludes)
         process_arrangeable(fixed, fixeditems);
@@ -1446,12 +1469,210 @@ void arrange(ArrangePolygons &      arrangables,
     _arrange(items, fixeditems, to_nestbin(bed), params, params.progressind, params.stopcondition);
 
     for(size_t i = 0; i < items.size(); ++i) {
+        ArrangePolygon &out = arrangables[source[i]];
         Point tr = items[i].translation();
-        arrangables[i].translation = {coord_t(tr.x()), coord_t(tr.y())};
-        arrangables[i].rotation    = items[i].rotation();
-        arrangables[i].bed_idx     = items[i].binId();
-        arrangables[i].itemid      = items[i].itemId();  // arrange order is useful for sequential printing
+        out.translation = {coord_t(tr.x()), coord_t(tr.y())};
+        out.rotation    = items[i].rotation();
+        out.bed_idx     = items[i].binId();
+        out.itemid      = items[i].itemId();  // arrange order is useful for sequential printing
     }
+}
+
+static int unarranged_count(const ArrangePolygons &items)
+{
+    return int(std::count_if(items.begin(), items.end(), [](const ArrangePolygon &ap) { return ap.bed_idx < 0; }));
+}
+
+static int plates_used(const ArrangePolygons &items)
+{
+    int last = -1;
+    for (const ArrangePolygon &ap : items)
+        last = std::max(last, ap.bed_idx);
+    return last + 1;
+}
+
+// Area placed per plate, negated, so that the smaller vector has its earlier plates fuller.
+static std::vector<int64_t> plate_fill(const ArrangePolygons &items)
+{
+    std::vector<int64_t> fill(size_t(std::max(0, plates_used(items))), 0);
+    for (const ArrangePolygon &ap : items)
+        if (ap.bed_idx >= 0) {
+            double area = 0.;
+            if (ap.footprint && !ap.footprint->shape.empty())
+                for (const ExPolygon &e : ap.footprint->shape)
+                    area += std::abs(e.area());
+            else
+                area = std::abs(ap.poly.area());
+            fill[size_t(ap.bed_idx)] -= int64_t(std::llround(area * SCALING_FACTOR * SCALING_FACTOR));
+        }
+    return fill;
+}
+
+using LegacyArrange = std::function<void(ArrangePolygons &, const ArrangeParams &)>;
+
+// Runs the shape-aware arranger and, beside it, the convex hull arranger as the incumbent to beat,
+// both against one deadline, params.deadline when the job has one. Each layout that finished is
+// certified on its own by shape_aware::verify() against the scene as given; of those, the shape-aware
+// one is kept unless the incumbent places more items, uses fewer plates or fills the earlier plates
+// more. A layout cut short by the deadline, failed or rejected never reaches the items. Out of time
+// with neither, the convex hull arranger runs again until done or canceled, as with shape-aware
+// arrangement off. When no layout passes, or the user canceled, the items stay as they were, and
+// params.on_failure is told why.
+static void arrange_shape_aware(ArrangePolygons &items, const ArrangePolygons &excludes, const shape_aware::BedShape &bed,
+                                const ArrangeParams &params, bool deferred, const LegacyArrange &legacy)
+{
+    using Clock         = std::chrono::steady_clock;
+    const auto deadline = params.deadline == Clock::time_point::max() ? shape_aware::job_deadline() : params.deadline;
+    auto canceled = [&params]() { return params.stopcondition && params.stopcondition(); };
+    auto fail     = [&params](const std::string &why) {
+        BOOST_LOG_TRIVIAL(error) << "shape-aware arrange: " << why << "; the objects stay where they were";
+        if (params.on_failure)
+            params.on_failure(why);
+    };
+    if (!shape_aware::has_room(bed, params, deferred)) {
+        fail("the bed has no room left");
+        return;
+    }
+    // Runs a step of one candidate: what fails in it never touches the other one.
+    auto guarded = [](const char *what, const std::function<bool()> &step) {
+        try {
+            return step();
+        } catch (const std::exception &e) {
+            BOOST_LOG_TRIVIAL(error) << what << " arrange failed: " << e.what();
+        } catch (...) {
+            BOOST_LOG_TRIVIAL(error) << what << " arrange failed";
+        }
+        return false;
+    };
+    auto certified = [&](const ArrangePolygons &layout, const char *what) {
+        return guarded(what, [&]() {
+            const std::vector<std::string> violations = shape_aware::verify(layout, excludes, bed, params, deferred);
+            for (const std::string &v : violations)
+                BOOST_LOG_TRIVIAL(warning) << what << " layout rejected: " << v;
+            return violations.empty();
+        });
+    };
+
+    ArrangePolygons   shaped = items, incumbent = items;
+    bool              shaped_ok = false, legacy_done = false;
+    std::atomic<bool> unbeatable{false}, legacy_cut{false};
+
+    ArrangeParams legacy_params = params;
+    legacy_params.progressind   = {};
+    legacy_params.on_packed     = {};
+    legacy_params.on_failure    = {};
+    legacy_params.shape_aware   = false;
+    // Stops the incumbent once out of time, or once the shape-aware layout cannot be beaten.
+    legacy_params.stopcondition = [&]() {
+        if (canceled())
+            return true;
+        if (unbeatable.load() || Clock::now() > deadline) {
+            legacy_cut.store(true);
+            return true;
+        }
+        return false;
+    };
+
+    auto run_shaped = [&]() {
+        bool                 incomplete = false;
+        shape_aware::Control control;
+        control.deadline       = deadline;
+        control.cut_incomplete = &incomplete;
+        shaped_ok = guarded("shape-aware", [&]() { return shape_aware::arrange(shaped, excludes, bed, params, deferred, control); }) &&
+                    !incomplete && certified(shaped, "shape-aware");
+        // Only a valid layout of everything on the first plate surely has no better: with more plates the
+        // incumbent may still fill the earlier ones more, and stopping it would leave the result to
+        // which of the two is done first.
+        if (shaped_ok && std::all_of(shaped.begin(), shaped.end(), [](const ArrangePolygon &ap) { return ap.bed_idx == 0; }))
+            unbeatable.store(true);
+    };
+    auto run_legacy = [&]() {
+        legacy_done = guarded("convex hull", [&]() {
+            legacy(incumbent, legacy_params);
+            return !legacy_cut.load();
+        });
+    };
+    if (Clock::now() > deadline)
+        legacy_cut.store(true);
+    else if (params.parallel)
+        tbb::parallel_invoke(run_shaped, run_legacy);
+    else {
+        run_shaped();
+        run_legacy();
+    }
+    if (canceled())
+        return;
+
+    bool legacy_ok = legacy_done && certified(incumbent, "convex hull");
+    if (!shaped_ok && !legacy_ok && legacy_cut.load()) {
+        BOOST_LOG_TRIVIAL(warning) << "shape-aware arrange: out of time, arranging by convex hulls";
+        incumbent                   = items;
+        legacy_params.stopcondition = params.stopcondition;
+        legacy_params.progressind   = params.progressind;
+        legacy_cut.store(false);
+        run_legacy();
+        if (canceled())
+            return;
+        legacy_ok = legacy_done && certified(incumbent, "convex hull");
+    }
+    if (!shaped_ok && !legacy_ok) {
+        fail("no layout passed the exact check");
+        return;
+    }
+    // The arranger's objective: unarranged items, plates, then earlier plates fuller.
+    auto       key         = [](const ArrangePolygons &l) { return std::make_tuple(unarranged_count(l), plates_used(l), plate_fill(l)); };
+    const bool take_legacy = legacy_ok && (!shaped_ok || key(incumbent) < key(shaped));
+    items                  = std::move(take_legacy ? incumbent : shaped);
+    if (params.progressind)
+        params.progressind(unsigned(items.size()), "");
+}
+
+template<class BedT>
+void arrange(ArrangePolygons &      items,
+             const ArrangePolygons &excludes,
+             const BedT &           bed,
+             const ArrangeParams &  params)
+{
+    if constexpr (!std::is_same_v<BedT, InfiniteBed>) {
+        if (shape_aware::enabled(params)) {
+            // The bed exactly as given: a polygon is never taken for the circle around it.
+            shape_aware::BedShape shape;
+            if constexpr (std::is_same_v<BedT, BoundingBox>) {
+                shape.kind = shape_aware::BedShape::Box;
+                shape.box  = bed;
+            } else if constexpr (std::is_same_v<BedT, Polygon>) {
+                shape.kind = shape_aware::BedShape::Poly;
+                shape.poly = bed;
+            } else {
+                shape.kind   = shape_aware::BedShape::Circle;
+                shape.center = bed.center();
+                shape.radius = bed.radius();
+            }
+            arrange_shape_aware(items, excludes, shape, params, false,
+                                [&](ArrangePolygons &out, const ArrangeParams &lp) { arrange_legacy(out, excludes, bed, lp); });
+            return;
+        }
+    }
+    arrange_legacy(items, excludes, bed, params);
+}
+
+template<>
+void arrange(ArrangePolygons &      items,
+             const ArrangePolygons &excludes,
+             const Points &         bed,
+             const ArrangeParams &  params)
+{
+    if (shape_aware::enabled(params) && bed.size() >= 3) {
+        // The shape-aware arranger classifies the bed itself, keeping a notched box or a polygon what
+        // it is. A round or polygonal bed comes without its margin, which it applies with true
+        // geometry; the convex hull arranger then gets the bed shrunk the way it always was.
+        const bool deferred = shape_aware::defers_bed_shrink(bed, params);
+        arrange_shape_aware(items, excludes, shape_aware::classify_bed(bed), params, deferred, [&](ArrangePolygons &out, const ArrangeParams &lp) {
+            call_with_bed(deferred ? shrink_bed_points(bed, params) : bed, [&](const auto &bin) { arrange_legacy(out, excludes, bin, lp); });
+        });
+        return;
+    }
+    call_with_bed(bed, [&](const auto &bin) { arrange_legacy(items, excludes, bin, params); });
 }
 
 template void arrange(ArrangePolygons &items, const ArrangePolygons &excludes, const BoundingBox &bed, const ArrangeParams &params);
