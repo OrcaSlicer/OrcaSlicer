@@ -413,12 +413,13 @@ the cube still uses slot 4 with `object_list` and look for "frequent filament ch
 | Step | `handle_hotend_as_extruder` | `extruder_max_nozzle_count` | Warning |
 |---|---|---|---|
 | Single nozzle | 0 | 1 | present |
-| Set capacity without enabling rack mode | 0 | 7 | present |
-| Enable the seven-position rack | 1 | 7 | absent |
+| Set capacity to seven with the hotend flag off | 0 | 7 | absent |
+| Turn the hotend flag on without changing capacity | 1 | 7 | absent |
 | Reduce capacity to one hotend | 1 | 1 | present |
 | Restore the single nozzle | 0 | 1 | present |
 
-This checks the Prepare warning only. No printer connection or slice is needed to show it.
+The warning follows the number of hotends available to the toolhead regardless of
+`handle_hotend_as_extruder`. This checks Prepare only. No printer connection or slice is needed.
 
 **Scenario: adding and reading**
 

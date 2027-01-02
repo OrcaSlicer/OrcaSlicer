@@ -3761,7 +3761,7 @@ bool PartPlate::check_single_extruder_mixed_filament_risk(const DynamicPrintConf
 
     // A hotend rack can keep the mix components loaded even with one extruder.
     const auto *nozzle_diameter_opt = config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (!nozzle_diameter_opt || nozzle_diameter_opt->values.size() > 1 || is_single_ext_multi_nozzle(config))
+    if (!nozzle_diameter_opt || nozzle_diameter_opt->values.size() > 1 || is_one_tool_rack(config))
         return false;
 
     auto *is_mixed_opt = wxGetApp().preset_bundle->project_config.option<ConfigOptionBools>("filament_is_mixed");
