@@ -290,6 +290,8 @@ set(lisbslic3r_sources
     GCode/OverhangMetadata.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode.hpp
+    GCode/OverhangSpeedModel.cpp
+    GCode/OverhangSpeedModel.hpp
     GCode/PchipInterpolatorHelper.cpp
     GCode/PchipInterpolatorHelper.hpp
     GCode/PressureEqualizer.cpp

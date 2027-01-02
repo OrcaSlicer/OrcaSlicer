@@ -27,6 +27,7 @@
 #include <cmath>
 #include <map>
 #include <numeric>
+#include <string>
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
@@ -202,19 +203,31 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
-    // The overhang speed-up switch and the 0-10% overhang speed change how a wall prints only with overhang speed
-    // on, so regions that both have it off share their walls whatever these are. That is checked at each nozzle that
+    // The overhang speed-up switch, the 0-10% overhang speed and the overhang speed model change how a wall prints
+    // only with overhang speed on, so regions that both have it off share their walls whatever these are. The model
+    // replaces the other overhang speeds only where it is on and has points. That is checked at each nozzle that
     // prints walls: the outer wall's and, where there may be inner walls, the inner wall's. Besides more than one wall
     // loop, an extra wall on alternate layers adds one to a single loop over sparse infill. Shared walls are generated
     // with the settings of the region with the densest infill, which of two may be either, so the extra wall counts
-    // where either region has it on with some infill. Filament ids are one-based, while get_extruder_id() takes a
-    // zero-based one. Two regions that share walls with a third need not share them with each other, so
-    // make_perimeters() puts a region in one group only, of regions that can each share walls with it.
+    // where either region has it on with some infill. With the model, overhang walls refer to the outer wall speed,
+    // those of inner walls too, so that is compared at each of these nozzles as well. Filament ids are one-based, while
+    // get_extruder_id() takes a zero-based one. Two regions that share walls with a third need not share them with each
+    // other, so make_perimeters() puts a region in one group only, of regions that can each share walls with it.
     const auto same_overhang_speedup_at = [&](int filament_id) {
         const size_t nozzle = print.get_extruder_id(std::max(filament_id, 1) - 1);
+        const auto speed_model = [nozzle](const PrintRegionConfig &region_config) {
+            return region_config.enable_overhang_speed_model.get_at(nozzle) ?
+                region_config.overhang_speed_model.get_at(nozzle) : std::string();
+        };
+        const auto &flow       = config.outer_wall_volumetric_flow;
+        const auto &other_flow = other_config.outer_wall_volumetric_flow;
+        const bool same_reference_speed = speed_model(config).empty() || !config.detect_overhang_wall.value ||
+            (config.outer_wall_speed.get_at(nozzle) == other_config.outer_wall_speed.get_at(nozzle) &&
+             flow.get_at(nozzle) == other_flow.get_at(nozzle));
         return (!config.enable_overhang_speed.get_at(nozzle) && !other_config.enable_overhang_speed.get_at(nozzle)) ||
                (config.allow_overhang_speedup.get_at(nozzle) == other_config.allow_overhang_speedup.get_at(nozzle) &&
-                config.overhang_0_4_speed.get_at(nozzle) == other_config.overhang_0_4_speed.get_at(nozzle));
+                config.overhang_0_4_speed.get_at(nozzle) == other_config.overhang_0_4_speed.get_at(nozzle) &&
+                speed_model(config) == speed_model(other_config) && same_reference_speed);
     };
     const auto extra_wall = [](const PrintRegionConfig &region_config) {
         return region_config.alternate_extra_wall.value && region_config.sparse_infill_density.value > 0.;
@@ -501,15 +514,19 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
-                    // equality, so a member with the same speed-up settings as the candidate can share walls with it,
-                    // as both can with the first region. Only members whose speed-up settings differ are checked in
-                    // full.
+                    // Other than for the overhang speed-up and speed model settings, and the outer wall speed at the
+                    // inner wall's nozzle, is_perimeter_compatible() compares regions for equality, so a member with
+                    // the same such settings as the candidate can share walls with it, as both can with the first
+                    // region. Only members whose such settings differ are checked in full.
                     const PrintRegionConfig &other_config = other_region.config();
                     const auto can_share_walls = [&](const LayerRegion *member) {
                         const PrintRegionConfig &config = member->region().config();
                         return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
-                                config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
+                                config.overhang_0_4_speed == other_config.overhang_0_4_speed &&
+                                config.enable_overhang_speed_model == other_config.enable_overhang_speed_model &&
+                                config.overhang_speed_model == other_config.overhang_speed_model &&
+                                config.outer_wall_speed == other_config.outer_wall_speed &&
+                                config.outer_wall_volumetric_flow == other_config.outer_wall_volumetric_flow) ||
                             is_perimeter_compatible(*m_object->print(), member->region(), other_region);
                     };
                     if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&

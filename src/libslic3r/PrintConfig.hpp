@@ -1747,6 +1747,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsOrPercentsNullable, overhang_3_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_4_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_totally_speed))
+    ((ConfigOptionBoolsNullable,            enable_overhang_speed_model))
+    ((ConfigOptionStrings,                  overhang_speed_model))
     ((ConfigOptionBool,                 only_one_wall_top))
 
     //SoftFever
