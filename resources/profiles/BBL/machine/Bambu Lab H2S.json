@@ -11,7 +11,6 @@
     "bottom_texture_rect_longer_ignore_list": "High Temp Plate;Textured PEI Plate",
     "default_bed_type": "Textured PEI Plate",
     "image_bed_type": "o",
-    "not_support_bed_type": "Cool Plate",
     "right_icon_offset_bed": "10;-5",
     "family": "BBL-3DP",
     "machine_tech": "FFF",

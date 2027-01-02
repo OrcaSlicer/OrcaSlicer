@@ -3212,7 +3212,7 @@ Sidebar::Sidebar(Plater *parent)
         p->combo_printer_bed->GetDropDown().SetUseContentWidth(true);
         p->combo_printer_bed->SetMinSize(FromDIP(wxSize(18,-1))); // ORCA show only arrow
         p->combo_printer_bed->SetMaxSize(FromDIP(wxSize(18,-1))); // ORCA show only arrow
-        reset_bed_type_combox_choices(true);
+        reset_bed_type_combox_choices();
 
         p->combo_printer_bed->Bind(wxEVT_COMBOBOX, [this](auto &e) {
             auto image_path        = get_cur_select_bed_image();
@@ -3996,6 +3996,8 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
         // Orca: don't update bed type if loading project
         if (!p->plater->is_loading_project()) {
             bool has_changed = reset_bed_type_combox_choices();
+            if (has_changed)
+                p->plater->get_partplate_list().check_all_plate_local_bed_type(m_cur_combox_bed_types);
             bool flag         = m_begin_sync_printer_status && !has_changed;
             if (!(flag)) {
                 auto str_bed_type = wxGetApp().app_config->get_printer_setting(wxGetApp().preset_bundle->printers.get_selected_preset_name(),
@@ -4017,6 +4019,7 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
         }
     } else {
         // m_bed_type_list->SelectAndNotify(btPEI - 1);
+        reset_bed_type_combox_choices();
         BedType bed_type = preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle);
         set_bed_type_accord_combox(bed_type);
         p->combo_printer_bed->Disable();
@@ -4335,16 +4338,16 @@ std::string Sidebar::get_cur_select_bed_image()
 }
 
 void Sidebar::set_bed_type_accord_combox(BedType bed_type) {
-    for (size_t i = 0; i < m_cur_combox_bed_types.size(); i++) {
-        if (m_cur_combox_bed_types[i] == bed_type) {
-            p->combo_printer_bed->SelectAndNotify(i);
-            return;
-        }
+    const auto &offered = m_cur_combox_bed_types;
+    auto        it      = std::find(offered.begin(), offered.end(), bed_type);
+    if (it == offered.end()) {
+        PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+        it = std::find(offered.begin(), offered.end(), preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle));
     }
-    p->combo_printer_bed->SelectAndNotify(0);
+    p->combo_printer_bed->SelectAndNotify(it == offered.end() ? 0 : int(it - offered.begin()));
 }
 
-bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
+bool Sidebar::reset_bed_type_combox_choices()
 {
     if (!p->combo_printer_bed) {
         return false;
@@ -4356,31 +4359,29 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
             m_cur_image_bed_type = pm->image_bed_type;
         }
     }
-    if (m_last_combo_bedtype_count != 0 && pm) {
-        auto cur_count = (int) BedType::btCount - 1 - pm->not_support_bed_types.size();
-        if (cur_count == m_last_combo_bedtype_count) {//no change
-            return false;
-        }
-    }
+    if (!pm)
+        m_cur_image_bed_type = "";
     // ORCA: the order of the bed temperatures in the filament settings; the enum order is kept for saved configs
     static const BedType bed_types_in_display_order[] = {btSuperTack, btPC, btPCT, btEP, btPEI, btPTE};
     static_assert(std::size(bed_types_in_display_order) == btCount - 1);
+    PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+    const bool selectable = preset_bundle.is_bbl_vendor() ||
+                            preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
+    // A model added to a sliced file is sliced for the selected printer.
+    const bool sliced_file = (p->plater->only_gcode_mode() || p->plater->is_gcode_3mf()) && p->plater->model().objects.empty();
+    std::vector<BedType> bed_types;
+    // ORCA: a sliced file and a printer without a plate selector can use a bed type that the printer's model leaves out
+    for (BedType bed_type : bed_types_in_display_order)
+        if (!pm || !selectable || sliced_file || pm->supports_bed_type(bed_type))
+            bed_types.push_back(bed_type);
+    if (bed_types == m_cur_combox_bed_types)
+        return false;
+
+    m_cur_combox_bed_types = std::move(bed_types);
     const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
     p->combo_printer_bed->Clear();
-    m_cur_combox_bed_types.clear();
-    if (!pm)
-        m_cur_image_bed_type = "";
-    for (BedType bed_type : bed_types_in_display_order) {
-        const std::string& label = bed_type_def->enum_labels[bed_type - 1];
-        if (pm && std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), label) != pm->not_support_bed_types.end())
-            continue;
-        m_cur_combox_bed_types.emplace_back(bed_type);
-        p->combo_printer_bed->AppendString(_L(label));
-    }
-    m_last_combo_bedtype_count = p->combo_printer_bed->GetCount();
-    if (!is_sidebar_init) {
-        p->plater->get_partplate_list().check_all_plate_local_bed_type(m_cur_combox_bed_types);
-    }
+    for (BedType bed_type : m_cur_combox_bed_types)
+        p->combo_printer_bed->AppendString(_L(bed_type_def->enum_labels[bed_type - 1]));
     return true;
 }
 
@@ -16824,10 +16825,13 @@ void Plater::render_project_state_debug_window() const { p->render_project_state
 
 void Plater::normalize_bed_types(bool multi_bed_changed)
 {
-    if (only_gcode_mode() || is_gcode_3mf())
-        return;
-
     auto &preset_bundle = *wxGetApp().preset_bundle;
+    if (only_gcode_mode() || is_gcode_3mf()) {
+        sidebar().reset_bed_type_combox_choices();
+        sidebar().set_bed_type_accord_combox(preset_bundle.project_config.opt_enum<BedType>("curr_bed_type"));
+        return;
+    }
+
     // Keep FFF plate settings intact while an SLA printer is selected.
     if (preset_bundle.printers.get_edited_preset().printer_technology() != ptFFF)
         return;
@@ -16845,6 +16849,16 @@ void Plater::normalize_bed_types(bool multi_bed_changed)
         show_info(this,
                   _L("The selected printer does not support multiple bed types.\nBed type overrides were reset to the global bed type."),
                   _L("Plate bed types reset"));
+    }
+
+    if (supports_multiple_bed_types) {
+        // The sidebar still lists the previous printer's bed types after a project load.
+        sidebar().reset_bed_type_combox_choices();
+        if (!p->partplate_list.check_all_plate_local_bed_type(sidebar().get_cur_combox_bed_types())) {
+            set_plater_dirty(true);
+            wxGetApp().obj_list()->update_and_show_object_settings_item();
+        }
+        sidebar().set_bed_type_accord_combox(preset_bundle.project_config.opt_enum<BedType>("curr_bed_type"));
     }
 
     // Refresh the controls after a capability change, even when no override was reset.
@@ -17224,8 +17238,11 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
         return result;
     };
     int result;
-    if (prompts == Ops::Prompts::Ask && (result = close_with_confirm(check)) == wxID_CANCEL)
+    const bool sliced_file = m_exported_file;
+    if (prompts == Ops::Prompts::Ask && (result = close_with_confirm(check)) == wxID_CANCEL) {
+        m_exported_file = sliced_file;
         return wxID_CANCEL;
+    }
 
     // Only once the question has let the current project go: Cancel keeps them, and Save writes them to its file.
     model().calib_pa_pattern.reset(nullptr);
@@ -18163,7 +18180,7 @@ void Plater::load_gcode(const wxString& filename)
     if (bed_type != BedType::btCount) {
         DynamicPrintConfig &proj_config = wxGetApp().preset_bundle->project_config;
         proj_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
-        on_bed_type_change(bed_type);
+        normalize_bed_types(false);
     }
 
     current_print.apply(this->model(), wxGetApp().preset_bundle->full_config());
@@ -18329,9 +18346,10 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
         };
     else
         reset_load_state();
+    const bool sliced_file = only_gcode_mode() || is_gcode_3mf();
     bool config_loaded = false;
     std::vector<size_t> result = p->load_files(input_files, strategy, ask_multi, published_out, &config_loaded, publish);
-    if (config_loaded && !is_loading_project())
+    if ((config_loaded || sliced_file) && !is_loading_project())
         normalize_bed_types(false);
     return result;
 }
