@@ -14,7 +14,6 @@
 	"filament_cooling_moves": "4",
 	"filament_cooling_initial_speed": "2.2",
 	"filament_cooling_final_speed": "3.4",
-	"filament_retract_lift_below": "0.6",
 	"filament_multitool_ramming": [
 		"0"
 	],
