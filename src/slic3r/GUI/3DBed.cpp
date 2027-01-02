@@ -811,9 +811,10 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
     }
 
     if (!m_model.get_filename().empty()) {
-        const Camera &     camera      = wxGetApp().plater()->get_camera();
-        const Transform3d &view_matrix = camera.get_view_matrix();
-        const Transform3d &projection_matrix = camera.get_projection_matrix();
+        // ORCA: removed since view_matrix and projection_matrix are already being passed into the function
+        //const Camera &     camera      = wxGetApp().plater()->get_camera();
+        //const Transform3d &view_matrix = camera.get_view_matrix();
+        //const Transform3d &projection_matrix = camera.get_projection_matrix();
         // ORCA: realistic view draws the bed as a textured build sheet. OpenGL ES has no such shader.
         GLShaderProgram* shader = m_textured ? wxGetApp().get_shader("printbed_surface") : nullptr;
         if (shader != nullptr && m_model_split_filename != m_model_filename)
