@@ -277,6 +277,8 @@ private:
     //BBS: save m_gcode_result as well
     const GCodeProcessorResult* m_gcode_result{ nullptr };
     bool m_has_overhang_metadata{ false };
+    // Continuous fiber fed, in mm.
+    float m_fiber_length{ 0.f };
     std::array<unsigned int, static_cast<size_t>(EMoveType::Count)> m_move_type_counts{};
     std::array<std::array<float, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)>, static_cast<size_t>(EMoveType::Count)> m_move_type_times{};
     std::array<float, static_cast<size_t>(EMoveType::Count)> m_move_type_distances{};

@@ -448,6 +448,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Orca: Record whether the loaded G-code contains valid overhang metadata so the preview
         // menu reflects the data being displayed rather than the current process preset.
         bool has_overhang_metadata{ false };
+        // Continuous fiber fed, in mm. The filament around it is counted like any other.
+        float fiber_length{ 0.f };
         // Positions of ends of lines of the final G-code this->filename after TimeProcessor::post_process() finalizes the G-code.
         std::vector<size_t> lines_ends;
         Pointfs printable_area;
@@ -557,6 +559,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             body_masses = std::forward<Other>(other).body_masses;
             support_masses = std::forward<Other>(other).support_masses;
             has_overhang_metadata = std::forward<Other>(other).has_overhang_metadata;
+            fiber_length = std::forward<Other>(other).fiber_length;
             lines_ends = std::forward<Other>(other).lines_ends;
             printable_area = std::forward<Other>(other).printable_area;
             bed_exclude_area = std::forward<Other>(other).bed_exclude_area;
@@ -1540,6 +1543,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::optional<SmoothArc> m_smooth_arc;
         float m_width; // mm
         float m_height; // mm
+        bool m_in_fiber_strand = false;
+        ExtrusionRole m_role_before_fiber = erNone;
         float m_forced_width; // mm
         float m_forced_height; // mm
         float m_mm3_per_mm;
@@ -1825,6 +1830,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         // Set fan speed
         void process_M106(const GCodeReader::GCodeLine& line);
+
+        // Between M1001 and M1002 of a FibreSeek printer
+        void process_fiber_strand_begin(const GCodeReader::GCodeLine& line);
+        void process_fiber_strand_end();
 
         // Disable fan
         void process_M107(const GCodeReader::GCodeLine& line);

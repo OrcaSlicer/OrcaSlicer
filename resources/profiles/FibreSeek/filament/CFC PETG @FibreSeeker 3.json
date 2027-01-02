@@ -1,0 +1,66 @@
+{
+	"type": "filament",
+	"name": "CFC PETG @FibreSeeker 3",
+	"renamed_from": "CFC PETG @FibreSeek 3",
+	"from": "system",
+	"setting_id": "YZAAWBAqZqGhSjZN",
+	"filament_id": "OFnPKAir",
+	"instantiation": "true",
+	"filament_type": [
+		"PETG"
+	],
+	"filament_vendor": [
+		"FibreSeek"
+	],
+	"nozzle_temperature": [
+		"270"
+	],
+	"nozzle_temperature_range_high": [
+		"290"
+	],
+	"nozzle_temperature_range_low": [
+		"240"
+	],
+	"filament_density": [
+		"1.27"
+	],
+	"filament_diameter": [
+		"1.75"
+	],
+	"filament_flow_ratio": [
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"15"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40"
+	],
+	"filament_z_hop": [
+		"0.4"
+	],
+	"cooling_plate_fan_speed": [
+		"100"
+	],
+	"filament_cooling_final_speed": [
+		"30"
+	],
+	"filament_cooling_initial_speed": [
+		"10"
+	],
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"nozzle_temperature_initial_layer": [
+		"270"
+	],
+	"hot_plate_temp": [
+		"75"
+	],
+	"hot_plate_temp_initial_layer": [
+		"75"
+	]
+}

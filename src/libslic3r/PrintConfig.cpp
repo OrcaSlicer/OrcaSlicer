@@ -723,6 +723,16 @@ static const t_config_enum_values s_keys_map_BrimType = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimType)
 
+static const t_config_enum_values s_keys_map_FiberInfillPattern = {
+    {"none",        int(FiberInfillPattern::None)},
+    {"lines",       int(FiberInfillPattern::Lines)},
+    {"grid",        int(FiberInfillPattern::Grid)},
+    {"spiral",      int(FiberInfillPattern::Spiral)},
+    {"spiral_grid", int(FiberInfillPattern::SpiralGrid)},
+    {"custom",      int(FiberInfillPattern::Custom)}
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(FiberInfillPattern)
+
 // using 0,1 to compatible with old files
 static const t_config_enum_values s_keys_map_TimelapseType = {
     {"0",       tlTraditional},
@@ -5772,6 +5782,86 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    def = this->add("slicing_extension", coString);
+    def->label = L("Slicing extension");
+    def->tooltip = L("Additional slicing steps this printer needs, such as those for continuous fiber. Set by the printer profile.");
+    def->mode = comDevelop;
+    def->cli = ConfigOptionDef::nocli;
+    def->set_default_value(new ConfigOptionString(""));
+
+    // Composite head of the FibreSeeker 3.
+    def = this->add("fibreseek_fiber_diameter", coFloat);
+    def->label = L("Fiber diameter");
+    def->tooltip = L("Diameter of the fiber filament. The matrix flow fills the rest of the line around it.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.25));
+
+    def = this->add("fibreseek_restart_feed", coFloat);
+    def->label = L("Fiber restart length");
+    def->tooltip = L("Fiber fed at the start of each strand to bring its end from the blade to the nozzle tip.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(55.));
+
+    def = this->add("fibreseek_cut_distance", coFloat);
+    def->label = L("Fiber cut distance");
+    def->tooltip = L("Distance between the blade and the point where the end of the fiber is laid. The fiber is cut this long before the end of a strand, and the rest is laid by the moving nozzle.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(58.));
+
+    def = this->add("fibreseek_contact_radius", coFloat);
+    def->label = L("Nozzle contact radius");
+    def->tooltip = L("The fiber touches down this far behind the nozzle. The nozzle runs ahead by this distance and swings around the touchdown point at corners.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.2));
+
+    def = this->add("fibreseek_contact_radius_after_cut", coFloat);
+    def->label = L("Nozzle contact radius after the cut");
+    def->tooltip = L("Distance between the nozzle and the touchdown point once the fiber is cut and no longer fed.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.8));
+
+    def = this->add("fibreseek_matrix_prime", coFloat);
+    def->label = L("Matrix prime length");
+    def->tooltip = L("Plastic fed by the composite head when it lands at the start of a strand.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+    def = this->add("fibreseek_retract_length", coFloat);
+    def->label = L("Matrix retraction length");
+    def->tooltip = L("Plastic pulled back by the composite head at the end of a strand.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(1.));
+
+    def = this->add("fibreseek_toolchange_retract_length", coFloat);
+    def->label = L("Matrix retraction length on tool change");
+    def->tooltip = L("Plastic pulled back before the composite head is parked. It is fed again at the start of the next strand.");
+    def->category = L("Continuous fiber");
+    def->sidetext = "mm";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(4.));
+
     def          = this->add("pellet_modded_printer", coBool);
     def->label   = L("Pellet Modded Printer");
     def->tooltip = L("Enable this option if your printer uses pellets instead of filaments.");
@@ -6128,6 +6218,121 @@ void PrintConfigDef::init_fff_params()
     def->max_literal = 10;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloatOrPercent(0., false));
+
+    def = this->add("fiber_perimeters", coInt);
+    def->label = L("Fiber perimeters");
+    def->category = L("Strength");
+    def->tooltip = L("Number of continuous fiber loops laid inside the plastic walls, along the outline and around holes. "
+                     "Loops that are too short, turn too tightly or are not supported by the layer below are printed as plastic infill. "
+                     "The layers of the top and bottom shells contain no fiber.\n"
+                     "This needs a printer with a continuous fiber head.");
+    def->min = 0;
+    def->max = 20;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionInt(0));
+
+    def = this->add("fiber_line_width", coFloat);
+    def->label = L("Fiber line width");
+    def->category = L("Strength");
+    def->tooltip = L("Width of a line of fiber and matrix.");
+    def->sidetext = "mm";
+    def->min = 0.5;
+    def->max = 1.5;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.8));
+
+    def = this->add("fiber_corner_radius", coFloat);
+    def->label = L("Fiber corner radius");
+    def->category = L("Strength");
+    def->tooltip = L("Corners of fiber perimeters are rounded to this radius where there is room. A single corner of up to 100 degrees "
+                     "between two straight lines stays sharp where it cannot be rounded.");
+    def->sidetext = "mm";
+    def->min = 3.2;
+    def->max = 50;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(5.));
+
+    def = this->add("fiber_infill_pattern", coEnum);
+    def->label = L("Fiber infill");
+    def->category = L("Strength");
+    def->tooltip = L("Continuous fiber inside the fiber perimeters or walls. The pattern changes from layer to layer:\n"
+                     "Lines: straight strands side by side, cut at each end, crossed at 90 degrees by those of the next layer. "
+                     "Where the part is too narrow for them, a grid is used.\n"
+                     "Grid: one strand that goes back and forth with wide turns, crossed at 90 degrees by that of the next layer.\n"
+                     "Spiral: one strand that winds from the middle to the border, turned a little further on each layer.\n"
+                     "Spiral and grid: spiral, grid, spiral wound the other way, grid at 90 degrees.\n"
+                     "Custom: the fiber infill sequence.\n"
+                     "Fiber cannot bend tightly, so the middle of a spiral and the turns of a grid leave gaps, which sparse infill fills. "
+                     "The layers of the top and bottom shells contain no fiber.");
+    def->enum_keys_map = &ConfigOptionEnum<FiberInfillPattern>::get_enum_values();
+    def->enum_values = {"none", "lines", "grid", "spiral", "spiral_grid", "custom"};
+    def->enum_labels = {L("None"), L("Lines"), L("Grid"), L("Spiral"), L("Spiral and grid"), L("Custom")};
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionEnum<FiberInfillPattern>(FiberInfillPattern::None));
+
+    def = this->add("fiber_infill_sequence", coString);
+    def->label = L("Fiber infill sequence");
+    def->category = L("Strength");
+    // TRN Do not translate the words in quotes, they are keywords.
+    def->tooltip = L("Fiber infill of successive layers, separated by commas and repeated from the start after the last one. "
+                     "Each can be \"lines\" or \"grid\" with an angle in degrees, \"spiral\", \"spiral reversed\" or \"none\". "
+                     "Example: spiral, grid 0, spiral reversed, grid 90");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString("spiral, grid 0, spiral reversed, grid 90"));
+
+    def = this->add("fiber_infill_direction", coFloat);
+    def->label = L("Fiber infill direction");
+    def->category = L("Strength");
+    def->tooltip = L("Direction of the first layer of lines or grid. All angles are counted from it. Use 45 for diagonal lines.");
+    def->sidetext = u8"°";	// degrees, don't need translation
+    def->min = -180;
+    def->max = 180;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(0.));
+
+    def = this->add("fiber_infill_density", coPercent);
+    def->label = L("Fiber infill density");
+    def->category = L("Strength");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("At 100% the lines or loops of fiber lie side by side. The rows of a grid are always further apart, "
+                     "at least two fiber corner radii. Sparse infill fills the space in between.");
+    def->sidetext = "%";
+    def->min = 5;
+    def->max = 100;
+    def->mode = comSimple;
+    def->set_default_value(new ConfigOptionPercent(100));
+
+    def = this->add("fiber_infill_overlap", coPercent);
+    def->label = L("Fiber infill overlap");
+    def->category = L("Strength");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("How far the ends of fiber infill reach into the fiber perimeter or wall beside it, as a share of the fiber line width. "
+                     "At 0% they only touch. More than 30% would lay fiber on top of fiber, where the nozzle could catch it.");
+    def->sidetext = "%";
+    def->min = 0;
+    def->max = 30;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(15));
+
+    def = this->add("fiber_speed", coFloat);
+    def->label = L("Fiber");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of fiber on straight lines.");
+    def->sidetext = "mm/s";
+    def->min = 1;
+    def->max = 40;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(30.));
+
+    def = this->add("fiber_corner_speed", coFloat);
+    def->label = L("Fiber corners");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of fiber at the start of a strand and around corners.");
+    def->sidetext = "mm/s";
+    def->min = 1;
+    def->max = 8;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloat(3.));
 
     def = this->add("infill_wall_overlap", coPercent);
     def->label = L("Infill/wall overlap");

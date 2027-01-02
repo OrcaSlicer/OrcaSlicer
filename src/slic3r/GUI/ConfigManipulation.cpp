@@ -10,6 +10,7 @@
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/SlicingExtension.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/GCode/AdaptivePAProcessor.hpp"
 #include "Plater.hpp"
@@ -791,6 +792,14 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     // Orca: use booleans to avoid repeated comparisons with enum values
     const bool gcf_is_marlin_firmware = gcflavor == GCodeFlavor::gcfMarlinFirmware;
     const bool gcf_is_klipper = gcflavor == GCodeFlavor::gcfKlipper;
+
+    const std::string &printer_extension = preset_bundle->printers.get_edited_preset().config.opt_string("slicing_extension");
+    for (const auto &extension : slicing_extensions())
+        for (const std::string &key : extension->option_keys())
+            if (config->has(key)) {
+                const std::string reason = extension->hidden_option_reason(key, *config, extension->id() == printer_extension);
+                toggle_line(key, reason.empty(), -1, reason.empty() ? wxString() : _(reason));
+            }
 
     // Belt printer: detect early since it affects multiple toggle decisions below.
     // `is_belt_tilted` is the stricter test that mirrors PrintObject::has_belt_brim():

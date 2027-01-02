@@ -1,0 +1,85 @@
+{
+	"type": "filament",
+	"name": "PA12-CF Plastic @FibreSeeker 3",
+	"inherits": "Generic PA-CF @System",
+	"from": "system",
+	"setting_id": "9Z7tzBtuXLoyvvpv",
+	"filament_id": "OFmy4wrB",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.15"
+	],
+	"filament_max_volumetric_speed": [
+		"8",
+		"8",
+		"8",
+		"8",
+		"8",
+		"8"
+	],
+	"filament_retraction_length": [
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40",
+		"40",
+		"40",
+		"40",
+		"40",
+		"40"
+	],
+	"filament_type": [
+		"PA12-CF"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_z_hop": [
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"260",
+		"260",
+		"260",
+		"260",
+		"260",
+		"260"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260",
+		"260",
+		"260",
+		"260",
+		"260",
+		"260"
+	],
+	"nozzle_temperature_range_high": [
+		"280",
+		"280",
+		"280",
+		"280",
+		"280",
+		"280"
+	],
+	"nozzle_temperature_range_low": [
+		"240",
+		"240",
+		"240",
+		"240",
+		"240",
+		"240"
+	]
+}
