@@ -473,3 +473,23 @@ TEST_CASE("The Stealth mode setting stays on after sign-in", "[AppConfig]") {
 
     CHECK(config.get_stealth_mode());
 }
+
+TEST_CASE("A 3D mouse device saved without calibration keeps today's keys only", "[AppConfig][SpaceMouseCalibration]")
+{
+    AppConfig config;
+    config.set_mouse_device("testdevice", 1.0, 0.1, 1.0f, 0.1f, 1.0, false, false, false, false, false, false, false);
+    REQUIRE(config.has_section("mouse_device:testdevice"));
+    CHECK(config.get_section("mouse_device:testdevice").size() == 12);
+    std::string calibration;
+    CHECK_FALSE(config.get_mouse_device_calibration("testdevice", calibration));
+}
+
+TEST_CASE("A 3D mouse device calibration is stored and read back verbatim", "[AppConfig][SpaceMouseCalibration]")
+{
+    const std::string text = "v1;0,0,12,9,280,300;1,0,-7,6,300,300;2,0,3,6,300,300;3,0,0,6,300,300;4,1,5,6,250,260;-1,0,0,1,1,1";
+    AppConfig config;
+    config.set_mouse_device("testdevice", 1.0, 0.1, 1.0f, 0.1f, 1.0, false, false, false, false, false, false, false, text);
+    std::string calibration;
+    REQUIRE(config.get_mouse_device_calibration("testdevice", calibration));
+    CHECK(calibration == text);
+}

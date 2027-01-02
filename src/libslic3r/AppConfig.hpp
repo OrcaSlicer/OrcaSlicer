@@ -428,7 +428,7 @@ public:
     std::vector<std::string> get_favorite_sparse_infill_patterns() const;
     void set_favorite_sparse_infill_patterns(const std::vector<std::string>& patterns);
 
-	void set_mouse_device(const std::string& name, double translation_speed, double translation_deadzone, float rotation_speed, float rotation_deadzone, double zoom_speed, bool swap_yz, bool invert_x, bool invert_y, bool invert_z, bool invert_yaw, bool invert_pitch, bool invert_roll);
+	void set_mouse_device(const std::string& name, double translation_speed, double translation_deadzone, float rotation_speed, float rotation_deadzone, double zoom_speed, bool swap_yz, bool invert_x, bool invert_y, bool invert_z, bool invert_yaw, bool invert_pitch, bool invert_roll, const std::string& calibration = {});
 	std::vector<std::string> get_mouse_device_names() const;
 	bool get_mouse_device_translation_speed(const std::string& name, double& speed) const
 		{ return get_3dmouse_device_numeric_value(name, "translation_speed", speed); }
@@ -454,6 +454,9 @@ public:
 		{ return get_3dmouse_device_numeric_value(name, "invert_pitch", invert); }
 	bool get_mouse_device_invert_roll(const std::string& name, bool& invert) const
 		{ return get_3dmouse_device_numeric_value(name, "invert_roll", invert); }
+	// The calibration written by the 3D mouse calibration wizard; false if the device has none.
+	bool get_mouse_device_calibration(const std::string& name, std::string& calibration) const
+		{ return get("mouse_device:" + name, "calibration", calibration); }
 
 	static const std::string SECTION_FILAMENTS;
     static const std::string SECTION_MATERIALS;

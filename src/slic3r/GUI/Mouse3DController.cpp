@@ -1,6 +1,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/SpaceMouseCalibration.hpp"
 #include "Mouse3DController.hpp"
 #include "GUI.hpp"
 
@@ -10,7 +11,11 @@
 #include "GLCanvas3D.hpp"
 #include "Plater.hpp"
 #include "NotificationManager.hpp"
+#include "format.hpp"
 
+#include <array>
+#include <cmath>
+#include <optional>
 #include <vector>
 #include "libslic3r/Point.hpp"
 #include <cstddef>
@@ -306,6 +311,9 @@ void Mouse3DController::device_detached(const std::string& device)
 // Filter out mouse scroll events produced by the 3DConnexion driver.
 bool Mouse3DController::State::process_mouse_wheel()
 {
+    // While the calibration wizard is open no rotation is queued, but the driver still turns tilts into wheel events.
+    if (m_capture_only)
+        return true;
     std::scoped_lock<std::mutex> lock(m_input_queue_mutex);
     if (m_mouse_wheel_counter == 0)
         // No 3DConnexion rotation has been captured since the last mouse scroll event.
@@ -367,6 +375,20 @@ bool Mouse3DController::State::apply(const Mouse3DController::Params &params, Ca
     return ! input_queue.empty();
 }
 
+SpaceMouseCalibration::Raw Mouse3DController::State::store_raw(const int* values, size_t first, size_t count)
+{
+    std::scoped_lock<std::mutex> lock(m_input_queue_mutex);
+    for (size_t i = 0; i < count; ++i)
+        m_raw[first + i] = values[i];
+    return m_raw;
+}
+
+SpaceMouseCalibration::Raw Mouse3DController::State::latest_raw() const
+{
+    std::scoped_lock<std::mutex> lock(m_input_queue_mutex);
+    return m_raw;
+}
+
 // Load the device parameter database from appconfig. To be called on application startup.
 void Mouse3DController::load_config(const AppConfig &appconfig)
 {
@@ -399,6 +421,7 @@ void Mouse3DController::load_config(const AppConfig &appconfig)
         appconfig.get_mouse_device_invert_yaw(device_name, invert_yaw);
         appconfig.get_mouse_device_invert_pitch(device_name, invert_pitch);
         appconfig.get_mouse_device_invert_roll(device_name, invert_roll);
+        std::string calibration;
         // clamp to valid values
 	    Params params;
 	    params.translation.scale = Params::DefaultTranslationScale * std::clamp(translation_speed, Params::MinTranslationScale, Params::MaxTranslationScale);
@@ -413,6 +436,11 @@ void Mouse3DController::load_config(const AppConfig &appconfig)
         params.invert_yaw = invert_yaw;
         params.invert_pitch = invert_pitch;
         params.invert_roll = invert_roll;
+        if (appconfig.get_mouse_device_calibration(device_name, calibration) && ! calibration.empty()) {
+            params.calibration = SpaceMouseCalibration::from_string(calibration);
+            if (! params.calibration)
+                BOOST_LOG_TRIVIAL(warning) << "Ignoring unusable 3D mouse calibration for " << device_name;
+        }
         m_params_by_device[device_name] = std::move(params);
 	}
 }
@@ -429,7 +457,8 @@ void Mouse3DController::save_config(AppConfig &appconfig) const
 	    // Store current device parameters into the config
         appconfig.set_mouse_device(device_name, params.translation.scale / Params::DefaultTranslationScale, params.translation.deadzone,
             params.rotation.scale / Params::DefaultRotationScale, params.rotation.deadzone, params.zoom.scale / Params::DefaultZoomScale,
-            params.swap_yz, params.invert_x, params.invert_y, params.invert_z, params.invert_yaw, params.invert_pitch, params.invert_roll);
+            params.swap_yz, params.invert_x, params.invert_y, params.invert_z, params.invert_yaw, params.invert_pitch, params.invert_roll,
+            params.calibration ? SpaceMouseCalibration::to_string(*params.calibration) : std::string());
     }
 }
 
@@ -441,6 +470,9 @@ bool Mouse3DController::apply(Camera& camera)
         m_show_settings_dialog = false;
         m_settings_dialog_closed_by_user = false;
     }
+    // Close the calibration wizard on unplug (a device change also passes through m_connected == false) or on Ctrl+M.
+    if (m_wizard && (! m_connected || ! m_show_settings_dialog))
+        close_calibration_wizard();
 
 #ifdef _WIN32
     {
@@ -475,6 +507,11 @@ void Mouse3DController::render_settings_dialog(GLCanvas3D& canvas) const
         m_show_settings_dialog = false;
         m_settings_dialog_closed_by_user = false;
         canvas.request_extra_frame();
+        return;
+    }
+
+    if (m_wizard) {
+        render_calibration_wizard(canvas);
         return;
     }
 
@@ -697,6 +734,29 @@ void Mouse3DController::render_settings_dialog(GLCanvas3D& canvas) const
             ImGui::InputFloat3("Target", target.data(), "%.3f", ImGuiInputTextFlags_ReadOnly);
 #endif // ENABLE_3DCONNEXION_DEVICES_DEBUG_OUTPUT
 
+#if ! __APPLE__
+            // macOS is left out: the driver delivers normalised values and calibrates the device itself.
+            ImGui::Separator();
+            ImGui::AlignTextToFramePadding();
+            imgui.text_colored(color, _L("Device calibration:"));
+            ImGui::SameLine(std::max(imgui.calc_text_size(_L("Device calibration:")).x + imgui.scaled(1.5f) + space_size,
+                                     max_left_size + max_slider_txt_size - imgui.get_slider_icon_size().x + space_size));
+            imgui.text(params_copy.calibration ? _L("Calibrated") : _L("Not calibrated"));
+            ImGui::SameLine();
+            if (imgui.button(_L("Calibrate"))) {
+                m_wizard.emplace();
+                m_state.set_capture_only(true);
+                canvas.request_extra_frame();
+            }
+            if (params_copy.calibration) {
+                ImGui::SameLine();
+                if (imgui.button(_L("Forget"))) {
+                    params_copy.calibration.reset();
+                    params_changed = true;
+                }
+            }
+#endif // ! __APPLE__
+
             ImGui::Separator();
             float window_width = ImGui::GetWindowWidth();
             ImGui::Dummy({0.0, 0.0});
@@ -729,6 +789,219 @@ void Mouse3DController::render_settings_dialog(GLCanvas3D& canvas) const
         pthis->m_params_ui = params_copy;
         pthis->m_params_ui_changed = true;
     }
+}
+
+// Renders the calibration wizard window while m_wizard is engaged. UI thread only, called from render_settings_dialog().
+void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
+{
+    if (! m_wizard)
+        return;
+
+    // Instructions of the twelve held motions, in the order of SpaceMouseCalibration::StepCount.
+    static const char* const motion_instructions[SpaceMouseCalibration::StepCount] = {
+        L("Slide the cap to the right, hold it there, then let go."),
+        L("Slide the cap to the left, hold it there, then let go."),
+        L("Pull the cap toward you, hold it there, then let go."),
+        L("Push the cap away from you, hold it there, then let go."),
+        L("Press the cap down, hold it there, then let go."),
+        L("Lift the cap up, hold it there, then let go."),
+        L("Tilt the cap toward you, hold it there, then let go."),
+        L("Tilt the cap away from you, hold it there, then let go."),
+        L("Tilt the cap to the left, hold it there, then let go."),
+        L("Tilt the cap to the right, hold it there, then let go."),
+        L("Twist the cap clockwise, hold it there, then let go."),
+        L("Twist the cap counterclockwise, hold it there, then let go.")
+    };
+    // The six motions, by name, for the messages about one of them.
+    static const char* const motion_names[6] = {
+        L("Slide right and left"), L("Pull and push"), L("Press and lift"),
+        L("Tilt toward and away"), L("Tilt left and right"), L("Twist")
+    };
+    // Axis identifiers, not translated.
+    static const char* const names[6] = { "X", "Y", "Z", "Rx", "Ry", "Rz" };
+
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const SpaceMouseCalibration::Raw raw = m_state.latest_raw();
+    const SpaceMouseCalibration::Stage stage = m_wizard->stage();
+    if (stage == SpaceMouseCalibration::Stage::Rest || stage == SpaceMouseCalibration::Stage::Touch ||
+        stage == SpaceMouseCalibration::Stage::Motion)
+        m_wizard->feed(raw, now);
+
+    Size cnv_size = canvas.get_canvas_size();
+
+    ImGuiWrapper& imgui = *wxGetApp().imgui();
+    imgui.set_next_window_pos(0.5f * (float) cnv_size.get_width(), 0.5f * (float) cnv_size.get_height(), ImGuiCond_Always, 0.5f, 0.5f);
+
+    ImGuiWrapper::push_toolbar_style(wxGetApp().plater()->canvas3D()->get_scale());
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20.0f, 20.0f));
+    bool shown = true;
+    if (imgui.begin(_L("3D mouse calibration"), &shown, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar)) {
+        const ImVec4 color(0.56f, 0.56f, 0.56f, 1.00f);
+        imgui.text_colored(color, _L("3D mouse calibration"));
+        ImGui::Separator();
+
+        switch (stage) {
+            case SpaceMouseCalibration::Stage::Intro:
+                imgui.text_wrapped(_L("This measures your 3D mouse so that every direction moves the view evenly. Every step ends with a "
+                                      "click on Confirm. Take your hand off the device, then click Start."),
+                                   imgui.scaled(22.f));
+                break;
+            case SpaceMouseCalibration::Stage::Rest:
+                imgui.text_wrapped(_L("Keep your hands off the device."), imgui.scaled(22.f));
+                break;
+            case SpaceMouseCalibration::Stage::Touch:
+                imgui.text_wrapped(_L("Rest your hand on the cap without pushing it."), imgui.scaled(22.f));
+                break;
+            case SpaceMouseCalibration::Stage::Motion:
+                {
+                    const int step = std::clamp(m_wizard->step(), 0, SpaceMouseCalibration::StepCount - 1);
+                    imgui.text_wrapped(_(motion_instructions[step]), imgui.scaled(22.f));
+                    imgui.text_wrapped(_L("Move as far as it goes."), imgui.scaled(22.f));
+                    if (m_wizard->early_releases() >= SpaceMouseCalibration::EarlyReleaseHint)
+                        imgui.text_wrapped(_L("Hold the motion a little longer before letting go."), imgui.scaled(22.f));
+                }
+                break;
+            case SpaceMouseCalibration::Stage::Review:
+                imgui.text_wrapped(_L("Calibration finished. Move the cap to check the values, then click Save."), imgui.scaled(22.f));
+                break;
+            case SpaceMouseCalibration::Stage::Failed:
+                {
+                    const SpaceMouseCalibration::SolveResult& result = m_wizard->result();
+                    const int index = result.index;
+                    if (result.error == SpaceMouseCalibration::Error::NotRecorded && index >= 0 && index < SpaceMouseCalibration::StepCount)
+                        imgui.text_wrapped(format_wxstr(_L("Motion %1% was not recorded. Please try again."), index + 1), imgui.scaled(22.f));
+                    else if (result.error == SpaceMouseCalibration::Error::NoResponse && index >= 0 && index < 6)
+                        imgui.text_wrapped(
+                            format_wxstr(_L("\"%1%\" did not respond enough. Redo it with larger movements, or skip it."),
+                                         _(motion_names[index])),
+                            imgui.scaled(22.f));
+                    else if (result.error == SpaceMouseCalibration::Error::AllSkipped)
+                        imgui.text_wrapped(_L("All axes were skipped. There is nothing to calibrate."), imgui.scaled(22.f));
+                    else
+                        imgui.text_wrapped(_L("The device did not stay still with the hands off. Please try again."), imgui.scaled(22.f));
+                }
+                break;
+        }
+
+        // What has been measured, or why Confirm is not available yet. Nothing advances without a click on Confirm.
+        if (stage == SpaceMouseCalibration::Stage::Rest || stage == SpaceMouseCalibration::Stage::Touch ||
+            stage == SpaceMouseCalibration::Stage::Motion) {
+            if (m_wizard->can_confirm()) {
+                if (stage == SpaceMouseCalibration::Stage::Motion)
+                    imgui.text_wrapped(
+                        format_wxstr(_L("Measured: axis %1% moved %2% units. Click Confirm, or repeat the motion to measure it again."),
+                                     names[std::clamp(m_wizard->measured_axis(), 0, 5)], static_cast<int>(m_wizard->measured_peak())),
+                        imgui.scaled(22.f));
+                else
+                    imgui.text_wrapped(_L("Measured. Click Confirm."), imgui.scaled(22.f));
+            } else if (stage != SpaceMouseCalibration::Stage::Motion) {
+                imgui.text_wrapped(_L("Measuring... wait until the bar is full."), imgui.scaled(22.f));
+            } else if (m_wizard->holding()) {
+                imgui.text_wrapped(_L("Keep holding, then let go."), imgui.scaled(22.f));
+            } else {
+                imgui.text_wrapped(_L("Move the cap and hold it, then let go."), imgui.scaled(22.f));
+            }
+        }
+
+        ImGui::ProgressBar(m_wizard->stage_progress(now), ImVec2(imgui.scaled(22.f), 0));
+        if (stage == SpaceMouseCalibration::Stage::Motion) {
+            ImGui::SameLine();
+            const wxString label = format_wxstr(_L("Motion %1% of %2%"), m_wizard->step() + 1, SpaceMouseCalibration::StepCount);
+            if (m_wizard->holding())
+                imgui.text_colored(ImGuiWrapper::COL_ORCA, label);
+            else
+                imgui.text(label);
+        }
+
+        imgui.text(_L("Reading:"));
+        for (int i = 0; i < 6; ++i) {
+            ImGui::SameLine();
+            ImGui::Text("%s %6d", names[i], raw[i]);
+        }
+
+        if (stage == SpaceMouseCalibration::Stage::Review && m_wizard->result().calibration) {
+            const SpaceMouseCalibration::Values v = SpaceMouseCalibration::correct(*m_wizard->result().calibration, raw);
+            imgui.text(_L("Calibrated:"));
+            for (int i = 0; i < 6; ++i) {
+                ImGui::SameLine();
+                ImGui::Text("%s %6.0f", names[i], v[i]);
+            }
+        }
+
+        // Buttons: a group on the left, then a right aligned group.
+        if (stage == SpaceMouseCalibration::Stage::Intro) {
+            if (imgui.button(_L("Start")))
+                m_wizard->start(now);
+        } else if (stage == SpaceMouseCalibration::Stage::Motion) {
+            imgui.disabled_begin(!m_wizard->can_confirm());
+            if (imgui.button(_L("Confirm")))
+                m_wizard->confirm(now);
+            imgui.disabled_end();
+            ImGui::SameLine();
+            imgui.disabled_begin(!m_wizard->can_back());
+            if (imgui.button(_L_CONTEXT("Back", "Navigation")))
+                m_wizard->back();
+            imgui.disabled_end();
+            ImGui::SameLine();
+            if (imgui.button(_L("Skip this axis")))
+                m_wizard->skip_axis();
+        } else if (stage == SpaceMouseCalibration::Stage::Rest || stage == SpaceMouseCalibration::Stage::Touch) {
+            imgui.disabled_begin(!m_wizard->can_confirm());
+            if (imgui.button(_L("Confirm")))
+                m_wizard->confirm(now);
+            imgui.disabled_end();
+        } else if (stage == SpaceMouseCalibration::Stage::Review || stage == SpaceMouseCalibration::Stage::Failed) {
+            if (stage == SpaceMouseCalibration::Stage::Failed && m_wizard->can_redo()) {
+                if (imgui.button(_L("Redo this motion")))
+                    m_wizard->redo();
+                ImGui::SameLine();
+            }
+            if (imgui.button(_L("Start over")))
+                m_wizard->start(now);
+        }
+
+        // A button is as wide as its text plus the frame padding on both sides.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        float right_x = ImGui::GetWindowWidth() - style.WindowPadding.x - (imgui.calc_text_size(_L("Cancel")).x + 2.f * style.FramePadding.x);
+        if (stage == SpaceMouseCalibration::Stage::Review)
+            right_x -= imgui.calc_text_size(_L("Save")).x + 2.f * style.FramePadding.x + style.ItemSpacing.x;
+        ImGui::SameLine(right_x);
+        if (imgui.button(_L("Cancel"))) {
+            imgui.end();
+            ImGui::PopStyleVar(1);
+            ImGuiWrapper::pop_toolbar_style();
+            close_calibration_wizard();
+            return;
+        }
+        if (stage == SpaceMouseCalibration::Stage::Review) {
+            ImGui::SameLine();
+            if (imgui.button(_L("Save"))) {
+                if (m_wizard->result().calibration) {
+                    std::scoped_lock lock(m_params_ui_mutex);
+                    auto pthis = const_cast<Mouse3DController*>(this);
+                    pthis->m_params_ui.calibration = *m_wizard->result().calibration;
+                    pthis->m_params_ui_changed = true;
+                }
+                imgui.end();
+                ImGui::PopStyleVar(1);
+                ImGuiWrapper::pop_toolbar_style();
+                close_calibration_wizard();
+                return;
+            }
+        }
+    }
+
+    imgui.end();
+    ImGui::PopStyleVar(1);
+    ImGuiWrapper::pop_toolbar_style();
+    // Keep repainting while the wizard is open.
+    canvas.request_extra_frame();
+}
+
+void Mouse3DController::close_calibration_wizard() const
+{
+    m_wizard.reset();
+    m_state.set_capture_only(false);
 }
 
 #if __APPLE__
@@ -1228,12 +1501,19 @@ void Mouse3DController::disconnect_device()
     }
 }
 
+// The reading with the device calibration applied; unchanged without one.
+static SpaceMouseCalibration::Values corrected(const std::optional<SpaceMouseCalibration::Calibration>& calibration,
+                                               const SpaceMouseCalibration::Raw& raw)
+{
+    return SpaceMouseCalibration::correct(calibration.value_or(SpaceMouseCalibration::Calibration{}), raw);
+}
+
 #ifdef HAVE_SPNAV
 // Convert a signed 16bit word from a 3DConnexion mouse HID packet into a double coordinate, apply a dead zone.
-static double convert_spnav_input(int value, double deadzone)
+static double convert_spnav_input(double value, double deadzone)
 {
     // The dead zone is a fraction of the full scale (about 350), like in convert_input() for the HID path.
-    return std::abs(value) / 350.0 > deadzone ? (double)value / 100 : 0.0;
+    return std::abs(value) / 350.0 > deadzone ? value / 100 : 0.0;
 }
 #endif
 
@@ -1253,18 +1533,23 @@ void Mouse3DController::collect_input()
             spnav_event ev = {};
             switch (spnav_poll_event(&ev)) {
                 case SPNAV_EVENT_MOTION: {
-                    Vec3d translation(-convert_spnav_input(ev.motion.x, m_params.translation.deadzone), convert_spnav_input(ev.motion.y, m_params.translation.deadzone), -convert_spnav_input(ev.motion.z, m_params.translation.deadzone));
+                    const int values[6] = { ev.motion.x, ev.motion.y, ev.motion.z, ev.motion.rx, ev.motion.ry, ev.motion.rz };
+                    const SpaceMouseCalibration::Raw raw = m_state.store_raw(values, 0, 6);
+                    if (m_state.capture_only())
+                        break;
+                    const SpaceMouseCalibration::Values v = corrected(m_params.calibration, raw);
+                    Vec3d translation(-convert_spnav_input(v[0], m_params.translation.deadzone), convert_spnav_input(v[1], m_params.translation.deadzone), -convert_spnav_input(v[2], m_params.translation.deadzone));
                     if (!translation.isApprox(Vec3d::Zero())) {
                         m_state.append_translation(translation, m_params.input_queue_max_size);
                     }
-                    Vec3f rotation(convert_spnav_input(ev.motion.rx, m_params.rotation.deadzone), convert_spnav_input(ev.motion.ry, m_params.rotation.deadzone), -convert_spnav_input(ev.motion.rz, m_params.rotation.deadzone));
+                    Vec3f rotation(convert_spnav_input(v[3], m_params.rotation.deadzone), convert_spnav_input(v[4], m_params.rotation.deadzone), -convert_spnav_input(v[5], m_params.rotation.deadzone));
                     if (!rotation.isApprox(Vec3f::Zero())) {
                         m_state.append_rotation(rotation, m_params.input_queue_max_size);
                     }
                     break;
                 }
                 case SPNAV_EVENT_BUTTON:
-                    if (ev.button.press)
+                    if (ev.button.press && ! m_state.capture_only())
                         m_state.append_button((unsigned int)ev.button.bnum, m_params.input_queue_max_size);
                     break;
             }
@@ -1377,23 +1662,32 @@ bool Mouse3DController::handle_packet(const DataPacketRaw& packet, const int pac
     return false;
 }
 
-// Convert a signed 16bit word from a 3DConnexion mouse HID packet into a double coordinate, apply a dead zone.
-static double convert_input(int coord_byte_low, int coord_byte_high, double deadzone)
+// Decode a signed 16bit word of a 3DConnexion mouse HID packet.
+static int raw_i16(int coord_byte_low, int coord_byte_high)
 {
     int value = coord_byte_low | (coord_byte_high << 8);
-    if (value >= 32768)
-    	value = value - 65536;
-    double ret = (double)value / 350.0;
+    return value >= 32768 ? value - 65536 : value;
+}
+
+// Scale a device value into a double coordinate, apply a dead zone.
+static double convert_input(double value, double deadzone)
+{
+    double ret = value / 350.0;
     return (std::abs(ret) > deadzone) ? ret : 0.0;
 }
 
 // Unpack raw 3DConnexion HID packet, decode state of translation axes into state_in_out. Called by handle_input() from the worker thread.
 bool Mouse3DController::handle_packet_translation(const DataPacketRaw& packet, const Params &params, State &state_in_out)
 {
+    const int values[3] = { raw_i16(packet[1], packet[2]), raw_i16(packet[3], packet[4]), raw_i16(packet[5], packet[6]) };
+    const SpaceMouseCalibration::Raw raw = state_in_out.store_raw(values, 0, 3);
+    if (state_in_out.capture_only())
+        return false;
+    const SpaceMouseCalibration::Values v = corrected(params.calibration, raw);
     double deadzone = params.translation.deadzone;
-    Vec3d translation(-convert_input(packet[1], packet[2], deadzone),
-        convert_input(packet[3], packet[4], deadzone),
-        convert_input(packet[5], packet[6], deadzone));
+    Vec3d translation(-convert_input(v[0], deadzone),
+        convert_input(v[1], deadzone),
+        convert_input(v[2], deadzone));
 
     if (!translation.isApprox(Vec3d::Zero()))
     {
@@ -1407,10 +1701,16 @@ bool Mouse3DController::handle_packet_translation(const DataPacketRaw& packet, c
 // Unpack raw 3DConnexion HID packet, decode state of rotation axes into state_in_out. Called by the handle_input() from worker thread.
 bool Mouse3DController::handle_packet_rotation(const DataPacketRaw& packet, unsigned int first_byte, const Params &params, State &state_in_out)
 {
+    const int values[3] = { raw_i16(packet[first_byte + 0], packet[first_byte + 1]), raw_i16(packet[first_byte + 2], packet[first_byte + 3]),
+                            raw_i16(packet[first_byte + 4], packet[first_byte + 5]) };
+    const SpaceMouseCalibration::Raw raw = state_in_out.store_raw(values, 3, 3);
+    if (state_in_out.capture_only())
+        return false;
+    const SpaceMouseCalibration::Values v = corrected(params.calibration, raw);
     double deadzone = (double)params.rotation.deadzone;
-    Vec3f rotation((float)convert_input(packet[first_byte + 0], packet[first_byte + 1], deadzone),
-        (float)convert_input(packet[first_byte + 2], packet[first_byte + 3], deadzone),
-        (float)convert_input(packet[first_byte + 4], packet[first_byte + 5], deadzone));
+    Vec3f rotation((float)convert_input(v[3], deadzone),
+        (float)convert_input(v[4], deadzone),
+        (float)convert_input(v[5], deadzone));
 
     if (!rotation.isApprox(Vec3f::Zero()))
     {
@@ -1424,6 +1724,8 @@ bool Mouse3DController::handle_packet_rotation(const DataPacketRaw& packet, unsi
 // Unpack raw 3DConnexion HID packet, decode button state into state_in_out. Called by handle_input() from the worker thread.
 bool Mouse3DController::handle_packet_button(const DataPacketRaw& packet, unsigned int packet_size, const Params &params, State &state_in_out)
 {
+    if (state_in_out.capture_only())
+        return false;
     unsigned int data = 0;
     for (unsigned int i = 1; i < packet_size; ++i)
     {
