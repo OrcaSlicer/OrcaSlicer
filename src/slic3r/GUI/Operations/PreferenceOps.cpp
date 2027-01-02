@@ -13,6 +13,7 @@
 #include "slic3r/GUI/MainFrame.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpOptions.hpp"
+#include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/Preferences.hpp"
 #include "slic3r/GUI/WebViewDialog.hpp"
@@ -360,6 +361,12 @@ std::vector<Preference> build_table()
                {L("With this option enabled, you can print materials with a large temperature difference together.")})
         // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
         .refused = L("%1%: turning it on asks to confirm a warning first.");
+    // The one install-level switch that reaches past the presets (#17866): what it forces is
+    // written into every configuration just before slicing, so a printer profile, a shared 3MF or
+    // an upgrade cannot turn interference travel back on.
+    t.checkbox("global_disable_interference_travel", L("Disable interference travel everywhere"),
+               {L("On every slice of this installation, travels cross already-printed material with retraction and lift instead of skipping retraction and Z-hop over infill, support islands and tree support bases."),
+                L("This setting lives in the app configuration, so switching profiles, opening a 3MF or upgrading cannot turn interference travel back on. The value each slice actually used is written into its G-code config block.")});
     t.checkbox("remember_print_action", L("Remember last print action"),
                {L("If enabled, OrcaSlicer will remember the last selected option in the print button's dropdown (e.g. Print, Export plate "
                   "sliced file, Export G-code file) and use it as the default on next startup.")});
@@ -625,6 +632,16 @@ std::vector<Preference> build_table()
                {L("If enabled, exporting a G-code file also writes its statistics as JSON next to it, as <name>.statistics.json, "
                   "and an exported sliced 3MF file holds them inside: print time, filament and feature totals, "
                   "and the same per layer and per object.")});
+    // The general form of the switch above: what it holds is written into every configuration just
+    // before slicing, so a printer profile, a shared 3MF or an upgrade cannot turn it back off.
+    Preference& overrides = t.text("print_config_overrides", L("Print settings for every slice"),
+        {L("Settings that every slice uses, whatever the printer profile, the project or the plate says. Write them as "
+           "name=value, separated by ';' or by a new line, for example: reduce_infill_retraction=false. A value that contains "
+           "'\\;' or a new line, such as start_gcode, can carry them escaped: start_gcode=G28\\nG1 X10"),
+         L("Options that only name a printer or a profile (printer_settings_id, print_settings_id, ...) cannot be overridden. "
+           "A name that no print setting has, or a value the setting cannot take, is listed under the field and left alone.")});
+    overrides.own_row = true; // the field reports what it did with the text
+    overrides.wiki    = "print_settings/others/others_settings_g_code_output#reduce-infill-retraction";
 
     //// DEVELOPER > Experimental Features
     t.section(kDeveloper, L("Experimental Features"));
@@ -958,6 +975,14 @@ void apply_preference(const std::string& key)
         if (config.get_bool("installed_networking"))
             app.CallAfter([] { wxGetApp().ShowDownNetPluginDlg(); });
 #endif // __WXMSW__
+    } else if (key == "global_disable_interference_travel" || key == "print_config_overrides") {
+        // Both keys are forced into every configuration right before slicing, so a result that was
+        // sliced before this edit no longer matches what the next slice produces. Mark the plates
+        // unsliced instead of leaving a preview the user could export as if it were current.
+        if (Plater* plater = wxGetApp().plater()) {
+            plater->get_partplate_list().invalid_all_slice_result();
+            plater->update();
+        }
     } else if (key == "developer_mode") {
         app.update_mode();
     } else if (key == "internal_developer_mode") {

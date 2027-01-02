@@ -8,6 +8,7 @@
 #include <Windows.h>
 #endif
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <initializer_list>
 #include <string>
@@ -53,6 +54,10 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/AppConfig.hpp"
+#include "libslic3r/PrintConfigOverrides.hpp"
+#include "libslic3r/Thread.hpp"
+#include "../slic3rutils/plugin_test_utils.hpp"
 
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
@@ -4542,4 +4547,36 @@ TEST_CASE("Changing overhang metadata invalidates only G-code export", "[Print][
     CHECK(print.is_step_done(psSkirtBrim));
     CHECK(print.objects().front()->is_step_done(posSlice));
     CHECK(print.objects().front()->is_step_done(posPerimeters));
+}
+
+// #17866: the install-level overrides are forced in Print::apply(), after presets, plate settings
+// and the loaded project have had their say, on every slicing path that reaches the core.
+TEST_CASE("Install-level overrides are forced on apply and win over the imported project", "[Print][InterferenceTravel]")
+{
+    const bool pref_on = GENERATE(false, true);
+    ScopedDataDir scoped_dir("interference-travel-apply");
+    save_main_thread_id();
+    {
+        std::ofstream conf(AppConfig::config_path(scoped_dir.dir.string(), AppConfig::EAppMode::Editor));
+        conf << "{\"app\":{\"global_disable_interference_travel\":\"" << (pref_on ? "1" : "0")
+             << "\",\"print_config_overrides\":\"layer_height=0.31;unknown_key_xyz=1\"}}";
+    }
+    set_global_config_overrides({});
+    AppConfig app_config;
+    REQUIRE(app_config.load_if_exists().empty());
+
+    Print print;
+    Model model;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // What an imported project carries: it must not win over the install-level override.
+    config.set("reduce_infill_retraction", true);
+    config.set("disable_interference_travel", false);
+    init_print({ cube(20) }, print, model, config);
+
+    CHECK(print.config().reduce_infill_retraction.value == !pref_on);
+    CHECK(print.config().disable_interference_travel.value == pref_on);
+    // The general table wins over the preset for an unrelated setting as well; layer_height lives
+    // on the object config, which apply() synchronises from the print configuration.
+    CHECK(print.objects().front()->config().layer_height.value == Catch::Approx(0.31));
+    set_global_config_overrides({});
 }

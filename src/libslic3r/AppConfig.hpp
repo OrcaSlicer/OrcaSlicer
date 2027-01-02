@@ -130,7 +130,10 @@ public:
 		m_mode(EAppMode::Editor),
 		m_legacy_datadir(false)
 	{
-		this->reset();
+		// Defaults only, not reset(): a transient instance - the headless preset resolution
+		// creates one on its way to the presets - has no opinion about the install-level
+		// overrides, and publishing from here would wipe what the settings file published.
+		this->set_defaults();
 	}
 
 	std::string get_language_code();
@@ -141,6 +144,15 @@ public:
 	// Session state, not persisted.
 	void set_cloud_logged_in(bool logged_in) { m_cloud_logged_in = logged_in; }
 	bool get_hide_login_side_panel();
+	// Install-level switch: force interference travel off on every slice of this installation.
+	bool				get_global_disable_interference_travel() const
+		{ return this->get_bool("global_disable_interference_travel"); }
+	// Install-level override table, "key=value;..." in the settings file.
+	std::string			get_print_config_overrides() const
+		{ return this->get("print_config_overrides"); }
+	// Hands the overrides above to the slicing core. Called when the settings file is read and
+	// when either key changes, so the core never reads the settings file itself.
+	void				publish_install_overrides() const;
 
 	// Clear and reset to defaults.
 	void 			   	reset();
@@ -206,6 +218,8 @@ public:
 		if (old != value) {
 			old = value;
 			m_dirty = true;
+			if (section == "app" && (key == "print_config_overrides" || key == "global_disable_interference_travel"))
+				this->publish_install_overrides();
 		}
 	}
 
@@ -223,6 +237,8 @@ public:
 		if (old != value) {
 			old = value;
 			m_dirty = true;
+			if (section == "app" && (key == "print_config_overrides" || key == "global_disable_interference_travel"))
+				this->publish_install_overrides();
 		}
 	}
 

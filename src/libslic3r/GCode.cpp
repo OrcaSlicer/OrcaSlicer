@@ -11708,7 +11708,11 @@ bool GCode::needs_retraction(const Polyline &travel, ExtrusionRole role, LiftTyp
         return true;
     }
 
-    if (role == erSupportMaterial || role == erSupportTransition) {
+    // The two skips below run before the reduce_infill_retraction check and no print setting
+    // otherwise controls them, so the install-level interference-travel switch (#17866) gates them
+    // here: with it on, a travel over already-printed support retracts and lifts like any other.
+    if (!m_config.disable_interference_travel
+        && (role == erSupportMaterial || role == erSupportTransition)) {
         const SupportLayer* support_layer = dynamic_cast<const SupportLayer*>(m_layer);
         //FIXME support_layer->support_islands.contains should use some search structure!
         if (support_layer != NULL)

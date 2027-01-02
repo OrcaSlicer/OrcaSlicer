@@ -6966,6 +6966,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    // Install-level knob behind the "Disable interference travel everywhere" preference (#17866):
+    // gates the retraction skips over support islands and tree support bases in
+    // GCode::needs_retraction(), the two skips no print setting otherwise controls. An install
+    // override forces it; a profile may still set it, and the value every slice uses is printed in
+    // the G-code config block, so a slice can be checked against it at a glance.
+    def = this->add("disable_interference_travel", coBool);
+    def->label = L("Disable interference travel");
+    def->tooltip = L("When enabled, travels that run over already-printed support islands or tree support bases retract and lift like any other travel, instead of skipping retraction and Z-hop there. Set from the install-level preference \"Disable interference travel everywhere\"; the value actually used is written into the G-code config block.");
+    def->mode = comDevelop;
+    def->set_default_value(new ConfigOptionBool(false));
+
     def = this->add("ooze_prevention", coBool);
     def->label = L("Enable");
     def->tooltip = L("This option will drop the temperature of the inactive extruders to prevent oozing.");
