@@ -707,6 +707,9 @@ void MenuFactory::load_handy_model(std::size_t index)
     Plater* pl = plater();
     if (!pl)
         return;
+    // load_files() leaves the undo snapshot to its caller. Taking it here makes the add one undo step:
+    // while it is in scope, the snapshot arrange() would take after the load is suppressed.
+    Plater::TakeSnapshot snapshot(pl, _u8L("Add Handy models") + ": " + I18N::translate_utf8(model.label));
     pl->load_files(input_files, LoadStrategy::LoadModel);
     if (model.arrange_after_import) {
         pl->set_prepare_state(Job::PREPARE_STATE_DEFAULT);
