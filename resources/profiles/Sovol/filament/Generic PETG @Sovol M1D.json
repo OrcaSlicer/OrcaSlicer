@@ -1,0 +1,129 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Sovol M1D",
+	"inherits": "fdm_filament_pet",
+	"from": "system",
+	"setting_id": "Vc4rx0nMd9zNroR9",
+	"filament_id": "OFYPdQJh",
+	"instantiation": "true",
+	"filament_cooling_final_speed": [
+		"3.5"
+	],
+	"filament_cooling_initial_speed": [
+		"10"
+	],
+	"filament_cooling_moves": [
+		"2"
+	],
+	"filament_loading_speed": [
+		"10"
+	],
+	"filament_loading_speed_start": [
+		"50"
+	],
+	"filament_multitool_ramming": [
+		"1"
+	],
+	"filament_multitool_ramming_flow": [
+		"40"
+	],
+	"filament_stamping_distance": [
+		"45"
+	],
+	"filament_stamping_loading_speed": [
+		"29"
+	],
+	"filament_unloading_speed": [
+		"100"
+	],
+	"filament_flow_ratio": [
+		"1.02"
+	],
+	"enable_pressure_advance": [
+		"1"
+	],
+	"pressure_advance": [
+		"0.008"
+	],
+	"filament_max_volumetric_speed": [
+		"8"
+	],
+	"nozzle_temperature_initial_layer": [
+		"245"
+	],
+	"nozzle_temperature": [
+		"245"
+	],
+	"nozzle_temperature_range_low": [
+		"210"
+	],
+	"nozzle_temperature_range_high": [
+		"250"
+	],
+	"supertack_plate_temp": [
+		"40"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"40"
+	],
+	"eng_plate_temp": [
+		"70"
+	],
+	"eng_plate_temp_initial_layer": [
+		"70"
+	],
+	"hot_plate_temp": [
+		"70"
+	],
+	"hot_plate_temp_initial_layer": [
+		"70"
+	],
+	"textured_plate_temp": [
+		"70"
+	],
+	"textured_plate_temp_initial_layer": [
+		"70"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"fan_max_speed": [
+		"100"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"slow_down_min_speed": [
+		"10"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"overhang_fan_threshold": [
+		"10%"
+	],
+	"temperature_vitrification": [
+		"60"
+	],
+	"activate_air_filtration": [
+		"0"
+	],
+	"during_print_exhaust_fan_speed": [
+		"50"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"0"
+	],
+	"compatible_printers": [
+		"Sovol M1D 0.4 nozzle",
+		"Sovol M1D 0.2 nozzle",
+		"Sovol M1D 0.6 nozzle",
+		"Sovol M1D 0.8 nozzle"
+	]
+}

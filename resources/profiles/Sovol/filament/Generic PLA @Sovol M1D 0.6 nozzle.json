@@ -1,0 +1,18 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Sovol M1D 0.6 nozzle",
+	"inherits": "fdm_sovol_m1d_pla",
+	"from": "system",
+	"setting_id": "F16wg3y8wueSDx0t",
+	"filament_id": "OFDSrzZ8",
+	"instantiation": "true",
+	"filament_flow_ratio": [
+		"0.931"
+	],
+	"filament_max_volumetric_speed": [
+		"15"
+	],
+	"compatible_printers": [
+		"Sovol M1D 0.6 nozzle"
+	]
+}

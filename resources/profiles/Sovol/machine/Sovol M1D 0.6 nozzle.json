@@ -1,0 +1,46 @@
+{
+	"type": "machine",
+	"name": "Sovol M1D 0.6 nozzle",
+	"inherits": "fdm_sovol_m1d",
+	"from": "system",
+	"setting_id": "vIxuK6Pd6zz8tfPp",
+	"instantiation": "true",
+	"printer_variant": "0.6",
+	"default_print_profile": "0.24mm Standard @Sovol M1D 0.6 nozzle",
+	"nozzle_diameter": [
+		"0.6",
+		"0.6",
+		"0.6",
+		"0.6",
+		"0.6",
+		"0.6",
+		"0.6"
+	],
+	"min_layer_height": [
+		"0.12",
+		"0.12",
+		"0.12",
+		"0.12",
+		"0.12",
+		"0.12",
+		"0.12"
+	],
+	"max_layer_height": [
+		"0.42",
+		"0.42",
+		"0.42",
+		"0.42",
+		"0.42",
+		"0.42",
+		"0.42"
+	],
+	"default_filament_profile": [
+		"Generic PLA @Sovol M1D 0.6 nozzle",
+		"Generic PLA @Sovol M1D 0.6 nozzle",
+		"Generic PLA @Sovol M1D 0.6 nozzle",
+		"Generic PLA @Sovol M1D 0.6 nozzle",
+		"Generic PLA @Sovol M1D 0.6 nozzle",
+		"Generic PLA @Sovol M1D 0.6 nozzle",
+		"Generic PLA @Sovol M1D 0.6 nozzle"
+	]
+}

@@ -1,0 +1,10 @@
+{
+	"type": "process",
+	"name": "0.30mm Strength @Sovol M1D 0.6 nozzle",
+	"inherits": "fdm_process_sovol_m1d_0.6",
+	"from": "system",
+	"setting_id": "JB8XnWFtPilnIqBE",
+	"instantiation": "true",
+	"wall_loops": "4",
+	"layer_height": "0.3"
+}

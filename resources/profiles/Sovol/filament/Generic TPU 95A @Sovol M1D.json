@@ -1,0 +1,27 @@
+{
+	"type": "filament",
+	"name": "Generic TPU 95A @Sovol M1D",
+	"inherits": "fdm_sovol_m1d_tpu",
+	"from": "system",
+	"setting_id": "Sqr0WtAqV7oOLrXj",
+	"filament_id": "OFjiXpyf",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"3"
+	],
+	"filament_flow_ratio": [
+		"1.02"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235"
+	],
+	"nozzle_temperature": [
+		"235"
+	],
+	"compatible_printers": [
+		"Sovol M1D 0.4 nozzle",
+		"Sovol M1D 0.2 nozzle",
+		"Sovol M1D 0.6 nozzle",
+		"Sovol M1D 0.8 nozzle"
+	]
+}
