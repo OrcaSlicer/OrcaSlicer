@@ -1804,11 +1804,22 @@ TEST_CASE("Conditional scarf seams stay off overhangs between the corners of a w
     CHECK(layers_with_scarf(Test::slice({mesh}, config)) == expected);
 }
 
-TEST_CASE("Conditional scarf seams start on the first layer above a raft", "[SeamPlacer]")
+TEST_CASE("Conditional scarf seams start on the first layer above a raft", "[SeamPlacer][Regression]")
 {
     DynamicPrintConfig config = scarf_config();
     // The raft is a 0.2 mm and a 0.3 mm layer, and 15 layers of the object begin 0.1 mm above it.
     config.set_deserialize_strict({{"raft_layers", "2"}, {"raft_contact_distance", "0.1"}});
+    Model model;
+    Print print;
+    Test::init_print({make_cylinder(10., 3.)}, print, model, config);
     // No object layer lies below the first one, so nothing of it hangs.
-    CHECK(layers_with_scarf(Test::slice({make_cylinder(10., 3.)}, config)) == layer_range(4, 18));
+    CHECK(layers_with_scarf(Test::gcode(print)) == layer_range(4, 18));
+
+    // What an unset distance does to the G-code depends on what was in memory, so check the distances as well.
+    SeamPlacer placer;
+    placer.init(print, [] {});
+    const auto &points = placer.m_seam_per_object.at(print.objects().front()).layers.front().points;
+    REQUIRE_FALSE(points.empty());
+    for (const auto &point : points)
+        CHECK_THAT(point.unsupported_dist, Catch::Matchers::WithinAbs(std::numeric_limits<float>::lowest(), 0.));
 }
