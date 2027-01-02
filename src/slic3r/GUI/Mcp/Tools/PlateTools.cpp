@@ -1256,7 +1256,9 @@ std::string calib_rule(CalibParamsError error, const Calib_Params& p, const Dyna
     }
     switch (p.mode) {
     case CalibMode::Calib_Temp_Tower:
-        return "temperature needs start at least end + 5 °C; got start " + num(p.start) + ", end " + num(p.end);
+        if (is_belt(printer))
+            return "temperature needs start at least end + 5 °C; got start " + num(p.start) + ", end " + num(p.end);
+        return "temperature needs whole-number 155 <= end, start <= 500, step >= 1 and start >= end + step; " + range;
     case CalibMode::Calib_Vol_speed_Tower: return "max_volumetric needs start > 0, step > 0 and end >= start + step; " + range;
     case CalibMode::Calib_Retraction_tower: return "retraction needs start >= 0, step > 0 and end >= start + step; " + range;
     case CalibMode::Calib_VFA_Tower: return "vfa needs start > 10, step > 0 and end >= start + step; " + range;
@@ -1343,7 +1345,7 @@ Calib_Params calib_params_from_args_impl(const json& args, const DynamicPrintCon
     std::string              method;
     if (test == "temperature") {
         mode  = CalibMode::Calib_Temp_Tower;
-        takes = {"start", "end", "auto_scale", "test_model"};
+        takes = {"start", "end", "step", "auto_scale", "test_model"};
     } else if (test == "max_volumetric") {
         mode = CalibMode::Calib_Vol_speed_Tower;
     } else if (test == "pressure_advance") {
@@ -1416,7 +1418,9 @@ Calib_Params calib_params_from_args_impl(const json& args, const DynamicPrintCon
     }
 
     if (mode == CalibMode::Calib_Temp_Tower) {
-        // As the dialog's fields do when they lose focus: clamp, then round down to the tower's 5 °C blocks.
+        if (is_belt(printer) && args.contains("step"))
+            throw ToolFailure("step does not apply to temperature on belt printers");
+        // As the dialog's fields do when they lose focus: clamp, and on belt printers round down to 5 °C blocks.
         for (auto [name, t] : {std::make_pair("start", &p.start), std::make_pair("end", &p.end)}) {
             const double given = *t;
             if (const double clamped = clamp_calib_temp(*t); clamped != *t) {
@@ -1424,9 +1428,11 @@ Calib_Params calib_params_from_args_impl(const json& args, const DynamicPrintCon
                 warnings.push_back(std::string(name) + " " + num(given) + " °C is outside the supported range " + num(kCalibTempMin) +
                                    "-" + num(kCalibTempMax) + " °C; clamped to " + num(*t) + " °C");
             }
-            if (const double rounded = round_calib_temp(*t); rounded != *t) {
-                warnings.push_back(std::string(name) + " " + num(*t) + " °C rounded down to " + num(rounded) + " °C, the tower's 5 °C blocks");
-                *t = rounded;
+            if (is_belt(printer)) {
+                if (const double rounded = round_calib_temp(*t); rounded != *t) {
+                    warnings.push_back(std::string(name) + " " + num(*t) + " °C rounded down to " + num(rounded) + " °C, the tower's 5 °C blocks");
+                    *t = rounded;
+                }
             }
         }
     }
@@ -1489,9 +1495,11 @@ json calib_params_json(const json& args, const Calib_Params& p, const DynamicPri
     json       out;
     switch (p.mode) {
     case CalibMode::Calib_Temp_Tower:
-        out = {{"start", p.start}, {"end", p.end}, {"auto_scale", p.nozzle_based_resize}};
         if (is_belt(printer))
-            out["test_model"] = calib_test_models(p.mode)[size_t(p.test_model)];
+            out = {{"start", p.start}, {"end", p.end}, {"auto_scale", p.nozzle_based_resize},
+                   {"test_model", calib_test_models(p.mode)[size_t(p.test_model)]}};
+        else
+            out = {{"start", p.start}, {"end", p.end}, {"step", p.step}, {"auto_scale", p.nozzle_based_resize}};
         break;
     case CalibMode::Calib_PA_Tower:
     case CalibMode::Calib_PA_Line:
@@ -1539,7 +1547,7 @@ void register_plate_tools(CommandCatalog& catalog)
         "and the process, filament and printer presets changed as the test needs. It prints with `filament_slot` on the "
         "extruder the filament map gives it, so the filament tab points at that slot's preset. Omitted parameters take the "
         "dialog's defaults (pressure advance's by the printer's extruder type), but `filament_slot` defaults to 1, not the "
-        "filament tab's; temperatures are clamped to 155-500 °C and rounded down to 5 °C. Fails, changing nothing, while the "
+        "filament tab's; temperatures are clamped to 155-500 °C (and rounded down to 5 °C on belt printers). Fails, changing nothing, while the "
         "project has unsaved changes (pass `discard_changes`) or the presets do (pass `preset_changes`). With test alone it "
         "opens that test's dialog (`blocked_by_dialog`), whose OK runs it, unless `silent: true`, which runs it with the "
         "dialog's defaults. Reply: test, project, params (the values used, as the journal records them), objects, names, "
@@ -1561,7 +1569,7 @@ void register_plate_tools(CommandCatalog& catalog)
              {"start", prop("number", "Start of the swept value: °C, mm³/s, PA, mm, mm/s (vfa), Hz (`input_shaping_freq`), "
                                       "damping (`input_shaping_damp`), junction deviation mm or jerk mm/s (cornering).")},
              {"end", prop("number", "End of the swept value.")},
-             {"step", prop("number", "Step: `max_volumetric`, `pressure_advance`, retraction, vfa.")},
+             {"step", prop("number", "Step: temperature (non-belt), `max_volumetric`, `pressure_advance`, retraction, vfa.")},
              {"start_y", prop("number", "`input_shaping_freq`: start of the Y range; default the X one.")},
              {"end_y", prop("number", "`input_shaping_freq`: end of the Y range; default the X one.")},
              {"damping", prop("number", "`input_shaping_freq`: the damping ratio printed with.")},

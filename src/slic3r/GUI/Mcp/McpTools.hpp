@@ -641,7 +641,7 @@ nlohmann::json plugin_enable_reply(const std::string& plugin, bool changed, bool
 
 // calibration_generate_test's arguments as the test's dialog takes them on `printer`: its defaults for what is left out (the
 // pressure advance ones by the printer's extruder type, an input shaping Y range or frequency by the X one),
-// temperatures clamped to the dialog field's 155-500 °C and rounded down to its 5 °C, and the dialog's rules
+// temperatures clamped to the dialog field's 155-500 °C (and rounded down to 5 °C on belt printers), and the dialog's rules
 // (check_calib_params()). Adds to `warnings` what the dialog would say without refusing. Throws ToolFailure
 // for an argument the test does not take, a value the dialog refuses, or a choice the printer does not offer.
 Calib_Params calib_params_from_args(const nlohmann::json& args, const DynamicPrintConfig& printer, std::vector<std::string>& warnings);

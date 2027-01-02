@@ -1387,25 +1387,23 @@ class PresetsTest:
 
         reply = self.run("calibration_generate_test", test="temperature", start=252, end=232)
         t.equal(f"{s} 2: the reply's project", reply.get("project"), "Nozzle temperature test")
-        t.equal(f"{s} 2: params", reply.get("params"), {"start": 250, "end": 230, "auto_scale": True})
-        t.equal(f"{s} 2: warnings", reply.get("warnings"),
-                ["start 252 °C rounded down to 250 °C, the tower's 5 °C blocks",
-                 "end 232 °C rounded down to 230 °C, the tower's 5 °C blocks"])
-        t.equal(f"{s} 2: the reply's names", reply.get("names"), ["temperature_tower.drc"])
+        t.equal(f"{s} 2: params", reply.get("params"), {"start": 252, "end": 232, "step": 5, "auto_scale": True})
+        t.equal(f"{s} 2: warnings", reply.get("warnings"), None)
+        t.equal(f"{s} 2: the reply's names", reply.get("names"), ["temp_tower_block"])
         filament = reply.get("presets_changed", {}).get("filament", {})
         t.equal(f"{s} 2: the filament's changes", {k: filament.get(k) for k in ("name", "changes")},
-                {"name": PLA, "changes": {"nozzle_temperature": times(250, 6),
-                                          "nozzle_temperature_initial_layer": times(250, 6)}})
+                {"name": PLA, "changes": {"nozzle_temperature": times(252, 6),
+                                          "nozzle_temperature_initial_layer": times(252, 6)}})
         t.equal(f"{s} 2: result_keys", reply.get("result_keys"), {"type": "filament", "keys": TEMPERATURE_KEYS})
         t.equal(f"{s} 2: modified", reply.get("modified", {}).get("filament", {}).get("keys"), TEMPERATURE_KEYS)
         t.equal(f"{s} 2: the project is dirty", self.c.call("app_state")["project"]["dirty"], True)
-        after2 = named(f"Klipper | Std | PLA[nozzle_temperature {times(250, 6)}, "
-                       f"nozzle_temperature_initial_layer {times(250, 6)}]")
+        after2 = named(f"Klipper | Std | PLA[nozzle_temperature {times(252, 6)}, "
+                       f"nozzle_temperature_initial_layer {times(252, 6)}]")
 
         def as_after_2(label):
             t.equal(f"{label}: the project's name", self.project_name(), "Nozzle temperature test")
             objects = self.objects()
-            t.equal(f"{label}: the objects", [o["name"] for o in objects], ["temperature_tower.drc"])
+            t.equal(f"{label}: the objects", [o["name"] for o in objects], ["temp_tower_block"])
             t.near(f"{label}: the tower's height, five 10 mm blocks", [o["height"] for o in objects], [50], 0.01)
             t.equal(f"{label}: the tower's own layer height", self.own(0, "layer_height"), "0.2")
             self.named_selection_is(label, after2)
@@ -1416,7 +1414,7 @@ class PresetsTest:
         temps = [float(m.group(1)) for line in gcode_layers(path)
                  if (m := re.match(r"M104 S([0-9.]+)", line))]
         t.equal(f"{s} 3: the tower's temperatures, block by block", in_a_row([v for v in temps if v != 0]),
-                [250, 245, 240, 235, 230])
+                [252, 247, 242, 237, 232])
 
         text, details = self.refused(f"{s} 4: refused while the presets are modified",
                                      lambda: self.c.call("calibration_generate_test", test="max_volumetric",
@@ -1428,10 +1426,10 @@ class PresetsTest:
         as_after_2(f"{s} 4")
 
         _, details = self.refused(f"{s} 5: an argument the test does not take is refused",
-                                  lambda: self.c.call("calibration_generate_test", test="temperature", step=5,
+                                  lambda: self.c.call("calibration_generate_test", test="temperature", damping=0.1,
                                                       **DISCARD),
-                                  words="step does not apply to temperature")
-        t.equal(f"{s} 5: the arguments it takes", details.get("takes"), ["start", "end", "auto_scale", "test_model"])
+                                  words="damping does not apply to temperature")
+        t.equal(f"{s} 5: the arguments it takes", details.get("takes"), ["start", "end", "step", "auto_scale", "test_model"])
         as_after_2(f"{s} 5")
 
         self.refused(f"{s} 6: a step past the range is refused",
@@ -1449,7 +1447,7 @@ class PresetsTest:
     def other_tests(self):
         s = "other tests"
         t = self.t
-        self.generate(f"{s}: the start", {"test": "temperature"}, {"start": 230, "end": 190, "auto_scale": True},
+        self.generate(f"{s}: the start", {"test": "temperature"}, {"start": 230, "end": 190, "step": 5, "auto_scale": True},
                       changes={"nozzle_temperature": times(230, 6), "nozzle_temperature_initial_layer": times(230, 6)})
 
         label = f"{s} 1"
@@ -1735,13 +1733,13 @@ class PresetsTest:
         temperatures = {key: times(240, 6) for key in TEMPERATURE_KEYS}
         reply = self.run("calibration_generate_test", test="temperature", filament_slot=2, start=240, end=220, **DISCARD)
         t.equal(f"{s} 6: the reply's project", reply.get("project"), "Nozzle temperature test")
-        t.equal(f"{s} 6: params", reply.get("params"), {"start": 240, "end": 220, "auto_scale": True})
+        t.equal(f"{s} 6: params", reply.get("params"), {"start": 240, "end": 220, "step": 5, "auto_scale": True})
         t.equal(f"{s} 6: the filament's part of presets_changed", reply.get("presets_changed", {}).get("filament"),
                 {"name": CALIB_PLA, "filament_slot": 2, "tab_switched_from": PLA, "changes": temperatures})
         after6 = named(f"Klipper | Std | PLA, MCP Calib PLA[nozzle_temperature {times(240, 6)}, "
                        f"nozzle_temperature_initial_layer {times(240, 6)}]")
         self.named_selection_is(f"{s} 6", after6)
-        t.equal(f"{s} 6: the tower prints with slot 2", self.object_filaments(), [("temperature_tower.drc", 2)])
+        t.equal(f"{s} 6: the tower prints with slot 2", self.object_filaments(), [("temp_tower_block", 2)])
 
         path = self.slice(f"{s} 7", "slot2_temperature.gcode")
         temps = [float(m.group(1)) for line in gcode_layers(path) if (m := re.match(r"M104 S([0-9.]+)", line))]
@@ -1756,7 +1754,7 @@ class PresetsTest:
                          lambda bad=bad: self.c.call("calibration_generate_test", test="retraction", filament_slot=bad,
                                                      **DISCARD),
                          words=words)
-            t.equal(f"{s} 8: slot {bad} leaves the tower", self.object_filaments(), [("temperature_tower.drc", 2)])
+            t.equal(f"{s} 8: slot {bad} leaves the tower", self.object_filaments(), [("temp_tower_block", 2)])
         self.run("filament_delete", filament_slot=3)
         t.equal(f"{s} 8: the slots after the delete", slots(self.c), "0,0")
         self.named_selection_is(f"{s} 8: before the discard", after6)

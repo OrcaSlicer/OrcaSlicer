@@ -129,6 +129,11 @@ TEST_CASE("a temperature tower's temperatures are brought into 155-500 and round
     CHECK_THAT(round_calib_temp(235.), WithinAbs(235., 1e-9));
     CHECK_THAT(round_calib_temp(clamp_calib_temp(999.)), WithinAbs(500., 1e-9));
     CHECK_THAT(round_calib_temp(clamp_calib_temp(1.)), WithinAbs(155., 1e-9));
+
+    CHECK(calib_temp_tower_block_count(230., 190., 5.) == 9);
+    CHECK_THAT(calib_temp_tower_effective_end(230., 190., 5.), WithinAbs(190., 1e-9));
+    CHECK(calib_temp_tower_block_count(230., 190., 15.) == 3);
+    CHECK_THAT(calib_temp_tower_effective_end(230., 190., 15.), WithinAbs(200., 1e-9));
 }
 
 namespace {

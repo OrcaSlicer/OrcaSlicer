@@ -1591,6 +1591,7 @@ TEST_CASE("The built-in calibration modes supply their dialog defaults", "[Calib
     CHECK(temperature.mode == CalibMode::Calib_Temp_Tower);
     CHECK_THAT(temperature.start, WithinAbs(230.0, 1e-9));
     CHECK_THAT(temperature.end, WithinAbs(190.0, 1e-9));
+    CHECK_THAT(temperature.step, WithinAbs(5.0, 1e-9));
 
     const Calib_Params max_volumetric = calib_default_params(CalibMode::Calib_Vol_speed_Tower, printer);
     CHECK(max_volumetric.mode == CalibMode::Calib_Vol_speed_Tower);

@@ -92,6 +92,11 @@ inline constexpr double kCalibTempMin = 155., kCalibTempMax = 500., kCalibTempBl
 double clamp_calib_temp(double temperature);
 double round_calib_temp(double temperature);
 
+// Number of blocks and actual temperature of the final block for an upright temperature tower,
+// flooring non-divisible ranges so the tower never overshoots past `end`.
+long   calib_temp_tower_block_count(double start, double end, double step);
+double calib_temp_tower_effective_end(double start, double end, double step);
+
 // The first rule of its dialog that `params` breaks for its mode on `printer`, in the order the dialog
 // checks them. Each dialog shows its own message for the error.
 enum class CalibParamsError { None, Range, Damping, AccelBelowSpeed, BeltMethod };

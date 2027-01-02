@@ -47,8 +47,11 @@
 #include <wx/sizer.h>
 #include <wx/dialog.h>
 #include <wx/valtext.h>
+#include <wx/textctrl.h>
+#include <wx/textentry.h>
 #include <wx/tglbtn.h>
 #include <wx/utils.h>
+#include <wx/window.h>
 #include <wx/event.h>
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
@@ -565,9 +568,9 @@ Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plat
     // temp step
     auto temp_step_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto temp_step_text = new wxStaticText(this, wxID_ANY, temp_step_str, wxDefaultPosition, st_size, wxALIGN_LEFT);
-    m_tiStep = new TextInput(this, wxString::FromDouble(5), _L("\u2103" /* °C */), "", wxDefaultPosition, ti_size);
+    m_tiStep = new TextInput(this, wxString::FromDouble(defaults.step), _L("\u2103" /* °C */), "", wxDefaultPosition, ti_size);
     m_tiStep->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
-    m_tiStep->Enable(false);
+    m_tiStep->Enable(!is_belt_printer_selected());
     temp_step_sizer->Add(temp_step_text, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
     temp_step_sizer->Add(m_tiStep      , 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
     settings_sizer->Add(temp_step_sizer, 0, wxLEFT, FromDIP(3));
@@ -645,7 +648,8 @@ Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plat
             msg_dlg.ShowModal();
             t = clamped;
         }
-        t = (unsigned long) round_calib_temp(double(t));
+        if (is_belt_printer_selected())
+            t = (unsigned long) round_calib_temp(double(t));
         ti->GetTextCtrl()->SetValue(std::to_string(t));
     };
 
@@ -663,16 +667,20 @@ Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plat
 }
 
 void Temp_Calibration_Dlg::on_start(wxCommandEvent& event) {
-    bool read_long = false;
-    unsigned long start=0,end=0;
-    read_long = m_tiStart->GetTextCtrl()->GetValue().ToULong(&start);
-    read_long = read_long && m_tiEnd->GetTextCtrl()->GetValue().ToULong(&end);
+    const bool belt = is_belt_printer_selected();
+    bool read_ok = m_tiStart->GetTextCtrl()->GetValue().ToDouble(&m_params.start);
+    read_ok = read_ok && m_tiEnd->GetTextCtrl()->GetValue().ToDouble(&m_params.end);
+    if (belt)
+        m_params.step = kCalibTempBlock;
+    else
+        read_ok = read_ok && m_tiStep->GetTextCtrl()->GetValue().ToDouble(&m_params.step);
 
-    m_params.start = start;
-    m_params.end = end;
     m_params.mode = CalibMode::Calib_Temp_Tower;
-    if (!read_long || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
-        MessageDialog msg_dlg(nullptr, _L("Please input valid values:\nStart temp: <= 500\nEnd temp: >= 155\nStart temp >= End temp + 5"), wxEmptyString, wxICON_WARNING | wxOK);
+    if (!read_ok || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
+        const wxString msg = belt
+            ? _L("Please input valid values:\nStart temp: <= 500\nEnd temp: >= 155\nStart temp >= End temp + 5")
+            : _L("Please input valid whole numbers:\nStart temp: <= 500\nEnd temp: >= 155\nTemp step: >= 1\nStart temp >= End temp + step");
+        MessageDialog msg_dlg(nullptr, msg, wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;
     }
@@ -689,6 +697,9 @@ void Temp_Calibration_Dlg::on_show(wxShowEvent& event) {
     // belt-only "Test model" picker on every show. The Overhang model only
     // applies to belt printers; hide it (and resize the dialog) otherwise.
     const bool belt = is_belt_printer_selected();
+    m_tiStep->Enable(!belt);
+    if (belt)
+        m_tiStep->GetTextCtrl()->SetValue(wxString::FromDouble(kCalibTempBlock));
     if (m_model_box->AreAnyItemsShown() != belt) {
         m_model_box->ShowItems(belt);
         Layout();
