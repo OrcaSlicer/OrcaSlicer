@@ -12,6 +12,7 @@
 #include <vector>
 #include <cstddef>
 #include <algorithm>
+#include <map>
 #include <string>
 #include <functional>
 #include "ExPolygon.hpp"
@@ -89,6 +90,21 @@ public:
     // (this collection contains only ExtrusionEntityCollection objects)
     ExtrusionEntityCollection   fills;
 
+    // Orca: The fine layers, lowest first, the top one at print_z. They are printed before the
+    // other extrusions of the layer, the lower ones under print_z.
+    struct FineLayerPass
+    {
+        // Top of the pass relative to print_z, negative. For a helix, the top of its lowest turn.
+        double                      z_offset;
+        ExtrusionEntityCollection   extrusions;
+        // Island of the layer (index into Layer::lslices) of each of the extrusions, -1 if none.
+        std::vector<int>            islands;
+        // A helix: the extrusions are its turns, printed in one go, each ending this far under print_z.
+        // Empty for a flat pass.
+        std::vector<double>         turn_offsets;
+    };
+    std::vector<FineLayerPass> fine_layer_passes;
+
     Flow    flow(FlowRole role) const;
     Flow    flow(FlowRole role, double layer_height) const;
     Flow    bridging_flow(FlowRole role, bool thick_bridge = false) const;
@@ -112,7 +128,7 @@ public:
     void    export_region_fill_surfaces_to_svg_debug(const char *name) const;
 
     // Is there any valid extrusion assigned to this LayerRegion?
-    bool    has_extrusions() const { return ! this->perimeters.entities.empty() || ! this->fills.entities.empty(); }
+    bool    has_extrusions() const { return ! this->perimeters.entities.empty() || ! this->fills.entities.empty() || ! this->fine_layer_passes.empty(); }
 
     // True when this region/layer should use spiral vase slicing (global spiral_mode or per-height-range range_spiral_mode).
     // Global spiral respects bottom_shell_layers below the spiral; per-range spiral does not inside the band.
@@ -172,6 +188,12 @@ public:
     // These lslices are also used to detect overhangs and overlaps between successive layers, therefore it is important
     // that the 1st lslice is not compensated by the Elephant foot compensation algorithm.
     ExPolygons 				 lslices;
+    // Orca: Where the fine layers leave the top of the layer under print_z, as where the top pass
+    // lies further in than the layer. Nothing is ironed there.
+    Polygons                 fine_layer_lowered;
+    // Orca: Whether fine layers print on this layer. Its walls thinner than the layer are then fine
+    // walls, whatever region they belong to.
+    bool                     has_fine_layers { false };
     ExPolygons 				 lslices_extrudable;  // BBS: the extrudable part of lslices used for tree support
     std::vector<BoundingBox> lslices_bboxes;
     // Orca: for separated infills / per-model centering / octree infills. Aligned with lslices: for each
@@ -215,6 +237,9 @@ public:
     // True if any region on this layer is in spiral vase mode (global or per-height-range).
     bool                    any_spiral_vase_active() const;
     void                    make_perimeters();
+    // Orca: Replaces the outer surface of the regions with fine layers by thinner passes. `sub_slices`
+    // maps a pass count to the outlines of the object at the middle of each pass, lowest first.
+    void                    apply_fine_layers(const std::map<int, std::vector<ExPolygons>> &sub_slices);
     // Phony version of make_fills() without parameters for Perl integration only.
     void                    make_fills() { this->make_fills(nullptr); }
     void                    make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLightning::Generator* lightning_generator = nullptr);

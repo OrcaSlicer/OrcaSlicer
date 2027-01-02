@@ -27,6 +27,7 @@ add_executable(${_TEST_NAME}_tests
 	test_lane_feeds.cpp
 	test_in_layer_codes.cpp
 	test_cardinality.cpp
+	test_fine_layers.cpp
 	test_model.cpp
 	test_multifilament.cpp
 	test_multimaterial_segmentation.cpp

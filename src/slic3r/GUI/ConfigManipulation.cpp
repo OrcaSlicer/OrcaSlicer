@@ -11,10 +11,12 @@
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/FilamentMixer.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/GCode/AdaptivePAProcessor.hpp"
 #include "Plater.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include "slic3r/GUI/GUI.hpp"
 #include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/Field.hpp"
@@ -1320,6 +1322,13 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     toggle_line("support_interface_not_for_body",config->opt_int("support_interface_filament")&&!config->opt_int("support_filament"), -1,
                 _L("Select a specific support interface filament and use the default support filament to show this setting."));
+
+    for (const char *key : {"fine_layer_scarf_length", "fine_layer_joint_overlap", "fine_layer_min_step",
+                             "fine_layer_travel_without_retraction", "fine_layer_flow_ratio", "fine_layer_wall_overlap",
+                             "fine_layer_z_from_above", "fine_layer_chain_passes", "fine_layer_helical",
+                             "fine_layer_joint_speed"})
+        toggle_line(key, config->opt_int("fine_layer_count") > 1, -1,
+                    _L("Set at least 2 fine layers per layer to use this setting."));
 
     // Get the current fuzzy skin state
     bool has_fuzzy_skin = config->opt_enum<FuzzySkinType>("fuzzy_skin") != FuzzySkinType::Disabled_fuzzy;
