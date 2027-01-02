@@ -181,6 +181,7 @@ protected:
     std::vector<BedType> m_cur_combox_bed_types;
     ComboBox* m_print_seq_choice { nullptr };
     ComboBox* m_first_layer_print_seq_choice { nullptr };
+    wxStaticBitmap* m_mixed_warn_icon { nullptr };
     ComboBox* m_spiral_mode_choice { nullptr };
     DragCanvas* m_drag_canvas;
     OtherLayersSeqPanel* m_other_layers_seq_panel;

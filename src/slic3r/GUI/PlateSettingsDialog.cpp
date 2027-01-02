@@ -500,6 +500,7 @@ PlateSettingsDialog::PlateSettingsDialog(wxWindow* parent, const wxString& title
             warn_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#FF6F00")));
             warn_text->SetFont(Label::Body_12);
             warn_text->Wrap(FromDIP(300));
+            m_mixed_warn_icon = warn_icon; // ORCA kept for on_dpi_changed()
 
             warn_sizer->Add(warn_icon, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(5));
             warn_sizer->Add(warn_text, 1, wxALIGN_CENTER_VERTICAL, 0);
@@ -652,6 +653,8 @@ wxString PlateSettingsDialog::to_print_sequence_name(PrintSequence print_seq) {
 void PlateSettingsDialog::on_dpi_changed(const wxRect& suggested_rect)
 {
     rescale_controls(this);
+    if (m_mixed_warn_icon)
+        m_mixed_warn_icon->SetBitmap(create_scaled_bitmap("warning", this, 16));
 
     Layout();
     Refresh();
