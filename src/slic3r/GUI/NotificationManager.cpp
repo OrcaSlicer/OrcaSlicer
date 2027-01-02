@@ -144,21 +144,22 @@ namespace {
 		}
 #endif
 	}
+}
 
-	// Orca: Resolve the type of a validation option based on its key
-	Preset::Type resolve_validation_option_type(const std::string& opt_key)
-	{
-		if (opt_key.empty())
-			return Preset::TYPE_PRINT;
-
-		if (wxGetApp().get_tab(Preset::TYPE_PRINTER)->get_config()->def()->has(opt_key))
-			return Preset::TYPE_PRINTER;
-
-		if (wxGetApp().get_tab(Preset::TYPE_FILAMENT)->get_config()->def()->has(opt_key))
-			return Preset::TYPE_FILAMENT;
-
+// Orca: Resolve the type of a validation option based on its key
+Preset::Type resolve_validation_option_type(const std::string& opt_key)
+{
+	if (opt_key.empty())
 		return Preset::TYPE_PRINT;
-	}
+
+	// Each preset config only holds the keys of its own type; its definition holds them all.
+	if (Tab* tab = wxGetApp().get_tab(Preset::TYPE_PRINTER); tab && tab->get_config()->has(opt_key))
+		return Preset::TYPE_PRINTER;
+
+	if (Tab* tab = wxGetApp().get_tab(Preset::TYPE_FILAMENT); tab && tab->get_config()->has(opt_key))
+		return Preset::TYPE_FILAMENT;
+
+	return Preset::TYPE_PRINT;
 }
 
 #if 1

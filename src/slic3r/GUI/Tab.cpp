@@ -3096,6 +3096,9 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
     //wxGetApp().mainframe->select_tab(this);
     wxGetApp().mainframe->select_tab((wxPanel*)m_parent);
 
+    // Orca: the field id of the option found on the page. A per-extruder option is a field named
+    // "<key>#<index>" (nozzle_diameter#0 on the printer's Extruder page), which the bare key doesn't find.
+    std::string field_key = opt_key;
     while (cur_item >= 0) {
         if (page_title.empty()) {
             const wxString item_title = m_tabctrl->GetItemText(cur_item);
@@ -3106,7 +3109,7 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
                     continue;
                 for (auto &g : page->m_optgroups) {
                     for (auto &l : g->get_lines()) {
-                        for (auto &o : l.get_options()) { if (o.opt.opt_key == opt_key) { has = true; break; } }
+                        for (auto &o : l.get_options()) { if (o.opt.opt_key == opt_key) { has = true; field_key = o.opt_id; break; } }
                         if (has) break;
                     }
                     if (has) break;
@@ -3162,7 +3165,7 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
         }
     };
 
-    Field* field = get_field(opt_key);
+    Field* field = get_field(field_key);
 
     // focused selected field
     if (field) {
@@ -3191,7 +3194,7 @@ void Tab::activate_option(const std::string& opt_key, const wxString& category)
            set_focus(field->getWindow());
     }
 
-    m_highlighter.init(get_custom_ctrl_with_blinking_ptr(opt_key));
+    m_highlighter.init(get_custom_ctrl_with_blinking_ptr(field_key));
 }
 
 void Tab::apply_searcher()
