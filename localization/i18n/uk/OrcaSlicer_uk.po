@@ -9526,8 +9526,8 @@ msgstr "Перемикати видимість налаштувань"
 msgid "Compare presets"
 msgstr "Порівняти профілі"
 
-msgid "View all objects' settings"
-msgstr "Переглянути всі налаштування обʼєкта"
+msgid "View settings for all objects"
+msgstr "Переглянути налаштування всіх обʼєктів"
 
 msgid "Material settings"
 msgstr "Налаштування матеріалу"

@@ -9422,7 +9422,7 @@ msgstr "การมองเห็นการตั้งค่าวงจร
 msgid "Compare presets"
 msgstr "เปรียบเทียบค่าที่ตั้งล่วงหน้า"
 
-msgid "View all objects' settings"
+msgid "View settings for all objects"
 msgstr "ดูการตั้งค่าของวัตถุทั้งหมด"
 
 msgid "Material settings"

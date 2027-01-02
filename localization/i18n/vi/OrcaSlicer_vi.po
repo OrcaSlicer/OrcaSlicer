@@ -9861,8 +9861,8 @@ msgstr "Chuyển vòng mức hiển thị cài đặt"
 msgid "Compare presets"
 msgstr "So sánh preset"
 
-msgid "View all objects' settings"
-msgstr "Xem tất cả cài đặt của đối tượng"
+msgid "View settings for all objects"
+msgstr "Xem cài đặt của tất cả đối tượng"
 
 msgid "Material settings"
 msgstr "Cài đặt vật liệu"

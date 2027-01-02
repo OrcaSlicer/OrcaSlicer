@@ -9626,7 +9626,7 @@ msgstr "Przełączaj widoczność ustawień"
 msgid "Compare presets"
 msgstr "Porównaj profile"
 
-msgid "View all objects' settings"
+msgid "View settings for all objects"
 msgstr "Wyświetl wszystkie ustawienia obiektów"
 
 msgid "Material settings"

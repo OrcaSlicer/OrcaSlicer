@@ -9289,8 +9289,8 @@ msgstr "Ezarpenen ikusgarritasuna txandakatu"
 msgid "Compare presets"
 msgstr "Konparatu aurrezarpenak"
 
-msgid "View all objects' settings"
-msgstr "Ikusi objektuaren ezarpen guztiak"
+msgid "View settings for all objects"
+msgstr "Ikusi objektu guztien ezarpenak"
 
 msgid "Material settings"
 msgstr "Materialaren ezarpenak"

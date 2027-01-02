@@ -8781,8 +8781,8 @@ msgstr "Alternar visibilidade das configurações"
 msgid "Compare presets"
 msgstr "Comparar predefinições"
 
-msgid "View all objects' settings"
-msgstr "Ver todas as configurações do objeto"
+msgid "View settings for all objects"
+msgstr "Ver as configurações de todos os objetos"
 
 msgid "Material settings"
 msgstr "Configurações de material"

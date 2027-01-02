@@ -9402,8 +9402,8 @@ msgstr "Sichtbarkeit der Einstellungen wechseln"
 msgid "Compare presets"
 msgstr "Profile vergleichen"
 
-msgid "View all objects' settings"
-msgstr "Alle Einstellungen des Objekts anzeigen"
+msgid "View settings for all objects"
+msgstr "Einstellungen aller Objekte anzeigen"
 
 msgid "Material settings"
 msgstr "Material-Einstellungen"

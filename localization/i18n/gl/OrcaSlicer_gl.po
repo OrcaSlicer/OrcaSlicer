@@ -11418,8 +11418,8 @@ msgid "Compare presets"
 msgstr "Comparar perfís"
 
 # AI Translated
-msgid "View all objects' settings"
-msgstr "Ver todos os axustes do obxecto"
+msgid "View settings for all objects"
+msgstr "Ver os axustes de todos os obxectos"
 
 # AI Translated
 msgid "Material settings"

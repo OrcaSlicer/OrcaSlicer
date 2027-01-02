@@ -10226,7 +10226,7 @@ msgstr "Växla synlighet för inställningar"
 msgid "Compare presets"
 msgstr "Jämför inställningar"
 
-msgid "View all objects' settings"
+msgid "View settings for all objects"
 msgstr "Se alla objektens inställningar"
 
 # AI Translated

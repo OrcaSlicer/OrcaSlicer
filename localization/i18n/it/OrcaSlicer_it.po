@@ -9451,8 +9451,8 @@ msgstr "Visibilità impostazioni"
 msgid "Compare presets"
 msgstr "Confronta i profili"
 
-msgid "View all objects' settings"
-msgstr "Visualizza tutte le impostazioni dell'oggetto"
+msgid "View settings for all objects"
+msgstr "Visualizza le impostazioni di tutti gli oggetti"
 
 msgid "Material settings"
 msgstr "Impostazioni materiale"

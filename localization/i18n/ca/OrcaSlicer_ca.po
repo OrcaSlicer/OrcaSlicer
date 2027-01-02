@@ -9552,8 +9552,8 @@ msgstr "Alternar la visibilitat de la configuració"
 msgid "Compare presets"
 msgstr "Comparar els perfils"
 
-msgid "View all objects' settings"
-msgstr "Veure tots els paràmetres de l'objecte"
+msgid "View settings for all objects"
+msgstr "Veure els paràmetres de tots els objectes"
 
 msgid "Material settings"
 msgstr "Configuració del Material"

@@ -9287,8 +9287,8 @@ msgstr "Alterner la visibilité des paramètres"
 msgid "Compare presets"
 msgstr "Comparer les Préréglages"
 
-msgid "View all objects' settings"
-msgstr "Afficher tous les paramètres de l'objet"
+msgid "View settings for all objects"
+msgstr "Afficher les paramètres de tous les objets"
 
 msgid "Material settings"
 msgstr "Réglages des matériaux"

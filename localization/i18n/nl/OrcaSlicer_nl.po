@@ -10123,8 +10123,8 @@ msgstr "Zichtbaarheid van instellingen doorlopen"
 msgid "Compare presets"
 msgstr "Instellingen vergelijken"
 
-msgid "View all objects' settings"
-msgstr "Alle instellingen van het object weergeven"
+msgid "View settings for all objects"
+msgstr "Instellingen van alle objecten weergeven"
 
 msgid "Material settings"
 msgstr "Materiaalinstellingen"

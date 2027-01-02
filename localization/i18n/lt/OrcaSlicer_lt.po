@@ -9495,8 +9495,8 @@ msgstr "Ciklo nustatymų matomumas"
 msgid "Compare presets"
 msgstr "Palyginti profilius"
 
-msgid "View all objects' settings"
-msgstr "Matyti visus objekto nustatymus"
+msgid "View settings for all objects"
+msgstr "Matyti visų objektų nustatymus"
 
 msgid "Material settings"
 msgstr "Medžiagos nustatymai"

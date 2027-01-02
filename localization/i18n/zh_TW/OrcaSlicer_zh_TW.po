@@ -9863,7 +9863,7 @@ msgstr "循環切換設定可見性"
 msgid "Compare presets"
 msgstr "比較預設"
 
-msgid "View all objects' settings"
+msgid "View settings for all objects"
 msgstr "檢視所有物件的設定"
 
 msgid "Material settings"
