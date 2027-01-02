@@ -1,5 +1,6 @@
 # Set the default behavior, in case people don't have core.autocrlf set.
 * text=auto
+deps/libnoise/0001-Use-unsigned-arithmetic-in-IntValueNoise3D.patch text eol=lf
 
 # Shell scripts are run by Git Bash on Windows CI, which cannot read a script
 # with CRLF line endings: it fails on the first line. Windows checkouts default
