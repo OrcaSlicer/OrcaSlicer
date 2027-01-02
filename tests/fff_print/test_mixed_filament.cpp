@@ -27,6 +27,7 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/GCodeReader.hpp"
 #include "test_helpers.hpp"
 #include "test_utils.hpp"
 
@@ -72,6 +73,164 @@ void count_mixed(ToolOrdering &to, size_t &groups, size_t &resolutions)
 }
 
 } // namespace
+
+TEST_CASE("Mixed-filament temperature validation ignores the virtual slot's imported profile",
+          "[MixedFilament][Temperature][Regression]")
+{
+    const std::string sequence = GENERATE("by layer", "by object");
+    const bool sublayer = GENERATE(false, true);
+    const bool invalid_virtual_range = GENERATE(false, true);
+    CAPTURE(sequence, sublayer, invalid_virtual_range);
+    auto config = mixed_config(sublayer);
+    config.set_deserialize_strict({
+        {"print_sequence", sequence},
+        {"layer_change_gcode", "G92 E0\n"},
+        {"outer_wall_filament_id", "1"},
+        {"nozzle_temperature", "200,200,220"},
+        {"nozzle_temperature_initial_layer", "200,200,220"},
+        {"nozzle_temperature_range_low", "190,190,190"},
+        {"nozzle_temperature_range_high", invalid_virtual_range ? "215,215,180" : "215,215,240"},
+    });
+    Print print;
+    Model model;
+    init_print({cube(10)}, print, model, config);
+    REQUIRE(print.extruders() == std::vector<unsigned int>{0, 2});
+
+    const auto error = print.validate();
+    INFO(error.string);
+    CHECK(error.string.empty());
+}
+
+TEST_CASE("A single mixed slot checks the temperatures of every physical component",
+          "[MixedFilament][Temperature][Regression]")
+{
+    const std::string sequence = GENERATE("by layer", "by object");
+    const bool sublayer = GENERATE(false, true);
+    const bool remove_restriction = GENERATE(false, true);
+    CAPTURE(sequence, sublayer, remove_restriction);
+    auto config = mixed_config(sublayer);
+    config.set_deserialize_strict({
+        {"print_sequence", sequence},
+        {"layer_change_gcode", "G92 E0\n"},
+        {"nozzle_temperature", "200,260,200"},
+        {"nozzle_temperature_initial_layer", "200,260,200"},
+        {"nozzle_temperature_range_low", "190,240,190"},
+        {"nozzle_temperature_range_high", "215,280,240"},
+    });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "3"}}};
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{cube(10)}, print, model, config, &overrides);
+    REQUIRE(print.extruders() == std::vector<unsigned int>{2});
+    print.set_check_multi_filaments_compatibility(!remove_restriction);
+
+    std::vector<StringObjectException> warnings;
+    const auto error = print.validate(&warnings);
+    if (remove_restriction) {
+        INFO(error.string);
+        CHECK(error.string.empty());
+        const auto warning = std::find_if(warnings.begin(), warnings.end(), [](const auto &entry) {
+            return entry.type == STRING_EXCEPT_FILAMENTS_DIFFERENT_TEMP;
+        });
+        REQUIRE(warning != warnings.end());
+        CHECK(warning->is_warning);
+    } else {
+        CHECK(error.type == STRING_EXCEPT_FILAMENTS_DIFFERENT_TEMP);
+        CHECK(error.string.find("Selected nozzle temperatures are incompatible.") != std::string::npos);
+    }
+}
+
+TEST_CASE("Mixed-filament G-code uses physical temperatures despite a stale virtual profile",
+          "[MixedFilament][Temperature][Regression]")
+{
+    const std::string sequence = GENERATE("by layer", "by object");
+    const bool sublayer = GENERATE(false, true);
+    CAPTURE(sequence, sublayer);
+    auto config = mixed_config(sublayer);
+    config.set_deserialize_strict({
+        {"print_sequence", sequence},
+        {"layer_change_gcode", "G92 E0\n"},
+        {"outer_wall_filament_id", "1"},
+        {"nozzle_temperature", "200,200,220"},
+        {"nozzle_temperature_initial_layer", "200,200,220"},
+        {"nozzle_temperature_range_low", "190,190,190"},
+        {"nozzle_temperature_range_high", "215,215,240"},
+    });
+    Print print;
+    Model model;
+    init_print({make_cube(6., 6., 0.6)}, print, model, config);
+    const auto error = print.validate();
+    INFO(error.string);
+    REQUIRE(error.string.empty());
+
+    const std::string gc = gcode(print);
+    CHECK(print.get_slice_used_filaments(false) == std::vector<unsigned int>{0, 1});
+    GCodeReader reader;
+    size_t heating_commands = 0;
+    reader.parse_buffer(gc, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("M104") && !line.cmd_is("M109"))
+            return;
+        float target = 0;
+        if (line.has_value('S', target) && target > 0) {
+            ++heating_commands;
+            CHECK_THAT(target, Catch::Matchers::WithinAbs(200., 0.01));
+        }
+    });
+    CHECK(heating_commands > 0);
+}
+
+TEST_CASE("A mixed slot rejects an invalid temperature range on a physical component",
+          "[MixedFilament][Temperature][Regression]")
+{
+    const std::string sequence = GENERATE("by layer", "by object");
+    CAPTURE(sequence);
+    auto config = mixed_config(true);
+    config.set_deserialize_strict({
+        {"print_sequence", sequence},
+        {"layer_change_gcode", "G92 E0\n"},
+        {"nozzle_temperature", "200,200,200"},
+        {"nozzle_temperature_initial_layer", "200,200,200"},
+        {"nozzle_temperature_range_low", "190,240,190"},
+        {"nozzle_temperature_range_high", "215,190,240"},
+    });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "3"}}};
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{cube(10)}, print, model, config, &overrides);
+
+    const auto error = print.validate();
+    CHECK(error.type == STRING_EXCEPT_FILAMENTS_DIFFERENT_TEMP);
+    CHECK(error.string.find("Invalid recommended nozzle temperature range.") != std::string::npos);
+}
+
+TEST_CASE("Ordinary filaments retain their temperature compatibility checks",
+          "[MixedFilament][Temperature]")
+{
+    const std::string sequence = GENERATE("by layer", "by object");
+    const bool compatible = GENERATE(false, true);
+    CAPTURE(sequence, compatible);
+    const auto config = multifilament_config(2, {
+        {"print_sequence", sequence},
+        {"layer_change_gcode", "G92 E0\n"},
+        {"outer_wall_filament_id", "1"},
+        {"inner_wall_filament_id", "2"},
+        {"nozzle_temperature", compatible ? "200,200" : "200,260"},
+        {"nozzle_temperature_initial_layer", compatible ? "200,200" : "200,260"},
+        {"nozzle_temperature_range_low", "190,190"},
+        {"nozzle_temperature_range_high", "215,215"},
+    });
+    Print print;
+    Model model;
+    init_print({cube(10)}, print, model, config);
+    const auto error = print.validate();
+    if (compatible) {
+        INFO(error.string);
+        CHECK(error.string.empty());
+    } else {
+        CHECK(error.type == STRING_EXCEPT_FILAMENTS_DIFFERENT_TEMP);
+        CHECK(error.string.find("Selected nozzle temperatures are incompatible.") != std::string::npos);
+    }
+}
 
 TEST_CASE("enable_mixed_color_sublayer reaches the Print config", "[MixedFilament]")
 {

@@ -2033,16 +2033,20 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
             }
             if (print_object->has_brim() && print_object->config().brim_filament_id.value > 0)
                 obj_used_extruder_ids.insert(print_object->config().brim_filament_id.value - 1);
+            // Virtual slots do not heat the nozzle; check the materials they resolve to.
+            const auto physical_extruders = expand_mixed_filaments(
+                std::vector<unsigned int>(obj_used_extruder_ids.begin(), obj_used_extruder_ids.end()),
+                print_config.filament_is_mixed.values, print_config.filament_mixed_components.values);
             std::vector<std::string> filament_types;
             std::vector<int> nozzle_temperatures;
             std::vector<int> nozzle_temperature_range_lows;
             std::vector<int> nozzle_temperature_range_highs;
-            filament_types.reserve(obj_used_extruder_ids.size());
-            nozzle_temperatures.reserve(obj_used_extruder_ids.size());
-            nozzle_temperature_range_lows.reserve(obj_used_extruder_ids.size());
-            nozzle_temperature_range_highs.reserve(obj_used_extruder_ids.size());
+            filament_types.reserve(physical_extruders.size());
+            nozzle_temperatures.reserve(physical_extruders.size());
+            nozzle_temperature_range_lows.reserve(physical_extruders.size());
+            nozzle_temperature_range_highs.reserve(physical_extruders.size());
 
-            for (const auto &extruder_idx : obj_used_extruder_ids) {
+            for (const auto &extruder_idx : physical_extruders) {
                 filament_types.push_back(print_config.filament_type.get_at(extruder_idx));
                 nozzle_temperatures.push_back(print_config.nozzle_temperature.get_at(extruder_idx));
                 nozzle_temperature_range_lows.push_back(print_config.nozzle_temperature_range_low.get_at(extruder_idx));
@@ -2072,7 +2076,8 @@ StringObjectException Print::check_multi_filament_valid(const Print& print)
         }
         return ret;
     }
-    std::vector<unsigned int> extruders = print.extruders();
+    const auto extruders = expand_mixed_filaments(print.extruders(), print_config.filament_is_mixed.values,
+                                                 print_config.filament_mixed_components.values);
     std::vector<std::string> filament_types;
     std::vector<int> nozzle_temperatures;
     std::vector<int> nozzle_temperature_range_lows;
@@ -2600,7 +2605,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                  "enable_mixed_color_sublayer");
     }
 
-    if (nozzles < 2 && extruders.size() > 1) {
+    // A single virtual slot can still change between several physical filaments.
+    if (nozzles < 2) {
         auto ret = check_multi_filament_valid(*this);
         if (!ret.string.empty())
         {
