@@ -1,7 +1,6 @@
 #include "Tab.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/AppConfig.hpp"
-#include "slic3r/Utils/bambu_networking.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
@@ -219,10 +218,8 @@ void MonitorPanel::init_tabpanel()
     m_tabpanel->SetBackgroundColour(wxColour("#FEFFFF"));
     m_tabpanel->Bind(wxEVT_BOOKCTRL_PAGE_CHANGED, [this](wxBookCtrlEvent& e) {
         auto page = m_tabpanel->GetCurrentPage();
-        if (page == m_media_file_panel) {
-            auto title = m_tabpanel->GetPageText(m_tabpanel->GetSelection());
-            m_media_file_panel->SwitchStorage(title == _L("Storage"));
-        }
+        if (page == m_media_file_panel)
+            m_media_file_panel->SwitchStorage(true);
         if (page == m_web_page || page == m_admin_page)
             wxGetApp().mainframe->load_printer_url();
         // The first page is selected while the panel is built off screen.

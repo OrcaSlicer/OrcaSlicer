@@ -1,7 +1,8 @@
 #include "PrinterAgentErrors.hpp"
-#include "PrinterNetworkTypes.hpp"
+#include <boost/algorithm/string/predicate.hpp>
 #include <nlohmann/json.hpp>
 #include "DeviceManager.hpp"
+#include "PrinterTransport.hpp"
 #include "format.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
 #include "slic3r/Utils/PayloadLogRedaction.hpp"
@@ -37,7 +38,6 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <memory>
 #include "slic3r/GUI/DeviceCore/DevCalib.h"
-#include <boost/algorithm/string/predicate.hpp>
 #include <cstdint>
 #include <map>
 #include "libslic3r/calib.hpp"
@@ -873,11 +873,9 @@ int MachineObject::get_max_filament_color_count() const
     return 0;
 }
 
-bool MachineObject::can_use_emmc_print() const
+bool MachineObject::can_print_to_internal_storage() const
 {
-    AppConfig* config = GUI::wxGetApp().app_config;
-    std::string disable_emmc_print = config ? config->get("disable_emmc_print") : "true";
-    return is_support_print_with_emmc && (disable_emmc_print == "0" || disable_emmc_print == "false");
+    return make_print_target().internal_print_enabled;
 }
 
 std::string MachineObject::get_printer_series_str() const{ return DevPrinterConfigUtil::get_printer_series_str(printer_type);};
@@ -1672,21 +1670,6 @@ bool MachineObject::is_recording()
     return camera_recording;
 }
 
-int MachineObject::get_liveview_remote()
-{
-    if (is_support_agora) {
-        return liveview_remote == LVR_None ? LVR_Agora : liveview_remote == LVR_Tutk ? LVR_TutkAgora : liveview_remote;
-    }
-    return liveview_remote;
-}
-
-int MachineObject::get_file_remote()
-{
-    if (is_support_agora)
-        file_remote = file_remote == FR_None ? FR_Agora : file_remote == FR_Tutk ? FR_TutkAgora : file_remote;
-    return file_remote;
-}
-
 std::string MachineObject::parse_version()
 {
     auto ota_version = module_vers.find("ota");
@@ -1749,6 +1732,7 @@ int MachineObject::command_get_version(bool with_retry)
 
 void MachineObject::start_status_session()
 {
+    ++m_connection_generation;
     m_opcp_unsupported_commands.clear();
     m_opcp_notices = {};
     // Every agent's report stream is canonical now (including the translated BBL stream), so a
@@ -3130,6 +3114,7 @@ void MachineObject::reset_update_time()
 void MachineObject::reset()
 {
     BOOST_LOG_TRIVIAL(trace) << "reset dev_id=" << dev_id;
+    ++m_connection_generation;
     m_opcp_notices = {};
     last_update_time = std::chrono::system_clock::now();
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
@@ -3138,7 +3123,7 @@ void MachineObject::reset()
     is_220V_voltage = false;
     is_220V_voltage_measured = false;
     m_opcp_manifest_received = false;
-    m_firmware_support_print_tpu_left.reset();
+    m_storage_removable_state.clear();
     get_version_retry = 0;
     camera_recording = false;
     camera_recording_when_printing = false;
@@ -3362,6 +3347,7 @@ void MachineObject::set_online_state(bool on_off)
         m_active_state = NotActive;
     }
     if (changed) {
+        ++m_connection_generation;
         LifecycleEventContext ctx;
         ctx.name  = dev_id;
         ctx.code  = LifecycleEvtCode::Ok;
@@ -4085,7 +4071,8 @@ void MachineObject::update_utc_timing(const json& incoming_frame)
     const auto now_count = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
     const uint64_t now_ms = now_count > 0 ? static_cast<uint64_t>(now_count) : 0;
     const uint64_t delay = t_utc <= now_ms ? now_ms - t_utc : 0;
-    const std::string message_type = is_lan_mode_printer() ? "Local Mqtt" : is_tunnel_mqtt ? "Tunnel Mqtt" : "Cloud Mqtt";
+    const bool status_tunnel = m_agent && m_agent->uses_status_tunnel();
+    const std::string message_type = is_lan_mode_printer() ? "Local Mqtt" : status_tunnel ? "Tunnel Mqtt" : "Cloud Mqtt";
     if (!message_delay.empty()) {
         const uint64_t first_stamp = std::get<1>(message_delay.front());
         const uint64_t last_stamp  = std::get<1>(message_delay.back());
@@ -4763,75 +4750,47 @@ void MachineObject::parse_opcp_message(json& j, bool key_field_only, bool full_s
         }
     }
     if (!key_field_only) {
-        refresh_private_transport_state();
         parse_state_changed_event();
     }
 }
 
-void MachineObject::refresh_private_transport_state()
+PrinterTransportContext MachineObject::make_transport_context() const
 {
-    PrinterPrivateTransportState state;
-    bool have_state = false;
-    if (m_agent)
-        have_state = m_agent->get_private_transport_state(effective_printer_agent_id(), get_dev_id(), state);
+    PrinterTransportContext context;
+    context.dev_id   = get_dev_id();
+    context.model_id = !printer_type.empty() ? printer_type : reported_printer_model;
+    context.lan_ip   = get_dev_ip();
+    context.lan_mode = is_lan_mode_printer();
+    context.ready    = is_info_ready();
+    const std::string agent_id = effective_printer_agent_id();
+    if (!agent_id.empty()) {
+        context.agent = NetworkAgentFactory::find_cached_printer_agent(agent_id);
+        // Only the live agent that owns this resolved identity may stand in for a cache miss;
+        // never borrow a different active agent's transport.
+        if (!context.agent && m_agent && m_agent->owns_agent(agent_id))
+            context.agent = m_agent->get_printer_agent();
+    }
+    return context;
+}
 
-    // TPU-left is model-gated and private: SelectMachine checks the model profile's applicability
-    // flag and reads m_firmware_support_print_tpu_left, populated only from the agent's private
-    // feature/transport state (canonical material_support is informational only).
-    const bool model_applicable = DevPrinterConfigUtil::support_print_check_firmware_for_tpu_left(printer_type);
-    const bool feature_supported = printer_supports_feature("firmware_support_print_tpu_left");
-    if (have_state || model_applicable || feature_supported)
-        m_firmware_support_print_tpu_left = feature_supported ||
-                                            (have_state && state.firmware_support_print_tpu_left);
-    else
-        m_firmware_support_print_tpu_left.reset();
-
-    if (!have_state)
-        return;
-
-    const auto parse_liveview_local = [](const std::string& value) {
-        if (value == "disabled")
-            return LVL_Disable;
-        if (value == "local")
-            return LVL_Local;
-        if (value == "rtsps")
-            return LVL_Rtsps;
-        if (value == "rtsp")
-            return LVL_Rtsp;
-        return LVL_None;
-    };
-    const auto parse_liveview_remote = [](const std::string& value) {
-        if (value == "tutk")
-            return LVR_Tutk;
-        if (value == "agora")
-            return LVR_Agora;
-        if (value == "tutk_agora")
-            return LVR_TutkAgora;
-        return LVR_None;
-    };
-    const auto parse_file_remote = [](const std::string& value) {
-        if (value == "tutk")
-            return FR_Tutk;
-        if (value == "agora")
-            return FR_Agora;
-        if (value == "tutk_agora")
-            return FR_TutkAgora;
-        return FR_None;
-    };
-
-    liveview_local      = parse_liveview_local(state.liveview_local);
-    liveview_remote     = parse_liveview_remote(state.liveview_remote);
-    file_local          = state.file_local == "local" ? FL_Local : FL_None;
-    file_remote         = parse_file_remote(state.file_remote);
-    is_support_remote_liveview      = state.liveview_remote != "none";
-    is_support_remote_file_transfer = state.file_remote != "none";
-    is_support_model_download       = state.model_download;
-    file_model_download             = state.model_download;
-    tutk_state                      = state.tutk_state;
-    is_support_agora                = state.support_agora;
-    if (is_support_agora)
-        is_support_tunnel_mqtt = false;
-    is_support_brtc = state.support_brtc;
+PrintTargetSnapshot MachineObject::make_print_target() const
+{
+    PrintTargetSnapshot target;
+    target.context = make_transport_context();
+    const std::string owner_id = effective_printer_agent_id();
+    if (!owner_id.empty() && target.context.agent &&
+        target.context.agent->get_agent_info().id == owner_id) {
+        target.owner          = target.context.agent;
+        target.owner_agent_id = owner_id;
+    } else {
+        target.context.agent.reset();
+    }
+    target.connection_generation = connection_generation();
+    AppConfig* config = m_manager ? m_manager->get_app_config()
+                                  : (wxTheApp ? GUI::wxGetApp().app_config : nullptr);
+    target.internal_print_enabled = is_support_internal_storage_print && target.owner &&
+        target.owner->allows_internal_storage_print(get_dev_id(), config);
+    return target;
 }
 
 // One advertised model identity from a status printer_type or a capability manifest. An empty or
@@ -5236,6 +5195,19 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only, bool full_s
             mc_left_time = jj["print_remain_time"].get<int>() * 60;
     }
     DevStorage::ParseOpcp(jj, m_storage);
+    m_storage_removable_state.clear();
+    if (const auto device_it = jj.find("device"); device_it != jj.end() && device_it->is_object()) {
+        const auto storage_it = device_it->find("storage");
+        if (storage_it != device_it->end() && storage_it->is_object()) {
+            const auto state_it = storage_it->find("removable_state");
+            if (state_it != storage_it->end() && state_it->is_string()) {
+                const std::string& state = state_it->get_ref<const std::string&>();
+                if (state == "absent" || state == "ready" || state == "error" || state == "read_only" ||
+                    state == "unknown")
+                    m_storage_removable_state = state;
+            }
+        }
+    }
     if (const auto device_it = jj.find("device"); device_it != jj.end() && device_it->is_object())
         parse_device_additional(*device_it);
 
@@ -5597,9 +5569,6 @@ void MachineObject::parse_opcp_camera_state(json& jj)
             }
             if (ipcam.contains("rtsp_url") && ipcam["rtsp_url"].is_string()) {
                 local_rtsp_url = ipcam["rtsp_url"].get<std::string>();
-                liveview_local = local_rtsp_url.empty()          ? LVL_None :
-                                 local_rtsp_url == "disable"     ? LVL_Disable :
-                                 boost::algorithm::starts_with(local_rtsp_url, "rtsps") ? LVL_Rtsps : LVL_Rtsp;
             }
         }
     } catch (...) {}
@@ -6201,8 +6170,8 @@ void MachineObject::update_model_task()
                 Slic3r::GUI::wxGetApp().CallAfter([this, token, rating_info]() {
                     if (!token.expired()) this->rating_info = rating_info;
                 });
-                BOOST_LOG_TRIVIAL(info) << "model mall result request failed, request time: " << request_model_result << " http_code: " << http_code
-                                        << " error msg: " << http_error;
+                BOOST_LOG_TRIVIAL(info) << "model mall result request failed, request time: " << request_model_result
+                                        << " http_code: " << http_code;
                 return;
             }
         }
@@ -6312,7 +6281,7 @@ void MachineObject::update_slice_info(std::string project_id, std::string profil
                                                 slice_info->filaments_info.push_back(f);
                                             }
                                         }
-                                        BOOST_LOG_TRIVIAL(trace) << "task_info: thumbnail url=" << slice_info->thumbnail_url;
+                                        BOOST_LOG_TRIVIAL(trace) << "task_info: thumbnail url set=" << !slice_info->thumbnail_url.empty();
                                     }
                                 }
                             }
@@ -6812,10 +6781,6 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_remote_dry", is_support_remote_dry);
     parse_bool("support_zone_drying", is_support_zone_drying);
     parse_bool("support_consistency_recovery", is_support_consistency_recovery);
-    parse_bool("support_remote_liveview", is_support_remote_liveview);
-    parse_bool("support_remote_file_transfer", is_support_remote_file_transfer);
-    parse_bool("support_model_download", is_support_model_download);
-    file_model_download = is_support_model_download;
     parse_bool("support_manual_multicolor", is_support_filament_manual_multi_color);
     if (const auto value = flag_bool("support_filament_change_abort")) {
         is_support_fila_change_abort        = *value;
@@ -6824,7 +6789,7 @@ void MachineObject::apply_capability_manifest(const json& info)
         is_support_fila_change_abort = false;
         opcp_manifest_filament_change_abort.reset();
     }
-    parse_bool("support_internal_storage_print", is_support_print_with_emmc);
+    parse_bool("support_internal_storage_print", is_support_internal_storage_print);
     parse_bool("support_pa_profile_mode", is_support_pa_mode);
     parse_bool("support_external_change_assist", is_support_ext_change_assist);
     // support_ai_monitoring gates printing_monitor, never spaghetti_detector (OPCP 08, Camera AI

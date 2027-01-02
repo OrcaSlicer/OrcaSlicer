@@ -18,6 +18,8 @@
 #include <vector>
 #include <utility>
 #include "libslic3r/Utils.hpp"
+#include "slic3r/Utils/BBLPrinterFileSession.hpp"
+#include "slic3r/Utils/BBLPrinterUploadSession.hpp"
 #include "slic3r/Utils/FileTransferUtils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include <cstddef>
@@ -217,11 +219,25 @@ int BBLNetworkPlugin::initialize(bool using_backup, const std::string& version)
 
 int BBLNetworkPlugin::unload()
 {
+    // Cancel BBL upload/discovery transfers while the plug-in agent is still alive, then stop the
+    // agent so no file-transfer callback trampoline is running, then destroy every retired tunnel/job
+    // handle before the module's symbols are unloaded. Leaving handles alive across dlclose/
+    // FreeLibrary makes their destructors call into the unloaded module.
+    cancel_bbl_printer_upload_operations();
+    // Cached printer agents can outlive the network agent across a plug-in reload. Stop and join
+    // every internal BBL file-session worker before the plug-in agent/source library goes away.
+    shutdown_all_bbl_printer_file_sessions();
+
     // Orca: destroy the plugin agent while its creating DLL is still loaded, so the void* handle
     // never dangles into freed memory. A stale m_agent surviving the unload makes create_agent()
     // short-circuit on has_agent() after a hot reload, and the next call into the freshly loaded
     // DLL dereferences the old-DLL handle -> access violation.
     destroy_agent();
+
+    // Let any native file-transfer trampoline that was already running return before releasing
+    // wrapper handles; UnloadFTModule performs the same barrier before freeing its module state.
+    detail::wait_for_transfer_callbacks();
+    release_bbl_printer_upload_handles();
 
     UnloadFTModule();
 

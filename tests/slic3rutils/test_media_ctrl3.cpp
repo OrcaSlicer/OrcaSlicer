@@ -2,8 +2,10 @@
 
 #include <slic3r/GUI/MediaPlayCtrl.h>
 #include <slic3r/GUI/wxMediaCtrl3.h>
+#include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 
+#include <string>
 #include <wx/gdicmn.h>
 #include <wx/image.h>
 
@@ -65,6 +67,26 @@ TEST_CASE("An agent's RTSP camera stops as the URL stream it is, not as a Bambu 
     CHECK(plays_agent_camera_url(CameraStreamMode::http_snapshot));
     CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::webrtc));
     CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::none));
+}
+
+TEST_CASE("The live virtual-camera service URL keeps printer A streaming after switching away and back", "[MediaPlayCtrl][Camera]")
+{
+    Slic3r::BBLPrinterAgent agent;
+    const std::string      service_url =
+        "bambu:///local/192.168.1.9.?port=6000&user=bblp&passwd=secret&device=printer-A&dev_ver=01.02.03";
+    using Slic3r::GUI::virtual_camera_stream_owned_by;
+
+    // Printer A is streaming; switching to B derives B as stopped, and switching back to A
+    // derives A as streaming again so its stop control still stops A's service.
+    CHECK(virtual_camera_stream_owned_by(&agent, "printer-A", service_url));
+    CHECK_FALSE(virtual_camera_stream_owned_by(&agent, "printer-B", service_url));
+    CHECK(virtual_camera_stream_owned_by(&agent, "printer-A", service_url));
+
+    // A similarly prefixed device id must not match the exact device parameter.
+    CHECK_FALSE(virtual_camera_stream_owned_by(&agent, "printer-", service_url));
+    CHECK_FALSE(virtual_camera_stream_owned_by(&agent, "printer-A1", service_url));
+    CHECK_FALSE(virtual_camera_stream_owned_by(&agent, "printer", service_url));
+    CHECK_FALSE(virtual_camera_stream_owned_by(nullptr, "printer-A", service_url));
 }
 
 TEST_CASE("A stream replaced by the next camera's Load() ends without resetting the size or reporting a stop", "[MediaCtrl3][Camera]")

@@ -140,7 +140,7 @@ public:
     using TunnelStatusCb = std::function<void(int old_status, int new_status, int err_code, std::string error_msg)>;
 
     explicit FileTransferTunnel(FileTransferModule &m, const std::string &url);
-    ~FileTransferTunnel() { reset(); }
+    ~FileTransferTunnel();
 
     FileTransferTunnel(const FileTransferTunnel &)            = delete;
     FileTransferTunnel &operator=(const FileTransferTunnel &) = delete;
@@ -154,24 +154,15 @@ public:
 
     void shutdown();
 
-    int              get_status() const { return status_; }
+    int              get_status() const;
     bool             check_valid() const { return h_ != nullptr; }
     FT_TunnelHandle *native() const noexcept { return h_; }
 
 private:
-    void reset() noexcept
-    {
-        if (h_) {
-            m_->ft_tunnel_release(h_);
-            h_ = nullptr;
-        }
-    }
-
-    int                 status_{};
-    FileTransferModule *m_{};
-    FT_TunnelHandle    *h_{};
-    ConnectionCb        conn_cb_{};
-    TunnelStatusCb      status_cb_{};
+    struct Control;
+    FileTransferModule         *m_{};
+    FT_TunnelHandle            *h_{};
+    std::shared_ptr<Control>    control_;
 };
 
 class FileTransferJob
@@ -181,7 +172,7 @@ public:
     using MsgCb = std::function<void(int kind, std::string json)>;
 
     explicit FileTransferJob(FileTransferModule &m, const std::string &params_json);
-    ~FileTransferJob() { reset(); }
+    ~FileTransferJob();
 
     FileTransferJob(const FileTransferJob &)            = delete;
     FileTransferJob &operator=(const FileTransferJob &) = delete;
@@ -202,7 +193,7 @@ public:
 
     FT_JobHandle *native() const noexcept { return h_; }
     bool          check_valid() const { return h_ != nullptr; }
-    bool          finished() const { return finished_; }
+    bool          finished() const;
 
     void cancel()
     {
@@ -210,29 +201,20 @@ public:
     }
 
 private:
-    void reset() noexcept
-    {
-        if (h_) {
-            m_->ft_job_release(h_);
-            h_ = nullptr;
-        }
-    }
-
-    void solve_result(ft_job_result result);
-
-    FileTransferModule    *m_{};
-    FT_JobHandle          *h_{};
-    ResultCb               result_cb_{};
-    MsgCb                  msg_cb_{};
-    bool                   finished_ = false;
-    int                    res_      = 0;
-    int                    resp_ec_  = 0;
-    std::string            res_json_;
-    std::vector<std::byte> res_bin_;
+    struct Control;
+    FileTransferModule         *m_{};
+    FT_JobHandle               *h_{};
+    std::shared_ptr<Control>    control_;
 };
 
 namespace detail {
 inline FileTransferModule *g_mod = nullptr;
+
+// Callback controls stay alive until the module is torn down so a late native callback cannot
+// dereference a destroyed wrapper or a freed module pointer.
+void retain_callback_control(std::shared_ptr<void> control);
+void release_callback_controls() noexcept;
+void wait_for_transfer_callbacks();
 }
 
 inline void InitFTModule(ModuleHandle networking_module, int abi_required = 1)
@@ -242,8 +224,10 @@ inline void InitFTModule(ModuleHandle networking_module, int abi_required = 1)
 }
 inline void UnloadFTModule() noexcept
 {
+    detail::wait_for_transfer_callbacks();
     delete detail::g_mod;
     detail::g_mod = nullptr;
+    detail::release_callback_controls();
 }
 inline FileTransferModule &module()
 {

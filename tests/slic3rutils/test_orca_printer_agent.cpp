@@ -1324,6 +1324,25 @@ TEST_CASE("a file sent to the printer's storage is named as the printer stores i
     CHECK(agent.stored_file_name(params) == "verify_job.gcode");
 }
 
+TEST_CASE("the Orca printer agent advertises stored-file printing, history, timelapse space and model download",
+          "[OrcaPrinterAgent]") {
+    OrcaPrinterAgent agent("/tmp");
+    const Slic3r::PrinterStorageActions actions = agent.storage_actions("dev-1");
+    CHECK(actions.stored_print == Slic3r::StoredPrintMode::StoredPath);
+    CHECK(actions.print_history);
+    CHECK(actions.timelapse_space);
+    CHECK(actions.allow_model_download);
+    CHECK_FALSE(actions.allow_all_listed_models);
+    CHECK(actions.internal_storage_selector.empty());
+    CHECK(actions.placeholder_asset.empty());
+
+    // The neutral stored-print request passes the StoredPath gate and reaches start_sdcard_print().
+    Slic3r::PrinterStoredPrintRequest request;
+    request.dev_id = "dev-1";
+    request.path   = "Cube.gcode";
+    CHECK(agent.start_stored_print(request) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
+}
+
 TEST_CASE("file requests for a printer without a session report it unsupported", "[OrcaPrinterAgent]") {
     OrcaPrinterAgent agent("/tmp"); // no LAN session and no Cloud selection
     int list_result = 0, thumbnail_result = 0, delete_result = 0, metadata_result = 0, project_result = 0;

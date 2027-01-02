@@ -4161,9 +4161,9 @@ void SelectMachineDialog::on_send_print()
                || m_print_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL)
             : m_print_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
 
-    m_print_job->could_emmc_print = obj_->can_use_emmc_print();
-    if (obj_->is_support_print_with_emmc && !m_print_job->could_emmc_print) {
-        BOOST_LOG_TRIVIAL(info) << "print_job: emmc print disabled by config";
+    m_print_job->set_print_target(obj_->make_print_target());
+    if (obj_->is_support_internal_storage_print && !m_print_job->internal_print_enabled) {
+        BOOST_LOG_TRIVIAL(info) << "print_job: internal-storage print disabled by config";
     }
 
 
@@ -4223,6 +4223,18 @@ void SelectMachineDialog::on_send_print()
     BOOST_LOG_TRIVIAL(info) << "print_job: use_ams = " << m_print_job->task_use_ams;
 
     m_print_job->on_success([this]() { finish_mode(); });
+
+    m_print_job->on_target_changed([this, token = std::weak_ptr<int>(m_token)] {
+        CallAfter([this, token] {
+            if (token.expired())
+                return;
+            show_status(PrintDialogStatus::PrintStatusInit);
+            MessageDialog dialog(this,
+                _L("Reconnecting the printer, the operation cannot be completed immediately, please try again later."),
+                _L("Send Failed"), wxOK | wxICON_ERROR);
+            dialog.ShowModal();
+        });
+    });
 
     m_print_job->on_check_ip_address_fail([this]() {
         // Invoked from the PrintJob worker thread when the LAN pre-flight (file upload
@@ -4425,25 +4437,16 @@ bool  SelectMachineDialog::is_timeout()
     return false;
 }
 
-int SelectMachineDialog::update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::PlateDataPtrs plate_data_list, std::string file_name, std::string file_path)
+int SelectMachineDialog::update_print_required_data(Slic3r::DynamicPrintConfig config, Slic3r::Model model, Slic3r::StoredPrintPlates plate_data_list, std::string file_name, std::string file_path)
 {
-    m_required_data_plate_data_list.clear();
     m_required_data_config = config;
     m_required_data_model = model;
-    //m_required_data_plate_data_list = plate_data_list;
-    auto* agent = wxGetApp().getAgent();
-    for (auto i = 0; i < plate_data_list.size(); i++) {
-        if (!plate_data_list[i]->gcode_file.empty()) {
-            if (agent)
-                for (auto& info : plate_data_list[i]->slice_filaments_info)
-                    info.filament_id = agent->to_orca_filament_id(info.filament_id);
-            m_required_data_plate_data_list.push_back(plate_data_list[i]);
-        }
-    }
+    const int count = adopt_stored_print_plates(plate_data_list, m_required_data_plate_data_list, wxGetApp().getAgent());
+    // The unsliced plates left in plate_data_list are released when the parameter leaves scope.
 
     m_required_data_file_name = file_name;
     m_required_data_file_path = file_path;
-    return m_required_data_plate_data_list.size();
+    return count;
 }
 
 void  SelectMachineDialog::reset_timeout()
@@ -5626,10 +5629,10 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             return;
         }
     }
-    /*check sdcard when if lan mode printer*/
+    /*check printer storage for a LAN-mode printer*/
     if (obj_->is_lan_mode_printer()) {
         if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD
-            && !obj_->can_use_emmc_print()) {
+            && !obj_->can_print_to_internal_storage()) {
             show_status(PrintDialogStatus::PrintStatusLanModeNoSdcard);
             return;
         } else if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_READONLY) {
@@ -5739,7 +5742,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
     // H2-series firmware gate: block Send when TPU is mapped to the left (deputy) extruder on firmware
     // that can't print it. Inert unless the printer JSON opts in via support_print_check_firmware_for_tpu_left.
     // Fail-closed on purpose: a mapping entry missing from the tray list blocks as
-    // AmsMappingInvalid, and value_or(false) blocks TPU-left until the first fun2 push arrives;
+    // AmsMappingInvalid, and the agent reports no support until the printer reports the capability;
     // both self-clear on the next status refresh.
     if (DevPrinterConfigUtil::support_print_check_firmware_for_tpu_left(obj_->printer_type)) {
         // Read the raw string members fila.ams_id/fila.slot_id — an int round-trip would throw on
@@ -5760,7 +5763,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             }
         }
 
-        if (has_tpu_left && !obj_->m_firmware_support_print_tpu_left.value_or(false)) {
+        if (has_tpu_left && !obj_->printer_supports_feature("firmware_support_print_tpu_left")) {
             show_status(PrintDialogStatus::PrintStatusFirmwareNotSupportTpuAtLeft,
                         {_L("Your current firmware version cannot start this print job. Please update to the latest version and try again.")});
             return;

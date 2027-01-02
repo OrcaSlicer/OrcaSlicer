@@ -3699,10 +3699,10 @@ void StatusPanel::refresh_thumbnail_webrequest(wxMouseEvent& event)
         m_request_url = wxString(obj->slice_info->thumbnail_url);
         if (!m_request_url.IsEmpty()) {
             web_request = wxWebSession::GetDefault().CreateRequest(this, m_request_url);
-            BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState() << ", url = " << m_request_url;
+            BOOST_LOG_TRIVIAL(trace) << "monitor: create new webrequest, state = " << web_request.GetState();
             if (web_request.GetState() == wxWebRequest::State_Idle)
                 web_request.Start();
-            BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState() << ", url = " << m_request_url;
+            BOOST_LOG_TRIVIAL(trace) << "monitor: start new webrequest, state = " << web_request.GetState();
         }
     }
 }
@@ -3744,9 +3744,11 @@ void StatusPanel::update(MachineObject *obj)
     auto delay1 = std::chrono::duration_cast<std::chrono::milliseconds>(obj->last_utc_time - std::chrono::system_clock::now()).count();
     auto delay2 = std::chrono::duration_cast<std::chrono::milliseconds>(obj->last_push_time - std::chrono::system_clock::now()).count();
     auto delay  = wxString::Format(" %ld/%ld", delay1, delay2);
-    m_staticText_timelapse->SetLabel((obj->is_lan_mode_printer() ? "Local Mqtt" : obj->is_tunnel_mqtt ? "Tunnel Mqtt" : "Cloud Mqtt") + delay);
+    NetworkAgent* status_agent = wxGetApp().getAgent();
+    const bool status_tunnel = status_agent && status_agent->uses_status_tunnel();
+    m_staticText_timelapse->SetLabel((obj->is_lan_mode_printer() ? "Local Mqtt" : status_tunnel ? "Tunnel Mqtt" : "Cloud Mqtt") + delay);
     m_bmToggleBtn_timelapse->Enable(!obj->is_lan_mode_printer());
-    m_bmToggleBtn_timelapse->SetValue(obj->is_tunnel_mqtt);
+    m_bmToggleBtn_timelapse->SetValue(status_tunnel);
 #endif
 
 #if !BBL_RELEASE_TO_PUBLIC
@@ -5287,7 +5289,7 @@ bool StatusPanel::load_thumbnail_from_url(const wxString &url, MachineObject *ob
     } else {
         m_request_url = url;
         web_request = wxWebSession::GetDefault().CreateRequest(this, m_request_url);
-        BOOST_LOG_TRIVIAL(trace) << "monitor: start request thumbnail, url = " << m_request_url;
+        BOOST_LOG_TRIVIAL(trace) << "monitor: start request thumbnail";
         web_request.Start();
         m_start_loading_thumbnail = false;
     }
@@ -7214,7 +7216,7 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
             int         ret = wxGetApp().getAgent()->get_oss_config(config, wxGetApp().app_config->get_country_code(), http_code, http_error, wxGetApp().get_printer_cloud_provider());
             if (ret == -1) {
                 error_info += into_u8(_L("Get oss config failed.")) + "\n\thttp code: " + std::to_string(http_code) + "\n\thttp error: " + http_error;
-                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get oss config filed and http_error: " << http_error;
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get oss config failed, http_code = " << http_code;
                 m_upload_status_code = StatusCode::UPLOAD_EXIST_ISSUE;
             }
             if (m_upload_status_code == StatusCode::UPLOAD_PROGRESS) {
@@ -7241,7 +7243,7 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
                         progress_dialog->Update(upload_nums, _L("Number of images successfully uploaded") + ": " + std::to_string(upload_nums) + "/" + std::to_string(need_upload_nums));
                         progress_dialog->Fit();
                         BOOST_LOG_TRIVIAL(info) << "put_rating_picture_oss: model_id [" << m_model_id << "] profile_id [" << m_profile_id << "] http_code [" << http_code
-                                                << "] http_error [" << http_error << "] config [" << config << "]  image_path [" << need_upload.second << "]";
+                                                << "] image_path [" << need_upload.second << "]";
                         break;
                     case -1:
                         // TRN %s is the path of an image file.
@@ -7306,7 +7308,7 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
                                              wxString::Format(_L("Your comment result cannot be uploaded due to the following reasons:\n\n  error code: %d\n  error message: %s\n\nWould you like to redirect to the webpage to give a rating?"),
                                                               int(http_code), wxString::FromUTF8(http_error)),
                                              wxString(_L("info")), wxOK | wxNO | wxCENTER);
-                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": upload rating picture failed and http error" << http_error;
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": upload rating picture failed, http_code = " << http_code;
                 if (dlg_info->ShowModal() == wxID_OK) {
                     market_model_scoring_page(m_design_id);
                     EndModal(wxID_OK);

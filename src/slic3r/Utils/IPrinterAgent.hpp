@@ -5,6 +5,8 @@
 #include "libslic3r/MachineTopology.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "IPrinterFileOperations.hpp"
+#include "IPrinterUploadSession.hpp"
+#include "PrinterTransport.hpp"
 #include <string>
 #include <string_view>
 #include <memory>
@@ -14,11 +16,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <utility>
 #include <nlohmann/json.hpp>
 #include <boost/format.hpp>
 
 namespace Slic3r {
 
+class AppConfig;
 class ICloudServiceAgent;
 
 // Upload directories are relative to the printer's storage, not local filesystem paths.
@@ -155,22 +159,6 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
-// Private vendor camera/file transport selection for the device layer. It is telemetry kept
-// outside canonical status and must never be serialized into status, replies or logs. The string
-// values use the vendor's legacy transport tokens ("none", "disabled", "local", "rtsps", "rtsp";
-// "tutk", "agora", "tutk_agora") for a follow-up mapping to the device-layer enums.
-struct PrinterPrivateTransportState {
-    std::string liveview_local = "none";
-    std::string liveview_remote = "none";
-    std::string file_local = "none";
-    std::string file_remote = "none";
-    bool        model_download = false;
-    std::string tutk_state;
-    bool        support_agora = false;
-    bool        support_brtc = false;
-    bool        firmware_support_print_tpu_left = false;
-};
-
 // A Cloud relay error: the Cloud refused a command itself and the printer never received
 // it (`relay_code` is the Cloud's code, `command` the "<namespace>.<command>" it names).
 using OnRelayErrorFn = std::function<void(std::string relay_code, std::string command)>;
@@ -248,6 +236,30 @@ public:
     // A credential the agent fetched through its own protocol for a printer, empty when it has none.
     virtual std::string access_code(const std::string& /*dev_id*/) const { return {}; }
     virtual void clear_access_code(const std::string& /*dev_id*/) {}
+    // Optional transport operations. Agents without a vendor transport keep the defaults:
+    // unsupported endpoint plans, no upload session, no internal upload probe and no status
+    // tunnel. No backend or filesystem factory belongs on this interface.
+    virtual PrinterEndpointPlan plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use)
+    {
+        (void) context;
+        (void) use;
+        return {};
+    }
+    virtual std::shared_ptr<IPrinterUploadSession> create_upload_session(const PrinterTransportContext& context)
+    {
+        (void) context;
+        return {};
+    }
+    // Prepares the internal-storage upload probe for `context` without network I/O. The caller
+    // invokes the returned callable once on its worker; it performs the native connectivity probe
+    // and returns whether the internal-storage upload path is usable. The callable captures only
+    // immutable endpoint data owned by the agent, never GUI objects. The default returns empty.
+    virtual std::function<bool()> make_internal_upload_probe(const PrinterTransportContext& context)
+    {
+        (void) context;
+        return {};
+    }
+    virtual bool uses_status_tunnel() const { return false; }
     // Seeds the trusted model identity from discovery/connection setup so the agent can load the
     // matching printer profile (camera/file transport, model-specific gates).
     virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}
@@ -558,7 +570,7 @@ public:
     virtual int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
     /**
-     * Upload gcode to printer's SD card without starting.
+     * Upload gcode to the printer's storage without starting.
      */
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
@@ -579,9 +591,24 @@ public:
     virtual int start_local_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
 
     /**
-     * Start a print from printer's SD card.
+     * Start a print from a file in the printer's storage.
      */
     virtual int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
+
+    // Compatibility bridge for agents that implement start_sdcard_print(): translate the neutral
+    // stored-print request into PrintParams, refusing when the provider does not advertise
+    // StoredPath.
+    int start_stored_print(const PrinterStoredPrintRequest& request) override
+    {
+        if (storage_actions(request.dev_id).stored_print != StoredPrintMode::StoredPath)
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        PrintParams params{};
+        params.dev_id          = request.dev_id;
+        params.dst_file        = request.path;
+        params.plate_index     = request.plate_index;
+        params.connection_type = request.connection_type;
+        return start_sdcard_print(std::move(params), {}, {});
+    }
 
     // ========================================================================
     // Callback Registration
@@ -683,11 +710,6 @@ public:
     // leaves this default of false.
     virtual bool get_camera_orientation(bool& /*flip_horizontal*/, bool& /*flip_vertical*/, int& /*rotation*/) const { return false; }
 
-    // Private vendor transport selection for live view and file transfer, including profile
-    // defaults. Never serialized into canonical status; a consumer that needs the legacy device
-    // fields queries this explicitly. Returns false when the agent has no cached transport state.
-    virtual bool get_private_transport_state(const std::string& /*dev_id*/, PrinterPrivateTransportState& /*out*/) const { return false; }
-
     /**
      * Refresh filament info from the printer.
      *
@@ -732,6 +754,16 @@ public:
     virtual std::string get_camera_url() const { return {}; }
 
     /**
+     * Whether `service_url` is the live virtual-camera service this agent started for `dev_id`.
+     * Agents without a virtual camera keep false. The GUI passes the live service URL here
+     * instead of interpreting vendor URL parameters.
+     */
+    virtual bool owns_virtual_camera_stream(const std::string& /*dev_id*/, const std::string& /*service_url*/) const
+    {
+        return false;
+    }
+
+    /**
      * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.
      */
     virtual CameraOrientation get_camera_orientation() const { return {}; }
@@ -774,6 +806,12 @@ public:
      * Returns an empty string when no administration page is available.
      */
     virtual std::string get_printer_admin_url(const std::string& dev_id) const { (void) dev_id; return {}; }
+
+    // Whether the current configuration permits printing from the printer's internal storage, and
+    // the native print parameter that preference maps to. Agents without the vendor preference
+    // keep these defaults.
+    virtual bool allows_internal_storage_print(const std::string& /*dev_id*/, const AppConfig* /*config*/) const { return false; }
+    virtual void apply_internal_storage_print(PrintParams& /*params*/, bool /*enabled*/) const noexcept {}
 };
 
 } // namespace Slic3r

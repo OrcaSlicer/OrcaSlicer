@@ -44,6 +44,7 @@
 #include <boost/beast/http/field.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/read.hpp>
+#include <boost/beast/http/serializer.hpp>
 #include <boost/beast/http/status.hpp>
 #include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/write.hpp>
@@ -79,6 +80,7 @@
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/StatusPanel.hpp"
+#include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerOpcp.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
@@ -506,6 +508,11 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_last_auth;
     }
+    std::string last_api_key()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_last_api_key;
+    }
 
     // The G-code scripts sent to the printer, also those it refused or did not answer.
     std::vector<std::string> scripts()
@@ -563,6 +570,24 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_script_answers[target] = Answer{status, body.dump()};
+    }
+
+    // Answers HTTP requests for this target so from now on, with a raw body.
+    void answer_raw(const std::string& target, unsigned status, std::string body)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_script_answers[target] = Answer{status, std::move(body)};
+    }
+
+    // Sends a redirect to `location` for this target so from now on.
+    void answer_redirect(const std::string& target, unsigned status, std::string location)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        Answer answer;
+        answer.status   = status;
+        answer.body     = "moved";
+        answer.location = std::move(location);
+        m_script_answers[target] = std::move(answer);
     }
 
     // Answers only the next request for this target so.
@@ -778,6 +803,8 @@ private:
             m_last_path = std::string(request.target());
             auto auth    = request.find(http::field::authorization);
             m_last_auth  = auth != request.end() ? std::string(auth->value()) : std::string();
+            const auto api_key = request.find("X-Api-Key");
+            m_last_api_key     = api_key != request.end() ? std::string(api_key->value()) : std::string();
             m_changed.notify_all();
         }
         if (request.target() == RUN_SCRIPT) {
@@ -846,6 +873,8 @@ private:
         }
         if (scripted) {
             response.result((*scripted)->status);
+            if (!(*scripted)->location.empty())
+                response.set(http::field::location, (*scripted)->location);
             response.body() = (*scripted)->body;
         } else if (request.target() == "/server/files/directory?path=gcodes") {
             nlohmann::json result = {{"dirs", nlohmann::json::array()}, {"files", nlohmann::json::array()}};
@@ -1075,6 +1104,7 @@ private:
         unsigned    status = 200;
         std::string body;
         bool        on_release = false;
+        std::string location;
     };
     struct Request
     {
@@ -1119,6 +1149,7 @@ private:
     std::vector<std::string> m_ws_messages;
     std::string m_last_path;
     std::string m_last_auth;
+    std::string m_last_api_key;
     nlohmann::json m_print_start;
     bool m_reject_print_start = false;
     // By target; no answer stalls the request. A stream that can read neither of these asks for them again.
@@ -5411,4 +5442,61 @@ TEST_CASE("A new job does not keep the estimate of the file before", "[Moonraker
     agent.report("", "standby");
     CHECK(agent.follow_until([&] { return agent.reported_remaining() == 398 && agent.reported_thumbnail().empty(); }));
     CHECK(agent.reported_status()["thumbnail_url"].get<std::string>().empty());
+}
+
+TEST_CASE("Http reports an unfollowed redirect with its status and a 304 as complete",
+          "[MoonrakerPrinterAgent][Http]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    FakePrinter destination(Behavior::AnswersPings);
+
+    SECTION("An unfollowed redirect invokes the error callback with its actual status")
+    {
+        const std::string target = "/server/files/gcodes/moved.gcode";
+        printer.answer_redirect(target, 302, destination.base_url() + target);
+        Http http = Http::get(printer.base_url() + target);
+        http.follow_redirects(false);
+        http.header("X-Api-Key", "secret-api-key");
+        http.timeout_connect(5).timeout_max(10);
+        bool         completed = false;
+        bool         failed    = false;
+        unsigned     status    = 0;
+        std::string  error     = "unset";
+        http.on_complete([&](std::string, unsigned http_status) {
+                completed = true;
+                status    = http_status;
+            })
+            .on_error([&](std::string, std::string message, unsigned http_status) {
+                failed = true;
+                status = http_status;
+                error  = std::move(message);
+            })
+            .perform_sync();
+        CHECK_FALSE(completed);
+        CHECK(failed);
+        CHECK(status == 302);
+        CHECK(error.empty());
+        CHECK(printer.last_api_key() == "secret-api-key");
+        CHECK(destination.requests().empty());
+    }
+    SECTION("A conditional 304 completes with status 304")
+    {
+        const std::string target = "/server/files/gcodes/unchanged.gcode";
+        printer.answer_raw(target, 304, "");
+        Http http = Http::get(printer.base_url() + target);
+        http.follow_redirects(false);
+        http.timeout_connect(5).timeout_max(10);
+        bool     completed = false;
+        bool     failed    = false;
+        unsigned status    = 0;
+        http.on_complete([&](std::string, unsigned http_status) {
+                completed = true;
+                status    = http_status;
+            })
+            .on_error([&](std::string, std::string, unsigned) { failed = true; })
+            .perform_sync();
+        CHECK(completed);
+        CHECK_FALSE(failed);
+        CHECK(status == 304);
+    }
 }

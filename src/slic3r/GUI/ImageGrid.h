@@ -34,8 +34,8 @@ wxDECLARE_EVENT(EVT_ITEM_ACTION, wxCommandEvent);
 
 // What a card's button asks for in EVT_ITEM_ACTION's int, with the card's index, or -1 for the
 // selection, in its extra long: a delete, a file card's second and third buttons (a model's Print and
-// Download, a video's Download, Play and Open Folder, a download's Cancel and Retry), and in an OPCP
-// printer's model view a file's move and a folder's opening and removal.
+// Download, a video's Download, Play and Open Folder, a download's Cancel and Retry), and in a listing
+// with directories a file's move and a folder's opening and removal.
 enum ImageGridAction {
     ITEM_ACTION_DELETE        = 0,
     ITEM_ACTION_SECOND        = 1,
@@ -73,6 +73,9 @@ public:
     void DoActionOnSelection(int action);
 
     void ShowDownload(bool show);
+
+    // Whether a model file's card offers Print while the storage supports printing stored files.
+    void ShowPrint(bool show);
 
     // Whether a model file's card offers Move and a folder's card Delete folder.
     void ShowStorageActions(bool move, bool delete_folder);
@@ -183,6 +186,7 @@ private:
 
     bool m_selecting = false;
     bool m_show_download = false;
+    bool m_show_print = false;
     bool m_show_move = false;
     bool m_show_delete_folder = false;
 

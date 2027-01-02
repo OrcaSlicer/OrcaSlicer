@@ -333,7 +333,7 @@ struct PrintParams {
     int             auto_offset_cali{ 0 };
     int             extruder_cali_manual_mode{ -1 };
     bool            task_ext_change_assist{ false };
-    bool            try_emmc_print;
+    bool            try_emmc_print{ false };
     std::string     svc_context;
     std::string     slicer_uid;
     std::string     queue_plate_id;

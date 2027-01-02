@@ -570,8 +570,9 @@ void Http::priv::http_perform()
 				}
 			}
 		}
-		//BBS check error http status code
-		else if (http_status >= 400) {
+		//BBS check error http status code. A redirect that was not followed is reported with its
+		//status so callers do not mistake it for a missing transport.
+		else if (http_status >= 300) {
 			if (errorfn) { errorfn(std::move(buffer), std::string(), http_status); }
 		}
 	}

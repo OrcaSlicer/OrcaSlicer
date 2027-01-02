@@ -24,6 +24,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <libslic3r/ProjectTask.hpp>
+#include <libslic3r/Format/bbs_3mf.hpp>
 #include <libslic3r/Preset.hpp>
 #include <libslic3r/Config.hpp>
 #include <libslic3r/Utils.hpp>
@@ -61,7 +62,8 @@
 #include <slic3r/GUI/Mcp/McpTools.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <slic3r/GUI/Operations/PrinterOps.hpp>
-#include <slic3r/GUI/MediaFilePanel.h>
+#include <slic3r/GUI/Printer/StoredPrintWorkflow.hpp>
+#include <slic3r/GUI/Printer/PrintHistoryView.hpp>
 #include <slic3r/GUI/Plater.hpp>
 #include <slic3r/GUI/GUI.hpp>
 #include <slic3r/GUI/Widgets/AMSItem.hpp>
@@ -161,6 +163,12 @@ public:
         return OrcaPrinterAgent::supports_feature(dev_id, feature);
     }
     bool identity_read{false};
+
+    bool allows_internal_storage_print(const std::string& dev_id, const AppConfig* config) const override
+    {
+        return internal_storage_print_policy ? internal_storage_print_policy(dev_id, config) : false;
+    }
+    std::function<bool(const std::string&, const AppConfig*)> internal_storage_print_policy;
 
     using OrcaPrinterAgent::deliver_to_sink;
 
@@ -4220,6 +4228,78 @@ TEST_CASE("An OPCP printer's storage medium and removable state come from device
     CHECK(rig.object->GetStorage()->get_print_medium() == "removable");
     rig.report(0, R"("sdcard":true)");
     CHECK(rig.object->GetStorage()->get_print_medium().empty());
+}
+
+TEST_CASE("An OPCP printer's internal-storage print capability comes from its manifest", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+
+    // The canonical manifest capability alone does not enable printing: an agent without the
+    // explicit provider opt-in keeps refusing it, and the Bambu preference key does not opt an
+    // unrelated agent in.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    CHECK(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.app_config.config.set("disable_emmc_print", "0");
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.app_config.config.set("disable_emmc_print", "false");
+    CHECK_FALSE(object.can_print_to_internal_storage());
+
+    // A later manifest that leaves the flag out, or sends it as null, takes it away.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":false}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    REQUIRE(object.is_support_internal_storage_print);
+    rig.manifest(R"({"flags":{}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    REQUIRE(object.is_support_internal_storage_print);
+    rig.manifest(R"({"flags":{"support_internal_storage_print":null}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+
+    // A failed manifest changes nothing.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    REQUIRE(object.is_support_internal_storage_print);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})") == 0);
+    CHECK(object.is_support_internal_storage_print);
+}
+
+TEST_CASE("Internal-storage printing requires the owning agent's opt-in and the manifest capability",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    std::string    seen_dev_id;
+    const AppConfig* seen_config = nullptr;
+    rig.agent->internal_storage_print_policy = [&](const std::string& dev_id, const AppConfig* config) {
+        seen_dev_id = dev_id;
+        seen_config = config;
+        return config == &rig.app_config.config;
+    };
+
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    CHECK(object.can_print_to_internal_storage());
+    CHECK(seen_dev_id == object.get_dev_id());
+    CHECK(seen_config == &rig.app_config.config);
+
+    const PrintTargetSnapshot target = object.make_print_target();
+    CHECK(target.owner == rig.agent);
+    CHECK(target.owner_agent_id == ORCA_PRINTER_AGENT_ID);
+    CHECK(target.context.dev_id == object.get_dev_id());
+    CHECK(target.internal_print_enabled);
+
+    // The manifest capability gates the agent's opt-in; an opt-in cannot enable a printer whose
+    // manifest does not advertise internal-storage printing.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":false}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    CHECK_FALSE(object.make_print_target().internal_print_enabled);
 }
 
 TEST_CASE("An OPCP printer's timelapse storage room comes from device.cam", "[DeviceManager][OPCP]")
@@ -9698,6 +9778,76 @@ TEST_CASE("A Bambu studio-owned temperature reply is presented only once",
         R"(","result":-19,"errno":-2,"err_code":50348038,"err_index":7}})") == 0);
     CHECK(object.command_notice_presentations == 1);
     CHECK(object.last_requested_command_error_code == 50348038u);
+}
+
+TEST_CASE("Stored archive plates are adopted with single ownership", "[DeviceManager][integration][StoredPrint]")
+{
+    auto make_plate = [](int index, std::string gcode) {
+        auto plate = std::make_unique<PlateData>();
+        plate->plate_index = index;
+        plate->gcode_file  = std::move(gcode);
+        return plate;
+    };
+
+    SECTION("mixed sliced, unsliced and empty entries keep one owner each")
+    {
+        StoredPrintPlates imported;
+        imported.push_back(make_plate(0, "Metadata/plate_0.gcode"));
+        imported.push_back(make_plate(1, ""));
+        imported.push_back(nullptr);
+        imported.push_back(make_plate(2, "Metadata/plate_2.gcode"));
+        PlateData* first    = imported[0].get();
+        PlateData* unsliced = imported[1].get();
+        PlateData* second   = imported[3].get();
+
+        StoredPrintPlates adopted;
+        CHECK(Slic3r::GUI::adopt_stored_print_plates(imported, adopted, nullptr) == 2);
+        REQUIRE(adopted.size() == 2);
+        CHECK(adopted[0].get() == first);
+        CHECK(adopted[1].get() == second);
+        CHECK(imported[0] == nullptr);
+        CHECK(imported[2] == nullptr);
+        CHECK(imported[3] == nullptr);
+        REQUIRE(imported[1] != nullptr);
+        CHECK(imported[1].get() == unsliced);
+    }
+
+    SECTION("empty and failed imports leave no retained plates")
+    {
+        StoredPrintPlates imported;
+        imported.push_back(make_plate(0, ""));
+        imported.push_back(nullptr);
+        PlateData* released = imported[0].get();
+
+        StoredPrintPlates adopted;
+        CHECK(Slic3r::GUI::adopt_stored_print_plates(imported, adopted, nullptr) == 0);
+        CHECK(adopted.empty());
+        REQUIRE(imported.size() == 2);
+        CHECK(imported[0].get() == released);
+        imported.clear();
+        CHECK(imported.empty());
+    }
+
+    SECTION("a repeated import replaces the retained plates")
+    {
+        StoredPrintPlates imported;
+        imported.push_back(make_plate(0, "Metadata/plate_0.gcode"));
+        PlateData* first = imported[0].get();
+        StoredPrintPlates adopted;
+        REQUIRE(Slic3r::GUI::adopt_stored_print_plates(imported, adopted, nullptr) == 1);
+        REQUIRE(adopted.size() == 1);
+        CHECK(adopted[0].get() == first);
+        CHECK(imported[0] == nullptr);
+
+        StoredPrintPlates next;
+        next.push_back(make_plate(3, "Metadata/plate_3.gcode"));
+        PlateData* second = next[0].get();
+        CHECK(Slic3r::GUI::adopt_stored_print_plates(next, adopted, nullptr) == 1);
+        REQUIRE(adopted.size() == 1);
+        CHECK(adopted[0].get() == second);
+        CHECK(adopted[0].get() != first);
+        CHECK(next[0] == nullptr);
+    }
 }
 
 TEST_CASE("Direct GUI report entry keeps key_field_only semantics",

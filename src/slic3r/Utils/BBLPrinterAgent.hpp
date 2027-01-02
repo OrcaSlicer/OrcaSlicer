@@ -2,6 +2,9 @@
 #define __BBL_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "IPrinterFileOperations.hpp"
+#include "PrinterTransport.hpp"
+#include "IPrinterUploadSession.hpp"
 #include "bambu_networking.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -14,7 +17,7 @@
 #include <set>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; class AppConfig; }
+namespace Slic3r { class ICloudServiceAgent; class AppConfig; class BBLPrinterTransport; }
 
 namespace Slic3r {
 
@@ -83,6 +86,17 @@ private:
     std::unique_ptr<State> m_state;
 };
 
+// The primitive operations of the BBL model-archive fetch sequence, injected so the sequence can
+// be exercised without a live file session.
+struct BBLModelArchivePrimitives
+{
+    std::function<int(const std::string& path, PrinterFileMetadataFn callback)> metadata;
+    std::function<int(const std::string& path, const std::vector<std::string>& plate_thumbnails,
+                      PrinterFileModelArchiveFn callback)> archive;
+    std::function<int(PrinterFileRoot root, const PrinterFileIdentifier& file, std::uint64_t size,
+                      PrinterFileChunkFn chunk, PrinterFileReadFn done)> read;
+};
+
 /**
  * BBLPrinterAgent - BBL DLL wrapper implementation of IPrinterAgent.
  *
@@ -148,6 +162,12 @@ public:
     bool allows_diagnostic_network(const std::string& dev_id) const override;
     static bool network_plugin_enabled(const AppConfig* config);
 
+    // Bambu's disable_emmc_print preference: only the literal "0" or "false" allows printing from
+    // internal storage when a configuration is supplied. The native print parameter is set only
+    // through this adapter.
+    bool allows_internal_storage_print(const std::string& dev_id, const AppConfig* config) const override;
+    void apply_internal_storage_print(PrintParams& params, bool enabled) const noexcept override;
+
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
@@ -192,7 +212,64 @@ public:
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     CameraOrientation get_camera_orientation() const override;
-    bool get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const override;
+    bool owns_virtual_camera_stream(const std::string& dev_id, const std::string& service_url) const override;
+
+    // Printer-storage operations, served internally by the private Bambu file session.
+    PrinterFileCapabilities file_capabilities(const std::string& dev_id) const override;
+    PrinterFileConnectionInfo printer_file_connection_info(const std::string& dev_id) const override;
+    void prepare_printer_file_connection(const std::string& dev_id, bool enabled,
+                                         PrinterFileConnectionInfoFn done,
+                                         PrinterFileConnectionErrorFn on_failure) override;
+    PrinterFileRetry retry_printer_file_connection(const std::string& dev_id) override;
+    void reset_printer_file_connection(const std::string& dev_id) override;
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::size_t offset,
+                           PrinterFileListFn callback) override;
+    int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& storage,
+                           const std::string& path, std::size_t offset, PrinterFileListFn callback) override;
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                                   PrinterFileThumbnailFn callback) override;
+    int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                                   const std::string& thumbnail, PrinterFileThumbnailFn callback) override;
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
+                          PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
+    int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                          std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
+                            PrinterFileDeleteFn callback) override;
+    int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                            PrinterFileDeleteFn callback) override;
+    bool supports_files_batch(const std::string& dev_id) const override;
+    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                             PrinterFileDeleteBatchFn callback) override;
+    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root,
+                             const std::vector<PrinterFileIdentifier>& files,
+                             PrinterFileDeleteBatchFn callback) override;
+    int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
+    int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root,
+                                        const std::vector<std::string>& paths, PrinterFileMetadataBatchFn callback) override;
+    int fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                    PrinterFileCancelledFn cancelled,
+                                    PrinterFileModelArchiveFn done) override;
+    // Runs the model-archive fetch sequence over the supplied primitive operations: metadata for
+    // plate thumbnail keys (failure still fetches the lightweight archive without keys), the
+    // lightweight archive, and a full read only when the archive reports
+    // ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED. The request lives unchanged in shared state; the
+    // cancellation predicate may be polled from a worker thread.
+    static int fetch_printer_model_archive_sequence(PrinterModelArchiveRequest request,
+                                                    PrinterFileCancelledFn cancelled,
+                                                    PrinterFileModelArchiveFn done,
+                                                    BBLModelArchivePrimitives primitives);
+    int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
+    int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
+                          PrinterFileChangeFn callback) override;
+    int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
+    PrinterStorageActions storage_actions(const std::string& dev_id) const override;
+    PrinterEndpointPlan plan_endpoint(const PrinterTransportContext& context, PrinterEndpointUse use) override;
+    std::shared_ptr<IPrinterUploadSession> create_upload_session(const PrinterTransportContext& context) override;
+    std::function<bool()> make_internal_upload_probe(const PrinterTransportContext& context) override;
+    bool uses_status_tunnel() const override;
+
     // The conversion to Bambu's own commands has no form for these two.
     bool supports_command(const std::string& /*dev_id*/, const std::string& command) const override
     {
@@ -264,6 +341,7 @@ private:
     int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode, int qos = 0);
 
     struct BblErrorLookupState;
+    struct FileSessionState;
     void install_cloud_message_callback();
     void install_local_message_callback();
     void install_local_connect_callback();
@@ -273,6 +351,9 @@ private:
     std::unique_ptr<BblErrorLookupState> m_error_lookup;
     std::shared_ptr<BambuToOpcpAdapter>  m_opcp_adapter;
     std::shared_ptr<CallbackOwnership>   m_callback_ownership;
+    std::shared_ptr<BBLPrinterTransport> m_transport;
+    std::shared_ptr<FileSessionState>    m_file_state;
+    std::shared_ptr<int>                 m_life_token;
 };
 
 } // namespace Slic3r

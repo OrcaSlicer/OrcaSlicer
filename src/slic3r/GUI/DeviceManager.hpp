@@ -27,8 +27,8 @@
 #include "libslic3r/calib.hpp"
 #include "libslic3r/Utils.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
-#include "slic3r/Utils/PrinterNetworkTypes.hpp"
 #include "slic3r/Utils/PrinterSequenceIds.hpp"
+#include "slic3r/Utils/PrinterTransport.hpp"
 
 #include "DeviceCore/DevDefs.h"
 #include "DeviceCore/DevConfigUtil.h"
@@ -149,6 +149,19 @@ struct OpcpNotice {
 enum class OpcpReplyFeedback { Fallback, Covered, Notice };
 
 OpcpNotice compose_opcp_reply_notice(const nlohmann::json& reply, bool print_namespace, const PrinterErrorInfo& info);
+
+// GUI-thread snapshot of the target a print job was prepared for: the device transport context,
+// the captured owning printer agent and its identity, the connection generation, and the
+// internal-storage print preference folded in at capture time. A worker keeps this snapshot
+// rather than looking the device or agent up again.
+struct PrintTargetSnapshot
+{
+    PrinterTransportContext        context;
+    std::shared_ptr<IPrinterAgent> owner;
+    std::string                    owner_agent_id;
+    std::uint64_t                  connection_generation = 0;
+    bool                           internal_print_enabled = false;
+};
 
 class MachineObject
 {
@@ -316,6 +329,9 @@ public:
     PrinterSeries get_printer_series() const;
     PrinterArch get_printer_arch() const;
     std::string get_printer_ams_type() const;
+    // Whether the owning agent's configuration permits printing from the printer's internal
+    // storage; the captured snapshot is the authority for a print job after preparation.
+    bool can_print_to_internal_storage() const;
     wxString get_printer_type_display_str() const;
     std::string get_auto_pa_cali_thumbnail_img_str() const;
 
@@ -331,7 +347,6 @@ public:
     bool is_series_p() const;
     bool is_series_x() const;
     bool is_series_o() const;
-    bool can_use_emmc_print() const;
 
     void reload_printer_settings();
     std::string get_printer_thumbnail_img_str() const;
@@ -365,7 +380,6 @@ public:
     bool device_cert_installed = false;
 
     int m_active_state = 0; // 0 - not active, 1 - active, 2 - update-to-date
-    bool is_tunnel_mqtt = false;
 
     //AmsTray vt_tray;                        // virtual tray
     // 64-bit: on Windows `long` is 32-bit and newer printers (e.g. H3C) report bits above 31.
@@ -507,6 +521,8 @@ public:
     DevFan*          GetFan() const { return m_fan; }
     DevBed *         GetBed() const { return m_bed; };
     DevStorage      *GetStorage() const { return m_storage; }
+    // Canonical device.storage.removable_state: absent, ready, error, read_only, unknown; empty until reported.
+    const std::string& get_storage_removable_state() const { return m_storage_removable_state; }
 
     DevCtrl*   GetCtrl() const { return m_ctrl; }       /* ctrl*/
     DevHMS*    GetHMS() const { return m_hms_system; }   /* hms*/
@@ -682,6 +698,8 @@ public:
     int stage_remaining_seconds = 0; 
     int m_push_count = 0;
     int m_full_msg_count = 0; /*the full message count, there are full or diff messages from network*/
+    std::uint64_t m_connection_generation = 0;
+    [[nodiscard]] std::uint64_t connection_generation() const { return m_connection_generation; }
     bool calibration_done { false };
 
     bool is_axis_at_home(std::string axis);
@@ -704,9 +722,11 @@ public:
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
     void parse_opcp_message(nlohmann::json& j, bool key_field_only, bool full_snapshot = false);
-    // Reads the private vendor transport/profile state the printer agent keeps outside canonical
-    // status. It never enters serialized status/replies/logs.
-    void refresh_private_transport_state();
+    // Generic device context for an agent transport decision, built from canonical device state.
+    PrinterTransportContext make_transport_context() const;
+    // GUI-thread snapshot of this device as a print target, validating the resolved owning agent's
+    // identity and folding its internal-storage print policy into the captured decision.
+    PrintTargetSnapshot make_print_target() const;
     OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
     bool parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
@@ -759,11 +779,6 @@ public:
     time_t  xcam_first_layer_hold_start = 0;
     std::string local_rtsp_url;
     std::string webcam_stream_url;
-    std::string tutk_state;
-    LiveviewLocal liveview_local{ LiveviewLocal::LVL_None };
-    LiveviewRemote liveview_remote{ LiveviewRemote::LVR_None};
-    FileLocal file_local{ FileLocal::FL_None };
-    FileRemote file_remote{ FileRemote::FR_None };
 
     enum PlateMakerDectect : int
     {
@@ -785,7 +800,6 @@ public:
         DEVICE_MODE_CUT   = 0x00000100,
     };
 
-    bool        file_model_download{false};
     bool        virtual_camera{false};
     bool        m_has_timelapse_kit{false};
 
@@ -849,7 +863,6 @@ public:
     bool is_support_1080dpi {false};
     bool is_support_cloud_print_only {false};
     bool is_support_command_ams_switch{false};
-    bool is_support_tunnel_mqtt{false};
     bool is_support_motor_noise_cali{false};
     bool is_support_wait_sending_finish{false};
     bool is_support_user_preset{false};
@@ -862,16 +875,11 @@ public:
     // 2 also left to the printer. A print's own options offer them at that level (OPCP 07, Job options).
     int  opcp_pa_calibration{0};
     int  opcp_nozzle_offset_calibration{0};
-    bool is_support_agora{false};
     bool is_support_upgrade_kit{false};
     bool is_support_zone_drying{false};
     bool is_support_consistency_recovery{false};
-    bool is_support_remote_liveview{false};
-    bool is_support_remote_file_transfer{false};
-    bool is_support_model_download{false};
     bool is_support_internal_timelapse { false };
     bool m_support_mqtt_homing { false };
-    bool is_support_brtc{false};
     bool is_support_ext_change_assist{false};
     bool is_support_partskip{false};
     bool is_support_skip_objects{false}; // OPCP manifest support_skip_objects
@@ -905,12 +913,11 @@ public:
     std::optional<std::uint64_t> timelapse_total_kb;
 
     // capability / job-option flags
-    bool is_support_print_with_emmc{false};
+    bool is_support_internal_storage_print{false};
     bool is_support_remote_dry = false;
     bool is_support_check_track_switch_match_slice_printer{false};
     bool is_support_pa_mode{false};
     bool is_support_filament_manual_multi_color{false};
-    std::optional<bool> m_firmware_support_print_tpu_left;
 
     bool installed_upgrade_kit{false};
     int  bed_temperature_limit = -1;
@@ -972,9 +979,6 @@ public:
     bool is_recording_enable();
     bool is_recording();
 
-
-    int get_liveview_remote();
-    int get_file_remote();
 
     std::string parse_version();
     void parse_version_func();
@@ -1413,6 +1417,7 @@ private:
     // puts back; status device.settings reports the setting again when the Printer provides it.
     int  print_cache_set_sequence_id = -1;
     bool print_cache_before_request  = false;
+    std::string m_storage_removable_state;
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.
     std::set<std::string> m_opcp_unsupported_commands;
     OpcpNoticeState m_opcp_notices;

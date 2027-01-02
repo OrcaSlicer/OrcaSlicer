@@ -671,11 +671,13 @@ The cache is forgotten when the agent connects to a printer, disconnects, loses 
 session, unbinds a printer, or changes the Cloud selection or transport. Until the next reply every gated
 command is refused and `print.set_bed_temp` is sent.
 
-The agent reports the `printer_files` feature through `supports_feature` for every printer, so the
-*Storage* tab uses its agent-backed file requests instead of the native Bambu tunnel
-([Message and command flow](printer-agent.md#message-and-command-flow)). Python printer-agent plugins
-can report the same feature per device and implement the same `IPrinterFileOperations` contract
-through their `PrinterAgentBase.files_*` hooks.
+The agent reports the `printer_files` feature through `supports_feature` for every printer and
+implements the typed `IPrinterFileOperations` contract over OPCP: the *Storage* tab attaches the
+device's `IPrinterFileOperations` implementation directly to `PrinterFileSystem`
+([The Storage tab](#the-storage-tab)). The feature is not a file-route selector. Python printer-agent
+plugins implement the same `IPrinterFileOperations` contract through their `PrinterAgentBase.files_*`
+hooks, report the hooks they implement through `file_capabilities()`, and may report `printer_files`
+to opt into the print-history and timelapse-space storage actions.
 
 ### Capability flags
 
@@ -1120,18 +1122,112 @@ other command's.
 
 ### The Storage tab
 
-The *Storage* tab is the file browser for every printer. `MediaFilePanel` holds its views and
-`PrinterFileSystem` owns the browser's model and scheduling: listing, grouping, selection, thumbnails,
-download and upload queues, and *Play* and *Open Folder*. The filesystem sends typed requests to an
-`IPrinterFileBackend`. A native printer uses `BambuFileBackend`, which drives Bambu's tunnel library
-directly. Any device whose live printer agent reports the `printer_files` feature through
-`supports_feature` uses `AgentFileBackend`, which answers the same typed requests from the live agent's
-`IPrinterFileOperations` without Bambu's tunnel. This is general agent-backed storage: `OrcaPrinterAgent`
-implements `IPrinterFileOperations` over OPCP, and a Python printer-agent plugin can implement the same
-interface through its `PrinterAgentBase.files_*` hooks on the native file worker.
-`MediaFilePanel` selects that route when it creates
-the filesystem and calls `PrinterFileSystem::SetAgentTarget` with the device id and an agent resolver; the
-resolver runs on each open on the filesystem's receive thread. For `OrcaPrinterAgent`, those calls send the
+The *Storage* tab is the file browser for every printer. `MediaFilePanel` holds its views, the separate
+`PrintHistoryView`, the separate `StoredPrintWorkflow` that starts a stored print, and the folder and
+move dialogs. `PrinterFileSystem` owns the browser's model and scheduling: listing, paging, grouping,
+sorting, selection, directory navigation, thumbnails, metadata, download and delete queues, events,
+and capability composition. The filesystem has no backend interface between it and the device: on
+connect and on a change of device or agent, `MediaFilePanel` resolves the device's provider, creates a
+`PrinterFileSystem`, and calls its single `PrinterFileSystem::Attach` overload with the device id, the
+provider's `IPrinterFileOperations` implementation and a device context providing the ready state, the
+printer's command offers, and the callbacks that record an unsupported command and report a refused
+one. The filesystem holds only a shared reference to that operations implementation and calls it
+directly; it holds no `IPrinterAgent` reference, never casts to one, and does not resolve an agent
+itself. `Detach` stops the filesystem, cancels delete and preview activities, advances the attach
+generation, resets the device's file connection state, drops the references and clears composed
+capabilities and actions.
+
+Every device exposes the same typed `IPrinterFileOperations` contract. `OrcaPrinterAgent` implements it
+over OPCP; `BBLPrinterAgent` implements it internally through its private `BBLPrinterFileSession` and
+Bambu file protocol, without a public backend or connection object; a Python printer-agent plugin implements
+it through its `PrinterAgentBase.files_*` hooks on the native file worker; other agents inherit the
+default unsupported operations. The UI and the filesystem contain no vendor, agent-id, protocol or
+transport branch. `OrcaPrinterAgent::storage_actions()` reports `StoredPrintMode::StoredPath`,
+`print_history` and `timelapse_space` actions, `allow_model_download` true because its file read
+capability covers G-code and model downloads, `allow_all_listed_models` false, and empty
+internal-storage selector and placeholder asset; stored-file start uses the neutral
+`PrinterStoredPrintRequest` through `start_stored_print()`, which the base `IPrinterAgent` bridge
+translates to `OrcaPrinterAgent::start_sdcard_print()`. `BBLPrinterAgent::storage_actions()` reports
+`StoredPrintMode::ModelArchive`, timelapse space, no print history, model download following its
+transport snapshot, all listed models, the `"internal"` selector and the `"printer_file"` placeholder.
+Its model-archive operation asks metadata for plate thumbnail keys, fetches the lightweight archive and
+falls back to a full read only when the archive reports unsupported; metadata failure still fetches the
+archive without thumbnail keys, cancellation and update-required errors stay distinct, and the full
+read checks contiguous offsets and the listed size.
+
+`PrinterFileSystem` composes `PrinterStorageCapabilities` from the attached operations implementation's
+`file_capabilities()` and `storage_actions()` and the printer's command offers, and keeps the
+provider's `PrinterStorageActions`. Those capabilities gate the panel, cards, `PrintHistoryView` and
+`StoredPrintWorkflow`, and the filesystem derives its `FileSystemOptions` (directories, placeholder
+asset, printable-name restriction `!allow_all_listed_models`) from them unless the caller set options
+explicitly. `storage_actions()` is authoritative for the stored-print mode (`NoPrint` by default),
+print history and timelapse space, model download (`files.read && allow_model_download`, with
+`allow_model_download` true by default), writable directory/move capabilities and the provider's
+internal-storage selector and placeholder asset (both empty by default); the composed `history` also
+requires the printer to offer `info.get_print_history`, and `mkdir`, `rmdir` and `move` require the
+matching command offer. The filesystem also owns the connection lifecycle and
+status: it calls `prepare_printer_file_connection()` with the device's ready state, keeps the reported
+waiting-enable, waiting-support and status text, calls `retry_printer_file_connection()` on explicit
+retry and calls `reset_printer_file_connection()` on detach. Preparation is serialized: no prepare or
+retry starts while another preparation is in flight. A preparation failure reported through the
+failure callback keeps its status text; an enabled failed preparation is retried once automatically
+on the next device update when the device is ready, and a failure before the device is ready is
+prepared again when the device becomes ready. Repeated readiness updates do not restart an
+already-ready waiting, busy or resolving preparation. On an explicit retry, a preparation that
+already ran with the device ready is re-driven through the implementation's retry hook, which returns
+`PrinterFileRetry`: `Handled` guarantees completion through the preparation callbacks it retained,
+including a synchronous completion, while `NotHandled` (the default) makes the filesystem start a fresh
+prepare; a preparation that ran while the device was not ready is prepared fresh. A listing failure is
+mapped by the shared `classify_printer_file_error()`: explicit connection failures become `ERROR_PIPE`,
+missing files `FILE_NO_EXIST`, unsupported operations `FILE_TYPE_ERR`, malformed replies `ERROR_JSON`,
+cancellations `ERROR_CANCEL`, an update requirement `PRINTER_UPDATE_REQUIRED` and other refusals
+`ERROR_LIST`. Only `ERROR_PIPE` is treated as a dropped connection: the filesystem marks the
+connection failed, retries preparation and lists the folder again after reconnect, while another
+listing refusal leaves the connection ready so switching root or folder works without a refresh.
+`MediaFilePanel` includes the printer's `connection_generation()` in the attachment identity, so a
+same-device LAN reconnect detaches the old filesystem and creates a new one; pending listing, thumbnail
+and deletion requests of the old connection are discarded and fresh requests start on the new one. A
+delete activity captures the attach generation and target identities; quitting or detaching invalidates
+the activity and clears its pending flags before the connection reset, and a late callback from an old
+generation is ignored. `BBLPrinterFileSession` owns its preparation, waiting states, IP-address prompt,
+connection-failure status and internal reconnect backoff, and shares its local/remote endpoint decision
+with `BBLPrinterTransport` through `bbl_file_route()` (unsupported, busy, usable local, missing IP,
+LAN-only unavailable, remote). Each session target carries an epoch and each connection records its
+epoch; a reset or retarget advances the epoch and cancels queued and checked-out operations from the
+old one, so stale cancel commands, send failures, read failures and callbacks never touch the new
+target, and shutdown is serialized and reentrant-safe. A native file frame splits at its first bounded
+two-byte `\n\n` delimiter into header and payload; a frame without one is JSON-only with an empty
+payload (including a lone trailing newline), payload bytes stay bounded to the sample and truncated
+payloads reject the read. Every supported BBL file operation (listing,
+thumbnails, reads, deletion, metadata, model-archive fetch and project-file reads) transparently
+prepares the session when needed, including before the Storage tab is opened, without an interactive
+IP prompt; it defers the operation while an asynchronous tunnel target resolution is in flight. A
+healthy prepared session is reused, duplicate preparations for the same state report the current
+state, and a retry or IP dialog does not invalidate an in-flight preparation or reopen an active
+dialog. With no attached operations
+implementation, browsing is unsupported rather than assumed to be Bambu, and the filesystem reports a
+failed status. The storage mutations *New folder*, *Delete folder* and *Move* are refused unless the
+composed `mkdir`, `rmdir` or `move` capability is set, are sent through `make_printer_directory()`,
+`remove_printer_directory()` and `move_printer_file()`, list the folder again on success, and record
+an "unsupported command" on the device so the control goes.
+
+Files are addressed by path relative to the storage root; a BBL legacy timelapse listing may carry a
+bare name with no path, which the filesystem preserves as `PrinterFileIdentifierKind::Name` and passes
+to the identifier-preserving thumbnail, read and delete operations (Orca's OPCP entries use paths).
+Listings may carry an optional storage selector: `MediaFilePanel::SwitchStorage` chooses the external
+default (selector `""`) or the provider's opaque internal-storage token from
+`storage_actions().internal_storage_selector`; a provider with an empty selector has no internal view
+and the panel stays external. `SetFileType` passes that token to the filesystem, and the filesystem
+caches each file type and storage list separately and forwards the selector through the
+storage-aware paged list overload; the Orca agent ignores the selector and lists through the
+path-only overload, while the BBL provider supplies `"internal"`. Files without a picture start with
+the provider's `placeholder_asset`, falling back to a neutral placeholder when it is empty or
+unavailable. The filesystem increments its list generation for
+each request and ignores a reply for an older generation, another file type, storage or directory;
+pages deduplicate entries by identifier (path, or name for a legacy timelapse entry), and batch
+deletes are grouped by root and identifier kind.
+
+For `OrcaPrinterAgent`, those calls send the
 `files` commands on the session the printer is selected by, its LAN session or the account's Cloud session.
 The bytes go over HTTP
 at the LAN session's origin with the access code as `X-Api-Key` ([File commands and
@@ -1144,29 +1240,59 @@ The browser's *Timelapse* view is the top level of the `timelapse` root, its vid
 `gcodes` at a time, the root first: its folders, then its `.gcode` and `.3mf` files, newest first. It names
 the folder shown above the cards; a folder card opens that folder and *Up* the one that holds it. Both views
 list with `files.list`, newest first (`sort` `modified`, `order` `desc`), so a page the Printer cuts short
-leaves out the oldest files. While a reply is `truncated`, the agent backend asks again from an `offset` raised by
-the entries received and shows the directory once it is whole, each path once, since files that change
-between pages can move an entry to the next one. It reads at most 5000 entries; a directory with more, a
-Printer that answers a later page with nothing new or a page that fails ends the listing as cut short, which
-tells the user once that some files are not shown ([Listing a
-directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)). A card's picture is
+leaves out the oldest files. For an agent whose `list_is_snapshot` capability is unset (the default),
+`truncated` means another page exists: the filesystem asks again from an `offset` raised by the entries
+received and shows the directory once it is whole, each path once, since files that change between pages
+can move an entry to the next one, and stops when a page adds nothing new. For a snapshot agent
+`truncated` means the snapshot is incomplete, so no further page is requested. The filesystem enforces
+the 5000-entry limit while accumulating pages, never storing more than 5000 entries; pages may be
+oversized or not divide the cap, and the raw offset still advances by the page's received size. A
+directory with more entries, a listing that reaches the cap with entries left over, a later page with
+nothing new or a later page that fails ends the listing as cut short, which tells the user once that some
+files are not shown ([Listing a
+directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)); a later page that fails keeps
+the pages already read, while a first-page failure uses the mapped listing error and only `ERROR_PIPE`
+marks the connection failed and retries and lists again after reconnect. A card's picture is
 `/files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
-from `files.metadata`. The browser asks for both only for the file cards on screen. On a LAN session a
+from `files.metadata`. Provider-native metadata may also carry `title`, `thumbnail` and
+`plate_thumbnails`, shown as the card's title, thumbnail key and per-plate thumbnail keys (a missing
+thumbnail key falls back to `thumbnail`). The browser asks for metadata and thumbnails independently,
+only for the file cards on screen and only when the corresponding capability is set. A metadata failure
+still asks for the default thumbnail when thumbnails are supported; a provider-native metadata
+thumbnail key, when present, is passed to the thumbnail request. The preview runner captures the attach
+generation, listing generation, file type, storage, directory and each card's identity; callbacks are
+marshalled to the GUI thread, drop when any of those changed or the card was replaced, and parse or
+install the bitmap only there. On a LAN session a
 Printer that reports the manifest flag `support_files_batch` `true` takes `paths` in `files.metadata` and
-`files.delete`: the agent backend sends several files' metadata in one request when a request names more than one,
-and the selected files' deletion in requests of at most 20 metadata or 50 delete entries and 48 KiB of
-JSON-string paths, and asks again for the metadata entries the Printer defers. A batch `files.delete`
-reply's `failed` entries are kept on the card and the folder is listed again; the reply's `reason` is not
-read for which entries survived. The browser
-drops the deleted cards whatever the reply and then lists the folder again, so a file the Printer refused to
-delete, such as the video it is recording, comes back. A download over the LAN, of a video or a model file, is
+`files.delete`: the filesystem uses the agent's batch metadata and deletion operations when a request
+names more than one file, and the Orca agent sends them in requests of at most 20 metadata or 50 delete
+entries and 48 KiB of JSON-string paths; the filesystem asks again for the metadata entries the Printer
+defers. Deleting removes only entries the provider confirmed deleted; entries a batch `files.delete`
+reply names in `failed`, every entry of an unanswered reply, and every entry of a dispatch failure stay
+in the view with their pending flag cleared and their identity preserved. The reply's `reason` is not
+used to decide which entries survived. A download over the LAN, of a video or a model file, is
 `GET /files/download` in ranges of 2 MiB, each with
 up to 120 s, so a file of any size never sits whole in memory; a Printer that answers the whole file at once
 is taken at the first range, and later ranges send `If-Range` with the first response's `ETag` so a changed
 file is not spliced; a transient range failure is retried up to twice, honouring `Retry-After`
 ([Downloading a file](../OPCP/opcp/07-files-and-print-jobs.md#downloading-a-file)). Through the Cloud one
 request brings the whole file, and one that breaks off is taken up again where it stopped, with the same
-`If-Range`, up to three times in a row without a new byte. The
+`If-Range`, up to three times in a row without a new byte. Locally, a download writes to an exclusive
+unique `.part` temporary file in the destination directory, using a safe basename derived from the
+printer file name (unsafe or overlong names become `download_<hash>`); it rejects a chunk at an
+unexpected offset, checks write results and exact listed size, syncs and computes the MD5 before
+publishing. Publication atomically replaces the destination with the still-open validated temporary
+file, using the verified open handle's identity; the handle is closed afterwards, and a close failure
+after publication is logged as a warning without rolling the published destination back. A failed or
+cancelled transfer removes its temporary file and leaves an existing destination in place. Local-file
+reuse is verified asynchronously on a lazily owned worker: a copied file identity, listing generation,
+request serial, local path and recorded checksum are checked off the GUI thread, superseded work is
+cancelled and stale completions after detach, relist or replacement are discarded without touching an
+active download. The GUI receives a verified path or no path for an explicit open or reveal, and an
+obsolete request produces no UI action; a downloaded file is reused when its size, and its recorded
+checksum when present, still match. A transfer's completion maps cancellation to `ERROR_CANCEL`, a
+missing file to `FILE_NO_EXIST` and a printer refusal to a non-connection error such as `ERROR_LIST`;
+only connection failures become `ERROR_PIPE`, and a local I/O error takes precedence over the remote code. The
 *Timelapse* view also shows the storage's free and total room from status `device.cam.tl_free_kb` and
 `tl_total_kb` ([Timelapse storage](../OPCP/opcp/08-camera.md#timelapse-storage)).
 
@@ -1174,7 +1300,16 @@ The *Model* view also changes the storage, each change until the Printer answers
 command "unsupported command" ([Replies and refusals](#replies-and-refusals)): *New folder* makes a folder
 in the one shown (`files.mkdir`), a folder card's delete removes it after a question, which says only an
 empty folder can be deleted (`files.rmdir`), and a file card's move takes a new path typed relative to
-`gcodes`, which also renames the file (`files.move`). The view lists the folder again after a change the
+`gcodes`, which also renames the file (`files.move`). Deleting captures the targets' identities (attach
+generation, view type, storage, directory, identifier, size, modification time and directory flag) before
+the confirmation and validates the whole set against the current filesystem, capabilities and view
+afterwards, returning false without dispatching when a target is missing or changed, so a reorder
+during the dialog cannot redirect the deletion; the delete root comes from the captured view rather
+than a path/name cache. A delete activity tracks the attach generation, groups requests by root and
+identifier kind, removes confirmed successes by identity, retains failed or unanswered targets with
+pending cleared, and is invalidated on quit or detach before the connection reset; a late reply for a
+replaced target of the same name cannot remove the replacement. Folder create,
+delete and move apply the same context guards after their dialogs. The view lists the folder again after a change the
 Printer made, and names the Printer's reason for one it refused
 ([Deleting and moving files](../OPCP/opcp/07-files-and-print-jobs.md#deleting-and-moving-files)).
 
@@ -1182,22 +1317,49 @@ The agent matches each `files` reply to its request by printer and `sequence_id`
 for its reply, and every command still waiting fails at once when the session ends or when the Cloud answers
 that it did not pass the command on. A matched failure or
 device condition is also presented through the request-error path; it is not printer status and does not
-change liveness. *Print* is offered only on a `.gcode` or `.gcode.3mf` card, the files a Printer can start
-([File types](../OPCP/opcp/07-files-and-print-jobs.md#file-types)). A project's plates come from
+change liveness. The print action of the *Model* view is owned by the separate `StoredPrintWorkflow`.
+`PrinterFileSystem::PrintPlan()` derives the action from the composed `stored_print` capability and the
+file: `StoredPrintMode::StoredPath` starts the stored file itself, `StoredPrintMode::ModelArchive` starts
+a printer whose storage prints from its native archive, and `StoredPrintMode::NoPrint` hides *Print*.
+A directory is never printable. With the default printable-name restriction
+(`allow_all_listed_models` false), *Print* is offered only on a `.gcode` or `.gcode.3mf` card, the files
+a Printer can start ([File types](../OPCP/opcp/07-files-and-print-jobs.md#file-types)), and a
+stored-path `.gcode.3mf` card also needs the file metadata capability; a provider allowing all listed
+models offers *Print* on its other listed model files, and a model-archive plan needs only the file read
+capability, not metadata or model-download permission. The workflow captures the selected target from
+the panel (attached filesystem and operations, device, connection generation) and the file identity
+before starting; it validates the selected machine id, effective agent id and agent instance, connection
+generation, attached filesystem and the resolved file identity, expected mode and plate-metadata need
+at every stage, and aborts when the target, owner, connection, view, storage, directory or file changed
+or the filesystem detached. Provider callbacks are marshalled to the GUI thread and ignored when their
+request token, target or identity is stale. For a stored-path print, a project's plates come from
 `files.metadata`, its `plates` field: a project with one asks the user to confirm, one with several asks
-which to print, and one with none, or whose metadata cannot be read, is not started and says so. The print
-then goes as `print.project_file` with the file's path, a leading `/` removed, and the plate; a plain
-G-code goes as `print.gcode_file` after the user confirms. Both go on the same session and not through the
-print dialog, so they carry no job options and the Printer prints by its own settings
-([Job options](../OPCP/opcp/07-files-and-print-jobs.md#job-options)). A Printer that records a timelapse by
-its setting, status `ipcam.timelapse` `"enable"`, is first asked whether its storage has room, with a layer count of 0 since a stored file's is not
-known, and the same question and 5 s waits follow ([A LAN print](#a-lan-print)). The tab refuses the print,
-with the print dialog's message, while a job is loaded or a filament change runs, while the printer reports
-no usable storage, and while its firmware updates or waits for a forced update
-([Storage state](../OPCP/opcp/07-files-and-print-jobs.md#storage-state-in-printpush_status)).
+which to print, and one with none, or whose metadata cannot be read, is not started and says so. The
+final start uses the neutral `PrinterStoredPrintRequest` on the attached operations implementation
+(`start_stored_print()`); for an OPCP printer's stored-path print, a project goes as
+`print.project_file` with the file's path, a leading `/` removed, and the plate; a plain G-code goes as
+`print.gcode_file` after the user confirms. Both go on the same session and not through the print
+dialog, so they carry no job options and the Printer prints by its own settings
+([Job options](../OPCP/opcp/07-files-and-print-jobs.md#job-options)). A Printer that records a timelapse
+by its setting, status `ipcam.timelapse` `"enable"`, is first asked whether its storage has room, with a
+layer count of 0 since a stored file's is not known; the storage check and the wait for the oldest-video
+deletion each get their own 5 s budget polled every 100 ms, and only these timelapse-storage waits
+fail open (an unanswered or non-refusing check or a timed-out deletion lets the print proceed). A target
+change still aborts before deleting or printing, including on timeout.
+The tab refuses the print, with the print dialog's message, while a job is loaded or a filament change
+runs, while the printer reports no usable storage, and while its firmware updates or waits for a forced
+update ([Storage state](../OPCP/opcp/07-files-and-print-jobs.md#storage-state-in-printpush_status)). A
+`ModelArchive` print instead calls `PrinterFileSystem::FetchModel()` with a progress dialog the workflow
+can cancel; `FetchModel()` calls the provider's `fetch_printer_model_archive(PrinterModelArchiveRequest,
+cancelled, callback)` directly and falls back to `read_printer_file()` only when that operation reports
+unsupported, mapping other failures through the shared classifier (preserving update-required and
+cancellation results) and never falling back on cancellation. The BBL provider performs its own
+metadata, lightweight-archive and unsupported-only full-read fallback sequence; the archive result is
+revalidated just before the plater is touched and opens in the Prepare flow.
 
-The *History* view lists the jobs the Printer has printed, newest first: each job's file, result, start,
-end and printing time, with a dash for what the Printer does not know or a running job has not reached
+The *History* view (`PrintHistoryView`, a separate panel hosted by `MediaFilePanel`) lists the jobs the
+Printer has printed, newest first: each job's file, result, start, end and printing time, with a dash
+for what the Printer does not know or a running job has not reached
 ([`info.get_print_history`](../OPCP/opcp/05-commands.md#infoget_print_history)). It asks for a page of at
 most 50 jobs, filtered by a file-name expression (`filter`), statuses (`status`), a start-time range
 (`since`, `until`, typed as `YYYY-MM-DD` local dates or Unix seconds) and `offset`, on *Apply* and on
@@ -1212,14 +1374,30 @@ reason when it gave one. A Printer that reports `support_print_history_delete` `
 "unsupported command". A job that is printing or paused is never deleted: by ids it fails with `-19` and is
 named in `failed`; a range or `all` leaves it in place. The view reports the Printer's `failed` ids and
 `deleted` count and reads the history again afterwards, while `stats` stays the Printer's totals, which a
-deletion does not lower. The view itself is offered until the Printer answers `info.get_print_history`
-"unsupported command".
+deletion does not lower. The view itself is shown while the composed `history` capability holds (the
+agent's `print_history` action and the printer offering `info.get_print_history`) and until the Printer
+answers `info.get_print_history` "unsupported command".
 
 ## Camera
 
 The camera view's backends and their lifetime are the framework's
 ([Camera playback boundary](printer-agent.md#camera-playback-boundary)). The agent decides the mode and
-the URL.
+the URL, and the view makes one mode decision first. A direct stream mode (`http`, `https`, `rtsp` or
+`http_snapshot`) plays the URL from `get_camera_url()` (through
+`NetworkAgent::get_local_camera_stream_url()`) and asks the agent to start the camera with
+`command_start_camera()`; WebRTC uses the Cloud provider's device connection. Only an agent that reports
+no direct stream mode uses an endpoint plan: the view requests a `PrinterEndpointUse::LiveView` plan
+through `IPrinterAgent::plan_endpoint()` (and `VirtualCamera` for the virtual camera), treating the
+result's URL as opaque and dispatching on `PrinterEndpointState`, which carries local, remote,
+unsupported, disabled, busy, address-required and LAN-only-unavailable states. `PrinterTransport.hpp`
+defines the plan contract: a state before resolution and an optional resolver that returns an opaque
+URL, message and error; an agent without a transport path leaves the plan unsupported. The view asks the
+provider with the current device snapshot on each request; it keeps no remembered endpoint and does not
+switch local or remote preference after a failure. A late result for another machine or a superseded
+request epoch is dropped. A direct stream
+never also takes the endpoint-plan path. `BBLPrinterAgent` reports validated
+`ipcam.stream_url` or `ipcam.streams` entries through the direct stream getters and uses endpoint plans
+from its `BBLPrinterTransport` for its legacy local and remote Bambu live view and virtual camera.
 
 On the LAN the agent takes the first `ipcam.streams` entry whose mode it knows (`rtsp`, `http`,
 `http_snapshot`) from the selected LAN printer's reports; a full snapshot without `ipcam` means no camera,
@@ -1466,7 +1644,9 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
   differs from tool 0's lists its entries only once the user picks its diameter too.
 - An access code the Printer refuses with CONNACK `5` is forgotten, and the printer shows locked until the
   user types a code again ([Losing and ending a session](#losing-and-ending-a-session)).
-- The *Storage* tab shows the newest 5000 entries of a folder. It uses batch `files.metadata` and
+- The *Storage* tab shows at most the newest 5000 entries of a folder, enforcing the cap while pages are
+  accumulated; a snapshot reply its provider marks truncated is shown as incomplete without asking for
+  another page. It uses batch `files.metadata` and
   `files.delete` requests only on a LAN session; over the Cloud it sends one request per file, since a full
   batch can be larger than the 32 KiB the Cloud accepts for a command.
 - The console cannot tell which command an answer belongs to, or when a script ends: OPCP's reply to a script is a
@@ -1503,13 +1683,33 @@ entry is removed when the behaviour is fixed. OPCP states only the rules; these 
 - [`DevConsole`](../../src/slic3r/GUI/DeviceCore/DevConsole.cpp) — the console's entries
 - [`StatusPanel`](../../src/slic3r/GUI/StatusPanel.cpp) and
   [`GcodeConsoleDialog`](../../src/slic3r/GUI/GcodeConsoleDialog.cpp) — the device page's OPCP controls
-- [`MediaFilePanel`](../../src/slic3r/GUI/MediaFilePanel.cpp) and
-  [`PrinterFileSystem`](../../src/slic3r/GUI/Printer/PrinterFileSystem.cpp) — the *Storage* tab's folders,
-  storage changes and *History* view, and its file-browser model and scheduler
-- [`IPrinterFileBackend`](../../src/slic3r/GUI/Printer/IPrinterFileBackend.hpp),
-  [`BambuFileBackend`](../../src/slic3r/GUI/Printer/BambuFileBackend.cpp) and
-  [`AgentFileBackend`](../../src/slic3r/GUI/Printer/AgentFileBackend.cpp) — the typed file backends behind
-  the *Storage* tab: native Bambu tunnel and agent-backed file operations
+- [`MediaFilePanel`](../../src/slic3r/GUI/MediaFilePanel.cpp) — the *Storage* tab's views, folder and move
+  dialogs, *History* host, and connect wiring that attaches the device's operations implementation to
+  the filesystem
+- [`PrinterFileSystem`](../../src/slic3r/GUI/Printer/PrinterFileSystem.cpp) — the file-browser model and
+  scheduler, storage-selected paged or snapshot listings with stale-reply filtering, provider action
+  and capability composition, serialized connection lifecycle/retry and status, captured file
+  identities, delete activity and preview runners, neutral model-archive fetch, storage mutations,
+  sandboxed exclusive-temp downloads with atomic publish and asynchronous local verification
+- [`PrinterStorageTypes.hpp`](../../src/slic3r/GUI/Printer/PrinterStorageTypes.hpp) — shared
+  `PrinterStorageCapabilities` and `StoredPrintMode` types
+- [`PrintHistoryView`](../../src/slic3r/GUI/Printer/PrintHistoryView.cpp) and
+  [`StoredPrintWorkflow`](../../src/slic3r/GUI/Printer/StoredPrintWorkflow.cpp) — the separate history
+  panel and the stored-file print workflow with target/identity revalidation, separate timelapse
+  budgets and neutral archive/stored-print dispatch
+- [`IPrinterFileOperations.hpp`](../../src/slic3r/Utils/IPrinterFileOperations.hpp) — the typed file
+  operation, path/name identifier, storage-aware listing, metadata/model-archive, neutral stored-print
+  request, storage-actions, capability and connection-lifecycle contract implemented by agents and the
+  plugin bridge
+- [`PrinterAgentErrors.cpp`](../../src/slic3r/Utils/PrinterAgentErrors.cpp) — shared network error codes
+  and `classify_printer_file_error()`
+- [`BBLPrinterFileSession`](../../src/slic3r/Utils/BBLPrinterFileSession.cpp) — the private Bambu file
+  protocol session behind `BBLPrinterAgent`'s file operations, including target epochs/reset races,
+  bounded frame splitting, shared file-route selection, transparent standalone preparation,
+  deduplicated prepare/retry/IP dialog, legacy bare-name and storage handling
+- [`PrinterTransport.hpp`](../../src/slic3r/Utils/PrinterTransport.hpp) — the generic endpoint
+  plan/state/result contract used by camera live-view and virtual-camera playback, with no free vendor
+  adapters
 - [`PrinterAgentFileRuntime`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileRuntime.cpp)
   and [`PrinterAgentFileBridge`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentFileBridge.cpp)
   — the native file worker and Python `PrinterAgentBase.files_*` hook bridge used by plugin-backed

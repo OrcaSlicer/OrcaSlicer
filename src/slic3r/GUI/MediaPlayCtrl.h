@@ -10,6 +10,7 @@
 
 #include "WebRtcMediaController.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/PrinterTransport.hpp"
 
 #include <wx/gdicmn.h>
 #include <wx/mediactrl.h>
@@ -45,6 +46,9 @@ namespace GUI {
 
 // Whether a printer agent's camera plays the URL the agent gives (HTTP, HTTPS, snapshot or RTSP), not a Bambu Lab tunnel
 bool plays_agent_camera_url(CameraStreamMode mode);
+
+// Whether the live virtual-camera service URL belongs to `dev_id` according to its printer agent.
+bool virtual_camera_stream_owned_by(const IPrinterAgent* agent, const std::string& dev_id, const std::string& service_url);
 
 class MediaPlayCtrl : public wxPanel
 {
@@ -102,6 +106,11 @@ private:
 
     CameraStreamMode current_mode() const;
     void set_active_media_controller(CameraStreamMode mode);
+    // Whether the currently running virtual-camera service URL belongs to `dev_id`.
+    bool service_url_belongs_to(const std::string& dev_id) const;
+
+    // Applies an endpoint plan result to the live-view state machine.
+    void apply_endpoint_result(const PrinterEndpointResult& result, std::uint64_t epoch, const std::string& machine);
 
     // How the selected printer's camera must be turned to appear upright.
     void apply_camera_orientation();
@@ -126,17 +135,11 @@ private:
     bool m_web_user_stopped = false;
     wxMediaState m_last_state = MEDIASTATE_IDLE;
     std::string m_machine;
-    int m_lan_proto = 0;
-    std::string m_lan_ip;
-    std::string m_lan_user;
-    std::string m_lan_passwd;
-    std::string m_dev_ver;
-    std::string m_tutk_state;
+    PrinterTransportContext m_transport_context;
+    bool m_endpoint_local = false;
+    std::uint64_t m_endpoint_epoch = 0;
+    std::uint64_t m_virtual_camera_epoch = 0;
     bool m_camera_exists = false;
-    bool m_lan_mode = false;
-    int m_remote_proto = 0;
-    bool m_device_busy = false;
-    bool m_disable_lan = false;
     wxString m_url;
 
     struct MediaTask {

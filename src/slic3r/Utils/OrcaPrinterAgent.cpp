@@ -1296,6 +1296,39 @@ void OrcaPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud
 int OrcaPrinterAgent::send_message(std::string dev_id, std::string json_str, int /*qos*/, int /*flag*/)
 { return route_send(/*is_lan=*/false, dev_id, json_str); }
 
+PrinterFileCapabilities OrcaPrinterAgent::file_capabilities(const std::string& /*dev_id*/) const
+{
+    // Orca implements every typed printer-file operation, including directory entries in listings.
+    PrinterFileCapabilities capabilities;
+    capabilities.list         = true;
+    capabilities.thumbnail    = true;
+    capabilities.read         = true;
+    capabilities.remove       = true;
+    capabilities.metadata     = true;
+    capabilities.read_project = true;
+    capabilities.move         = true;
+    capabilities.mkdir        = true;
+    capabilities.rmdir        = true;
+    capabilities.directories  = true;
+    return capabilities;
+}
+
+PrinterStorageActions OrcaPrinterAgent::storage_actions(const std::string& /*dev_id*/) const
+{
+    // start_sdcard_print() starts stored files, the OPCP info.get_print_history command is always
+    // accepted, timelapse storage room/cleanup are part of the same protocol, and stored files stay
+    // downloadable through the file API.
+    PrinterStorageActions actions;
+    actions.stored_print             = StoredPrintMode::StoredPath;
+    actions.print_history            = true;
+    actions.timelapse_space          = true;
+    actions.allow_model_download     = true;
+    actions.allow_all_listed_models  = false;
+    actions.internal_storage_selector.clear();
+    actions.placeholder_asset.clear();
+    return actions;
+}
+
 bool OrcaPrinterAgent::supports_command(const std::string& dev_id, const std::string& command) const
 {
     return read_capabilities(dev_id, [&command](const OrcaDeviceCapabilities& capabilities) {

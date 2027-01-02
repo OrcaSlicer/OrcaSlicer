@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -14,12 +15,23 @@ namespace Slic3r {
 // videos it records, which a client lists, downloads and deletes (OPCP 07, Timelapse).
 enum class PrinterFileRoot { GCodes, Timelapse };
 
+// A legacy protocol may address a file by bare name (an old timelapse entry with no path) instead of
+// by its path relative to the root. Operations that change or read one file carry this distinction.
+enum class PrinterFileIdentifierKind { Path, Name };
+
+struct PrinterFileIdentifier {
+    std::string               value;
+    PrinterFileIdentifierKind kind = PrinterFileIdentifierKind::Path;
+};
+
 struct PrinterFileEntry {
-    std::string   path;      // relative to its root, e.g. "sub/foo.gcode"
+    std::string   path;      // relative to its root, e.g. "sub/foo.gcode"; empty for a legacy name-only entry
     std::string   name;      // basename for display
     std::uint64_t size = 0;  // bytes
     std::int64_t  modified = 0; // unix seconds
     bool          is_dir = false; // a directory of the listed one, which a listing of its path shows
+    // Whether `path` is a real path or this is a legacy name-only entry (timelapse files on old firmware).
+    PrinterFileIdentifierKind identifier_kind = PrinterFileIdentifierKind::Path;
 };
 
 // Moonraker per-file metadata: print time and filament usage. Missing fields are 0.
@@ -30,7 +42,81 @@ struct PrinterFileMetadata {
     // The plates a sliced project holds G-code for, the N of each Metadata/plate_<N>.gcode, ascending;
     // empty for a plain G-code (OPCP 07, File metadata).
     std::vector<int> plates;
+    // Provider-native model presentation found in a model archive, for clients that can fetch its
+    // thumbnail and subfile archive. Empty when the provider has no archive metadata.
+    std::string              title;
+    std::string              thumbnail;         // archive key, e.g. "Metadata/plate_1.png"
+    std::vector<std::string> plate_thumbnails; // archive keys of each plate's thumbnail
 };
+
+// Where the Storage tab's print action gets a model's contents: start the file already stored on the
+// printer, read the model archive through the legacy file protocol, or not print it at all.
+enum class StoredPrintMode {
+    NoPrint,
+    ModelArchive,
+    StoredPath,
+};
+
+// Printer-storage actions beyond the typed file operations: printing a file already stored on the
+// printer, reading its print history, and checking or freeing timelapse storage space. Agents must
+// answer from cached state without network I/O.
+struct PrinterStorageActions {
+    StoredPrintMode stored_print = StoredPrintMode::NoPrint;
+    bool print_history = false;
+    bool timelapse_space = false;
+    bool allow_model_download = true;
+    bool allow_all_listed_models = false;
+    std::string internal_storage_selector;
+    std::string placeholder_asset;
+};
+
+// A request to start a file already stored on the printer, naming the device, storage-relative path,
+// plate and connection type the provider needs to dispatch it.
+struct PrinterStoredPrintRequest {
+    std::string dev_id;
+    std::string path;
+    int plate_index = 0;
+    std::string connection_type;
+};
+
+// The printer-storage operations an agent implements for one device, so callers do not infer
+// support from a feature flag or a protocol name.
+struct PrinterFileCapabilities {
+    bool list = false;
+    bool thumbnail = false;
+    bool read = false;
+    bool remove = false;
+    bool metadata = false;
+    bool read_project = false;
+    bool move = false;
+    bool mkdir = false;
+    bool rmdir = false;
+    bool directories = false;
+    // Whether a listing is a snapshot rather than a page of a paged listing. A snapshot reply marked
+    // `truncated` means the snapshot is incomplete, not that another page can be requested.
+    bool list_is_snapshot = false;
+};
+
+// The outcome of retrying a preparation that already ran. Handled means the implementation completes
+// it through the callbacks it retained from prepare_printer_file_connection(), possibly before
+// returning. NotHandled makes the caller start a fresh preparation.
+enum class PrinterFileRetry { NotHandled, Handled };
+
+// The printer-storage connection state for one device, as the filesystem reports it while a
+// connection is prepared or waiting. It is transient UI state, not authentication or transport
+// state.
+struct PrinterFileConnectionInfo
+{
+    bool        waiting_enable  = false; // waiting for the user to enable file access on the printer
+    bool        waiting_support = false; // waiting for the printer to report file browsing support
+    std::string status;                  // reason the connection cannot proceed, empty when it can
+};
+
+// Reports the connection info when preparation chose its branch and whenever it changes later.
+using PrinterFileConnectionInfoFn = std::function<void(PrinterFileConnectionInfo)>;
+
+// Reports the status text when an asynchronous connection attempt fails.
+using PrinterFileConnectionErrorFn = std::function<void(const std::string&)>;
 
 // Async listing of one page of a directory of the printer's roots: its files and the directories in
 // it, newest first. The return value reports whether the request was dispatched; `callback` is invoked
@@ -69,6 +155,21 @@ using PrinterFileDeleteBatchFn = std::function<void(const PrinterFileDeleteOutco
 
 // Async fetch of one G-code file's Moonraker metadata. `meta` fields default to 0.
 using PrinterFileMetadataFn = std::function<void(int result, PrinterFileMetadata meta)>;
+
+// A request to fetch one stored file's lightweight model archive, preserving its root, path or
+// legacy name, and listed size.
+struct PrinterModelArchiveRequest {
+    std::string dev_id;
+    PrinterFileRoot root = PrinterFileRoot::GCodes;
+    PrinterFileIdentifier file;
+    std::uint64_t size = 0;
+};
+using PrinterFileCancelledFn = std::function<bool()>;
+
+// Async fetch of the lightweight model archive (the archive members a provider needs for stored
+// printing: relationships, model and metadata configs, plus plate thumbnails) without downloading
+// the G-code body. `archive` is the provider's archive bytes when result is 0.
+using PrinterFileModelArchiveFn = std::function<void(int result, std::string archive)>;
 
 // One entry of a files.metadata reply to several files (OPCP 07, Metadata of several files).
 struct PrinterFileMetadataEntry
@@ -115,6 +216,64 @@ public:
     virtual ~IPrinterFileOperations() = default;
 
     /**
+     * What this agent implements for the printer's storage. Agents must answer from cached state
+     * without network I/O.
+     */
+    virtual PrinterFileCapabilities file_capabilities(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return {};
+    }
+
+    /**
+     * The current file-connection state of `dev_id`, answered from cached state without network
+     * I/O. The default reports no waiting flags and no status: a connection ready to browse, for
+     * agents whose file operations need no connection preparation.
+     */
+    virtual PrinterFileConnectionInfo printer_file_connection_info(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return {};
+    }
+
+    /**
+     * Prepare the printer-storage connection for `dev_id`. `enabled` is false while the printer
+     * is not ready, so the implementation waits for the device instead of choosing a destination.
+     * Report connection info through `done` once the branch is chosen, and again when an
+     * asynchronous attempt changes it; report an asynchronous failure's status text through
+     * `on_failure` at most once. The default completes immediately with no waiting flags, for
+     * agents whose file operations need no connection preparation.
+     */
+    virtual void prepare_printer_file_connection(const std::string& dev_id, bool enabled,
+                                                 PrinterFileConnectionInfoFn done,
+                                                 PrinterFileConnectionErrorFn on_failure)
+    {
+        (void) dev_id;
+        (void) enabled;
+        (void) on_failure;
+        if (done)
+            done(PrinterFileConnectionInfo{});
+    }
+
+    /**
+     * Retry a preparation that was waiting for the printer or that failed. Handled guarantees the
+     * preparation completes through the callbacks retained from prepare_printer_file_connection(),
+     * including a synchronous completion; NotHandled (the default) makes the caller start a fresh
+     * preparation through prepare_printer_file_connection().
+     */
+    virtual PrinterFileRetry retry_printer_file_connection(const std::string& dev_id)
+    {
+        (void) dev_id;
+        return PrinterFileRetry::NotHandled;
+    }
+
+    /**
+     * Forget the connection state of `dev_id`: cancel an in-flight preparation and clear its
+     * waiting flags and status when the device is switched or the filesystem is replaced.
+     */
+    virtual void reset_printer_file_connection(const std::string& dev_id) { (void) dev_id; }
+
+    /**
      * List the directory `path` of one of the printer's roots ("" for the root itself), newest first
      * and from the `offset`-th entry, delivered asynchronously via callback. Agents without a file
      * listing report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
@@ -124,6 +283,18 @@ public:
     {
         (void) dev_id; (void) root; (void) path; (void) offset; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * List with an explicit storage selector (empty for the provider's default, or an opaque
+     * storage token from the provider's own discovery). The default ignores the selector and
+     * calls list_printer_files without it, preserving older agents.
+     */
+    virtual int list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& storage,
+                                   const std::string& path, std::size_t offset, PrinterFileListFn callback)
+    {
+        (void) storage;
+        return list_printer_files(dev_id, root, path, offset, std::move(callback));
     }
 
     /**
@@ -139,6 +310,19 @@ public:
     }
 
     /**
+     * Fetch a picture, preserving whether the file is addressed by path or by bare legacy name and
+     * allowing `thumbnail` to name a picture other than the default thumbnail (a model archive's
+     * real thumbnail key). The default ignores both and calls the path-only overload.
+     */
+    virtual int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root,
+                                           const PrinterFileIdentifier& file, const std::string& thumbnail,
+                                           PrinterFileThumbnailFn callback)
+    {
+        (void) thumbnail;
+        return get_printer_file_thumbnail(dev_id, root, file.value, std::move(callback));
+    }
+
+    /**
      * Read one file of the printer, `size` bytes as its listing gives, a range at a time.
      * Agents without file transfers report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
@@ -150,6 +334,16 @@ public:
     }
 
     /**
+     * Read one file preserving whether it is addressed by path or bare legacy name. The default
+     * forwards the value to the path-only overload.
+     */
+    virtual int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                                  std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done)
+    {
+        return read_printer_file(dev_id, root, file.value, size, std::move(chunk), std::move(done));
+    }
+
+    /**
      * Delete one file of the printer, delivered asynchronously via callback.
      * Agents without file deletion report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
@@ -157,6 +351,16 @@ public:
     {
         (void) dev_id; (void) root; (void) path; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * Delete one file preserving whether it is addressed by path or bare legacy name. The default
+     * forwards the value to the path-only overload.
+     */
+    virtual int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const PrinterFileIdentifier& file,
+                                    PrinterFileDeleteFn callback)
+    {
+        return delete_printer_file(dev_id, root, file.value, std::move(callback));
     }
 
     /**
@@ -182,6 +386,21 @@ public:
     }
 
     /**
+     * Delete several files preserving each file's identifier kind. The default maps the values to
+     * the path-only overload, preserving older agents.
+     */
+    virtual int delete_printer_files(const std::string& dev_id, PrinterFileRoot root,
+                                     const std::vector<PrinterFileIdentifier>& files,
+                                     PrinterFileDeleteBatchFn callback)
+    {
+        std::vector<std::string> values;
+        values.reserve(files.size());
+        for (const PrinterFileIdentifier& file : files)
+            values.push_back(file.value);
+        return delete_printer_files(dev_id, root, values, std::move(callback));
+    }
+
+    /**
      * Fetch one G-code file's Moonraker metadata (print time and filament usage),
      * delivered asynchronously via callback. Agents without metadata support
      * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
@@ -201,6 +420,20 @@ public:
                                                 PrinterFileMetadataBatchFn callback)
     {
         (void) dev_id; (void) root; (void) paths; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * Fetch the lightweight model archive needed to start a stored print without downloading the
+     * G-code body. Agents without a subfile protocol leave this unsupported and callers may fall
+     * back to reading the file. `cancelled` is polled during the transfer; `done` keeps the old
+     * result-and-archive callback shape.
+     */
+    virtual int fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                            PrinterFileCancelledFn cancelled,
+                                            PrinterFileModelArchiveFn done)
+    {
+        (void) request; (void) cancelled; (void) done;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 
@@ -234,6 +467,26 @@ public:
     virtual int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * The printer-storage actions beyond the typed file operations, answered from cached state
+     * without network I/O.
+     */
+    virtual PrinterStorageActions storage_actions(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return {};
+    }
+
+    /**
+     * Start a file already stored on the printer. The default reports unsupported; the neutral
+     * request shape lets providers implement it without the legacy PrintParams surface.
+     */
+    virtual int start_stored_print(const PrinterStoredPrintRequest& request)
+    {
+        (void) request;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 };

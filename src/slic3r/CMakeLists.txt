@@ -610,13 +610,15 @@ set(SLIC3R_GUI_SOURCES
     GUI/PrimitiveSizeDialog.hpp
     GUI/PrinterCloudAuthDialog.cpp
     GUI/PrinterCloudAuthDialog.hpp
-    GUI/Printer/AgentFileBackend.cpp
-    GUI/Printer/BambuFileBackend.cpp
-    GUI/Printer/IPrinterFileBackend.hpp
     GUI/Printer/PrinterFileSystem.cpp
     GUI/Printer/PrinterFileSystem.h
+    GUI/Printer/PrinterStorageTypes.hpp
+    GUI/Printer/PrintHistoryView.cpp
+    GUI/Printer/PrintHistoryView.hpp
     GUI/Printer/StaticBambuLib.cpp
     GUI/Printer/StaticBambuLib.hpp
+    GUI/Printer/StoredPrintWorkflow.cpp
+    GUI/Printer/StoredPrintWorkflow.hpp
     GUI/PrinterWebView.cpp
     GUI/PrinterWebViewHandler.cpp
     GUI/PrinterWebViewHandler.hpp
@@ -981,7 +983,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/ICloudServiceAgent.hpp
     Utils/IPrinterAgent.hpp
     Utils/IPrinterFileOperations.hpp
+    Utils/IPrinterUploadSession.hpp
+    Utils/PrinterAgentErrors.cpp
     Utils/PrinterAgentErrors.hpp
+    Utils/PrinterTransport.hpp
     Utils/ICameraSignalingChannel.hpp
     Utils/OrcaCloudServiceAgent.cpp
     Utils/OrcaCloudServiceAgent.hpp
@@ -1012,6 +1017,12 @@ set(SLIC3R_GUI_SOURCES
     Utils/BBLCloudServiceAgent.hpp
     Utils/BBLPrinterAgent.cpp
     Utils/BBLPrinterAgent.hpp
+    Utils/BBLPrinterFileSession.cpp
+    Utils/BBLPrinterFileSession.hpp
+    Utils/BBLPrinterTransport.cpp
+    Utils/BBLPrinterTransport.hpp
+    Utils/BBLPrinterUploadSession.cpp
+    Utils/BBLPrinterUploadSession.hpp
     Utils/BBLNetworkPlugin.cpp
     Utils/BBLNetworkPlugin.hpp
     Utils/OrcaMqttConnection.cpp
