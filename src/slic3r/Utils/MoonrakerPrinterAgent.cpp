@@ -6,6 +6,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgent.hpp"
 #include "NetworkAgentFactory.hpp"
+#include "PrintHost.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
@@ -61,6 +62,7 @@
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
 #include <miniz.h>
+#include <wx/app.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/tls1.h>
@@ -471,9 +473,39 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
 
 std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
 {
+    return get_printer_web_url(dev_id, wxTheApp ? GUI::wxGetApp().preset_bundle : nullptr);
+}
+
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id, const PresetBundle* preset_bundle) const
+{
     std::lock_guard<std::recursive_mutex> lock(connect_mutex);
     if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
         return {};
+
+    if (preset_bundle) {
+        // The agent interface's metadata getter is non-const, although it only returns static identity.
+        const auto agent_id = const_cast<MoonrakerPrinterAgent*>(this)->get_agent_info().id;
+        const auto matches = [&](const Preset& preset) {
+            const auto& config = preset.config;
+            const auto& host = config.opt_string("print_host");
+            return config.opt_string("printer_agent") == agent_id && !host.empty() &&
+                   MachineObject::dev_id_from_address(host, config.opt_string("printhost_port")) == dev_id;
+        };
+        const Preset* preset = &preset_bundle->printers.get_edited_preset();
+        if (!matches(*preset)) {
+            preset = nullptr;
+            for (const auto& saved : preset_bundle->printers.get_presets()) {
+                if (matches(saved)) {
+                    preset = &saved;
+                    break;
+                }
+            }
+        }
+        if (preset && !preset->config.opt_string("print_host_webui").empty()) {
+            auto config = preset->config;
+            return PrintHost::get_print_host_webui(&config);
+        }
+    }
 
     // IPv6 literals need brackets; a host that already has them is left alone.
     std::string host = device_info.dev_ip;
