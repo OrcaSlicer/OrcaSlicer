@@ -499,7 +499,7 @@ static void trim_support_layers_by_belt_floor(
     const SlicingParameters &slicing_params, const PrintConfig &print_config,
     const PrintObject &object, SupportGeneratorLayersPtr &support_layers);
 
-void PrintObjectSupportMaterial::generate(PrintObject &object)
+bool PrintObjectSupportMaterial::generate(PrintObject &object)
 {
     BOOST_LOG_TRIVIAL(info) << "Support generator - Start";
 
@@ -525,10 +525,10 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
     SupportGeneratorLayersPtr top_contacts = this->top_contact_layers(object, buildplate_covered, layer_storage);
     if (top_contacts.empty())
         // Nothing is supported, no supports are generated.
-        return;
+        return true;
 
     if (object.print()->canceled())
-        return;
+        return true;
 
 #ifdef SLIC3R_DEBUG
     static int iRun = 0;
@@ -551,7 +551,7 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
         layer_storage, layer_support_areas);
 
     if (object.print()->canceled())
-        return;
+        return true;
 
 #ifdef SLIC3R_DEBUG
     for (size_t layer_id = 0; layer_id < object.layers().size(); ++ layer_id)
@@ -600,6 +600,9 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
     // top contacts over the bottom contacts.
     this->trim_top_contacts_by_bottom_contacts(object, bottom_contacts, top_contacts);
 
+    std::vector<ContinuedColumn> continued_columns(intermediate_layers.size());
+    const bool columns_continued = ! this->build_plate_only() ||
+        this->continue_columns_past_object(object, top_contacts, intermediate_layers, continued_columns);
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - Creating interfaces";
 
@@ -607,6 +610,47 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
     // and base interface layers (for soluble interface / non souble base only)
 	SupportGeneratorLayersPtr empty_layers;
     auto [interface_layers, base_interface_layers] = generate_interface_layers(*m_object_config, m_support_params, bottom_contacts, top_contacts, empty_layers, empty_layers, intermediate_layers, layer_storage);
+
+    // The interfaces were cut out of the continued columns as well, which may leave two areas too narrow to print. Print these
+    // columns as base only.
+    for (size_t i = 0; i < intermediate_layers.size(); ++ i) {
+        const Polygons &strip = continued_columns[i].strip;
+        const Polygons &lean  = continued_columns[i].lean;
+        if (strip.empty() && lean.empty())
+            continue;
+        SupportGeneratorLayer &layer = *intermediate_layers[i];
+        auto same_layer = [&layer](const SupportGeneratorLayer *other) { return std::abs(other->print_z - layer.print_z) < EPSILON; };
+        auto it_base    = std::find_if(base_interface_layers.begin(), base_interface_layers.end(), same_layer);
+        if (auto it = std::find_if(interface_layers.begin(), interface_layers.end(), same_layer); it != interface_layers.end())
+            (*it)->polygons = diff(diff((*it)->polygons, strip), lean);
+        if (it_base != base_interface_layers.end())
+            (*it_base)->polygons = diff(diff((*it_base)->polygons, strip), lean);
+
+        // Joined with a strip, the support next to it would get its lines at another place. Print such a strip separately.
+        // The lowest layer gets the flange or the raft, and wall loops follow the edge anyway, there they stay together.
+        Polygons separate;
+        if (i > 0 && ! m_support_params.with_sheath) {
+            const Polygons beside = expand(opening(diff(layer.polygons, strip), 0.5f * float(m_support_params.support_material_flow.scaled_spacing())),
+                float(SCALED_EPSILON));
+            for (const ExPolygon &island : union_ex(strip))
+                if (! intersection(to_polygons(island), beside).empty())
+                    polygons_append(separate, to_polygons(island));
+        }
+        layer.polygons = diff(union_(union_(layer.polygons, lean), strip), separate);
+        if (separate.empty())
+            continue;
+        if (it_base != base_interface_layers.end())
+            (*it_base)->polygons = union_((*it_base)->polygons, separate);
+        else {
+            SupportGeneratorLayer &strip_layer = layer_storage.allocate(SupporLayerType::Base);
+            strip_layer.print_z  = layer.print_z;
+            strip_layer.bottom_z = layer.bottom_z;
+            strip_layer.height   = layer.height;
+            strip_layer.polygons = std::move(separate);
+            base_interface_layers.insert(std::upper_bound(base_interface_layers.begin(), base_interface_layers.end(), &strip_layer,
+                [](const SupportGeneratorLayer *l1, const SupportGeneratorLayer *l2) { return l1->print_z < l2->print_z; }), &strip_layer);
+        }
+    }
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - Creating raft";
 
@@ -616,7 +660,7 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
     SupportGeneratorLayersPtr raft_layers = generate_raft_base(object, m_support_params, m_slicing_params, top_contacts, interface_layers, base_interface_layers, intermediate_layers, layer_storage);
 
     if (object.print()->canceled())
-        return;
+        return true;
 
 #ifdef SLIC3R_DEBUG
     for (const SupportGeneratorLayer *l : interface_layers)
@@ -715,6 +759,7 @@ void PrintObjectSupportMaterial::generate(PrintObject &object)
 #endif /* SLIC3R_DEBUG */
 
     BOOST_LOG_TRIVIAL(info) << "Support generator - End";
+    return columns_continued;
 }
 
 // Collect all polygons of all regions in a layer with a given surface type.
@@ -3527,6 +3572,163 @@ void PrintObjectSupportMaterial::trim_support_layers_by_object(
             }
         });
     BOOST_LOG_TRIVIAL(debug) << "PrintObjectSupportMaterial::trim_support_layers_by_object() in parallel - end";
+}
+
+bool PrintObjectSupportMaterial::continue_columns_past_object(
+    const PrintObject                 &object,
+    const SupportGeneratorLayersPtr   &top_contacts,
+    SupportGeneratorLayersPtr         &intermediate_layers,
+    std::vector<ContinuedColumn>      &continued_columns) const
+{
+    // Columns end at the belt, not at a layer.
+    if (std::abs(m_slicing_params.belt_floor_shear_factor) > EPSILON)
+        return true;
+
+    const float  line_width      = float(m_support_params.support_material_flow.scaled_width());
+    const float  half_spacing    = 0.5f * float(m_support_params.support_material_flow.scaled_spacing());
+    const float  gap_xy          = float(scale_(m_support_params.gap_xy));
+    // Trimming moves the edge of a column by up to the XY gap. Beyond that the column has nothing to stand on.
+    const float  reach           = gap_xy + half_spacing;
+    // Do not raise a column from the build plate for a speck of support, it would not stand.
+    const double min_column_area = 4. * sqr(double(line_width));
+    // The support fill draws no line in an area narrower than its spacing, and no wall loop in an area narrower than a line.
+    const float  min_half_width  = m_support_params.with_sheath ? 0.5f * line_width + float(SCALED_EPSILON) : half_spacing;
+    auto printable = [min_half_width](const Polygons &polygons) { return opening(polygons, min_half_width); };
+    // Width of the added areas: one line, or the two sides of a wall loop.
+    const float  strip_width     = m_support_params.with_sheath ? line_width + 2.f * half_spacing : line_width;
+    // Contacts are cut out of the intermediate layers printed at the same height.
+    auto contacts_at = [&top_contacts](const SupportGeneratorLayer &layer) {
+        Polygons out;
+        for (const SupportGeneratorLayer *contact : top_contacts)
+            if (contact->bottom_z < layer.print_z - EPSILON && contact->print_z > layer.bottom_z + EPSILON)
+                polygons_append(out, contact->polygons);
+        return out;
+    };
+    auto trim = [this, &object](const SupportGeneratorLayer &layer, Polygons polygons) {
+        SupportGeneratorLayer area;
+        area.layer_type = layer.layer_type;
+        area.print_z    = layer.print_z;
+        area.bottom_z   = layer.bottom_z;
+        area.height     = layer.height;
+        area.polygons   = std::move(polygons);
+        SupportGeneratorLayersPtr areas { &area };
+        this->trim_support_layers_by_object(object, areas, m_slicing_params.gap_support_object, m_slicing_params.gap_object_support, m_support_params.gap_xy);
+        return std::move(area.polygons);
+    };
+
+    // Printed areas of the intermediate layers including the contacts at the same height.
+    std::vector<Polygons> printed(intermediate_layers.size());
+    auto update_printed = [&](size_t i) {
+        printed[i] = contacts_at(*intermediate_layers[i]);
+        polygons_append(printed[i], intermediate_layers[i]->polygons);
+        printed[i] = printable(union_(printed[i]));
+    };
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, intermediate_layers.size()), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t i = range.begin(); i < range.end(); ++ i)
+            update_printed(i);
+    });
+    auto add = [&](size_t i, const Polygons &polygons, Polygons ContinuedColumn::*part) {
+        SupportGeneratorLayer &layer = *intermediate_layers[i];
+        const Polygons         added = diff(polygons, contacts_at(layer));
+        layer.polygons             = union_(layer.polygons, added);
+        continued_columns[i].*part = union_(continued_columns[i].*part, added);
+        update_printed(i);
+    };
+
+    // Lean a floating column over to its new base on layer i, by half a line per layer. Its layers below the point where
+    // the two meet are dropped. Returns false if the column ends before that. ahead is the area between the two.
+    auto lean = [&](size_t i, const Polygons &column, const Polygons &zone, Polygons ahead) {
+        struct Change { Polygons add, remove; };
+        std::vector<Change> changes;
+        Polygons            below    = printed[i];
+        float               distance = reach + strip_width;
+        bool                met      = false;
+        for (size_t j = i + 1; j < intermediate_layers.size(); ++ j) {
+            const Polygons supported = expand(below, half_spacing);
+            const Polygons inside    = intersection(printed[j], zone);
+            Change         change;
+            change.remove = diff(inside, supported);
+            if (intersection(printed[j], column).empty())
+                break;
+            // They meet when at most a quarter line of the column hangs over. After enough layers for the full lean, only
+            // check the area that floated at the bottom, because a receding object leaves a new rim on every layer.
+            auto hangs_over = [half_spacing](const Polygons &polygons) { return ! opening(polygons, 0.25f * half_spacing).empty(); };
+            if (! hangs_over(distance > 0.f ? change.remove : intersection(change.remove, column))) {
+                met = true;
+                break;
+            }
+            distance = std::max(distance - half_spacing, 0.f);
+            // The contacts below the object have to stay.
+            if (hangs_over(intersection(change.remove, contacts_at(*intermediate_layers[j]))))
+                break;
+            // Keep the leaning part as narrow as the strip, along the edge of the area it still has to cross.
+            ahead      = diff(ahead, supported);
+            change.add = trim(*intermediate_layers[j], intersection(intersection(supported, expand(ahead, strip_width)), expand(column, distance)));
+            below = printable(union_(diff(printed[j], change.remove), change.add));
+            changes.emplace_back(std::move(change));
+        }
+        for (size_t k = 0; k < changes.size(); ++ k) {
+            if (met) {
+                ContinuedColumn &continued = continued_columns[i + 1 + k];
+                for (Polygons *polygons : { &intermediate_layers[i + 1 + k]->polygons, &continued.strip, &continued.lean })
+                    *polygons = diff(*polygons, changes[k].remove);
+            }
+            add(i + 1 + k, changes[k].add, &ContinuedColumn::lean);
+        }
+        return met;
+    };
+
+    bool                  all_continued = true;
+    // Projection of the object to the build plate, only calculated when needed.
+    std::vector<Polygons> covered;
+    // Areas added to the layers above, to be continued down to the build plate.
+    Polygons              strips;
+    // Areas printed above the current layer.
+    Polygons              above;
+    int                   idx_contact = int(top_contacts.size()) - 1;
+    for (int i = int(intermediate_layers.size()) - 1; i >= 0; -- i) {
+        const SupportGeneratorLayer &layer = *intermediate_layers[i];
+        if (layer.print_z < m_slicing_params.raft_contact_top_z + EPSILON)
+            // The columns stand on the raft.
+            break;
+        if (object.print()->canceled())
+            return true;
+        for (; idx_contact >= 0 && top_contacts[idx_contact]->bottom_z > layer.print_z - EPSILON; -- idx_contact)
+            polygons_append(above, printable(top_contacts[idx_contact]->polygons));
+        if (! strips.empty()) {
+            strips = trim(layer, std::move(strips));
+            add(i, strips, &ContinuedColumn::strip);
+        }
+
+        Polygons floating = printable(diff(above, expand(printed[i], reach)));
+        if (! floating.empty()) {
+            Polygons columns;
+            for (const ExPolygon &column : union_ex(above))
+                if (column.area() > min_column_area)
+                    polygons_append(columns, to_polygons(column));
+            floating = intersection(floating, columns);
+        }
+        if (! floating.empty()) {
+            if (covered.empty())
+                covered = this->buildplate_covered(object);
+            const int idx_object_layer = idx_lower_or_equal(object.layers().begin(), object.layers().end(), -2,
+                [&layer](const Layer *object_layer) { return object_layer->print_z <= layer.print_z + EPSILON; });
+            const Polygons blocked = offset(covered[std::max(idx_object_layer, 0)], gap_xy, SUPPORT_SURFACES_OFFSET_PARAMETERS);
+            for (const ExPolygon &island : union_ex(floating)) {
+                const Polygons column = to_polygons(island);
+                // Place a strip along the edge of the area, from which the build plate is reached with the XY gap kept.
+                const Polygons zone  = expand(column, reach + strip_width);
+                const Polygons free  = trim(layer, diff(zone, blocked));
+                const Polygons strip = printable(intersection(free, expand(diff(zone, free), strip_width)));
+                strips = union_(strips, strip);
+                add(i, strip, &ContinuedColumn::strip);
+                if (strip.empty() || ! lean(i, column, zone, union_(column, diff(zone, free))))
+                    all_continued = false;
+            }
+        }
+        above = printed[i];
+    }
+    return all_continued;
 }
 
 /*

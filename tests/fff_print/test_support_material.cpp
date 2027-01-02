@@ -381,6 +381,93 @@ TEST_CASE("A grid support column keeps its fill lines below a distant lower supp
     CHECK(std::abs(*beside_low_support.begin() - *above_low_support.begin()) <= 2);
 }
 
+// Snug support with a line width of 0.42 mm, which only starts from the build plate.
+static DynamicPrintConfig snug_support_on_build_plate(double xy_distance, int threshold_angle)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                   1 },
+        { "support_type",                     "normal(auto)" },
+        { "support_style",                    "snug" },
+        { "support_threshold_angle",          threshold_angle },
+        { "support_on_build_plate_only",      true },
+        { "support_object_xy_distance",       xy_distance },
+        { "support_line_width",               0.42 },
+        { "support_top_z_distance",           0.2 },
+        { "support_remove_small_overhang",    false },
+        { "independent_support_layer_height", false },
+        { "layer_height",                     0.2 },
+        { "initial_layer_print_height",       0.2 },
+    });
+    return config;
+}
+
+TEST_CASE("A thin support column continues past a bulge in the wall beside it", "[SupportMaterial][Regression]")
+{
+    // A wall with a ledge on top and a bulge halfway up. Beside the bulge, the XY distance leaves less room below the
+    // ledge than the 0.42 mm support line needs: 1 - 0.4 - 0.35 = 0.25 mm in the first case, none in the others.
+    // Elsewhere there is room for one line. In the second case the support above the bulge is a few lines away from the
+    // place where support can reach the build plate. In the third case that place overlaps the interface below the bulge.
+    // The last case needs room for a wall loop, which is two lines wide.
+    auto [bulge_depth, ledge_depth, xy_distance, wall_loops] = GENERATE(table<double, double, double, int>({
+        { 0.4, 1., 0.35, 0 }, { 1., 1.5, 1., 0 }, { 1., 1.5, 0.7, 0 }, { 1., 2., 0.7, 1 } }));
+    CAPTURE(xy_distance, wall_loops);
+    TriangleMesh wall  = make_cube(30, 10, 20);
+    TriangleMesh bulge = make_cube(30, 10 + bulge_depth, 4);  bulge.translate(0, 0, 8);
+    TriangleMesh ledge = make_cube(30, 10 + ledge_depth, 3);  ledge.translate(0, 0, 20);
+    wall.merge(bulge);
+    wall.merge(ledge);
+
+    Print print;
+    DynamicPrintConfig config = snug_support_on_build_plate(xy_distance, 30);
+    config.set_deserialize_strict("tree_support_wall_count", std::to_string(wall_loops));
+    Test::init_and_process_print({ wall }, print, config);
+    const PrintObject &object = *print.objects().front();
+
+    auto printed_area = [](const SupportLayer &layer) {
+        Polygons polygons;
+        layer.support_fills.polygons_covered_by_width(polygons, 0.f);
+        return union_(polygons);
+    };
+    // One support layer per object layer up to the 0.2 mm gap below the ledge at 20 mm.
+    REQUIRE(object.support_layers().size() == 99);
+    Polygons below = printed_area(*object.support_layers().front());
+    for (size_t idx = 1; idx < object.support_layers().size(); ++idx) {
+        const SupportLayer &layer = *object.support_layers()[idx];
+        CAPTURE(layer.print_z);
+        REQUIRE_THAT(layer.print_z, Catch::Matchers::WithinAbs(object.layers()[idx]->print_z, EPSILON));
+        Polygons printed = printed_area(layer);
+        REQUIRE_FALSE(printed.empty());
+        CHECK(area(intersection(printed, below)) > 0.5 * area(printed));
+        // The lines are spaced closer than they are wide, so they reach 0.02 mm out of the support area.
+        CHECK(intersection(printed, offset(object.layers()[idx]->lslices, scaled<float>(xy_distance - 0.05), jtSquare, 0.)).empty());
+        below = std::move(printed);
+    }
+}
+
+TEST_CASE("Support that cannot reach the build plate past a bulge is kept and reported", "[SupportMaterial][Regression]")
+{
+    // A wall with a bulge and, 0.2 mm above it, a slope that needs support. The support below the slope is only a few layers
+    // high, too low to lean over to the place where support can reach the build plate.
+    TriangleMesh wall  = make_cube(30, 10, 15.26);
+    TriangleMesh bulge = make_cube(30, 11, 4);  bulge.translate(0, 0, 8);
+    std::vector<Vec3f> slope;
+    for (float x : { 0.f, 30.f })
+        for (const Vec2f &yz : { Vec2f(9.f, 12.2f), Vec2f(10.f, 12.2f), Vec2f(11.7f, 13.26f), Vec2f(11.7f, 15.26f), Vec2f(9.f, 15.26f) })
+            slope.emplace_back(x, yz.x(), yz.y());
+    wall.merge(bulge);
+    wall.merge(TriangleMesh(its_convex_hull(slope)));
+
+    Print print;
+    Test::init_and_process_print({ wall }, print, snug_support_on_build_plate(1., 45));
+    const PrintObject &object = *print.objects().front();
+
+    const bool slope_supported = std::any_of(object.support_layers().begin(), object.support_layers().end(),
+        [](const SupportLayer *layer) { return layer->print_z > 12.1 && ! layer->support_fills.empty(); });
+    CHECK(slope_supported);
+    CHECK(object.step_state_with_warnings(posSupportMaterial).warnings.size() == 1);
+}
+
 TEST_CASE("Three raft layers are created", "[SupportMaterial]")
 {
 	Slic3r::Print print;
