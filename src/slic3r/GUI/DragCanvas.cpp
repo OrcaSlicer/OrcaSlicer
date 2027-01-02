@@ -134,9 +134,11 @@ void DragCanvas::on_paint(wxPaintEvent& event)
             arrow_pos.x = m_max_shape_pos.x;
             arrow_pos.y -= LINE_HEIGHT;
         }
+        // ORCA positions are in logical pixels, the size of a bitmap is not on macOS
+        const wxSize arrow_size = ScalableBitmap::GetBmpSize(m_arrow_bmp);
         arrow_pos += wxSize(
-            (SHAPE_GAP - SHAPE_SIZE - m_arrow_bmp.GetWidth()) / 2,
-            (SHAPE_SIZE - m_arrow_bmp.GetHeight()) / 2
+            (SHAPE_GAP - SHAPE_SIZE - arrow_size.GetWidth()) / 2,
+            (SHAPE_SIZE - arrow_size.GetHeight()) / 2
         );
         dc.DrawBitmap(m_arrow_bmp, arrow_pos);
     }
