@@ -10,6 +10,7 @@
 #include "libslic3r/MaterialType.hpp"
 #include "MsgDialog.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/MultiMaterialSegmentation.hpp"
 #include "libslic3r/FilamentMixer.hpp"
 #include "libslic3r/GCode/AdaptivePAProcessor.hpp"
 #include "Plater.hpp"
@@ -656,7 +657,7 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     // Reset filament overrides pointing at a slot that no longer exists. Support, brim and the wipe
     // tower additionally reject mixed slots: the engine consumes those keys directly, so a virtual
     // slot would reach the G-code unresolved, while the per-feature keys are resolved per layer.
-    static const char* physical_only_keys[] = { "support_filament", "support_interface_filament", "brim_filament_id", "wipe_tower_filament" };
+    static const char* physical_only_keys[] = { "support_filament", "support_interface_filament", "brim_filament_id", "wipe_tower_filament", "mmu_segmented_region_base_filament" };
     auto reset_invalid_filament = [this, config, filament_cnt](const char* key, bool allow_mixed) {
         auto* opt = dynamic_cast<ConfigOptionInt*>(config->option(key, false));
         if (opt == nullptr)
@@ -711,6 +712,16 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
         }
         if (!sublayer_on)
             s_mixed_sublayer_warned = false;
+    }
+
+    if (config->has("mmu_segmented_region_min_walls")) {
+        const int min_walls = config->opt_int("mmu_segmented_region_min_walls");
+        const int fixed     = normalize_min_paint_walls(min_walls);
+        if (fixed != min_walls) {
+            DynamicPrintConfig new_conf = *config;
+            new_conf.set_key_value("mmu_segmented_region_min_walls", new ConfigOptionInt(fixed));
+            apply(config, &new_conf);
+        }
     }
 
     if (config->opt_enum<SeamScarfType>("seam_slope_type") != SeamScarfType::None &&
@@ -1418,8 +1429,21 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     bool use_beam_interlocking = config->opt_bool("interlocking_beam");
     const wxString beam_interlocking_reason = _L("Enable beam interlocking to use this setting.");
-    toggle_line("mmu_segmented_region_max_width", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit the maximum width of a segmented region."));
-    toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit segmented region interlocking depth."));
+    const auto    *paint_depth_opt          = config->option<ConfigOptionPercent>("mmu_segmented_region_depth_percent");
+    const bool     use_paint_depth_limit    = !use_beam_interlocking && paint_depth_opt != nullptr && paint_depth_opt->value < 100.;
+    toggle_line("mmu_segmented_region_depth_percent", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit paint depth."));
+    const wxString paint_depth_sub_reason = use_beam_interlocking ?
+                                                _L("Disable beam interlocking to use this setting.") :
+                                                // xgettext:no-c-format, no-boost-format
+                                                _L("Set paint depth below 100% to use this setting.");
+    toggle_line("mmu_segmented_region_min_walls", use_paint_depth_limit, -1, paint_depth_sub_reason);
+    toggle_line("mmu_segmented_region_smooth_transition", use_paint_depth_limit, -1, paint_depth_sub_reason);
+    toggle_line("mmu_segmented_region_base_filament", use_paint_depth_limit, -1, paint_depth_sub_reason);
+    toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking && !use_paint_depth_limit, -1,
+                use_beam_interlocking ?
+                    _L("Disable beam interlocking to edit segmented region interlocking depth.") :
+                    // xgettext:no-c-format, no-boost-format
+                    _L("Set paint depth to 100% to edit segmented region interlocking depth."));
     toggle_line("interlocking_beam_width", use_beam_interlocking, -1, beam_interlocking_reason);
     toggle_line("interlocking_orientation", use_beam_interlocking, -1, beam_interlocking_reason);
     toggle_line("interlocking_beam_layer_count", use_beam_interlocking, -1, beam_interlocking_reason);
