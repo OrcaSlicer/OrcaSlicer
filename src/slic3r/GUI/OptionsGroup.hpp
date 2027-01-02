@@ -186,6 +186,9 @@ public:
     const wxString  title;
     bool            m_labels_hidden{false};
     size_t			label_width = 20 ;// {200};
+    // Settings tab groups of one scope ("print", "filament", "printer") share a label column the person can widen or
+    // narrow by dragging its edge; OG_CustomCtrl adds the shared adjustment to label_width. Empty keeps it fixed.
+    std::string     label_width_scope;
     wxSizer*		sizer {nullptr};
 	OG_CustomCtrl*  custom_ctrl{ nullptr };
 	int				ctrl_horiz_alignment{ wxALIGN_LEFT};

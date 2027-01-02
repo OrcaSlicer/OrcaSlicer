@@ -82,6 +82,12 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
 
     int     m_max_win_width{0};
 
+    // Dragging the label column's edge: the adjustment and pointer x the drag started from.
+    bool    m_label_drag{false};
+    bool    m_label_edge_hover{false};
+    int     m_label_drag_start_x{0};
+    int     m_label_drag_start_adjust{0};
+
     struct CtrlLine {
         wxCoord           width{ wxDefaultCoord };
         wxCoord           height{ wxDefaultCoord };
@@ -136,6 +142,8 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         std::vector<wxRect> rects_undo_to_sys_icon;
         std::vector<wxRect> rects_edit_icon;
         wxRect              rect_label;
+        // The label column as last painted, its right edge the one a drag resizes. Empty for a row without a label.
+        wxRect              rect_label_column;
         wxRect              rect_row_toggle;
         bool                is_row_toggle_hover{ false };
     };
@@ -150,7 +158,7 @@ public:
                     const wxSize& size = wxDefaultSize,
                     const wxValidator& val = wxDefaultValidator,
                     const wxString& name = wxEmptyString);
-    ~OG_CustomCtrl() {}
+    ~OG_CustomCtrl();
 
     void set_option_state_registry(const OptionStateRegistry* registry) { m_option_state_registry = registry; }
 
@@ -158,6 +166,9 @@ public:
     void    OnMotion(wxMouseEvent& event);
     void    OnLeftDown(wxMouseEvent& event);
     void    OnLeaveWin(wxMouseEvent& event);
+    void    OnLeftUp(wxMouseEvent& event);
+    void    OnLeftDClick(wxMouseEvent& event);
+    void    OnCaptureLost(wxMouseCaptureLostEvent& event);
 
     void    init_ctrl_lines();
     bool    update_visibility(ConfigOptionMode mode);
@@ -182,6 +193,15 @@ public:
     wxPoint get_pos(const Line& line, Field* field = nullptr);
     int     get_height(const Line& line);
 
+    // The label column's width in pixels: the group's label_width plus the adjustment the person dragged for the
+    // group's label_width_scope.
+    int     label_width_px() const;
+    // Shared label column adjustment of a scope, in tenths of an em (0 = the groups' own widths).
+    static int  label_width_adjust(const std::string& scope);
+    // Sets a scope's adjustment and lays out its groups again: only the shown ones while a drag is live, all of them
+    // (and the saved value in AppConfig) when `commit` is set.
+    static void set_label_width_adjust(const std::string& scope, int adjust, bool commit);
+
     // CustomHitTargets: one target per shown line that has a row toggle, named by the line's first
     // option key (its label when it has none).
     std::vector<Target> hit_targets() const override;
@@ -189,6 +209,17 @@ public:
 
     OptionsGroup*  opt_group;
 
+private:
+    // Height of a labeled line whose label wraps at the current label column width.
+    wxCoord labeled_line_height(const Line& line);
+    void    update_min_size();
+    // Recomputes line heights and child positions after the label column width changed.
+    void    apply_label_width();
+    bool    can_resize_label_column() const;
+    // Whether `pos` is on the right edge of a shown line's label column.
+    bool    is_on_label_edge(const wxPoint& pos) const;
+    void    set_label_edge_hover(bool hover);
+    void    finish_label_drag();
 };
 
 }}
