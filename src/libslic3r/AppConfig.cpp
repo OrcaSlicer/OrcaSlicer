@@ -777,6 +777,10 @@ void AppConfig::set_defaults()
         set_bool("use_printer_agents", false);
     }
 
+    // Off once the user has declined for good.
+    if (get("snapmaker_device_page").empty())
+        set_bool("snapmaker_device_page", true);
+
     // Remove legacy window positions/sizes
     erase("app", "main_frame_maximized");
     erase("app", "main_frame_pos");

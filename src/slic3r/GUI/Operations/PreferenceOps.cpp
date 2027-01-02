@@ -615,6 +615,12 @@ std::vector<Preference> build_table()
     // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
     plugin_version.refused     = L("%1%: switching the version downloads or reloads the network plug-in.");
 
+    //// ONLINE > Snapmaker device page
+    t.section(kOnline, L("Snapmaker device page"));
+    t.checkbox("snapmaker_device_page", L("Show Snapmaker's device page"),
+               {L("Show Snapmaker's own device page in the Device tab for the printers it supports. It needs a program by Snapmaker, "
+                  "which OrcaSlicer offers to download when you open the Device tab.")});
+
     //// DEVELOPER > Settings
     t.section(kDeveloper, L("Settings"));
     t.checkbox("developer_mode", L("Developer mode")).wiki = "option_mode#developer+mode";
@@ -967,7 +973,7 @@ void apply_preference(const std::string& key)
             app.mainframe->show_log_window();
     } else if (key == "show_unsupported_presets" || key == "group_filament_presets") {
         app.plater()->sidebar().update_presets(Preset::TYPE_FILAMENT);
-    } else if (key == "use_printer_agents") {
+    } else if (key == "use_printer_agents" || key == "snapmaker_device_page") {
         // Rebuild the Device tab so the native/web-UI choice reflects the new flag
         // immediately, instead of only on the next printer-preset change or restart.
         if (app.plater())
