@@ -248,8 +248,12 @@ public:
                                                     std::optional<std::vector<int>> filament_maps_new,
                                                     std::optional<std::vector<int>> filament_volume_maps_new = std::nullopt);
 
-    // ORCA: utility function to find the vendor for a given preset name
-    static std::string find_preset_vendor(const std::string& preset_name, Preset::Type type);
+    // ORCA: utility function to find the vendor for a given preset name. Searching the old names of renamed presets
+    // reads every preset file, which can take seconds.
+    static std::string find_preset_vendor(const std::string& preset_name, Preset::Type type, bool search_old_names = true);
+    // The vendors whose printers the saved user printers inherit from, or use the presets of. Read from the files,
+    // as a user printer is not loaded without its parent.
+    static std::set<std::string> vendors_of_user_printers();
     // Keys a project keeps when its presets are loaded: those listed in its escaped
     // "different_settings_to_system" entry for the preset, plus the preset bookkeeping keys.
     static std::set<std::string> project_different_keys(const std::string &different_settings);

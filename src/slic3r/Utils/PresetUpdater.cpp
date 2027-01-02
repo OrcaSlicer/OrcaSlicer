@@ -242,6 +242,8 @@ struct PresetUpdater::priv
 	fs::path cache_path;
 	fs::path rsrc_path;
 	fs::path vendor_path;
+	// Kept installed and updated even when none of their printers is enabled.
+	const std::set<std::string> user_printer_vendors;
 
 	std::atomic<bool> cancel;
 	std::thread thread;
@@ -303,6 +305,7 @@ PresetUpdater::priv::priv()
 	: cache_path(fs::path(Slic3r::data_dir()) / "ota")
 	, rsrc_path(fs::path(resources_dir()) / "profiles")
 	, vendor_path(fs::path(Slic3r::data_dir()) / PRESET_SYSTEM_DIR)
+	, user_printer_vendors(PresetBundle::vendors_of_user_printers())
 	, cancel(false)
 {
 	//BBS: refine preset updater logic
@@ -1084,7 +1087,7 @@ void PresetUpdater::priv::check_installed_vendor_profiles() const
     // A vendor is named by its profile or, where the build ships preset caches
     // instead of the raw profile JSONs, by its cache alone.
     for (const std::string &vendor_name : vendor_names_in(rsrc_path)) {
-        const auto is_vendor_enabled = is_vendor_wanted(enabled_vendors, {}, vendor_name);
+        const auto is_vendor_enabled = is_vendor_wanted(enabled_vendors, user_printer_vendors, vendor_name);
         if (is_vendor_installed(vendor_name)) {
             if (is_vendor_enabled) {
                 // Orca: whichever form of the vendor resources ships at the newer
@@ -1193,7 +1196,7 @@ Updates PresetUpdater::priv::get_config_updates(const Semver &old_slic3r_version
 			continue;
 
 		const std::string vendor_name = path.stem().string();
-		if (!is_vendor_wanted(enabled_vendors, explicitly_allowed_vendors, vendor_name)) {
+		if (!is_vendor_wanted(enabled_vendors, explicitly_allowed_vendors, vendor_name) && user_printer_vendors.count(vendor_name) == 0) {
 			BOOST_LOG_TRIVIAL(info) << "[Orca Updater]:ignoring cached update for " << vendor_name
 			                        << ": the vendor is not enabled";
 			continue;

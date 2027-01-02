@@ -619,7 +619,7 @@ DynamicPrintConfig PresetBundle::construct_full_config(
     return out;
 }
 
-std::string PresetBundle::find_preset_vendor(const std::string &preset_name, Preset::Type type)
+std::string PresetBundle::find_preset_vendor(const std::string &preset_name, Preset::Type type, bool search_old_names)
 {
     // Get the resources preset directory (contains all bundled vendor profiles)
     fs::path system_dir = fs::path(Slic3r::resources_dir()) / PRESET_PROFILES_DIR;
@@ -657,6 +657,8 @@ std::string PresetBundle::find_preset_vendor(const std::string &preset_name, Pre
     };
 
     for (const bool renamed : {false, true}) {
+        if (renamed && !search_old_names)
+            break;
         // A vendor is named by its profile or, where the build ships preset caches
         // instead of the raw profile JSONs, by its cache alone.
         for (const std::string& vendor_name : vendor_names_in(system_dir)) {
@@ -721,6 +723,40 @@ std::string PresetBundle::find_preset_vendor(const std::string &preset_name, Pre
 
     BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " Could not find vendor for preset " << preset_name;
     return "";
+}
+
+std::set<std::string> PresetBundle::vendors_of_user_printers()
+{
+    std::set<std::string>     own_names, used_names;
+    boost::system::error_code ec;
+    for (fs::recursive_directory_iterator it(fs::path(data_dir()) / PRESET_USER_DIR, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::path &file   = it->path();
+        const fs::path  folder = file.parent_path();
+        // Custom root printers are in machine/base.
+        if (!is_json_file(file.string()) ||
+            (folder.filename() != PRESET_PRINTER_NAME && !(folder.filename() == "base" && folder.parent_path().filename() == PRESET_PRINTER_NAME)))
+            continue;
+        own_names.insert(file.stem().string());
+        boost::nowide::ifstream ifs(file.string());
+        const json              printer = json::parse(ifs, nullptr, false);
+        if (!printer.is_object())
+            continue;
+        for (const char *key : {BBL_JSON_KEY_INHERITS, "preset_source_printers"}) {
+            const auto value = printer.find(key);
+            if (value == printer.end())
+                continue;
+            for (const json &name : value->is_array() ? *value : json::array({*value}))
+                if (name.is_string())
+                    used_names.insert(name.get<std::string>());
+        }
+    }
+
+    std::set<std::string> vendors;
+    for (const std::string &name : used_names)
+        if (!name.empty() && name != ALL_PRINTERS && own_names.count(name) == 0)
+            if (std::string vendor = find_preset_vendor(name, Preset::TYPE_PRINTER, false); !vendor.empty())
+                vendors.insert(std::move(vendor));
+    return vendors;
 }
 
 PresetBundle::PresetBundle()

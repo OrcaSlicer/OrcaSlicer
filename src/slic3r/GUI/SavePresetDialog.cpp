@@ -172,12 +172,17 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         m_source_label->SetToolTip(tooltip);
         source_btn->SetToolTip(tooltip);
         source_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
-            bool all = m_source_printers == std::vector<std::string>{ALL_PRINTERS};
+            std::vector<std::string> names = m_source_printers;
+            const bool               had_all = uses_all_printers();
+            bool                     all     = had_all;
             if (!Tab::choose_presets(m_parent, Preset::TYPE_PRINTER, _L("Select printers"), _L("Filaments and processes from other printers"),
-                                     m_source_printers, all))
+                                     names, all))
                 return;
-            if (all)
-                m_source_printers = {ALL_PRINTERS};
+            // All keeps the names picked before it, so that their vendors stay installed.
+            if (!all)
+                m_source_printers = names;
+            else if (!had_all)
+                m_source_printers.insert(m_source_printers.begin(), ALL_PRINTERS);
             update_source_label();
         });
 
@@ -393,9 +398,14 @@ void SavePresetDialog::Item::update_keep_label()
     m_parent->layout();
 }
 
+bool SavePresetDialog::Item::uses_all_printers() const
+{
+    return std::find(m_source_printers.begin(), m_source_printers.end(), ALL_PRINTERS) != m_source_printers.end();
+}
+
 void SavePresetDialog::Item::update_source_label()
 {
-    if (m_source_printers == std::vector<std::string>{ALL_PRINTERS})
+    if (uses_all_printers())
         m_source_label->SetLabel(_L("Filaments and processes from all printers"));
     else
         // TRN %1% is how many printers were picked. This printer also offers the filaments and processes made for them.

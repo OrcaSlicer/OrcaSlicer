@@ -114,6 +114,7 @@ private:
         void update();
         void update_keep_label();
         void update_source_label();
+        bool uses_all_printers() const;
         // A printer with a parent uses the parent's filaments and processes.
         bool picks_source_printers() const { return m_source_label != nullptr && (m_detach || !m_has_parent); }
     };

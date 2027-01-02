@@ -9502,6 +9502,49 @@ TEST_CASE("A system preset resolves by a name it was renamed from", "[Preset][Bu
     CHECK_THAT(config.opt_float("extruder_clearance_dist_to_rod"), Catch::Matchers::WithinAbs(33., 1e-6));
 }
 
+TEST_CASE("The vendors user printers depend on are read from their files", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    write_acme_printer_vendor(temp_dir.path() / "resources" / "profiles", 33.);
+    const fs::path user = temp_dir.path() / "data" / PRESET_USER_DIR / "default";
+    auto write = [&user](const char *file, const char *text) {
+        fs::create_directories((user / file).parent_path());
+        boost::nowide::ofstream((user / file).string()) << text;
+    };
+    auto check_found = [&write](const char *file, const char *text) {
+        write(file, text);
+        CHECK(PresetBundle::vendors_of_user_printers() == std::set<std::string>{"Acme"});
+    };
+    CHECK(PresetBundle::vendors_of_user_printers().empty());
+
+    SECTION("by parent") { check_found("machine/Copy.json", R"({"inherits": "Acme Printer"})"); }
+    SECTION("detached") { check_found("machine/base/Detached.json", R"({"inherits": "", "preset_source_printers": ["Acme Printer"]})"); }
+    SECTION("detached, with every printer picked") { check_found("machine/Detached.json", R"({"preset_source_printers": ["*", "Acme Printer"]})"); }
+    SECTION("in a bundle") { check_found("_local/Bundle/machine/Copy.json", R"({"inherits": "Acme Printer"})"); }
+    SECTION("beside a broken file")
+    {
+        write("machine/Broken.json", "{");
+        check_found("machine/Copy.json", R"({"inherits": "Acme Printer"})");
+    }
+}
+
+TEST_CASE("User files that need no vendor name none", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    ScopedDataDir      data(temp_dir.path() / "data");
+    ScopedResourcesDir resources(temp_dir.path() / "resources");
+    write_acme_printer_vendor(temp_dir.path() / "resources" / "profiles", 33.);
+    const fs::path user = temp_dir.path() / "data" / PRESET_USER_DIR / "default";
+    fs::create_directories(user / "machine");
+    fs::create_directories(user / "process");
+    boost::nowide::ofstream((user / "machine" / "Root.json").string()) << R"({"inherits": "", "preset_source_printers": ["*"]})";
+    boost::nowide::ofstream((user / "machine" / "Child.json").string()) << R"({"inherits": "Root"})";
+    boost::nowide::ofstream((user / "process" / "Process.json").string()) << R"({"inherits": "Acme Printer"})";
+    CHECK(PresetBundle::vendors_of_user_printers().empty());
+}
+
 TEST_CASE("A system preset no vendor lists is not resolved", "[Preset][Bundle]")
 {
     ScopedTemporaryDir temp_dir;

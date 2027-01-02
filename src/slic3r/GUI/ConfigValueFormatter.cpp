@@ -175,7 +175,7 @@ wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& 
     case coStrings: {
         const ConfigOptionStrings* strings = config.opt<ConfigOptionStrings>(pure_key);
         if (strings) {
-            if (pure_key == "preset_source_printers" && strings->values == std::vector<std::string>{ALL_PRINTERS})
+            if (pure_key == "preset_source_printers" && std::find(strings->values.begin(), strings->values.end(), ALL_PRINTERS) != strings->values.end())
                 return _L("All");
             if (pure_key == "compatible_printers" || pure_key == "compatible_prints") {
                 if (strings->empty())
