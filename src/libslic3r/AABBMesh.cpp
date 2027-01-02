@@ -199,9 +199,14 @@ AABBMesh::query_ray_hits(const Vec3d &s, const Vec3d &dir) const
 
     // Remove duplicates. They sometimes appear, for example when the ray is cast
     // along an axis of a cube due to floating-point approximations in igl (?)
+    // A duplicate is the same crossing reported twice, so both hits face the same way along the
+    // ray. A hit leaving one shell and a hit entering another at the same distance are two
+    // crossings, as where a shell rests on another: dropping one leaves an odd number of hits,
+    // which callers read as a miss.
+    const auto enters = [this, &dir](const igl::Hit<float>& h) { return this->normal_by_face_id(h.id).dot(dir) < 0.; };
     hits.erase(std::unique(hits.begin(), hits.end(),
-                           [](const igl::Hit<float>& a, const igl::Hit<float>& b)
-                           { return a.t == b.t; }),
+                           [&enters](const igl::Hit<float>& a, const igl::Hit<float>& b)
+                           { return a.t == b.t && enters(a) == enters(b); }),
                hits.end());
 
     //  Convert the igl::Hit<float> into hit_result
