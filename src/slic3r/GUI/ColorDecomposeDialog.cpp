@@ -227,7 +227,12 @@ ColorDecomposeDialog::ColorDecomposeDialog(wxWindow* parent,
 void ColorDecomposeDialog::on_dpi_changed(const wxRect& suggested_rect)
 {
     (void)suggested_rect;
-    Fit();
+    // ORCA: Rescale the filament combo box, the check boxes of the mode cards and the OK / Cancel buttons.
+    rescale_controls(this);
+    if (m_limit_warning_icon)
+        m_limit_warning_icon->SetBitmap(create_scaled_bitmap("obj_warning", m_limit_warning_panel, 16));
+    // The swatches on the mode cards are sized when they are built, so build them again. Also lays out and fits the dialog.
+    update_mode_card_contents();
     Refresh();
 }
 
@@ -553,6 +558,7 @@ wxBoxSizer* ColorDecomposeDialog::create_mode_selection_section()
     m_limit_warning_text->SetFont(Label::Body_13);
     m_limit_warning_text->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#D01B1B")));
     m_limit_warning_text->Wrap(FromDIP(400));
+    m_limit_warning_icon = warn_bmp; // ORCA kept for on_dpi_changed()
     warning_sizer->Add(warn_bmp, 0, wxALIGN_TOP | wxRIGHT, FromDIP(6));
     warning_sizer->Add(m_limit_warning_text, 1, wxEXPAND);
     m_limit_warning_panel->SetSizer(warning_sizer);
