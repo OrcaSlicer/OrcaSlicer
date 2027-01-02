@@ -3450,6 +3450,8 @@ DesignPanel::DesignPanel(wxWindow* parent)
 
 
     m_shape->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& e) { on_shape_changed(); e.Skip(); });
+    // Before m_form's binding below, so the preview sees the new Flip.
+    m_mode->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& e) { on_extrude_mode_changed(); e.Skip(); });
     on_shape_changed();
 
     // Any parameter edit refreshes the translucent preview. Command events from the
@@ -5518,6 +5520,7 @@ bool DesignPanel::extrude_uses_loop() const
         && m_extrude_sketch_ref >= 0
         && m_extrude_sketch_ref == m_viewport->loop_pick_feature()
         && m_extrude_sketch_ref < int(m_doc.features.size())
+        && m_doc.features[m_extrude_sketch_ref].imported_regions.empty()   // Text/SVG: always the whole sketch
         && !m_viewport->selected_loop_entities().empty();
 }
 
@@ -12065,6 +12068,24 @@ bool DesignPanel::show_mate_ghost(int kind, int cs_a, int cs_b,
     return true;
 }
 
+// Choosing Cut points a sketch into the material; leaving Cut puts the Flip box back.
+void DesignPanel::on_extrude_mode_changed()
+{
+    if (m_mode->GetSelection() != static_cast<int>(BooleanMode::Cut)) {
+        if (m_flip_before_cut) m_flip->SetValue(*m_flip_before_cut);
+        m_flip_before_cut.reset();
+        return;
+    }
+    const CadFeature cand = build_candidate(Tool::Extrude);
+    if (m_flip_before_cut || cand.extrude_src_face >= 0)
+        return;
+    std::function<bool(const CadFeature&)> builds;
+    if (m_edit_index >= 0)
+        builds = [this](const CadFeature& f) { CadDocument tmp = m_doc; return tmp.replace_feature(m_edit_index, f); };
+    m_flip_before_cut = m_flip->GetValue();
+    m_flip->SetValue(m_doc.default_cut_flip(cand, builds));
+}
+
 void DesignPanel::refresh_preview()
 {
     if (m_active == Tool::None) { m_viewport->clear_preview(); return; }
@@ -12464,19 +12485,24 @@ void DesignPanel::open_tool(Tool t)
         // never silently fused into something they do not touch. Engraving art onto a face
         // still defaults to Cut. (Edit-mode keeps the feature's stored mode, set below.)
         m_extrude_auto_body = -1;
+        m_flip_before_cut.reset();
         if (m_edit_index < 0) {
+            m_flip->SetValue(false);   // a new extrude does not inherit the last one's tick
             const bool on_face_import =
                 m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size())
                 && m_doc.features[m_extrude_sketch_ref].import_on_face;
             if (on_face_import) {
                 m_mode->SetSelection(2);     // Cut — engrave into the face
                 m_flip->SetValue(true);      // extrude inward (the face normal points out)
+                m_flip_before_cut = false;
             } else if (m_extrude_face_src >= 0) {
                 m_mode->SetSelection(1);     // Join — push/pull grows the face's own body
             } else {
                 m_extrude_auto_body = m_doc.body_touching_sketch(m_extrude_sketch_ref);
                 m_mode->SetSelection(m_extrude_auto_body >= 0 ? 1 : 0);   // Join : New body
             }
+        } else if (m_mode->GetSelection() == static_cast<int>(BooleanMode::Cut)) {
+            m_flip_before_cut = false;   // a saved cut keeps its side on Cut again, and unticks on leaving Cut
         }
     }
 

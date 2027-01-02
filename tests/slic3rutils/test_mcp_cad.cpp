@@ -1214,8 +1214,9 @@ TEST_CASE("a CAD param whose default is null takes null, which its function read
         }
     // The params with a null default that admit null, sketch_draw's twenty-seven fields of its shapes, sketch_mirror's
     // axis, sketch_project's and sketch_insert_svg's plane, sketch_text's height, design_select's eight and body_place's
-    // move, rotate and face, sketch_set_grid_snap's step and body_print_check's overhang_angle, among them.
-    CHECK(admitting == 88);
+    // move, rotate and face, sketch_set_grid_snap's step, body_print_check's overhang_angle and solid_extrude's
+    // flip, among them.
+    CHECK(admitting == 89);
 }
 
 TEST_CASE("a CAD command takes the names its function also reads", "[Mcp][CAD]")
@@ -1350,6 +1351,39 @@ TEST_CASE("operation takes Fusion's four words", "[Mcp][CAD]")
     CHECK(doc.features[cut].mode == BooleanMode::Cut);
     REQUIRE(doc.recompute());
     REQUIRE(doc.bodies.size() == 1);
+    CHECK_THAT(GeometryEngine::mass_properties(doc.bodies.at(0).shape).volume, WithinAbs(40.0 * 20.0 * 10.0 - 10.0 * 10.0 * 4.0, 1e-6));
+}
+
+TEST_CASE("extrude cut from a sketch on top of the body goes into it unless flip is given", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_box(doc);
+    GUI::DesignSketchTool tool;
+    SketchPlane top = SketchPlane::XY();
+    top.origin      = Vec3d(0, 0, 10);
+    const int sk    = doc.add_sketch(SketchShape::Rectangle, top, 10, 10, 0, "Sketch");
+
+    const int cut = GUI::Mcp::cad_sketch_extrude(doc, tool, {{"sketch", sk}, {"distance", 4}, {"operation", "cut"}})("Extrude");
+    CHECK(doc.features[cut].flip);
+    REQUIRE(doc.recompute());
+    CHECK_THAT(GeometryEngine::mass_properties(doc.bodies.at(0).shape).volume, WithinAbs(40.0 * 20.0 * 10.0 - 10.0 * 10.0 * 4.0, 1e-6));
+
+    // A flip the caller states is kept, even when that side has nothing to cut.
+    const int kept = GUI::Mcp::cad_sketch_extrude(doc, tool, {{"sketch", sk}, {"distance", 4}, {"operation", "cut"}, {"flip", false}})("Extrude");
+    CHECK_FALSE(doc.features[kept].flip);
+}
+
+TEST_CASE("extrude cut of a profile on a face of the body goes into it unless flip is given", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_box(doc);
+    json cut{{"plane", {{"body", 0}, {"face", face_facing(doc, Vec3d(0, 0, 1))}}},
+             {"width", 10}, {"height", 10}, {"distance", 4}, {"operation", "cut"}};
+
+    cut["flip"] = nullptr; // null reads as left out
+    const int e = GUI::Mcp::cad_plane_extrude(doc, cut)("Sketch", "Extrude");
+    CHECK(doc.features[e].flip);
+    REQUIRE(doc.recompute());
     CHECK_THAT(GeometryEngine::mass_properties(doc.bodies.at(0).shape).volume, WithinAbs(40.0 * 20.0 * 10.0 - 10.0 * 10.0 * 4.0, 1e-6));
 }
 

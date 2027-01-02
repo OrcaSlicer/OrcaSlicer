@@ -307,14 +307,18 @@ ExtrudeEnd extrude_end_arg(const json& params)
 
 // The end condition and the options that go with it, as the card's Confirm carries them onto the
 // new feature (on_add_extrude). apply_feature reads extrude_end, not the kernel's `symmetric` flag;
-// up_to_face is a face id of the target body.
-void set_extrude_options(CadFeature& fe, const json& params, ExtrudeEnd end, double d)
+// up_to_face is a face id of the target body. The mode and target_body are set before this.
+void set_extrude_options(const CadDocument& doc, CadFeature& fe, const json& params, ExtrudeEnd end, double d)
 {
-    fe.flip        = params.value("flip", false);
+    const json flip = params.value("flip", json());
+    fe.flip        = !flip.is_null() && flip.get<bool>();
     fe.taper_deg   = params.value("taper", 0.0);
     fe.extrude_end = end;
     if (end == ExtrudeEnd::TwoSided) fe.distance2  = params.value("distance2", d);
     if (end == ExtrudeEnd::UpToFace) fe.up_to_face = params.value("up_to_face", -1);
+    // No flip given: a cut goes into the material, as the card does.
+    if (fe.mode == BooleanMode::Cut && flip.is_null())
+        fe.flip = doc.default_cut_flip(fe);
 }
 
 // The sketch is the profile and fixes its plane, so these would be ignored; refusing them shows the
@@ -428,29 +432,12 @@ json action_extrude(DesignPanel* panel, const json& params)
     }
     if (!loop.is_null()) throw std::runtime_error("loop picks a loop of a committed sketch; give sketch too");
 
-    const double      d    = distance_arg(params);
-    const SketchPlane pl   = cad_resolve_plane(params.value("plane", json("XY")), doc, false);
-    const auto        mode = operation_arg(params, "new_body", kExtrudeOperations);
-    const int         body = std::max(-1, target_body_arg(params, doc));
-    if (mode) check_has_body(*mode, doc);
-    SketchProfile prof;
-    const bool has_prof = profile_from(params, prof);
-    double w = 0, h = 0;
-    if (!has_prof) {
-        w = params.value("width", 20.0); h = params.value("height", 20.0);
-        if (w <= 0 || h <= 0) throw std::runtime_error("width and height must be > 0");
-    }
+    const auto extrude = cad_plane_extrude(doc, params);
     int s = -1;
     json r = add_feature(panel, "extrude_index", [&] {
         const std::string sketch_name = panel->mcp_feature_name(_L("Sketch"));
-        s = has_prof ? doc.add_sketch_profile(prof, pl, sketch_name)
-                     : doc.add_sketch(SketchShape::Rectangle, pl, w, h, 0.0, sketch_name);
-        // "auto" decides as the card does for a sketch: join the body the profile touches.
-        const int touching = mode ? -1 : doc.body_touching_sketch(s);
-        const BooleanMode m = mode.value_or(touching >= 0 ? BooleanMode::Add : BooleanMode::New);
-        const int e = doc.add_extrude(s, d, /*symmetric*/false, m, panel->mcp_feature_name(_L_CONTEXT("Extrude", "Design")));
-        set_extrude_options(doc.features[e], params, end, d);
-        doc.features[e].target_body = body >= 0 ? body : touching;
+        const int e = extrude(sketch_name, panel->mcp_feature_name(_L_CONTEXT("Extrude", "Design")));
+        s = doc.features[e].sketch_ref;
         return e;
     });
     r = solid_reply(std::move(r), doc, "extrude_index", s);
@@ -599,6 +586,34 @@ json action_list_align_types(DesignPanel* panel, const json& params) { return ca
 
 } // namespace
 
+std::function<int(const std::string&, const std::string&)> cad_plane_extrude(CadDocument& doc, const json& params)
+{
+    const ExtrudeEnd  end  = extrude_end_arg(params);
+    const double      d    = distance_arg(params);
+    const SketchPlane pl   = cad_resolve_plane(params.value("plane", json("XY")), doc, false);
+    const auto        mode = operation_arg(params, "new_body", kExtrudeOperations);
+    const int         body = std::max(-1, target_body_arg(params, doc));
+    if (mode) check_has_body(*mode, doc);
+    SketchProfile prof;
+    const bool has_prof = profile_from(params, prof);
+    double w = 0, h = 0;
+    if (!has_prof) {
+        w = params.value("width", 20.0); h = params.value("height", 20.0);
+        if (w <= 0 || h <= 0) throw std::runtime_error("width and height must be > 0");
+    }
+    return [&doc, params, end, d, pl, mode, body, has_prof, prof, w, h](const std::string& sketch_name, const std::string& name) {
+        const int s = has_prof ? doc.add_sketch_profile(prof, pl, sketch_name)
+                               : doc.add_sketch(SketchShape::Rectangle, pl, w, h, 0.0, sketch_name);
+        // "auto" decides as the card does for a sketch: join the body the profile touches.
+        const int touching = mode ? -1 : doc.body_touching_sketch(s);
+        const BooleanMode m = mode.value_or(touching >= 0 ? BooleanMode::Add : BooleanMode::New);
+        const int e = doc.add_extrude(s, d, /*symmetric*/false, m, name);
+        doc.features[e].target_body = body >= 0 ? body : touching;
+        set_extrude_options(doc, doc.features[e], params, end, d);
+        return e;
+    };
+}
+
 std::function<int(const std::string&)> cad_sketch_extrude(CadDocument& doc, const DesignSketchTool& tool, const json& params)
 {
     refuse_with_sketch(params);
@@ -619,8 +634,8 @@ std::function<int(const std::string&)> cad_sketch_extrude(CadDocument& doc, cons
     return [&doc, params, si, d, end, body, m, by_loop = !loop.is_null(), subset](const std::string& name) {
         const SketchPlane plane = doc.features[si].plane;
         const int e = by_loop ? doc.add_extrude_entities(subset, plane, d, false, m, name) : doc.add_extrude(si, d, false, m, name);
-        set_extrude_options(doc.features[e], params, end, d);
         doc.features[e].target_body = body;
+        set_extrude_options(doc, doc.features[e], params, end, d);
         return e;
     };
 }
@@ -696,7 +711,7 @@ std::function<int(const std::string& name)> cad_face_extrude(CadDocument& doc, c
     if (end != ExtrudeEnd::Blind && end != ExtrudeEnd::Symmetric) throw std::runtime_error("a face push/pull ends blind or symmetric");
     if (params.value("taper", 0.0) != 0.0) throw std::runtime_error("taper does not apply to a face push/pull");
     const double      d    = distance_arg(params);
-    const bool        flip = params.value("flip", false);
+    const bool        flip = !params.value("flip", json()).is_null() && params.at("flip").get<bool>();
     // The card joins a picked face's own body by default.
     const BooleanMode mode = operation_arg(params, "auto", kExtrudeOperations).value_or(BooleanMode::Add);
     return [&doc, fi, d, mode, end, flip, b](const std::string& name) {

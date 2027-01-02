@@ -13709,8 +13709,12 @@
       ]
      },
      "flip": {
-      "default": false,
-      "type": "boolean"
+      "default": null,
+      "description": "extrude against the sketch plane's normal; leave it out of a cut to have it go into the material",
+      "type": [
+       "boolean",
+       "null"
+      ]
      },
      "generation": {
       "description": "The generation (design_describe, body_describe) the face and edge ids this call passes were read at. Ids expire when a feature rebuilds the model, and a stale id still names a real face or edge: with the generation, a call whose ids were read before the model changed is refused.",

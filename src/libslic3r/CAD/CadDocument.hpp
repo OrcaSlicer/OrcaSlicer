@@ -7,6 +7,7 @@
 #include "libslic3r/CAD/GeometryEngine.hpp"   // FaceGroup
 #include "libslic3r/Color.hpp"            // ColorRGBA (per-body display colour override)
 
+#include <functional>
 #include <TopoDS_Face.hxx>
 #include <gp_Trsf.hxx>
 #include <TopoDS_Shape.hxx>
@@ -1205,6 +1206,10 @@ public:
     // it overlaid on the moved body instead of floating back at the untransformed origin.
     bool preview(const CadFeature& candidate, TriangleMesh& out_mesh,
                  std::vector<TriangleMesh>& out_body_meshes, std::string& err) const;
+
+    // The flip a new cut should start with: a sketch on a face has its normal out of the body, so
+    // the cut must go the other way. `builds` overrides the trial build (the card's edit mode).
+    bool default_cut_flip(CadFeature cut, const std::function<bool(const CadFeature&)>& builds = {}) const;
 
     // The faces of the current bodies that features[index] made, as (body, face id) pairs: what
     // the Design tab highlights when that feature is selected. A face counts when it lies on the

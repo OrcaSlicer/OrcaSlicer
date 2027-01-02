@@ -342,6 +342,11 @@ nlohmann::json cad_sketch_project(const CadDocument& doc, DesignSketchTool& tool
 std::vector<SketchEntityConstraintDef> cad_constraint_defs(const nlohmann::json& params, const std::vector<SketchEntity>& ents,
                                                            const std::vector<int>& selection);
 
+// solid_extrude without `sketch`: a profile on params.plane, then its extrude, each under the name
+// given. Throws std::runtime_error.
+std::function<int(const std::string& sketch_name, const std::string& name)> cad_plane_extrude(CadDocument&         doc,
+                                                                                              const nlohmann::json& params);
+
 // solid_extrude {sketch} and solid_revolve {sketch}: check params against `doc` and return the call that adds,
 // without rebuilding, the feature the Extrude or Revolve card adds for the committed sketch
 // params.sketch; it takes the feature's name and returns its index. Checking first lets a bad
