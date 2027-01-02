@@ -579,11 +579,19 @@ TEST_CASE("Multi diameter retraction defaults follow each filament nozzle and ke
     CHECK_THAT(print.config().retraction_length.get_at(print.get_filament_config_indx(1, 0)), Catch::Matchers::WithinAbs(0.5, 1e-6));
 }
 
+// The Studio reference jobs measure bead widths and filament usage with different wall placement and
+// solid infill overlap from Orca's P3C presets. Keep those inputs local to the comparisons.
+static void use_studio_wall_settings(DynamicPrintConfig &config)
+{
+    config.set_deserialize_strict({{"precise_outer_wall", "0"}, {"top_bottom_infill_wall_overlap", "15%"}});
+}
+
 TEST_CASE("Multi diameter bands fill the whole part once", "[MultiDiameter]")
 {
     // 10 mm is no multiple of the 0.3 mm band of the 0.6 nozzle, so the top of the part is not a whole band.
     const double size = GENERATE(9.6, 10.);
     DynamicPrintConfig config = p3c_config({"0.4", "0.6"});
+    use_studio_wall_settings(config);
     config.set_deserialize_strict({{"sparse_infill_density", "100%"}});
     Print print;
     Model model;
@@ -1335,9 +1343,10 @@ TEST_CASE("Spiral vase on two nozzle diameters prints every object with its own 
     // Bambu Studio 2.9.2 does not refuse it: "By object", one filament per object, each object at the layer height
     // of its nozzle. Its wall count follows the nozzle (2 walls), so every layer is a plain layer and nothing spirals.
     const std::vector<std::string> rack{"0.6", "0.6", "0.4", "0.4", "0.4", "0.4", "0.4"};
-    const DynamicPrintConfig config = reference_config({{"spiral_mode", "1"}, {"print_sequence", "by object"},
+    DynamicPrintConfig config = reference_config({{"spiral_mode", "1"}, {"print_sequence", "by object"},
         {"enable_prime_tower", "0"}, {"wall_loops", "1"}, {"top_shell_layers", "0"}, {"sparse_infill_density", "0%"}},
         {"0.4", "0.6"}, true, false, rack);
+    use_studio_wall_settings(config);
     Print print;
     Model model;
     two_objects(print, model, config);
@@ -1533,9 +1542,10 @@ TEST_CASE("Rack printers extrude bridges and overhang walls as Bambu Studio", "[
 {
     // Bambu Studio 2.9.2 has neither a bridge line width nor a bridge density. An overhang wall is extruded with the
     // flow of the inner wall, a thin bridge with that of the solid infill, and the line spacing of a bridge is
-    // adjusted to its span with the flow following the spacing. The P3C process presets carry bridge_line_width 0.
-    DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"}}, {"0.4"}, false);
-    CHECK_THAT(config.option<ConfigOptionFloatOrPercent>("bridge_line_width")->value, Catch::Matchers::WithinAbs(0., 1e-9));
+    // adjusted to its span with the flow following the spacing. Use zero for this comparison so each feature
+    // supplies its own width instead of the P3C preset's 100% of nozzle diameter.
+    DynamicPrintConfig config = reference_config({{"enable_support", "1"}, {"support_type", "normal(auto)"},
+                                                  {"bridge_line_width", "0"}}, {"0.4"}, false);
     Print print;
     Model model;
     print.set_machine(Machine::from_bambu_flag(true));
@@ -2028,7 +2038,9 @@ TEST_CASE("Rack printers order the filaments of fixed nozzles on a layer as Bamb
     CAPTURE(ams);
     Print print;
     Model model;
-    three_objects(print, model, rack_ams_config(ams ? std::vector<int>{1, 1, 1} : std::vector<int>{0, 1, 2}, ams));
+    DynamicPrintConfig config = rack_ams_config(ams ? std::vector<int>{1, 1, 1} : std::vector<int>{0, 1, 2}, ams);
+    use_studio_wall_settings(config);
+    three_objects(print, model, config);
     const std::string gcode = Test::gcode(print);
     REQUIRE_FALSE(gcode.empty());
     const PrintedJob printed = read_job(print, gcode);
