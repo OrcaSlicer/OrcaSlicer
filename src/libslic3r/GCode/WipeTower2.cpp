@@ -1191,7 +1191,7 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
 
     m_filpar[idx].filament_area = float((M_PI/4.f) * pow(config.filament_diameter.get_at(idx), 2)); // all extruders are assumed to have the same filament diameter at this point
     float nozzle_diameter = float(config.nozzle_diameter.get_at(idx));
-    m_filpar[idx].nozzle_diameter = nozzle_diameter; // to be used in future with (non-single) multiextruder MM
+    m_filpar[idx].nozzle_diameter = nozzle_diameter;
 
     // Orca: max_layer_height is per nozzle, so read it through the filament->nozzle map rather than
     // by filament id. Zero means three quarters of the nozzle diameter, as in Slicing.cpp.
@@ -1207,7 +1207,10 @@ void WipeTower2::set_extruder(size_t idx, const PrintConfig& config)
     if (max_vol_speed!= 0.f)
         m_filpar[idx].max_e_speed = (max_vol_speed / filament_area());
 
-    m_perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio; // all extruders are now assumed to have the same diameter
+    // Tower geometry uses the widest nozzle; extrusion width follows the active tool.
+    const float tool_pw = nozzle_diameter * Width_To_Nozzle_Ratio;
+    if (idx == 0 || tool_pw > m_perimeter_width)
+        m_perimeter_width = tool_pw;
 
     if (m_semm) {
         std::istringstream stream{config.filament_ramming_parameters.get_at(idx)};
@@ -1279,6 +1282,8 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
     // Iterate over all priming toolchanges and push respective ToolChangeResults into results vector.
     for (size_t idx_tool = 0; idx_tool < tools.size(); ++ idx_tool) {
         size_t old_tool = m_current_tool;
+        unsigned int tool = tools[idx_tool];
+        apply_perimeter_width_for(tool);
 
         WipeTowerWriter2 writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting, m_bbl_tags);
         writer.set_extrusion_flow(m_extrusion_flow)
@@ -1300,8 +1305,6 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
         else
             writer.set_initial_position(results.back().end_pos);
 
-
-        unsigned int tool = tools[idx_tool];
         m_left_to_right = true;
         toolchange_Change(writer, tool, m_filpar[tool].material, m_filpar[tool].first_layer_temperature, false); // Select the tool, set a speed override for soluble and flex materials.
         toolchange_Load(writer, cleaning_box); // Prime the tool.
@@ -1352,6 +1355,8 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
 WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
 {
     size_t old_tool = m_current_tool;
+    // Ramming/unload use the old nozzle; switch to the new one after the toolchange.
+    apply_perimeter_width_for(old_tool);
 
     float wipe_area = 0.f;
 	float wipe_volume = 0.f;
@@ -1428,7 +1433,14 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
         int wait_for_temp = interface_layer && m_filpar[tool].interface_print_temperature > 0 ?
                                 m_filpar[tool].interface_print_temperature :
                                 (is_first_layer() || m_filpar[tool].temperature == 0 ? m_filpar[tool].first_layer_temperature : m_filpar[tool].temperature);
+        const float old_pw = m_perimeter_width; // the leaving tool's width, set at the top of tool_change()
         toolchange_Change(writer, tool, m_filpar[tool].material, wait_for_temp, true); // Change the tool, set a speed override for soluble and flex materials.
+        apply_perimeter_width_for(tool);
+        writer.set_extrusion_flow(m_extrusion_flow);
+        // The writer's last width tag is still the leaving tool's, so a new one is needed only when the width changes.
+        // With one nozzle size nothing is written and the G-code stays as it was.
+        if (m_perimeter_width != old_pw)
+            writer.change_analyzer_line_width(m_perimeter_width);
         toolchange_Load(writer, cleaning_box);
         writer.travel(writer.x(), writer.y()-m_perimeter_width); // cooling and loading were done a bit down the road
         int base_temp = is_first_layer() ? m_filpar[tool].first_layer_temperature : m_filpar[tool].temperature;
@@ -2020,6 +2032,7 @@ WipeTower::ToolChangeResult WipeTower2::finish_layer()
     m_current_layer_finished = true;
 
     size_t old_tool = m_current_tool;
+    apply_perimeter_width_for(old_tool);
 
 	WipeTowerWriter2 writer(m_layer_height, m_perimeter_width, m_gcode_flavor, m_filpar, m_enable_arc_fitting, m_bbl_tags);
 	writer.set_extrusion_flow(m_extrusion_flow)
@@ -2335,20 +2348,21 @@ struct ToolChangeDepth
     float first_wipe_line; // length the wipe prints on the last ramming row
 };
 
-// width is the length of the rows.
-static ToolChangeDepth get_tool_change_depth(const WipeTower2::ToolChangePlan& change, float layer_height, float perimeter_width, float extra_flow, float ramming_spacing, float wipe_spacing, float width)
+// width is the length of the rows. ramming_width belongs to the tool that leaves (it rams),
+// wipe_width to the tool that arrives (it wipes).
+static ToolChangeDepth get_tool_change_depth(const WipeTower2::ToolChangePlan& change, float layer_height, float ramming_width, float wipe_width, float extra_flow, float ramming_spacing, float wipe_spacing, float width)
 {
     const WipeTower2::Ramming& ramming = change.ramming;
-    const float length_to_extrude = volume_to_length(ramming.volume, perimeter_width * ramming.line_width_ratio, layer_height);
+    const float length_to_extrude = volume_to_length(ramming.volume, ramming_width * ramming.line_width_ratio, layer_height);
     ToolChangeDepth depth;
-    depth.ramming = ramming.enabled ? ((int(length_to_extrude / width) + 1) * (perimeter_width * ramming.line_width_ratio * ramming.step_ratio) * ramming_spacing) : 0;
+    depth.ramming = ramming.enabled ? ((int(length_to_extrude / width) + 1) * (ramming_width * ramming.line_width_ratio * ramming.step_ratio) * ramming_spacing) : 0;
     // first_wipe_line rides for free on the last (partially used) ramming row, which
     // is already covered by the ramming depth. Without ramming that row does not exist
     // (and with a boundary wipe start the ram band is quantized to whole rows), so
     // the whole wipe volume needs reserved wiping depth.
     depth.first_wipe_line = (ramming.enabled && !ramming.wipe_on_new_row) ? - (width*((length_to_extrude / width)-int(length_to_extrude / width)) - width) : 0.f;
-    const float first_wipe_volume = length_to_volume(depth.first_wipe_line, perimeter_width * extra_flow, layer_height);
-    depth.wiping = get_wipe_depth(change.wipe_volume - first_wipe_volume, layer_height, perimeter_width, extra_flow, wipe_spacing, width);
+    const float first_wipe_volume = length_to_volume(depth.first_wipe_line, wipe_width * extra_flow, layer_height);
+    depth.wiping = get_wipe_depth(change.wipe_volume - first_wipe_volume, layer_height, wipe_width, extra_flow, wipe_spacing, width);
     return depth;
 }
 
@@ -2360,7 +2374,7 @@ float WipeTower2::estimate_tower_depth(const std::vector<ToolChangePlan>& tool_c
         return 0.f;
     float depth = perimeter_width; // as in plan_tower()
     for (const ToolChangePlan& change : tool_changes) {
-        const ToolChangeDepth change_depth = get_tool_change_depth(change, layer_height, perimeter_width, extra_flow, extra_spacing, extra_spacing * extra_flow, line_length);
+        const ToolChangeDepth change_depth = get_tool_change_depth(change, layer_height, perimeter_width, perimeter_width, extra_flow, extra_spacing, extra_spacing * extra_flow, line_length);
         depth += change_depth.ramming + change_depth.wiping;
     }
     return depth;
@@ -2388,6 +2402,10 @@ void WipeTower2::plan_toolchange(float z_par, float layer_height_par, unsigned i
 
 WipeTower2::WipeTowerInfo::ToolChange WipeTower2::set_toolchange(size_t old_tool, size_t new_tool, float layer_height, float wipe_volume, bool first_layer_plan)
 {
+    // Ramming/wipe depth from the nozzle that actually extrudes.
+    const float old_pw = perimeter_width_for(old_tool);
+    const float new_pw = perimeter_width_for(new_tool);
+
     float width = m_wipe_tower_width - 3*m_perimeter_width;
     ToolChangePlan change;
     change.wipe_volume = wipe_volume;
@@ -2412,7 +2430,7 @@ WipeTower2::WipeTowerInfo::ToolChange WipeTower2::set_toolchange(size_t old_tool
     // ORCA: and first-layer purge segments do not leave visible gaps.
     const float planning_spacing = first_layer_plan ? m_extra_flow : m_extra_spacing_wipe;
 
-    const ToolChangeDepth depth = get_tool_change_depth(change, layer_height, m_perimeter_width, m_extra_flow, m_extra_spacing_ramming, planning_spacing, width);
+    const ToolChangeDepth depth = get_tool_change_depth(change, layer_height, old_pw, new_pw, m_extra_flow, m_extra_spacing_ramming, planning_spacing, width);
 
 	return WipeTowerInfo::ToolChange(old_tool, new_tool, depth.ramming + depth.wiping, depth.ramming, depth.first_wipe_line, wipe_volume);
 }
@@ -2461,8 +2479,9 @@ void WipeTower2::save_on_last_wipe()
 
         const float width = m_wipe_tower_width - 3*m_perimeter_width; // width we draw into
         auto recompute_toolchange = [this, width](WipeTowerInfo::ToolChange& toolchange, float volume_to_save) {
+            const float new_pw = perimeter_width_for(toolchange.new_tool);
             float volume_left_to_wipe = std::max(m_filpar[toolchange.new_tool].filament_minimal_purge_on_wipe_tower, toolchange.wipe_volume_total - volume_to_save);
-            float volume_we_need_depth_for = std::max(0.f, volume_left_to_wipe - length_to_volume(toolchange.first_wipe_line, m_perimeter_width*m_extra_flow, m_layer_info->height));
+            float volume_we_need_depth_for = std::max(0.f, volume_left_to_wipe - length_to_volume(toolchange.first_wipe_line, new_pw*m_extra_flow, m_layer_info->height));
 
             // ORCA: Keep wipe-depth planning consistent with toolchange_Wipe().
             // ORCA: On the first layer, toolchange_Wipe() advances purge rows using
@@ -2474,7 +2493,7 @@ void WipeTower2::save_on_last_wipe()
             const bool first_layer_plan = size_t(m_layer_info - m_plan.begin()) == m_first_layer_idx;
             const float planning_spacing = first_layer_plan ? m_extra_flow : m_extra_spacing_wipe;
 
-            float depth_to_wipe = get_wipe_depth(volume_we_need_depth_for, m_layer_info->height, m_perimeter_width, m_extra_flow, planning_spacing, width);
+            float depth_to_wipe = get_wipe_depth(volume_we_need_depth_for, m_layer_info->height, new_pw, m_extra_flow, planning_spacing, width);
 
             toolchange.required_depth = toolchange.ramming_depth + depth_to_wipe;
             toolchange.wipe_volume = volume_left_to_wipe;
@@ -2485,7 +2504,7 @@ void WipeTower2::save_on_last_wipe()
             tool_change(toolchange.new_tool);
 
             if (i == idx) {
-                recompute_toolchange(toolchange, length_to_volume(finish_layer().total_extrusion_length_in_plane(), m_perimeter_width, m_layer_info->height));
+                recompute_toolchange(toolchange, length_to_volume(finish_layer().total_extrusion_length_in_plane(), perimeter_width_for(toolchange.new_tool), m_layer_info->height));
             } else if (toolchange.wipe_volume < m_filpar[toolchange.new_tool].filament_minimal_purge_on_wipe_tower) {
                 // Keep filament_minimal_purge_on_wipe_tower enforced for toolchanges that get
                 // no finish-layer saving, e.g. a support/soluble filament skipped as the
