@@ -3243,3 +3243,26 @@ TEST_CASE("Each tower type refuses an object at its own rib offset clearance", "
     CAPTURE(type, y);
     CHECK(rib_clearance_refuses_object_at(type.c_str(), y) == refused);
 }
+
+// The rib outline is symmetric, so two corners can be equally near the head; the entry corner must not depend on ring order.
+// The out of range reads this guards against return whatever the allocator last left, so the
+// first slices of a process can agree; slice several times with fresh Print objects.
+TEST_CASE("Slicing one project repeatedly enters the rib tower wall at the same corner", "[WipeTower]")
+{
+    DynamicPrintConfig config = tower_estimate_config("rib");
+    // Keep the tower well inside the bed: the footprint check runs when the tower is generated.
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "wipe_tower_fillet_wall", "1" },
+                                    { "wipe_tower_x", "20" }, { "wipe_tower_y", "20" } });
+
+    std::vector<std::string> towers;
+    for (int i = 0; i < 6; ++i) {
+        Print print;
+        Model model;
+        init_print({ cube(12) }, print, model, config);
+        print.apply(model, config);
+        towers.emplace_back(wipe_tower_regions(gcode(print)));
+    }
+    REQUIRE_FALSE(towers.front().empty());
+    for (size_t i = 1; i < towers.size(); ++i)
+        CHECK(towers[i] == towers.front());
+}
