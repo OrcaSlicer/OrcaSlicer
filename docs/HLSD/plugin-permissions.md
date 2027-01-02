@@ -262,6 +262,16 @@ already queued. A permission edit, revocation, or reinstall invalidates the plug
 approvals and pending prompt keys; a dialog callback already queued becomes a no-op instead of
 recreating a stale approval.
 
+### Without a GUI
+
+`--slice --enable-plugins` loads plugins in the command line, where no wx app exists. No
+prompt can show there, so every request that needs one is denied at once: a declared request
+for a target that is not saved fails the load, and a runtime event that no saved grant covers
+raises `PermissionError`. A plugin therefore has only its saved grants, the implicit access
+below, or `full_access` from its sidecar. A load that fails in the command line does not
+write `enabled: false` to the sidecar, because nobody declined a prompt
+(`PluginManager::set_headless`).
+
 ## Implicit access
 
 Some access needs no grant because it is part of the plugin system's normal operation:

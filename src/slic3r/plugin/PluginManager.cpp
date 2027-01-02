@@ -1135,7 +1135,7 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
             BOOST_LOG_TRIVIAL(info) << "[load_plugin_impl] CANCELLED plugin=" << plugin_key;
             return; // cancelled: nothing materialized survives, and no error is recorded
         }
-        if (registration_failed)
+        if (registration_failed && !m_headless.load(std::memory_order_acquire))
             mark_plugin_install_state_disabled(plugin_key);
         fail(std::move(error));
         return;
