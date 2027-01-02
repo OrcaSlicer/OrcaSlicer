@@ -455,6 +455,41 @@ body
 	border-color: var(--main-color); /*ORCA color*/
 }
 
+/*---- Print Cloud: the user's own server, with the same status dot as Bambu Cloud's section. ----*/
+.PrintCloudLabel
+{
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+#PrintCloudName
+{
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.PrintCloudDot
+{
+	flex: 0 0 auto;
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background-color: var(--icon-color);
+}
+
+.PrintCloudDot.Online
+{
+	background-color: var(--main-color-fixed);
+}
+
+.PrintCloudDot.Offline
+{
+	background-color: var(--warn-color);
+}
+
 .BtnItemSelected
 {
 	background-color: var(--checked-bg); /*ORCA color with %25 opacity*/

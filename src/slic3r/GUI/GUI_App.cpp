@@ -5860,6 +5860,25 @@ std::string GUI_App::handle_web_request(std::string cmd)
                         home->set_cloud_mode(false);
                 });
             }
+            // Print Cloud: the user's own server (Preferences > Online > Print Cloud), in a pane of its own.
+            else if (command_str.compare("homepage_open_print_cloud") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->set_print_cloud_mode(true);
+                });
+            }
+            else if (command_str.compare("homepage_close_print_cloud") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->set_print_cloud_mode(false);
+                });
+            }
+            else if (command_str.compare("homepage_print_cloud_check") == 0) {
+                CallAfter([]() {
+                    if (WebViewPanel* home = WebViewPanel::if_built())
+                        home->check_print_cloud();
+                });
+            }
             else if (command_str.compare("get_recent_projects") == 0) {
                 if (mainframe) {
                     if (WebViewPanel* home = WebViewPanel::if_built()) {

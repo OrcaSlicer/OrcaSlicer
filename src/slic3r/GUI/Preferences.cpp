@@ -849,6 +849,44 @@ wxBoxSizer *PreferencesDialog::create_item_input(wxString title, wxString title2
     return m_sizer;
 }
 
+wxBoxSizer *PreferencesDialog::create_item_text(wxString title, wxString tooltip, std::string param, wxString hint)
+{
+    auto tip = tooltip.IsEmpty() ? title : tooltip;
+
+    wxBoxSizer *m_sizer = create_item_label(title, tip);
+
+    auto       input = new ::TextInput(m_parent, wxEmptyString, wxEmptyString, wxEmptyString, wxDefaultPosition,
+                                       wxSize(FromDIP(240), -1), wxTE_PROCESS_ENTER);
+    StateColor input_bg(std::pair<wxColour, int>(wxColour("#F0F0F1"), StateColor::Disabled), std::pair<wxColour, int>(*wxWHITE, StateColor::Enabled));
+    input->SetBackgroundColor(input_bg);
+    input->GetTextCtrl()->SetValue(from_u8(app_config->get(param)));
+    input->GetTextCtrl()->SetHint(hint);
+    input->SetToolTip(tip);
+    input->SetName(param); // select_tab() finds the row by its key
+
+    m_sizer->Add(input, 0, wxALIGN_CENTER_VERTICAL);
+
+    // Stored only when it changed, so leaving the field untouched runs nothing.
+    auto store = [this, param, input]() {
+        const std::string value = into_u8(input->GetTextCtrl()->GetValue().Strip(wxString::both));
+        if (value == app_config->get(param))
+            return;
+        app_config->set(param, value);
+        app_config->save();
+        preference_changed(param);
+    };
+    input->GetTextCtrl()->Bind(wxEVT_TEXT_ENTER, [store](wxCommandEvent &e) {
+        store();
+        e.Skip();
+    });
+    input->GetTextCtrl()->Bind(wxEVT_KILL_FOCUS, [store](wxFocusEvent &e) {
+        store();
+        e.Skip();
+    });
+
+    return m_sizer;
+}
+
 wxBoxSizer *PreferencesDialog::create_item_spinctrl(wxString title, wxString title2, wxString side_label, wxString tooltip, std::string param, int min, int max, std::function<void(int)> onchange, const wxString wiki_url)
 {
     auto tip = tooltip.IsEmpty() ? title : tooltip; // auto fill tooltips with title if its empty
@@ -2311,6 +2349,10 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
         return create_camera_orbit_mult_input(label, tooltip);
     if (p.key == "region")
         return create_item_region_combobox(label, tooltip);
+    if (p.key == "print_cloud_name")
+        return create_item_text(label, tooltip, p.key, from_u8(p.fallback));
+    if (p.key == "print_cloud_url")
+        return create_item_text(label, tooltip, p.key, "http://192.168.1.20:3000");
     if (p.key == SETTING_NETWORK_PLUGIN_VERSION)
         return create_item_network_plugin_version(label, tooltip);
     if (p.key == "log_severity_level") {
