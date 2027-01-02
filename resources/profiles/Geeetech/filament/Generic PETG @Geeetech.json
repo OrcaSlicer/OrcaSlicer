@@ -1,0 +1,26 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Geeetech",
+	"inherits": "Generic PETG @base",
+	"from": "system",
+	"setting_id": "ffoUTgVrcKrHwu98",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Geeetech M1 0.2 nozzle",
+		"Geeetech M1 0.4 nozzle",
+		"Geeetech M1 0.6 nozzle",
+		"Geeetech M1 0.8 nozzle"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"nozzle_temperature": [
+		"225"
+	],
+	"hot_plate_temp_initial_layer": [
+		"80"
+	],
+	"hot_plate_temp": [
+		"80"
+	]
+}

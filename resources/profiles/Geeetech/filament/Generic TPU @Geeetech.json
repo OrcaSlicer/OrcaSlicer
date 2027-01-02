@@ -1,0 +1,20 @@
+{
+	"type": "filament",
+	"name": "Generic TPU @Geeetech",
+	"inherits": "Generic TPU @base",
+	"from": "system",
+	"setting_id": "u5vok0BKEY5aHcyq",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Geeetech M1 0.2 nozzle",
+		"Geeetech M1 0.4 nozzle",
+		"Geeetech M1 0.6 nozzle",
+		"Geeetech M1 0.8 nozzle"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"nozzle_temperature": [
+		"225"
+	]
+}

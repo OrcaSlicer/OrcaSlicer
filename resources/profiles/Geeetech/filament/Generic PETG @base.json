@@ -1,0 +1,14 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @base",
+	"inherits": "fdm_filament_pet",
+	"from": "system",
+	"filament_id": "OFYPdQJh",
+	"instantiation": "false",
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_type": [
+		"PETG"
+	]
+}
