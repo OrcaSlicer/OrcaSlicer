@@ -969,6 +969,27 @@ void release_window_pools()
     spools2.clear();
 }
 
+// ORCA: Pools are shared by the main window and the settings dialog.
+// Reparent() does not update a control for the scale of its new window
+static void reparent_pooled(wxWindow* win, wxWindow* parent)
+{
+#ifdef __WXMSW__
+    const wxSize old_dpi = win->GetDPI();
+#endif
+    win->Reparent(parent);
+#ifdef __WXMSW__
+    const wxSize new_dpi = win->GetDPI();
+    if (new_dpi != old_dpi)
+        win->MSWUpdateOnDPIChange(old_dpi, new_dpi);
+#endif
+}
+
+// ORCA: A control from a pool was made for the scale of that time, and nobody rescales it while it waits there
+static void rescale_reused(wxWindow*) {} // wxTextCtrl
+static void rescale_reused(::TextInput* win) { win->Rescale(); } // ComboBox as well
+static void rescale_reused(SpinInput* win) { win->Rescale(); }
+static void rescale_reused(::CheckBox* win) { win->Rescale(); }
+
 template<typename T>
 struct Builder
 {
@@ -988,9 +1009,10 @@ struct Builder
         }
         auto t = dynamic_cast<T*>(pool_->front());
         pool_->pop_front();
-        t->Reparent(p);
+        reparent_pooled(t, p);
         t->Enable();
         t->Show();
+        rescale_reused(t);
         return t;
     }
     std::deque<wxWindow*>* pool_;
@@ -1041,7 +1063,7 @@ void free_window(wxWindow *win)
     win->Hide();
     if (auto sizer = win->GetContainingSizer())
         sizer->Clear();
-    win->Reparent(wxGetApp().mainframe);
+    reparent_pooled(win, wxGetApp().mainframe);
     if (win->GetClientData())
         reinterpret_cast<std::deque<wxWindow *>*>(win->GetClientData())->push_back(win);
     else
@@ -1133,8 +1155,17 @@ void TextCtrl::BUILD() {
     if (!m_opt.multiline)
         temp->SetLabel(_L(m_opt.sidetext));
 	auto text_ctrl = m_opt.multiline ? (wxTextCtrl *)temp : ((TextInput *) temp)->GetTextCtrl();
+    if (m_opt.multiline) {
+        // ORCA: Size it as a new control is sized: the given size is the size and the minimum size, and where no
+        // height is given it is the default of an empty control. A control from the pool otherwise keeps those of
+        // the field it was used for before, and a field in a sizer gets its height from the minimum size.
+        text_ctrl->ChangeValue(wxString());
+        temp->InvalidateBestSize();
+        temp->SetInitialSize(size);
+    }
     text_ctrl->SetValue(text_value);
-    temp->SetSize(size);
+    if (!m_opt.multiline)
+        temp->SetSize(size);
     m_combine_side_text = !m_opt.multiline;
     if (parent_is_custom_ctrl && m_opt.height < 0)
         opt_height = (double) text_ctrl->GetSize().GetHeight() / m_em_unit;
@@ -1690,7 +1721,7 @@ void Choice::BUILD()
         temp = builder2.build(m_parent, wxID_ANY, wxString(""), wxDefaultPosition, size, 0, nullptr, wxCB_READONLY);
 #endif //__WXOSX__
     }
-    // temp->SetSize(size);
+    temp->SetSize(size); // ORCA a control from the pool keeps the width it had, which is from another scale or option
     temp->Clear();
     temp->GetDropDown().SetUseContentWidth(true);
     if (parent_is_custom_ctrl && m_opt.height < 0)
@@ -2366,6 +2397,7 @@ void PrinterAgentChoice::BUILD()
     static Builder<choice_ctrl> builder;
     choice_ctrl* temp = builder.build(m_parent, wxID_ANY, wxString(""), wxDefaultPosition, size, 0, nullptr,
                                       wxCB_READONLY);
+    temp->SetSize(size); // ORCA a control from the pool keeps the width it had, which is from another scale or option
     temp->Clear();
     temp->GetDropDown().SetUseContentWidth(true);
     if (parent_is_custom_ctrl && m_opt.height < 0)
@@ -3067,6 +3099,9 @@ void PointCtrl::msw_rescale()
         x_input->SetMinSize(field_size);
         y_input->SetMinSize(field_size);
     }
+
+    x_input->Rescale(); // for icons
+    y_input->Rescale();
 }
 
 void PointCtrl::sys_color_changed()

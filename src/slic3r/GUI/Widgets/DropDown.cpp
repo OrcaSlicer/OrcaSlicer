@@ -79,8 +79,8 @@ void DropDown::Create(wxWindow *parent, long style)
     state_handler.attach({&border_color, &text_color, &selector_border_color, &selector_background_color});
     state_handler.update_binds();
     if ((style & DD_NO_CHECK_ICON) == 0)
-        check_bitmap = ScalableBitmap(this, "checked", 16);
-    arrow_bitmap = ScalableBitmap(this, "hms_arrow", 16);
+        check_bitmap = ScalableBitmap(parent, "checked", 16); // use parent window for proper scaling info in here since popup is a temporary window
+    arrow_bitmap = ScalableBitmap(parent, "hms_arrow", 16);
     text_off = style & DD_NO_TEXT;
 
     // BBS set default font
@@ -179,7 +179,13 @@ void DropDown::SetAlignIcon(bool align) { align_icon = align; }
 
 void DropDown::Rescale()
 {
-    need_sync = true;
+    check_bitmap.msw_rescale();
+    arrow_bitmap.msw_rescale();
+    if (subDropDown) { // ORCA the sub list has its own bitmaps. its size is measured each time it opens
+        subDropDown->check_bitmap.msw_rescale();
+        subDropDown->arrow_bitmap.msw_rescale();
+    }
+    need_sync = true; // the list is measured when it opens
 }
 
 bool DropDown::HasDismissLongTime()

@@ -149,6 +149,11 @@ void update_dark_config();
 void update_dark_ui(wxWindow* window);
 #endif
 
+// ORCA: Rescales the custom controls found below parent, at any depth, after a DPI change.
+// Meant to be called from on_dpi_changed(); the caller still does its own Layout() / Fit().
+// custom is optional: it is called for every control the helper does not rescale itself, for controls only the caller knows.
+void rescale_controls(wxWindow* parent, const std::function<void(wxWindow*)>& custom = nullptr);
+
 extern std::deque<wxDialog*> dialogStack;
 
 template<class P> class DPIAware : public P, public wxInspector::wxInspectable
@@ -555,6 +560,10 @@ void RemoveInputBorder(wxWindow* win);    // for TextCtrl based controls (TextIn
 int  GetInputTextHeight(wxWindow* win);   // line height of win's font, including the fallback fonts of the UI language
 void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& troughColor);
 #endif
+
+// ORCA: Sizes the text control of an input (TextInput, SpinInput) for its current font. The inputs place it by hand,
+// not with a sizer, so nothing else updates its size when the font changes, as it does on a DPI change.
+void FitInputTextToFont(wxTextCtrl* text_ctrl);
 
 #if defined(__WXOSX__) || defined(__linux__)
 bool is_debugger_present();

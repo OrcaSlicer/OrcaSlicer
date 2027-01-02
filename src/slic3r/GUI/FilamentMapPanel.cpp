@@ -862,8 +862,9 @@ GUI::FilamentMapBtnPanel::FilamentMapBtnPanel(wxWindow *parent, const wxString &
 
     auto sizer = new wxBoxSizer(wxVERTICAL);
 
-    icon_enabled = create_scaled_bitmap(icon, nullptr, 20);
-    icon_disabled = create_scaled_bitmap(icon + "_disabled", nullptr, 20);
+    m_icon_path   = icon; // ORCA kept for Rescale()
+    icon_enabled  = create_scaled_bitmap(icon, this, 20); // ORCA for the scale of the dialog, not of the primary screen
+    icon_disabled = create_scaled_bitmap(icon + "_disabled", this, 20);
 
     m_btn    = new wxBitmapButton(this, wxID_ANY, icon_enabled, wxDefaultPosition, wxDefaultSize, wxNO_BORDER);
     m_btn->SetBackgroundStyle(wxBG_STYLE_PAINT);
@@ -944,6 +945,13 @@ void FilamentMapBtnPanel::OnPaint(wxPaintEvent &event)
         gc->DrawRoundedRectangle(1, 1, rect.width - 2, rect.height - 2, 8);
         delete gc;
     }
+}
+
+void FilamentMapBtnPanel::Rescale()
+{
+    icon_enabled  = create_scaled_bitmap(m_icon_path, this, 20);
+    icon_disabled = create_scaled_bitmap(m_icon_path + "_disabled", this, 20);
+    m_btn->SetBitmap(m_enabled ? icon_enabled : icon_disabled);
 }
 
 void FilamentMapBtnPanel::UpdateStatus()

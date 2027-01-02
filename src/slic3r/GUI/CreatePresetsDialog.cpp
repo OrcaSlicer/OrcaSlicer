@@ -52,6 +52,7 @@
 #include <wx/anybutton.h>
 #include <wx/colour.h>
 #include <wx/dcgraph.h>
+#include <wx/display.h>
 #include <wx/string.h>
 #include <wx/gdicmn.h>
 #include <wx/event.h>
@@ -395,6 +396,15 @@ static wxGridSizer* create_grid_sizer(wxWindow *parent, int cols = 3)
     return grid;
 }
 
+// ORCA wxWidgets rescales the borders and spacers of a sizer on a DPI change, but not the gaps of a grid
+static void rescale_grid_gaps(wxWindow *parent, wxGridSizer *grid)
+{
+    if (!grid)
+        return;
+    grid->SetVGap(parent->FromDIP(3));
+    grid->SetHGap(parent->FromDIP(GRID_COLUMN_GAP));
+}
+
 static StaticLine* create_section_title(wxWindow *parent, const wxString &label)
 {
     StaticLine *title = new StaticLine(parent, false, label);
@@ -407,12 +417,14 @@ static wxBoxSizer* create_option_label(wxWindow *parent, wxString label)
     wxStaticText *text = new wxStaticText(parent, wxID_ANY, label);
     set_text_style(text);
 
+    // ORCA the size of the label comes from spacers. wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
     wxBoxSizer *line = new wxBoxSizer(wxHORIZONTAL);   // text centred on the first control's height
     line->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, parent->FromDIP(10));
-    line->SetMinSize(parent->FromDIP(wxSize(150, 24)));
+    line->Add(0, parent->FromDIP(24));                 // height of the line
 
     wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);    // keeps that line at the top of taller rows
     sizer->Add(line, 0);
+    sizer->Add(parent->FromDIP(150), 0);               // width of the label column
     return sizer;
 }
 
@@ -752,26 +764,16 @@ static std::string get_printer_nozzle_diameter(std::string printer_name) {
     }
 }
 
+// Moves the dialog left / up when it goes over the right / bottom edge of its screen
 static void adjust_dialog_in_screen(DPIDialog* dialog) {
-    wxSize screen_size = wxGetDisplaySize();
-    int    pos_x, pos_y, size_x, size_y, screen_width, screen_height, dialog_x, dialog_y;
-    pos_x         = dialog->GetPosition().x;
-    pos_y         = dialog->GetPosition().y;
-    size_x        = dialog->GetSize().x;
-    size_y        = dialog->GetSize().y;
-    screen_width  = screen_size.GetWidth();
-    screen_height = screen_size.GetHeight();
-    dialog_x      = pos_x;
-    dialog_y      = pos_y;
-    if (pos_x + size_x > screen_width) {
-        int exceed_x = pos_x + size_x - screen_width;
-        dialog_x -= exceed_x;
-    }
-    if (pos_y + size_y > screen_height - 50) {
-        int exceed_y = pos_y + size_y - screen_height + 50;
-        dialog_y -= exceed_y;
-    }
-    if (pos_x != dialog_x || pos_y != dialog_y) { dialog->SetPosition(wxPoint(dialog_x, dialog_y)); }
+    // ORCA use the screen the dialog is on. Measured against the primary one, a dialog on another monitor was moved back to it.
+    // The client area is the screen without the taskbar, at any scale and on any edge
+    const wxRect  screen = wxDisplay(dialog).GetClientArea();
+    const wxSize  size   = dialog->GetSize();
+    const wxPoint pos    = dialog->GetPosition();
+    const wxPoint new_pos(std::min(pos.x, screen.GetRight() + 1 - size.x), std::min(pos.y, screen.GetBottom() + 1 - size.y));
+    if (new_pos != pos)
+        dialog->SetPosition(new_pos);
 }
 
 // Resizes the list to fit its content (up to `limit`), then refits the dialog. A list that would make the dialog larger
@@ -790,7 +792,7 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
     for (wxWindow *w = list; w && w != dialog; w = w->GetParent())
         counts_in_dialog = counts_in_dialog && w->IsShown();
 
-    const wxSize max_dialog_size = wxGetDisplaySize() - dialog->FromDIP(wxSize(40, 112));
+    const wxSize max_dialog_size = wxDisplay(dialog).GetGeometry().GetSize() - dialog->FromDIP(wxSize(40, 112));
     if (limit.y < 0)
         limit.y = max_dialog_size.y;
 
@@ -895,7 +897,11 @@ CreateFilamentPresetDialog::~CreateFilamentPresetDialog()
 }
 
 void CreateFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    Layout();
+    rescale_controls(this);
+    rescale_grid_gaps(this, m_filament_presets_sizer);
+
+    // ORCA size the printer list for the new scale and screen as well. Also lays out and fits the dialog
+    update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
 }
 
 bool CreateFilamentPresetDialog::is_check_box_selected()
@@ -1699,7 +1705,7 @@ CreatePrinterPresetDialog::CreatePrinterPresetDialog(wxWindow *parent)
     SetSizeHints(wxDefaultSize, wxDefaultSize);
 
     wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(690), -1));
+    m_main_sizer->Add(FromDIP(690), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
     add_top_line(this, m_main_sizer);
 
     m_main_sizer->Add(create_step_switch_item(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
@@ -1726,10 +1732,7 @@ CreatePrinterPresetDialog::CreatePrinterPresetDialog(wxWindow *parent)
     Layout();
     Fit();
 
-    wxSize screen_size = wxGetDisplaySize();
-    int    dialogX     = (screen_size.GetWidth() - GetSize().GetWidth()) / 2;
-    int    dialogY     = (screen_size.GetHeight() - GetSize().GetHeight()) / 2;
-    SetPosition(wxPoint(dialogX, dialogY));
+    CenterOnParent(); // ORCA on the screen of the main window, not on the primary one
 
     wxGetApp().UpdateDlgDarkUI(this);
 }
@@ -1744,7 +1747,15 @@ CreatePrinterPresetDialog::~CreatePrinterPresetDialog()
 }
 
 void CreatePrinterPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    Layout();
+    rescale_controls(this);
+    rescale_grid_gaps(this, m_filament_preset_template_sizer);
+    rescale_grid_gaps(this, m_process_preset_template_sizer);
+
+    // rebuild step icons and call Layout
+    if (m_page1->IsShown())
+        show_page1();
+    if (m_page2->IsShown())
+        show_page2();
 }
 
 wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
@@ -1756,7 +1767,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     // step_switch_sizer->Add(m_download_hyperlink, 0,  wxRIGHT | wxALIGN_RIGHT, FromDIP(5));
 
     wxBoxSizer *horizontal_sizer  = new wxBoxSizer(wxHORIZONTAL);
-    m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", nullptr, FromDIP(20)), wxDefaultPosition, wxDefaultSize);
+    m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", this, 20), wxDefaultPosition, wxDefaultSize);
     horizontal_sizer->Add(m_step_1, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_create_printer_text = new wxStaticText(this, wxID_ANY, m_create_type.create_printer, wxDefaultPosition, wxDefaultSize);
@@ -1767,7 +1778,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     divider_line->SetBackgroundColour(DIVIDER_COLOUR);
     horizontal_sizer->Add(divider_line, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
-    m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", nullptr, FromDIP(20)), wxDefaultPosition, wxDefaultSize);
+    m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", this, 20), wxDefaultPosition, wxDefaultSize);
     horizontal_sizer->Add(m_step_2, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_import_presets_text = new wxStaticText(this, wxID_ANY, _L("Import Preset"), wxDefaultPosition, wxDefaultSize);
@@ -2678,7 +2689,8 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_preset_template_panel = new wxPanel(m_scrolled_preset_window);
     m_preset_template_panel->SetBackgroundColour(*wxWHITE);
     m_filament_sizer              = new wxBoxSizer(wxVERTICAL);
-    m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1)); // at least 660, wider if the lists need it
+    // at least 660, wider if the lists need it
+    m_filament_sizer->Add(FromDIP(660), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
 
     auto create_title = [this](const wxString title, std::vector<std::pair<LabeledCheckBox*, Preset*>>& profile_pair){
         auto* list = &profile_pair;
@@ -2954,10 +2966,13 @@ wxWindow *CreatePrinterPresetDialog::create_page2_dialog_buttons(wxWindow *paren
 
 void CreatePrinterPresetDialog::show_page1()
 {
-    m_step_1->SetBitmap(create_scaled_bitmap("step_1", nullptr, FromDIP(20)));
-    m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", nullptr, FromDIP(20)));
+    // ORCA the value is scaled inside create_scaled_bitmap, for the screen the dialog is on
+    m_step_1->SetBitmap(create_scaled_bitmap("step_1", this, 20));
+    m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", this, 20));
     m_page1->Show();
     m_page2->Hide();
+    // ORCA the page keeps the minimum size its content had at the previous scale, and shows scrollbars when the content needs more
+    m_page1->SetSizerAndFit(m_page1_sizer);
     Refresh();
     Layout();
     Fit();
@@ -2965,8 +2980,9 @@ void CreatePrinterPresetDialog::show_page1()
 
 void CreatePrinterPresetDialog::show_page2()
 {
-    m_step_1->SetBitmap(create_scaled_bitmap("step_is_ok", nullptr, FromDIP(20)));
-    m_step_2->SetBitmap(create_scaled_bitmap("step_2", nullptr, FromDIP(20)));
+    // ORCA the value is scaled inside create_scaled_bitmap, for the screen the dialog is on
+    m_step_1->SetBitmap(create_scaled_bitmap("step_is_ok", this, 20));
+    m_step_2->SetBitmap(create_scaled_bitmap("step_2", this, 20));
     m_page2->Show();
     m_page1->Hide();
     update_preset_list_size(); // the lists were filled while this page was hidden, size them now that they count
@@ -3449,7 +3465,8 @@ CreatePresetSuccessfulDialog::CreatePresetSuccessfulDialog(wxWindow *parent, con
 
     wxBoxSizer *horizontal_sizer = new wxBoxSizer(wxHORIZONTAL);
 
-    wxStaticBitmap *success_bitmap = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("create_success", nullptr, FromDIP(64)));
+    wxStaticBitmap *success_bitmap = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("create_success", this, 64)); // ORCA the value is scaled inside create_scaled_bitmap, for the screen the dialog is on
+    m_success_bitmap = success_bitmap; // ORCA kept for on_dpi_changed()
     horizontal_sizer->Add(success_bitmap, 0, wxALIGN_TOP | wxRIGHT, FromDIP(15));
 
     wxBoxSizer *success_text_sizer = new wxBoxSizer(wxVERTICAL);
@@ -3513,7 +3530,11 @@ CreatePresetSuccessfulDialog::CreatePresetSuccessfulDialog(wxWindow *parent, con
 CreatePresetSuccessfulDialog::~CreatePresetSuccessfulDialog() {}
 
 void CreatePresetSuccessfulDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    Layout();
+    // ORCA the icon is rendered for one scale. The buttons rescale themselves
+    m_success_bitmap->SetBitmap(create_scaled_bitmap("create_success", this, 64));
+
+    Fit();
+    Refresh();
 }
 
 ExportConfigsDialog::ExportConfigsDialog(wxWindow *parent, const wxString &export_dir)
@@ -3530,7 +3551,7 @@ ExportConfigsDialog::ExportConfigsDialog(wxWindow *parent, const wxString &expor
     this->SetSize(wxSize(FromDIP(600), FromDIP(600)));
 
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
+    m_main_sizer->Add(FromDIP(600), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
 
     add_top_line(this, m_main_sizer);
 
@@ -3595,9 +3616,11 @@ ExportConfigsDialog::~ExportConfigsDialog()
 }
 
 void ExportConfigsDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    if (m_include_bed_assets)
-        m_include_bed_assets->Rescale();
-    Layout();
+    rescale_controls(this);
+    rescale_grid_gaps(this, m_preset_sizer);
+
+    // ORCA size the preset list for the new scale and screen as well. Also lays out and fits the dialog
+    update_dialog_size(this, m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
 }
 
 void ExportConfigsDialog::update_include_bed_assets_enabled()
@@ -4391,7 +4414,7 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     this->SetBackgroundColour(*wxWHITE);
 
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
+    m_main_sizer->Add(FromDIP(600), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
     add_top_line(this, m_main_sizer);
 
     StaticLine* basic_information = create_section_title(this, _L("Basic Information"));
@@ -4454,7 +4477,10 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
 EditFilamentPresetDialog::~EditFilamentPresetDialog() {}
 
 void EditFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    Layout();
+    rescale_controls(this);
+
+    // ORCA size the preset tree for the new scale and screen as well. Also lays out and fits the dialog
+    update_dialog_size(this, m_preset_tree_window, FromDIP(wxSize(1000, 400)));
 }
 
 bool EditFilamentPresetDialog::get_same_filament_id_presets(std::string filament_id)
@@ -4493,8 +4519,8 @@ void EditFilamentPresetDialog::update_preset_tree()
         m_note_text->Hide();
     }
 
-    // A short tree is widened to the note shown under it
-    m_preset_tree_sizer->SetMinSize(wxSize(m_note_text->GetSize().GetWidth(), -1));
+    // ORCA widen a short tree to the dialog and the note. A spacer rescales on DPI change, a sizer minimum size does not
+    m_preset_tree_sizer->Add(std::max(FromDIP(600 - 2 * 15), m_note_text->GetBestSize().GetWidth()), 0);
     wxGetApp().UpdateDlgDarkUI(this);
     update_dialog_size(this, m_preset_tree_window, FromDIP(wxSize(1000, 400)));
     this->Thaw();
@@ -4747,7 +4773,7 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
     this->SetBackgroundColour(*wxWHITE);
 
     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
-    main_sizer->SetMinSize(wxSize(FromDIP(360), -1));
+    main_sizer->Add(FromDIP(360), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
 
     add_top_line(this, main_sizer);
 
@@ -4770,7 +4796,11 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
 CreatePresetForPrinterDialog::~CreatePresetForPrinterDialog() {}
 
 void CreatePresetForPrinterDialog::on_dpi_changed(const wxRect &suggested_rect) {
+    rescale_controls(this);
+
     Layout();
+    Fit();
+    Refresh();
 }
 
 void CreatePresetForPrinterDialog::get_visible_printer_and_compatible_filament_presets()

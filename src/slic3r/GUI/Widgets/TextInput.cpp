@@ -17,10 +17,7 @@
 #include <wx/event.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
-
-#ifdef __WXGTK__
 #include "../GUI_Utils.hpp"
-#endif
 
 BEGIN_EVENT_TABLE(TextInput, StaticBox)
 
@@ -91,13 +88,7 @@ void TextInput::Create(wxWindow *     parent,
 #endif
 
     text_ctrl->SetFont(Label::Body_14);
-    wxSize best_size = text_ctrl->GetBestSize();
-#ifdef __WXGTK__
-    // ORCA: wx asks GTK for the entry height, and before the style is revalidated GTK still reports the theme
-    // padding, border and default font instead of the CSS from RemoveInputBorder() and Body_14.
-    best_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
-#endif
-    text_ctrl->SetInitialSize(best_size);
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
     text_ctrl->SetBackgroundColour(background_color.colorForStates(state_handler.states()));
     text_ctrl->SetForegroundColour(text_color.colorForStates(state_handler.states()));
     state_handler.attach_child(text_ctrl);
@@ -183,11 +174,18 @@ void TextInput::SetTextColor(StateColor const& color)
 
 void TextInput::Rescale()
 {
+    StaticBox::Rescale(); // ORCA rescale badge, PlaterPresetComboBox shows one
+
     if (!this->icon.name().empty())
         this->icon.msw_rescale();
     if (!this->icon_1.name().empty())
         this->icon_1.msw_rescale();
     apply_input_corner_radius();
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
+    // ORCA: messureSize() starts from the current height and only makes it larger. After a change to a lower scale that
+    // is the old, larger height, so start from the minimum height, which wxWidgets has scaled already.
+    if (const int min_height = GetMinSize().y; min_height > 0 && GetSize().y > min_height)
+        wxWindow::SetSize(wxSize(-1, min_height));
     messureSize();
     Refresh();
 }

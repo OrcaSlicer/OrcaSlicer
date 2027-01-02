@@ -654,7 +654,7 @@ MultiSwitchButton::MultiSwitchButton(wxWindow *parent, wxWindowID id, const wxPo
     , m_button_radius(10.0)
     , m_button_padding(11, 3)
 {
-    SetCornerRadius(m_button_radius);
+    SetCornerRadius(FromDIP(int(m_button_radius))); // ORCA in DIP, as the padding is
     SetBorderWidth(0);
 
     // Orca: a switch can hold more buttons than the layout has room for (a toolchanger lists one per
@@ -774,7 +774,7 @@ int MultiSwitchButton::AppendOption(const wxString &option, void *clientData)
     btn->SetBackgroundColor(m_bg_color);
     btn->SetBorderColor(m_bg_color);
     btn->SetTextColor(m_text_color);
-    btn->SetCornerRadius(m_button_radius);
+    btn->SetCornerRadius(FromDIP(int(m_button_radius)));
     btn->SetPaddingSize(FromDIP(m_button_padding));
     btn->SetClientData(clientData);
 
@@ -896,9 +896,10 @@ void MultiSwitchButton::SetTextColor(const StateColor &color)
 void MultiSwitchButton::SetButtonCornerRadius(double radius)
 {
     m_button_radius = radius;
-    SetCornerRadius(radius);
+    const int scaled = FromDIP(int(radius));
+    SetCornerRadius(scaled);
     for (auto *btn : btns)
-        btn->SetCornerRadius(radius);
+        btn->SetCornerRadius(scaled);
     Layout();
     Refresh();
 }
@@ -922,6 +923,7 @@ void MultiSwitchButton::SetModified(int index, bool modified){
 
 void MultiSwitchButton::Rescale()
 {
+    SetButtonCornerRadius(m_button_radius); // ORCA applies the radius for the new scale, to keep the pill shape
     for (auto *btn : btns) {
         btn->SetPaddingSize(FromDIP(m_button_padding));
         btn->Rescale();

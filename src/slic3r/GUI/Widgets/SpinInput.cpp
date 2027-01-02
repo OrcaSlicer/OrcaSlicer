@@ -19,10 +19,7 @@
 #include <wx/timer.h>
 #include <wx/spinctrl.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
-
-#ifdef __WXGTK__
 #include "../GUI_Utils.hpp"
-#endif
 
 wxDEFINE_EVENT(EVT_SPINCTRL_TEXT, wxCommandEvent);
 
@@ -88,12 +85,7 @@ void SpinInput::Create(wxWindow *parent,
     text_ctrl->SetFont(Label::Body_14);
     text_ctrl->SetBackgroundColour(background_color.colorForStates(state_handler.states()));
     text_ctrl->SetForegroundColour(text_color.colorForStates(state_handler.states()));
-    wxSize best_size = text_ctrl->GetBestSize();
-#ifdef __WXGTK__
-    // ORCA: See TextInput::Create(): GTK reports the theme entry height, not the one from RemoveInputBorder() and Body_14.
-    best_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
-#endif
-    text_ctrl->SetInitialSize(best_size);
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
     state_handler.attach_child(text_ctrl);
     text_ctrl->Bind(wxEVT_KILL_FOCUS, &SpinInput::onTextLostFocus, this);
     text_ctrl->Bind(wxEVT_TEXT_ENTER, &SpinInput::onTextEnter, this);
@@ -135,6 +127,11 @@ void SpinInput::SetTextColor(StateColor const &color)
 void SpinInput::SetSize(wxSize const &size)
 {
     StaticBox::SetSize(size);
+    // ORCA: a size given here is wanted, so Rescale() must not take it for an old one
+    wxSize min_size = GetMinSize();
+    if (size.x > 0) min_size.x = size.x;
+    if (size.y > 0) min_size.y = size.y;
+    wxWindow::SetMinSize(min_size);
     Rescale();
 }
 
@@ -175,6 +172,16 @@ void SpinInput::Rescale()
     button_inc->Rescale();
     button_dec->Rescale();
     apply_input_corner_radius();
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
+    // ORCA: messureSize() keeps the current width, and the current height unless the text needs more. After a DPI change
+    // both are from the old scale, so start from the minimum size, which wxWidgets has scaled already.
+    const wxSize min_size = GetMinSize();
+    wxSize       size     = GetSize();
+    if (min_size.x > 0)
+        size.x = min_size.x;
+    if (min_size.y > 0 && size.y > min_size.y)
+        size.y = min_size.y;
+    wxWindow::SetSize(size);
     messureSize();
 }
 

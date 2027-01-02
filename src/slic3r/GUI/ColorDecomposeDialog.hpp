@@ -143,6 +143,7 @@ private:
 
     // Warning shown when decomposition would exceed filament limit
     wxPanel*                    m_limit_warning_panel{nullptr};
+    wxStaticBitmap*             m_limit_warning_icon{nullptr};
     wxStaticText*               m_limit_warning_text{nullptr};
 
     Button*                     m_btn_ok{nullptr};

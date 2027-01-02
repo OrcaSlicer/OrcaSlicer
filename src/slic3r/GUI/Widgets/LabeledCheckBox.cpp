@@ -100,6 +100,7 @@ void LabeledCheckBox::Wrap(int width, bool layout_parent)
 {
     m_auto_wrap  = false;
     m_wrap_width = width;
+    m_wrap_width_dip = width > 0 ? ToDIP(width) : -1;
     Relayout(layout_parent);
 }
 
@@ -107,6 +108,7 @@ void LabeledCheckBox::AutoWrap(bool enable)
 {
     m_auto_wrap  = enable;
     m_wrap_width = -1; // wrapped again on the next resize
+    m_wrap_width_dip = -1;
     Relayout();
 }
 
@@ -244,6 +246,9 @@ void LabeledCheckBox::Relayout(bool layout_parent)
 void LabeledCheckBox::Rescale()
 {
     m_check->Rescale();
+    // ORCA: a width given to Wrap() is in pixels of the scale at that time
+    if (m_wrap_width_dip > 0)
+        m_wrap_width = FromDIP(m_wrap_width_dip);
     ShowHover();
     Relayout();
 }

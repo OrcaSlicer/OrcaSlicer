@@ -4,6 +4,16 @@
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 #include "format.hpp"
+#include "wxExtensions.hpp"
+#include "DragCanvas.hpp"
+#include "Widgets/Button.hpp"
+#include "Widgets/CheckBox.hpp"
+#include "Widgets/DialogButtons.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
+#include "Widgets/RadioBox.hpp"
+#include "Widgets/RadioGroup.hpp"
+#include "Widgets/SpinInput.hpp"
+#include "Widgets/TextInput.hpp"
 #include "libslic3r/Config.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 
@@ -639,6 +649,46 @@ void update_dark_ui(wxWindow* window)
 }
 #endif
 
+// ORCA helper function for rescaling all child controls of dialog at once. It loops in all controls. use wisely
+void rescale_controls(wxWindow* parent, const std::function<void(wxWindow*)>& custom)
+{
+    if (!parent) return;
+
+    for (auto* child : parent->GetChildren()) {
+        if (!child || child->IsTopLevel())
+            continue; // dialogs and popups owned by a control get their own DPI event or are rescaled by their owner
+        if (dynamic_cast<DialogButtons*>(child))
+            continue; // rescales itself on the DPI event of its parent
+        if (auto* lchk = dynamic_cast<LabeledCheckBox*>(child)) {
+            lchk->Rescale();
+            continue; // controls that rescale their own children
+        }
+        if (auto* rgrp = dynamic_cast<RadioGroup*>(child)) {
+            rgrp->Rescale();
+            continue;
+        }
+        if (auto* spn = dynamic_cast<SpinInput*>(child)) {
+            spn->Rescale();
+            continue;
+        }
+        if (auto* btn = dynamic_cast<Button*>(child))
+            btn->Rescale();
+        else if (auto* chk = dynamic_cast< ::CheckBox*>(child))
+            chk->Rescale();
+        else if (auto* txt = dynamic_cast<TextInput*>(child)) // ComboBox as well
+            txt->Rescale();
+        else if (auto* rbx = dynamic_cast<RadioBox*>(child))
+            rbx->Rescale();
+        else if (auto* sbtn = dynamic_cast<ScalableButton*>(child))
+            sbtn->msw_rescale();
+        else if (auto* cnv = dynamic_cast<DragCanvas*>(child))
+            cnv->Rescale();
+        else if (custom)
+            custom(child);
+        rescale_controls(child, custom);
+    }
+}
+
 void update_dark_config()
 {
     wxSystemAppearance app = wxSystemSettings::GetAppearance();
@@ -1053,6 +1103,18 @@ void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& tro
 }
 
 #endif // __WXGTK__
+
+void FitInputTextToFont(wxTextCtrl* text_ctrl)
+{
+    text_ctrl->InvalidateBestSize();
+    wxSize best_size = text_ctrl->GetBestSize();
+#ifdef __WXGTK__
+    // ORCA: wx asks GTK for the entry height, and before the style is revalidated GTK still reports the theme
+    // padding, border and default font instead of the CSS from RemoveInputBorder() and Body_14.
+    best_size.y = GetInputTextHeight(text_ctrl);
+#endif
+    text_ctrl->SetInitialSize(best_size);
+}
 
 #ifdef __linux__
 // Detect if the application is running inside a debugger.

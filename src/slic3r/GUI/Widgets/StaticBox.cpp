@@ -156,6 +156,11 @@ void StaticBox::ShowBadge(bool show)
     }
 }
 
+void StaticBox::Rescale()
+{
+    badge.msw_rescale(); // does nothing while no badge is shown
+}
+
 void StaticBox::eraseEvent(wxEraseEvent& evt)
 {
     // for transparent background, but not work

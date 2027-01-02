@@ -2005,32 +2005,12 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
     for (size_t i = 0; i < m_pref_tabs->GetCount(); ++i)
         f_sizers[i]->Show(true);
 
-    std::function<void(wxWindow*, int)> WalkControls;
-    WalkControls = [&](wxWindow* parent, int depth) -> void {
-        if (!parent) return;
-
-        for (auto* child : parent->GetChildren()) {
-            if (!child)
-                continue;
-            else if (auto* btn = dynamic_cast<Button*>(child))
-                btn->Rescale();
-            else if (auto* chk = dynamic_cast<CheckBox*>(child))
-                chk->msw_rescale();
-            else if (auto* txt = dynamic_cast<TextInput*>(child))
-                txt->Rescale();
-            else if (auto* cmb = dynamic_cast<ComboBox*>(child))
-                cmb->Rescale();
-            else if (auto* spn = dynamic_cast<SpinInput*>(child))
-                spn->Rescale();
-            else if (auto* lbl = dynamic_cast<WikiLabel*>(child)){
-                lbl->SetSize(DESIGN_TITLE_SIZE);
-                lbl->Rescale();
-            }
-                
-            WalkControls(child, depth + 1);
+    rescale_controls(this, [this](wxWindow* child) {
+        if (auto* lbl = dynamic_cast<WikiLabel*>(child)) { // only known to this dialog
+            lbl->SetSize(DESIGN_TITLE_SIZE);
+            lbl->Rescale();
         }
-    };
-    WalkControls(this, 0);
+    });
     update_env_map_thumbnails(); // drawn at the scale they were made for
 
     // Label::Wrap takes pixels, so the AI features texts wrap again at the new scale.

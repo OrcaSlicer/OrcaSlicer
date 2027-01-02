@@ -357,8 +357,20 @@ wxBitmap ComboBox::GetItemBitmap(unsigned int n) { return items[n].icon; }
 void ComboBox::SetItemBitmap(unsigned int n, wxBitmap const &bitmap)
 {
     if (n >= items.size()) return;
+    // ORCA: An item added with Append() shows the same bitmap in the box, which is a copy. Keep that one up to date
+    // as well, or the box keeps the bitmap of the previous scale when the owner rescales the item bitmaps.
+    const bool same_in_box = items[n].icon.IsOk() && items[n].icon_textctrl.IsSameAs(items[n].icon);
     items[n].icon = bitmap.IsOk() ? bitmap : wxNullBitmap;
     drop.Invalidate();
+    if (same_in_box && items[n].icon.IsOk()) {
+        items[n].icon_textctrl = items[n].icon;
+        if (int(n) == drop.selection && drop.iconSize.y > 0) { // shown in the box right now, see SetSelection()
+            if (m_keep_drop_arrow)
+                SetIcon_1(items[n].icon_textctrl);
+            else
+                SetIcon(items[n].icon_textctrl);
+        }
+    }
 }
 
 void ComboBox::SetItemActionBitmap(unsigned int n, wxBitmap const &bitmap)

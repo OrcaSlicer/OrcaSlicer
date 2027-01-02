@@ -816,19 +816,18 @@ wxBitmap *PresetComboBox::get_bmp(Preset const &preset)
         wxString color = preset2.config.opt_string("default_filament_colour", 0);
         wxColour clr(color);
         if (clr.IsOk()) {
-            std::string bitmap_key = "default_filament_colour_" + color.ToStdString();
+            const double em      = em_unit(this); // ORCA of the window the combo box is in, as the scale factor below is
+            const int    icon_sz = lround(1.5 * em);
+            std::string bitmap_key = "default_filament_colour_" + color.ToStdString() + "-h" + std::to_string(icon_sz) + "-w" + std::to_string(icon_sz);
             wxBitmap *bmp        = bitmap_cache().find(bitmap_key);
             if (bmp == nullptr) {
-                wxImage img(16, 16);
-                if (clr.Red() > 224 && clr.Blue() > 224 && clr.Green() > 224) {
-                    img.SetRGB(wxRect({0, 0}, img.GetSize()), 128, 128, 128);
-                    img.SetRGB(wxRect({1, 1}, img.GetSize() - wxSize{2, 2}), clr.Red(), clr.Green(), clr.Blue());
-                } else {
-                    img.SetRGB(wxRect({0, 0}, img.GetSize()), clr.Red(), clr.Green(), clr.Blue());
-                }
-                bmp = new wxBitmap(img);
-                bmp = bitmap_cache().insert(bitmap_key, *bmp);
+                // ORCA light colors get an outline, so they stay visible on a light background
+                const size_t border = clr.Red() > 224 && clr.Blue() > 224 && clr.Green() > 224 ? lround(em / 10) : 0;
+                bmp = bitmap_cache().insert(bitmap_key, bitmap_cache().mksolid(icon_sz, icon_sz, clr.Red(), clr.Green(), clr.Blue(), wxALPHA_OPAQUE, false, border));
             }
+            #ifdef __WXMSW__  // ORCA MSW needs to set scale factor for bitmaps loaded from cache because they arent auto scaled by wxBitmapBundle like bitmaps
+                bmp->SetScaleFactor(GetDPIScaleFactor());
+            #endif
             return bmp;
         }
     }
@@ -963,8 +962,8 @@ PlaterPresetComboBox::PlaterPresetComboBox(wxWindow *parent, Preset::Type preset
 
     // BBS
     if (m_type == Preset::TYPE_FILAMENT) {
-        int em = wxGetApp().em_unit();
-        clr_picker = new wxBitmapButton(parent, wxID_ANY, {}, wxDefaultPosition, wxSize(FromDIP(20), FromDIP(20)), wxBU_EXACTFIT | wxBU_AUTODRAW | wxBORDER_NONE);
+        int em = em_unit(parent); // ORCA use em like its bitmap and msw_rescale() do, so the button has the same size before and after a DPI change
+        clr_picker = new wxBitmapButton(parent, wxID_ANY, {}, wxDefaultPosition, wxSize(2 * em, 2 * em), wxBU_EXACTFIT | wxBU_AUTODRAW | wxBORDER_NONE);
         clr_picker->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
         clr_picker->SetToolTip(_L("Click to select filament color"));
 #ifdef __WXGTK__
@@ -1656,7 +1655,7 @@ void PlaterPresetComboBox::msw_rescale()
     SetMinSize({-1, 30 * m_em_unit / 10});
 
     if (clr_picker)
-        clr_picker->SetSize(20 * m_em_unit / 10, 20 * m_em_unit / 10);
+        clr_picker->SetSize(2 * m_em_unit, 2 * m_em_unit);
     // BBS
     if (edit_btn != nullptr)
         edit_btn->msw_rescale();

@@ -185,6 +185,24 @@ bool RadioGroup::Enable(bool enable)
     return result;
 };
 
+void RadioGroup::Rescale()
+{
+    m_on.msw_rescale();
+    m_off.msw_rescale();
+    m_on_hover.msw_rescale();
+    m_off_hover.msw_rescale();
+    m_disabled.msw_rescale();
+    for (size_t i = 0; i < m_item_count; ++i) {
+        auto tx = m_labelButtons[i];
+        SetRadioIcon(i, tx->HasFocus() && i == m_selectedIndex); // hover icon only marks the focused item, same as SetSelection()
+        tx->SetPaddingSize(FromDIP(wxSize(5,2)));
+        tx->SetBorderWidth(FromDIP(1));
+        tx->Rescale();
+    }
+    Layout();
+    Refresh();
+}
+
 // is focused
 
 bool RadioGroup::Disable() {return RadioGroup::Enable(false);};

@@ -200,7 +200,7 @@ void CalibFilamentSelector::refresh()
     }
 
     m_combo->Clear();
-    const std::vector<wxBitmap*> icons = get_extruder_color_icons(true);
+    const std::vector<wxBitmap*> icons = get_extruder_color_icons(true, m_parent); // ORCA sized for the dialog, not the main window
     for (size_t i = 0; i < count; ++i) {
         const Preset* preset = bundle.filaments.find_preset(bundle.filament_presets[i]);
         wxString      name   = wxString::FromUTF8(preset != nullptr ? preset->label(false) : bundle.filament_presets[i]);
@@ -483,7 +483,11 @@ void PA_Calibration_Dlg::on_method_changed(wxCommandEvent& event) {
 }
 
 void PA_Calibration_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
+
+    Layout();
+    Refresh();
     Fit();
 }
 
@@ -699,9 +703,12 @@ void Temp_Calibration_Dlg::on_show(wxShowEvent& event) {
 }
 
 void Temp_Calibration_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
-    Fit();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
 
+    Layout();
+    Refresh();
+    Fit();
 }
 
 
@@ -815,9 +822,12 @@ void MaxVolumetricSpeed_Test_Dlg::on_start(wxCommandEvent& event) {
 }
 
 void MaxVolumetricSpeed_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
-    Fit();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
 
+    Layout();
+    Refresh();
+    Fit();
 }
 
 
@@ -1015,7 +1025,11 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
 
 void VFA_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect)
 {
-    this->Refresh();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
+
+    Layout();
+    Refresh();
     Fit();
 }
 
@@ -1133,9 +1147,12 @@ void Retraction_Test_Dlg::on_start(wxCommandEvent& event) {
 }
 
 void Retraction_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
-    Fit();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
 
+    Layout();
+    Refresh();
+    Fit();
 }
 
 // Input_Shaping_Freq_Test_Dlg
@@ -1360,7 +1377,11 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
 }
 
 void Input_Shaping_Freq_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
+
+    Layout();
+    Refresh();
     Fit();
 }
 
@@ -1563,7 +1584,11 @@ void Input_Shaping_Damp_Test_Dlg::on_start(wxCommandEvent& event) {
 }
 
 void Input_Shaping_Damp_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
+
+    Layout();
+    Refresh();
     Fit();
 }
 
@@ -1729,7 +1754,11 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
 }
 
 void Cornering_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
+
+    Layout();
+    Refresh();
     Fit();
 }
 
@@ -1864,7 +1893,12 @@ void FlowRateCalibrationDialog::on_start(wxCommandEvent& event) {
 }
 
 void FlowRateCalibrationDialog::on_dpi_changed(const wxRect& suggested_rect) {
-    this->Refresh();
+    m_filament->refresh(); // ORCA render the filament icons for the new scale
+    rescale_controls(this);
+
+    Layout();
+    Refresh();
+    Fit();
 }
 
 }} // namespace Slic3r::GUI

@@ -577,7 +577,7 @@ wxBitmap* get_default_extruder_color_icon(bool thin_icon/* = false*/)
     return bitmap;
 }
 
-std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
+std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/, wxWindow* win/* = nullptr*/)
 {
     // Create the bitmap with color bars.
     std::vector<wxBitmap*> bmps;
@@ -590,7 +590,7 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
          * So set sizes for solid_colored icons used for filament preset
          * and scale them in respect to em_unit value
          */
-        const double em          = Slic3r::GUI::wxGetApp().em_unit();
+        const double em          = em_unit(win); // falls back to the main window without one
         const int    icon_width  = lround((thin_icon ? 2 : 4.4) * em);
         const int    icon_height = lround(2 * em);
 
@@ -614,7 +614,7 @@ std::vector<wxBitmap*> get_extruder_color_icons(bool thin_icon/* = false*/)
         std::vector<std::string> colors = Slic3r::GUI::wxGetApp().plater()->get_extruder_colors_from_plater_config();
         if (colors.empty()) return bmps;
 
-        const double em          = Slic3r::GUI::wxGetApp().em_unit();
+        const double em          = em_unit(win); // falls back to the main window without one
         const int    icon_width  = lround((thin_icon ? 2 : 4.4) * em);
         const int    icon_height = lround(2 * em);
         int index = 0;
@@ -1005,6 +1005,10 @@ int ScalableBitmap::GetBmpHeight() const
 
 void ScalableBitmap::msw_rescale()
 {
+    // ORCA: only a named icon can be rendered again. Without a name the bitmap is empty or was set directly, keep it as is
+    if (m_icon_name.empty())
+        return;
+
     // BBS: support resize by fill border
     m_bmp = create_scaled_bitmap(m_icon_name, m_parent, m_px_cnt, m_grayscale, std::string(), false, m_resize);
 }

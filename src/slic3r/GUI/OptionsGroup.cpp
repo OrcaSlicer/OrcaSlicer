@@ -6,6 +6,7 @@
 #include "OG_CustomCtrl.hpp"
 #include "MsgDialog.hpp"
 #include "PluginPickerDialog.hpp"
+#include "Widgets/Button.hpp"
 #include "Widgets/StaticLine.hpp"
 #include "Widgets/LabeledStaticBox.hpp"
 
@@ -1055,6 +1056,12 @@ void ConfigOptionsGroup::msw_rescale()
                 if (sc_btn) {
                     sc_btn->msw_rescale();
                     sc_btn->SetSize(sc_btn->GetBestSize());
+                    return;
+                }
+                // check if window is Button // printer / filament settings > setup buttons etc
+                Button* cbtn = dynamic_cast<Button*>(win);
+                if (cbtn) {
+                    cbtn->Rescale();
                     return;
                 }
                 // check if window is wxButton

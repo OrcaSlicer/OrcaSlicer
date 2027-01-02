@@ -181,6 +181,7 @@ public:
         btns[index]->Refresh();
     }
     void SetModified(int index, bool modified);
+    // Corner radius of the switch and its buttons, in DIP. Converted as the padding is.
     void SetButtonCornerRadius(double radius);
     // Padding around each button's label, in DIP. The switch converts it for the current DPI when it
     // applies it, and again in Rescale().
@@ -219,7 +220,7 @@ private:
     StateColor m_text_color;
     StateColor m_br_color_modified;
     StateColor m_fg_color_modified;
-    double     m_button_radius;
+    double     m_button_radius;  // in DIP
     wxSize     m_button_padding; // in DIP
 };
 

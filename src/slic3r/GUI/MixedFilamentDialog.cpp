@@ -200,9 +200,11 @@ MixedFilamentDialog::MixedFilamentDialog(wxWindow* parent,
 
 void MixedFilamentDialog::on_dpi_changed(const wxRect&)
 {
-    // Re-render the icons at the new scale.
-    if (m_btn_add_material)    m_btn_add_material->msw_rescale();
-    if (m_btn_remove_material) m_btn_remove_material->msw_rescale();
+    // ORCA: Rescale the add / remove icons, combo boxes, check boxes and OK / Cancel buttons.
+    rescale_controls(this);
+    // The swatch bitmaps of the combo box items are rendered at a fixed size, so build them again.
+    rebuild_all_combos();
+    update_gradient_direction_items();
     fit_within_display();
     Refresh();
 }

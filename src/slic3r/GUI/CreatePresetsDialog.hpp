@@ -241,6 +241,8 @@ public:
 protected:
     void on_dpi_changed(const wxRect &suggested_rect) override;
 
+private:
+    wxStaticBitmap *m_success_bitmap = nullptr;
 };
 
 class ExportConfigsDialog : public DPIDialog
