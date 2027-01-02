@@ -538,6 +538,7 @@ bool generate_image(const std::string &filename, wxImage &image, wxSize img_size
 int get_dpi_for_window(const wxWindow *window);
 
 #ifdef __WXOSX__
+void install_file_panel_edit_menu();
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
 // Sets macOS text rewriting on a multiline control: substitution, spell checking and autocorrect

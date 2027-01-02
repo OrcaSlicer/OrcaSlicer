@@ -13,6 +13,46 @@
 namespace Slic3r {
 namespace GUI {
 
+void install_file_panel_edit_menu()
+{
+    // Use AppKit menu actions with nil targets so the active file panel
+    // (including its Go to Folder sheet) handles normal edit commands.
+    static NSMenuItem* edit_item = [] {
+        NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:@"Edit" action:nil keyEquivalent:@""];
+        NSMenu* menu = [[NSMenu alloc] initWithTitle:@"Edit"];
+        [menu addItemWithTitle:@"Undo" action:@selector(undo:) keyEquivalent:@"z"];
+        NSMenuItem* redo = [menu addItemWithTitle:@"Redo" action:@selector(redo:) keyEquivalent:@"z"];
+        redo.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+        [menu addItem:[NSMenuItem separatorItem]];
+        [menu addItemWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+        [menu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+        [menu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+        [menu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+        item.submenu = menu;
+        [menu release];
+        return item;
+    }();
+
+    static id observer = [[NSNotificationCenter defaultCenter]
+        addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil
+        usingBlock:^(NSNotification* notification) {
+            NSMenu* current_menu = edit_item.menu;
+            NSMenu* file_panel_menu = nil;
+            for (NSWindow* window = notification.object; window; window = window.sheetParent) {
+                if ([window isKindOfClass:[NSSavePanel class]]) {
+                    file_panel_menu = NSApp.mainMenu;
+                    break;
+                }
+            }
+
+            if (current_menu != file_panel_menu) {
+                [current_menu removeItem:edit_item];
+                [file_panel_menu insertItem:edit_item atIndex:MIN(1, file_panel_menu.numberOfItems)];
+            }
+        }];
+    (void) observer;
+}
+
 void dataview_remove_insets(wxDataViewCtrl* dv) {
     NSScrollView* scrollview = (NSScrollView*) ((wxCocoaDataViewControl*)dv->GetDataViewPeer())->GetWXWidget();
     NSOutlineView* outlineview = scrollview.documentView;
