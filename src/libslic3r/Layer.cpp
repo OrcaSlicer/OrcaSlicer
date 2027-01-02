@@ -465,6 +465,7 @@ void Layer::make_perimeters()
         layer_region->perimeters.clear();
         layer_region->fills.clear();
         layer_region->thin_fills.clear();
+        layer_region->fiber_strands.clear();
     };
 
     // keep track of regions whose perimeters we have already generated

@@ -58,6 +58,18 @@ void Moonraker::set_auth(Http &http) const
         http.ca_file(m_cafile);
 }
 
+Http Moonraker::request(const std::string &path, const std::string &json_body) const
+{
+    auto http = json_body.empty() ? Http::get(make_url(path)) : Http::post(make_url(path));
+    set_auth(http);
+    if (!json_body.empty())
+        http.header("Content-Type", "application/json").set_post_body(json_body);
+#ifdef WIN32
+    http.ssl_revoke_best_effort(m_ssl_revoke_best_effort);
+#endif
+    return http;
+}
+
 bool Moonraker::test(wxString &msg) const
 {
     //ORCA: Moonraker's /server/info returns
@@ -172,7 +184,43 @@ bool Moonraker::get_storage(wxArrayString &storage_path, wxArrayString &storage_
     return got_any;
 }
 
-bool Moonraker::start_print(wxString &error_msg, const std::string &filename, const std::string &plateindex) const
+bool Moonraker::describe_unanswered_start(wxString &note, wxString &error_msg) const
+{
+    std::string state, message;
+    request("printer/objects/query?print_stats")
+        .timeout_connect(3)
+        .timeout_max(4)
+        .on_complete([&](std::string body, unsigned) {
+            try {
+                std::stringstream ss(body);
+                pt::ptree ptree;
+                pt::read_json(ss, ptree);
+                state   = ptree.get<std::string>("result.status.print_stats.state", "");
+                message = ptree.get<std::string>("result.status.print_stats.message", "");
+            } catch (const std::exception &ex) {
+                BOOST_LOG_TRIVIAL(warning) << boost::format("%1%: Could not parse print_stats: %2%") % get_name() % ex.what();
+            }
+        })
+        .on_error([&](std::string, std::string error, unsigned status) {
+            BOOST_LOG_TRIVIAL(warning) << boost::format("%1%: Could not read print_stats: %2%, HTTP %3%") % get_name() % error % status;
+        })
+        .perform_sync();
+    BOOST_LOG_TRIVIAL(info) << boost::format("%1%: No answer to the start of the print yet, state = %2%") % get_name() % (state.empty() ? "-" : state);
+
+    if (state == "error") {
+        error_msg = GUI::format_wxstr(_L("The file was sent, but the printer reports an error: %s"), message);
+        return false;
+    }
+    if (state == "preprinting")
+        note = _L("The job was sent. The printer is running its startup checks.");
+    else if (state == "printing" || state == "paused")
+        note = _L("The job was sent. The printer is printing.");
+    else
+        note = _L("The job was sent. The printer has not confirmed the start yet, it may still be running its startup checks.");
+    return true;
+}
+
+bool Moonraker::start_print(wxString &error_msg, const std::string &filename, const std::string &plateindex, bool &timed_out) const
 {
     //ORCA: A fallback start needs the same 1-based plateindex as the 3MF upload.
     //      `filename` is the item.path /server/files/upload returned (the storage-relative
@@ -203,6 +251,7 @@ bool Moonraker::start_print(wxString &error_msg, const std::string &filename, co
             BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error starting print at %2%: %3%, HTTP %4%, body: `%5%`")
                 % name % url % error % status % body;
             res = false;
+            timed_out = status == 504;
             error_msg = format_error(body, error, status);
         })
 #ifdef WIN32
@@ -245,6 +294,10 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
     bool result = true;
     std::string uploaded_path;
     bool moonraker_started_print = false;
+    bool file_sent = false;
+    //ORCA: some firmware runs its startup checks before it answers, which takes longer than a proxy in front of it waits.
+    //      The request must not be sent again then, the print could start twice.
+    bool start_timed_out = false;
 
     //ORCA: gcode inside a .gcode.3mf is index-coded (Metadata/plate_<N>.gcode), so the upload names the
     //      plate via a 1-based `plateindex` (set only in the .3mf path, see Plater::send_gcode_legacy);
@@ -305,10 +358,14 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
         .on_error([&](std::string body, std::string error, unsigned status) {
             BOOST_LOG_TRIVIAL(error) << boost::format("%1%: Error uploading to %2%: %3%, HTTP %4%, body: `%5%`")
                 % name % url % error % status % body;
-            error_fn(format_error(body, error, status));
             result = false;
+            start_timed_out = want_start && file_sent &&
+                              (status == 504 || (status == 0 && error.find("Timeout was reached") != std::string::npos));
+            if (!start_timed_out)
+                error_fn(format_error(body, error, status));
         })
         .on_progress([&](Http::Progress progress, bool &cancel) {
+            file_sent = progress.ultotal > 0 && progress.ulnow >= progress.ultotal;
             progress_fn(std::move(progress), cancel);
             if (cancel) {
                 BOOST_LOG_TRIVIAL(info) << name << ": Upload canceled";
@@ -320,14 +377,26 @@ bool Moonraker::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Erro
 #endif
         .perform_sync();
 
+    const auto finish_unanswered = [&]() {
+        wxString note, error_msg;
+        if (!describe_unanswered_start(note, error_msg)) {
+            error_fn(std::move(error_msg));
+            return false;
+        }
+        info_fn(L"job_sent", std::move(note));
+        return true;
+    };
+
     if (!result)
-        return false;
+        return start_timed_out && finish_unanswered();
 
     // Fallback only when Moonraker neither started nor queued the print. If the
     // printer cannot start it, the error from this request is what the user sees.
     if (want_start && !uploaded_path.empty() && !moonraker_started_print) {
         wxString start_msg;
-        if (!start_print(start_msg, uploaded_path, plateindex)) {
+        if (!start_print(start_msg, uploaded_path, plateindex, start_timed_out)) {
+            if (start_timed_out)
+                return finish_unanswered();
             error_fn(std::move(start_msg));
             return false;
         }

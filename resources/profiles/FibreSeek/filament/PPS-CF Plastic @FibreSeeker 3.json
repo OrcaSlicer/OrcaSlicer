@@ -1,0 +1,45 @@
+{
+	"type": "filament",
+	"name": "PPS-CF Plastic @FibreSeeker 3",
+	"inherits": "fdm_filament_pps",
+	"from": "system",
+	"setting_id": "Q1br6vggW1LlYndg",
+	"filament_id": "OFCsYckT",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.4"
+	],
+	"filament_max_volumetric_speed": [
+		"4"
+	],
+	"filament_retraction_length": [
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40"
+	],
+	"filament_type": [
+		"PPS-CF"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_z_hop": [
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"320"
+	],
+	"nozzle_temperature_initial_layer": [
+		"320"
+	],
+	"nozzle_temperature_range_high": [
+		"340"
+	],
+	"nozzle_temperature_range_low": [
+		"300"
+	]
+}

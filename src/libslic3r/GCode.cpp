@@ -50,6 +50,7 @@
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "ShortestPath.hpp"
+#include "SlicingExtension.hpp"
 #include "SourceDateEpoch.hpp"
 #include "GCode/OrderingStrategies.hpp"
 #include "Print.hpp"
@@ -113,6 +114,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/beast/core/detail/base64.hpp>
 
+#include <boost/nowide/fstream.hpp>
 #include <boost/nowide/iostream.hpp>
 #include <boost/nowide/cstdio.hpp>
 #include <boost/nowide/cstdlib.hpp>
@@ -2954,6 +2956,45 @@ static void set_mass_locator(GCodeProcessor &processor, const Print &print)
     processor.set_mass_locator(std::move(locate), std::move(object_masses));
 }
 
+// Let the extension rewrite and check the finished file. The estimates and the preview were made from the file before that.
+void GCode::finish_with_slicing_extension(const SlicingExtension &extension, const Print &print, const std::string &path)
+{
+    try {
+        std::string input;
+        {
+            boost::nowide::ifstream file(path, std::ios::binary);
+            input.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            if (input.empty() || file.bad())
+                throw Slic3r::RuntimeError("Failed to read the temporary G-code file " + path);
+        }
+        std::vector<size_t>              new_lines;
+        SlicingExtensionGCodeState       state = this->slicing_extension_state();
+        state.statistics                       = &m_processor.result().print_statistics;
+        const std::optional<std::string> output = extension.finish_gcode(print, state, input, new_lines);
+        if (!output)
+            return;
+        {
+            boost::nowide::ofstream file(path, std::ios::binary | std::ios::trunc);
+            file.write(output->data(), std::streamsize(output->size()));
+            file.close();
+            if (!file)
+                throw Slic3r::RuntimeError("Failed to write the temporary G-code file " + path);
+        }
+        // The preview shows the text of the file next to the moves, which still count the lines of the input.
+        GCodeProcessorResult &processed = m_processor.result();
+        for (GCodeProcessorResult::MoveVertex &move : processed.moves)
+            if (move.gcode_id > 0 && move.gcode_id <= new_lines.size())
+                move.gcode_id = static_cast<unsigned int>(new_lines[move.gcode_id - 1]);
+        processed.lines_ends.clear();
+        for (size_t i = 0; i < output->size(); ++i)
+            if ((*output)[i] == '\n')
+                processed.lines_ends.push_back(i + 1);
+    } catch (...) {
+        boost::nowide::remove(path.c_str());
+        throw;
+    }
+}
+
 void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* result, ThumbnailsGeneratorCallback thumbnail_cb)
 {
     PROFILE_CLEAR();
@@ -3182,6 +3223,9 @@ void GCode::do_export(Print* print, const char* path, GCodeProcessorResult* resu
             m_processor.result().gcode_check_result.error_code |= (1 << 11); // printed weight over limit
         }
     }
+    if (const SlicingExtension *extension = find_slicing_extension(print->config().slicing_extension.value))
+        this->finish_with_slicing_extension(*extension, *print, path_tmp);
+
     if (result != nullptr) {
         *result = std::move(m_processor.extract_result());
         // set the filename to the correct value
@@ -4668,6 +4712,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     {
         // Set initial extruder only after custom start G-code.
         // Ugly hack: Do not set the initial extruder if the extruder is primed using the MMU priming towers at the edge of the print bed.
+        if (const SlicingExtension *extension = find_slicing_extension(print.config().slicing_extension.value))
+            file.write(extension->gcode_before_first_tool(print, this->slicing_extension_state()));
         file.write(this->set_extruder(initial_extruder_id, 0.));
 
         // IMEX parallel modes only: emit PA for all secondary active tools.
@@ -5456,9 +5502,9 @@ static auto cooled_layers(CoolingBuffer &cooling_buffer)
 }
 
 // Parses the G-code of the layers in parallel, then estimates their time in order, and last writes them and adds up the
-// masses of their extrusions in order.
+// masses of their extrusions in order. `reveal` is set if a slicing extension hid its G-code from the filters before.
 template<typename OutputStream>
-static auto layers_output(OutputStream &output_stream)
+static auto layers_output(OutputStream &output_stream, bool reveal)
 {
     using Parsed = GCodeReader::ParsedBuffer;
     using Masses = std::vector<GCodeProcessor::ExtrusionMass>;
@@ -5477,8 +5523,8 @@ static auto layers_output(OutputStream &output_stream)
     };
     auto spare = std::make_shared<SpareMemory>();
     return tbb::make_filter<std::string, Parsed>(slic3r_tbb_filtermode::parallel,
-               [spare](std::string gcode) {
-                   Parsed parsed(std::move(gcode));
+               [spare, reveal](std::string gcode) {
+                   Parsed parsed(reveal ? reveal_extension_gcode(std::move(gcode)) : std::move(gcode));
                    // A line adds up to three moves: its own, and one at each change of its actual speed.
                    spare->moves.prepare((spare->lines_ahead += parsed.lines_count()) * 3 / GCodeProcessorResult::MOVES_PER_BLOCK);
                    return parsed;
@@ -5564,7 +5610,7 @@ void GCode::process_layers(
             }
         );
     
-    const auto output = layers_output(output_stream);
+    const auto output = layers_output(output_stream, find_slicing_extension(print.config().slicing_extension.value) != nullptr);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
             [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -5653,7 +5699,7 @@ void GCode::process_layers(
         }
     );
     
-    const auto output = layers_output(output_stream);
+    const auto output = layers_output(output_stream, find_slicing_extension(print.config().slicing_extension.value) != nullptr);
 
     const auto fan_mover = tbb::make_filter<std::string, std::string>(slic3r_tbb_filtermode::serial_in_order,
         [&fan_mover = this->m_fan_mover, &config = this->config(), &writer = this->m_writer](std::string in)->std::string {
@@ -8658,9 +8704,45 @@ LayerResult GCode::process_layer(
         gcode += insert_timelapse_gcode();
     }
 
+    if (const SlicingExtension *extension = find_slicing_extension(print.config().slicing_extension.value))
+        gcode += hide_extension_gcode(
+            extension->layer_gcode(print, slicing_extension_layers(layers, single_object_instance_idx), this->slicing_extension_state()));
+
     result.gcode = std::move(gcode);
     result.cooling_buffer_flush = object_layer || raft_layer || last_layer;
     return result;
+}
+
+std::vector<SlicingExtensionLayer> GCode::slicing_extension_layers(const std::vector<LayerToPrint> &layers, size_t single_object_instance_idx) const
+{
+    const Vec2d plate_offset = m_writer.get_xy_offset().cast<double>();
+    std::vector<SlicingExtensionLayer> out;
+    for (const LayerToPrint &layer_to_print : layers) {
+        const Layer *layer = layer_to_print.object_layer;
+        if (layer == nullptr)
+            continue;
+        // Copies of an object share its layers.
+        const PrintInstances &instances = (layer_to_print.original_object != nullptr ? layer_to_print.original_object : layer->object())->instances();
+        SlicingExtensionLayer extension_layer{layer, {}};
+        for (size_t instance = 0; instance < instances.size(); ++instance)
+            if (single_object_instance_idx == size_t(-1) || instance == single_object_instance_idx)
+                extension_layer.shifts.emplace_back(unscale(instances[instance].shift) - plate_offset);
+        out.push_back(std::move(extension_layer));
+    }
+    return out;
+}
+
+SlicingExtensionGCodeState GCode::slicing_extension_state() const
+{
+    SlicingExtensionGCodeState state{m_config};
+    state.plate_offset          = m_writer.get_xy_offset().cast<double>();
+    state.position              = m_writer.get_position() - to_3d(state.plate_offset, 0.);
+    state.selects_tools         = m_writer.multiple_extruders;
+    state.filament_config_index = [this](int filament_id) { return this->get_filament_config_index(filament_id); };
+    state.role                  = m_last_processor_extrusion_role;
+    state.width                 = m_last_width;
+    state.height                = m_last_height;
+    return state;
 }
 
 void GCode::apply_print_config(const PrintConfig &print_config)

@@ -27,6 +27,7 @@
 #include "Support/TreeSupport.hpp"
 #include "Surface.hpp"
 #include "Slicing.hpp"
+#include "SlicingExtension.hpp"
 #include "Tesselate.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "Utils.hpp"
@@ -640,6 +641,16 @@ void PrintObject::make_perimeters()
     );
     m_print->throw_if_canceled();
     BOOST_LOG_TRIVIAL(debug) << "Generating perimeters in parallel - end";
+
+    if (const SlicingExtension *extension = find_slicing_extension(m_print->config().slicing_extension.value)) {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_layers.size()), [this, extension](const tbb::blocked_range<size_t> &range) {
+            for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
+                m_print->throw_if_canceled();
+                extension->after_perimeters(*m_layers[layer_idx]);
+            }
+        });
+        m_print->throw_if_canceled();
+    }
 
     this->set_done(posPerimeters);
 }
@@ -1549,6 +1560,9 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "inner_wall_line_width"
             // Overhanging walls are as wide as the bridge lines.
             || opt_key == "bridge_line_width"
+            || opt_key == "fiber_perimeters"
+            || opt_key == "fiber_line_width"
+            || opt_key == "fiber_corner_radius"
             || opt_key == "infill_wall_overlap"
             || opt_key == "top_bottom_infill_wall_overlap"
             || opt_key == "seam_gap"
@@ -1895,6 +1909,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_totally_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "fiber_speed"
+            || opt_key == "fiber_corner_speed"
             || opt_key == "wave_bridge_speed"
             || opt_key == "support_interface_volumetric_flow"
             || opt_key == "bridge_volumetric_flow"

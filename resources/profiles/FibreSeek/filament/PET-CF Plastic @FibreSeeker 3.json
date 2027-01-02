@@ -1,0 +1,85 @@
+{
+	"type": "filament",
+	"name": "PET-CF Plastic @FibreSeeker 3",
+	"inherits": "Generic PETG @System",
+	"from": "system",
+	"setting_id": "yzHUsfgTrsPpZrVV",
+	"filament_id": "OFlGnloF",
+	"instantiation": "true",
+	"compatible_printers": [
+		"FibreSeeker 3 (0.4 nozzle)"
+	],
+	"filament_density": [
+		"1.29"
+	],
+	"filament_max_volumetric_speed": [
+		"8",
+		"8",
+		"8",
+		"8",
+		"8",
+		"8"
+	],
+	"filament_retraction_length": [
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8",
+		"0.8"
+	],
+	"filament_retraction_speed": [
+		"40",
+		"40",
+		"40",
+		"40",
+		"40",
+		"40"
+	],
+	"filament_type": [
+		"PET-CF"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_z_hop": [
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4",
+		"0.4"
+	],
+	"nozzle_temperature": [
+		"310",
+		"310",
+		"310",
+		"310",
+		"310",
+		"310"
+	],
+	"nozzle_temperature_initial_layer": [
+		"310",
+		"310",
+		"310",
+		"310",
+		"310",
+		"310"
+	],
+	"nozzle_temperature_range_high": [
+		"330",
+		"330",
+		"330",
+		"330",
+		"330",
+		"330"
+	],
+	"nozzle_temperature_range_low": [
+		"290",
+		"290",
+		"290",
+		"290",
+		"290",
+		"290"
+	]
+}

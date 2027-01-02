@@ -3,11 +3,14 @@
 #include "Http.hpp"
 #include "I18N.hpp"
 #include "PrinterWebView.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Widgets/WebView.hpp"
+#include "slic3r/Utils/Moonraker.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "libslic3r/Preset.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <cstdint>
 #include "libslic3r/Config.hpp"
@@ -18,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 #include <wx/filedlg.h>
 #include <wx/string.h>
 #include <wx/webview.h>
@@ -312,6 +316,94 @@ private:
     std::thread       upload_thread;
 };
 
+// Carries the requests of the device page of the FibreSeeker 3 (resources/web/fibreseek) to the printer. The page is a
+// local file, which Moonraker's cross-origin rules shut out; requests sent from here need no change on the printer, and
+// the API key stays out of the page.
+class FibreSeekPrinterWebViewHandler final : public PrinterWebViewHandler {
+public:
+    // The printer is fixed here: the page shows this one until it is loaded again, whatever preset is selected meanwhile.
+    FibreSeekPrinterWebViewHandler(PrinterWebView& owner, DynamicPrintConfig& config)
+        : PrinterWebViewHandler(owner)
+        , m_host(&config)
+        , m_webui(from_u8(PrintHost::get_print_host_webui(&config)))
+        , m_page(owner.url())
+    {
+    }
+
+    ~FibreSeekPrinterWebViewHandler() override { *m_alive = false; }
+
+    void on_script_message(wxWebViewEvent &evt) override
+    {
+        // Only the bundled page may command the printer.
+        if (browser() == nullptr || browser()->GetCurrentURL().BeforeFirst('?') != m_page.BeforeFirst('?'))
+            return;
+
+        const json root = json::parse(evt.GetString().utf8_string(), nullptr, false);
+        if (!root.is_object())
+            return;
+
+        const std::string method = json_string(root, "method");
+        if (method == "advanced") {
+            // Out of the web view's callback: opening a window on its stack can crash GTK and macOS.
+            wxGetApp().CallAfter([url = m_webui, apikey = from_u8(m_host.get_apikey())] { open_printer_web_window(url, apikey); });
+        } else if (method == "request" && root.contains("id") && root["id"].is_number_integer()) {
+            const auto body = root.find("body");
+            const bool post = json_string(root, "verb") == "POST";
+            request(root["id"].get<int64_t>(), json_string(root, "path"),
+                    !post ? std::string() : body != root.end() && body->is_object() ? dump_json(*body) : "{}");
+        }
+    }
+
+private:
+    static bool is_allowed(const std::string& path, bool post)
+    {
+        static const std::vector<std::string> queries  = {"printer/objects/query?", "server/files/", "server/webcams/list"};
+        static const std::vector<std::string> commands = {"printer/print/start", "printer/print/pause", "printer/print/resume",
+                                                          "printer/print/cancel", "printer/gcode/script", "printer/emergency_stop"};
+        if (post)
+            return std::find(commands.begin(), commands.end(), path) != commands.end();
+        return std::any_of(queries.begin(), queries.end(), [&path](const std::string& query) { return path.rfind(query, 0) == 0; });
+    }
+
+    void request(int64_t id, const std::string& path, const std::string& body)
+    {
+        const bool post = !body.empty();
+        if (!is_allowed(path, post)) {
+            reply(id, 0, {}, "Request not allowed: " + path);
+            return;
+        }
+        auto send_reply = [this, alive = m_alive, id](std::string body, std::string error, unsigned status) {
+            wxGetApp().CallAfter([this, alive, id, body = std::move(body), error = std::move(error), status] {
+                if (*alive)
+                    reply(id, status, body, error);
+            });
+        };
+        auto http = m_host.request(path, body);
+        // Moonraker answers a command when the printer has carried it out, which takes minutes for homing or loading.
+        http.timeout_connect(5)
+            .timeout_max(post ? 3600 : 15)
+            .on_complete([send_reply](std::string body, unsigned status) { send_reply(std::move(body), {}, status); })
+            .on_error([send_reply](std::string body, std::string error, unsigned status) {
+                send_reply(std::move(body), std::move(error), status);
+            })
+            // A command that is on its way is not taken back when the page goes.
+            .on_progress([post, alive = m_alive](Http::Progress, bool& cancel) { cancel = !post && !*alive; })
+            .perform();
+    }
+
+    void reply(int64_t id, unsigned status, const std::string& body, const std::string& error)
+    {
+        const json message = {{"id", id}, {"status", status}, {"body", body}, {"error", error}};
+        WebView::RunScript(browser(), wxString::FromUTF8("window.FibreSeekReply && FibreSeekReply(" + dump_json(message) + ");"));
+    }
+
+    const Moonraker m_host;
+    const wxString  m_webui;
+    const wxString  m_page;
+    // False once the handler is gone: answers arrive on other threads.
+    const std::shared_ptr<std::atomic<bool>> m_alive{std::make_shared<std::atomic<bool>>(true)};
+};
+
 } // namespace
 
 std::unique_ptr<PrinterWebViewHandler> create_printer_webview_handler(PrinterWebView& owner)
@@ -324,6 +416,12 @@ std::unique_ptr<PrinterWebViewHandler> create_printer_webview_handler(PrinterWeb
     {
         case PrintHostType::htElegooLink:
             return std::make_unique<ElegooPrinterWebViewHandler>(owner);
+        case PrintHostType::htMoonraker:
+            if (const wxString page = bundled_device_page(*cfg); !page.empty() && owner.url() == page) {
+                DynamicPrintConfig config = with_connected_host(*cfg);
+                return std::make_unique<FibreSeekPrinterWebViewHandler>(owner, config);
+            }
+            return nullptr;
         default:
             return nullptr;
     }

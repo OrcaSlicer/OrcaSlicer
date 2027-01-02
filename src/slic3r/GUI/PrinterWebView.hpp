@@ -37,6 +37,13 @@ namespace GUI {
 
 class PrinterWebViewHandler;
 
+// The settings with the address of the connected printer if they have no print host of their own, as those of a system preset.
+DynamicPrintConfig with_connected_host(DynamicPrintConfig config);
+// The URL of the device page bundled for the printer of `preset`, which the Device tab shows in place of the printer's
+// own web page. Empty for a printer without one, or without an address the page could talk to.
+wxString bundled_device_page(const DynamicPrintConfig& preset);
+// Shows the printer's own web page in a window of its own, reusing the window that is open.
+void open_printer_web_window(const wxString& url, const wxString& apikey);
 
 class PrinterWebView : public wxPanel, public LazyInstance<PrinterWebView> {
 public:
@@ -53,6 +60,8 @@ public:
     void OnNewWindow(wxWebViewEvent& evt);
     void OnScriptMessage(wxWebViewEvent& evt);
     void reload();
+    // The page last requested with load_url().
+    const wxString& url() const { return m_url; }
     // Keeps the page's current zoom in the app config, to apply to the pages loaded later.
     void save_zoom();
     void update_mode();

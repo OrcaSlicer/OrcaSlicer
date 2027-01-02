@@ -26,6 +26,7 @@ class Http;
 //   POST /server/files/upload (multipart)  -- upload gcode (form fields: file, root, print,
 //                                             plateindex)
 //   POST /printer/print/start (json)       -- filename and optional 1-based plateindex for 3MF
+//   GET  /printer/objects/query?print_stats -- one look at the print after a start that a proxy gave up waiting for
 //
 // Auth: Send X-Api-Key when `printhost_apikey` is non-empty. Without a key,
 // requests rely on Moonraker's `[authorization] trusted_clients`; `force_logins`
@@ -50,6 +51,10 @@ public:
     bool get_storage(wxArrayString &storage_path, wxArrayString &storage_name) const override;
     const std::string& get_apikey() const { return m_apikey; }
     const std::string& get_cafile() const { return m_cafile; }
+    // The URL of `path` (no leading slash) on this host.
+    std::string url(const std::string &path) const { return make_url(path); }
+    // A request to `path` with this host's credentials, a POST if there is a JSON body to send.
+    Http request(const std::string &path, const std::string &json_body = {}) const;
 
 protected:
     std::string m_host;
@@ -59,7 +64,10 @@ protected:
 
     void set_auth(Http &http) const;
     std::string make_url(const std::string &path) const;
-    bool start_print(wxString &error_msg, const std::string &filename, const std::string &plateindex) const;
+    // `timed_out` is set if a proxy gave up waiting for the answer, so that the printer may have started the print.
+    bool start_print(wxString &error_msg, const std::string &filename, const std::string &plateindex, bool &timed_out) const;
+    // After such a start: what to tell the user, or an error if the printer reports one. Takes a few seconds at most.
+    bool describe_unanswered_start(wxString &note, wxString &error_msg) const;
 };
 
 }

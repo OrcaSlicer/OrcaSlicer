@@ -2793,6 +2793,7 @@ void GCodeProcessorResult::reset() {
     body_masses.clear();
     support_masses.clear();
     has_overhang_metadata = false;
+    fiber_length = 0.f;
     clear_and_shrink(lines_ends);
     printable_area = Pointfs();
     //BBS: add bed exclude area
@@ -2958,6 +2959,9 @@ void GCodeProcessor::register_commands()
         {"M107", [this](const GCodeReader::GCodeLine& line) { process_M107(line); }}, // Disable fan
         {"M108", [this](const GCodeReader::GCodeLine& line) { process_M108(line); }}, // Set tool (Sailfish)
         {"M109", [this](const GCodeReader::GCodeLine& line) { process_M109(line); }}, // Set extruder temperature and wait
+
+        {"M1001", [this](const GCodeReader::GCodeLine& line) { process_fiber_strand_begin(line); }}, // Start of a strand of continuous fiber
+        {"M1002", [this](const GCodeReader::GCodeLine& line) { process_fiber_strand_end(); }}, // End of the strand
 
         {"M132", [this](const GCodeReader::GCodeLine& line) { process_M132(line); }}, // Recall stored home offsets
         {"M135", [this](const GCodeReader::GCodeLine& line) { process_M135(line); }}, // Set tool (MakerWare)
@@ -3921,6 +3925,8 @@ void GCodeProcessor::reset()
     m_open_overhang_line_profile = 0;
 
     m_extrusion_role = erNone;
+    m_in_fiber_strand = false;
+    m_role_before_fiber = erNone;
 
     m_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_last_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
@@ -5001,6 +5007,11 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         ++m_layer_id;
         return;
     }
+    // Files for the FibreSeeker 3 have "; LAYER:<number> [<height>]" instead.
+    if (producers_enabled && boost::starts_with(comment, " LAYER:") && boost::ends_with(comment, "]")) {
+        ++m_layer_id;
+        return;
+    }
 }
 
 bool GCodeProcessor::process_producers_tags(const std::string_view comment)
@@ -5523,6 +5534,18 @@ void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::o
     if (line.has_y()) g1_axes[Y] = (double)line.y();
     if (line.has_z()) g1_axes[Z] = (double)line.z();
     if (line.has_e()) g1_axes[E] = (double)line.e();
+    if (m_in_fiber_strand && !line.has_e()) {
+        // The composite head feeds fiber with U and the matrix filament around it with V. Both are always relative.
+        float value = 0.f;
+        if (line.has_value('U', value))
+            m_result.fiber_length += value;
+        if (line.has_value('V', value))
+            g1_axes[E] = m_e_local_positioning_type == EPositioningType::Relative || m_global_positioning_type == EPositioningType::Relative ?
+                value : m_start_position[E] - m_origin[E] + value;
+        else if (line.has_value('U', value) && !line.has_x() && !line.has_y() && !line.has_z() && line.has_f() && line.f() > 0.f)
+            // Only fiber is fed.
+            simulate_st_synchronize(value / (line.f() * MMMIN_TO_MMSEC));
+    }
     std::optional<double> g1_feedrate = std::nullopt;
     if (line.has_f()) g1_feedrate = (double)line.f();
     if (m_flavor == gcfKlipper) {
@@ -7122,6 +7145,26 @@ void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, 
 void GCodeProcessor::process_VM104(const GCodeReader::GCodeLine& line)
 {
     process_M104(line);
+}
+
+// Files of other slicers for these printers have no role tags, so the strand itself sets the role.
+void GCodeProcessor::process_fiber_strand_begin(const GCodeReader::GCodeLine& line)
+{
+    // The length of the strand tells the command from others with this number.
+    float length = 0.f;
+    if (m_in_fiber_strand || !line.has_value('L', length))
+        return;
+    m_in_fiber_strand   = true;
+    m_role_before_fiber = m_extrusion_role;
+    set_extrusion_role(erFiberPerimeter);
+}
+
+void GCodeProcessor::process_fiber_strand_end()
+{
+    if (!m_in_fiber_strand)
+        return;
+    m_in_fiber_strand = false;
+    set_extrusion_role(m_role_before_fiber);
 }
 
 void GCodeProcessor::process_M106(const GCodeReader::GCodeLine& line)

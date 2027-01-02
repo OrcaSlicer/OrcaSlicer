@@ -4,10 +4,16 @@
 #include "I18N.hpp"
 
 #include "slic3r/GUI/PrinterWebView.hpp"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/MainFrame.hpp"
 #include <slic3r/GUI/Widgets/WebView.hpp>
 #include <slic3r/GUI/Widgets/WebViewHostDialog.hpp>
+#include "slic3r/Utils/Http.hpp"
+#include "slic3r/Utils/Moonraker.hpp"
+#include "slic3r/Utils/PrintHost.hpp"
 
 #include "libslic3r_version.h"
 #include <libslic3r/PrintConfig.hpp>
@@ -24,6 +30,7 @@
 #include <nlohmann/json.hpp>
 
 #include <wx/event.h>
+#include <wx/frame.h>
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <wx/log.h>
@@ -31,6 +38,7 @@
 #include <wx/string.h>
 #include <wx/toolbar.h>
 #include <wx/utils.h>
+#include <wx/weakref.h>
 #include <wx/webview.h>
 
 #include <algorithm>
@@ -192,6 +200,56 @@ static void add_page_strings(wxWebView *webView)
     // limited to Orca's own local pages.
     webView->AddUserScript(wxString::FromUTF8(
         "if(location.protocol==='file:'){" + WebViewHostDialog::theme_user_script() + "}"));
+}
+
+DynamicPrintConfig with_connected_host(DynamicPrintConfig config)
+{
+    DeviceManager* devices = wxGetApp().getDeviceManager();
+    if (devices == nullptr || !config.opt_string("print_host").empty())
+        return config;
+    const std::string agent_id = devices->get_current_printer_agent_id();
+    MachineObject*    machine  = devices->get_selected_machine();
+    // The selection can still be that of the printer used before.
+    if (machine == nullptr || machine->printer_agent_id != agent_id) {
+        const auto machines = devices->get_my_machine_list(agent_id);
+        machine             = machines.size() == 1 ? machines.begin()->second : nullptr;
+    }
+    if (machine != nullptr && !machine->get_dev_ip().empty())
+        config.set_key_value("print_host", new ConfigOptionString(machine->get_web_ui_host()));
+    return config;
+}
+
+wxString bundled_device_page(const DynamicPrintConfig& preset)
+{
+    const auto* extension = preset.option<ConfigOptionString>("slicing_extension");
+    const auto* host_type = preset.option<ConfigOptionEnum<PrintHostType>>("host_type");
+    if (extension == nullptr || extension->value != "fibreseek" || host_type == nullptr || host_type->value != htMoonraker)
+        return {};
+    DynamicPrintConfig config = with_connected_host(preset);
+    if (config.opt_string("print_host").empty())
+        return {};
+    // The addresses are part of the URL so that another printer's page is loaded afresh.
+    const std::string query = "?api=" + Http::url_encode(Moonraker(&config).url("")) +
+                              "&web=" + Http::url_encode(PrintHost::get_print_host_webui(&config));
+    return file_url_from_path(boost::filesystem::path(resources_dir()) / "web/fibreseek/index.html") + from_u8(query);
+}
+
+void open_printer_web_window(const wxString& url, const wxString& apikey)
+{
+    static wxWeakRef<wxFrame> s_frame;
+    static PrinterWebView*    s_view = nullptr; // a child of s_frame
+    if (!s_frame) {
+        s_frame = new wxFrame(wxGetApp().mainframe, wxID_ANY, _L("Printer web interface"));
+        s_frame->SetSize(s_frame->FromDIP(wxSize(1280, 860)));
+        s_frame->CentreOnParent();
+        s_view = new PrinterWebView(s_frame);
+    }
+    s_frame->Show();
+    if (s_frame->IsIconized())
+        s_frame->Iconize(false);
+    s_frame->Raise();
+    wxString page = url;
+    s_view->load_url(page, apikey);
 }
 
 PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)

@@ -12,6 +12,7 @@ add_executable(${_TEST_NAME}_tests
 	test_extrusion_processor.cpp
 	test_exclusion_volumes.cpp
 	test_fan_mover.cpp
+	test_fibreseek.cpp
 	test_fill.cpp
 	test_filament_grouping.cpp
 	test_flow.cpp
@@ -40,6 +41,7 @@ add_executable(${_TEST_NAME}_tests
 	test_mixed_filament.cpp
 	test_seam_placer.cpp
 	test_skirt_brim.cpp
+	test_slicing_extension.cpp
 	test_slicing_pipeline_hook.cpp
 	test_spiral_vase.cpp
 	test_support_material.cpp

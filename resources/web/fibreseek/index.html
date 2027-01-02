@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FibreSeeker 3</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <span id="state-dot" class="dot"></span>
+  <strong id="state-text">Connecting…</strong>
+  <span id="door" class="chip" hidden></span>
+  <span class="grow"></span>
+  <button id="estop" class="danger-outline" title="Stops the printer at once and shuts Klipper down">Emergency stop</button>
+  <button id="advanced" title="Opens the printer's full web dashboard in its own window">Advanced ↗</button>
+</header>
+<div id="banner" hidden></div>
+
+<main>
+  <section id="left">
+    <div id="camera" class="card">
+      <img id="cam-a" alt=""><img id="cam-b" alt="">
+      <div id="cam-off">Camera: waiting for a picture</div>
+      <span id="cam-paused" hidden>❚❚ Paused</span>
+      <div class="overlay">
+        <button id="cam-pause" aria-pressed="false" title="Stops and starts the camera picture only, not the print">Pause camera</button>
+        <button id="light" aria-pressed="false">Light</button>
+      </div>
+    </div>
+    <div id="job" class="card">
+      <img id="job-thumb" alt="" hidden>
+      <div id="job-main">
+        <div id="job-title"><strong id="job-name">No print running</strong><span id="job-percent"></span></div>
+        <div id="job-bar"><i></i></div>
+        <div id="job-facts"></div>
+      </div>
+      <div id="job-buttons">
+        <button id="pause">Pause</button>
+        <button id="resume" class="primary">Resume</button>
+        <button id="cancel" class="danger">Cancel</button>
+        <button id="choose" class="primary">Choose a file</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="right">
+    <nav role="tablist">
+      <button role="tab" id="tab-control" aria-selected="true">Control</button>
+      <button role="tab" id="tab-files" aria-selected="false">Files</button>
+    </nav>
+
+    <div id="control">
+      <div class="card">
+        <h2>Temperature</h2>
+        <div id="heaters"></div>
+      </div>
+      <div class="card">
+        <h2>Movement <small id="position"></small></h2>
+        <div id="motion">
+          <div id="pad">
+            <button data-jog="Y+" class="up" title="Y+">▲</button>
+            <button data-jog="X-" class="lt" title="X−">◀</button>
+            <button id="home" title="Home all axes">Home</button>
+            <button data-jog="X+" class="rt" title="X+">▶</button>
+            <button data-jog="Y-" class="dn" title="Y−">▼</button>
+          </div>
+          <div id="zpad">
+            <button data-jog="Z-">Bed up</button>
+            <button data-jog="Z+">Bed down</button>
+          </div>
+          <div id="motion-side">
+            <div class="label">Step (mm)</div>
+            <div id="steps" class="segment"><button data-step="0.1">0.1</button><button data-step="1">1</button><button data-step="10">10</button><button data-step="50">50</button></div>
+            <div class="label">Active head</div>
+            <div id="tools" class="segment"><button data-tool="T0">Composite</button><button data-tool="T1">Plastic</button></div>
+          </div>
+        </div>
+        <p id="motion-note" class="note"></p>
+      </div>
+      <div class="card">
+        <h2>Filament and fibre</h2>
+        <div id="feeds"></div>
+        <div id="feed-step" hidden></div>
+      </div>
+      <div class="card">
+        <h2>Fans</h2>
+        <div id="fans"></div>
+      </div>
+    </div>
+
+    <div id="files" class="card" hidden>
+      <h2><button id="folder-up" hidden>‹ Back</button><span id="folder">Files on the printer</span><span class="grow"></span><button id="refresh">Refresh</button></h2>
+      <div id="file-list"></div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dialog"><form method="dialog">
+  <h3 id="dialog-title"></h3>
+  <div id="dialog-body"></div>
+  <div class="actions"><button value="no" id="dialog-no">Go back</button><button value="yes" id="dialog-yes"></button></div>
+</form></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="device.js"></script>
+</body>
+</html>

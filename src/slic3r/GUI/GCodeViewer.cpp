@@ -464,6 +464,7 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     case libvgcode::EGCodeExtrusionRole::Brim:                     { return _u8L("Brim"); }
     case libvgcode::EGCodeExtrusionRole::SupportTransition:        { return _u8L("Support transition"); }
     case libvgcode::EGCodeExtrusionRole::Mixed:                    { return _u8L("Mixed"); }
+    case libvgcode::EGCodeExtrusionRole::FiberPerimeter:           { return _u8L("Fiber wall"); }
     default:                                                       { return _u8L("Unknown"); }
     }
 }
@@ -2018,7 +2019,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             libvgcode::EGCodeExtrusionRole::WipeTower,
             // ORCA
             libvgcode::EGCodeExtrusionRole::BottomSurface, libvgcode::EGCodeExtrusionRole::InternalBridgeInfill, libvgcode::EGCodeExtrusionRole::Brim,
-            libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed
+            libvgcode::EGCodeExtrusionRole::SupportTransition, libvgcode::EGCodeExtrusionRole::Mixed,
+            libvgcode::EGCodeExtrusionRole::FiberPerimeter
             });
     m_paths_bounding_box = BoundingBoxf3(libvgcode::convert(bbox[0]).cast<double>(), libvgcode::convert(bbox[1]).cast<double>());
     m_max_bounding_box = m_paths_bounding_box;
@@ -2046,6 +2048,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // Orca: Rebuild the selector from parsed metadata instead of the live preset, which may have
     // changed since this G-code was generated or may not describe an imported file.
     m_has_overhang_metadata = gcode_result.has_overhang_metadata;
+    m_fiber_length = gcode_result.fiber_length;
     update_by_mode(mode);
     m_move_type_counts.fill(0);
     for (auto& move_type_times : m_move_type_times)
@@ -2285,6 +2288,7 @@ void GCodeViewer::reset()
     m_gcode_result = nullptr;
     m_has_overhang_metadata = false;
     m_layer_print_zs.clear();
+    m_fiber_length = 0.f;
     //BBS: add only gcode mode
     m_only_gcode_in_preview = false;
 
@@ -6357,6 +6361,15 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         imgui.text(_u8L("Tool changes") + ":");
         ImGui::SameLine();
         imgui.text(format_compact_count(m_print_statistics.total_extruder_changes));
+
+        if (m_fiber_length > 0.f) {
+            ImGui::Dummy({ window_padding, window_padding });
+            ImGui::SameLine();
+            imgui.text(_u8L("Continuous fiber") + ":");
+            ImGui::SameLine();
+            ::sprintf(buf, imperial_units ? "%.2f in" : "%.2f m", m_fiber_length * (imperial_units ? 1.0 / GizmoObjectManipulation::in_to_mm : 0.001));
+            imgui.text(buf);
+        }
 
         //BBS display cost
         ImGui::Dummy({ window_padding, window_padding });

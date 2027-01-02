@@ -4971,6 +4971,8 @@ void MainFrame::load_printer_url()
 
 void MainFrame::set_printer_url(wxString url, wxString apikey)
 {
+    if (const wxString page = bundled_device_page(wxGetApp().preset_bundle->printers.get_edited_preset().config); !page.empty())
+        url = page;
     m_printer_url = std::move(url);
     m_printer_api_key = std::move(apikey);
     if (PrinterWebView* view = PrinterWebView::if_built())

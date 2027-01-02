@@ -6578,39 +6578,43 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
             wxGetApp().plater()->is_same_printer_for_connected_and_selected(/*popup_warning=*/true);
         return refusal;
     }
-    wxGetApp().plater()->update_all_plate_thumbnails(true);//preview thumbnail for sync_dlg
-    SyncAmsInfoDialog::SyncInfo temp_info;
-    temp_info.use_dialog_pos = false;
-    temp_info.cancel_text_to_later = is_from_big_sync_btn;
-    if (m_sync_dlg == nullptr) {
-        m_sync_dlg = new SyncAmsInfoDialog(this, temp_info);
-    } else {
-        m_sync_dlg->set_info(temp_info);
-    }
-    int dlg_res{(int) wxID_CANCEL};
-    if (m_sync_dlg->is_need_show()) {
-        m_sync_dlg->deal_only_exist_ext_spool(obj);
-        if (m_sync_dlg->is_dirty_filament()) {
-            wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(wxGetApp().preset_bundle->filament_presets[0], false, "", false, true);
-            wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
-            update_dynamic_filament_list();
-        }
-        m_sync_dlg->set_check_dirty_fialment(false);
-        dlg_res = m_sync_dlg->ShowModal();
-    } else {
-        dlg_res =(int) wxID_YES;
-    }
-    if (dlg_res == wxID_CANCEL)
-        return std::nullopt;
-    auto sync_result = m_sync_dlg->get_result();
-    if (!sync_result.is_same_printer) {
-        BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "check error: sync_result.is_same_printer value is false";
-        return std::nullopt;
-    }
+    NetworkAgent      *agent = devices->get_agent();
     Ops::AmsSyncChoice choice;
-    choice.direct_sync        = sync_result.direct_sync;
-    choice.sync_maps          = sync_result.sync_maps;
-    choice.every_slot_changed = dlg_res == wxID_YES;
+    // Without a mapping to choose, the dialog has nothing to ask.
+    if (agent == nullptr || !agent->filament_slots_are_toolheads()) {
+        wxGetApp().plater()->update_all_plate_thumbnails(true);//preview thumbnail for sync_dlg
+        SyncAmsInfoDialog::SyncInfo temp_info;
+        temp_info.use_dialog_pos = false;
+        temp_info.cancel_text_to_later = is_from_big_sync_btn;
+        if (m_sync_dlg == nullptr) {
+            m_sync_dlg = new SyncAmsInfoDialog(this, temp_info);
+        } else {
+            m_sync_dlg->set_info(temp_info);
+        }
+        int dlg_res{(int) wxID_CANCEL};
+        if (m_sync_dlg->is_need_show()) {
+            m_sync_dlg->deal_only_exist_ext_spool(obj);
+            if (m_sync_dlg->is_dirty_filament()) {
+                wxGetApp().get_tab(Preset::TYPE_FILAMENT)->select_preset(wxGetApp().preset_bundle->filament_presets[0], false, "", false, true);
+                wxGetApp().preset_bundle->export_selections(*wxGetApp().app_config);
+                update_dynamic_filament_list();
+            }
+            m_sync_dlg->set_check_dirty_fialment(false);
+            dlg_res = m_sync_dlg->ShowModal();
+        } else {
+            dlg_res =(int) wxID_YES;
+        }
+        if (dlg_res == wxID_CANCEL)
+            return std::nullopt;
+        auto sync_result = m_sync_dlg->get_result();
+        if (!sync_result.is_same_printer) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "check error: sync_result.is_same_printer value is false";
+            return std::nullopt;
+        }
+        choice.direct_sync        = sync_result.direct_sync;
+        choice.sync_maps          = sync_result.sync_maps;
+        choice.every_slot_changed = dlg_res == wxID_YES;
+    }
     choice.unknowns_found     = [this](const wxString &detail) {
         MessageDialog dlg(this,
             _L("There are some unknown or incompatible filaments mapped to a generic preset.\nPlease update Orca Slicer or restart "
@@ -6629,6 +6633,10 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "begin pop_finsish_sync_ams_dialog";
     pop_finsish_sync_ams_dialog();
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "finish pop_finsish_sync_ams_dialog";
+    if (agent != nullptr)
+        if (const std::string note = agent->filament_sync_note(); !note.empty())
+            p->plater->get_notification_manager()->push_notification(NotificationType::CustomNotification,
+                                                                     NotificationManager::NotificationLevel::RegularNotificationLevel, note);
     return std::nullopt;
 }
 
@@ -21159,6 +21167,16 @@ void Plater::send_gcode_legacy(int plate_idx, Export3mfProgressFn proFn)
         const auto* ff_code_opt         = physical_printer_config->option<ConfigOptionString>("printhost_apikey");
         const bool flashforge_local_api = host_type == htFlashforge && ff_serial_opt != nullptr && !ff_serial_opt->value.empty() &&
                                           ff_code_opt != nullptr && !ff_code_opt->value.empty();
+
+        // "Print" starts the print on a FibreSeek printer, with no upload dialog in between.
+        if (host_type == htMoonraker && !use_3mf &&
+            preset_bundle->printers.get_edited_preset().config.opt_string("slicing_extension") == "fibreseek") {
+            upload_job.switch_to_device_tab    = true;
+            upload_job.upload_data.upload_path = default_output_file.filename();
+            upload_job.upload_data.post_action = PrintHostPostUploadAction::StartPrint;
+            p->export_gcode(fs::path(), false, std::move(upload_job));
+            return;
+        }
 
         std::unique_ptr<PrintHostSendDialog> pDlg;
         if (host_type == htElegooLink) {
