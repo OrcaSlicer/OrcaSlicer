@@ -375,7 +375,7 @@ wxString C3DPrinterOS::get_test_ok_msg() const
 
 wxString C3DPrinterOS::get_test_failed_msg(wxString &msg) const 
 {
-    return GUI::format_wxstr("%s: %s\n\n", _L("Error session check"), msg);
+    return GUI::format_wxstr("%s: %s\n\n", _L("Session check error"), msg);
 }
 
 bool C3DPrinterOS::upload(

@@ -6,6 +6,7 @@
 #include "wxExtensions.hpp"
 #include "GUI_Utils.hpp"
 #include "DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "wx/clrpicker.h"
 #include "wx/colourdata.h"
 #include "Widgets/RadioBox.hpp"
@@ -19,6 +20,7 @@
 #include <wx/anybutton.h>
 #include <wx/colour.h>
 #include <cstddef>
+#include <optional>
 #include <vector>
 #include <wx/checklst.h>
 #include <wx/gdicmn.h>
@@ -188,6 +190,9 @@ protected:
     void on_select_close(wxCommandEvent &event);
     void on_clr_picker(wxMouseEvent &event);
     bool is_virtual_tray();
+    // the hotend this slot feeds on a direct-connected rack, empty on other printers
+    std::optional<DevNozzle> slot_nozzle() const;
+    std::string nozzle_diameter_str() const;
     void update_widgets();
     void rebuild_filament_dropdown_items(const std::string& selected_filament_id);
     void update_favorite_stars();

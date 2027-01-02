@@ -80,14 +80,15 @@ public:
     };
     // Depth of the Type1 purge stack at the given width (also the rectangle-wall depth): each
     // purge is whole lines at the block infill gap, one block per adhesiveness category sized by
-    // its worst layer, stacked behind one perimeter width.
-    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float configured_line_width = 0.f);
+    // its worst layer, stacked behind one perimeter width. With change_to_first a layer purges into its
+    // first filament too, as under cyclic ordering.
+    static float estimate_tower_blocks_depth(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float configured_line_width = 0.f, bool change_to_first = false);
     // Side of the square bounding a rib-wall tower's first layer, brim excluded: the body plus the
     // rib bulge, with the ribs extended to the height-based minimum as both generators do.
     static float rib_footprint_side(float width, float depth, float rib_width, float extra_rib_length, float max_height);
     // Type1 rib tower: plan_tower_new() squares the tower from the depth at the configured width,
     // then re-plans the depth at the squared width.
-    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float configured_line_width = 0.f);
+    static float estimate_rib_tower_bbox_side(const std::vector<PurgeEstimate> &purges, float width, float layer_height, float nozzle_diameter, float extra_spacing, float rib_width, float extra_rib_length, float max_height, float configured_line_width = 0.f, bool change_to_first = false);
     // Translation that brings a footprint inside the printable outline, padded by offset. The prime
     // tower is validated against the real outline (see layered_print_cleareance_valid), so clamping
     // against the bounding box alone would leave it off a delta or hexagonal bed. box and polygons

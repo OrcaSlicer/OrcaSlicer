@@ -129,7 +129,7 @@ PingCodeBindDialog::PingCodeBindDialog(Plater* plater /*= nullptr*/)
     request_bind_panel->SetBackgroundColour(*wxWHITE);
     binding_panel->SetBackgroundColour(*wxWHITE);
 
-    m_status_text = new Label(request_bind_panel, _L("Please Find the Pin Code in Account page on printer screen, and type in the Pin Code below."));
+    m_status_text = new Label(request_bind_panel, _L("Please find the Pin Code in the Account page on the printer screen, and type in the Pin Code below."));
     m_status_text->SetBackgroundColour(*wxWHITE);
     m_status_text->SetFont(Label::Body_14);
     m_status_text->SetMaxSize(wxSize(FromDIP(440), -1));
@@ -329,7 +329,7 @@ void PingCodeBindDialog::on_bind_printer(wxCommandEvent& event)
         auto result = agent->ping_bind(ping_code.ToStdString());
 
         if(result < 0){
-            MessageDialog msg_wingow(nullptr, _L("Log in failed. Please check the Pin Code."), "", wxAPPLY | wxOK);
+            MessageDialog msg_wingow(nullptr, _L("Login failed. Please check the Pin Code."), "", wxAPPLY | wxOK);
             msg_wingow.ShowModal();
             return;
         }
@@ -357,7 +357,7 @@ PingCodeBindDialog::~PingCodeBindDialog() {
 }
 
  BindMachineDialog::BindMachineDialog(Plater *plater /*= nullptr*/)
-     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Log in printer"), wxDefaultPosition, wxDefaultSize, wxCAPTION)
+     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Log in to printer"), wxDefaultPosition, wxDefaultSize, wxCAPTION)
  {
 
 #ifdef __WINDOWS__
@@ -546,15 +546,15 @@ PingCodeBindDialog::~PingCodeBindDialog() {
      m_link_notice_title->SetMaxSize(wxSize(FromDIP(450), -1));
      m_link_notice_title->Wrap(FromDIP(450));
      m_link_notice_title->Bind(wxEVT_LEFT_DOWN, [this](auto& e) {
-         wxString txt = _L("In the 3D Printing community, we learn from each other's successes and failures to adjust "
+         wxString txt = _L("In the 3D printing community, we learn from each other's successes and failures to adjust "
                            "our own slicing parameters and settings. %s follows the same principle and uses machine "
                            "learning to improve its performance from the successes and failures of the vast number of "
-                           "prints by our users. We are training %s to be smarter by feeding them the real-world data. "
+                           "prints by our users. We are training %s to be smarter by feeding it the real-world data. "
                            "If you are willing, this service will access information from your error logs and usage "
-                           "logs, which may include information described in Privacy Policy. We will not collect any "
+                           "logs, which may include information described in the Privacy Policy. We will not collect any "
                            "Personal Data by which an individual can be identified directly or indirectly, including "
                            "without limitation names, addresses, payment information, or phone numbers. By enabling "
-                           "this service, you agree to these terms and the statement about Privacy Policy.");
+                           "this service, you agree to these terms and the statement about the Privacy Policy.");
          ConfirmBeforeSendDialog confirm_dlg(this, wxID_ANY, _L("Statement on User Experience Improvement Plan"), ConfirmBeforeSendDialog::VisibleButtons::ONLY_CONFIRM); // ORCA VisibleButtons instead ButtonStyle 
 
          wxString model_id_text;
@@ -828,7 +828,7 @@ PingCodeBindDialog::~PingCodeBindDialog() {
  void BindMachineDialog::on_bind_success(wxCommandEvent &event)
  {
      EndModal(wxID_OK);
-     MessageDialog msg_wingow(nullptr, _L("Log in successful."), "", wxAPPLY | wxOK);
+     MessageDialog msg_wingow(nullptr, _L("Login successful."), "", wxAPPLY | wxOK);
      msg_wingow.ShowModal();
      if(m_machine_info) wxGetApp().on_start_subscribe_again(m_machine_info->get_dev_id());
  }
@@ -946,7 +946,7 @@ void BindMachineDialog::on_show(wxShowEvent &event)
 
 
 UnBindMachineDialog::UnBindMachineDialog(Plater *plater /*= nullptr*/)
-     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Log out printer"), wxDefaultPosition, wxDefaultSize, wxCAPTION)
+     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe), wxID_ANY, _L("Log out of printer"), wxDefaultPosition, wxDefaultSize, wxCAPTION)
  {
     m_tocken.reset(new int(0));
 
@@ -1010,7 +1010,7 @@ UnBindMachineDialog::UnBindMachineDialog(Plater *plater /*= nullptr*/)
 
      m_sizer_main->Add(0, 0, 0, wxEXPAND | wxTOP, FromDIP(20));
 
-     m_status_text = new wxStaticText(this, wxID_ANY, _L("Would you like to log out the printer?"), wxDefaultPosition, wxSize(BIND_DIALOG_BUTTON_PANEL_SIZE.x, -1), wxST_ELLIPSIZE_END);
+     m_status_text = new wxStaticText(this, wxID_ANY, _L("Would you like to log out of the printer?"), wxDefaultPosition, wxSize(BIND_DIALOG_BUTTON_PANEL_SIZE.x, -1), wxST_ELLIPSIZE_END);
      m_status_text->SetForegroundColour(wxColour(107, 107, 107));
      m_status_text->SetFont(::Label::Body_13);
 

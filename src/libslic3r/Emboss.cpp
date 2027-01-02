@@ -134,7 +134,7 @@ struct SpikeDesc
     /// <summary>
     /// Calculate spike description
     /// </summary>
-    /// <param name="bevel_size">Size of spike width after cut of the tip, has to be grater than 2.5</param>
+    /// <param name="bevel_size">Size of spike width after cut of the tip, has to be greater than 2.5</param>
     /// <param name="pixel_spike_length">When spike has same or more pixels with width less than 1 pixel</param>
     SpikeDesc(double bevel_size, double pixel_spike_length = 6):         
         // create min angle given by spike_length
@@ -144,7 +144,7 @@ struct SpikeDesc
         ))),
 
         // When remove spike this angle is set.
-        // Value must be grater than min_angle
+        // Value must be greater than min_angle
         half_bevel(bevel_size / 2)
     {}
 };
@@ -502,7 +502,7 @@ static void clean_polygon(Points &points, double distance)
 
 HealedExPolygons Emboss::heal_polygons(const Polygons &shape, bool is_non_zero, unsigned int max_iteration)
 {
-    const double clean_distance = 1.415; // little grater than sqrt(2)
+    const double clean_distance = 1.415; // little greater than sqrt(2)
     PolyFillType fill_type = is_non_zero ? pftNonZero : pftEvenOdd;
 
     // When edit this code check that font 'ALIENATE.TTF' and glyph 'i' still work

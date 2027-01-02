@@ -1948,7 +1948,7 @@ void GLGizmoMeasure::show_selection_ui()
     m_imgui->disabled_end();*/
 
     if (m_show_reset_first_tip) {
-        m_imgui->text(_L("Feature 1 has been reset, \nfeature 2 has been feature 1"));
+        m_imgui->text(_L("Feature 1 has been reset, \nfeature 2 has become feature 1"));
     }
 }
 

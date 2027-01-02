@@ -19,6 +19,8 @@
 #include <slic3r/GUI/DeviceCore/DevCalib.h>
 #include <slic3r/GUI/DeviceCore/DevConfig.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
+#include <slic3r/GUI/DeviceCore/DevNozzleRack.h>
+#include <slic3r/GUI/DeviceCore/DevNozzleSystem.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/Mcp/McpTools.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
@@ -523,6 +525,39 @@ TEST_CASE("Flow Dynamics preserves the nozzle type when saving, deleting and rea
     const auto results = object.GetCalib()->GetPAResult();
     REQUIRE(results.size() == 1);
     CHECK(results.front().nozzle_volume_type == nozzle_volume_type);
+}
+
+TEST_CASE("A full Flow Dynamics table also keeps the rows of other nozzle diameters", "[DeviceManager][H3C][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    MachineObject object(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    object.dev_connection_type = "cloud";
+    object.GetNozzleSystem()->GetNozzleRack()->SetSupported(true);
+
+    PACalibExtruderInfo request;
+    request.nozzle_diameter        = 0.4f;
+    request.use_extruder_id        = false;
+    request.use_nozzle_volume_type = false;
+    REQUIRE(object.command_get_pa_calibration_tab(request) == 0);
+
+    const auto row = [](int cali_idx, const char* nozzle_diameter, float k_value) {
+        return json{{"filament_id", "GFA00"}, {"name", "profile"}, {"cali_idx", cali_idx},
+                    {"nozzle_diameter", nozzle_diameter}, {"k_value", k_value}, {"n_coef", 0.0}};
+    };
+    const json reply = {{"command", "extrusion_cali_get"}, {"filaments", {row(1, "0.4", 0.02f), row(2, "0.6", 0.01f), row(3, "0.6", 11.f)}}};
+    object.parse_json("cloud", json{{"print", reply}}.dump());
+
+    REQUIRE(object.pa_calib_tab.size() == 1);
+    CHECK(object.pa_calib_tab[0].cali_idx == 1);
+    REQUIRE(object.pa_calib_tab_unfiltered.size() == 2);
+    CHECK(object.pa_calib_tab_unfiltered[0].cali_idx == 1);
+    CHECK(object.pa_calib_tab_unfiltered[1].cali_idx == 2);
+
+    object.reset_pa_cali_history_result();
+    CHECK(object.pa_calib_tab_unfiltered.empty());
 }
 
 TEST_CASE("AMS filament settings keep legacy single-color commands compatible", "[DeviceManager][AMSMaterialsSetting][integration]")

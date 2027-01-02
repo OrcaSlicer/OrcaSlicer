@@ -442,11 +442,11 @@ void PrintOptionsDialog::update_options(MachineObject* obj_)
     if (obj_->is_support_build_plate_marker_detect) {
         if (obj_->m_plate_maker_detect_type == MachineObject::POS_CHECK && (m_cb_plate_mark->GetLabel() != _L("Enable detection of build plate position"))) {
             m_cb_plate_mark->SetLabel(_L("Enable detection of build plate position"));
-            text_plate_mark_caption->SetLabel(_L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in predefined range."));
+            text_plate_mark_caption->SetLabel(_L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in the predefined range."));
             text_plate_mark_caption->Wrap(PRINT_OPTIONS_WRAP_WIDTH);
         } else if (obj_->m_plate_maker_detect_type == MachineObject::TYPE_POS_CHECK && (m_cb_plate_mark->GetLabel() != _L("Build Plate Detection"))) {
             m_cb_plate_mark->SetLabel(_L("Build Plate Detection"));
-            text_plate_mark_caption->SetLabel(_L("Identifies the type and position of the build plate on the heatbed. Pausing printing if a mismatch is detected."));
+            text_plate_mark_caption->SetLabel(_L("Identifies the type and position of the build plate on the heatbed. Pauses printing if a mismatch is detected."));
             text_plate_mark_caption->Wrap(PRINT_OPTIONS_WRAP_WIDTH);
         }
 
@@ -787,7 +787,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     text_ai_detections->SetFont(Label::Head_14);
     m_ai_detections_sizer->Add(text_ai_detections, 0, wxEXPAND | wxBOTTOM, FromDIP(5));
 
-    text_ai_detections_caption = new Label(ai_refine_panel, _L("Printer will send assistant message or pause printing if any of the following problem is detected."));
+    text_ai_detections_caption = new Label(ai_refine_panel, _L("Printer will send an assistant message or pause printing if any of the following problems is detected."));
     text_ai_detections_caption->SetFont(Label::Body_13);
     text_ai_detections_caption->SetForegroundColour(STATIC_TEXT_CAPTION_COL);
     text_ai_detections_caption->Wrap(FromDIP(420));
@@ -812,7 +812,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     //spaghetti detection  with levels
     m_spaghetti_detection_sizer       = new wxBoxSizer(wxVERTICAL);
     m_cb_spaghetti_detection          = add_checkbox(ai_refine_panel, m_spaghetti_detection_sizer, _L("Spaghetti Detection"));
-    text_spaghetti_detection_caption0 = add_caption(ai_refine_panel, m_spaghetti_detection_sizer, _L("Detect spaghetti failures (scattered lose filament)."));
+    text_spaghetti_detection_caption0 = add_caption(ai_refine_panel, m_spaghetti_detection_sizer, _L("Detect spaghetti failures (scattered loose filament)."));
 
     line_sizer                        = new wxBoxSizer(wxHORIZONTAL);
     text_spaghetti_detection_caption1 = add_caption(ai_refine_panel, line_sizer, _L("Pausing Sensitivity:"));
@@ -840,7 +840,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     //nozzle clumping detection
     m_nozzleclumping_detection_sizer       = new wxBoxSizer(wxVERTICAL);
     m_cb_nozzleclumping_detection          = add_checkbox(ai_refine_panel, m_nozzleclumping_detection_sizer, _L("Nozzle Clumping Detection"));
-    text_nozzleclumping_detection_caption0 = add_caption(ai_refine_panel, m_nozzleclumping_detection_sizer, _L("Check if the nozzle is clumping by filaments or other foreign objects."));
+    text_nozzleclumping_detection_caption0 = add_caption(ai_refine_panel, m_nozzleclumping_detection_sizer, _L("Check if the nozzle is clumped by filaments or other foreign objects."));
 
     line_sizer                             = new wxBoxSizer(wxHORIZONTAL);
     text_nozzleclumping_detection_caption1 = add_caption(ai_refine_panel, line_sizer, _L("Pausing Sensitivity:"));
@@ -871,7 +871,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     // detection of build plate position
     m_plate_mark_sizer      = new wxBoxSizer(wxVERTICAL);
     m_cb_plate_mark         = add_checkbox(parent, m_plate_mark_sizer, _L("Enable detection of build plate position"));
-    text_plate_mark_caption = add_caption(parent, m_plate_mark_sizer, _L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in predefined range."));
+    text_plate_mark_caption = add_caption(parent, m_plate_mark_sizer, _L("The localization tag of the build plate will be detected, and printing will be paused if the tag is not in the predefined range."));
     add_separator(parent, m_plate_mark_sizer, true);
     sizer->Add(m_plate_mark_sizer, 0, wxEXPAND);
     m_plate_mark_sizer->Show(false);
@@ -893,7 +893,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
      //Save remote file to local storage
     m_save_remote_print_file_sizer                 = new wxBoxSizer(wxVERTICAL);
     m_cb_save_remote_print_file_to_storage         = add_checkbox(parent, m_save_remote_print_file_sizer, _L("Store Sent Files on External Storage"));
-    text_save_remote_print_file_to_storage_explain = add_caption(parent, m_save_remote_print_file_sizer, _L("Save the printing files sent from the slicer and other apps on External Storage")); // Orca: neutral wording (vendor app names removed)
+    text_save_remote_print_file_to_storage_explain = add_caption(parent, m_save_remote_print_file_sizer, _L("Save the printing files sent from the slicer and other apps on external storage")); // Orca: neutral wording (vendor app names removed)
     sizer->Add(m_save_remote_print_file_sizer, 0, wxEXPAND | wxBOTTOM, FromDIP(v_spacing));
 
     //Allow prompt sound
@@ -913,7 +913,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     //nozzle blob detect
     m_nozzle_blob_sizer      = new wxBoxSizer(wxVERTICAL);
     m_cb_nozzle_blob         = add_checkbox(parent, m_nozzle_blob_sizer, _L("Nozzle Clumping Detection"));
-    text_nozzle_blob_caption = add_caption(parent, m_nozzle_blob_sizer, _L("Check if the nozzle is clumping by filament or other foreign objects."));
+    text_nozzle_blob_caption = add_caption(parent, m_nozzle_blob_sizer, _L("Check if the nozzle is clumped by filament or other foreign objects."));
     add_separator(parent, m_nozzle_blob_sizer, true);
     sizer->Add(m_nozzle_blob_sizer, 0, wxEXPAND);
     m_nozzle_blob_sizer->Show(false);
@@ -958,7 +958,7 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     text_smart_nozzle_blob->SetFont(Label::Head_14);
     m_smartnozzle_sizer->Add(text_smart_nozzle_blob, 0, wxBOTTOM | wxALIGN_CENTER_VERTICAL, FromDIP(5));
 
-    text_smart_nozzle_blob_mode_desc = add_caption(parent, m_smartnozzle_sizer, _L("Checks if the nozzle is clumping by filament or other foreign objects."));
+    text_smart_nozzle_blob_mode_desc = add_caption(parent, m_smartnozzle_sizer, _L("Checks if the nozzle is clumped by filament or other foreign objects."));
     m_smartnozzle_sizer->AddSpacer(FromDIP(5));
     m_smart_nozzle_blob_mode_switch = new MultiSwitchButton(parent);
     m_smart_nozzle_blob_mode_switch->SetOptions({_L("Auto"), _L("On"), _L("Off")});

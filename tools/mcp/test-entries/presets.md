@@ -343,7 +343,7 @@ for one not listed. The selection stays `Klipper | Std | PLA` except in step 5.
 | # | Step | Checked |
 |---|---|---|
 | 1 | `settings_set` `filament_cost` 25; Developer mode on, `preset_save {type: filament, name: "MCP Export PLA", detach: true}`, Developer mode off; `preset_select` of PLA in slot 1 | reply no `inherits`; costs 25, absent |
-| 2 | `preset_export {path: <folder>}`; a click on the label "Filament presets(.zip)" within Export Preset Bundle; `widget_set_value` of "MCP Export PLA" in it to true; OK; the Info dialog answered OK | the Info dialog's message is "Export successful"; the export's job ends with `level` "success"; no dialog is left. The file "Filament presets.zip" holds an entry ending "MCP Export PLA.json" whose `filament_cost` is 25: the check through the file |
+| 2 | `preset_export {path: <folder>}`; a click on the label "Filament presets (.zip)" within Export Preset Bundle; `widget_set_value` of "MCP Export PLA" in it to true; OK; the Info dialog answered OK | the Info dialog's message is "Export successful"; the export's job ends with `level` "success"; no dialog is left. The file "Filament presets.zip" holds an entry ending "MCP Export PLA.json" whose `filament_cost` is 25: the check through the file |
 | 3 | `preset_import {path: <zip>}` | reply `message` "Kept the existing presets: MCP Export PLA."; costs 25, absent |
 | 4 | `preset_delete` of "MCP Export PLA", then `preset_import` of the zip | reply `message` "Imported presets: MCP Export PLA."; it is listed with `user` true; costs 25, absent |
 | 5 | `preset_select` of "MCP Export PLA" in slot 1, `filament_cost` 30, `preset_save` under its name, `preset_select` of PLA | costs 30, absent |

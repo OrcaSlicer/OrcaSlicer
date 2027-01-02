@@ -242,7 +242,7 @@ void MonitorPanel::init_tabpanel()
     });
     add_build_step([this] {
         m_hms_panel = new HMSPanel(m_tabpanel);
-        m_tabpanel->AddPage(m_hms_panel, _L("Assistant(HMS)"), false);
+        m_tabpanel->AddPage(m_hms_panel, _L("Assistant (HMS)"), false);
         m_web_page = new LazyPage<SidebarPrinterWebView>(m_tabpanel, "device_sidebar_web", -1,
             [this](wxWindow* parent) {
                 auto* view = new SidebarPrinterWebView(parent);

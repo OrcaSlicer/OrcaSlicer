@@ -239,7 +239,7 @@ std::map<int, std::string> cli_errors = {
     {CLI_OBJECT_COLLISION_IN_LAYER_PRINT, "Object conflicts were detected. Please verify the slicing of all plates in Orca Slicer before uploading."},
     {CLI_SPIRAL_MODE_INVALID_PARAMS, "Some slicing parameters cannot work with Spiral Vase mode. Please solve the issue in Orca Slicer before uploading."},
     {CLI_FILAMENT_CAN_NOT_MAP, "Some filaments cannot be mapped to correct extruders for multi-extruder Printer."},
-    {CLI_ONLY_ONE_TPU_SUPPORTED, "Not support printing 2 or more TPU filaments."},
+    {CLI_ONLY_ONE_TPU_SUPPORTED, "Printing 2 or more TPU filaments is not supported."},
     {CLI_FILAMENTS_NOT_SUPPORTED_BY_EXTRUDER, "Some filaments cannot be printed on the extruder mapped to."},
     {CLI_MIXED_FILAMENT_INVALID, "A mixed filament is invalid: its components are different filament types, or it has no filament of its own."},
     {CLI_SLICING_ERROR, "Failed slicing the model. Please verify the slicing of all plates on Orca Slicer before uploading."},
@@ -7252,6 +7252,10 @@ int CLI::run(int argc, char **argv)
                                     print->process(&time_using_cache);
                                     BOOST_LOG_TRIVIAL(info) << "print::process: first time_using_cache is " << time_using_cache << " secs.";
                                 }
+                                // An exported project keeps the position the tower was sliced at.
+                                for (const char *key : {"wipe_tower_x", "wipe_tower_y"})
+                                    if (auto *position = m_print_config.option<ConfigOptionFloats>(key); position != nullptr && print_fff->has_wipe_tower())
+                                        position->set_at(print_fff->config().option<ConfigOptionFloats>(key), index, index);
                                 if (printer_technology == ptFFF) {
                                     // Read the engine's final grouping back onto the plate so an exported
                                     // project (--export-3mf / gcode.3mf) carries the concrete maps in its

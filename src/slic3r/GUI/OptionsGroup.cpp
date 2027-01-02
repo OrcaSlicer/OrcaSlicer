@@ -826,7 +826,7 @@ std::string OptionsGroup::pick_plugin(const ConfigOptionDef& opt)
 
     if (caps.empty()) {
         MessageDialog dlg(m_parent,
-            _L("No plugins capabilities available for this type.\nEnable or install some to use."),
+            _L("No plugin capabilities available for this type.\nEnable or install some to use."),
             _L("Plugin Selection"),
             wxOK | wxICON_INFORMATION
         );

@@ -254,7 +254,7 @@ PartSkipDialog::PartSkipDialog(wxWindow *parent) : DPIDialog(parent, wxID_ANY, _
     m_book_second_btn_sizer = new wxBoxSizer(wxHORIZONTAL);
 
     m_retry_bitmap = new wxStaticBitmap(m_book_second_panel, -1, create_scaled_bitmap("partskip_retry", m_book_second_panel, 200), wxDefaultPosition, wxDefaultSize);
-    m_retry_label  = new Label(m_book_second_panel, _L("Load skipping objects information failed. Please try again."));
+    m_retry_label  = new Label(m_book_second_panel, _L("Loading skipping objects information failed. Please try again."));
     m_retry_label->Wrap(-1);
     m_retry_label->SetBackgroundColour(*wxWHITE);
     m_book_second_sizer->Add(0, 0, 1, wxEXPAND, 0);
@@ -889,7 +889,7 @@ void PartSkipDialog::UpdateApplyButtonStatus()
         m_enable_apply_btn = false;
     } else if (m_parts_state.size() > 64) {
         m_apply_btn->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
-        m_apply_btn->SetToolTip(_L("Over 64 objects in single plate"));
+        m_apply_btn->SetToolTip(_L("Over 64 objects in a single plate"));
         m_enable_apply_btn = false;
     } else if (!is_model_support_partskip) {
         m_apply_btn->SetStyle(ButtonStyle::Regular, ButtonType::Choice);

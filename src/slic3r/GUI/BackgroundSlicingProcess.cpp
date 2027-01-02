@@ -904,8 +904,8 @@ void BackgroundSlicingProcess::finalize_gcode()
         break;
     case CopyFileResult::FAIL_FILES_DIFFERENT:
         throw Slic3r::ExportError(
-            GUI::format(_L("Copying of the temporary G-code to the output G-code failed. There might be problem with target device, please "
-                           "try exporting again or using different device. The corrupted output G-code is at %1%.tmp."),
+            GUI::format(_L("Copying of the temporary G-code to the output G-code failed. There might be a problem with the target device, please "
+                           "try exporting again or using a different device. The corrupted output G-code is at %1%.tmp."),
                         export_path));
         break;
     case CopyFileResult::FAIL_RENAMING:
