@@ -5,8 +5,10 @@
 SeamPlacer selects candidates, connects neighboring layers into strings, fits each string and
 places the resulting seam on its own contour. Painted ranges are reconstructed separately for
 green enforcers and red blockers. These stages do not alter candidate ranking.
-String construction and fitting apply to Aligned, Aligned Back and Back (`spRear`).
-Nearest and Random bypass this stage, but share the paint reconstruction rules.
+String construction and fitting apply to Aligned, Aligned Back, Back (`spRear`) and Center/custom
+point (`spCustom`) with "Align seams across layers" (`seam_position_align`) on.
+Nearest, Random and Center/custom point without alignment bypass this stage, but share the paint
+reconstruction rules.
 
 ## Concepts
 
