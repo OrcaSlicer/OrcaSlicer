@@ -173,6 +173,8 @@ class ParamsPanel : public wxPanel
         // The settings page's prebuild task.
         LazyBase& settings_page_prebuild() { return m_settings_page_prebuild; }
         void set_active_tab(wxPanel*tab);
+        // Orca: names the settings dialog after what its tab edits.
+        void update_dialog_title();
         bool is_active_and_shown_tab(wxPanel*tab);
         void update_mode();
         void msw_rescale();

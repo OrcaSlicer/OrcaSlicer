@@ -1,0 +1,10 @@
+{
+    "type": "machine",
+    "name": "MCP Import Printer",
+    "from": "User",
+    "version": "2.4.0.0",
+    "inherits": "MyKlipper 0.4 nozzle",
+    "printer_settings_id": "MCP Import Printer",
+    "machine_end_gcode": "; FLAT END",
+    "printable_height": "230"
+}

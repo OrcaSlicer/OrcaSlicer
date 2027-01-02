@@ -51,6 +51,10 @@ OWN_FILAMENTS = ("MCP Test PLA", "MCP Test PLA 2", "MCP Test PETG", "MCP Export 
                  "MCP Print PLA", CALIB_PLA)
 OWN_PROCESSES = ("MCP Delete Child", "MCP Delete Base")
 OWN_PRINTER = "MCP Test Printer"
+# The user printers the user printer scenario makes, each with a preset per nozzle size.
+OWN_USER_PRINTERS = ("MCP Shop", "MCP Works", "MCP Flat")
+USER_PRINTER_SIZES = ("0.4", "0.6")
+CONVERT = "Convert Printer Presets"
 # The presets the hidden presets scenario and the listing need hidden, which an earlier test may have installed or
 # shown.
 HIDDEN_PRINTERS = [{"vendor": "Custom", "model": "Generic Klipper Printer", "nozzles": ["0.2", "0.6", "0.8"]},
@@ -1232,6 +1236,217 @@ class PresetsTest:
         self.t.equal(f"{s} 15: neither is left",
                      [n for n in self.names("filament", query="MCP ") if n in ("MCP Export PLA", "MCP Imported PLA")], [])
 
+    def sidebar_combo(self, cls, shown):
+        """The ref of the Prepare sidebar's combo of class `cls` whose value is `shown`: the printer's selector
+        (PlaterPresetComboBox) by the printer's name, the variant selector (ComboBox) by the nozzle size."""
+        _, tree = self.c.call_with_text("widget_list", target="main", query=shown, include_web=False,
+                                        include_imgui=False, include_menus=False)
+        found = re.search(rf'\[(w\d+)\] combo = "{re.escape(shown)}" \({cls}\)', "\n".join(tree))
+        if found is None:
+            raise RuntimeError(f"no {cls} shows {shown!r}: {tree}")
+        return found.group(1)
+
+    def combo_options(self, ref):
+        """A combo's options, which its refusal of a value it does not offer lists."""
+        try:
+            self.c.call("widget_set_value", target=ref, value="MCP no such option")
+        except orca_mcp.McpError as e:
+            return refusal(e)[1].get("options", [])
+        raise RuntimeError("the combo took a value it does not offer")
+
+    def pick_item(self, ref, label):
+        """Pick a combo's item that is styled as a separator, such as "-- Add nozzle --": the dashes' spacing
+        differs by platform, so the item is found among the options by its label."""
+        item = next(o for o in self.combo_options(ref) if o.strip("- ") == label)
+        self.c.call("widget_set_value", target=ref, value=item)
+
+    def printer_values(self, name):
+        """A saved printer preset's end G-code, printable height and user printer, as the entry writes them."""
+        return tuple(self.value("printer", key, preset=name)
+                     for key in ("machine_end_gcode", "printable_height", "user_printer_model"))
+
+    def user_printer(self):
+        s = "a user printer"
+        self.scenario_start(s)
+        self.without_remembered_presets()
+        shop04, shop06 = "MCP Shop 0.4 nozzle", "MCP Shop 0.6 nozzle"
+        works04, works06 = "MCP Works 0.4 nozzle", "MCP Works 0.6 nozzle"
+        flat04, flat06 = "MCP Flat 0.4 nozzle", "MCP Flat 0.6 nozzle"
+
+        def shop(n, want):
+            got = {name: self.printer_values(name) for name in sorted(self.names("printer", query="MCP Shop"))}
+            self.t.equal(f"{s} {n}: each size's end G-code, height and printer", got, want)
+
+        # The fixture under the two names of one printer from before user printers, so its own name is never loaded.
+        with open(os.path.join(FIXTURES, "mcp_import_printer.json"), encoding="utf-8") as f:
+            fixture = json.load(f)
+        files = {}
+        for name, parent, height in ((flat04, KLIPPER, "230"), (flat06, KLIPPER_06, "235")):
+            preset = dict(fixture, name=name, printer_settings_id=name, inherits=parent, printable_height=height)
+            files[name] = os.path.join(self.folder, name.replace(" ", "_") + ".json")
+            with open(files[name], "w", encoding="utf-8") as f:
+                json.dump(preset, f, indent=1)
+
+        self.set("printer", scope="printer", values={"machine_end_gcode": "; MCP END"})
+        reply = self.run("preset_save", type="printer", scope="printer", name="MCP Shop")
+        self.t.equal(f"{s} 1: the reply",
+                     tuple(reply.get(k) for k in ("saved", "printer", "scope", "inherits", "user", "selected")),
+                     (shop04, "MCP Shop", "printer", KLIPPER, True, True))
+        shop(1, {shop04: ("; MCP END", "250", "MCP Shop")})
+        options = self.combo_options(self.sidebar_combo("PlaterPresetComboBox", "MCP Shop"))
+        self.t.equal(f"{s} 1: the selector lists the printer once and not its preset",
+                     (options.count("MCP Shop"), shop04 in options), (1, False))
+        self.selection_is(f"{s} 1", f"{shop04} | Std | PLA")
+
+        self.pick_item(self.sidebar_combo("ComboBox", "0.4"), "Add nozzle")
+        wait(self.c, "dialog")
+        shown = self.c.call("app_state").get("dialogs", [])
+        message = shown[0].get("message", "") if shown else ""
+        self.t.check(f"{s} 2: Add nozzle size names the printer",
+                     message.startswith('Select the nozzle sizes to add to "MCP Shop":'), shown)
+        self.t.equal(f"{s} 2: the sizes it offers",
+                     [size for size in ("0.2", "0.4", "0.6", "0.8") if f"] {size} mm" in message], ["0.2", "0.6", "0.8"])
+        self.c.call("widget_click", target={"label": "0.6 mm", "within": "Add nozzle size"})
+        self.c.call("dialog_answer", dialog={"title": "Add nozzle size"}, button="ok")
+        until(lambda: self.c.call("app_state")["presets"]["printer"] == shop06, "the new size selected")
+        self.t.equal(f"{s} 2: no dialog is left", self.dialogs(), [])
+        shop(2, {shop04: ("; MCP END", "250", "MCP Shop"), shop06: ("; MCP END", "250", "MCP Shop")})
+        self.t.equal(f"{s} 2: the new size's parent and nozzle",
+                     [(i.get("inherits"), i.get("nozzle")) for i in self.listed("printer", query=shop06)],
+                     [(KLIPPER_06, "0.6")])
+        self.selection_is(f"{s} 2", f"{shop06} | Std | PLA")
+
+        reply = self.set("printer", values={"nozzle_diameter": "0.4"})
+        self.t.equal(f"{s} 3: the reply's applied", reply.get("applied"), {"nozzle_diameter": "0.4"})
+        self.selection_is(f"{s} 3", f"{shop04} | Std | PLA")
+
+        self.set("printer", values={"printable_height": 240})
+        reply = self.run("preset_save", type="printer", name=shop04)
+        self.t.equal(f"{s} 4: the reply", (reply.get("saved"), reply.get("scope")), (shop04, "nozzle"))
+        after_4 = {shop04: ("; MCP END", "240", "MCP Shop"), shop06: ("; MCP END", "250", "MCP Shop")}
+        shop(4, after_4)
+        self.selection_is(f"{s} 4", f"{shop04} | Std | PLA")
+
+        reply = self.set("printer", scope="printer", values={"printable_height": 222})
+        self.t.equal(f"{s} 5: the reply's applied", reply.get("applied"), {"printable_height": "222"})
+        shop(5, after_4)
+        self.selection_is(f"{s} 5", f'{shop04}[printable_height "222"] | Std | PLA')
+
+        self.set("printer", scope="printer", values={"machine_end_gcode": "; MCP END 2"})
+        self.t.refused(f"{s} 6: the printer's edits are not saved to the nozzle size",
+                       lambda: self.c.call("preset_save", type="printer", name=shop04),
+                       words="unsaved changes made with scope printer")
+        shop(6, after_4)
+        self.selection_is(f"{s} 6", f'{shop04}[machine_end_gcode "; MCP END 2", printable_height "222"] | Std | PLA')
+
+        reply = self.run("preset_save", type="printer", scope="printer", name="MCP Shop")
+        self.t.equal(f"{s} 7: the reply", (reply.get("saved"), reply.get("scope")), (shop04, "printer"))
+        after_7 = {shop04: ("; MCP END 2", "240", "MCP Shop"), shop06: ("; MCP END 2", "222", "MCP Shop")}
+        shop(7, after_7)
+        self.selection_is(f"{s} 7", f"{shop04} | Std | PLA")
+
+        self.select("printer", KLIPPER)
+        self.t.refused(f"{s} 8: a second printer of the name is refused",
+                       lambda: self.c.call("preset_save", type="printer", scope="printer", name="MCP Shop"),
+                       words="a printer of that name may exist")
+        shop(8, after_7)
+        self.selection_is(f"{s} 8", "Klipper | Std | PLA")
+
+        self.select("printer", shop06)
+        within = "Rename printer model"
+        self.pick_item(self.sidebar_combo("PlaterPresetComboBox", "MCP Shop"), "Rename printer")
+        wait(self.c, "dialog")
+        self.t.equal(f"{s} 9: OK is disabled while the name is the printer's",
+                     [b.get("enabled", True) for d in self.c.call("app_state").get("dialogs", [])
+                      for b in d.get("buttons", []) if b.get("label") == "OK"], [False])
+        self.c.call("widget_set_value", target={"class": "TextInput", "within": within}, value="MCP Works")
+        self.c.call("dialog_answer", dialog={"title": within}, button="ok")
+        until(lambda: self.c.call("app_state")["presets"]["printer"] == works06, "the renamed preset selected")
+        self.t.equal(f"{s} 9: no dialog is left", self.dialogs(), [])
+        self.t.equal(f"{s} 9: the presets follow the printer's name",
+                     sorted(n for n in self.names("printer", query="MCP ") if n.startswith(("MCP Shop", "MCP Works"))),
+                     [works04, works06])
+        self.t.equal(f"{s} 9: each keeps its values under the new printer",
+                     (self.printer_values(works04), self.printer_values(works06)),
+                     (("; MCP END 2", "240", "MCP Works"), ("; MCP END 2", "222", "MCP Works")))
+        self.selection_is(f"{s} 9", f"{works06} | Std | PLA")
+
+        reply = self.run("preset_delete", type="printer", name=works06)
+        self.t.equal(f"{s} 10: the reply", (reply.get("deleted"), reply.get("selected"), "deleted_with" in reply),
+                     (works06, works04, False))
+        self.t.equal(f"{s} 10: the other size is left", self.names("printer", query="MCP Works"), [works04])
+        self.t.equal(f"{s} 10: it keeps the printer's end G-code", self.printer_values(works04),
+                     ("; MCP END 2", "240", "MCP Works"))
+        self.selection_is(f"{s} 10", f"{works04} | Std | PLA")
+
+        for name in (flat04, flat06):
+            reply = self.run("preset_import", path=files[name])
+            self.t.equal(f"{s} 11: the message for {name}", reply.get("message"), f"Imported presets: {name}.")
+        self.t.equal(f"{s} 11: both are user presets",
+                     sorted((i["name"], i.get("user")) for i in self.listed("printer", query="MCP Flat")),
+                     [(flat04, True), (flat06, True)])
+        self.t.equal(f"{s} 11: they belong to no printer", self.value("printer", "user_printer_model", preset=flat04), "")
+        self.selection_is(f"{s} 11", f"{works04} | Std | PLA")
+
+        def convert(label, answer):
+            """Help > Convert Printer Presets, its one dialog answered: the dialog, and what the answer replied."""
+            reply = self.c.call("widget_click", target={"menu": f"Help>{CONVERT}"})
+            self.t.equal(f"{label}: a dialog holds the call", reply.get("status"), "blocked_by_dialog")
+            shown = self.c.call("app_state").get("dialogs", [])
+            return shown, reply, self.c.call("dialog_answer", dialog={"title": CONVERT}, button=answer)
+
+        shown, job, _ = convert(f"{s} 12", "no")
+        self.t.equal(f"{s} 12: the dialog and its buttons",
+                     [(d.get("title"), [b.get("label") for b in d.get("buttons", [])]) for d in shown],
+                     [(CONVERT, ["Yes", "No"])])
+        message = shown[0].get("message", "") if shown else ""
+        self.t.check(f"{s} 12: it lists the two presets as one printer",
+                     message.split("[ ]")[0].rstrip().endswith(f"MCP Flat\n    {flat04}\n    {flat06}"), message)
+        self.t.check(f"{s} 12: it leaves out the printer that is one already", "MCP Works" not in message, message)
+        wait(self.c, "job", job=job["job"])
+        self.t.equal(f"{s} 12: no dialog is left", self.dialogs(), [])
+        self.t.equal(f"{s} 12: No converts nothing", self.value("printer", "user_printer_model", preset=flat04), "")
+        self.selection_is(f"{s} 12", f"{works04} | Std | PLA")
+
+        _, job, _ = convert(f"{s} 13", "yes")
+        done = until(lambda: [d.get("message", "") for d in self.c.call("app_state").get("dialogs", [])
+                              if d.get("message", "").startswith("Your printer presets were converted.")],
+                     "the conversion's result shown")
+        folder = self.c.call("app_state")["config_folder"]
+        backups = [f for f in os.listdir(folder) if f.startswith("printer_preset_migration_") and f.endswith("_backup.zip")]
+        self.t.check(f"{s} 13: the result names a backup that is in the data folder",
+                     "_backup.zip" in done[0] and len(backups) >= 1, (done, backups))
+        self.c.call("dialog_answer", dialog={"title": CONVERT}, button="ok")
+        wait(self.c, "job", job=job["job"])
+        self.t.equal(f"{s} 13: each preset reads what its file gave it",
+                     (self.printer_values(flat04), self.printer_values(flat06)),
+                     (("; FLAT END", "230", "MCP Flat"), ("; FLAT END", "235", "MCP Flat")))
+        self.selection_is(f"{s} 13", f"{works04} | Std | PLA")
+
+        shown, job, _ = convert(f"{s} 14", "ok")
+        self.t.equal(f"{s} 14: nothing is left to convert", [d.get("message") for d in shown],
+                     ["All your printer presets already belong to a printer."])
+        wait(self.c, "job", job=job["job"])
+        self.selection_is(f"{s} 14", f"{works04} | Std | PLA")
+
+        self.select("printer", flat04)
+        reply = self.run("preset_delete", type="printer", scope="printer", name=flat04)
+        self.t.equal(f"{s} 15: the reply", (reply.get("deleted"), reply.get("deleted_with"), reply.get("selected")),
+                     (flat04, [flat06], KLIPPER))
+        self.t.equal(f"{s} 15: neither size is left", self.names("printer", query="MCP Flat"), [])
+        self.selection_is(f"{s} 15", "Klipper | Std | PLA")
+
+        self.select("printer", works04)
+        reply = self.run("preset_delete", type="printer", name=works04)
+        self.t.equal(f"{s} 16: the reply's selected", reply.get("selected"), KLIPPER)
+        self.t.equal(f"{s} 16: no preset of this scenario is left",
+                     [n for n in self.names("printer", query="MCP ")
+                      if n.startswith(tuple(OWN_USER_PRINTERS))], [])
+        options = self.combo_options(self.sidebar_combo("PlaterPresetComboBox", "Generic Klipper Printer"))
+        self.t.equal(f"{s} 16: the selector lists no printer of this scenario",
+                     [o for o in options if o.startswith(tuple(OWN_USER_PRINTERS))], [])
+        self.selection_is(f"{s} 16", "Klipper | Std | PLA")
+
     def nozzle(self):
         s = "a nozzle diameter"
         self.scenario_start(s)
@@ -1954,6 +2169,13 @@ class PresetsTest:
             print(f"     (deleting the printer {OWN_PRINTER!r} left on the folder)", flush=True)
             self.select("printer", OWN_PRINTER, preset_changes="discard")  # preset_delete takes the selected printer
             self.run("preset_delete", type="printer", name=OWN_PRINTER)
+        for printer in OWN_USER_PRINTERS:
+            left = [n for n in (f"{printer} {size} nozzle" for size in USER_PRINTER_SIZES)
+                    if n in self.names("printer", query=n)]
+            if left:
+                print(f"     (deleting the printer {printer!r} left on the folder)", flush=True)
+                self.select("printer", left[0], preset_changes="discard")
+                self.run("preset_delete", type="printer", scope="printer", name=left[0])
 
     def run_all(self):
         self.t.scenario("the start", self.setup)
@@ -1965,6 +2187,7 @@ class PresetsTest:
                                ("what a switch carries", self.carries), ("a new project", self.new_project),
                                ("a process kept inside the project", self.inside_project),
                                ("deleting presets", self.deleting), ("exporting and importing presets", self.exporting),
+                               ("a user printer and its nozzle sizes", self.user_printer),
                                ("a nozzle diameter", self.nozzle), ("what the print is sliced with", self.print),
                                ("a preference changed in its dialog", self.preference_dialog),
                                ("the temperature tower, and what is refused", self.temperature),
