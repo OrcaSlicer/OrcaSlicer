@@ -284,6 +284,7 @@ function OnExploreMenuClick(event) {
   const action = String(item.dataset.installAction || "");
   HideExploreMenu();
   SetSelectedInstallAction(action, true);
+  RunSelectedInstallAction();
 }
 
 function ActivateDetailTab(tabId, focusTab = false) {
