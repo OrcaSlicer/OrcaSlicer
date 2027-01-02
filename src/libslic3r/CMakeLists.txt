@@ -126,6 +126,8 @@ set(lisbslic3r_sources
     CustomGCode.hpp
     CutUtils.cpp
     CutUtils.hpp
+    MeshStretch.cpp
+    MeshStretch.hpp
     DropOldestQueue.hpp
     EdgeGrid.cpp
     EdgeGrid.hpp

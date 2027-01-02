@@ -126,6 +126,8 @@ class GLGizmoCut3D : public GLGizmoBase
     bool m_keep_upper{ true };
     bool m_keep_lower{ true };
     bool m_keep_as_parts{ false };
+    // Instead of cutting, move the upper part away and fill the gap with the cross-section.
+    double m_stretch_length{ 10. };
     bool m_place_on_cut_upper{ true };
     bool m_place_on_cut_lower{ false };
     bool m_rotate_upper{ false };
@@ -221,6 +223,25 @@ class GLGizmoCut3D : public GLGizmoBase
 
     PartSelection m_part_selection;
 
+    // Live preview of the stretch, shown in place of the object while the option is on.
+    struct StretchPreview
+    {
+        struct Piece
+        {
+            GLModel     glmodel;
+            ColorRGBA   color;
+            Transform3d matrix; // relative to the instance offset
+        };
+        std::vector<Piece>  pieces;
+        bool                has_walls{ false }; // the plane goes through the object
+        // What the pieces were built from, to rebuild them only when it changes.
+        std::vector<size_t> volume_ids;
+        Transform3d         cut_matrix{ Transform3d::Identity() };
+        double              length{ 0. };
+        int                 instance_idx{ -1 };
+    };
+    StretchPreview m_stretch_preview;
+
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_cut;
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
@@ -229,6 +250,7 @@ class GLGizmoCut3D : public GLGizmoBase
     enum class CutMode {
         cutPlanar
         , cutTongueAndGroove
+        , cutStretch
         //, cutGrig
         //,cutRadial
         //,cutModular
@@ -373,6 +395,9 @@ private:
     void render_connectors();
 
     bool can_perform_cut() const;
+    bool is_stretch_active() const;
+    void update_stretch_preview();
+    void render_stretch_preview();
     bool has_valid_groove() const;
     bool has_valid_contour() const;
     void apply_connectors_in_model(ModelObject* mo, int &dowels_count);

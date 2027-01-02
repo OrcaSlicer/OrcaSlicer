@@ -60,6 +60,9 @@ public:
     };
 
     const ModelObjectPtrs& perform_with_plane();
+    // Keeps one object and moves everything above the cut plane `length` mm further along its normal.
+    // Volumes crossing the plane are split and bridged; their painting and text/SVG settings are dropped.
+    const ModelObjectPtrs& perform_with_stretch(double length);
     const ModelObjectPtrs& perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count);
     const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
                                                const Transform3d& rotation_m,
