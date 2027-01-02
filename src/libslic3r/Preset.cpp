@@ -971,6 +971,14 @@ bool is_compatible_with_print(const PresetWithVendorProfile &preset, const Prese
             compatible_prints->values.end();
 }
 
+// A detached printer names the printers whose presets it uses instead.
+static const std::vector<std::string>& preset_source_printers(const Preset &printer)
+{
+    static const std::vector<std::string> none;
+    const auto *sources = printer.config.option<ConfigOptionStrings>("preset_source_printers");
+    return sources == nullptr ? none : sources->values;
+}
+
 //BBS: If one filament or process preset is compatible with one system printer preset,
 // then we think this filament or process preset should be compatible with all
 // user printer preset which is inherited from this system printer preset.
@@ -980,10 +988,15 @@ bool is_compatible_with_parent_printer(const PresetWithVendorProfile& preset, co
 {
     auto *compatible_printers     = dynamic_cast<const ConfigOptionStrings*>(preset.preset.config.option("compatible_printers"));
     bool  has_compatible_printers = compatible_printers != nullptr && ! compatible_printers->values.empty();
+    if (!has_compatible_printers)
+        return false;
+    auto is_listed = [compatible_printers](const std::string &name) {
+        return std::find(compatible_printers->values.begin(), compatible_printers->values.end(), name) != compatible_printers->values.end();
+    };
+    const std::vector<std::string> &sources = preset_source_printers(active_printer.preset);
     //BBS: FIXME only check the parent now, but should check grand-parent as well.
-    return has_compatible_printers &&
-           std::find(compatible_printers->values.begin(), compatible_printers->values.end(), active_printer.preset.inherits()) !=
-               compatible_printers->values.end();
+    return is_listed(active_printer.preset.inherits()) ||
+           std::any_of(sources.begin(), sources.end(), [&is_listed](const std::string &name) { return name == ALL_PRINTERS || is_listed(name); });
 }
 
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config)
@@ -996,9 +1009,11 @@ bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const Pre
     // Orca: check excluded printers
     if (preset.vendor != nullptr && preset.preset.type == Preset::TYPE_FILAMENT) {
         const auto& excluded_printers = preset.preset.m_excluded_from;
+        const auto& sources           = preset_source_printers(active_printer.preset);
         const auto  excluded         = preset.vendor->name == PresetBundle::ORCA_FILAMENT_LIBRARY &&
                               (excluded_printers.find(active_printer.preset.name) != excluded_printers.end() ||
-                               excluded_printers.find(active_printer.preset.inherits()) != excluded_printers.end());
+                               excluded_printers.find(active_printer.preset.inherits()) != excluded_printers.end() ||
+                               std::any_of(sources.begin(), sources.end(), [&excluded_printers](const std::string &name) { return excluded_printers.count(name) > 0; }));
         if (excluded)
             return false;
     }
@@ -1719,7 +1734,7 @@ static std::vector<std::string> s_Preset_printer_options {
     "printer_model", "printer_variant", "printer_extruder_id", "printer_extruder_variant", "extruder_variant_list", "default_nozzle_volume_type",
     "printable_height", "extruder_printable_height", "extruder_clearance_radius", "extruder_clearance_height_to_lid", "extruder_clearance_height_to_rod", "extruder_clearance_dist_to_rod",
     "nozzle_height", "master_extruder_id",
-    "default_print_profile", "inherits",
+    "default_print_profile", "inherits", "preset_source_printers",
     "scan_first_layer", "enable_power_loss_recovery", "wrapping_detection_layers", "wrapping_exclude_area", "machine_load_filament_time", "machine_unload_filament_time", "machine_tool_change_time", "time_cost", "machine_pause_gcode", "template_custom_gcode",
     "nozzle_type", "nozzle_hrc","auxiliary_fan", "sync_auxiliary_fan_to_second_fan", "fan_direction", "nozzle_volume","upward_compatible_machine", "z_hop_types", "travel_slope", "retract_lift_enforce","support_chamber_temp_control","support_air_filtration","support_cooling_filter","cooling_filter_enabled","printer_structure","farthest_point_timelapse",
     "best_object_pos", "head_wrap_detect_zone",
@@ -3633,6 +3648,16 @@ std::map<std::string, std::vector<Preset const *>> PresetCollection::get_filamen
 //BBS: add project embedded preset logic
 PresetCollection::BeforeSaveFn PresetCollection::s_before_save_fn;
 
+// A printer about to lose its parent keeps the filaments and processes made for it, unless others were chosen.
+static void keep_presets_of(Preset &printer, const std::string &parent_name)
+{
+    if (printer.type != Preset::TYPE_PRINTER || parent_name.empty())
+        return;
+    auto *sources = printer.config.option<ConfigOptionStrings>("preset_source_printers", true);
+    if (sources->values.empty())
+        sources->values = {parent_name};
+}
+
 void PresetCollection::save_current_preset(const std::string &new_name, bool detach, bool save_to_project, Preset* _curr_preset)
 {
     Preset curr_preset = _curr_preset ? *_curr_preset : m_edited_preset;
@@ -3677,6 +3702,7 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         //TODO: remove the detach logic
         if (detach) {
             // Clear the link to the parent profile.
+            keep_presets_of(preset, preset.inherits());
             preset.vendor = nullptr;
             preset.kept_keys.clear();
 			preset.inherits().clear();
@@ -3714,6 +3740,7 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         preset.setting_id.clear();
         if (detach) {
         	// Clear the link to the parent profile.
+            keep_presets_of(preset, is_base_preset(preset) ? old_name : inherits);
         	inherits.clear();
             preset.kept_keys.clear();
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": save preset %1% , with detach")%new_name;

@@ -4041,19 +4041,15 @@ void TabPrint::build()
         option.opt.height = 25;//250;
         optgroup->append_single_option_line(option, "others_settings_notes");
 
-    // Orca: hide the dependencies tab for process for now. The UI is not ready yet.
-    // page = add_options_page(L("Dependencies"), "param_profile_dependencies"); // icons ready
-    //     optgroup = page->new_optgroup(L("Profile dependencies"), "param_profile_dependencies"); // icons ready
-
-    //     create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
-    //         return compatible_widget_create(parent, m_compatible_printers);
-    //     });
-
-    //     option = optgroup->get_option("compatible_printers_condition");
-    //     option.opt.full_width = true;
-    //     optgroup->append_single_option_line(option);
-
-    //     build_preset_description_line(optgroup.get());
+        // For Developer mode only, as a wrong list hides the process from its printer.
+        optgroup = page->new_optgroup(L("Compatible printers"), "param_dependencies_printers");
+        create_line_with_widget(optgroup.get(), "compatible_printers", "", [this](wxWindow* parent) {
+            return compatible_widget_create(parent, m_compatible_printers);
+        }, comDevelop);
+        option = optgroup->get_option("compatible_printers_condition");
+        option.opt.mode = comDevelop;
+        option.opt.full_width = true;
+        optgroup->append_single_option_line(option);
 }
 
 // Reload current config (aka presets->edited_preset->config) into the UI fields.
@@ -9249,9 +9245,12 @@ void Tab::update_ui_from_settings()
     }
 }
 
-void Tab::create_line_with_widget(ConfigOptionsGroup* optgroup, const std::string& opt_key, const std::string& path, widget_t widget)
+void Tab::create_line_with_widget(ConfigOptionsGroup* optgroup, const std::string& opt_key, const std::string& path, widget_t widget, std::optional<ConfigOptionMode> mode)
 {
-    Line line = optgroup->create_single_option_line(opt_key);
+    Option option = optgroup->get_option(opt_key);
+    if (mode)
+        option.opt.mode = *mode;
+    Line line = optgroup->create_single_option_line(option);
     line.widget = widget;
     line.label_path = path;
 
@@ -9269,6 +9268,39 @@ static void toggle_compatible_condition(Tab& tab, const std::string& key, bool e
 {
     tab.toggle_option(key, enabled, -1,
         _L("Select \"All\" to edit the compatibility condition instead of using an explicit profile list."));
+}
+
+bool Tab::choose_presets(wxWindow* parent, Preset::Type type, const wxString& label, const wxString& title, std::vector<std::string>& names, bool& all)
+{
+    PresetBundle& bundle = *wxGetApp().preset_bundle;
+    // Collect names of non-default non-external profiles.
+    const PrinterTechnology printer_technology = bundle.printers.get_edited_preset().printer_technology();
+    PresetCollection& depending_presets = (type == Preset::TYPE_PRINTER) ? bundle.printers :
+            (printer_technology == ptFFF) ? bundle.prints : bundle.sla_prints;
+    wxArrayString presets;
+    for (const Preset& preset : depending_presets())
+        //BBS: add project embedded preset logic and refine is_external
+        // Only add printers with the same technology as the active printer.
+        if (!preset.is_default && (type != Preset::TYPE_PRINTER || preset.printer_technology() == printer_technology))
+            presets.Add(from_u8(preset.name));
+
+    MultiChoiceDialog dlg(parent, label, title, presets);
+    wxGetApp().UpdateDlgDarkUI(&dlg);
+    wxArrayInt selections;
+    for (size_t idx = 0; idx < presets.GetCount(); ++idx)
+        if (all || std::find(names.begin(), names.end(), into_u8(presets[idx])) != names.end())
+            selections.Add(idx);
+    dlg.SetSelections(selections);
+    dlg.SetSize(parent->FromDIP(wxSize(360, 480)));
+    if (dlg.ShowModal() != wxID_OK)
+        return false;
+
+    selections = dlg.GetSelections();
+    all        = selections.GetCount() == presets.GetCount();
+    names.clear();
+    for (auto idx : selections)
+        names.push_back(into_u8(presets[idx]));
+    return true;
 }
 
 // Return a callback to create a Tab widget to mark the preferences as compatible / incompatible to the current printer.
@@ -9321,24 +9353,6 @@ wxSizer* Tab::compatible_widget_create(wxWindow* parent, PresetDependencies &dep
 
     deps.btn->Bind(wxEVT_BUTTON, ([this, parent, &deps](wxCommandEvent& e)
     {
-        // Collect names of non-default non-external profiles.
-        PrinterTechnology printer_technology = m_preset_bundle->printers.get_edited_preset().printer_technology();
-        PresetCollection &depending_presets  = (deps.type == Preset::TYPE_PRINTER) ? m_preset_bundle->printers :
-                (printer_technology == ptFFF) ? m_preset_bundle->prints : m_preset_bundle->sla_prints;
-        wxArrayString presets;
-        for (size_t idx = 0; idx < depending_presets.size(); ++ idx)
-        {
-            Preset& preset = depending_presets.preset(idx);
-            //BBS: add project embedded preset logic and refine is_external
-            bool add = ! preset.is_default;
-            //bool add = ! preset.is_default && ! preset.is_external;
-            if (add && deps.type == Preset::TYPE_PRINTER)
-                // Only add printers with the same technology as the active printer.
-                add &= preset.printer_technology() == printer_technology;
-            if (add)
-                presets.Add(from_u8(preset.name));
-        }
-
         if(deps.type == Preset::TYPE_PRINTER){
             deps.dialog_title = _L("Compatible printers");
             deps.dialog_label = _L("Select printers");
@@ -9347,29 +9361,12 @@ wxSizer* Tab::compatible_widget_create(wxWindow* parent, PresetDependencies &dep
             deps.dialog_label = _L("Select profiles");
         }
 
-        MultiChoiceDialog dlg(parent, deps.dialog_label, deps.dialog_title, presets);
-        wxGetApp().UpdateDlgDarkUI(&dlg);
-        // Collect and set indices of depending_presets marked as compatible.
-        wxArrayInt selections;
-        auto *compatible_printers = dynamic_cast<const ConfigOptionStrings*>(m_config->option(deps.key_list));
-        if (compatible_printers != nullptr && !compatible_printers->values.empty())
-            for (auto preset_name : compatible_printers->values)
-                for (size_t idx = 0; idx < presets.GetCount(); ++idx)
-                    if (presets[idx] == from_u8(preset_name)) {
-                        selections.Add(idx);
-                        break;
-                    }
-        dlg.SetSelections(selections);
-        dlg.SetSize(FromDIP(wxSize(360, 480)));
-        std::vector<std::string> value;
-        // Show the dialog.
-        if (dlg.ShowModal() == wxID_OK) {
-            selections.Clear();
-            selections = dlg.GetSelections();
+        std::vector<std::string> value = m_config->option<ConfigOptionStrings>(deps.key_list, true)->values;
+        bool all = false;
+        if (choose_presets(parent, deps.type, deps.dialog_label, deps.dialog_title, value, all)) {
             // leave list empty if all items checked. this will check "All" checkbox automatically. also fixes unnecessary config change
-            if(selections.GetCount() != presets.GetCount())
-                for (auto idx : selections)
-                    value.push_back(presets[idx].ToUTF8().data());
+            if (all)
+                value.clear();
             if (value.empty()) {
                 deps.checkbox->SetValue(1);
                 deps.btn->Disable();

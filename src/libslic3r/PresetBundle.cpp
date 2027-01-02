@@ -9382,6 +9382,8 @@ void PresetBundle::normalize_compatible_presets()
                 normalize_compatible_field(p, "compatible_prints", *processes);
         }
     };
+    for (Preset &printer : this->printers)
+        normalize_compatible_field(printer, "preset_source_printers", this->printers);
     normalize(this->prints,        nullptr);
     normalize(this->filaments,     &this->prints);
     normalize(this->sla_prints,    nullptr);

@@ -102,14 +102,20 @@ private:
         bool                m_save_to_project {false};
         RadioGroup*         m_radio_group; // ORCA
         bool                m_detach{false};
+        bool                m_has_parent{false};
         std::set<std::string> m_kept_keys;
         Label*              m_keep_label    {nullptr}; // null for a preset without a parent, like the button
         ScalableButton*     m_keep_btn      {nullptr};
+        std::vector<std::string> m_source_printers;
+        Label*              m_source_label  {nullptr}; // only for a printer
 
         Button*             m_ok_btn        {nullptr};
 
         void update();
         void update_keep_label();
+        void update_source_label();
+        // A printer with a parent uses the parent's filaments and processes.
+        bool picks_source_printers() const { return m_source_label != nullptr && (m_detach || !m_has_parent); }
     };
 
     std::vector<Item*>   m_items;

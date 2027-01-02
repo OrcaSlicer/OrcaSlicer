@@ -1498,6 +1498,58 @@ TEST_CASE("A kept setting keeps its value when the parent preset changes", "[Pre
     }
 }
 
+TEST_CASE("A detached printer keeps the filaments and processes of its original printer", "[Preset][Bundle]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    bundle.printers.update_user_presets_directory(temp_dir.path().string(), PRESET_PRINTER_NAME);
+    for (const char *name : {"Original Printer", "Other Printer"}) {
+        add_inmemory_preset(bundle.printers, name).is_system = true;
+        Preset &process = add_inmemory_preset(bundle.prints, std::string("Process @") + name);
+        process.is_system = true;
+        process.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {name};
+    }
+    auto offered = [&bundle](const char *printer_name) {
+        const Preset *process = bundle.prints.find_preset(std::string("Process @") + printer_name);
+        REQUIRE(process != nullptr);
+        return is_compatible_with_printer(PresetWithVendorProfile(*process, nullptr),
+                                          PresetWithVendorProfile(bundle.printers.get_selected_preset(), nullptr));
+    };
+    auto sources = [&bundle]() -> std::vector<std::string>& {
+        return bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("preset_source_printers", true)->values;
+    };
+    REQUIRE(bundle.printers.select_preset_by_name("Original Printer", true));
+
+    SECTION("detached from a system printer") {
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(bundle.printers.get_selected_preset().inherits().empty());
+        CHECK(sources() == std::vector<std::string>{"Original Printer"});
+        CHECK(offered("Original Printer"));
+        CHECK_FALSE(offered("Other Printer"));
+    }
+    SECTION("detached when saved again under its own name") {
+        bundle.printers.save_current_preset("My Printer");
+        CHECK(bundle.printers.get_selected_preset().inherits() == "Original Printer");
+        CHECK(sources().empty());
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(bundle.printers.get_selected_preset().inherits().empty());
+        CHECK(offered("Original Printer"));
+        CHECK_FALSE(offered("Other Printer"));
+    }
+    SECTION("with other printers picked") {
+        sources() = {"Other Printer"};
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(offered("Other Printer"));
+        CHECK_FALSE(offered("Original Printer"));
+    }
+    SECTION("with every printer picked") {
+        sources() = {ALL_PRINTERS};
+        bundle.printers.save_current_preset("My Printer", true);
+        CHECK(offered("Other Printer"));
+        CHECK(offered("Original Printer"));
+    }
+}
+
 TEST_CASE("A project lists the kept settings of its presets", "[Preset][Bundle]")
 {
     PresetBundle bundle;

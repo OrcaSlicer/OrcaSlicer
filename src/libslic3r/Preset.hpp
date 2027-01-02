@@ -498,6 +498,9 @@ void extend_parent_extruders_to_child(DynamicPrintConfig& parent_config, const D
 void pad_printer_variant_vectors(DynamicPrintConfig &config);
 
 bool is_compatible_with_print  (const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_print, const PresetWithVendorProfile &active_printer);
+// In a printer's preset_source_printers: it uses the filaments and processes of every printer.
+inline constexpr const char *ALL_PRINTERS = "*";
+
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer, const DynamicPrintConfig *extra_config);
 bool is_compatible_with_printer(const PresetWithVendorProfile &preset, const PresetWithVendorProfile &active_printer);
 // ORCA: same check for callers that hold raw configs rather than Presets (the CLI). Wraps them in

@@ -143,7 +143,7 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
 
     // A new user copy of a system preset inherits from the selected system preset.
     const std::string parent_name = sel_preset.is_system ? sel_preset.name : sel_preset.inherits();
-    const bool        has_parent  = !parent_name.empty();
+    const bool        has_parent  = m_has_parent = !parent_name.empty();
 
     const Preset *parent_preset = has_parent ? m_presets->get_selected_preset_parent() : nullptr;
     if (parent_preset != nullptr) {
@@ -159,6 +159,31 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         keep_sizer->Add(m_keep_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRESERVE_SPACE_EVEN_IF_HIDDEN, FromDIP(5));
         sizer->Add(keep_sizer, 0, wxTOP | wxLEFT, BORDER_W);
         update_keep_label();
+    }
+
+    wxBoxSizer *source_sizer = nullptr;
+    if (m_type == Preset::TYPE_PRINTER) {
+        m_source_printers = m_presets->get_edited_preset().config.option<ConfigOptionStrings>("preset_source_printers", true)->values;
+        if (m_source_printers.empty() && has_parent)
+            m_source_printers = {parent_name};
+        m_source_label  = new Label(parent, wxEmptyString);
+        auto source_btn = new ScalableButton(parent, wxID_ANY, "edit");
+        const wxString tooltip = _L("This printer also offers the filaments and processes made for these printers.");
+        m_source_label->SetToolTip(tooltip);
+        source_btn->SetToolTip(tooltip);
+        source_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent &) {
+            bool all = m_source_printers == std::vector<std::string>{ALL_PRINTERS};
+            if (!Tab::choose_presets(m_parent, Preset::TYPE_PRINTER, _L("Select printers"), _L("Filaments and processes from other printers"),
+                                     m_source_printers, all))
+                return;
+            if (all)
+                m_source_printers = {ALL_PRINTERS};
+            update_source_label();
+        });
+
+        source_sizer = new wxBoxSizer(wxHORIZONTAL);
+        source_sizer->Add(m_source_label, 0, wxALIGN_CENTER_VERTICAL);
+        source_sizer->Add(source_btn, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(5));
     }
 
     wxBoxSizer *detach_sizer = nullptr;
@@ -184,12 +209,22 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         // Set initial state (unchecked by default)
         detach_checkbox->SetValue(m_detach);
         // Bind the checkbox event to update the detach state for this item
-        detach_checkbox->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent& event) {
+        detach_checkbox->Bind(wxEVT_CHECKBOX, [this, sizer, source_sizer](wxCommandEvent& event) {
             m_detach = event.IsChecked();
             if (m_keep_btn)
                 m_keep_btn->Show(!m_detach);
+            if (source_sizer) {
+                sizer->Show(source_sizer, picks_source_printers());
+                m_parent->layout();
+            }
             event.Skip();
         });
+    }
+
+    if (source_sizer) {
+        sizer->Add(source_sizer, 0, wxTOP | wxLEFT, BORDER_W);
+        sizer->Show(source_sizer, picks_source_printers());
+        update_source_label();
     }
 
     if (m_keep_btn)
@@ -355,6 +390,16 @@ void SavePresetDialog::Item::update_keep_label()
 {
     // TRN %1% is how many inherited settings keep their value when the parent preset changes.
     m_keep_label->SetLabel(format_wxstr(_L("Kept inherited values (%1%)"), m_kept_keys.size()));
+    m_parent->layout();
+}
+
+void SavePresetDialog::Item::update_source_label()
+{
+    if (m_source_printers == std::vector<std::string>{ALL_PRINTERS})
+        m_source_label->SetLabel(_L("Filaments and processes from all printers"));
+    else
+        // TRN %1% is how many printers were picked. This printer also offers the filaments and processes made for them.
+        m_source_label->SetLabel(format_wxstr(_L("Filaments and processes from other printers (%1%)"), m_source_printers.size()));
     m_parent->layout();
 }
 
@@ -580,6 +625,8 @@ void SavePresetDialog::accept(wxCommandEvent &event)
     for (Item *item : m_items) {
         if (item->type() == Preset::TYPE_PRINTER) update_physical_printers(m_action, item->preset_name());
         if (item->m_keep_btn) item->m_presets->get_edited_preset().kept_keys = item->m_kept_keys;
+        if (item->picks_source_printers())
+            item->m_presets->get_edited_preset().config.option<ConfigOptionStrings>("preset_source_printers", true)->values = item->m_source_printers;
     }
 
     EndModal(wxID_OK);

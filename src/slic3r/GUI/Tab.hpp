@@ -672,8 +672,12 @@ protected:
 	// The page strip and the extruder/variant switch row, shared by both construction paths.
 	void			create_page_tree();
 	void			create_variant_switch();
-	void			create_line_with_widget(ConfigOptionsGroup* optgroup, const std::string& opt_key, const std::string& path, widget_t widget);
+	void			create_line_with_widget(ConfigOptionsGroup* optgroup, const std::string& opt_key, const std::string& path, widget_t widget, std::optional<ConfigOptionMode> mode = std::nullopt);
 	wxSizer*		compatible_widget_create(wxWindow* parent, PresetDependencies &deps);
+public:
+	// Lists the printers or processes to tick. all is true when every one is ticked. False when cancelled.
+	static bool		choose_presets(wxWindow* parent, Preset::Type type, const wxString& label, const wxString& title, std::vector<std::string>& names, bool& all);
+protected:
 	void 			compatible_widget_reload(PresetDependencies &deps);
 	// Writes `value` into this tab's preset and refreshes the app through the tab. `opt_index` is
 	// the element a vector option is written to; a scalar option ignores it.

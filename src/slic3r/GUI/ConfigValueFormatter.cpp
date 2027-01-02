@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <boost/algorithm/string/erase.hpp>
 #include <cstdlib>
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/Point.hpp"
 #include <string>
 #include <vector>
@@ -174,6 +175,8 @@ wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& 
     case coStrings: {
         const ConfigOptionStrings* strings = config.opt<ConfigOptionStrings>(pure_key);
         if (strings) {
+            if (pure_key == "preset_source_printers" && strings->values == std::vector<std::string>{ALL_PRINTERS})
+                return _L("All");
             if (pure_key == "compatible_printers" || pure_key == "compatible_prints") {
                 if (strings->empty())
                     return _L("All");

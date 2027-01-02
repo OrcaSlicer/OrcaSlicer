@@ -430,7 +430,7 @@ const std::set<std::string>& publish_structural_keys()
     static const std::set<std::string> structural_keys = {
         "printer_settings_id", "filament_settings_id", "print_settings_id",
         "sla_print_settings_id", "sla_material_settings_id",
-        "compatible_printers", "compatible_prints",
+        "compatible_printers", "compatible_prints", "preset_source_printers",
         "compatible_printers_condition", "compatible_prints_condition",
         "default_filament_profile", "default_print_profile",
         "default_sla_print_profile", "default_sla_material_profile",
