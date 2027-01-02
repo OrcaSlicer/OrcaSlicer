@@ -13,6 +13,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <string>
 #include <tuple>
@@ -215,6 +217,48 @@ TEST_CASE("A mixed filament a part sets for its outer wall stands for its compon
     CHECK(on_plate.plate.get_extruders(false, config, config) == std::vector<int>{1, 2});
     CHECK(on_plate.plate.get_extruders(false, config, config, false) == std::vector<int>{1, 3});
     CHECK(on_plate.plate.get_extruders_under_cli(false, config) == std::vector<int>{1, 2});
+}
+
+TEST_CASE("A rack reserves the return change only for mixed sublayers used on this plate", "[PartPlate][WipeTower]")
+{
+    ObjectOnPlate on_plate;
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type1"}, {"wipe_tower_wall_type", "rectangle"},
+                                   {"handle_hotend_as_extruder", "1"}, {"extruder_max_nozzle_count", "7"}, {"nozzle_diameter", "0.4"},
+                                   {"filament_is_mixed", "0,0,1"}, {"filament_mixed_components", ";;1,2"},
+                                   {"toolchange_ordering", "default"}, {"enable_mixed_color_sublayer", "1"},
+                                   {"filament_prime_volume", "120,120,120"}, {"filament_change_length", "10,10,10"},
+                                   {"prime_tower_width", "60"}, {"prime_tower_line_width", "0.8"}, {"prime_tower_infill_gap", "150%"},
+                                   {"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}});
+
+    // One change exceeds the 20 mm stability minimum. Each ram needs three rows, not five shared by two.
+    const double change = 14 * 1.2 + 3 * 1.4;
+    auto depth = [&] { return on_plate.plate.estimate_wipe_tower_footprint(config, 2).depth; };
+    on_plate.part->config.set("outer_wall_filament_id", 2);
+    CHECK_THAT(depth(), Catch::Matchers::WithinAbs(0.8 + change, 1e-4));
+    on_plate.part->config.set("outer_wall_filament_id", 3);
+    CHECK_THAT(depth(), Catch::Matchers::WithinAbs(0.8 + 2 * change, 1e-4));
+    config.set("enable_mixed_color_sublayer", false);
+    CHECK_THAT(depth(), Catch::Matchers::WithinAbs(0.8 + change, 1e-4));
+}
+
+TEST_CASE("Snapping a prime tower just inside the bed keeps it clear of the object", "[PartPlate][WipeTower]")
+{
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("outer_wall_filament_id", 2);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    // The rightmost anchor of this 100 mm wide tower on the 200 mm bed is near X=96.
+    // A small X correction alone would leave it on the cube at (95, 95).
+    config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type1"}, {"wipe_tower_wall_type", "rectangle"},
+                                   {"prime_tower_width", "100"}, {"prime_tower_brim_width", "3"}, {"wipe_tower_x", "99"},
+                                   {"wipe_tower_y", "95"}, {"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"}});
+    Vec3d               position, size;
+    WipeTowerRelocation relocation;
+    on_plate.plate.estimate_wipe_tower_polygon(config, 0, position, size, 0, false, &relocation);
+    REQUIRE(relocation.moved);
+    CHECK_FALSE(relocation.overlaps_objects);
+    CHECK(position.x() + size.x() < 200.);
+    CHECK((position.y() > 105. || position.y() + size.y() < 95.));
 }
 
 TEST_CASE("A prime tower too deep only for the thinnest layer is not moved onto an object", "[PartPlate]")

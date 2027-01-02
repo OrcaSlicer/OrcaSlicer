@@ -19,7 +19,7 @@
 #include <cstddef>
 #include <limits>
 #include <optional>
-#include <set>
+#include <map>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -89,13 +89,15 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     WipeTowerFootprint footprint;
     footprint.height = max_object_height;
     // A mixed slot is virtual: the tool ordering resolves it to one of its physical components
-    // on every layer, with or without colour sublayers, so the tower only ever purges those.
-    // Validation passes the slots as Print::extruders() lists them; the GUI and CLI placement
-    // expand them beforehand, which repeating here leaves unchanged.
+    // on every layer. Keep track of mixes in use before expanding them into physical slots.
     std::vector<unsigned int> filament_ids = filament_slots;
     const auto *is_mixed_opt   = dynamic_cast<const ConfigOptionBools *>(option_of(config, "filament_is_mixed"));
     const auto *components_opt = dynamic_cast<const ConfigOptionStrings *>(option_of(config, "filament_mixed_components"));
-    if (is_mixed_opt != nullptr && components_opt != nullptr && has_any_mixed_filament(is_mixed_opt->values))
+    const bool uses_mix = is_mixed_opt != nullptr && components_opt != nullptr &&
+        std::any_of(filament_slots.begin(), filament_slots.end(), [is_mixed_opt](unsigned int id) {
+            return id < is_mixed_opt->values.size() && is_mixed_opt->values[id];
+        });
+    if (uses_mix)
         filament_ids = expand_mixed_filaments(filament_slots, is_mixed_opt->values, components_opt->values);
     const size_t filaments_cnt = filament_ids.size();
     if (filaments_cnt == 0 || layer_height < EPSILON)
@@ -156,9 +158,10 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
 
     // A tower printed for one of the reasons above has no tool change to purge for; both
     // planners give it the idle depth below and nothing more.
-    // Under cyclic ordering every layer also changes back to the first filament.
-    const bool   cyclic      = WipeTower2::is_cyclic_order(config);
-    const size_t purge_count = filaments_cnt > 1 ? (dual_nozzle || cyclic ? filaments_cnt : filaments_cnt - 1) : 0;
+    // Ordered mixed sublayers can force a change back to the first component on the next
+    // layer, just like cyclic ordering (ToolOrdering::enforce_mixed_component_order).
+    const bool   change_to_first = WipeTower2::is_cyclic_order(config) || (type1 && uses_mix && opt_bool("enable_mixed_color_sublayer"));
+    const size_t purge_count     = filaments_cnt > 1 ? (dual_nozzle || change_to_first ? filaments_cnt : filaments_cnt - 1) : 0;
 
     // Type2 purges one volume per tool change, at least the filament's minimal purge, and nothing
     // for the filament change length: only Type1 purges that, and Type1 sizes itself from the
@@ -210,31 +213,37 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     };
 
     // The Type1 planner wipes each filament's own prime volume after changing to it, in a block
-    // per adhesiveness category. On a two-nozzle printer the leaving filament is also rammed at
-    // every nozzle change; the tool order groups filaments by nozzle, so a layer crosses
-    // (nozzles used - 1) times, charged here to the longest ramming. On a hotend rack the hotends
+    // per adhesiveness category. The tool order groups filaments by nozzle, so two nozzles
+    // cross once (the longer ram) or twice (one ram per nozzle). On a hotend rack the hotends
     // are not known before slicing, so every filament counts as its own hotend, as in Bambu Studio's
     // plate estimate.
     std::vector<WipeTower::PurgeEstimate> purges;
     if (type1 && filaments_cnt > 1) {
-        const bool    saving_mode = opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmSaving);
-        std::set<int> nozzles;
-        size_t        longest_ramming = 0;
+        const bool saving_mode   = opt_enum("prime_volume_mode", int(PrimeVolumeMode::pvmDefault)) == int(PrimeVolumeMode::pvmSaving);
+        auto       change_length = [&](size_t i) { return float(float_at("filament_change_length", filament_ids[i], 0.)); };
+        std::map<int, size_t> longest_by_nozzle;
         for (size_t i = 0; i < filaments_cnt; ++i) {
-            const unsigned int         id = filament_ids[i];
+            const unsigned int       id = filament_ids[i];
             WipeTower::PurgeEstimate purge;
             purge.prime_volume      = saving_mode ? 15.f : float(float_at("filament_prime_volume", id, prime_volume));
             purge.category          = int_at("filament_adhesiveness_category", id, 0);
             purge.filament_diameter = float(float_at("filament_diameter", id, 1.75));
+            if (dual_nozzle) {
+                auto [it, inserted] = longest_by_nozzle.try_emplace(int_at("filament_map", id, 1), i);
+                if (!inserted && change_length(i) > change_length(it->second))
+                    it->second = i;
+            } else if (hotend_rack)
+                purge.filament_change_length = change_length(i);
             purges.push_back(purge);
-            if (dual_nozzle || hotend_rack) {
-                nozzles.insert(dual_nozzle ? int_at("filament_map", id, 1) : int(i));
-                if (float_at("filament_change_length", id, 0.) > float_at("filament_change_length", filament_ids[longest_ramming], 0.))
-                    longest_ramming = i;
-            }
         }
-        if (nozzles.size() > 1)
-            purges[longest_ramming].filament_change_length = float(float_at("filament_change_length", filament_ids[longest_ramming], 0.) * double(cyclic ? nozzles.size() : nozzles.size() - 1));
+        if (longest_by_nozzle.size() == 2) {
+            size_t first = longest_by_nozzle.begin()->second, second = longest_by_nozzle.rbegin()->second;
+            if (change_length(first) < change_length(second))
+                std::swap(first, second);
+            purges[first].filament_change_length = change_length(first);
+            if (change_to_first)
+                purges[second].filament_change_length = change_length(second);
+        }
     }
 
     const double min_depth      = WipeTower::get_limit_depth_by_height(float(max_object_height));
@@ -249,7 +258,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         // below the stability minimum.
         double side;
         if (!purges.empty())
-            side = WipeTower::estimate_rib_tower_bbox_side(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), float(rib_width), float(extra_rib_length), float(max_object_height), configured_line_width, cyclic);
+            side = WipeTower::estimate_rib_tower_bbox_side(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), float(rib_width), float(extra_rib_length), float(max_object_height), configured_line_width, change_to_first);
         else {
             // Type2 squares the tower from its purges, then lays them again at the new width. With
             // nothing to purge (a lone filament kept for timelapse or wrapping) size for the idle depth.
@@ -267,7 +276,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
         if (type1) {
             // plan_tower_new stretches a short purge stack to the stability minimum behind its
             // leading perimeter width.
-            depth = purges.empty() ? idle_depth : std::max(min_depth + perimeter_width, double(WipeTower::estimate_tower_blocks_depth(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), configured_line_width, cyclic)));
+            depth = purges.empty() ? idle_depth : std::max(min_depth + perimeter_width, double(WipeTower::estimate_tower_blocks_depth(purges, float(width), float(layer_height), float(nozzle_diameter), float(extra_spacing), configured_line_width, change_to_first)));
         } else {
             depth = std::max(min_depth, double(type2_depth(width)));
         }
