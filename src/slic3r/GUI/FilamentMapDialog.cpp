@@ -506,8 +506,13 @@ void FilamentMapDialog::set_modal_btn_labels(const wxString &ok_label, const wxS
 }
 
 void FilamentMapDialog::on_dpi_changed(const wxRect& suggested_rect) {
-    Refresh();
+    // ORCA rescale the check boxes and the icon buttons of the pages
+    rescale_controls(this);
+    for (auto btn : {m_default_btn, m_manual_btn, m_auto_btn})
+        if (btn) // "Same as Global" is optional
+            btn->Rescale();
     Fit();
+    Refresh();
 }
 
 }} // namespace Slic3r::GUI
