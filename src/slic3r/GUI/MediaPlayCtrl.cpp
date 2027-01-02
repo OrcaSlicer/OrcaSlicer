@@ -322,6 +322,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
             return;
 
         m_machine = machine;
+        m_resume_on_show = false;
         BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl switch machine: " << m_machine;
         m_disable_lan = false;
         m_failed_retry = 0;
@@ -345,6 +346,8 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     m_machine = machine;
     if (!changed)
         return;
+
+    m_resume_on_show = false;
 
     // A genuine target switch is not a stream failure and should clear the
     // manual-stop state before the new target is allowed to play.
@@ -627,6 +630,7 @@ void MediaPlayCtrl::StopPlayback()
     Stop();
     m_failed_retry = 0;
     m_next_retry   = wxDateTime();
+    m_resume_on_show = false;
 }
 
 void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
@@ -773,6 +777,7 @@ void MediaPlayCtrl::on_webrtc_status(WebRtcMediaController::Status status)
 void MediaPlayCtrl::TogglePlay()
 {
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::TogglePlay";
+    m_resume_on_show = false;
     if (m_last_state != MEDIASTATE_IDLE) {
         m_next_retry = wxDateTime();
         m_web_user_stopped = true;
@@ -1014,10 +1019,18 @@ void MediaPlayCtrl::on_show_hide(wxShowEvent &evt)
     evt.Skip();
     if (m_isBeingDeleted) return;
     m_failed_retry = 0;
-    if (!IsShownOnScreen())
+    if (!IsShownOnScreen()) {
+        if (m_last_state != MEDIASTATE_IDLE)
+            m_resume_on_show = true;
         Stop();
-    else
-        update_idle_image(); // before the first refresh, which waits for the printer to connect
+        return;
+    }
+    update_idle_image(); // before the first refresh, which waits for the printer to connect
+    if (m_resume_on_show) {
+        m_resume_on_show = false;
+        m_next_retry     = wxDateTime(); // Stop() may have armed a back-off, which would block Play()
+        Play();
+    }
 }
 
 void MediaPlayCtrl::media_proc()
