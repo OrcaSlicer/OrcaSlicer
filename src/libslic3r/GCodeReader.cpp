@@ -94,7 +94,8 @@ const char* GCodeReader::parse_line_internal(const char *ptr, const char *end, G
             if (axis != NUM_AXES_WITH_UNKNOWN) {
                 // Try to parse the numeric value.
                 double v;
-                auto [pend, ec] = fast_float::from_chars(++ c, end, v);
+                c = skip_plus_sign(c + 1);
+                auto [pend, ec] = fast_float::from_chars(c, end, v);
                 if (pend != c && is_end_of_word(*pend)) {
                     // The axis value has been parsed correctly.
                     if (axis != UNKNOWN_AXIS)
@@ -339,7 +340,8 @@ bool GCodeReader::GCodeLine::has_value(std::string_view axis_pos, float &value)
         // Try to parse the numeric value.
         double v = 0.;
         const char *end = axis_pos.data() + axis_pos.size();
-        auto [pend, ec] = fast_float::from_chars(++ c, end, v);
+        c = skip_plus_sign(c + 1);
+        auto [pend, ec] = fast_float::from_chars(c, end, v);
         if (pend != c && is_end_of_word(*pend)) {
             // The axis value has been parsed correctly.
             value = float(v);

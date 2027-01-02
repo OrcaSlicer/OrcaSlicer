@@ -69,6 +69,25 @@ TEST_CASE("A G-code reader follows relative positioning", "[GCodeReader]")
     CHECK_THAT(height_after_lift, Catch::Matchers::WithinAbs(12., 1e-4));
 }
 
+TEST_CASE("A G-code reader reads a number with a plus sign", "[GCodeReader][Regression]")
+{
+    GCodeReader reader;
+    GCodeReader::GCodeLine line;
+    reader.parse_line("G2 X+1.5 Z+2 I+.5 E+0.25 F+1200", [&line](GCodeReader &, const GCodeReader::GCodeLine &parsed) { line = parsed; });
+    CHECK_THAT(line.x(), Catch::Matchers::WithinAbs(1.5, 1e-6));
+    CHECK_THAT(line.z(), Catch::Matchers::WithinAbs(2., 1e-6));
+    CHECK_THAT(line.e(), Catch::Matchers::WithinAbs(0.25, 1e-6));
+    CHECK_THAT(line.f(), Catch::Matchers::WithinAbs(1200., 1e-6));
+    float center = 0.f;
+    CHECK(GCodeReader::GCodeLine::has_value(line.axis_pos('I'), center));
+    CHECK_THAT(center, Catch::Matchers::WithinAbs(0.5, 1e-6));
+
+    reader.parse_line("G1 X+-1 Y++1 Z+", [&line](GCodeReader &, const GCodeReader::GCodeLine &parsed) { line = parsed; });
+    CHECK_FALSE(line.has_x());
+    CHECK_FALSE(line.has_y());
+    CHECK_FALSE(line.has_z());
+}
+
 TEST_CASE("A G-code reader fails on a file it cannot open", "[GCodeReader]")
 {
     const ScopedTemporaryFile missing(".gcode");
