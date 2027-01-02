@@ -218,6 +218,16 @@ TEST_CASE("A second nozzle adds the ramming of one nozzle change per layer", "[W
     CHECK_THAT(estimate(config, 2, 0.2, 5., WipeTowerType::Type1).depth - same_nozzle, WithinAbs(3., 1e-4));
 }
 
+TEST_CASE("A cyclic two-nozzle tower rounds each nozzle change to whole rows", "[WipeTowerEstimate]") {
+    DynamicPrintConfig config = make_config();
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4"}, {"filament_map", "1,2"}, {"toolchange_ordering", "cyclic"},
+                                   {"filament_change_length", "0,0"}, {"filament_diameter", "1.75,1.75"}, {"prime_tower_width", "60"}});
+    const double without_ramming = estimate(config, 2, 0.2, 5., WipeTowerType::Type1).depth;
+    // At this width 10 mm takes three rows and 5 mm takes two. A single 15 mm ram would use four.
+    config.set_key_value("filament_change_length", new ConfigOptionFloats({10., 5.}));
+    CHECK_THAT(estimate(config, 2, 0.2, 5., WipeTowerType::Type1).depth - without_ramming, WithinAbs(5., 1e-4));
+}
+
 TEST_CASE("A hotend rack adds the ramming of a hotend change for each filament after the first", "[WipeTowerEstimate]") {
     // One toolhead carries the rack, so nozzle_diameter has one entry. The hotends are chosen while slicing, so
     // the estimate counts every filament as its own hotend, as the two-nozzle case above does for two nozzles.
