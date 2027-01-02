@@ -562,6 +562,11 @@ void AppConfig::set_defaults()
         set_bool("show_shared_profiles_notification", true);
     }
 
+    // Off by default: an update resets permissions, as before this option existed.
+    if (get("plugin_update_keep_permissions").empty()) {
+        set_bool("plugin_update_keep_permissions", false);
+    }
+
     if (get("auto_calculate_flush").empty()){
         set("auto_calculate_flush","all");
     }

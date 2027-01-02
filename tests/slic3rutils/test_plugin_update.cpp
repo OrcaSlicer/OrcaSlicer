@@ -12,12 +12,15 @@
 #include <boost/asio/write.hpp>
 #include <boost/system/error_code.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -25,8 +28,11 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <libslic3r/Utils.hpp>
 #include <nlohmann/json.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
+#include <slic3r/plugin/PluginAuditManager.hpp>
 #include <slic3r/plugin/PluginFsUtils.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
 #include <slic3r/plugin/PythonInterpreter.hpp>
@@ -61,8 +67,9 @@ void sign_in_without_persisting(OrcaCloudServiceAgent& agent, const std::string&
 
 // The package used for both the installed plugin and its replacement. The version in the PEP 723
 // header makes the replaced file observable. When `slow` is set, the module sleeps before its
-// registration so a test can hold a load in progress.
-std::string cloud_plugin_source(const std::string& version, bool slow = false)
+// registration so a test can hold a load in progress. `fs_read` is declared with
+// orca.request_permissions() when the package registers.
+std::string cloud_plugin_source(const std::string& version, bool slow = false, const std::vector<std::string>& fs_read = {})
 {
     std::string source = "# /// script\n"
                          "# requires-python = \">=3.12\"\n"
@@ -89,8 +96,14 @@ std::string cloud_plugin_source(const std::string& version, bool slow = false)
               "\n"
               "@orca.plugin\n"
               "class CloudUpdatePackage(orca.base):\n"
-              "    def register_capabilities(self):\n"
-              "        orca.register_capability(Echo)\n";
+              "    def register_capabilities(self):\n";
+    if (!fs_read.empty()) {
+        source += "        orca.request_permissions(fs_read=[";
+        for (std::size_t i = 0; i < fs_read.size(); ++i)
+            source += (i == 0 ? "\"" : ", \"") + fs_read[i] + "\"";
+        source += "])\n";
+    }
+    source += "        orca.register_capability(Echo)\n";
     return source;
 }
 
@@ -360,6 +373,166 @@ TEST_CASE("Updating a deactivated cloud plugin keeps it deactivated, keeps capab
     // A package the user deliberately deactivated must not come back activated.
     CHECK_FALSE(manager.is_plugin_loaded(uuid));
     check_updated_state(plugin_dir, /*enabled=*/false);
+}
+
+TEST_CASE("Updating a cloud plugin with keep_permissions carries the previous grants over unchanged",
+          "[PluginUpdate][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const std::string user_id = "update-user";
+    const std::string uuid    = "45454545-5555-6666-7777-888888888888";
+    const fs::path plugin_dir = write_cloud_package(user_id, uuid, "1.0", false, {{"Echo", false}}, {"/old/grant"});
+    {
+        PluginInstallState state;
+        REQUIRE(read_install_state(plugin_dir, state));
+        state.permissions.full_access = true;
+        REQUIRE(write_install_state(plugin_dir, state));
+    }
+
+    OneShotHttpServer package_server(cloud_plugin_source("2.0"), "application/octet-stream");
+    OneShotHttpServer api_server(download_response(uuid, package_server.url() + "/Cloud_Update_Plugin.py"),
+                                 "application/json");
+
+    PluginManager& manager = start_update_session(plugin_system, user_id, api_server.url());
+
+    ScopedEnvVar no_proxy{"no_proxy", "127.0.0.1"};
+
+    std::string error;
+    REQUIRE(manager.update_cloud_plugin(uuid, error, "2.0", /*keep_permissions=*/true));
+    INFO("update error: " << error);
+
+    PluginInstallState state;
+    REQUIRE(read_install_state(plugin_dir, state));
+    CHECK(state.installed_version == "2.0");
+    CHECK_FALSE(state.enabled);
+    // Exactly the old grants: nothing dropped, and nothing the user never granted was added.
+    CHECK(state.permissions.fs_read == std::vector<std::string>{"/old/grant"});
+    CHECK(state.permissions.fs_readwrite.empty());
+    CHECK(state.permissions.network_http.empty());
+    CHECK(state.permissions.full_access);
+}
+
+TEST_CASE("Updating an active cloud plugin that requests a new permission asks only for what its kept grants do not cover",
+          "[PluginUpdate][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const bool keep_permissions = GENERATE(false, true);
+    const bool allow            = GENERATE(true, false);
+    INFO("keep_permissions: " << keep_permissions << ", allow: " << allow);
+
+    const std::string user_id = "update-user";
+    const std::string uuid    = "47474747-5555-6666-7777-888888888888";
+    const fs::path plugin_dir = write_cloud_package(user_id, uuid, "1.0", true, {{"Echo", false}}, {"/old/grant"});
+
+    // The new version requests the path the old one was granted, and one more.
+    OneShotHttpServer package_server(cloud_plugin_source("2.0", false, {"/old/grant", "/new/grant"}), "application/octet-stream");
+    OneShotHttpServer api_server(download_response(uuid, package_server.url() + "/Cloud_Update_Plugin.py"),
+                                 "application/json");
+
+    PluginManager& manager = start_update_session(plugin_system, user_id, api_server.url());
+
+    std::string load_error;
+    manager.load_plugin(uuid, /*skip_deps=*/true);
+    REQUIRE(manager.wait_for_plugin_load(uuid, std::chrono::seconds(120), load_error));
+    REQUIRE(manager.is_plugin_loaded(uuid));
+
+    // The update reloads the plugin on a load worker, which asks through this seam.
+    std::mutex               prompts_mutex;
+    std::vector<std::string> prompts;
+    PluginAuditManager::set_permission_message_prompt_for_testing([&](const std::string& message) {
+        std::lock_guard<std::mutex> lock(prompts_mutex);
+        prompts.push_back(message);
+        return allow;
+    });
+    const ScopeGuard reset_prompt([] { PluginAuditManager::set_permission_message_prompt_for_testing(nullptr); });
+
+    ScopedEnvVar no_proxy{"no_proxy", "127.0.0.1"};
+
+    std::string error;
+    const bool  updated = manager.update_cloud_plugin(uuid, error, "2.0", keep_permissions);
+    INFO("update error: " << error);
+    // A denied prompt fails the reload; the new package stays installed.
+    CHECK(updated == allow);
+    CHECK(manager.is_plugin_loaded(uuid) == allow);
+
+    std::vector<std::string> shown;
+    {
+        std::lock_guard<std::mutex> lock(prompts_mutex);
+        shown = prompts;
+    }
+    REQUIRE(shown.size() == 1);
+    CHECK(shown.front().find("/new/grant") != std::string::npos);
+    // A kept grant is not asked for again; a reset one is.
+    if (keep_permissions)
+        CHECK(shown.front().find("/old/grant") == std::string::npos);
+    else
+        CHECK(shown.front().find("/old/grant") != std::string::npos);
+
+    PluginInstallState state;
+    REQUIRE(read_install_state(plugin_dir, state));
+    CHECK(state.installed_version == "2.0");
+    std::vector<std::string> granted = state.permissions.fs_read;
+    std::sort(granted.begin(), granted.end());
+    std::vector<std::string> expected;
+    if (allow)
+        expected = {"/new/grant", "/old/grant"};
+    else if (keep_permissions)
+        expected = {"/old/grant"};
+    CHECK(granted == expected);
+
+    manager.unload_plugin(uuid);
+}
+
+TEST_CASE("Updating a cloud plugin drops its short-lived recursive-delete consents, also when it keeps permissions",
+          "[PluginUpdate][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    const bool keep_permissions = GENERATE(false, true);
+    INFO("keep_permissions: " << keep_permissions);
+
+    const std::string user_id = "update-user";
+    const std::string uuid    = "46464646-5555-6666-7777-888888888888";
+    const fs::path plugin_dir = write_cloud_package(user_id, uuid, "1.0", false, {{"Echo", false}}, {"/old/grant"});
+
+    // A consent the old code got for deleting a folder. It is single-use and expires on its own,
+    // but it was given to the code that the update replaces.
+    PluginAuditManager& audit         = PluginAuditManager::instance();
+    const std::string   consent_root  = plugin_dir.generic_string() + "/cache";
+    audit.add_recursive_delete_approval(uuid, consent_root);
+    const std::uint64_t generation_before = PluginAuditManager::recursive_delete_generation_for_testing(uuid);
+
+    OneShotHttpServer package_server(cloud_plugin_source("2.0"), "application/octet-stream");
+    OneShotHttpServer api_server(download_response(uuid, package_server.url() + "/Cloud_Update_Plugin.py"),
+                                 "application/json");
+
+    PluginManager& manager = start_update_session(plugin_system, user_id, api_server.url());
+
+    ScopedEnvVar no_proxy{"no_proxy", "127.0.0.1"};
+
+    std::string error;
+    REQUIRE(manager.update_cloud_plugin(uuid, error, "2.0", keep_permissions));
+    INFO("update error: " << error);
+
+    // A dialog the old code left open answers with the generation it was posted for; it must be stale.
+    CHECK(PluginAuditManager::recursive_delete_generation_for_testing(uuid) > generation_before);
+    CHECK_FALSE(audit.consume_recursive_delete_approval(uuid, consent_root));
+
+    // Only the transient consents go: the stored grants follow the preference.
+    PluginInstallState state;
+    REQUIRE(read_install_state(plugin_dir, state));
+    if (keep_permissions)
+        CHECK(state.permissions.fs_read == std::vector<std::string>{"/old/grant"});
+    else
+        CHECK(state.permissions.fs_read.empty());
 }
 
 TEST_CASE("A failed download leaves the installed package and activation intent untouched",

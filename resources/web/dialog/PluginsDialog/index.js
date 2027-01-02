@@ -55,6 +55,7 @@ function OnInit() {
   TranslatePage();
 
   document.getElementById("refresh_btn")?.addEventListener("click", () => SendMessage("refresh_plugins"));
+  document.getElementById("update_all_btn")?.addEventListener("click", UpdateAllPlugins);
   document.getElementById("explore_btn")?.addEventListener("click", () => {
     HideExploreMenu();
     RunSelectedInstallAction();
@@ -463,6 +464,30 @@ function ApplyPlugins(plugins) {
 
   RenderPlugins();
   RenderDetails();
+  RenderUpdateAllButton();
+}
+
+// Shown only while at least one plugin has an update, with the count so the user knows the scope.
+function RenderUpdateAllButton() {
+  const button = document.getElementById("update_all_btn");
+  if (!button)
+    return;
+
+  const updatable = Array.from(pluginsById.values()).filter((plugin) => GetUpdateStatus(plugin) === "update_available");
+  button.hidden = updatable.length === 0;
+  // Re-enable after each render; the click handler disables it until the native side sends the list again.
+  // A loading plugin cannot be updated, so wait until every plugin in the batch has settled.
+  button.disabled = updatable.some(IsPluginLoading);
+  button.textContent = `${T("update_all", "Update all")} (${updatable.length})`;
+}
+
+function UpdateAllPlugins() {
+  const button = document.getElementById("update_all_btn");
+  if (!button || button.hidden || button.disabled)
+    return;
+
+  button.disabled = true;
+  SendMessage("update_all_plugins");
 }
 
 function FindEquivalentPluginKey(pluginKey) {
