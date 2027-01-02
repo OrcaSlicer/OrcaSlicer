@@ -444,10 +444,11 @@ void EditGCodeDialog::bind_list_and_button()
 void EditGCodeDialog::on_dpi_changed(const wxRect&suggested_rect)
 {
     const int& em = em_unit();
-    const wxSize& size = wxSize(45 * em, 35 * em);
-    SetMinSize(size);
+    const wxSize& size = wxSize(100 * em, 70 * em);
+    SetMinSize(wxDefaultSize);
+    fit_in_display(*this, size);
+    SetMinSize(GetSize());
 
-    Fit();
     Refresh();
 }
 
