@@ -2385,33 +2385,31 @@ void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
     // Partplate
     wxGetApp().plater()->get_partplate_list().on_change_color_mode(is_dark);
     // Plates toolbar - Reload All Stats button images
+    if (m_canvas_type == CanvasView3D || m_canvas_type == CanvasAssembleView)
+        m_gizmos.on_change_color_mode(is_dark);
+
+    m_dirty = true;
+
+    if (!reinit || !m_initialized)
+        return;
+
     _init_select_plate_toolbar();
 
-    // Toolbar
     if (m_canvas_type == CanvasView3D) {
-        m_gizmos.on_change_color_mode(is_dark);
-        if (reinit) {
-            // reset svg
-            _switch_toolbars_icon_filename();
-            m_gizmos.switch_gizmos_icon_filename();
-            // set dirty to re-generate icon texture
-            m_separator_toolbar.set_icon_dirty();
-            m_main_toolbar.set_icon_dirty();
-            collapse_toolbar().set_icon_dirty();
-            m_assemble_view_toolbar.set_icon_dirty();
-            m_gizmos.set_icon_dirty();
-        }
+        _switch_toolbars_icon_filename();
+        m_gizmos.switch_gizmos_icon_filename();
+
+        m_separator_toolbar.set_icon_dirty();
+        m_main_toolbar.set_icon_dirty();
+        collapse_toolbar().set_icon_dirty();
+        m_assemble_view_toolbar.set_icon_dirty();
+        m_gizmos.set_icon_dirty();
     }
+
     if (m_canvas_type == CanvasAssembleView) {
-        m_gizmos.on_change_color_mode(is_dark);
-        if (reinit) {
-            // reset svg
-            m_gizmos.switch_gizmos_icon_filename();
-            // set dirty to re-generate icon texture
-            m_gizmos.set_icon_dirty();
-        }
+        m_gizmos.switch_gizmos_icon_filename();
+        m_gizmos.set_icon_dirty();
     }
-    m_dirty = true;
 }
 
 const float GLCanvas3D::get_scale() const
