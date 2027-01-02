@@ -55,10 +55,10 @@ public:
     const Preset* preset() const;
     // Called when the user picks a filament and each time the dialog opens.
     void set_on_change(std::function<void()> on_change) { m_on_change = std::move(on_change); }
-
-private:
+    // Fills the list again. Also needed after a DPI change, as the filament icons are rendered for one scale.
     void refresh();
 
+private:
     wxWindow*             m_parent;
     wxBoxSizer*           m_sizer;
     ::ComboBox*           m_combo;

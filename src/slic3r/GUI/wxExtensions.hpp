@@ -80,7 +80,8 @@ wxBitmap create_scaled_bitmap(const std::string& bmp_name, wxWindow *win = nullp
 #endif
 
 wxBitmap* get_default_extruder_color_icon(bool thin_icon = false);
-std::vector<wxBitmap *> get_extruder_color_icons(bool thin_icon = false);
+// ORCA: win is the window that shows the icons; they are sized for its scale, or for the main window's when it is not given
+std::vector<wxBitmap *> get_extruder_color_icons(bool thin_icon = false, wxWindow* win = nullptr);
 wxBitmap * get_extruder_color_icon(std::string color, std::string label, int icon_width, int icon_height);
 // A non-null ramp draws the slot as a gradient mixed filament instead: it holds the colours the
 // slot actually prints, bottom entry first, and is drawn bottom to top rather than from colors.
