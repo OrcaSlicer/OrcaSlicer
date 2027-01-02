@@ -662,6 +662,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/SettingsIndex.hpp
     GUI/Selection.cpp
     GUI/Selection.hpp
+    GUI/Clipboard/Platform/ObjectGridClipboard.cpp
+    GUI/Clipboard/Platform/SelectionClipboardTransport.cpp
+    GUI/Clipboard/Platform/SelectionClipboardTransport.hpp
+    GUI/Clipboard/Platform/SelectionClipboardTransportInternal.hpp
+    GUI/Clipboard/Platform/SelectionClipboardUI.cpp
+    GUI/Clipboard/Platform/SelectionClipboardUI.hpp
     GUI/SelectMachine.cpp
     GUI/SelectMachine.hpp
     GUI/PrePrintChecker.hpp
@@ -1082,6 +1088,7 @@ if (APPLE)
             GUI/InstanceCheckMac.mm
             GUI/InstanceCheckMac.h
             GUI/DeepLinkHandlerMac.mm
+            GUI/Clipboard/Platform/SelectionClipboardTransportMac.mm
             GUI/DeepLinkHandlerMac.h
             GUI/GUI_UtilsMac.mm
             GUI/MacIME.mm
@@ -1168,7 +1175,7 @@ else()
     set(_opengl_link_lib OpenGL::GL)
 endif()
 
-target_link_libraries(libslic3r_gui libslic3r libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
+target_link_libraries(libslic3r_gui libslic3r orca_clipboard_core libslic3r_automation cereal::cereal imgui imguizmo libvgcode md4c-html glad ${_opengl_link_lib} hidapi mdns ${wxWidgets_LIBRARIES} glfw libcurl OpenSSL::SSL OpenSSL::Crypto LibDataChannel::LibDataChannel noise::noise pybind11::embed)
 target_include_directories(libslic3r_gui SYSTEM PRIVATE ${ASYNC_MQTT_INCLUDE_DIR})
 
 # MCP recordings encode their frames with libjpeg directly. libslic3r links it privately, and imported

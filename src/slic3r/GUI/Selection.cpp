@@ -13,6 +13,8 @@
 
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/Model.hpp"
+#include "Clipboard/Core/SelectionClipboard.hpp"
+#include "Clipboard/Core/SelectionClipboardApply.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/Color.hpp"
@@ -101,55 +103,6 @@ Selection::VolumeCache::VolumeCache(const Geometry::Transformation& volume_trans
     , m_instance(instance_transform)
 {
 }
-
-bool Selection::Clipboard::is_sla_compliant() const
-{
-    if (m_mode == Selection::Volume)
-        return false;
-
-    for (const ModelObject* o : m_model->objects) {
-        if (o->is_multiparts())
-            return false;
-
-        for (const ModelVolume* v : o->volumes) {
-            if (v->is_modifier() || v->is_precise_seam()) // Precise Seam not supported in SLA
-                return false;
-        }
-    }
-
-    return true;
-}
-
-Selection::Clipboard::Clipboard()
-{
-    m_model.reset(new Model);
-}
-
-void Selection::Clipboard::reset()
-{
-    m_model->clear_objects();
-}
-
-bool Selection::Clipboard::is_empty() const
-{
-    return m_model->objects.empty();
-}
-
-ModelObject* Selection::Clipboard::add_object()
-{
-    return m_model->add_object();
-}
-
-ModelObject* Selection::Clipboard::get_object(unsigned int id)
-{
-    return (id < (unsigned int)m_model->objects.size()) ? m_model->objects[id] : nullptr;
-}
-
-const ModelObjectPtrs& Selection::Clipboard::get_objects() const
-{
-    return m_model->objects;
-}
-
 
 Selection::Selection()
     : m_volumes(nullptr)
@@ -542,10 +495,13 @@ bool Selection::clone(int numbers, const std::function<bool(int done)>& pasted)
     if (numbers <= 0)
         return true;
 
+    const ClipboardGeometry geometry = capture_geometry();
+    if (!can_paste_geometry(geometry))
+        return false;
+
     wxGetApp().plater()->take_snapshot(std::string("Selection-clone"));
-    copy_to_clipboard();
     for (int i = 0; i < numbers; i++) {
-        paste_from_clipboard();
+        paste_geometry(geometry);
         if (pasted && !pasted(i + 1))
             return false;
     }
@@ -2133,87 +2089,96 @@ bool Selection::requires_local_axes() const
     return m_mode == Volume && is_from_single_instance();
 }
 
-void Selection::cut_to_clipboard()
+bool Selection::can_capture_geometry() const
 {
-    copy_to_clipboard();
-    erase();
+    return m_valid && !is_empty() && !is_wipe_tower() && (m_mode != Volume || is_from_single_instance());
 }
 
-void Selection::copy_to_clipboard()
+ClipboardGeometry Selection::capture_geometry() const
 {
-    if (!m_valid)
-        return;
+    ClipboardGeometry geometry{m_mode == Volume ? ClipboardGeometry::Mode::Parts : ClipboardGeometry::Mode::Objects, {}, {}};
+    if (!can_capture_geometry())
+        return geometry;
 
-    m_clipboard.reset();
-
-    for (const ObjectIdxsToInstanceIdxsMap::value_type& object : m_cache.content) {
-        ModelObject* src_object = m_model->objects[object.first];
-        ModelObject* dst_object = m_clipboard.add_object();
-        dst_object->name                 = src_object->name;
-        dst_object->input_file           = src_object->input_file;
-		dst_object->config.assign_config(src_object->config);
-        dst_object->sla_support_points   = src_object->sla_support_points;
-        dst_object->sla_points_status    = src_object->sla_points_status;
-        dst_object->sla_drain_holes      = src_object->sla_drain_holes;
-        dst_object->brim_points          = src_object->brim_points;
-        dst_object->layer_config_ranges  = src_object->layer_config_ranges;     // #ys_FIXME_experiment
-        dst_object->layer_height_profile.assign(src_object->layer_height_profile);
-        dst_object->origin_translation   = src_object->origin_translation;
-
-        for (int i : object.second) {
-            dst_object->add_instance(*src_object->instances[i]);
-        }
-
-        // Copy the ModelVolumes only for the selected GLVolumes of the 1st selected instance.
-        std::set<ObjectID> selected_ids;
-        for (unsigned int i : m_list) {
-            const GLVolume* volume = (*m_volumes)[i];
-            if (volume->object_idx() == object.first && volume->instance_idx() == *object.second.begin()) {
-                int volume_idx = volume->volume_idx();
-                if (0 <= volume_idx && volume_idx < (int)src_object->volumes.size())
-                    selected_ids.insert(src_object->volumes[volume_idx]->id());
-                else
-                    assert(false);
-            }
-        }
-        // In the order of the object, as the last modifier wins. A painted modifier has no GLVolume: copy it with the part it is painted on.
-        std::map<ObjectID, ObjectID> new_volume_ids;
-        for (const ModelVolume* src_volume : src_object->volumes)
-            if (selected_ids.count(src_volume->is_painted_modifier() ? src_volume->painted_modifier_host : src_volume->id()) > 0) {
-                ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
-                dst_volume->set_new_unique_id();
-                new_volume_ids[src_volume->id()] = dst_volume->id();
-            }
-        for (ModelVolume* dst_volume : dst_object->volumes)
-            if (dst_volume->is_painted_modifier())
-                dst_volume->painted_modifier_host = new_volume_ids[dst_volume->painted_modifier_host];
+    // One selected instance determines which parts to copy. SLA auxiliary GL volumes have no ModelVolume.
+    std::map<int, std::set<ObjectID>> selected_parts;
+    for (const unsigned int index : m_list) {
+        const GLVolume& volume = *(*m_volumes)[index];
+        const int object_idx = volume.object_idx();
+        const int volume_idx = volume.volume_idx();
+        if (volume.is_wipe_tower || object_idx < 0 || object_idx >= int(m_model->objects.size()) || volume_idx < 0)
+            continue;
+        const ModelObject& object = *m_model->objects[object_idx];
+        if (volume.instance_idx() == *m_cache.content.at(object_idx).begin() && volume_idx < int(object.volumes.size()))
+            selected_parts[object_idx].insert(object.volumes[volume_idx]->id());
     }
 
-    m_clipboard.set_mode(m_mode);
+    if (geometry.mode == ClipboardGeometry::Mode::Parts && selected_parts.size() == 1)
+        geometry.local_part_source = m_model->objects[selected_parts.begin()->first]->id();
+
+    for (const auto& [object_idx, parts] : selected_parts) {
+        const ModelObject& source = *m_model->objects[object_idx];
+        ModelObject& dest = *geometry.model.add_object();
+        dest.name = source.name;
+        dest.module_name = source.module_name;
+        dest.input_file = source.input_file;
+        dest.config.assign_config(source.config);
+        dest.sla_support_points = source.sla_support_points;
+        dest.sla_points_status = source.sla_points_status;
+        dest.sla_drain_holes = source.sla_drain_holes;
+        dest.brim_points = source.brim_points;
+        dest.layer_config_ranges = source.layer_config_ranges;
+        dest.layer_height_profile.assign(source.layer_height_profile);
+        dest.origin_translation = source.origin_translation;
+        dest.printable = source.printable;
+        dest.auto_drop = source.auto_drop;
+
+        for (const int instance_idx : m_cache.content.at(object_idx))
+            dest.add_instance(*source.instances[instance_idx]);
+
+        // The last modifier wins, so keep model order. Painted modifiers follow their host parts.
+        std::map<ObjectID, ObjectID> volume_ids;
+        for (const ModelVolume* volume : source.volumes) {
+            if (parts.count(volume->is_painted_modifier() ? volume->painted_modifier_host : volume->id()) == 0)
+                continue;
+            ModelVolume* copy = dest.add_volume(*volume);
+            copy->set_new_unique_id();
+            volume_ids.emplace(volume->id(), copy->id());
+        }
+        for (ModelVolume* volume : dest.volumes)
+            if (volume->is_painted_modifier())
+                volume->painted_modifier_host = volume_ids.at(volume->painted_modifier_host);
+
+        dest.imported_parts_hidden = source.imported_parts_hidden;
+    }
+    return geometry;
 }
 
-void Selection::paste_from_clipboard()
+bool Selection::can_paste_geometry(const ClipboardGeometry& geometry) const
 {
-    if (!m_valid || m_clipboard.is_empty())
-        return;
+    if (!m_valid || geometry.model.objects.empty())
+        return false;
 
-    switch (m_clipboard.get_mode())
-    {
-    case Volume:
-    {
-        if (is_from_single_instance())
-            paste_volumes_from_clipboard();
+    const bool sla = wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA;
+    if (geometry.mode == ClipboardGeometry::Mode::Parts)
+        return !sla && is_from_single_instance();
 
-        break;
-    }
-    case Instance:
-    {
-        if (m_mode == Instance)
-            paste_objects_from_clipboard();
+    if (m_mode != Instance && !is_empty())
+        return false;
 
-        break;
-    }
-    }
+    return !sla || std::none_of(geometry.model.objects.begin(), geometry.model.objects.end(), [](const ModelObject* object) {
+        return object->is_multiparts() || std::any_of(object->volumes.begin(), object->volumes.end(), [](const ModelVolume* volume) {
+            return volume->is_modifier() || volume->is_precise_seam();
+        });
+    });
+}
+
+void Selection::paste_geometry(const ClipboardGeometry& geometry)
+{
+    if (geometry.mode == ClipboardGeometry::Mode::Parts)
+        paste_volumes(*geometry.model.objects.front(), geometry.local_part_source);
+    else
+        paste_objects(geometry.model.objects);
 }
 
 //BBS get export mesh for exporting stl
@@ -3252,7 +3217,7 @@ bool Selection::is_from_fully_selected_instance(unsigned int volume_idx) const
     return count == scene_volumes_count(*m_model->objects[object_idx]);
 }
 
-void Selection::paste_volumes_from_clipboard()
+void Selection::paste_volumes(const ModelObject& source, ObjectID local_source)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
@@ -3268,132 +3233,100 @@ void Selection::paste_volumes_from_clipboard()
     if ((dst_inst_idx < 0) || ((int)dst_object->instances.size() <= dst_inst_idx))
         return;
 
-    ModelObject* src_object = m_clipboard.get_object(0);
-    if (src_object != nullptr)
+    ModelInstance* dst_instance = dst_object->instances[dst_inst_idx];
+    BoundingBoxf3 dst_instance_bb = dst_object->instance_bounding_box(dst_inst_idx);
+    Transform3d src_matrix = source.instances[0]->get_transformation().get_matrix_no_offset();
+    Transform3d dst_matrix = dst_instance->get_transformation().get_matrix_no_offset();
+    bool from_same_object = local_source == dst_object->id() && src_matrix.isApprox(dst_matrix);
+    const Transform3d vol_linear_correction = dst_matrix.inverse() * src_matrix;
+
+    // used to keep relative position of multivolume selections when pasting from another object
+    BoundingBoxf3 total_bb;
+
+    ModelVolumePtrs volumes;
+    std::map<ObjectID, ObjectID> new_volume_ids;
+    for (const ModelVolume* src_volume : source.volumes)
     {
-        ModelInstance* dst_instance = dst_object->instances[dst_inst_idx];
-        BoundingBoxf3 dst_instance_bb = dst_object->instance_bounding_box(dst_inst_idx);
-        Transform3d src_matrix = src_object->instances[0]->get_transformation().get_matrix_no_offset();
-        Transform3d dst_matrix = dst_instance->get_transformation().get_matrix_no_offset();
-        bool from_same_object = (src_object->input_file == dst_object->input_file) && src_matrix.isApprox(dst_matrix);
-        const Transform3d vol_linear_correction = dst_matrix.inverse() * src_matrix;
-
-        // used to keep relative position of multivolume selections when pasting from another object
-        BoundingBoxf3 total_bb;
-
-        ModelVolumePtrs volumes;
-        std::map<ObjectID, ObjectID> new_volume_ids;
-        for (ModelVolume* src_volume : src_object->volumes)
-        {
-            ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
-            dst_volume->set_new_unique_id();
-            new_volume_ids[src_volume->id()] = dst_volume->id();
-            if (from_same_object)
-            {
-//                // if the volume comes from the same object, apply the offset in world system
-//                double offset = wxGetApp().plater()->canvas3D()->get_size_proportional_to_max_bed_size(0.05);
-//                dst_volume->translate(dst_matrix.inverse() * Vec3d(offset, offset, 0.0));
-            }
-            else
-            {
-                // keep the part's real size and orientation in the new object
-                dst_volume->set_transformation(vol_linear_correction * src_volume->get_matrix());
-                // if the volume comes from another object, apply the offset as done when adding modifiers
-                // see ObjectList::load_generic_subobject()
-                total_bb.merge(dst_volume->mesh().bounding_box().transformed(dst_volume->get_matrix()));
-            }
-
-            volumes.push_back(dst_volume);
-#ifdef _DEBUG
-		    check_model_ids_validity(*m_model);
-#endif /* _DEBUG */
-        }
-        // The pasted painted modifiers go with the pasted parts.
-        for (ModelVolume* volume : volumes)
-            if (const auto it = new_volume_ids.find(volume->painted_modifier_host); volume->is_painted_modifier() && it != new_volume_ids.end())
-                volume->painted_modifier_host = it->second;
-
-        // keeps relative position of multivolume selections
+        ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
+        dst_volume->set_new_unique_id();
+        new_volume_ids[src_volume->id()] = dst_volume->id();
         if (!from_same_object)
         {
-            for (ModelVolume* v : volumes)
-            {
-                v->set_offset((v->get_offset() - total_bb.center()) + dst_matrix.inverse() * (Vec3d(dst_instance_bb.max(0), dst_instance_bb.min(1), dst_instance_bb.min(2)) + 0.5 * total_bb.size() - dst_instance->get_transformation().get_offset()));
-            }
+            // keep the part's real size and orientation in the new object
+            dst_volume->set_transformation(vol_linear_correction * src_volume->get_matrix());
+            // Measure in the same world axes as the destination instance's box, without its translation.
+            total_bb.merge(dst_volume->mesh().transformed_bounding_box(dst_matrix * dst_volume->get_matrix()));
         }
 
-        wxGetApp().obj_list()->paste_volumes_into_list(dst_obj_idx, volumes);
+        volumes.push_back(dst_volume);
+#ifdef _DEBUG
+        check_model_ids_validity(*m_model);
+#endif /* _DEBUG */
     }
+    // The pasted painted modifiers go with the pasted parts.
+    for (ModelVolume* volume : volumes)
+        if (const auto it = new_volume_ids.find(volume->painted_modifier_host); volume->is_painted_modifier() && it != new_volume_ids.end())
+            volume->painted_modifier_host = it->second;
+
+    // Apply one shift to preserve the relative positions of the pasted volumes.
+    if (!from_same_object && total_bb.defined) {
+        const Vec3d corner(dst_instance_bb.max.x(), dst_instance_bb.min.y(), dst_instance_bb.min.z());
+        const Vec3d shift = dst_matrix.inverse().linear() * (corner - dst_instance->get_offset() - total_bb.min);
+        for (ModelVolume* volume : volumes)
+            volume->translate(shift);
+    }
+
+    wxGetApp().obj_list()->paste_volumes_into_list(dst_obj_idx, volumes);
 
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
 #endif /* _DEBUG */
 }
 
-void Selection::paste_objects_from_clipboard()
+void Selection::paste_objects(const ModelObjectPtrs& sources)
 {
 #ifdef _DEBUG
     check_model_ids_validity(*m_model);
 #endif /* _DEBUG */
 
-    std::vector<size_t> object_idxs;
-    const ModelObjectPtrs& src_objects = m_clipboard.get_objects();
-    PartPlate *            plate       = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    PartPlate* plate = wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    BoundingBoxf3 bounds;
+    for (const ModelObject* source : sources)
+        for (size_t i = 0; i < source->instances.size(); ++i)
+            bounds.merge(source->instance_convex_hull_bounding_box(i));
 
-    //BBS: if multiple objects are selected, move them as a whole after copy
-    Vec2d shift_all = {0, 0};
-    Vec2f empty_cell_all = {0, 0};
-    if (src_objects.size() > 1) {
-        BoundingBoxf3 bbox_all;
-        for (const ModelObject *src_object : src_objects) {
-            BoundingBoxf3 bbox = src_object->instance_convex_hull_bounding_box(size_t(0));
-            bbox_all.merge(bbox);
+    const Vec3d center = bounds.center();
+    const Vec3d start = plate->intersects(bounds) ? center : plate->get_build_volume().center();
+    Polygon bed = plate->get_shared_printable_polygon();
+    if (bed.empty())
+        bed = Polygon::new_scale(plate->get_shape());
+    std::vector<BoundingBoxf3> occupied = plate->get_exclude_areas();
+    for (const ModelObject* object : m_model->objects)
+        for (size_t i = 0; i < object->instances.size(); ++i) {
+            const auto box = object->instance_convex_hull_bounding_box(i);
+            if (plate->intersects(box))
+                occupied.push_back(box);
         }
-        auto bsize = bbox_all.size();
-        if (bsize.x() < bsize.y())
-            shift_all = {bbox_all.size().x(), 0};
-        else
-            shift_all = {0, bbox_all.size().y()};
+    auto position = clipboard_paste_center(bed, start.head<2>(), bounds.size().head<2>(), occupied);
+    if (!position) {
+        // Keep paste available on a full plate, with the usual offset for manual placement.
+        const double offset = wxGetApp().plater()->canvas3D()->get_size_proportional_to_max_bed_size(0.05);
+        position = start.head<2>() + Vec2d(offset, offset);
     }
+    const Vec3d shift{position->x() - center.x(), position->y() - center.y(), 0.0};
 
-    for (size_t i=0;i<src_objects.size();i++)
-    {
-        const ModelObject *src_object = src_objects[i];
-        ModelObject* dst_object = m_model->add_object(*src_object);
-
-        // BBS: find an empty cell to put the copied object
-        BoundingBoxf3 bbox = src_object->instance_convex_hull_bounding_box(size_t(0));
-
-        Vec3d displacement;
-        bool  in_current  = plate->intersects(bbox);
-        auto  start_point = in_current ? bbox.center() : plate->get_build_volume().center();
-        auto  start_offset = in_current ? src_object->instances.front()->get_offset() : plate->get_build_volume().center();
-        if (shift_all(0) != 0 || shift_all(1) != 0) {
-            // BBS: if multiple objects are selected, move them as a whole after copy
-            if (i == 0) empty_cell_all = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell({start_point(0), start_point(1)}, {bbox.size()(0)+1,bbox.size()(1)+1});
-            const Vec3d instance_shift = src_object->instances.front()->get_offset() - src_objects[0]->instances.front()->get_offset();
-            displacement        = {shift_all.x() + empty_cell_all.x() + instance_shift.x(), shift_all.y() + empty_cell_all.y() + instance_shift.y(), start_offset(2)};
-        } else {
-            // BBS: if only one object is copied, find an empty cell to put it
-            auto point_offset = start_offset - start_point;
-            auto empty_cell   = wxGetApp().plater()->canvas3D()->get_nearest_empty_cell({start_point(0), start_point(1)}, {bbox.size()(0)+1, bbox.size()(1)+1});
-            displacement      = {empty_cell.x() + point_offset.x(), empty_cell.y() + point_offset.y(), start_offset(2)};
-        }
-
-        for (ModelInstance* inst : dst_object->instances) {
-            inst->set_offset(displacement);
-
-            //BBS init asssmble transformation
-            Geometry::Transformation t = inst->get_transformation();
-            inst->set_assemble_transformation(t);
+    std::vector<size_t> object_idxs;
+    object_idxs.reserve(sources.size());
+    for (const ModelObject* source : sources) {
+        ModelObject* object = m_model->add_object(*source);
+        for (ModelInstance* instance : object->instances) {
+            instance->set_offset(instance->get_offset() + shift);
+            instance->set_assemble_transformation(instance->get_transformation());
         }
         // Its pose on the plate would put it far from the other objects in the assembly view.
-        m_model->set_assembly_pos(dst_object);
+        m_model->set_assembly_pos(object);
 
         object_idxs.push_back(m_model->objects.size() - 1);
-#ifdef _DEBUG
-	    check_model_ids_validity(*m_model);
-#endif /* _DEBUG */
     }
 
     wxGetApp().obj_list()->paste_objects_into_list(object_idxs);

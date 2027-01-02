@@ -1,4 +1,3 @@
-#include "wx/clipbrd.h"
 #include "wx/display.h"
 
 #include "I18N.hpp"
@@ -27,7 +26,6 @@
 #include "libslic3r/Model.hpp"
 #include <wx/debug.h>
 #include "slic3r/GUI/wxExtensions.hpp"
-#include <wx/dataobj.h>
 #include <wx/chartype.h>
 #include <wx/log.h>
 #include <wx/dynarray.h>
@@ -931,233 +929,6 @@ void ObjectGrid::OnColHeadLeftClick(wxGridEvent& event)
         Refresh();
 }
 
-void ObjectGrid::OnKeyDown( wxKeyEvent& event )
-{
-	// see include/wx/defs.h enum wxKeyCode
-	int keyCode = event.GetKeyCode();
-	int ctrlMask = wxMOD_CONTROL;
-	int shiftMask = wxMOD_SHIFT;
-	// Coordinates of the selected block to copy to clipboard.
-	wxGridBlockCoords selection;
-	wxTextDataObject text_data;
-
-	if ((event.GetModifiers() & ctrlMask) != 0) {
-		// CTRL is pressed
-		switch (keyCode) {
-		case 'c':
-		case 'C':
-		{
-			// Check if we have any selected blocks and if we don't
-			// have too many of them.
-			const wxGridBlocks blocks = GetSelectedBlocks();
-			wxGridBlocks::iterator iter = blocks.begin();
-			if (iter == blocks.end())
-			{
-				// No selection, copy just the current cell.
-				if (m_currentCellCoords == wxGridNoCellCoords)
-				{
-					// But we don't even have it -- nothing to do then.
-					event.Skip();
-					break;
-				}
-
-				selection = wxGridBlockCoords(GetGridCursorRow(),
-					GetGridCursorCol(),
-					GetGridCursorRow(),
-					GetGridCursorCol());
-			}
-			else // We do have at least one selected block.
-			{
-				selection = *blocks.begin();
-
-			}
-			m_selected_block = selection;
-
-			ObjectGridTable* table = dynamic_cast<ObjectGridTable*>(this->GetTable());
-
-			if (GetGridCursorCol() == ObjectGridTable::col_printable ||
-				GetGridCursorCol() == ObjectGridTable::col_enable_support) {
-				m_cell_data = table->GetValueAsBool(GetGridCursorRow(), GetGridCursorCol()) ? wxT("1") : wxT("0");
-			}
-            else if (GetGridCursorCol() == ObjectGridTable::col_filaments) {
-                m_cell_data = table->GetValue(GetGridCursorRow(), GetGridCursorCol());
-            }
-			else {
-				m_cell_data = table->GetValue(GetGridCursorRow(), GetGridCursorCol());
-			}
-
-			break;
-		}
-
-		case 'v':
-		case 'V': {
-			wxTheClipboard->GetData(text_data);
-
-			if (!m_cell_data.empty()) {
-				text_data.SetText(m_cell_data);
-			}
-
-			paste_data(text_data);
-			break;
-		}
-		case 'f':
-		case 'F':
-			//TODO: search
-			break;
-
-		case 'z':
-		case 'Z':
-			//TODO:
-			break;
-
-		default:
-			event.Skip();
-		}
-	}
-    event.Skip();
-}
-
-void ObjectGrid::paste_data( wxTextDataObject& text_data )
-{
-    wxString buf = text_data.GetText();
-    int clip_size = buf.size();
-
-    BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", clip_size %1%, pasted_data %2%") %clip_size %buf;
-    if (clip_size <= 0)
-        return;
-    int src_top_row = m_selected_block.GetTopRow();
-    int src_bottom_row = m_selected_block.GetBottomRow();
-    int src_left_col = m_selected_block.GetLeftCol();
-    int src_right_col = m_selected_block.GetRightCol();
-    int src_row_cnt = src_bottom_row - src_top_row + 1;
-    int src_col_cnt = src_right_col -src_left_col + 1;
-
-    const wxGridBlocks blocks = GetSelectedBlocks();
-    wxGridBlocks::iterator iter = blocks.begin();
-    wxGridBlockCoords selection;
-    if (iter == blocks.end())
-    {
-        // No selection, copy just the current cell.
-        if (m_currentCellCoords == wxGridNoCellCoords)
-        {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", no selection and no current , can not paste");
-            return;
-        }
-
-        selection = wxGridBlockCoords(GetGridCursorRow(),
-            GetGridCursorCol(),
-            GetGridCursorRow(),
-            GetGridCursorCol());
-    }
-    else // We do have at least one selected block.
-    {
-        selection = *blocks.begin();
-    }
-
-    int dst_top_row = selection.GetTopRow();
-    int dst_bottom_row = selection.GetBottomRow();
-    int dst_left_col = selection.GetLeftCol();
-    int dst_right_col = selection.GetRightCol();
-    int dst_row_cnt = dst_bottom_row - dst_top_row + 1;
-    int dst_col_cnt = dst_right_col - dst_left_col + 1;
-    wxArrayString string_array;
-
-    auto split = [](wxString& source, wxArrayString& array) {
-        wxString temp = source;
-        wxChar split_char1 = '\t';
-        wxChar split_char2 = '\n';
-        bool finished = false;
-        while (!finished && (temp.Length() > 0)) {
-            int pos = temp.find(split_char2);
-            if (pos == 0)
-            {
-                temp = temp.substr(1);
-                continue;
-            }
-
-            wxString temp_line;
-            if (pos == wxString::npos)
-            {
-                temp_line = temp;
-                finished = true;
-            }
-            else
-            {
-                temp_line = temp.substr(0, pos);
-                temp = temp.substr(pos+1);
-            }
-
-            while(true) {
-                pos = temp_line.find(split_char1);
-                if (pos == 0)
-                {
-                    temp_line = temp_line.substr(1);
-                    continue;
-                }
-                else if (pos == wxString::npos)
-                {
-                    if (temp_line.Length() > 0)
-                    {
-                        array.push_back(temp_line.Trim());
-                        break;
-                    }
-                }
-                else
-                {
-                    array.push_back(temp_line.substr(0, pos));
-                    temp_line = temp_line.substr(pos+1);
-                }
-            }
-        }
-    };
-
-    ObjectGridTable* grid_table = dynamic_cast <ObjectGridTable * >(GetTable());
-    if ((src_row_cnt == 1) && (src_col_cnt == 1))
-    {
-        if ((dst_col_cnt != 1) || (dst_left_col != src_left_col)) {
-            wxLogWarning(_L("One cell can only be copied to one or more cells in the same column."));
-        }
-        else {
-			split(buf, string_array);
-			wxString source_string = string_array[0];
-			if (string_array.GetCount() <= 0) {
-				BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(", can not split pasted data %1%") % buf;
-				return;
-			}
-			for (int i = 0; i < dst_row_cnt; i++)
-			{
-				if (!this->IsReadOnly(dst_top_row + i, dst_left_col)) {
-					grid_table->SetValue(dst_top_row + i, dst_left_col, source_string);
-					grid_table->OnCellValueChanged(dst_top_row + i, dst_left_col);
-				}
-			}
-        }
-		
-    }
-    else {
-        wxLogWarning(_L("Copying multiple cells is not supported."));
-        /*if ((src_col_cnt != 1) || (dst_left_col != src_left_col))
-            wxLogWarning(_L("Copying multiple columns is not supported."));
-        else {
-            split(buf, string_array);
-            int count = string_array.GetCount();
-            if ((count <= 0) || (count != src_row_cnt* src_col_cnt )){
-                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(", can not split pasted data %1%, count %2%, src_row_cnt %3%, src_col_cnt %4%")%buf %count %src_row_cnt %src_col_cnt;
-                return;
-            }
-            for ( int i = 0; i < src_row_cnt; i++ )
-                for ( int j = 0; j < src_col_cnt; j++ )
-                {
-                    if (!this->IsReadOnly(dst_top_row+i, dst_left_col+j)) {
-                        grid_table->SetValue(dst_top_row+i, dst_left_col+j, string_array[i*src_col_cnt+j]);
-                        grid_table->OnCellValueChanged(dst_top_row+i, dst_left_col+j);
-                    }
-                }
-        }*/
-    }
-    this->ForceRefresh();
-}
-
 void ObjectGrid::OnKeyUp( wxKeyEvent& event )
 {
     event.Skip();
@@ -1636,7 +1407,7 @@ void ObjectGridTable::SetValue( int row, int col, const wxString& value )
 
             double double_value;
             value.ToDouble(&double_value);
-            option_values->values.at(0) = (float) double_value;
+            option_values->values.at(0) = double_value;
 
             update_value_to_config(grid_row->config, grid_col->key, *option_values, option_ori_values);
         } else {
@@ -1645,7 +1416,7 @@ void ObjectGridTable::SetValue( int row, int col, const wxString& value )
 
             double double_value;
             value.ToDouble(&double_value);
-            option_value.value = (float) double_value;
+            option_value.value = double_value;
 
             update_value_to_config(grid_row->config, grid_col->key, option_value, option_ori_value);
         }
@@ -1667,7 +1438,7 @@ void ObjectGridTable::SetValue( int row, int col, const wxString& value )
         ConfigOptionFloat &option_value = dynamic_cast<ConfigOptionFloat &>((*grid_row)[(GridColType)col]);
         ConfigOptionFloat &option_ori_value = dynamic_cast<ConfigOptionFloat &>((*grid_row)[(GridColType)(col+1)]);
 
-        option_value.value = (float)double_value;
+        option_value.value = double_value;
 
         update_value_to_config(grid_row->config, grid_col->key, option_value, option_ori_value);
     }

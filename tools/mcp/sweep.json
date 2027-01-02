@@ -18,6 +18,7 @@
     "test_call_forms": {"path": "test_call_forms.py"},
     "test_canvas_frames": {"path": "test_canvas_frames.py"},
     "test_canvas_toolbar": {"path": "test_canvas_toolbar.py"},
+    "test_clipboard": {"path": "test_clipboard.py"},
     "test_export_running_job": {"path": "test_export_running_job.py", "env": {"ORCA_MCP_REPLY_BUDGET_MS": "20000"}},
     "test_filaments": {"path": "test_filaments.py", "timeout_s": 1500},
     "test_files": {"path": "test_files.py", "timeout_s": 1200},

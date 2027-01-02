@@ -2628,7 +2628,7 @@ void MenuFactory::append_menu_item_per_object_process(wxMenu* menu)
     const std::vector<wxString> names2 = {_L("Copy Process Settings"), _L("Copy Process Settings")};
     append_menu_item(
         menu, wxID_ANY, names2[0], names2[1], [](wxCommandEvent &) {
-            wxGetApp().obj_list()->copy_settings_to_clipboard();
+            plater()->copy_process_settings();
         }, "", nullptr,
         []() {
             Selection &selection = plater()->canvas3D()->get_selection();
@@ -2640,10 +2640,10 @@ void MenuFactory::append_menu_item_per_object_process(wxMenu* menu)
     const std::vector<wxString> names3 = {_L("Paste Process Settings"), _L("Paste Process Settings")};
     append_menu_item(
         menu, wxID_ANY, names3[0], names3[1], [](wxCommandEvent &) {
-            wxGetApp().obj_list()->paste_settings_into_list();
+            plater()->paste_from_clipboard(true);
         }, "", nullptr,
         []() {
-            return wxGetApp().obj_list()->can_paste_settings_into_list();
+            return plater()->can_paste_from_clipboard(true);
         },
         m_parent);
 }

@@ -100,6 +100,7 @@
 #include <slic3r/plugin/host/PluginPrinterAssets.hpp>
 #include <slic3r/plugin/PluginResolver.hpp>
 #include <utility>
+#include <variant>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
@@ -183,6 +184,10 @@
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Model.hpp"
+#include "Clipboard/Core/SelectionClipboard.hpp"
+#include "Clipboard/Core/ClipboardProtocol.hpp"
+#include "Clipboard/Core/ClipboardSession.hpp"
+#include "Clipboard/Core/SelectionClipboardFilaments.hpp"
 #include "libslic3r/SLA/SupportPoint.hpp"
 #include "libslic3r/SLA/ReprojectPointsOnMesh.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -229,6 +234,9 @@
 #include "3DScene.hpp"
 #include "GLCanvas3D.hpp"
 #include "Selection.hpp"
+#include "Clipboard/Platform/SelectionClipboardTransport.hpp"
+#include "Clipboard/Platform/SelectionClipboardUI.hpp"
+#include "BuildCommit.hpp"
 #include "SyntheticInput.hpp"
 #include "GLToolbar.hpp"
 #include "GUI_Preview.hpp"
@@ -7519,6 +7527,9 @@ struct Plater::priv
     MainFrame *main_frame;
 
     MenuFactory menus;
+    ClipboardSession clipboard_session;
+    bool publish_selection(SelectionClipboard selection);
+    bool can_apply_clipboard_offer(const SelectionClipboardOffer& offer, bool settings_only) const;
 
     SelectMachineDialog* m_select_machine_dlg = nullptr;
     SendMultiMachinePage* m_send_multi_dlg = nullptr;
@@ -22650,35 +22661,145 @@ void Plater::fill_color(int extruder_id)
 }
 
 //BBS
+bool Plater::priv::publish_selection(SelectionClipboard selection)
+{
+    if (std::holds_alternative<std::monostate>(selection))
+        return false;
+    auto published = publish_selection_clipboard(system_clipboard(), std::move(selection), *wxGetApp().preset_bundle, build_commit_hash);
+    if (!published) {
+        show_error(q, _L("OrcaSlicer could not write to the system clipboard."));
+        return false;
+    }
+    clipboard_session.set_published(std::move(*published));
+    return true;
+}
+
+bool Plater::priv::can_apply_clipboard_offer(const SelectionClipboardOffer& offer, bool settings_only) const
+{
+    auto* list = sidebar->obj_list();
+    const auto& selection = view3D->get_canvas3d()->get_selection();
+    using Kind = SelectionClipboardKind;
+    using Level = ClipboardProcessSettings::Level;
+    switch (offer.kind) {
+    case Kind::ObjectSettings: return list->can_paste_settings(Level::Object, settings_only);
+    case Kind::PartSettings: return list->can_paste_settings(Level::Part, settings_only);
+    case Kind::RangeSettings: return list->can_paste_settings(Level::HeightRange, settings_only);
+    case Kind::HeightRanges: return !settings_only && list->can_paste_ranges();
+    case Kind::Parts:
+    case Kind::Objects:
+        if (settings_only)
+            return false;
+        if (const auto snapshot = clipboard_session.find_published(offer)) {
+            if (const auto* geometry = std::get_if<ClipboardGeometry>(&snapshot->selection))
+                return selection.can_paste_geometry(*geometry);
+            return false;
+        }
+        return offer.kind == Kind::Parts
+            ? printer_technology != ptSLA && selection.is_from_single_instance()
+            : selection.is_empty() || selection.get_mode() == Selection::Instance;
+    }
+    return false;
+}
+
 void Plater::cut_selection_to_clipboard()
 {
-    Plater::TakeSnapshot snapshot(this, "Cut Selected Objects");
-    if (can_cut_to_clipboard() && !p->sidebar->obj_list()->cut_to_clipboard()) {
-        p->view3D->get_canvas3d()->get_selection().cut_to_clipboard();
+    if (!can_cut_to_clipboard())
+        return;
+    if (p->sidebar->obj_list()->has_clipboard_selection()) {
+        copy_selection_to_clipboard();
+        return;
     }
+    Selection& selection = p->view3D->get_canvas3d()->get_selection();
+    ClipboardGeometry geometry = selection.capture_geometry();
+    if (geometry.model.objects.empty() || !p->publish_selection(std::move(geometry)))
+        return;
+    Plater::TakeSnapshot snapshot(this, "Cut Selected Objects");
+    selection.erase();
 }
 
 void Plater::copy_selection_to_clipboard()
 {
-    // At first try to copy selected values to the ObjectList's clipboard
-    // to check if Settings or Layers are selected in the list
-    // and then copy to 3DCanvas's clipboard if not
-    if (can_copy_to_clipboard() && !p->sidebar->obj_list()->copy_to_clipboard())
-        p->view3D->get_canvas3d()->get_selection().copy_to_clipboard();
+    if (!can_copy_to_clipboard())
+        return;
+    // Give selected process settings or height ranges priority over the 3D selection.
+    auto* list = p->sidebar->obj_list();
+    if (list->has_clipboard_selection()) {
+        p->publish_selection(list->capture_list_selection(false));
+        return;
+    }
+    ClipboardGeometry geometry = p->view3D->get_canvas3d()->get_selection().capture_geometry();
+    if (!geometry.model.objects.empty())
+        p->publish_selection(std::move(geometry));
 }
 
-void Plater::paste_from_clipboard()
+void Plater::copy_process_settings()
 {
-    if (!can_paste_from_clipboard())
+    p->publish_selection(p->sidebar->obj_list()->capture_list_selection(true));
+}
+
+void Plater::paste_from_clipboard(bool settings_only)
+{
+    if (!IsShown() || !p->is_view3D_shown())
+        return;
+    const auto offer = read_selection_clipboard_offer(system_clipboard());
+    p->clipboard_session.observe(offer);
+    if (!offer || !p->can_apply_clipboard_offer(*offer, settings_only))
         return;
 
-    Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
+    auto* list = p->sidebar->obj_list();
+    auto& selection = p->view3D->get_canvas3d()->get_selection();
+    auto source = p->clipboard_session.find_published(*offer);
+    const bool local = bool(source);
+    if (!local) {
+        if (!offer->matches_build(build_commit_hash)) {
+            show_error(this, _L("This selection requires the same OrcaSlicer build in both windows. Open the source project in this build and copy again."));
+            return;
+        }
+        source = p->clipboard_session.find_received(*offer);
+        if (!source) {
+            source = read_selection_clipboard(system_clipboard(), *offer, build_commit_hash);
+            if (source)
+                p->clipboard_session.set_received({*offer, source});
+        }
+        if (!source) {
+            show_error(this, _L("OrcaSlicer could not read the copied selection. Copy it again in the source window."));
+            return;
+        }
+        if (const auto* geometry = std::get_if<ClipboardGeometry>(&source->selection);
+            geometry && !selection.can_paste_geometry(*geometry)) {
+            show_error(this, _L("The copied geometry is incompatible with the current project or selection."));
+            return;
+        }
+    }
 
-    // At first try to paste values from the ObjectList's clipboard
-    // to check if Settings or Layers were copied
-    // and then paste from the 3DCanvas's clipboard if not
-    if (!p->sidebar->obj_list()->paste_from_clipboard())
-        p->view3D->get_canvas3d()->get_selection().paste_from_clipboard();
+    // The same window may have switched projects or reordered slots since Copy.
+    // Only remap a working copy so later pastes still see the original assignments.
+    const SelectionClipboard* data = &source->selection;
+    const auto target_slots = clipboard_project_filaments(*wxGetApp().preset_bundle);
+    std::optional<SelectionClipboard> mapped;
+    if (!local || source->filaments != target_slots) {
+        const auto references = selection_filament_references(*data);
+        if (!references.slots.empty()) {
+            const auto mapping = clipboard_filament_mapping(this, references, source->filaments, target_slots, local);
+            if (!mapping)
+                return;
+            mapped = source->selection;
+            if (!remap_selection_filaments(*mapped, *mapping, target_slots))
+                return;
+            data = &*mapped;
+        }
+    }
+
+    if (!p->can_apply_clipboard_offer(*offer, settings_only))
+        return;
+    if (const auto* settings = std::get_if<ClipboardProcessSettings>(data))
+        list->paste_settings(*settings);
+    else if (const auto* ranges = std::get_if<ClipboardHeightRanges>(data))
+        list->paste_ranges(*ranges);
+    else {
+        Plater::TakeSnapshot snapshot(this, "Paste From Clipboard");
+        selection.paste_geometry(std::get<ClipboardGeometry>(*data));
+    }
 }
 
 //BBS: add clone
@@ -24385,50 +24506,28 @@ bool Plater::can_split_to_objects() const { return p->can_split_to_objects(); }
 bool Plater::can_split_to_volumes() const { return p->can_split_to_volumes(); }
 bool Plater::can_arrange() const { return p->can_arrange(); }
 bool Plater::can_layers_editing() const { return p->can_layers_editing(); }
-bool Plater::can_paste_from_clipboard() const
+bool Plater::can_paste_from_clipboard(bool settings_only) const
 {
-    if (!IsShown() || !p->is_view3D_shown()) return false;
-
-    const Selection& selection = p->view3D->get_canvas3d()->get_selection();
-    const Selection::Clipboard& clipboard = selection.get_clipboard();
-
-    if (clipboard.is_empty() && p->sidebar->obj_list()->clipboard_is_empty())
+    if (!IsShown() || !p->is_view3D_shown())
         return false;
-
-    if ((wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA) && !clipboard.is_sla_compliant())
-        return false;
-
-    Selection::EMode mode = clipboard.get_mode();
-    if ((mode == Selection::Volume) && !selection.is_from_single_instance())
-        return false;
-
-    if ((mode == Selection::Instance) && (selection.get_mode() != Selection::Instance))
-        return false;
-
-    return true;
+    const auto offer = read_selection_clipboard_offer(system_clipboard());
+    return offer && p->can_apply_clipboard_offer(*offer, settings_only);
 }
 
-//BBS support cut
 bool Plater::can_cut_to_clipboard() const
 {
-    if (is_selection_empty())
-        return false;
-    return true;
+    return can_copy_to_clipboard();
 }
 
 bool Plater::can_copy_to_clipboard() const
 {
     if (!IsShown() || !p->is_view3D_shown())
         return false;
-
-    if (is_selection_empty())
-        return false;
-
+    if (p->sidebar->obj_list()->has_clipboard_selection())
+        return true;
     const Selection& selection = p->view3D->get_canvas3d()->get_selection();
-    if ((wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() == ptSLA) && !selection.is_sla_compliant())
-        return false;
-
-    return true;
+    return selection.can_capture_geometry() &&
+        (p->printer_technology != ptSLA || selection.is_sla_compliant());
 }
 
 // The job check keeps the buttons in step with priv::undo()/redo(), which refuse while one runs.

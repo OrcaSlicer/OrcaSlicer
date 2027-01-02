@@ -64,9 +64,9 @@ the tests the sweep runs.
 
 The sweep runs the tests of one job in one app on one data folder, one after another, as a person works through a
 day in the OrcaSlicer they opened that morning. The runner launches the job's app once, with `--cad` and
-`--unrestricted-scripts`, so that every test has the Design tab and Python scripts without the permission checks,
-and launches it again only when it is gone or the next test needs a new one (see [How the sweep
-decides](#how-the-sweep-decides)). The folder keeps what each test leaves: user presets, preferences, recent
+`--unrestricted-scripts`, so each test has the Design tab and Python scripts without the permission checks. The runner seeds the job's data
+folder with English to match the widget labels in the tests. It launches the app again when it is gone or the next
+test needs a new one (see [How the sweep decides](#how-the-sweep-decides)). The folder keeps what each test leaves: user presets, preferences, recent
 projects, installed printers, plugins, scripts and each printer's remembered presets, filament slots and plate type.
 The app keeps, until it closes, the dialogs and windows left open, the auto-answer rules, a recording, the window's
 size and the colour the next new filament slot takes. Which tests ran before a test changes from sweep to sweep,

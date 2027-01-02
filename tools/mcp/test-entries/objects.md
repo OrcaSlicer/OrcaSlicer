@@ -815,3 +815,26 @@ counts undo steps by undoing them, checks a lock, a duplicate and a plate's sett
 arranger and Scale to Fit work out to stated properties and tolerances, reads the copies a print leaves out and the
 print order in the G-code, checks what the project keeps through the file, and shows keep_painting's effect against
 the preference turned off.
+
+## `test_clipboard`
+`test_clipboard.py` · Python
+
+**Starts from.** Each scenario calls `start()` with the default Klipper printer, process and one Generic PLA slot,
+then checks for one unnamed active plate, an empty scene and no dialogs. Both scenarios replace the system clipboard
+and use the new value they copied. At the end the project is reset to the baseline.
+
+**Repeated paste.** Add a 12 × 14 × 18 mm cube named Source at (55, 65, 0), set its object wall count to 7 and
+select it. Copy adds no undo step. Rename the source to Edited and set its wall count to 4. Paste twice.
+After each paste the ordered names are Edited, Source, then Edited, Source, Source. The wall counts are 4, 7
+and 4, 7, 7. All object IDs are distinct and each paste adds one undo step. Undo removes the second copy.
+Redo restores it. Save and reopen a uniquely named temporary 3MF, then check the three names and wall counts.
+
+**Parameter table.** Add three named cubes, Source, Target A and Target B, with object wall counts 7, 4 and 3.
+Open Edit in Parameter Table from the source row. Copy Source's Wall loops cell and select the same column in
+both target rows. Paste and read back 7, 7, 7 in the grid. One undo step is added. Paste the same value again
+and confirm the grid is unchanged and no undo step was added. Close the dialog and read the effective object
+settings. One Undo restores 7, 4, 3, and Redo restores 7, 7, 7. Save and reopen a uniquely named temporary 3MF
+to check those values persist.
+
+**Not checked.** Placement is chosen by the app. These scenarios check copy-time data, fresh identity and
+undo behavior. Clipboard transport between processes and native text editing have separate paths.

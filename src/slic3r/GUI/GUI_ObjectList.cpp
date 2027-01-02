@@ -19,6 +19,8 @@
 #include "Tab.hpp"
 #include "wxExtensions.hpp"
 #include "libslic3r/Model.hpp"
+#include "Clipboard/Core/SelectionClipboard.hpp"
+#include "Clipboard/Core/SelectionClipboardApply.hpp"
 #include "GLCanvas3D.hpp"
 #include "Selection.hpp"
 #include "PartPlate.hpp"
@@ -1368,154 +1370,133 @@ void ObjectList::selection_changed()
     part_selection_changed();
 }
 
-void ObjectList::copy_layers_to_clipboard()
+static std::optional<ClipboardProcessSettings::Level> clipboard_settings_level(ItemType type)
 {
-    wxDataViewItemArray sel_layers;
-    GetSelections(sel_layers);
-
-    const int obj_idx = m_objects_model->GetObjectIdByItem(sel_layers.front());
-    if (obj_idx < 0 || (int)m_objects->size() <= obj_idx)
-        return;
-
-    const t_layer_config_ranges& ranges = object(obj_idx)->layer_config_ranges;
-    t_layer_config_ranges& cache_ranges = m_clipboard.get_ranges_cache();
-
-    if (sel_layers.Count() == 1 && m_objects_model->GetItemType(sel_layers.front()) & itLayerRoot)
-    {
-        cache_ranges.clear();
-        cache_ranges = ranges;
-        return;
-    }
-
-    for (const auto& layer_item : sel_layers)
-        if (m_objects_model->GetItemType(layer_item) & itLayer) {
-            auto range = m_objects_model->GetLayerRangeByItem(layer_item);
-            auto it = ranges.find(range);
-            if (it != ranges.end())
-                cache_ranges[it->first] = it->second;
-        }
+    using Level = ClipboardProcessSettings::Level;
+    if (type & itObject) return Level::Object;
+    if (type & itVolume) return Level::Part;
+    if (type & itLayer) return Level::HeightRange;
+    return std::nullopt;
 }
 
-void ObjectList::paste_layers_into_list()
+bool ObjectList::has_clipboard_selection() const
 {
-    const int obj_idx = m_objects_model->GetObjectIdByItem(GetSelection());
-    t_layer_config_ranges& cache_ranges = m_clipboard.get_ranges_cache();
+    wxDataViewItemArray items;
+    GetSelections(items);
+    return !items.empty() && (m_objects_model->GetItemType(items.front()) & (itSettings | itLayer | itLayerRoot));
+}
 
-    if (obj_idx < 0 || (int)m_objects->size() <= obj_idx ||
-        cache_ranges.empty() || printer_technology() == ptSLA)
+SelectionClipboard ObjectList::capture_list_selection(bool settings_only) const
+{
+    wxDataViewItemArray items;
+    GetSelections(items);
+    if (items.empty())
+        return {};
+    wxDataViewItem item = items.front();
+    const ItemType type = m_objects_model->GetItemType(item);
+    const int index = m_objects_model->GetObjectIdByItem(item);
+    if (index < 0 || size_t(index) >= m_objects->size())
+        return {};
+    const ModelObject& source = *(*m_objects)[index];
+
+    if (!settings_only && (type & (itLayer | itLayerRoot))) {
+        ClipboardHeightRanges result;
+        if (type & itLayerRoot)
+            result.ranges = source.layer_config_ranges;
+        else
+            for (const auto& row : items)
+                if ((m_objects_model->GetItemType(row) & itLayer) && m_objects_model->GetObjectIdByItem(row) == index) {
+                    const auto it = source.layer_config_ranges.find(m_objects_model->GetLayerRangeByItem(row));
+                    if (it != source.layer_config_ranges.end())
+                        result.ranges.emplace(*it);
+                }
+        if (!result.ranges.empty())
+            return result;
+        return {};
+    }
+    if (!settings_only && !(type & itSettings))
+        return {};
+    if (type & itSettings)
+        item = m_objects_model->GetParent(item);
+    if (const auto level = clipboard_settings_level(m_objects_model->GetItemType(item))) {
+        ClipboardProcessSettings result{*level, {}};
+        result.config.apply(source.config.get());
+        if (*level != ClipboardProcessSettings::Level::Object)
+            result.config.apply(get_item_config(item).get());
+        if (!result.config.empty())
+            return result;
+    }
+    return {};
+}
+
+bool ObjectList::can_paste_ranges() const
+{
+    const wxDataViewItem item = GetSelection();
+    if (!item || printer_technology() == ptSLA)
+        return false;
+    const int index = m_objects_model->GetObjectIdByItem(item);
+    return index >= 0 && size_t(index) < m_objects->size();
+}
+
+void ObjectList::paste_ranges(const ClipboardHeightRanges& clipboard)
+{
+    const int index = m_objects_model->GetObjectIdByItem(GetSelection());
+    auto& ranges = object(index)->layer_config_ranges;
+    if (std::all_of(clipboard.ranges.begin(), clipboard.ranges.end(), [&](const auto& range) {
+            return ranges.count(range.first) != 0;
+        }))
         return;
-
-    t_layer_config_ranges& ranges = object(obj_idx)->layer_config_ranges;
-
-    for (const auto& range : cache_ranges)
-        ranges.emplace(range);
-
-    const wxDataViewItem layers_item = reload_layer_rows(obj_idx);
-
-    changed_object(obj_idx);
-
+    Plater::TakeSnapshot snapshot(wxGetApp().plater(), "Paste From Clipboard");
+    ranges.insert(clipboard.ranges.begin(), clipboard.ranges.end());
+    const wxDataViewItem layers_item = reload_layer_rows(index);
+    changed_object(index);
     select_item(layers_item);
 #ifndef __WXOSX__
     selection_changed();
-#endif //no __WXOSX__
+#endif
 }
 
-void ObjectList::copy_settings_to_clipboard()
+bool ObjectList::can_paste_settings(ClipboardProcessSettings::Level source, bool same_level) const
 {
-    wxDataViewItem item = GetSelection();
-    assert(item.IsOk());
-    if (m_objects_model->GetItemType(item) & itSettings)
-        item = m_objects_model->GetParent(item);
-
     wxDataViewItemArray items;
-    items.push_back(item);
-    while ((m_objects_model->GetItemType(items.back()) & itObject) == 0) {
-        if (m_objects_model->GetItemType(items.back()) & itLayerRoot)
-            items.back() = m_objects_model->GetParent(items.back());
-        else
-            items.push_back(m_objects_model->GetParent(items.back()));
-    }
-    auto &config = m_clipboard.get_config_cache();
-    config.clear();
-    while (!items.empty()) {
-        config.apply(get_item_config(items.back()).get());
-        items.pop_back();
-    }
-
-    m_clipboard.set_type(ItemType(m_objects_model->GetItemType(item) | itSettings));
-}
-
-bool GUI::ObjectList::can_paste_settings_into_list()
-{
-    wxDataViewItemArray sels;
-    GetSelections(sels);
-    if (sels.empty())
+    GetSelections(items);
+    if (items.empty())
         return false;
-    return m_clipboard.get_type() == (m_objects_model->GetItemType(sels.front()) | itSettings);
-}
-
-void ObjectList::paste_settings_into_list()
-{
-    wxDataViewItemArray sels;
-    GetSelections(sels);
-    take_snapshot(_u8L("Paste settings"));
-
-    std::unique_ptr<t_config_option_keys> global_keys; // need copy from global
-
-    for (auto item : sels) {
-
+    return std::all_of(items.begin(), items.end(), [&](wxDataViewItem item) {
         if (m_objects_model->GetItemType(item) & itSettings)
             item = m_objects_model->GetParent(item);
+        const auto level = clipboard_settings_level(m_objects_model->GetItemType(item));
+        return level && (!same_level || *level == source);
+    });
+}
 
-        ItemType item_type = m_objects_model->GetItemType(item);
-        if(!(item_type & (itObject | itVolume |itLayer)))
-            return;
+void ObjectList::paste_settings(const ClipboardProcessSettings& settings)
+{
+    wxDataViewItemArray items;
+    GetSelections(items);
+    const auto part_options = SettingsFactory::get_options(true);
+    const auto& global = *wxGetApp().get_tab(Preset::TYPE_PRINT)->get_config();
+    std::optional<Plater::TakeSnapshot> snapshot;
 
-        DynamicPrintConfig& config_cache = m_clipboard.get_config_cache();
-        assert(!config_cache.empty());
-
-        auto keys = config_cache.keys();
-        auto part_options = SettingsFactory::get_options(true);
-        auto config       = &get_item_config(item);
-        auto extruder     = config->option("extruder") ? config->option("extruder")->clone() : nullptr;
-        config->reset();
-
-        if (item_type & (itVolume | itLayer)) {
-            if (global_keys == nullptr) {
-                auto object = m_objects_model->GetParent(item);
-                DynamicPrintConfig config;
-                config.apply_only(*wxGetApp().get_tab(Preset::TYPE_PRINT)->get_config(), keys);
-                config.apply_only(get_item_config(object).get(), keys);
-                auto equals = config.equal(config_cache);
-                global_keys.reset(new t_config_option_keys);
-                auto keys2 = get_item_config(object).keys();
-                std::copy_if(keys2.begin(), keys2.end(), std::back_inserter(*global_keys),
-                             [&equals](auto &e) { return std::find(equals.begin(), equals.end(), e) == equals.end(); });
-                keys.erase(std::remove_if(keys.begin(), keys.end(),
-                             [&equals](auto &e) { return std::find(equals.begin(), equals.end(), e) != equals.end(); }), keys.end());
-            }
-            config->apply_only(*wxGetApp().get_tab(Preset::TYPE_PRINT)->get_config(), *global_keys);
-        }
-
-        for (const std::string& opt_key: keys) {
-            if (item_type & (itVolume | itLayer) &&
-                std::find(part_options.begin(), part_options.end(), opt_key) == part_options.end())
-                continue; // we can't to add object specific options for the part's(itVolume | itLayer) config
-
-            const ConfigOption* option = config_cache.option(opt_key);
-            if (option)
-                config->set_key_value(opt_key, option->clone());
-        }
-        if (extruder)
-            config->set_key_value("extruder", extruder);
-        else
-            config->erase("extruder");
-
-        // Add settings item for object/sub-object and show them
-        add_settings_item(item, &config->get());
+    for (auto item : items) {
+        if (m_objects_model->GetItemType(item) & itSettings)
+            item = m_objects_model->GetParent(item);
+        const auto level = clipboard_settings_level(m_objects_model->GetItemType(item));
+        if (!level)
+            continue;
+        auto& config = get_item_config(item);
+        const auto& parent = object(m_objects_model->GetObjectIdByItem(item))->config;
+        auto pasted = clipboard_target_config(settings, *level, config, parent, global, part_options);
+        if (pasted == config.get())
+            continue;
+        if (!snapshot)
+            snapshot.emplace(wxGetApp().plater(), _u8L("Paste settings"));
+        config.assign_config(std::move(pasted));
+        add_settings_item(item, &config.get());
     }
 
-    part_selection_changed();
+    if (snapshot)
+        part_selection_changed();
 }
 
 void ObjectList::paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& volumes)
@@ -1834,47 +1815,6 @@ void ObjectList::cut()
 void ObjectList::clone()
 {
     wxPostEvent((wxEvtHandler*)wxGetApp().plater()->canvas3D()->get_wxglcanvas(), SimpleEvent(EVT_GLTOOLBAR_CLONE));
-}
-
-bool ObjectList::cut_to_clipboard()
-{
-    return copy_to_clipboard();
-}
-
-bool ObjectList::copy_to_clipboard()
-{
-    wxDataViewItemArray sels;
-    GetSelections(sels);
-    if (sels.IsEmpty())
-        return false;
-    ItemType type = m_objects_model->GetItemType(sels.front());
-    if (!(type & (itSettings | itLayer | itLayerRoot))) {
-        m_clipboard.reset();
-        return false;
-    }
-
-    if (type & itSettings)
-        copy_settings_to_clipboard();
-    if (type & (itLayer | itLayerRoot))
-        copy_layers_to_clipboard();
-
-    m_clipboard.set_type(type);
-    return true;
-}
-
-bool ObjectList::paste_from_clipboard()
-{
-    if (!(m_clipboard.get_type() & (itSettings | itLayer | itLayerRoot))) {
-        m_clipboard.reset();
-        return false;
-    }
-
-    if (m_clipboard.get_type() & itSettings)
-        paste_settings_into_list();
-    else if (m_clipboard.get_type() & (itLayer | itLayerRoot))
-        paste_layers_into_list();
-
-    return true;
 }
 
 void ObjectList::undo()

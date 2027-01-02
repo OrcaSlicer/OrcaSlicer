@@ -340,7 +340,7 @@ def vendor_printer(vendor, model, nozzle, filament=None, profiles=PROFILES):
     sys.exit(f"{vendor} has no printer preset of {model!r} with a {nozzle} nozzle")
 
 
-def seed_datadir(datadir, printer):
+def seed_datadir(datadir, printer, language=None):
     """Seed a fresh datadir's OrcaSlicer.conf, and return True; a datadir that has one keeps it, and gets False.
 
     A fresh datadir keeps the Orca Cloud login in its own token file (use_encrypted_token_file), not in the
@@ -354,12 +354,15 @@ def seed_datadir(datadir, printer):
         return False
     x, y = work_area_origin()
     width, height = WINDOW_SIZE
+    app = {"check_for_updates": False, "show_daily_tips": False, "use_encrypted_token_file": True,
+           "window_mainframe": f"{x}; {y}; {width}; {height}; 0"}
+    if language is not None:
+        app["language"] = language
     write_conf(conf, {"firstguide": {"finish": True},
                       "models": [{"model": printer.model, "nozzle_diameter": printer.nozzle, "vendor": printer.vendor}],
                       "filaments": [printer.filament],
                       "presets": {"machine": printer.preset},
-                      "app": {"check_for_updates": False, "show_daily_tips": False, "use_encrypted_token_file": True,
-                              "window_mainframe": f"{x}; {y}; {width}; {height}; 0"}})
+                      "app": app})
     return True
 
 
@@ -745,7 +748,7 @@ def launch(args):
     if args.printer:
         model, _, nozzle = args.printer.partition("@")
         printer = vendor_printer(args.vendor, model, nozzle or "0.4", args.filament)
-    seeded = seed_datadir(datadir, printer)
+    seeded = seed_datadir(datadir, printer, args.language)
 
     env = dict(os.environ, ORCA_MCP_TOKEN=token)
     binary = find_binary(args.bin)
@@ -821,6 +824,7 @@ def main():
     p = sub.add_parser("launch", help="start OrcaSlicer with the MCP server")
     p.add_argument("--bin")
     p.add_argument("--datadir", help="data directory (default: a fresh temporary one)")
+    p.add_argument("--language", help="UI language for a fresh data directory, such as en_US")
     p.add_argument("--port", type=int, default=DEFAULT_PORT)
     display = p.add_mutually_exclusive_group()
     display.add_argument("--headless", nargs="?", const="auto", choices=("auto", *COMPOSITORS),
