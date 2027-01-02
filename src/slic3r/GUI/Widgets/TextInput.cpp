@@ -183,6 +183,14 @@ void TextInput::SetTextColor(StateColor const& color)
 
 void TextInput::Rescale()
 {
+    if (!text_ctrl->IsShown()) {
+        wxSize text_size = text_ctrl->GetSize();
+        text_size.y = text_ctrl->GetBestSize().y;
+#ifdef __WXGTK__
+        text_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
+#endif
+        text_ctrl->SetSize(text_size);
+    }
     if (!this->icon.name().empty())
         this->icon.msw_rescale();
     if (!this->icon_1.name().empty())
@@ -208,7 +216,8 @@ bool TextInput::Enable(bool enable)
 void TextInput::SetMinSize(const wxSize& size)
 {
     wxSize size2 = size;
-    if (size2.y < 0) {
+    // During creation the window's current height may not be valid yet.
+    if (size2.y < 0 && text_ctrl) {
 #ifdef __WXMAC__
         if (GetPeer()) // peer is not ready in Create on mac
 #endif
@@ -374,8 +383,9 @@ void TextInput::messureSize()
         size.y = h;
     }
 
-    wxSize minSize = size;
+    wxSize minSize = GetMinSize();
     minSize.x = GetMinWidth();
+    minSize.y = std::max(minSize.y, h);
     SetMinSize(minSize);
     SetSize(size);
 }

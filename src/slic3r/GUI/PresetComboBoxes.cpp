@@ -707,6 +707,11 @@ int PresetComboBox::selected_ams_filament() const
 void PresetComboBox::msw_rescale()
 {
     m_em_unit = em_unit(this);
+#ifdef __WXGTK__
+    // GTK text scaling changes em without automatically scaling stored minimums.
+    if (m_min_size_em.IsFullySpecified())
+        SetMinSize(wxSize(m_min_size_em.x * m_em_unit, m_min_size_em.y * m_em_unit));
+#endif
     Rescale();
 
     m_bitmapIncompatible.msw_rescale();
