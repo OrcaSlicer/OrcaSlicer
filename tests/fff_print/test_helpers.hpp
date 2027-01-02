@@ -136,6 +136,8 @@ int role_passes(const std::string &gcode, const std::string &role);
 // The `roles` in the order their extrusion blocks first appear, consecutive repeats collapsed.
 std::vector<std::string> role_sequence(const std::string &gcode, const std::vector<std::string> &roles);
 
+TriangleMesh internal_bridge_step();
+
 } } // namespace Slic3r::Test
 
 #endif // SLIC3R_TEST_HELPERS_HPP
