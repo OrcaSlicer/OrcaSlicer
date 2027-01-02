@@ -19,6 +19,7 @@ struct Contour {
     double nozzle = 0.4;
     Vec2d min = Vec2d::Zero();
     Vec2d max = Vec2d::Zero();
+    std::vector<AABBTreeIndirect::Tree2d::BoundingBox> edge_runs; // Bounds of each run of consecutive edges, filled by the Resolver.
 };
 using Layers = std::vector<std::vector<Contour>>;
 
@@ -51,6 +52,7 @@ private:
     std::vector<AABBTreeIndirect::Tree2d> m_indices;
     Options m_options;
     mutable std::map<Key, Result> m_cache;
+    template<class Visit> void visit_contours(size_t layer, const Vec2d &point, double reach, Visit visit) const;
     std::vector<size_t> query(size_t layer, const Vec2d &point, double reach) const;
     bool in_material(size_t layer, const Vec2d &point) const;
     bool near_boundary(size_t layer, const Vec2d &point, double noise) const;

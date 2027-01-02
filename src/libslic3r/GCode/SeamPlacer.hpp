@@ -4,7 +4,9 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -184,9 +186,12 @@ private:
   void calculate_overhangs_and_layer_embedding(const PrintObject *po);
   void align_seam_points(const PrintObject *po, const SeamPlacerImpl::SeamComparator &comparator,
                          const std::function<void()> &throw_if_canceled);
+  // Results of find_next_seam_in_layer() by layer, point, direction and search radius, shared by the alternative string starts.
+  using NextSeams = std::map<std::tuple<size_t, size_t, int, float>, std::optional<std::pair<size_t, size_t>>>;
   std::vector<std::pair<size_t, size_t>> find_seam_string(const PrintObject *po,
                                                           std::pair<size_t, size_t> start_seam,
                                                           const SeamPlacerImpl::SeamComparator &comparator,
+                                                          NextSeams &next_seams,
                                                           const SeamContour::Resolver *contours = nullptr) const;
   std::optional<std::pair<size_t, size_t>> find_next_seam_in_layer(
       const std::vector<PrintObjectSeamData::LayerSeams> &layers,

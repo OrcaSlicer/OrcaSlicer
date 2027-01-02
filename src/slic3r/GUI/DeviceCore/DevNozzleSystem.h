@@ -221,6 +221,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
         std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
         std::optional<int>          GetRackPositionByBindSlot(const DevAmsSlotId& slot) const; // the rack position a slot feeds, with or without a hotend
         std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
+        std::optional<DevNozzle>    GetNozzleByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds, the one fed from it now if several can be
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
         // nozzle by the id code calibration uses ("nozzle_pos"): 0/1 the toolhead's, 0x10 + n rack nozzle n,
         // where n is the address on a direct-connected rack (Bambu Studio MachineObject::get_nozzle_by_id_code)

@@ -672,7 +672,7 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
 
         auto option_auto_bed_level = new PrintOption(
         m_options_other, _L("Auto Bed Leveling"),
-        _L("This checks the flatness of heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a leveling check(about 10 seconds). Skip if surface is fine."),
+        _L("This checks the flatness of the heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a leveling check (about 10 seconds). Skip if surface is fine."),
         ops_auto, "bed_leveling");
 
     auto option_flow_dynamics_cali =
@@ -1741,7 +1741,7 @@ bool SelectMachineDialog::CheckErrorDynamicSwitchNozzle(MachineObject* obj_)
     }
 
     if (!obj_->GetFilaSwitch()->IsReady()) {
-        show_status(PrintDialogStatus::PrintStatusFilaSwitcherError, {_L("The Filament Track Switch has not been setup. Please setup it first.")});
+        show_status(PrintDialogStatus::PrintStatusFilaSwitcherError, {_L("The Filament Track Switch has not been set up. Please set it up first.")});
         return false;
     }
 
@@ -2985,7 +2985,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 
     if (main_external_spool_filas.size() > 1 || deputy_external_spool_filas.size() > 1) {
         if (!is_ext_change_assist()) { // ORCA
-            confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament types have been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
+            confirm_text.push_back(ConfirmBeforeSendInfo(_L("More than one filament type has been mapped to the same external spool, which may cause printing issues. The printer won't pause during printing.")));
             has_slice_warnings = true;
         }
     } else {
@@ -2997,7 +2997,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 
             const auto& mapped_fila_type = obj_->get_filament_type(mapping_info.ams_id, mapping_info.slot_id);
             if (!mapped_fila_type.empty() && (mapped_fila_type != mapping_info.type)) {
-                confirm_text.push_back(ConfirmBeforeSendInfo(_L("The filament type setting of external spool is different from the filament in the slicing file.")));
+                confirm_text.push_back(ConfirmBeforeSendInfo(_L("The filament type setting of the external spool is different from the filament in the slicing file.")));
                 has_slice_warnings = true;
                 break;
             }
@@ -3348,11 +3348,11 @@ void SelectMachineDialog::update_option_opts(MachineObject *obj)
     /*bed_leveling*/
     if (obj->is_support_bed_leveling == 2) {
         m_checkbox_list["bed_leveling"]->Show();
-        m_checkbox_list["bed_leveling"]->update_options(ops_auto, _L("This checks the flatness of heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a "
-                                                                     "leveling check(about 10 seconds). Skip if surface is fine."));
+        m_checkbox_list["bed_leveling"]->update_options(ops_auto, _L("This checks the flatness of the heatbed. Leveling makes extruded height uniform.\n*Automatic mode: Run a "
+                                                                     "leveling check (about 10 seconds). Skip if surface is fine."));
     } else if (obj->is_support_bed_leveling == 1) {
         m_checkbox_list["bed_leveling"]->Show();
-        m_checkbox_list["bed_leveling"]->update_options(ops_no_auto, _L("This checks the flatness of heatbed. Leveling makes extruded height uniform."));
+        m_checkbox_list["bed_leveling"]->update_options(ops_no_auto, _L("This checks the flatness of the heatbed. Leveling makes extruded height uniform."));
     } else {
         m_checkbox_list["bed_leveling"]->Hide();
     }
@@ -3624,7 +3624,7 @@ void SelectMachineDialog::check_timelapse_storage_warning(MachineObject* obj)
     if (obj->is_timelapse_storage_low(m_timelapse_storage)) {
         wxString storage_name = (m_timelapse_storage == "internal") ? _L("Internal") : _L("External");
         wxString msg = wxString::Format(
-            _L("%s space less than 20MB. Timelapse may not save properly. You can turn it off or"),
+            _L("%s space is less than 20MB. Timelapse may not save properly. You can turn it off or"),
             storage_name);
         // show_status sets button state; then directly add with link callback
         show_status(PrintDialogStatus::PrintStatusTimelapseStorageLow);
@@ -3726,7 +3726,7 @@ void SelectMachineDialog::show_timelapse_storage_dialog(MachineObject* obj)
     else if (has_video_files)
         body_text = _L("Low external storage. This timelapse will overwrite the oldest video files.");
     else
-        body_text = _L("Insufficient external storage for time-lapse photography. Connect to computer to delete files, or use a larger memory card.");
+        body_text = _L("Insufficient external storage for time-lapse photography. Connect to a computer to delete files, or use a larger memory card.");
 
     wxDialog dlg(this, wxID_ANY, _L("Storage Space Not Enough"),
         wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE);
@@ -4649,8 +4649,8 @@ void SelectMachineDialog::update_filament_change_count()
         m_mapping_sugs_sizer->Show(true);
         m_change_filament_times_sizer->Show(true);
         m_txt_change_filament_times->Show(true);
-        m_txt_change_filament_times->SetLabel(wxString::Format(_L_PLURAL("Cost %dg filament and %d change more than optimal grouping.",
-                                                                         "Cost %dg filament and %d changes more than optimal grouping.", hand_changes_count),
+        m_txt_change_filament_times->SetLabel(wxString::Format(_L_PLURAL("Costs %dg filament and %d change more than optimal grouping.",
+                                                                         "Costs %dg filament and %d changes more than optimal grouping.", hand_changes_count),
                                                                saving_weight, hand_changes_count));
         m_txt_change_filament_times->Wrap(FromDIP(580));
         m_txt_change_filament_times->Layout();
@@ -4805,7 +4805,7 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     }
 
     if (rack->GetReadingCount() > 0) {
-        const wxString& msg = wxString::Format(_L("Refreshing information of hotends(%d/%d)."), rack->GetReadingIdx(), rack->GetReadingCount());
+        const wxString& msg = wxString::Format(_L("Refreshing information of hotends (%d/%d)."), rack->GetReadingIdx(), rack->GetReadingCount());
         show_status(PrintDialogStatus::PrintStatusRackReading, { msg + " " + _L("Please wait a moment...") });
         return false;
     }
@@ -5024,13 +5024,13 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                     const wxString& pos = _get_nozzle_name(ext_sys->GetTotalExtderCount(), slicing_ext_idx);
                     const wxString& installed_nozzle_str = installed_ext_nozzle.GetNozzleFlowTypeStr();
                     const wxString& slicing_nozzle_str = DevNozzle::GetNozzleFlowTypeStr(slicing_ext.nozzle_flow_type);
-                    wxString error_message = wxString::Format(_L("The nozzle flow setting of %s(%s) doesn't match with the slicing file(%s). "
-                        "Please make sure the nozzle installed matches with settings in printer, "
+                    wxString error_message = wxString::Format(_L("The nozzle flow setting of %s(%s) doesn't match with the slicing file (%s). "
+                        "Please make sure the nozzle installed matches with settings in the printer, "
                         "then set the corresponding printer preset while slicing."),
                         pos, installed_nozzle_str, slicing_nozzle_str);
 
                     std::vector<wxString> params{ error_message };
-                    params.emplace_back(_L("Tips: If you changed your nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
+                    params.emplace_back(_L("Tips: If you changed the nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
                     show_status(PrintDialogStatus::PrintStatusNozzleMatchInvalid, params);
                     return false;
                 }
@@ -5045,20 +5045,20 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                     std::vector<wxString> msg_params;
                     if (ext_sys->GetTotalExtderCount() == 2) {
                         const wxString& mismatch_nozzle_str = _get_nozzle_name(ext_sys->GetTotalExtderCount(), slicing_ext_idx);
-                        const wxString& nozzle_message = wxString::Format(_L("The %s diameter(%.1fmm) of current printer doesn't match with the slicing file (%.1fmm). "
-                            "Please make sure the nozzle installed matches with settings in printer, then set the "
+                        const wxString& nozzle_message = wxString::Format(_L("The %s diameter (%.1fmm) of the current printer doesn't match with the slicing file (%.1fmm). "
+                            "Please make sure the nozzle installed matches with settings in the printer, then set the "
                             "corresponding printer preset when slicing."),
                             mismatch_nozzle_str, installed_ext_nozzle.GetNozzleDiameter(), slicing_ext.nozzle_diameter);
                         msg_params.emplace_back(nozzle_message);
                     } else {
                         const wxString& nozzle_message = wxString::Format(_L("The current nozzle diameter (%.1fmm) doesn't match with the slicing file (%.1fmm). "
-                            "Please make sure the nozzle installed matches with settings in printer, then set the "
+                            "Please make sure the nozzle installed matches with settings in the printer, then set the "
                             "corresponding printer preset when slicing."),
                             installed_ext_nozzle.GetNozzleDiameter(), slicing_ext.nozzle_diameter);
                         msg_params.emplace_back(nozzle_message);
                     }
 
-                    msg_params.emplace_back(_L("Tips: If you changed your nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
+                    msg_params.emplace_back(_L("Tips: If you changed the nozzle of your printer lately, please go to 'Device -> Printer parts' to change your nozzle setting."));
 
                     // Orca: non-blocking. A diameter that differs from the one the printer
                     // remembers is legitimate with a non-standard nozzle, so the print is held back
@@ -5410,7 +5410,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
             std::string filament_type;
             if (!is_nozzle_hrc_matched(&extder, filament_type)) {
                 std::vector<wxString> error_msg;
-                error_msg.emplace_back(wxString::Format(_L("The hardness of current material (%s) exceeds the hardness of %s(%s). Please verify the nozzle or material settings and try again."),
+                error_msg.emplace_back(wxString::Format(_L("The hardness of the current material (%s) exceeds the hardness of %s (%s). Please verify the nozzle or material settings and try again."),
                                                            filament_type, _get_nozzle_name(obj_->GetExtderSystem()->GetTotalExtderCount(), extder.GetNozzleId()), format_steel_name(extder.GetNozzleType())));
                 show_status(PrintDialogStatus::PrintStatusNozzleTypeMismatch, error_msg);
                 return;
@@ -5554,7 +5554,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
                         const int      pos_id     = nozzle.GetNozzlePosId();
                         const wxString nozzle_str = (pos_id < 0x10) ? wxString("R") : wxString::Format("R%d", pos_id - 0x10 + 1);
                         show_status(PrintDialogStatus::PrintStatusFilamentWarningNozzleHRC,
-                                    {wxString::Format(_L("The hardness of current material (%s) exceeds the hardness of %s(%s). It may cause nozzle wear, "
+                                    {wxString::Format(_L("The hardness of the current material (%s) exceeds the hardness of %s (%s). It may cause nozzle wear, "
                                                          "leading to material leakage and unstable flow. Please exercise caution when using it."),
                                                       filament_type, nozzle_str, format_steel_name(nozzle.GetNozzleType()))});
                     }
@@ -5974,7 +5974,7 @@ void SelectMachineDialog::change_materialitem_tip(bool no_ams_only_ext)
                 if (item->item->m_match) {
                     tip_text = _L("Upper half area:  Original\nLower half area:  Filament in AMS\nAnd you can click it to modify");
                 } else {
-                    tip_text = _L("Unable to automatically match to suitable filament. Please click to manually match.");
+                    tip_text = _L("Unable to automatically match to a suitable filament. Please click to manually match.");
                 }
 
                 if (item->item->GetToolTipText() != tip_text) {
@@ -6589,7 +6589,7 @@ void SelectMachineDialog::set_default_normal(const ThumbnailData &data)
     wxString   time;
     PartPlate *plate = m_plater->get_partplate_list().get_curr_plate();
     if (plate) {
-        if (plate->get_slice_result()) { time = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time))); }
+        if (plate->get_slice_result()) { time = from_u8(get_short_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time, localized_time_units())); }
     }
 
     char weight[64];
@@ -6804,7 +6804,7 @@ void SelectMachineDialog::set_default_from_sdcard()
         float float_time = std::stof(m_required_data_plate_data_list[m_print_plate_idx]->get_gcode_prediction_str());
         double float_weight = std::stof(m_required_data_plate_data_list[m_print_plate_idx]->get_gcode_weight_str());
         wxString   time;
-        time = wxString::Format("%s", short_time(get_time_dhms(float_time)));
+        time = from_u8(get_short_time_dhms(float_time, localized_time_units()));
         char weight[64];
         ::sprintf(weight, "%.2f g", float_weight); // ORCA remove spacing before text
         m_stext_time->SetLabel(time);

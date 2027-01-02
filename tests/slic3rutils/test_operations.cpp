@@ -437,7 +437,7 @@ TEST_CASE("deleting part of a cut object is refused with the question the object
     REQUIRE(refused);
     CHECK(code_of(refused) == "cut_object");
     CHECK(refused->english() == "This action will break a cut correspondence.\nAfter that, model consistency can't be guaranteed.\n\nTo "
-                                "manipulate with solid parts or negative volumes you have to invalidate cut information first.");
+                                "manipulate solid parts or negative volumes you have to invalidate cut information first.");
     // A whole cut object is asked about too: a call without a person to answer is refused.
     Targets half;
     half.objects = {0};

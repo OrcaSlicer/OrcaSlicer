@@ -3,9 +3,7 @@
 		"display_name": "Bambu Lab H3C",
 		"print": {
 			"ipcam": {
-				"resolution_supported": [
-					"1080p"
-				],
+				"resolution_supported": [ "1080p" ],
 				"virtual_camera": "enabled",
 				"liveview": {
 					"remote": "tutk"
@@ -17,20 +15,14 @@
 				}
 			},
 			"default_nozzle_count": 9,
-			"nozzle_temp_range": [
-				0,
-				350
-			],
+			"nozzle_temp_range": [ 0, 350 ],
 			"nozzle_replace_wiki": {
 				"zh": "https://wiki.bambulab.com/zh/h2/maintenance/replace-hotend",
 				"en": "https://wiki.bambulab.com/en/h2/maintenance/replace-hotend"
 			},
 			"nozzle_comm_error_wiki": "https://e.bambulab.com/t?c=oyVbCmTxcQmkm93s",
 			"nozzle_feed_suspect_wiki": "https://e.bambulab.com/t?c=BTXRJIOQhVIlwEjC",
-			"bed_temp_range": [
-				0,
-				120
-			],
+			"bed_temp_range": [ 0, 120 ],
 			"support_motor_noise_cali": false,
 			"support_tunnel_mqtt": true,
 			"support_mqtt_alive": true,
@@ -65,10 +57,7 @@
 			"support_save_remote_print_file_to_storage": true,
 			"support_chamber": true,
 			"support_chamber_temp_edit": true,
-			"support_chamber_temp_edit_range": [
-				0,
-				65
-			],
+			"support_chamber_temp_edit_range": [0, 65],
 			"support_chamber_temp_switch_heating": 40,
 			"support_extrusion_cali": false,
 			"support_user_preset": false,
@@ -94,16 +83,12 @@
 				"15": "Chamber"
 			},
 			"AIR_DUCT_COOLING_FILT": "Cooling mode is suitable for printing %s materials.",
-			"AIR_DUCT_COOLING_FILT_PARAM": [
-				"PLA/PETG/TPU"
-			],
+			"AIR_DUCT_COOLING_FILT_PARAM": [ "PLA/PETG/TPU" ],
 			"text_context": "air_duct_chamber"
 		},
 		"model_id": "N10",
 		"sn_prefix": "32X",
-		"subseries": [
-			"N10-V2"
-		],
+		"subseries": ["N10-V2"],
 		"auto_pa_cali_thumbnail_image": "fd_calibration_auto_n10",
 		"support_wrapping_detection": false,
 		"compatible_machine": [],
@@ -111,9 +96,18 @@
 		"printer_thumbnail_image": "printer_thumbnail_N10",
 		"printer_connect_help_image": "input_access_code_x1",
 		"printer_use_ams_image": "ams_icon",
-		"printer_ext_image": [
-			"ext_image_n7"
-		],
+		"printer_ext_image": ["ext_image_n7"],
+		"use_ams_type": "generic",
+		"printer_arch": "core_xy",
+		"printer_series": "series_x1",
+		"has_cali_line": true,
+		"printer_is_enclosed": true,
+		"enable_set_nozzle_info": false,
+		"support_safety_options": false,
+		"filament_load_image": ["filament_load_o_series_ext0"],
+		"hotend_ams_type_string":"n10a",
+		"support_ams_settings_hide_insert_power": true,
+		"support_nozzle_count_check": false,
 		"rack_extruder_images": {
 			"empty": "dev_rack_toolhead_unclamped.png",
 			"clamped": "dev_rack_toolhead_clamped.png",
@@ -124,19 +118,6 @@
 			"clamped_no_filament": "dev_rack_toolhead_clamped_no_filament.png"
 		},
 		"hotend_rack_image": "nozzle_rack_a",
-		"hotend_ams_image": "monitor_upgrade_rack_a_ams_png",
-		"use_ams_type": "generic",
-		"printer_arch": "core_xy",
-		"printer_series": "series_x1",
-		"has_cali_line": true,
-		"printer_is_enclosed": true,
-		"enable_set_nozzle_info": false,
-		"support_safety_options": false,
-		"filament_load_image": [
-			"filament_load_o_series_ext0"
-		],
-		"hotend_ams_type_string": "n10a",
-		"support_ams_settings_hide_insert_power": true,
-		"support_nozzle_count_check": false
+		"hotend_ams_image": "monitor_upgrade_rack_a_ams_png"
 	}
 }

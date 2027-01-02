@@ -1502,7 +1502,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Nozzle grouping context for slot resolution during the streaming pass. Set before the
         // replay begins (see initialize_from_context); deliberately separate from
         // m_result.nozzle_group_result, which is handed over only after the stream for the
-        // pre-heat injector's second pass and gates the richer change-time model.
+        // pre-heat injector's second pass and gates the richer change-time model, except on a
+        // hotend rack, where that model runs from this one during the stream.
         std::shared_ptr<MultiNozzleUtils::NozzleGroupResultBase> m_nozzle_group_result;
         bool m_manual_filament_change{ false };
 
@@ -1616,6 +1617,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
         static const std::vector<std::pair<GCodeProcessor::EProducer, std::string>> Producers;
         EProducer m_producer;
+        // The filaments (0-based) that the header of an opened file lists as used, empty when it has no such list.
+        std::vector<unsigned int> m_header_filaments;
 
         TimeProcessor m_time_processor;
         // calculate_time()'s map from each block's move id to its index after the actual speed moves are inserted,
@@ -1645,8 +1648,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Reprocessing an already-generated g-code (from-previous / imported g-code) does not rebuild
         // the per-filament nozzle grouping the multi-nozzle device GUI needs. Surface it onto the
         // result: keep an already-seeded grouping (from initialize_from_context), otherwise synthesize
-        // a default one from the filament map so the result is never left without it.
-        void ensure_nozzle_group_result(int min_filament_count);
+        // a default one from the filament map, or on a hotend rack from the file's filament_nozzle_map, so
+        // the result is never left without it.
+        void ensure_nozzle_group_result(int min_filament_count, const DynamicPrintConfig &config);
         // check whether the gcode path meets the filament_map grouping requirements
         bool check_multi_extruder_gcode_valid(const int                         extruder_size,
                                               const Pointfs                     plate_printable_area,

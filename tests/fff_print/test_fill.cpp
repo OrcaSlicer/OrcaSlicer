@@ -1257,9 +1257,7 @@ TEST_CASE("Infill rotation template second absolute value is the end of the rang
         {"220A90/50%", "220A-130/50%"},
         {"_45A45L-10", "_45A+90L-10"},
         {"25%A1:1/10*2, +5", "90A+90/10*2, +5"},
-        // The range goes from the first value to the last one. A step written after it is added.
-        {"0A300A90/10", "0A+90/10"},
-        {"45A+90A300/10", "45A+255/10"},
+        // A step written after the end is added.
         {"0A90+10/10", "0A+100/10"},
         // Without a height, the infill goes straight to the end, also when it repeats.
         {"90A220", "220"},
@@ -1297,6 +1295,65 @@ TEST_CASE("Infill rotation template second absolute value is the end of the rang
         CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i].density, 0.0001));
         CHECK(params[i].multiline == expected[i].multiline);
     }
+}
+
+TEST_CASE("Infill rotation template absolute value after the range is where the next instruction starts", "[Fill][RotateTemplate]")
+{
+    // Each template gives the same infill as the one that sets the value in an instruction of its own.
+    const auto [with_next, with_instruction] = GENERATE(table<std::string, std::string>({
+        {"90A+15A100/5, +10", "90A+15/5, 100*, +10"},
+        {"90A100A5/5, +10", "90A100/5, 5*, +10"},
+        {"+22.5A0C50%", "+22.5C50%, 0*"},
+        {"+30A_45/5, +10", "+30/5, _45*, +10"},
+        {"+30A1:4/5, +10", "+30/5, 1:4*, +10"},
+        // A step of 0 is a range too.
+        {"10A+0A50#5, +10", "10#5, 50*, +10"},
+        // Only the last of several values counts.
+        {"+30A50A70/5, +10", "+30/5, 70*, +10"},
+        // Repeats and single runs.
+        {"+30A100, +10", "+30, 100*, +10"},
+        {"+10A100/2*3, +10", "+10/2*3, 100*, +10"},
+        {"+10A100B, +5", "+10B, 100*, +5"},
+        {"+30A100/5!, +10", "+30/5!, 100*!, +10"},
+        {"5*!, +30A100*, +10", "5*!, +30*, 100*, +10"},
+        // Each kind of value has its own range.
+        {"90X+10D2:A220X0/50%, X+5", "90X+10D2:A220/50%, X0*, X+5"},
+        {"0X5X+10X2/5, X+1", "0X5X+10/5, X2*, X+1"},
+        {"0X0X5X2/5, X+1", "0X0X5/5, X2*, X+1"},
+        {"0A+90X0X5/5, X+1", "0A+90X0X5/5, X+1"},
+        {"0A+90A0X5/5, +1", "0A+90X5/5, 0*, +1"},
+        {"XY+5XY2/5, X+1", "XY+5/5, XY2*, X+1"},
+        {"X+5XY2/5, X+1", "X+5/5, XY2*, X+1"},
+        {"30x+5x2y1/5, y+1", "30x+5y1/5, x2*, y+1"},
+        {"X+10cmX1mmY+5/5, X+1", "X+10cmY+5/5, X1mm*, X+1"},
+        {"D+20%D10%/5, D+1%", "D+20%/5, D10%*, D+1%"},
+        {"D10%D50%D20%\\5, D+1%", "D10%D50%\\5, D20%*, D+1%"},
+        {"D+2:D1:/5, D+1:/5", "D+2:/5, D1:*, D+1:/5"},
+        {"D+2<:D3:20%/5, D+1:/5", "D+2<:/5, D3:20%*, D+1:/5"},
+        {"D+1=D2=/5, +10", "D+1=/5, D2=*, +10"},
+        {"d2:20%d+1:d1:30%/5, +10", "d2:20%d+1:/5, d1:30%*, +10"},
+    }));
+    CAPTURE(with_next, with_instruction);
+    const std::vector<InfillParams> params   = rotate_template_params(with_next);
+    const std::vector<InfillParams> expected = rotate_template_params(with_instruction);
+    REQUIRE(params.size() == expected.size());
+    for (size_t i = 0; i < params.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(params[i].angle, Catch::Matchers::WithinAbs(expected[i].angle, 0.0001));
+        CHECK_THAT((params[i].shift - expected[i].shift).norm() * SCALING_FACTOR, Catch::Matchers::WithinAbs(0., 0.0001));
+        CHECK_THAT(params[i].density, Catch::Matchers::WithinAbs(expected[i].density, 0.0001));
+        CHECK(params[i].multiline == expected[i].multiline);
+    }
+}
+
+TEST_CASE("Infill rotation template goes on from the absolute angle after the range", "[Fill][RotateTemplate]")
+{
+    const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<double>>({
+        {"90A+15A100/5, +10", {93, 96, 99, 102, 105, 110, 93, 96, 99, 102, 105, 110, 93, 96, 99, 102, 105, 110, 93, 96}},
+        {"90A100A5/5, +10", {92, 94, 96, 98, 100, 15, 92, 94, 96, 98, 100, 15, 92, 94, 96, 98, 100, 15, 92, 94}},
+        {"40*!, +20A0/10", {42, 44, 46, 48, 50, 52, 54, 56, 58, 60, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20}},
+    }));
+    check_rotate_template(rotate_template, expected);
 }
 
 TEST_CASE("Infill rotation template turns from the first absolute angle to the second one", "[Fill][RotateTemplate]")

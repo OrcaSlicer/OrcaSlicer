@@ -13,6 +13,7 @@
 
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
 #include "slic3r/GUI/Widgets/AnimaController.hpp"
+#include "slic3r/GUI/wxExtensions.hpp"
 
 #include <utility>
 #include <wx/event.h>
@@ -334,6 +335,8 @@ public:
     void SetSelectionChanged(std::function<void()> fn) { m_on_selection = std::move(fn); }
     // a click on a dryer box (outside the cards) asks to open the dryer dialog for that AMS
     void SetDryerClicked(std::function<void(const std::string&)> fn) { m_on_dryer = std::move(fn); }
+    // a click on a card's edit icon, or on the picked card, asks to open the filament settings of its slot
+    void SetEditClicked(std::function<void(const std::string& ams_id, const std::string& slot_id)> fn) { m_on_edit = std::move(fn); }
 
 private:
     struct PosInfo
@@ -345,6 +348,7 @@ private:
         int      remain  = -1;    // percentage, only when reported for this spool
         bool     tray    = false; // filament present in the bound slot
         bool     feed    = false; // filament at the hotend inlet
+        bool     readonly = false; // the slot's filament can be viewed but not changed
         int      dryer   = -1;    // key of the dryer zone holding the bound slot, -1 none
         wxColour colour;
         wxString name;
@@ -352,6 +356,9 @@ private:
         wxString flow;
         std::string ams_id;  // bound slot, as the AMS load/unload flow names it
         std::string slot_id;
+
+        // an external spool can be set even when it is empty
+        bool has_settings() const { return bound && (ext || tray); }
     };
     struct DryerInfo
     {
@@ -377,6 +384,10 @@ private:
     std::function<void()>  m_on_selection;
     std::function<void(const std::string&)> m_on_dryer;
     std::vector<std::pair<wxRect, std::string>> m_dryer_rects;     // box (with its chip) -> AMS id
+    std::function<void(const std::string&, const std::string&)> m_on_edit;
+    std::vector<wxRect>    m_edit_rects;           // click area of each card's edit icon, empty when it has none
+    ScalableBitmap         m_edit_icon;
+    ScalableBitmap         m_readonly_icon;
 };
 
 };// end of namespace Slic3r::GUI

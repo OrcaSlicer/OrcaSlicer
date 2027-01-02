@@ -445,7 +445,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                 m_value.clear();
                 break;
             }
-            show_error(m_parent, _(L("Invalid numeric.")));
+            show_error(m_parent, _(L("Invalid number.")));
             set_value(int(val), true);
         }
 
@@ -514,7 +514,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                     m_value.clear();
                     break;
                 }
-                show_error(m_parent, _(L("Invalid numeric.")));
+                show_error(m_parent, _(L("Invalid number.")));
                 set_value(double_to_string(val), true);
             }
             if (!m_opt.is_value_valid(val))
@@ -596,7 +596,7 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                     m_value.clear();
                     break;
                 }
-                show_error(m_parent, _L("Invalid numeric."));
+                show_error(m_parent, _L("Invalid number."));
                 numeric_str = double_to_string(std::clamp(0., double(m_opt.min), double(m_opt.max)));
                 is_percent = false;
                 update_control = true;
@@ -3136,7 +3136,7 @@ boost::any& PointCtrl::get_value()
 		!string_to_double_any_separator(y_textctrl->GetValue(), &y))
 	{
 		set_value(m_value.empty() ? Vec2d(0.0, 0.0) : m_value, true);
-        show_error(m_parent, _L("Invalid numeric."));
+        show_error(m_parent, _L("Invalid number."));
 	}
 	else
 	if (!m_opt.is_value_valid(x) ||

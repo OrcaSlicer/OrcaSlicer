@@ -544,7 +544,7 @@ void AmsMapingPopup::update_ams_tips(MachineObject* obj)
     if (m_ams_tips_msg_panel) {
         m_ams_tips_msg_panel->Clear();
         if (nozzle_nums == 2 && m_show_type != ShowType::LEFT_AND_RIGHT) {
-            m_ams_tips_msg_panel->AddMessage(_L("To learn about the filaments matching rules."),
+            m_ams_tips_msg_panel->AddMessage(_L("To learn about the filament matching rules."),
                                              "#FF6F00", ""); // Orca: dropped vendor help link
         }
 
