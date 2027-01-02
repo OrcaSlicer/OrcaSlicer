@@ -1722,10 +1722,7 @@ CreatePrinterPresetDialog::CreatePrinterPresetDialog(wxWindow *parent)
     Layout();
     Fit();
 
-    wxSize screen_size = wxGetDisplaySize();
-    int    dialogX     = (screen_size.GetWidth() - GetSize().GetWidth()) / 2;
-    int    dialogY     = (screen_size.GetHeight() - GetSize().GetHeight()) / 2;
-    SetPosition(wxPoint(dialogX, dialogY));
+    CenterOnParent(); // ORCA on the screen of the main window, not on the primary one
 
     wxGetApp().UpdateDlgDarkUI(this);
 }
