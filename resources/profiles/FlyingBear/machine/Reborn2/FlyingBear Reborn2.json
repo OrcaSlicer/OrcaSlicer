@@ -1,0 +1,11 @@
+{
+    "type": "machine_model",
+    "name": "FlyingBear Reborn2",
+    "nozzle_diameter": "0.4",
+    "bed_model": "FlyingBear Reborn2-bed.stl",
+    "bed_texture": "FlyingBear Reborn2-texture.png",
+    "model_id": "flyingbear-flyingbear-reborn2",
+    "family": "FlyingBearDesign",
+    "machine_tech": "FFF",
+    "default_materials": "Generic PLA @System"
+}
