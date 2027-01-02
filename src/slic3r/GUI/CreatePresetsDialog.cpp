@@ -38,6 +38,7 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/StaticLine.hpp"
 #include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
+#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "libslic3r/Utils.hpp"
 #include <cmath>
 #include "libslic3r/Point.hpp"
@@ -826,6 +827,32 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
     dialog->Thaw();
 }
 
+// ORCA: rescales the custom controls of a dialog after a DPI change
+static void rescale_controls(wxWindow *parent)
+{
+    if (!parent) return;
+
+    for (auto *child : parent->GetChildren()) {
+        if (!child)
+            continue;
+        if (auto *lchk = dynamic_cast<LabeledCheckBox *>(child)) {
+            lchk->Rescale(); // rescales its own check box
+            continue;
+        }
+        if (auto *btn = dynamic_cast<Button *>(child))
+            btn->Rescale();
+        else if (auto *chk = dynamic_cast< ::CheckBox *>(child))
+            chk->Rescale();
+        else if (auto *txt = dynamic_cast<TextInput *>(child)) // ComboBox as well
+            txt->Rescale();
+        else if (auto *spn = dynamic_cast<SpinInput *>(child))
+            spn->Rescale();
+        else if (auto *rbx = dynamic_cast<RadioBox *>(child))
+            rbx->Rescale();
+        rescale_controls(child);
+    }
+}
+
 CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
 	: DPIDialog(parent ? parent : nullptr, wxID_ANY, _L("Create Filament"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX | wxCENTRE | wxRESIZE_BORDER)
 {
@@ -895,7 +922,11 @@ CreateFilamentPresetDialog::~CreateFilamentPresetDialog()
 }
 
 void CreateFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
+    rescale_controls(this);
+
     Layout();
+    Fit();
+    Refresh();
 }
 
 bool CreateFilamentPresetDialog::is_check_box_selected()
@@ -1744,7 +1775,13 @@ CreatePrinterPresetDialog::~CreatePrinterPresetDialog()
 }
 
 void CreatePrinterPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    Layout();
+    rescale_controls(this);
+
+    // rebuild step icons and call Layout
+    if (m_page1->IsShown())
+        show_page1();
+    if (m_page2->IsShown())
+        show_page2();
 }
 
 wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
@@ -1756,7 +1793,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     // step_switch_sizer->Add(m_download_hyperlink, 0,  wxRIGHT | wxALIGN_RIGHT, FromDIP(5));
 
     wxBoxSizer *horizontal_sizer  = new wxBoxSizer(wxHORIZONTAL);
-    m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", nullptr, FromDIP(20)), wxDefaultPosition, wxDefaultSize);
+    m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", nullptr, 20), wxDefaultPosition, wxDefaultSize);
     horizontal_sizer->Add(m_step_1, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_create_printer_text = new wxStaticText(this, wxID_ANY, m_create_type.create_printer, wxDefaultPosition, wxDefaultSize);
@@ -1767,7 +1804,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     divider_line->SetBackgroundColour(DIVIDER_COLOUR);
     horizontal_sizer->Add(divider_line, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
-    m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", nullptr, FromDIP(20)), wxDefaultPosition, wxDefaultSize);
+    m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", nullptr, 20), wxDefaultPosition, wxDefaultSize);
     horizontal_sizer->Add(m_step_2, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_import_presets_text = new wxStaticText(this, wxID_ANY, _L("Import Preset"), wxDefaultPosition, wxDefaultSize);
@@ -2954,8 +2991,8 @@ wxWindow *CreatePrinterPresetDialog::create_page2_dialog_buttons(wxWindow *paren
 
 void CreatePrinterPresetDialog::show_page1()
 {
-    m_step_1->SetBitmap(create_scaled_bitmap("step_1", nullptr, FromDIP(20)));
-    m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", nullptr, FromDIP(20)));
+    m_step_1->SetBitmap(create_scaled_bitmap("step_1", nullptr, 20)); // ORCA value already scales inside create_scaled_bitmap
+    m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", nullptr, 20));
     m_page1->Show();
     m_page2->Hide();
     Refresh();
@@ -2965,8 +3002,8 @@ void CreatePrinterPresetDialog::show_page1()
 
 void CreatePrinterPresetDialog::show_page2()
 {
-    m_step_1->SetBitmap(create_scaled_bitmap("step_is_ok", nullptr, FromDIP(20)));
-    m_step_2->SetBitmap(create_scaled_bitmap("step_2", nullptr, FromDIP(20)));
+    m_step_1->SetBitmap(create_scaled_bitmap("step_is_ok", nullptr, 20)); // ORCA value already scales inside create_scaled_bitmap
+    m_step_2->SetBitmap(create_scaled_bitmap("step_2", nullptr, 20));
     m_page2->Show();
     m_page1->Hide();
     update_preset_list_size(); // the lists were filled while this page was hidden, size them now that they count
@@ -3595,9 +3632,11 @@ ExportConfigsDialog::~ExportConfigsDialog()
 }
 
 void ExportConfigsDialog::on_dpi_changed(const wxRect &suggested_rect) {
-    if (m_include_bed_assets)
-        m_include_bed_assets->Rescale();
+    rescale_controls(this);
+
     Layout();
+    Fit();
+    Refresh();
 }
 
 void ExportConfigsDialog::update_include_bed_assets_enabled()
@@ -4454,7 +4493,11 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
 EditFilamentPresetDialog::~EditFilamentPresetDialog() {}
 
 void EditFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
+    rescale_controls(this);
+
     Layout();
+    Fit();
+    Refresh();
 }
 
 bool EditFilamentPresetDialog::get_same_filament_id_presets(std::string filament_id)
@@ -4770,7 +4813,11 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
 CreatePresetForPrinterDialog::~CreatePresetForPrinterDialog() {}
 
 void CreatePresetForPrinterDialog::on_dpi_changed(const wxRect &suggested_rect) {
+    rescale_controls(this);
+
     Layout();
+    Fit();
+    Refresh();
 }
 
 void CreatePresetForPrinterDialog::get_visible_printer_and_compatible_filament_presets()
