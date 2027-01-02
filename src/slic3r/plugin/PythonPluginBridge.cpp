@@ -430,6 +430,8 @@ void bind_python_api(pybind11::module_& m)
         .value("NewProject", LifecycleEvent::NewProject,
                "A new project is being started. It fires before the current project is reset, so a\n"
                "ProjectClosed event for that project, when it had a file or objects, follows it.")
+        .value("PluginOpenRequested", LifecycleEvent::PluginOpenRequested,
+               "An external request for this plugin. name is untrusted base64url input from the caller.")
         .value("ProjectOpened", LifecycleEvent::ProjectOpened, "A project was opened; name is its file path.")
         .value("ProjectBeforeSave", LifecycleEvent::ProjectBeforeSave,
                "The project is about to be saved; name is the target file path.")

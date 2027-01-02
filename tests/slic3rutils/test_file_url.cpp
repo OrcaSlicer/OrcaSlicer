@@ -12,6 +12,7 @@
 #include <wx/filename.h>
 #include <wx/string.h>
 #include <wx/uri.h>
+#include <libslic3r/PluginOpenLink.hpp>
 
 using namespace Slic3r::GUI;
 
@@ -94,4 +95,41 @@ TEST_CASE("A page's own loads are told from a dropped file and from other pages"
     const boost::filesystem::path file = WebViewHostDialog::dropped_file(file_url_from_path(dropped));
     CHECK(wxFileName(from_path(file)).SameAs(wxFileName(from_path(dropped))));
     CHECK(WebViewHostDialog::dropped_file("https://example.com/replay.json").empty());
+}
+
+TEST_CASE("An Orca plugin link carries one opaque request to one package", "[FileUrl]")
+{
+    const auto link = Slic3r::parse_plugin_open_link(
+        "orcaslicer://open-plugin/printstash_orca_plugin?request=ab-_09");
+    REQUIRE(link.has_value());
+    CHECK(link->package == "printstash_orca_plugin");
+    CHECK(link->request == "ab-_09");
+    CHECK_FALSE(link->new_window);
+}
+
+TEST_CASE("A plugin link can request a new window without changing its payload", "[FileUrl]")
+{
+    const auto link = Slic3r::parse_plugin_open_link(
+        "orcaslicer://open-plugin/printstash_orca_plugin?request=ab-_09&window=new");
+    REQUIRE(link.has_value());
+    CHECK(link->package == "printstash_orca_plugin");
+    CHECK(link->request == "ab-_09");
+    CHECK(link->new_window);
+}
+
+TEST_CASE("Ordinary or malformed Orca links do not become plugin requests", "[FileUrl]")
+{
+    const auto url = GENERATE(
+        "orcaslicer://open?file=ordinary.3mf",
+        "orcaslicer://open-plugin/?request=abc",
+        "orcaslicer://open-plugin/name?request=",
+        "orcaslicer://open-plugin/../name?request=payload",
+        "orcaslicer://open-plugin/name?request=a&request=b",
+        "orcaslicer://open-plugin/name?request=bad%0a",
+        "orcaslicer://open-plugin/name?request=&window=new",
+        "orcaslicer://open-plugin/name?request=abc&window=other",
+        "orcaslicer://open-plugin/name?request=abc&window=new&window=new",
+        "orcaslicer://open-plugin/name?request=abc&window=new#fragment");
+    CAPTURE(url);
+    CHECK_FALSE(Slic3r::parse_plugin_open_link(url).has_value());
 }

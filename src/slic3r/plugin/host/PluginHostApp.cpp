@@ -1,4 +1,5 @@
 #include "PluginHostBindings.hpp"
+#include "PluginHostUi.hpp"
 #include <pybind11/cast.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
@@ -21,6 +22,7 @@
 #include <slic3r/Utils/bambu_networking.hpp>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/optional/optional.hpp>
 
@@ -90,6 +92,32 @@ void export_3mf_copy(GUI::Plater& plater, const std::string& path)
         throw py::error_already_set();
     if (!plater.export_3mf_copy(GUI::into_path(GUI::from_u8(path))))
         throw std::runtime_error("Failed to write " + path);
+}
+
+bool open_project(const std::string& path, bool respect_import_preference)
+{
+    current_app();
+    if (path.find('\0') != std::string::npos || !boost::iends_with(path, ".3mf") ||
+        boost::iends_with(path, ".gcode.3mf"))
+        throw py::value_error("open_project() needs an editable .3mf file");
+    const auto filename = GUI::from_u8(path);
+    const auto file = GUI::into_path(filename);
+    if (!file.is_absolute())
+        throw py::value_error("open_project() needs an absolute path");
+
+    // File I/O in the native loader needs the same authorization as a plugin
+    // opening the file itself. Audit on the calling thread, before marshalling.
+    if (PySys_Audit("open", "ssi", path.c_str(), "r", 0) < 0)
+        throw py::error_already_set();
+    if (!boost::filesystem::is_regular_file(file))
+        throw py::value_error("open_project() needs an existing file");
+
+    bool opened = false;
+    PluginHostUi::run_on_ui_thread([&] {
+        opened = current_plater()->load_project(
+            filename, respect_import_preference ? "-" : "<loadall>");
+    });
+    return opened;
 }
 
 py::object gl_info()
@@ -182,6 +210,10 @@ void host_bindings::register_app(py::module_& host)
              "as open(path, \"w\"). Raises RuntimeError while the 3D view is not ready yet. UI thread only: from a "
              "worker thread, where script_run scripts run, it raises RuntimeError.");
 
+    host.def("open_project", &open_project, py::arg("path"),
+             py::arg("respect_import_preference") = true,
+             "Open a local editable 3MF as a project. Pass False to load its saved settings explicitly. "
+             "The normal unsaved-project prompts still apply. Return False when opening is cancelled or fails.");
     host.def("plater", &current_plater, py::return_value_policy::reference,
              "The app's Plater, which holds the live project. Raises RuntimeError before the app's main window is up.");
     host.def("model", []() -> Model& {
