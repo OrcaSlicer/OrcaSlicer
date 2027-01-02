@@ -19,6 +19,12 @@ enum class ModelObjectCutAttribute : int { KeepUpper, KeepLower, KeepAsParts, Fl
 using ModelObjectCutAttributes = enum_bitmask<ModelObjectCutAttribute>;
 ENABLE_ENUM_BITMASK_OPERATORS(ModelObjectCutAttribute);
 
+// Parameters of a cut along a circular surface coaxial with the cut frame's +Z axis.
+// The plane center used by the cut gizmo is a point on that axis.
+struct ConcentricCutParams
+{
+    double radius{ 10.0 }; // mm, must be positive
+};
 
 class Cut {
 
@@ -60,6 +66,7 @@ public:
     };
 
     const ModelObjectPtrs& perform_with_plane();
+    const ModelObjectPtrs& perform_with_concentric(const ConcentricCutParams& params);
     const ModelObjectPtrs& perform_by_contour(const ModelObject* src_object, std::vector<Part> parts, int dowels_count);
     const ModelObjectPtrs& perform_with_groove(const Groove&      groove,
                                                const Transform3d& rotation_m,

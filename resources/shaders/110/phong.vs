@@ -22,12 +22,17 @@ uniform vec2 z_range;
 uniform vec4 clipping_plane;
 // Color clip plane - general orientation. Used by the cut gizmo.
 uniform vec4 color_clip_plane;
+// Color clip cylinder - the cut gizmo's concentric mode. xyz = axis direction (world,
+// normalized), w = radius; a distance below the radius takes the first clip color.
+uniform vec3 color_clip_cylinder_center;
+uniform vec4 color_clip_cylinder_axis_radius;
 
 attribute vec3 v_position;
 attribute vec3 v_normal;
 
 varying vec3 clipping_planes_dots;
 varying float color_clip_plane_dot;
+varying float color_clip_cylinder_dist;
 
 varying vec4 world_pos;
 varying float world_normal_z;
@@ -52,4 +57,8 @@ void main()
     // Fill in the scalars for fragment shader clipping. Fragments with any of these components lower than zero are discarded.
     clipping_planes_dots = vec3(dot(world_pos, clipping_plane), world_pos.z - z_range.x, z_range.y - world_pos.z);
     color_clip_plane_dot = dot(world_pos, color_clip_plane);
+    vec3 color_clip_cylinder_rel = world_pos.xyz - color_clip_cylinder_center;
+    vec3 color_clip_cylinder_perp = color_clip_cylinder_rel
+        - color_clip_cylinder_axis_radius.xyz * dot(color_clip_cylinder_rel, color_clip_cylinder_axis_radius.xyz);
+    color_clip_cylinder_dist = length(color_clip_cylinder_perp) - color_clip_cylinder_axis_radius.w;
 }

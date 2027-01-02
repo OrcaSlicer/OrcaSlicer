@@ -47,6 +47,7 @@ struct SlopeDetection
 
 uniform vec4 uniform_color;
 uniform bool use_color_clip_plane;
+uniform bool use_color_clip_cylinder;
 uniform vec4 uniform_color_clip_plane_1;
 uniform vec4 uniform_color_clip_plane_2;
 uniform SlopeDetection slope;
@@ -91,6 +92,7 @@ uniform bool env_ortho;
 
 in vec3 clipping_planes_dots;
 in float color_clip_plane_dot;
+in float color_clip_cylinder_dist;
 
 in vec4 world_pos;
 in float world_normal_z;
@@ -248,6 +250,10 @@ void main()
     vec4 color;
     if (use_color_clip_plane) {
         color.rgb = (color_clip_plane_dot < 0.0) ? uniform_color_clip_plane_1.rgb : uniform_color_clip_plane_2.rgb;
+        color.a = uniform_color.a;
+    }
+    else if (use_color_clip_cylinder) {
+        color.rgb = (color_clip_cylinder_dist < 0.0) ? uniform_color_clip_plane_1.rgb : uniform_color_clip_plane_2.rgb;
         color.a = uniform_color.a;
     }
     else
