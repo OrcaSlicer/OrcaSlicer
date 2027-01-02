@@ -47,6 +47,8 @@ static std::unordered_set<std::string> message_containing_retry{
 };
 
 
+static constexpr int ERROR_TEXT_START_HEIGHT = 60; // DIP
+
 DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
     :DPIDialog(parent, id, title, pos, size, style), m_obj(obj)
 {
@@ -62,7 +64,9 @@ DeviceErrorDialog::DeviceErrorDialog(MachineObject* obj, wxWindow* parent, wxWin
     m_scroll_area = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     m_scroll_area->SetScrollRate(0, FromDIP(20));
     m_scroll_area->SetBackgroundColour(*wxWHITE);
-    m_scroll_area->SetMinSize(wxSize(FromDIP(320), FromDIP(250)));
+    // Start small: update_contents() sizes this to the message and image. A dialog first fitted around a taller
+    // area kept that height on GTK, leaving empty space under a short message.
+    m_scroll_area->SetMinSize(wxSize(FromDIP(320), FromDIP(ERROR_TEXT_START_HEIGHT)));
 
     wxBoxSizer* text_sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -452,6 +456,19 @@ void DeviceErrorDialog::update_contents(const wxString& title, const wxString& t
                 m_sizer_button->Add(iter->second, 0, wxALL, FromDIP(5));
                 iter->second->Show();
                 m_used_button.insert(iter->second);
+            }
+        }
+
+        // An error with no actions of its own (such as 0300-400C, the task was canceled) still gets an OK that
+        // clears it, so the dialog does not need the title bar's close button.
+        if (m_used_button.empty())
+        {
+            auto ok = m_button_list.find(OK_BUTTON);
+            if (ok != m_button_list.end())
+            {
+                m_sizer_button->Add(ok->second, 0, wxALL, FromDIP(5));
+                ok->second->Show();
+                m_used_button.insert(ok->second);
             }
         }
 
