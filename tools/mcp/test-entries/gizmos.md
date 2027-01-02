@@ -196,7 +196,7 @@ own first copy.
 | 6 | Seam opened, a click at `{spot: "front"}` | supports 2/>0, seam >0/0 | the default circle brush |
 | 7 | `undo` | supports 2/>0, seam — | |
 | 8 | `redo`, then Done | supports 2/>0, seam >0/0 | |
-| 9 | `settings_set {target: "object", object: 0, values: {fuzzy_skin: "disabled_fuzzy"}}`, Fuzzy Skin Painting opened | as after 8, fuzzy — | `setting(0, "fuzzy_skin")` is `disabled_fuzzy` from `object`; `panel()` shows "Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!" |
+| 9 | `settings_set {target: "object", object: 0, values: {fuzzy_skin: "disabled_fuzzy"}}`, Fuzzy Skin Painting opened | as after 8, fuzzy — | `setting(0, "fuzzy_skin")` is `disabled_fuzzy` from `object`; `panel()` shows the warning row "Fuzzy skin is not enabled" |
 | 10 | `widget_click {target: {imgui_name: "Enable painted fuzzy skin"}}` | as after 9 | `fuzzy_skin` is `none` (Painted only) from `object`; the warning is no longer shown |
 | 11 | Fill, then a click at `{spot: "left"}` | supports 2/>0, seam >0/0, fuzzy 2 | |
 | 12 | `undo` | as after 9 | `fuzzy_skin` still `none`: the link took no undo step of its own |
@@ -344,7 +344,7 @@ leave the ears in the object's `brim_points`, which the project file writes thro
 | # | Step | After | Also checked |
 |---|---|---|---|
 | 0 | start | `brim_ears` 0; `setting(0, "brim_type")` value null, effective `auto_brim` from `global` | the cube (100, 100, 10) |
-| 1 | Brim Ears opened | as after 0 | `panel()` shows the warning that the brim type is not set to "painted" |
+| 1 | Brim Ears opened | as after 0 | `panel()` shows the warning row "Brim type is not "Painted"" |
 | 2 | `widget_click {target: {imgui_name: "Set brim type to painted"}}` | `brim_ears` 0; `brim_type` `painted` from `object` | the warning is no longer shown |
 | 3 | `{imgui: "Auto-generate"}` clicked | `brim_ears` 4 | one ear at each corner of the square first layer |
 | 4 | `undo` | `brim_ears` 0 | `brim_type` still `painted`: the link took no undo step |
@@ -583,10 +583,11 @@ negative text and the SVG parts there stand for the text part, the negative text
   `face_name`, so after an undo `object_list`'s `text.font` gives the style's font descriptor (`style.path`, such as
   `1;9;-12;...;Times New Roman` on Windows) in place of the face name. No step reads `text.font` after an undo or a
   redo: the descriptor depends on the system's fonts.
-- The links that set a setting (Fuzzy Skin's "Enable painted fuzzy skin", Brim Ears' "Set brim type to painted")
-  change the object's setting without an undo step of their own (`GLGizmoFuzzySkin.cpp` and `GLGizmoBrimEars.cpp`
-  assign the config directly): the app's own code, on `main`, left as it is. The entry expects that, so an undo of
-  the next step keeps the setting.
+- The "Enable" buttons of the warning rows (Fuzzy Skin's, named "Enable painted fuzzy skin", and Brim Ears',
+  named "Set brim type to painted") change the object's setting through `ObjectList::set_object_options_and_show()`,
+  which takes a snapshot before the change. An undo of the next step therefore goes back to the state after the
+  change and keeps the setting, which is what the entry expects. The row shows a short text in the panel; the full
+  warning is its tooltip, which `panel()` does not list.
 - The text's Cut takes two undo steps (text, steps 9 to 11): the app's own code, on `main`, left as it is.
   `GLGizmoEmboss::draw_model_type` takes a snapshot and sets the part's type, then starts the job that moves the
   text inward, whose `update_volume` (`EmbossJob.cpp`) takes a snapshot of its own. The first undo takes back the

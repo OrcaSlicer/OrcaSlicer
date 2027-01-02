@@ -139,8 +139,6 @@ private:
     std::map<GLVolume*, std::shared_ptr<PickRaycaster>>   m_mesh_raycaster_map;
     GLVolume* m_last_hit_volume;
     std::optional<CacheEntry> render_hover_point;
-
-    bool m_link_text_hover = false;
     
     PickingModel m_cylinder;
 

@@ -605,7 +605,9 @@ throughout; it has one part after steps 1 to 6 and two after 7 to 11.
 **Scenario: painting kept through a mesh change**
 
 The supports are painted on a cube's front face as a person paints them: `view_set {camera: "front"}`, `view_set
-{camera: "fit_objects"}`, `object_select {objects: [0]}`, `app_wait {for: "idle"}`, then a click on the Paint-on
+{camera: "fit_objects"}`, `object_select {objects: [0]}`, support switched on for the object (`settings_set {target:
+"object", object: 0, values: {enable_support: true}}`, so the gizmo's panel shows no warning row), `app_wait {for:
+"idle"}`, then a click on the Paint-on
 supports gizmo (`widget_click {gizmo: "FdmSupports"}`, whose reply's `active` is true), on its `Fill` tool, at the
 part's front (`mouse_gesture`), and on `Done`. The preference is set with `preferences_set`, and the test leaves it
 as step 4 sets it. The object has one part throughout; `names()` is `[painted.stl]` after steps 1 to 4 and

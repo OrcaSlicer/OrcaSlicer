@@ -2235,6 +2235,8 @@ class Structure(Part):
         self.run("view_set", camera="front")
         self.run("view_set", camera="fit_objects")
         self.run("object_select", objects=[0])
+        # support on, so the gizmo's panel has no warning row that could reach the front face under it
+        self.run("settings_set", target="object", object=0, values={"enable_support": True})
         wait(self.c, "idle")
         reply = self.c.call("widget_click", target={"gizmo": "FdmSupports"})
         self.t.equal(f"{s} 1: the Paint-on supports gizmo opens", reply.get("active"), True)
