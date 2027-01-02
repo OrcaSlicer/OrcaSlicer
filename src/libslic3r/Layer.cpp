@@ -30,6 +30,7 @@
 #include "Config.hpp"
 #include "MultiMaterialSegmentation.hpp"
 #include "ObjectID.hpp"
+#include "Algorithm/LineSplit.hpp"
 
 namespace Slic3r {
 
@@ -198,7 +199,8 @@ ExPolygons Layer::merged(float offset_scaled) const
     return out;
 }
 
-bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
+// Whether the walls of both regions are laid out the same and differ at most in the settings that same_wall_speeds() compares.
+static bool same_wall_layout(const Print& print, const PrintRegion& a, const PrintRegion& b)
 {
     const PrintRegionConfig& config       = a.config();
     const PrintRegionConfig& other_config = b.config();
@@ -230,24 +232,7 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 		&& config.wall_sequence               == other_config.wall_sequence
 		&& config.is_infill_first             == other_config.is_infill_first
 		&& config.first_layer_infill_first    == other_config.first_layer_infill_first
-		&& config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        // Overhang walls print at the bridge speed, and partly overhanging walls at the overhang speeds.
-        && config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
         && same_overhang_speedup
-        && config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.overhang_totally_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_totally_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-        && config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
-		&& config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
         && config.filter_out_gap_fill.value == other_config.filter_out_gap_fill.value
 		&& config.detect_overhang_wall                   == other_config.detect_overhang_wall
 		&& config.unsupported_wall_last                  == other_config.unsupported_wall_last
@@ -257,7 +242,6 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
 		&& config.opt_serialize("inner_wall_line_width") == other_config.opt_serialize("inner_wall_line_width")
 		&& config.opt_serialize("outer_wall_line_width") == other_config.opt_serialize("outer_wall_line_width")
 		&& config.detect_thin_wall                  == other_config.detect_thin_wall
-		&& config.infill_wall_overlap              == other_config.infill_wall_overlap
         && config.top_bottom_infill_wall_overlap              == other_config.top_bottom_infill_wall_overlap
         // Orca: these flags directly change the effective wall count produced by the perimeter
         // generator. If two regions disagree on any of them, merging their slices into one shared make_perimeters
@@ -277,6 +261,63 @@ bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, co
         && config.seam_slope_min_length   == other_config.seam_slope_min_length
         && config.seam_slope_steps        == other_config.seam_slope_steps
         && config.seam_slope_inner_walls  == other_config.seam_slope_inner_walls;
+}
+
+// The speeds of the walls and the gap fill, which only the G-code export reads.
+static bool same_wall_speeds(const Print& print, const PrintRegion& a, const PrintRegion& b)
+{
+    const PrintRegionConfig& config       = a.config();
+    const PrintRegionConfig& other_config = b.config();
+    return config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.small_perimeter_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        // Overhang walls print at the bridge speed, and partly overhanging walls at the overhang speeds.
+        && config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.enable_overhang_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_1_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_2_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_3_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_4_4_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.overhang_totally_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.overhang_totally_speed.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.slowdown_for_curled_perimeters.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.inner_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.outer_wall_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.gap_infill_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id))
+        && config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id)) == other_config.bridge_volumetric_flow.get_at(print.get_extruder_id(config.outer_wall_filament_id));
+}
+
+bool Layer::is_perimeter_compatible(const Print& print, const PrintRegion& a, const PrintRegion& b)
+{
+    return same_wall_layout(print, a, b) && same_wall_speeds(print, a, b) &&
+           a.config().infill_wall_overlap == b.config().infill_wall_overlap;
+}
+
+// Regions that differ only in their wall speeds or the infill / wall overlap share their walls too. Each part of the
+// walls then prints with the settings of the region it is in, see ExtrusionPath::region_id.
+bool Layer::can_share_walls(const Print& print, const PrintRegion& a, const PrintRegion& b)
+{
+    if (is_perimeter_compatible(print, a, b))
+        return true;
+    const PrintRegionConfig& config       = a.config();
+    const PrintRegionConfig& other_config = b.config();
+    // A gap fill speed of 0 turns the gap fill off.
+    const auto has_gap_fill = [&print](const PrintRegionConfig &region_config) {
+        return region_config.gap_infill_speed.get_at(get_extruder_index(print.config(), region_config.outer_wall_filament_id - 1)) > 0;
+    };
+    return same_wall_layout(print, a, b)
+        && has_gap_fill(config) == has_gap_fill(other_config)
+        // is_perimeter_compatible() leaves these out although the walls are generated with them. Regions that got walls
+        // of their own for another speed had their own values of these too, and have to keep them.
+        && config.alternate_extra_wall            == other_config.alternate_extra_wall
+        && config.precise_outer_wall              == other_config.precise_outer_wall
+        && config.extra_perimeters_on_overhangs   == other_config.extra_perimeters_on_overhangs
+        && config.overhang_reverse_internal_only  == other_config.overhang_reverse_internal_only
+        && config.counterbore_hole_bridging       == other_config.counterbore_hole_bridging
+        && config.bridge_angle                    == other_config.bridge_angle
+        && config.relative_bridge_angle           == other_config.relative_bridge_angle
+        && config.bridge_flow                     == other_config.bridge_flow
+        && config.bridge_line_width               == other_config.bridge_line_width;
 }
 
 // Orca: The parts of `slices` over the void wide enough to be bridged. Narrower ones, as the overhang a sloped wall
@@ -454,6 +495,79 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
     collection.entities = std::move(kept);
 }
 
+// Orca: Splits the paths where they cross the boundary of `area`. The parts inside get `region_id`.
+static void assign_paths_to_region(ExtrusionPaths &paths, const ExPolygons &area, int region_id)
+{
+    ExtrusionPaths out;
+    for (ExtrusionPath &path : paths) {
+        const Algorithm::SplittedLine junctions = path.size() < 2 ? Algorithm::SplittedLine() :
+                                                                   Algorithm::split_line(path.polyline.points, area, false);
+        if (junctions.size() < 2) {
+            out.emplace_back(std::move(path));
+            continue;
+        }
+        struct Part { Points3 points; bool inside; double length; };
+        std::vector<Part> parts;
+        for (size_t i = 1; i < junctions.size(); ++ i) {
+            const Point &from = junctions[i - 1].p;
+            const Point &to   = junctions[i].p;
+            if (from == to)
+                continue;
+            if (parts.empty() || parts.back().inside != junctions[i - 1].clipped)
+                parts.push_back({ { Point3(from) }, junctions[i - 1].clipped, 0. });
+            parts.back().points.emplace_back(Point3(to));
+            parts.back().length += (to - from).cast<double>().norm();
+        }
+        // A part shorter than it is wide prints with the part next to it.
+        const double min_length = scale_(path.width);
+        for (size_t i = 1; i < parts.size();) {
+            Part &prev = parts[i - 1];
+            Part &part = parts[i];
+            if (prev.inside != part.inside && prev.length >= min_length && part.length >= min_length) {
+                ++ i;
+                continue;
+            }
+            if (part.length > prev.length)
+                prev.inside = part.inside;
+            prev.length += part.length;
+            prev.points.insert(prev.points.end(), part.points.begin() + 1, part.points.end());
+            parts.erase(parts.begin() + i);
+        }
+        for (Part &part : parts) {
+            out.emplace_back(Polyline3(part.points), path);
+            if (part.inside)
+                out.back().region_id = region_id;
+        }
+    }
+    paths = std::move(out);
+}
+
+static void assign_extrusions_to_region(ExtrusionEntityCollection &collection, const ExPolygons &area, int region_id)
+{
+    for (ExtrusionEntity *&entity : collection.entities) {
+        if (auto *child = dynamic_cast<ExtrusionEntityCollection*>(entity)) {
+            assign_extrusions_to_region(*child, area, region_id);
+        } else if (auto *loop = dynamic_cast<ExtrusionLoop*>(entity)) {
+            assign_paths_to_region(loop->paths, area, region_id);
+        } else if (auto *multi_path = dynamic_cast<ExtrusionMultiPath*>(entity)) {
+            assign_paths_to_region(multi_path->paths, area, region_id);
+        } else if (auto *path = dynamic_cast<ExtrusionPath*>(entity)) {
+            ExtrusionPaths paths{ *path };
+            assign_paths_to_region(paths, area, region_id);
+            if (paths.size() == 1) {
+                path->region_id = paths.front().region_id;
+                continue;
+            }
+            auto *split = new ExtrusionMultiPath(paths);
+            if (! path->can_reverse())
+                split->set_reverse();
+            split->inset_idx = path->inset_idx;
+            delete entity;
+            entity = split;
+        }
+    }
+}
+
 // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
 // The perimeter paths and the thin fills (ExtrusionEntityCollection) are assigned to the first compatible layer region.
 // The resulting fill surface is split back among the originating regions.
@@ -487,10 +601,9 @@ void Layer::make_perimeters()
 	        LayerRegionPtrs layerms;
 	        layerms.push_back(*layerm);
 	        // Orca: A region joins a group only if it can share walls with each region in it, and a region already in
-	        // an earlier group stays there. is_perimeter_compatible() leaves out settings where they change nothing, so
-	        // a region may share walls with two regions that cannot share them with each other. In a group with all
-	        // three, the walls of one of the two could be generated with the settings of the other; in both of their
-	        // groups, the region would get its walls twice, or lose them.
+	        // an earlier group stays there. can_share_walls() may hold for a region and two others but not between those
+	        // two. In a group with all three, the walls of one of the two could be generated with the settings of the
+	        // other; in both of their groups, the region would get its walls twice, or lose them.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
 	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
@@ -501,19 +614,8 @@ void Layer::make_perimeters()
                     // this is a no-op for every other configuration.
                     if (this_region.gradient_volume_id() != other_region.gradient_volume_id())
                         continue;
-                    // Other than for the overhang speed-up settings, is_perimeter_compatible() compares regions for
-                    // equality, so a member with the same speed-up settings as the candidate can share walls with it,
-                    // as both can with the first region. Only members whose speed-up settings differ are checked in
-                    // full.
-                    const PrintRegionConfig &other_config = other_region.config();
-                    const auto can_share_walls = [&](const LayerRegion *member) {
-                        const PrintRegionConfig &config = member->region().config();
-                        return (config.allow_overhang_speedup == other_config.allow_overhang_speedup &&
-                                config.overhang_0_4_speed == other_config.overhang_0_4_speed) ||
-                            is_perimeter_compatible(*m_object->print(), member->region(), other_region);
-                    };
-                    if (is_perimeter_compatible(*m_object->print(), this_region, other_region) &&
-                        std::all_of(layerms.begin() + 1, layerms.end(), can_share_walls))
+                    if (std::all_of(layerms.begin(), layerms.end(), [this, &other_region](const LayerRegion *member) {
+                            return can_share_walls(*m_object->print(), member->region(), other_region); }))
                     {
                         clear_generated_extrusions(other_layerm);
                         layerms.push_back(other_layerm);
@@ -574,6 +676,20 @@ void Layer::make_perimeters()
 	                remove_extrusions_over(layerm_config->thin_fills, to_polygons(clipped));
 	            }
 
+	            // Orca: Mark the parts of the shared walls that print with the speeds of another region.
+	            for (const LayerRegion *l : layerms)
+	                if (l != layerm_config && ! same_wall_speeds(*m_object->print(), layerm_config->region(), l->region())) {
+	                    // Fuzzy skin may leave the slices outwards.
+	                    Polygons others;
+	                    for (const LayerRegion *other : layerms)
+	                        if (other != l)
+	                            polygons_append(others, to_polygons(other->slices.surfaces));
+	                    const ExPolygons area      = diff_ex(offset(to_expolygons(l->slices.surfaces), scaled<float>(1.)), others);
+	                    const int        region_id = int(std::find(m_regions.begin(), m_regions.end(), l) - m_regions.begin());
+	                    assign_extrusions_to_region(layerm_config->perimeters, area, region_id);
+	                    assign_extrusions_to_region(layerm_config->thin_fills, area, region_id);
+	                }
+
 	            // assign fill_surfaces to each layer, clearing those of a previous run first, which an empty fill would keep
 	            for (LayerRegion *l : layerms) {
 	                l->fill_expolygons.clear();
@@ -589,6 +705,19 @@ void Layer::make_perimeters()
                         //BBS: Separate fill_no_overlap
                         (*l)->fill_no_overlap_expolygons = intersection_ex((*l)->slices.surfaces, fill_no_overlap);
 	                }
+
+	                // Orca: The infill / wall overlap changes the area to fill but not the walls, so a region with
+	                // another overlap takes only the fill of walls generated with its own.
+	                for (LayerRegion *l : layerms)
+	                    if (l->region().config().infill_wall_overlap != layerm_config->region().config().infill_wall_overlap) {
+	                        SurfaceCollection own_fill;
+	                        ExPolygons        own_no_overlap;
+	                        l->make_perimeters(new_slices, layerms, &own_fill, &own_no_overlap);
+	                        clear_generated_extrusions(l);
+	                        l->fill_expolygons = intersection_ex(own_fill.surfaces, l->slices.surfaces);
+	                        l->fill_surfaces.set(l->fill_expolygons, fill_surfaces.surfaces.front());
+	                        l->fill_no_overlap_expolygons = intersection_ex(l->slices.surfaces, own_no_overlap);
+	                    }
 
 	                // When counterbore hole bridging (chbFilled) is active, process_no_bridge may
 	                // create fill surfaces that extend beyond all region slices (e.g. by clearing

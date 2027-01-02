@@ -300,6 +300,7 @@ void ExtrusionLoop::split_at(const Point &point, bool prefer_non_overhang, const
     ExtrusionPath p1(path.role(), path.mm3_per_mm, path.width, path.height);
     ExtrusionPath p2(path.role(), path.mm3_per_mm, path.width, path.height);
     p1.z_contoured = p2.z_contoured = path.z_contoured;
+    p1.region_id = p2.region_id = path.region_id;
     // Both halves stay as overhanging as the path, which GCode marks before the seam splits the loop.
     p1.overhang_degree = p2.overhang_degree = path.overhang_degree;
     path.polyline.split_at(p, &p1.polyline, &p2.polyline);
