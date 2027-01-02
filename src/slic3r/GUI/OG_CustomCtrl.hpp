@@ -59,6 +59,10 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
     wxSize  m_bmp_blinking_sz;
 
     ScalableBitmap m_bmp_multi_extruder; // ORCA multi extruder icon drawn on left margin for variant options
+    // Favorite settings: the star drawn on the left margin of a row that can be starred, filled when
+    // the row is starred, outlined while a row that is not starred is hovered.
+    ScalableBitmap m_bmp_star;
+    ScalableBitmap m_bmp_star_outline;
     // Breathing room between the row toggle and the neighbour it shares a row with, derived from
     // the same em unit as every other gap here.
     int     toggle_gap() const { return m_em_unit * 3 / 5; }
@@ -92,6 +96,7 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         bool draw_mode_bitmap       { true };
         bool is_visible             { true };
         bool is_focused             { false };
+        bool is_hovered             { false }; // the mouse is anywhere over the row, which shows its star
 
         // Height of each stacked row of a split multi-option line, 0 on every other line.
         wxCoord split_row_height    { 0 };
@@ -136,6 +141,8 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         std::vector<wxRect> rects_undo_to_sys_icon;
         std::vector<wxRect> rects_edit_icon;
         wxRect              rect_label;
+        wxRect              rect_line; // the whole row, to tell which row is hovered
+        wxRect              rect_star; // empty when no star is drawn
         wxRect              rect_row_toggle;
         bool                is_row_toggle_hover{ false };
     };
