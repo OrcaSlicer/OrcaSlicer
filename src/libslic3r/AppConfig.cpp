@@ -343,6 +343,8 @@ void AppConfig::set_defaults()
 
     set(SETTING_SPEED_DIAL_RECENT_COUNT, std::to_string(get_speed_dial_recent_count()));
 
+    set(SETTING_GIZMO_GRABBER_SIZE, std::to_string(get_gizmo_grabber_size()));
+
     if (get(SETTING_OPENGL_SHOW_FPS_OVERLAY).empty())
         set_bool(SETTING_OPENGL_SHOW_FPS_OVERLAY, false);
 
@@ -1845,6 +1847,22 @@ int AppConfig::get_speed_dial_recent_count() const
         return SPEED_DIAL_RECENT_COUNT_DEFAULT;
     }
     return std::clamp(recent_count, SPEED_DIAL_RECENT_COUNT_MIN, SPEED_DIAL_RECENT_COUNT_MAX);
+}
+
+int AppConfig::get_gizmo_grabber_size() const
+{
+    std::string value = get(SETTING_GIZMO_GRABBER_SIZE);
+    if (value.empty())
+        return GIZMO_GRABBER_SIZE_DEFAULT;
+
+    int size = GIZMO_GRABBER_SIZE_DEFAULT;
+    try {
+        size = std::stoi(value);
+    }
+    catch (...) {
+        return GIZMO_GRABBER_SIZE_DEFAULT;
+    }
+    return std::clamp(size, GIZMO_GRABBER_SIZE_MIN, GIZMO_GRABBER_SIZE_MAX);
 }
 
 std::vector<std::string> AppConfig::get_skipped_network_versions() const

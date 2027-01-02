@@ -69,6 +69,12 @@
 #define SPEED_DIAL_RECENT_COUNT_DEFAULT 5
 #define SPEED_DIAL_RECENT_COUNT_MAX 10
 
+// size of the Move, Rotate and Scale gizmo handles, in percent of their default size
+#define SETTING_GIZMO_GRABBER_SIZE "gizmo_grabber_size"
+#define GIZMO_GRABBER_SIZE_MIN 50
+#define GIZMO_GRABBER_SIZE_DEFAULT 100
+#define GIZMO_GRABBER_SIZE_MAX 300
+
 #if defined(_WIN32) || defined(_WIN64)
 #define BAMBU_NETWORK_AGENT_VERSION_LEGACY "01.10.01.09"
 #else
@@ -468,6 +474,9 @@ public:
 
     // Number of recently launched actions shown at the top of the Speed Dial; 0 hides them.
     int get_speed_dial_recent_count() const;
+
+    // Size of the Move, Rotate and Scale gizmo handles, in percent of their default size.
+    int get_gizmo_grabber_size() const;
 
     std::vector<std::string> get_skipped_network_versions() const;
     void add_skipped_network_version(const std::string& version);

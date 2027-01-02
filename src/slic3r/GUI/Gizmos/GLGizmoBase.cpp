@@ -7,6 +7,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <glad/gl.h>
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Color.hpp"
 #include "slic3r/GUI/MeshUtils.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -159,8 +160,9 @@ void GLGizmoBase::Grabber::render(float size, const ColorRGBA& render_color)
     }
 
     //BBS set to fixed size grabber
-    const float  grabber_size   = FixedGrabberSize * INV_ZOOM;
-    const double extension_size = 0.75 * FixedGrabberSize * INV_ZOOM;
+    const float  size_factor    = float(wxGetApp().app_config->get_gizmo_grabber_size()) / GIZMO_GRABBER_SIZE_DEFAULT;
+    const float  grabber_size   = FixedGrabberSize * size_factor * INV_ZOOM;
+    const double extension_size = 0.75 * FixedGrabberSize * size_factor * INV_ZOOM;
 
     s_cube.model.set_color(render_color);
     s_cone.model.set_color(render_color);

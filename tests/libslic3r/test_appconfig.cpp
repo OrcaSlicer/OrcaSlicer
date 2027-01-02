@@ -343,6 +343,34 @@ TEST_CASE("AppConfig Speed Dial recent count defaults, clamps and parses", "[App
     }
 }
 
+TEST_CASE("AppConfig gizmo handle size defaults, clamps and parses", "[AppConfig]") {
+    AppConfig config;
+
+    SECTION("unset falls back to the default") {
+        REQUIRE(config.get_gizmo_grabber_size() == GIZMO_GRABBER_SIZE_DEFAULT);
+    }
+
+    SECTION("a value in range is returned as-is") {
+        config.set(SETTING_GIZMO_GRABBER_SIZE, "150");
+        REQUIRE(config.get_gizmo_grabber_size() == 150);
+    }
+
+    SECTION("values above the maximum clamp down") {
+        config.set(SETTING_GIZMO_GRABBER_SIZE, "1000");
+        REQUIRE(config.get_gizmo_grabber_size() == GIZMO_GRABBER_SIZE_MAX);
+    }
+
+    SECTION("values below the minimum clamp up") {
+        config.set(SETTING_GIZMO_GRABBER_SIZE, "10");
+        REQUIRE(config.get_gizmo_grabber_size() == GIZMO_GRABBER_SIZE_MIN);
+    }
+
+    SECTION("garbage falls back to the default") {
+        config.set(SETTING_GIZMO_GRABBER_SIZE, "abc");
+        REQUIRE(config.get_gizmo_grabber_size() == GIZMO_GRABBER_SIZE_DEFAULT);
+    }
+}
+
 TEST_CASE("Favorite sparse infill patterns start with common patterns and keep their order", "[AppConfig]")
 {
     AppConfig config;
