@@ -16,7 +16,7 @@
 #include <wx/string.h>
 
 class RadioGroup;
-class LabeledCheckBox;
+class SwitchButton;
 class TextInput;
 class wxBoxSizer;
 class wxCommandEvent;
@@ -35,11 +35,9 @@ namespace GUI {
 enum class PresetNameStatus { Valid, Warning, Invalid };
 
 // ORCA Shared profile name validation for SavePresetDialog and PhysicalPrinterDialog.
-PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line);
-
-// Validation of a new name for the selected preset: the rules of check_preset_name(), except that the name of
-// another existing preset is refused instead of offered for overwriting, and the current name is not a change.
-PresetNameStatus check_preset_rename(const PresetCollection &presets, const std::string &name, wxString &info_line);
+// With `renaming_existing` the name is a new one for the selected preset: another preset's name is refused instead
+// of offered for overwriting, and the current name is not a change.
+PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line, const bool renaming_existing = false);
 
 // Where a preset saved under `name` goes when that is not the person's to choose: a preset that exists is
 // saved where it is (true: inside the project), and the dialog locks its choice to that. nullopt for a new
@@ -86,9 +84,9 @@ private:
         bool save_to_project() const { return m_save_to_project; }
 
         // Method to get detach state
-        bool is_detached() const { return m_detach; }
+        bool is_detached() const { return m_detach && !is_renaming(); }
         // The new name is for the selected user preset itself, not for a copy of it.
-        bool is_renaming() const { return m_rename; }
+        bool is_renaming() const;
 
         Preset::Type    m_type;
         ValidationType  m_valid_type;
@@ -106,8 +104,7 @@ private:
         bool                m_save_to_project {false};
         RadioGroup*         m_radio_group   {nullptr}; // ORCA
         bool                m_detach{false};
-        LabeledCheckBox*    m_detach_check  {nullptr};
-        bool                m_rename{false};
+        SwitchButton*       m_rename_switch {nullptr}; // on: rename; only when renaming is offered
 
         Button*             m_ok_btn        {nullptr};
 
@@ -127,7 +124,7 @@ private:
     std::string         m_old_preset_name;
 
 public:
-    // `offer_rename` adds a "Rename existing preset" choice when the selected preset is a user preset.
+    // `offer_rename` adds a "Save as" / "Rename as" switch when the selected preset is a user preset.
     SavePresetDialog(wxWindow* parent, Preset::Type type, int mode = 0, std::string suffix = "", bool offer_rename = false);
     SavePresetDialog(wxWindow* parent, std::vector<Preset::Type> types, int mode = 0, std::string suffix = "");
     ~SavePresetDialog();
@@ -147,7 +144,7 @@ public:
     bool get_save_to_project_selection(Preset::Type type);
     // Method to get the detach state
     bool get_detach_value(Preset::Type type);
-    // Whether "Rename existing preset" was chosen for the preset of `type`.
+    // Whether "Rename as" was chosen for the preset of `type`.
     bool get_rename_value(Preset::Type type);
 
 protected:

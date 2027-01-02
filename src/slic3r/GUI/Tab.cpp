@@ -9229,7 +9229,7 @@ bool Tab::rename_preset(const std::string &new_name)
         return false;
 
     wxString info_line;
-    if (check_preset_rename(*m_presets, new_name, info_line) == PresetNameStatus::Invalid) {
+    if (check_preset_name(*m_presets, new_name, info_line, true) == PresetNameStatus::Invalid) {
         BOOST_LOG_TRIVIAL(warning) << "rename preset " << selected.name << " to " << new_name << " refused: " << into_u8(info_line);
         return false;
     }
