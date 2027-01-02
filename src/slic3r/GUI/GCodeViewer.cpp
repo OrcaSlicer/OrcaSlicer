@@ -75,6 +75,7 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "libslic3r/Color.hpp"
 #include <map>
+#include <numeric>
 #include <wx/event.h>
 #include <wx/string.h>
 #include <wx/slider.h>
@@ -4790,6 +4791,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
 
     ImGui::Dummy({ window_padding, window_padding });
     ImGui::SameLine();
+    std::vector<std::pair<std::string, std::string>> total_cells;
     // title and item data
     {
         PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
@@ -4892,7 +4894,44 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         if ((displayed_columns & ~ColumnData::Model) > 0) {
             title_columns.push_back({ _u8L("Total"), {buff} });
         }
+        if (displayed_columns != 0 && model_volume_of_extruders_all_plates.size() > 1) {
+            const bool multiline = (displayed_columns & ~ColumnData::Model) != 0;
+            double total_length = 0.0;
+            double total_weight = 0.0;
+            auto add_total = [&](const std::string& column, double length, double weight) {
+                char length_text[64];
+                std::snprintf(length_text, sizeof(length_text), imperial_units ? "%.2f in" : "%.2f m", length);
+                total_cells.emplace_back(column, std::string(length_text) + (multiline ? "\n" : "    ") + format_compact_weight(weight, imperial_units));
+            };
+            auto sum_column = [&](const std::string& column, const std::vector<double>& lengths, const std::vector<double>& weights) {
+                // Sum before rounding so display precision does not affect the totals.
+                const double length = std::accumulate(lengths.begin(), lengths.end(), 0.0);
+                const double weight = std::accumulate(weights.begin(), weights.end(), 0.0);
+                total_length += length;
+                total_weight += weight;
+                add_total(column, length, weight);
+            };
+
+            if (displayed_columns & ColumnData::Model)
+                sum_column(_u8L("Model"), model_used_filaments_m_all_plates, model_used_filaments_g_all_plates);
+            if (displayed_columns & ColumnData::Support)
+                sum_column(_u8L("Support"), support_used_filaments_m_all_plates, support_used_filaments_g_all_plates);
+            if (displayed_columns & ColumnData::Flushed)
+                sum_column(_u8L("Flushed"), flushed_filaments_m_all_plates, flushed_filaments_g_all_plates);
+            if (displayed_columns & ColumnData::WipeTower)
+                sum_column(_u8L("Tower"), wipe_tower_used_filaments_m_all_plates, wipe_tower_used_filaments_g_all_plates);
+            if (multiline)
+                add_total(_u8L("Total"), total_length, total_weight);
+        }
+
         auto offsets_ = calculate_offsets(title_columns, icon_size);
+        // Keep the stock spacing unless a total needs more room before the next column.
+        const size_t first_total = title_columns.size() - total_cells.size();
+        for (size_t i = first_total; i + 1 < offsets_.size(); ++i) {
+            auto& [title, items] = title_columns[i];
+            items.push_back(total_cells[i - first_total].second);
+            offsets_[i + 1] = std::max(offsets_[i + 1], offsets_[i] + max_width(items, title) + ImGui::GetStyle().ItemSpacing.x);
+        }
         std::vector<std::pair<std::string, float>> title_offsets;
         for (int i = 0; i < offsets_.size(); i++) {
             title_offsets.push_back({ title_columns[i].first, offsets_[i] });
@@ -4952,6 +4991,17 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
                 append_item(filament_colors[it->first], columns_offsets);
             }
             i++;
+        }
+
+        if (!total_cells.empty()) {
+            ImGui::Separator();
+            ImGui::Dummy({ window_padding, 0.0f });
+            ImGui::SameLine();
+            imgui.text(_u8L("Total"));
+            for (const auto& [column, text] : total_cells) {
+                ImGui::SameLine(offsets.at(column));
+                imgui.text(text);
+            }
         }
 
         ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() * 0.1));
