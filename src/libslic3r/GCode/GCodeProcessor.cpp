@@ -7465,7 +7465,8 @@ void GCodeProcessor::process_SET_VELOCITY_LIMIT(const GCodeReader::GCodeLine& li
     static const std::regex parameter_pattern(
         R"(\s(VELOCITY|ACCEL|ACCEL_TO_DECEL|SQUARE_CORNER_VELOCITY|MINIMUM_CRUISE_RATIO)\s*=\s*([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(?=\s|;|$))",
         std::regex::icase);
-    const std::string command = line.raw().substr(0, line.raw().find(';'));
+    // Klipper ends the parameters of this command at '#' as well as at ';'.
+    const std::string command = line.raw().substr(0, line.raw().find_first_of("#;"));
     std::vector<std::pair<std::string, float>> parameters;
     for (std::sregex_iterator it(command.begin(), command.end(), parameter_pattern), end; it != end; ++it) {
         float value;

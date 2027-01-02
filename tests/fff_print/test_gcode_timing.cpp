@@ -942,7 +942,9 @@ TEST_CASE("M204 sets the acceleration from S, or the smaller of P and T", "[GCod
 
 TEST_CASE("SET_VELOCITY_LIMIT applies every limit on the line and ignores the comment", "[GCodeTiming][Klipper]")
 {
-    REQUIRE_THAT(klipper_time("SET_VELOCITY_LIMIT VELOCITY=80 ACCEL=500 MINIMUM_CRUISE_RATIO=0.2 ; ACCEL=9999\n"
+    const std::string comment = GENERATE(as<std::string>{}, " ; ACCEL=9999", " # ACCEL=9999");
+    CAPTURE(comment);
+    REQUIRE_THAT(klipper_time("SET_VELOCITY_LIMIT VELOCITY=80 ACCEL=500 MINIMUM_CRUISE_RATIO=0.2" + comment + "\n"
                               "G1 X20 F30000\n"),
                  WithinRel(rest_to_rest_time(20.0, 80.0, 500.0, 500.0 * (1.0 - 0.2)), 1e-6));
 }

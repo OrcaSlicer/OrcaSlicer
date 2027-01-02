@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdlib>
+#include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
@@ -13,17 +15,20 @@
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include <catch2/matchers/catch_matchers_vector.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -36,6 +41,7 @@
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/calib.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem.hpp>
@@ -1550,6 +1556,196 @@ TEST_CASE("Custom G-code motion limits are restored before generated moves", "[G
     REQUIRE(custom_gcode_pos != std::string::npos);
     REQUIRE(gcode.find("M204 S6000 ; adjust acceleration", custom_gcode_pos) != std::string::npos);
     REQUIRE(gcode.find("M205 X8 Y8 ; adjust jerk", custom_gcode_pos) != std::string::npos);
+}
+
+// Motion limits, one entry per parameter, such as "M204 S2000".
+using Limits = std::vector<std::string>;
+
+struct WrittenLimits
+{
+    Limits before_travel;    // before the first XY travel
+    Limits before_extrusion; // after that travel, before the first extrusion
+};
+
+// Slices a cube with `code` on one layer and returns the motion limits that the slicer writes between that code and the
+// next extrusion. It asks for acceleration 2000 and jerk 8 everywhere.
+static WrittenLimits limits_written_after(const std::string &code, const std::string &flavor,
+                                          std::initializer_list<ConfigBase::SetDeserializeItem> overrides = {},
+                                          CustomGCode::Type type = CustomGCode::Custom)
+{
+    DynamicPrintConfig config = multifilament_config(1, {
+        { "gcode_flavor",                       flavor },
+        { "use_relative_e_distances",           "1" },
+        { "layer_change_gcode",                 "G92 E0" },
+        { "template_custom_gcode",              code },
+        { "layer_height",                       "0.2" },
+        { "initial_layer_print_height",         "0.2" },
+        { "machine_max_acceleration_x",         "10000" },
+        { "machine_max_acceleration_y",         "10000" },
+        { "machine_max_acceleration_extruding", "10000" },
+        { "machine_max_acceleration_travel",    "10000" },
+        { "machine_max_jerk_x",                 "20" },
+        { "machine_max_jerk_y",                 "20" },
+        { "machine_max_junction_deviation",     "0" },
+        { "accel_to_decel_enable",              "0" },
+        { "default_acceleration",               "2000" },
+        { "travel_acceleration",                "2000" },
+        { "outer_wall_acceleration",            "2000" },
+        { "inner_wall_acceleration",            "2000" },
+        { "sparse_infill_acceleration",         "2000" },
+        { "internal_solid_infill_acceleration", "2000" },
+        { "default_jerk",                       "8" },
+        { "travel_jerk",                        "8" },
+        { "outer_wall_jerk",                    "8" },
+        { "inner_wall_jerk",                    "8" },
+        { "infill_jerk",                        "8" },
+    });
+    config.set_deserialize_strict(overrides);
+    Print print;
+    Model model;
+    init_print({ cube(10) }, print, model, config);
+    model.plates_custom_gcodes[model.curr_plate_index] = { CustomGCode::SingleExtruder, { { 1., type, 1, "", code } } };
+    print.apply(model, config);
+    const std::string gcode    = Slic3r::Test::gcode(print);
+    const size_t      code_pos = gcode.find(code);
+    REQUIRE(code_pos != std::string::npos);
+
+    static const std::set<std::string_view> limit_commands{ "M201", "M202", "M204", "M205", "M207", "M566", "SET_VELOCITY_LIMIT" };
+    WrittenLimits limits;
+    bool          travelled = false;
+    bool          extruded  = false;
+    GCodeReader   reader;
+    reader.parse_buffer(gcode.substr(code_pos + code.size()), [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G1") && (line.has_x() || line.has_y())) {
+            travelled |= !line.has_e();
+            extruded = line.has_e() && line.e() > 0;
+            if (extruded)
+                self.quit_parsing();
+        } else if (limit_commands.count(line.cmd()) > 0) {
+            std::istringstream words(line.raw().substr(0, line.raw().find(';')));
+            std::string        command;
+            words >> command;
+            for (std::string parameter; words >> parameter;)
+                (travelled ? limits.before_extrusion : limits.before_travel).push_back(command + " " + parameter);
+        }
+    });
+    REQUIRE(travelled);
+    REQUIRE(extruded);
+    return limits;
+}
+
+TEST_CASE("The slicer writes a limit again before the first move that needs it when a layer's custom G-code sets it", "[GCodeWriter][Regression]")
+{
+    const auto [flavor, code, travel, extrusion] = GENERATE(table<std::string, std::string, Limits, Limits>({
+        // Travel and extrusion share these limits, so the travel restores them for both.
+        { "klipper", "SET_VELOCITY_LIMIT ACCEL=9000 SQUARE_CORNER_VELOCITY=12",
+          { "SET_VELOCITY_LIMIT ACCEL=2000", "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=8" }, {} },
+        { "klipper", "SET_VELOCITY_LIMIT ACCEL=9000 # SQUARE_CORNER_VELOCITY=12", { "SET_VELOCITY_LIMIT ACCEL=2000" }, {} },
+        { "klipper", "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=12 ; ACCEL=9000", { "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=8" }, {} },
+        { "marlin", "M204 S9000", { "M204 S2000" }, {} },
+        { "marlin", "M205 X12 Y12", { "M205 X8", "M205 Y8" }, {} },
+        { "marlin2", "M205 X12 Y12", { "M205 X8", "M205 Y8" }, {} },
+        { "reprapfirmware", "M205 X12 Y12", { "M205 X8", "M205 Y8" }, {} },
+        { "repetier", "M207 X12", { "M207 X8" }, {} },
+        // These flavors have a separate travel acceleration.
+        { "marlin2", "M204 P9000 T9000", { "M204 T2000" }, { "M204 P2000" } },
+        { "reprapfirmware", "M204 P9000 T9000", { "M204 T2000" }, { "M204 P2000" } },
+        { "repetier", "M201 X9000 Y9000\nM202 X9000 Y9000", { "M202 X2000", "M202 Y2000" }, { "M201 X2000", "M201 Y2000" } },
+    }));
+    CAPTURE(flavor, code);
+    const WrittenLimits limits = limits_written_after(code, flavor);
+    CHECK_THAT(limits.before_travel, Catch::Matchers::UnorderedEquals(travel));
+    CHECK_THAT(limits.before_extrusion, Catch::Matchers::UnorderedEquals(extrusion));
+}
+
+TEST_CASE("Without travel limits, the slicer writes a limit again before the next extrusion", "[GCodeWriter][Regression]")
+{
+    const auto [flavor, code, extrusion] = GENERATE(table<std::string, std::string, Limits>({
+        { "klipper", "SET_VELOCITY_LIMIT ACCEL=9000 SQUARE_CORNER_VELOCITY=12",
+          { "SET_VELOCITY_LIMIT ACCEL=2000", "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=8" } },
+        { "marlin2", "M204 P9000 T9000\nM205 X12 Y12", { "M204 P2000", "M205 X8", "M205 Y8" } },
+    }));
+    CAPTURE(flavor);
+    const WrittenLimits limits = limits_written_after(code, flavor, { { "travel_acceleration", "0" }, { "travel_jerk", "0" } });
+    CHECK(limits.before_travel == Limits{});
+    CHECK_THAT(limits.before_extrusion, Catch::Matchers::UnorderedEquals(extrusion));
+}
+
+TEST_CASE("The slicer does not write a limit again when custom G-code only mentions it", "[GCodeWriter][Regression]")
+{
+    const CustomGCode::Type type = GENERATE(CustomGCode::Custom, CustomGCode::Template);
+    const std::string       code = GENERATE(as<std::string>{},
+        "SET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0.25 # ACCEL=9000 SQUARE_CORNER_VELOCITY=12",
+        "SET_VELOCITY_LIMIT MINIMUM_CRUISE_RATIO=0.25 ; ACCEL=9000 SQUARE_CORNER_VELOCITY=12",
+        "M117 ACCEL=9000");
+    CAPTURE(type, code);
+    // With this option, writing the acceleration again would also replace the cruise ratio.
+    const WrittenLimits limits = limits_written_after(code, "klipper", { { "accel_to_decel_enable", "1" } }, type);
+    CHECK(limits.before_travel == Limits{});
+    CHECK(limits.before_extrusion == Limits{});
+}
+
+TEST_CASE("A limit that the slicer does not control stays as custom G-code sets it", "[GCodeWriter][Regression]")
+{
+    const auto [control, other_limit] = GENERATE(table<std::string, std::string>({
+        { "default_acceleration", "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=8" },
+        { "default_jerk",         "SET_VELOCITY_LIMIT ACCEL=2000" },
+    }));
+    CAPTURE(control);
+    const WrittenLimits limits = limits_written_after("SET_VELOCITY_LIMIT ACCEL=9000 SQUARE_CORNER_VELOCITY=12", "klipper", { { control, 0 } });
+    CHECK(limits.before_travel == Limits{ other_limit });
+    CHECK(limits.before_extrusion == Limits{});
+}
+
+TEST_CASE("The pressure advance pattern leaves the handle's inner walls at their own acceleration", "[GCodeWriter][Calib][Regression]")
+{
+    const int  limit    = GENERATE(5000, 1000); // above and below the pattern's acceleration
+    const bool relative = GENERATE(true, false);
+    CAPTURE(limit, relative);
+    const DynamicPrintConfig config = multifilament_config(1, {
+        { "gcode_flavor",                       "klipper" },
+        { "use_relative_e_distances",           relative },
+        { "layer_change_gcode",                 relative ? "G92 E0" : "" },
+        { "layer_height",                       "0.2" },
+        { "initial_layer_print_height",         "0.2" },
+        { "wall_loops",                         "3" },
+        { "machine_max_acceleration_x",         limit },
+        { "machine_max_acceleration_y",         limit },
+        { "machine_max_acceleration_extruding", limit },
+        { "default_acceleration",               "450" },
+        { "initial_layer_acceleration",         "0" },
+        { "outer_wall_acceleration",            "1500" },
+        { "inner_wall_acceleration",            "0" },
+        { "top_surface_acceleration",           "0" },
+        { "travel_acceleration",                "0" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(5., 5., 0.8) }, print, model, config);
+    const ModelObject          &handle = *model.objects.front();
+    const Calib_Params          params = calib_default_params(CalibMode::Calib_PA_Pattern, config);
+    CalibPressureAdvancePattern pattern(params, config, false, handle, Vec3d::Zero());
+    CustomGCode::Info          &codes = model.plates_custom_gcodes[model.curr_plate_index];
+    codes = pattern.generate_custom_gcodes(config, false, handle, Vec3d::Zero());
+    print.apply(model, config);
+    print.set_calib_params(params);
+
+    std::string pattern_gcode;
+    for (const CustomGCode::Item &item : codes.gcodes)
+        pattern_gcode += item.extra;
+    REQUIRE_THAT(pattern_gcode, Catch::Matchers::ContainsSubstring("SET_VELOCITY_LIMIT ACCEL=" + std::to_string(std::min(limit, 1500))));
+
+    GCodeProcessorResult result;
+    Slic3r::Test::gcode(print, &result);
+    std::map<unsigned int, std::set<long>> accelerations; // of the inner walls, by layer
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves)
+        if (move.type == EMoveType::Extrude && move.extrusion_role == erPerimeter)
+            accelerations[move.layer_id].insert(std::lround(move.acceleration));
+    REQUIRE(accelerations.size() == 4); // the handle's 0.8 mm at 0.2 mm per layer
+    for (const auto &[layer, values] : accelerations) {
+        CAPTURE(layer);
+        CHECK(values == std::set<long>{ 450 });
+    }
 }
 
 TEST_CASE("Klipper acceleration commands send accel_to_decel both as ACCEL_TO_DECEL and as the cruise ratio", "[GCodeWriter]")
