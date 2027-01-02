@@ -3095,6 +3095,8 @@ FilamentMappingProtocol filament_mapping_protocol_of(const ConfigBase& printer_c
 // Caches a sync's report in the printer config. An empty changer clears the cached one; a tool count
 // of 0 means the count was not read and keeps it. Returns whether the config changed.
 bool seed_printer_from_report(DynamicPrintConfig& printer_config, const std::string& reported_changer, int reported_tool_count);
+// Whether a print start can tell the printer which slot each T<n> loads.
+bool delivers_filament_map(const ConfigBase& printer_config);
 // ReportedCapabilities::takes_filament_mapping as the settings give it, so an offline slice agrees with
 // a connected one: a toolchanger with the Snapmaker protocol or a reported changer, unless lane_feeds
 // fixes the tool of each lane.

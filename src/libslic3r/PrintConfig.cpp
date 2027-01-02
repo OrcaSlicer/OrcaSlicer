@@ -357,13 +357,17 @@ std::vector<int> synced_toolheads(const ConfigBase& config)
     return toolheads != nullptr ? toolheads->values : std::vector<int>();
 }
 
+bool delivers_filament_map(const ConfigBase& printer_config)
+{
+    return filament_mapping_protocol_of(printer_config) == FilamentMappingProtocol::fmpSnapmaker || !reported_changer_of(printer_config).empty();
+}
+
 bool takes_filament_mapping(const ConfigBase& printer_config)
 {
     const auto* lane_feeds = printer_config.option<ConfigOptionString>("lane_feeds");
     if (lane_feeds != nullptr && lane_feeds->value.find_first_not_of(" \t\r\n") != std::string::npos)
         return false;
-    return decouples_filaments_from_tools(printer_config, false) &&
-           (filament_mapping_protocol_of(printer_config) == FilamentMappingProtocol::fmpSnapmaker || !reported_changer_of(printer_config).empty());
+    return decouples_filaments_from_tools(printer_config, false) && delivers_filament_map(printer_config);
 }
 
 size_t filament_namespace_size(const ConfigBase& printer_config, size_t nozzle_count)

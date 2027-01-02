@@ -3584,7 +3584,8 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     const bool automatic = is_auto_filament_map_mode(map_mode);
     // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
     const PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    const bool lanes_fix_map = preset_bundle != nullptr && apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, configured_map);
+    const bool lanes_fix_map = preset_bundle != nullptr && 
+        apply_lane_feeds(preset_bundle->printers.get_edited_preset().config, synced_toolheads(preset_bundle->project_config), configured_map);
     const bool automatic_map_resolved = lanes_fix_map || !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
         const int extruder_id = bed_exclusion_extruder_for_filament(

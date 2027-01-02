@@ -1273,6 +1273,8 @@ public:
 
     // 1 based group ids
     std::vector<int> get_filament_maps() const;
+    // The 1-based toolhead each project filament is sliced for, 0 for one the plate does not use.
+    std::vector<int> planned_toolheads() const;
     FilamentMapMode  get_filament_map_mode() const;
     std::vector<int> get_filament_volume_maps() const;
     std::vector<int> get_filament_nozzle_maps() const;

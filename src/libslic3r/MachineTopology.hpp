@@ -151,7 +151,13 @@ std::vector<LaneFeed> default_lane_feeds(const DynamicPrintConfig &printer_confi
 // The 1-based toolhead of each lane when the printer's lanes pick its tools, read from the config's topology, without a
 // printer report. Empty otherwise.
 std::vector<int> configured_lane_feeds(const ConfigBase &config);
-// Sets filament_map to configured_lane_feeds() (slots past the list keep their value). Returns whether it did.
+// The 1-based toolhead each filament prints from on such a printer, 0 for none: filament n is in lane n, or, where
+// Orca tells the printer which lane to load, on the toolhead of `synced` (synced_toolheads()). Empty where
+// configured_lane_feeds() is.
+std::vector<int> planned_lane_toolheads(const ConfigBase &printer_config, const std::vector<int> &synced);
+// Sets filament_map to planned_lane_toolheads() (slots without a toolhead keep their value). Returns whether it did.
+bool apply_lane_feeds(const ConfigBase &printer_config, const std::vector<int> &synced, std::vector<int> &filament_map);
+// The same for a config that holds both the printer's settings and the project's.
 bool apply_lane_feeds(const ConfigBase &config, std::vector<int> &filament_map);
 // The same for the filament_map of config, sized to its filaments. Also selects the manual filament map mode, because
 // the lanes fix each filament's toolhead.

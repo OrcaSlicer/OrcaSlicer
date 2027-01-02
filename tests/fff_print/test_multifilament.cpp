@@ -3795,6 +3795,7 @@ TEST_CASE("A synced toolhead decides the tool, and so the nozzle, of each filame
     Print print;
     Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
     CHECK(print.filament_compaction().slot_of_tool == std::vector<int>{ 1, 2, 0 });
+    CHECK(print.planned_toolheads() == std::vector<int>{ 3, 1, 2 });
     const std::string gcode = Slic3r::Test::gcode(print);
     CHECK(commanded_tools(gcode, 3) == std::set<int>{ 0, 1, 2 });
     CHECK(nozzle_lines(gcode).count("; nozzle 0.6 for 2") == 1);
@@ -3896,8 +3897,10 @@ TEST_CASE("A changer's toolheads hold the filaments the sync found on them", "[M
         CHECK(print.flushes_per_toolhead());
         CHECK(print.filament_compaction().plans_extruders() == planned);
         CHECK(commanded_tools(Slic3r::Test::gcode(print), 100) == std::set<int>{ 0, 1, 2 });
-        if (planned)
+        if (planned) {
             CHECK(print.get_filament_maps() == std::vector<int>{ 4, 1, 4 });
+            CHECK(print.planned_toolheads() == std::vector<int>{ 4, 1, 4 });
+        }
     }
 }
 

@@ -15,7 +15,7 @@ Bambu printer, which groups the filaments onto its nozzles, on a printer whose l
 number is not a tool number, and nothing is renumbered. `Print::apply` decides with the printer's
 report; code that reads only a printer config decides without one.
 
-A plate that fits the tools is not renumbered and slices as it would without decoupling: filament
+A plate that fits the tools and has no filament synced to another tool is not renumbered and slices as it would without decoupling: filament
 *n* is tool *n*, and `filament_map` only picks each filament's extruder variant. A renumbered plate
 prints filament *k* on tool *k*, so its `filament_map` becomes the identity
 (`apply_identity_filament_maps`), with any filament past the nozzle count on the master extruder.
@@ -24,9 +24,11 @@ prints filament *k* on tool *k*, so its `filament_map` becomes the identity
 
 - `Print::apply` collects the plate's filaments once (`collect_model_filaments`) and keeps them
   on the plate's `Print` (`FilamentCompaction::used_slots`).
-- A plate whose highest filament is past the nozzle count is renumbered onto a copy of the model
-  and config, so everything downstream of `apply` sees tool numbers. A filament within the nozzle
-  count keeps the tool of its own number, and the others take the lowest free tools: on four tools,
+- A plate whose highest filament is past the nozzle count, or that uses a filament the last sync found
+  on a tool (`filament_synced_toolhead`), is numbered onto a copy of the model and config, so
+  everything downstream of `apply` sees tool numbers. A synced filament takes its tool, and two used
+  ones on the same tool are refused. Of the others, one within the nozzle
+  count keeps the tool of its own number if it is free, and the rest take the lowest free tools: on four tools,
   filaments 2 and 5 print from tools 2 and 1. A tool left free below the highest one in use holds
   the settings of an unused filament and is never commanded.
 - When more filaments might print than there are tools, the surest come first: part filaments,

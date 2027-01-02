@@ -47,6 +47,17 @@ TEST_CASE("The flushing dialog has a table for each toolhead that several lanes 
     CHECK(flush_tables_of_toolheads(printer_config, filaments) == expected);
 }
 
+TEST_CASE("A synced filament is in the flushing table of its own toolhead", "[WipeTowerDialog]")
+{
+    DynamicPrintConfig printer_config = DynamicPrintConfig::full_print_config();
+    printer_config.set_key_value("nozzle_diameter", new ConfigOptionFloats(4, 0.4));
+    printer_config.set("single_extruder_multi_material", false);
+    printer_config.set("lane_feeds", "1,1,2");
+    printer_config.set_key_value("device_changer", new ConfigOptionString("afc"));
+    // Filament 1 sits on toolhead 2, and filament 4 has neither a lane nor a toolhead.
+    CHECK(flush_tables_of_toolheads(printer_config, {0, 1, 2, 3, 4}, {2, 0, 0, 0, 1}) == TableFilaments{{1, {1, 4}}, {2, {0, 2}}});
+}
+
 TEST_CASE("A toolhead's flushing table is saved to that toolhead's volumes alone", "[WipeTowerDialog]")
 {
     constexpr size_t filament_count = 5;

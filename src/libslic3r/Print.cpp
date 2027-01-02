@@ -2360,12 +2360,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     };
 
     // Toolhead (1-based) of each filament, when the printer lists the toolhead each lane feeds.
-    const std::vector<int> filament_toolheads = configured_lane_feeds(m_config);
+    const std::vector<int> filament_toolheads = planned_lane_toolheads(m_full_print_config, synced_toolheads(m_full_print_config));
     const size_t           tool_count         = nozzles;
     if (!filament_toolheads.empty()) {
         std::vector<int> used_filaments_per_toolhead(tool_count, 0);
         for (unsigned int slot : used_filaments()) {
-            if (slot >= filament_toolheads.size()) {
+            if (slot >= filament_toolheads.size() || filament_toolheads[slot] < 1) {
                 StringObjectException err;
                 // TRN %1% is the filament number as shown in the filament list, starting from 1.
                 err.string  = Slic3r::format(L("Filament %1% has no toolhead in \"Toolhead each lane feeds\"."), slot + 1);
@@ -5451,6 +5451,21 @@ void Print::apply_config_for_render(const DynamicConfig &config)
 std::vector<int> Print::get_filament_maps() const
 {
     return m_config.filament_map.values;
+}
+
+std::vector<int> Print::planned_toolheads() const
+{
+    const int        toolhead_count = int(m_config.nozzle_diameter.size());
+    const bool       by_map         = this->filament_map_assigns_tools();
+    std::vector<int> toolheads;
+    for (const unsigned int tool :
+         expand_mixed_filaments(this->extruders(), m_config.filament_is_mixed.values, m_config.filament_mixed_components.values)) {
+        const size_t slot     = size_t(m_filament_compaction.project_slot_of_tool(int(tool)));
+        const int    toolhead = toolhead_count == 1 ? 1 : by_map && tool < m_config.filament_map.size() ? m_config.filament_map.values[tool] : int(tool) + 1;
+        toolheads.resize(std::max(toolheads.size(), slot + 1), 0);
+        toolheads[slot] = toolhead <= toolhead_count ? toolhead : 0;
+    }
+    return toolheads;
 }
 
 std::vector<int> Print::get_filament_nozzle_maps() const

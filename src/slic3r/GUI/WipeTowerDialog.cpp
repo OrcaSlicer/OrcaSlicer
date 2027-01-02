@@ -239,12 +239,14 @@ std::string RammingPanel::get_parameters()
     return stream.str();
 }
 
-std::map<int, std::vector<size_t>> flush_tables_of_toolheads(const DynamicPrintConfig &printer_config, const std::vector<size_t> &physical_filaments)
+std::map<int, std::vector<size_t>> flush_tables_of_toolheads(const DynamicPrintConfig &printer_config, const std::vector<size_t> &physical_filaments,
+                                                             const std::vector<int> &synced_toolheads)
 {
-    const std::vector<int> toolheads = configured_lane_feeds(printer_config);
+    const std::vector<int> toolheads = planned_lane_toolheads(printer_config, synced_toolheads);
     if (toolheads.empty())
         return {};
     std::map<int, std::vector<size_t>> tables = filaments_sharing_a_toolhead(toolheads, physical_filaments);
+    tables.erase(0); // filaments without a toolhead
     if (tables.empty())
         tables[1] = physical_filaments;
     return tables;
@@ -260,7 +262,8 @@ bool is_flush_config_modified()
     const auto   physical_indices = wxGetApp().preset_bundle->physical_filament_config_indices();
     const size_t full_n           = project_config.option<ConfigOptionStrings>("filament_colour")->values.size();
     // Where the dialog has tables of toolheads, the values it does not show do not count.
-    const auto toolhead_tables = flush_tables_of_toolheads(wxGetApp().preset_bundle->printers.get_edited_preset().config, physical_indices);
+    const auto toolhead_tables = flush_tables_of_toolheads(wxGetApp().preset_bundle->printers.get_edited_preset().config, physical_indices,
+                                                           synced_toolheads(project_config));
 
     bool has_modify = false;
     for (int i = 0; i < config_multiplier.size(); i++) {
@@ -393,7 +396,8 @@ wxString WipingDialog::BuildTableObjStr()
     }
 
     // The dialog has one table per nozzle, or one per toolhead that several lanes feed.
-    m_toolhead_tables = flush_tables_of_toolheads(wxGetApp().preset_bundle->printers.get_edited_preset().config, m_physical_indices);
+    m_toolhead_tables = flush_tables_of_toolheads(wxGetApp().preset_bundle->printers.get_edited_preset().config, m_physical_indices,
+                                                  synced_toolheads(wxGetApp().preset_bundle->project_config));
     m_table_indices.clear();
     m_table_nozzles.clear();
     for (const auto &[toolhead, filaments] : m_toolhead_tables) {

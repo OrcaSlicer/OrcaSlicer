@@ -99,15 +99,16 @@ page for that choice: two tools, or one tool with a nozzle rack (`is_one_tool_ra
 `takes_filament_mapping(config)` reads the same answer from the settings, so an offline slice agrees with a connected
 one: a toolchanger with the `snapmaker` value of `filament_mapping_protocol`, or with a `device_changer` a sync found,
 unless `lane_feeds` is set. On such a printer without a changer each toolhead holds one filament, so `Print::apply()`
-plans the plate itself (`FilamentCompaction::extruder_of_tool`): each filament takes its own toolhead, or a free one
-when its number is past the last, or the one the plate's manual map gives it. It writes that plan to `filament_map` in
-the manual mode, and `validate()` refuses a plate with more filaments than toolheads. With a changer the grouping
-decides as described here. The T numbers stay the filament numbers in both cases, and a plate is renumbered only when a
+plans the plate itself (`FilamentCompaction::extruder_of_tool`): each filament takes the toolhead the last sync
+found it on, else the one of its own number, else a free one, unless the plate's manual map says otherwise. It writes that plan to `filament_map` in
+the manual mode, and `validate()` refuses a plate with more filaments than toolheads. With a changer the
+synced toolheads are the plan once every used filament has one, and until then the grouping decides as described here. The T numbers stay the filament numbers in both cases, and a plate is renumbered only when a
 filament's number is past the printer's last `T<n>` (`device_tool_count`, or 32 on the U1).
 
 `lane_feeds` describes a toolchanger fed by a filament changer such as AFC, where G-code `T<n>` loads lane n+1 and
-each lane reaches one fixed tool. No map is sent to such a printer: its wiring carries the plan out, so the plan
-has to equal the wiring. `Print::apply()` therefore sets `filament_map` from the topology's `lane_feeds` unit for the
+each lane reaches one fixed tool. Where no map is sent to such a printer its wiring carries the plan out, so the plan
+has to equal the wiring. Where Orca sends one (`delivers_filament_map()`), a filament with a synced toolhead is planned
+for that toolhead and the others for their lane (`planned_lane_toolheads()`). `Print::apply()` therefore sets `filament_map` from the topology's `lane_feeds` unit for the
 filaments that have a lane, and the manual map mode, whatever mode the plate asks for (`apply_lane_feeds()`). The
 GUI's full config, which is also what a project saves, sets the same `filament_map` before it picks the per-extruder
 values of each filament, and keeps the project's own map mode. The setting is saved with the printer and the project,
