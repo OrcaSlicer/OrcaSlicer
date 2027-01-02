@@ -13,6 +13,7 @@
 #include "ShortestPath.hpp"
 #include "SVG.hpp"
 #include "BoundingBox.hpp"
+#include "CircleCompensation.hpp"
 #include "Surface.hpp"
 #include "SurfaceCollection.hpp"
 #include "libslic3r.h"
@@ -94,6 +95,36 @@ bool Layer::any_spiral_vase_active() const
         if (layerm->is_spiral_vase_active())
             return true;
     return false;
+}
+
+void Layer::apply_circle_compensation()
+{
+    const PrintObject &object       = *this->object();
+    const PrintConfig &print_config = object.print()->config();
+    for (size_t region_id = 0; region_id < m_regions.size(); ++region_id) {
+        LayerRegion                   *layerm = m_regions[region_id];
+        const CircleCompensationParams params = CircleCompensationParams::from_config(print_config, object.config(), layerm->region().config());
+
+        // Moving a circle that borders another region would open a gap or create an overlap between the two
+        // regions, so such circles are left as they are.
+        ExPolygons               other_regions;
+        CircleCompensationFilter filter;
+        if (m_regions.size() > 1) {
+            for (size_t other_id = 0; other_id < m_regions.size(); ++other_id)
+                if (other_id != region_id)
+                    expolygons_append(other_regions, to_expolygons(m_regions[other_id]->slices.surfaces));
+            filter = [&other_regions](const Polygon &circle, coord_t radial_offset) {
+                Polygon area = circle;
+                area.make_counter_clockwise();
+                const Polygons reach = offset(area, float(std::abs(radial_offset) + SCALED_EPSILON));
+                const Polygons nearby = ClipperUtils::clip_clipper_polygons_with_subject_bbox(other_regions, get_extents(reach).inflated(SCALED_EPSILON));
+                return nearby.empty() || intersection(reach, nearby).empty();
+            };
+        }
+
+        for (Surface &surface : layerm->slices.surfaces)
+            compensate_circles(surface.expolygon, params, filter);
+    }
 }
 
 // merge all regions' slices to get islands
