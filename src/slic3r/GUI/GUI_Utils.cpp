@@ -667,14 +667,16 @@ void rescale_controls(wxWindow* parent, const std::function<void(wxWindow*)>& cu
             rgrp->Rescale();
             continue;
         }
+        if (auto* spn = dynamic_cast<SpinInput*>(child)) {
+            spn->Rescale();
+            continue;
+        }
         if (auto* btn = dynamic_cast<Button*>(child))
             btn->Rescale();
         else if (auto* chk = dynamic_cast< ::CheckBox*>(child))
             chk->Rescale();
         else if (auto* txt = dynamic_cast<TextInput*>(child)) // ComboBox as well
             txt->Rescale();
-        else if (auto* spn = dynamic_cast<SpinInput*>(child))
-            spn->Rescale();
         else if (auto* rbx = dynamic_cast<RadioBox*>(child))
             rbx->Rescale();
         else if (auto* sbtn = dynamic_cast<ScalableButton*>(child))
