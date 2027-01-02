@@ -606,6 +606,14 @@ static ExPolygons make_brim_ears(const PrintObject* object)
     return mouse_ears_ex;
 }
 
+// Clipping only against what is nearby keeps plates with many objects fast.
+static void append_overlapping(ExPolygons &dst, const ExPolygons &src, const std::vector<BoundingBox> &src_bboxes, const BoundingBox &bbox)
+{
+    for (size_t i = 0; i < src.size(); ++i)
+        if (src_bboxes[i].overlap(bbox))
+            dst.emplace_back(src[i]);
+}
+
 //BBS: create all brims
 static ExPolygons outer_inner_brim_area(const Print& print,
     const float no_brim_offset, std::map<ObjectInstanceID, ExPolygons>& brimAreaMap,
@@ -836,8 +844,10 @@ static ExPolygons outer_inner_brim_area(const Print& print,
         expolygons_append(no_brim_area, expolyFromLines);
     }
 
+    const std::vector<BoundingBox> no_brim_bboxes = get_extents_vector(no_brim_area);
+
     for (const PrintObject* object : print.objects()) {
-        ExPolygons extruder_no_brim_area = no_brim_area;
+        ExPolygons extruder_no_brim_area;
         auto iter = std::find_if(objPrintVec.begin(), objPrintVec.end(), [object](const std::pair<ObjectID, unsigned int>& item) {
             return item.first == object->id();
         });
@@ -867,24 +877,25 @@ static ExPolygons outer_inner_brim_area(const Print& print,
         for (auto& [key, areas] : brimAreaMap) {
             if (key.object_id != object->id())
                 continue;
-            areas = diff_ex(areas, extruder_no_brim_area);
+            ExPolygons clip = extruder_no_brim_area;
+            append_overlapping(clip, no_brim_area, no_brim_bboxes, get_extents(areas).inflated(SCALED_EPSILON));
+            areas = diff_ex(areas, clip);
             if (!exclusions.empty())
                 areas = diff_ex(areas, exclusions);
         }
     }
 
     brim_area.clear();
+    const std::vector<BoundingBox> island_bboxes = get_extents_vector(objectIslands);
+    // The areas only shrink below, so these boxes stay valid.
+    std::map<ObjectInstanceID, BoundingBox> area_bboxes;
+    for (const auto &[key, areas] : brimAreaMap)
+        area_bboxes.emplace(key, get_extents(areas));
     for (const PrintObject* object : print.objects()) {
         // BBS: brim should be contacted to at least one object's island or brim area
         for (auto map_it = brimAreaMap.begin(); map_it != brimAreaMap.end(); ++map_it) {
             if (map_it->first.object_id != object->id())
                 continue;
-
-            // find other objects' brim area
-            ExPolygons otherExPolys;
-            for (const auto& [other_key, other_areas] : brimAreaMap)
-                if (other_key != map_it->first)
-                    expolygons_append(otherExPolys, other_areas);
 
             auto tempArea = map_it->second;
             map_it->second.clear();
@@ -896,7 +907,15 @@ static ExPolygons outer_inner_brim_area(const Print& print,
                     if (iao != ia) otherExPoly.push_back(tempArea[iao]);
 
                 auto offsetedTa = offset_ex(tempArea[ia], print.brim_flow().scaled_spacing() * 2, jtRound, SCALED_RESOLUTION);
-                if (!intersection_ex(offsetedTa, objectIslands).empty() ||
+                const BoundingBox bbox = get_extents(offsetedTa).inflated(SCALED_EPSILON);
+                ExPolygons nearIslands;
+                append_overlapping(nearIslands, objectIslands, island_bboxes, bbox);
+                // find other objects' brim area
+                ExPolygons otherExPolys;
+                for (const auto& [other_key, other_areas] : brimAreaMap)
+                    if (other_key != map_it->first && area_bboxes.at(other_key).overlap(bbox))
+                        expolygons_append(otherExPolys, other_areas);
+                if (!intersection_ex(offsetedTa, nearIslands).empty() ||
                     !intersection_ex(offsetedTa, otherExPoly).empty() ||
                     !intersection_ex(offsetedTa, otherExPolys).empty())
                     map_it->second.push_back(tempArea[ia]);
@@ -1103,9 +1122,14 @@ void make_brim(const Print& print, PrintTryCancel try_cancel, Polygons& islands_
 
     if (!print.config().combine_brims) {
         ExPolygons claimed_area;
+        std::vector<BoundingBox> claimed_bboxes;
         for (auto& [_, areas] : brimAreaMap) {
-            areas = diff_ex(areas, claimed_area);
+            const BoundingBox bbox = get_extents(areas).inflated(SCALED_EPSILON);
+            ExPolygons nearby;
+            append_overlapping(nearby, claimed_area, claimed_bboxes, bbox);
+            areas = diff_ex(areas, nearby);
             expolygons_append(claimed_area, areas);
+            append(claimed_bboxes, get_extents_vector(areas));
         }
     }
 
