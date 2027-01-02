@@ -19,10 +19,7 @@
 #include <wx/timer.h>
 #include <wx/spinctrl.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
-
-#ifdef __WXGTK__
 #include "../GUI_Utils.hpp"
-#endif
 
 wxDEFINE_EVENT(EVT_SPINCTRL_TEXT, wxCommandEvent);
 

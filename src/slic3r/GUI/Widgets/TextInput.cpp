@@ -17,10 +17,7 @@
 #include <wx/event.h>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
-
-#ifdef __WXGTK__
 #include "../GUI_Utils.hpp"
-#endif
 
 BEGIN_EVENT_TABLE(TextInput, StaticBox)
 
