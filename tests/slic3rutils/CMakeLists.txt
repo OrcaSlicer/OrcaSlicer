@@ -42,11 +42,14 @@ add_executable(${_TEST_NAME}_tests
     test_ams_item.cpp
     test_device_manager_integration.cpp
     test_send_to_printer.cpp
+    test_print_job.cpp
     test_device_answers.cpp
     bambu_reports.hpp
     moonraker_agent_access.hpp
     test_bbl_printer_transport.cpp
+    test_bbl_printer_file_session.cpp
     test_printer_file_system.cpp
+    test_stored_print_workflow.cpp
     test_web_media_controller.cpp
     test_media_ctrl3.cpp
     test_part_plate.cpp

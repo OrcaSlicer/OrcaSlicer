@@ -1,6 +1,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <functional>
+#include <libslic3r/AppConfig.hpp>
 #include <slic3r/Utils/BBLPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
@@ -116,7 +117,8 @@ TEST_CASE("default file operations report empty capabilities and unsupported cal
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(ops.get_printer_file_metadata("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(ops.get_printer_file_metadata_batch("dev", PrinterFileRoot::GCodes, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(ops.fetch_printer_model_archive("dev", empty, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.fetch_printer_model_archive(PrinterModelArchiveRequest{}, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(ops.start_stored_print(PrinterStoredPrintRequest{}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(ops.read_project_file("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(ops.move_printer_file("dev", empty, empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(ops.make_printer_directory("dev", empty, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
@@ -153,56 +155,154 @@ TEST_CASE("default upload session reports no storage discovery and storage kinds
     CHECK(list.storages.empty());
     CHECK(list.error == 0);
     CHECK(list.message.empty());
+    CHECK(list.failure_action == PrinterUploadFailureAction::Stop);
     const PrinterTransportContext context;
     CHECK(context.upload_storage.empty());
 }
 
-TEST_CASE("Moonraker reports HTTP file capabilities and no storage actions or transport operations",
+TEST_CASE("default file operations keep neutral storage actions and allow model downloads", "[PrinterAgent]")
+{
+    struct DefaultOperations : IPrinterFileOperations {};
+    DefaultOperations ops;
+
+    const PrinterStorageActions actions = ops.storage_actions("dev");
+    CHECK(actions.stored_print == StoredPrintMode::NoPrint);
+    CHECK_FALSE(actions.print_history);
+    CHECK_FALSE(actions.timelapse_space);
+    CHECK(actions.allow_model_download);
+    CHECK_FALSE(actions.allow_all_listed_models);
+    CHECK(actions.internal_storage_selector.empty());
+    CHECK(actions.placeholder_asset.empty());
+}
+
+TEST_CASE("the default internal-storage print policy refuses printing and leaves print parameters unchanged", "[PrinterAgent]")
+{
+    MoonrakerPrinterAgent agent("");
+    AppConfig            config;
+    // Call the interface implementation directly so a provider override cannot mask the default.
+    CHECK_FALSE(agent.IPrinterAgent::allows_internal_storage_print("dev", nullptr));
+    CHECK_FALSE(agent.IPrinterAgent::allows_internal_storage_print("dev", &config));
+
+    PrintParams enabled_by_default{};
+    agent.IPrinterAgent::apply_internal_storage_print(enabled_by_default, true);
+    CHECK_FALSE(enabled_by_default.try_emmc_print);
+
+    PrintParams already_enabled{};
+    already_enabled.try_emmc_print = true;
+    agent.IPrinterAgent::apply_internal_storage_print(already_enabled, false);
+    CHECK(already_enabled.try_emmc_print);
+}
+
+TEST_CASE("printer file errors classify network result codes by cause", "[PrinterAgent]")
+{
+    CHECK(classify_printer_file_error(BAMBU_NETWORK_SUCCESS) == PrinterFileError::None);
+
+    const int connection_errors[] = {
+        BAMBU_NETWORK_ERR_CONNECT_FAILED,
+        BAMBU_NETWORK_ERR_DISCONNECT_FAILED,
+        BAMBU_NETWORK_ERR_SEND_MSG_FAILED,
+        BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED,
+        BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
+    };
+    for (int error : connection_errors) {
+        CAPTURE(error);
+        CHECK(classify_printer_file_error(error) == PrinterFileError::Connection);
+    }
+
+    CHECK(classify_printer_file_error(BAMBU_NETWORK_ERR_FILE_NOT_EXIST) == PrinterFileError::NotFound);
+    CHECK(classify_printer_file_error(-16) == PrinterFileError::Checksum);
+    CHECK(classify_printer_file_error(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED) == PrinterFileError::Unsupported);
+    CHECK(classify_printer_file_error(ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE) == PrinterFileError::Unsupported);
+    CHECK(classify_printer_file_error(BAMBU_NETWORK_ERR_INVALID_RESULT) == PrinterFileError::InvalidReply);
+    CHECK(classify_printer_file_error(BAMBU_NETWORK_ERR_CANCELED) == PrinterFileError::Cancelled);
+    CHECK(classify_printer_file_error(ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED) == PrinterFileError::UpdateRequired);
+    CHECK(classify_printer_file_error(BAMBU_NETWORK_ERR_TIMEOUT) == PrinterFileError::Other);
+    CHECK(classify_printer_file_error(-999999) == PrinterFileError::Other);
+}
+
+TEST_CASE("the stored print bridge rejects unsupported agents and maps requests to start_sdcard_print", "[PrinterAgent]")
+{
+    struct StoredPrintAgent : MoonrakerPrinterAgent
+    {
+        StoredPrintAgent() : MoonrakerPrinterAgent("") {}
+
+        PrinterStorageActions actions;
+        PrintParams           recorded{};
+        int                   sdcard_calls  = 0;
+        int                   sdcard_result = 0;
+
+        PrinterStorageActions storage_actions(const std::string&) const override { return actions; }
+        int start_sdcard_print(PrintParams params, OnUpdateStatusFn, WasCancelledFn) override
+        {
+            recorded = std::move(params);
+            ++sdcard_calls;
+            return sdcard_result;
+        }
+    };
+
+    StoredPrintAgent         agent;
+    PrinterStoredPrintRequest request;
+    request.dev_id          = "dev";
+    request.path            = "folder/model.gcode";
+    request.plate_index     = 2;
+    request.connection_type = "lan";
+
+    CHECK(agent.start_stored_print(request) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.sdcard_calls == 0);
+
+    agent.actions.stored_print = StoredPrintMode::StoredPath;
+    agent.sdcard_result        = BAMBU_NETWORK_ERR_CANCELED;
+    CHECK(agent.start_stored_print(request) == BAMBU_NETWORK_ERR_CANCELED);
+    REQUIRE(agent.sdcard_calls == 1);
+    CHECK(agent.recorded.dev_id == "dev");
+    CHECK(agent.recorded.dst_file == "folder/model.gcode");
+    CHECK(agent.recorded.plate_index == 2);
+    CHECK(agent.recorded.connection_type == "lan");
+    CHECK(agent.recorded.project_name.empty());
+    CHECK_FALSE(agent.recorded.try_emmc_print);
+}
+
+TEST_CASE("Moonraker reports unsupported file operations and no storage actions or transport operations",
           "[MoonrakerPrinterAgent][PrinterAgent]")
 {
     MoonrakerPrinterAgent agent("");
 
     const PrinterFileCapabilities capabilities = agent.file_capabilities("dev");
-    CHECK(capabilities.list);
-    CHECK(capabilities.thumbnail);
-    CHECK(capabilities.read);
-    CHECK(capabilities.remove);
-    CHECK(capabilities.metadata);
+    CHECK_FALSE(capabilities.list);
+    CHECK_FALSE(capabilities.thumbnail);
+    CHECK_FALSE(capabilities.read);
+    CHECK_FALSE(capabilities.remove);
+    CHECK_FALSE(capabilities.metadata);
     CHECK_FALSE(capabilities.read_project);
-    CHECK(capabilities.move);
-    CHECK(capabilities.mkdir);
-    CHECK(capabilities.rmdir);
-    CHECK(capabilities.directories);
+    CHECK_FALSE(capabilities.move);
+    CHECK_FALSE(capabilities.mkdir);
+    CHECK_FALSE(capabilities.rmdir);
+    CHECK_FALSE(capabilities.directories);
     CHECK_FALSE(capabilities.list_is_snapshot);
     CHECK_FALSE(agent.supports_files_batch("dev"));
+    CHECK(agent.list_printer_files("dev", PrinterFileRoot::GCodes, "", 0, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.delete_printer_files("dev", PrinterFileRoot::GCodes, std::vector<std::string>{"a.gcode"}, {}) ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.get_printer_file_metadata_batch("dev", PrinterFileRoot::GCodes, {"a.gcode"}, {}) ==
           ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(agent.read_project_file("dev", "Metadata/slice_info.config", {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(agent.supports_command("dev", "files.mkdir"));
-    CHECK(agent.supports_command("dev", "files.rmdir"));
-    CHECK(agent.supports_command("dev", "files.move"));
-    CHECK(MoonrakerOpcp::supports_command("files.mkdir"));
-    CHECK(MoonrakerOpcp::supports_command("files.rmdir"));
-    CHECK(MoonrakerOpcp::supports_command("files.move"));
+    CHECK_FALSE(agent.supports_command("dev", "files.mkdir"));
+    CHECK_FALSE(agent.supports_command("dev", "files.rmdir"));
+    CHECK_FALSE(agent.supports_command("dev", "files.move"));
+    CHECK_FALSE(MoonrakerOpcp::supports_command("files.mkdir"));
+    CHECK_FALSE(MoonrakerOpcp::supports_command("files.rmdir"));
+    CHECK_FALSE(MoonrakerOpcp::supports_command("files.move"));
+    CHECK(agent.send_message("dev", R"({"files":{"command":"mkdir","root":"gcodes","path":"folder"}})", 0, 0) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 
     const PrinterStorageActions actions = agent.storage_actions("dev");
-    CHECK_FALSE(actions.start_stored_file);
     CHECK_FALSE(actions.print_history);
     CHECK_FALSE(actions.timelapse_space);
-    CHECK_FALSE(actions.model_download);
+    CHECK(actions.allow_model_download);
+    CHECK_FALSE(actions.allow_all_listed_models);
     CHECK(actions.stored_print == StoredPrintMode::NoPrint);
-    CHECK(actions.effective_stored_print() == StoredPrintMode::NoPrint);
-
-    PrinterStorageActions stored_path;
-    stored_path.start_stored_file = true;
-    CHECK(stored_path.effective_stored_print() == StoredPrintMode::StoredPath);
-
-    PrinterStorageActions model_archive;
-    model_archive.start_stored_file = true;
-    model_archive.stored_print      = StoredPrintMode::ModelArchive;
-    CHECK(model_archive.effective_stored_print() == StoredPrintMode::ModelArchive);
+    CHECK(actions.internal_storage_selector.empty());
+    CHECK(actions.placeholder_asset.empty());
 
     PrinterTransportContext context;
     context.dev_id = "dev";

@@ -85,9 +85,58 @@ bool upload_storage_available(const MachineObject* obj, const PrinterUploadStora
 // which decides its displayed label and availability rules.
 bool upload_destination_is_internal(const MachineObject* obj, const PrinterUploadStorage& storage);
 
-// Whether `storage` is offered by `storages` and currently available for `obj`.
-bool upload_storage_selected_available(const MachineObject* obj, const std::vector<PrinterUploadStorage>& storages,
+// Upload discovery state for the selected printer.
+enum class UploadDiscoveryState { Idle, Pending, Ready, Unsupported, Failed };
+
+// One discovered destination together with the presentation and availability computed from the
+// printer's current canonical storage state.
+struct UploadDestination
+{
+    PrinterUploadStorage storage;
+    bool                 internal  = false;
+    bool                 available = false;
+};
+
+// What a single-file send should do for the dialog's upload discovery state.
+enum class SendUploadPlan {
+    Blocked,  // discovery is pending or failed without a permitted usable fallback
+    SendJob,  // ordinary SendJob path
+    Upload,   // upload through the discovered session
+};
+
+SendUploadPlan send_upload_plan(UploadDiscoveryState discovery, PrinterUploadFailureAction failure_action,
+                                bool usable_storage);
+
+// The dialog status for a failed storage discovery: stopping shows the init failure, a
+// provider-authorized fallback without usable storage reports no storage, and a permitted
+// fallback is ready to send.
+PrintDialogStatus upload_discovery_failure_status(PrinterUploadFailureAction failure_action, bool usable_storage);
+
+// Whether the printer has storage the ordinary SendJob path can write to.
+bool upload_send_job_storage_available(const MachineObject* obj, bool allow_abnormal_storage);
+
+// Whether the selected opaque token is offered and currently available.
+bool upload_storage_selected_available(const MachineObject* obj, const std::vector<UploadDestination>& destinations,
                                        const std::string& storage, bool allow_abnormal_storage);
+
+// Resolves each discovered storage against `obj`'s current canonical storage state.
+std::vector<UploadDestination> upload_destinations(const MachineObject* obj,
+                                                   const std::vector<PrinterUploadStorage>& storages,
+                                                   bool allow_abnormal_storage);
+// Recomputes internal/available in place; true when either changed.
+bool refresh_upload_destinations(const MachineObject* obj, std::vector<UploadDestination>& destinations,
+                                 bool allow_abnormal_storage);
+
+// Keeps a previous selection while that destination remains offered and available; otherwise
+// selects the first available destination, leaving the selection empty when none is available.
+std::string upload_selection_for_destinations(const std::vector<UploadDestination>& destinations,
+                                              const std::string& previous_selection);
+
+// Whether a callback captured for a frozen upload session still matches the live session binding.
+bool upload_binding_is_current(std::uint64_t frozen_epoch, const std::string& frozen_dev_id,
+                               const std::weak_ptr<IPrinterAgent>& frozen_agent, std::uint64_t frozen_generation,
+                               std::uint64_t current_epoch, const std::string& current_dev_id,
+                               const std::weak_ptr<IPrinterAgent>& current_agent, std::uint64_t current_generation);
 
 class SendToPrinterDialog : public DPIDialog
 {
@@ -165,18 +214,15 @@ private:
     std::shared_ptr<int>                m_token = std::make_shared<int>(0);
     std::vector<RadioBox *>             m_storage_radioBox;
     std::string                         m_selected_storage;
-    bool                                m_if_has_sdcard{ false };
-    enum class UploadDiscoveryState { Idle, Pending, Ready, Unsupported, Failed };
     std::shared_ptr<IPrinterUploadSession> m_upload_session;
     std::weak_ptr<IPrinterAgent>         m_upload_agent;
     std::string                         m_upload_dev_id;
     std::uint64_t                       m_upload_generation = 0;
     std::uint64_t                       m_upload_epoch = 0;
     UploadDiscoveryState                m_upload_discovery = UploadDiscoveryState::Idle;
+    PrinterUploadFailureAction          m_upload_failure_action = PrinterUploadFailureAction::Stop;
     std::string                         m_upload_discovery_message;
-    std::vector<PrinterUploadStorage>   m_upload_storages;
-    std::vector<bool>                   m_upload_storage_available;
-    std::vector<bool>                   m_upload_storage_internal;
+    std::vector<UploadDestination>      m_upload_destinations;
     std::string                         m_sending_dev_id;
     std::uint64_t                       m_sending_generation = 0;
     std::weak_ptr<IPrinterAgent>        m_sending_agent;
@@ -250,8 +296,7 @@ public:
     void show_print_failed_info(bool show, int code = 0, wxString description = wxEmptyString, wxString extra = wxEmptyString);
     void update_print_error_info(int code, std::string msg, std::string extra);
     void on_change_color_mode() { wxGetApp().UpdateDlgDarkUI(this); }
-    void update_storage_list(const std::vector<PrinterUploadStorage>& storages);
-    std::string get_storage_selected();
+    void update_storage_list(const std::vector<UploadDestination>& destinations);
 
     wxString format_text(wxString& m_msg);
 
@@ -262,6 +307,8 @@ private:
                                         std::uint64_t generation, std::uint64_t epoch);
     void recover_from_sending_target_change();
     void abort_sending_to_prepare(const wxString& message);
+    void refresh_storage_list(const MachineObject* obj);
+    void rebuild_storage_controls();
     bool selected_upload_storage_available(const MachineObject* obj, const std::string& storage, bool refresh_ui);
     void Reset();
 };

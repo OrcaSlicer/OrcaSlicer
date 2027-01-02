@@ -4,7 +4,6 @@
 #include <boost/filesystem/directory.hpp>
 #include "catch2/catch_test_macros.hpp"
 #include <wx/gdicmn.h>
-#include <slic3r/Utils/bambu_networking.hpp>
 #include <libslic3r/Utils.hpp>
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <boost/smart_ptr/make_shared_object.hpp>
@@ -28,8 +27,6 @@
 
 #include <slic3r/GUI/Printer/PrinterFileSystem.h>
 #include <slic3r/GUI/Printer/PrinterStorageTypes.hpp>
-#include <slic3r/Utils/ICloudServiceAgent.hpp>
-#include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/IPrinterFileOperations.hpp>
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
 
@@ -67,6 +64,13 @@ using namespace Slic3r;
 using Catch::Matchers::WithinAbs;
 
 namespace {
+
+// Printer-file network result values, grouped by the cause the filesystem maps them to.
+constexpr int NetworkErrConnectionToServerFailed = -6020;
+constexpr int NetworkErrFileNotExist             = -14;
+constexpr int NetworkErrInvalidResult            = -19;
+constexpr int NetworkErrCanceled                 = -18;
+constexpr int NetworkErrTimeout                  = -17;
 
 PrinterFileEntry entry(std::string path, std::uint64_t size, std::int64_t modified)
 {
@@ -225,6 +229,8 @@ public:
     std::map<std::string, int>         picture_results;
     int                                thumbnail_return = 0;
     bool                               thumbnail_invoke = true;
+    bool                               thumbnail_defer = false;
+    PrinterFileThumbnailFn             pending_thumbnail;
     std::vector<PrinterFileRoot>       picture_roots;
     std::vector<std::string>           picture_paths;
     std::vector<ThumbnailCall>         thumbnail_calls;
@@ -249,8 +255,8 @@ public:
     int                                archive_return = 0;
     std::string                        archive_bytes;
     PrinterFileModelArchiveFn          pending_archive;
-    std::vector<std::string>           archive_paths;
-    std::vector<std::vector<std::string>> archive_plate_thumbnails;
+    PrinterFileCancelledFn             pending_cancelled;
+    std::vector<PrinterModelArchiveRequest> archive_requests;
 
     PrinterFileListFn take_list_callback() { return std::move(pending_list); }
     PrinterFileChunkFn take_chunk_callback() { return std::move(pending_chunk); }
@@ -263,7 +269,9 @@ public:
         pending_prepare_done = {};
         pending_prepare_failure = {};
         pending_metadata    = {};
+        pending_thumbnail   = {};
         pending_archive     = {};
+        pending_cancelled   = {};
         pending_delete      = {};
         pending_delete_batch = {};
     }
@@ -296,6 +304,7 @@ public:
     bool                                               delete_batch_defer = false;
     PrinterFileDeleteBatchFn                           pending_delete_batch;
     std::vector<std::string>                           delete_batch_failed;
+    std::vector<PrinterFileDeleteOutcome>              delete_batch_scripted;
     std::vector<std::pair<PrinterFileRoot, std::string>> deleted;
     std::vector<DeleteCall>                            delete_calls;
     std::vector<DeleteBatchCall>                       delete_batches;
@@ -306,9 +315,16 @@ public:
     bool                    mutation_invoke = true;
     int                     mutation_return = 0;
 
+    PrinterStorageActions   actions;
+
     PrinterFileCapabilities file_capabilities(const std::string&) const override
     {
         return capabilities;
+    }
+
+    PrinterStorageActions storage_actions(const std::string&) const override
+    {
+        return actions;
     }
 
     PrinterFileConnectionInfo printer_file_connection_info(const std::string&) const override
@@ -422,6 +438,10 @@ public:
             if (image_it != pictures.end())
                 image = image_it->second;
         }
+        if (thumbnail_defer) {
+            pending_thumbnail = std::move(callback);
+            return thumbnail_return;
+        }
         if (thumbnail_invoke)
             callback(result, std::move(image));
         return thumbnail_return;
@@ -527,27 +547,30 @@ public:
             return delete_batch_return;
         }
         PrinterFileDeleteOutcome outcome;
-        outcome.answered = true;
-        outcome.result   = 0;
-        for (const PrinterFileIdentifier& file : files)
-            if (std::find(delete_batch_failed.begin(), delete_batch_failed.end(), file.value) != delete_batch_failed.end())
-                outcome.failed.push_back(file.value);
-        if (!outcome.failed.empty()) {
-            outcome.result = -1;
-            outcome.reason = "refused";
+        if (delete_batches.size() <= delete_batch_scripted.size()) {
+            outcome = delete_batch_scripted[delete_batches.size() - 1];
+        } else {
+            outcome.answered = true;
+            outcome.result   = 0;
+            for (const PrinterFileIdentifier& file : files)
+                if (std::find(delete_batch_failed.begin(), delete_batch_failed.end(), file.value) != delete_batch_failed.end())
+                    outcome.failed.push_back(file.value);
+            if (!outcome.failed.empty()) {
+                outcome.result = -1;
+                outcome.reason = "refused";
+            }
         }
         if (callback)
             callback(outcome);
         return delete_batch_return;
     }
 
-    int fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
-                                    const std::vector<std::string>& plate_thumbnails,
+    int fetch_printer_model_archive(PrinterModelArchiveRequest request, PrinterFileCancelledFn cancelled,
                                     PrinterFileModelArchiveFn callback) override
     {
-        last_dev_id = dev_id;
-        archive_paths.push_back(path);
-        archive_plate_thumbnails.push_back(plate_thumbnails);
+        last_dev_id = request.dev_id;
+        archive_requests.push_back(request);
+        pending_cancelled = cancelled;
         if (!archive_supported)
             return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
         if (!archive_invoke) {
@@ -654,45 +677,6 @@ private:
     }
 };
 
-class FakeAgent final : public FakeFileOperations<IPrinterAgent>
-{
-public:
-    PrinterStorageActions actions;
-
-    PrinterStorageActions storage_actions(const std::string&) const override { return actions; }
-
-    void set_cloud_agent(std::shared_ptr<ICloudServiceAgent>) override {}
-    int  send_message(std::string, std::string, int, int) override { return BAMBU_NETWORK_SUCCESS; }
-    int  connect_printer(const PrinterConnectionParams&) override { return BAMBU_NETWORK_SUCCESS; }
-    int  disconnect_printer() override { return BAMBU_NETWORK_SUCCESS; }
-    int  send_message_to_printer(std::string, std::string, int, int) override { return BAMBU_NETWORK_SUCCESS; }
-    bool start_discovery(bool, bool) override { return true; }
-    int  bind_detect(std::string, std::string, detectResult&) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_server_callback(OnServerErrFn) override { return BAMBU_NETWORK_SUCCESS; }
-    std::string get_user_selected_machine() override { return {}; }
-    int  set_user_selected_machine(std::string) override { return BAMBU_NETWORK_SUCCESS; }
-    int  start_print(PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  start_local_print_with_record(PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn) override
-    {
-        return BAMBU_NETWORK_SUCCESS;
-    }
-    int  start_send_gcode_to_sdcard(PrintParams, OnUpdateStatusFn, WasCancelledFn, OnWaitFn) override
-    {
-        return BAMBU_NETWORK_SUCCESS;
-    }
-    int  start_local_print(PrintParams, OnUpdateStatusFn, WasCancelledFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  start_sdcard_print(PrintParams, OnUpdateStatusFn, WasCancelledFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_ssdp_msg_fn(OnMsgArrivedFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_printer_connected_fn(OnPrinterConnectedFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_subscribe_failure_fn(GetSubscribeFailureFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_message_fn(OnMessageFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_user_message_fn(OnMessageFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_local_connect_fn(OnLocalConnectedFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_on_local_message_fn(OnMessageFn) override { return BAMBU_NETWORK_SUCCESS; }
-    int  set_queue_on_main_fn(QueueOnMainFn) override { return BAMBU_NETWORK_SUCCESS; }
-    AgentInfo get_agent_info() override { return {}; }
-};
-
 using FakeOperations = FakeFileOperations<IPrinterFileOperations>;
 
 void pump_events()
@@ -763,7 +747,7 @@ struct PrinterFileSystemFixture
 {
     ResourceImages                      images;
     WxScope                             gui;
-    std::shared_ptr<FakeAgent>          agent = std::make_shared<FakeAgent>();
+    std::shared_ptr<FakeOperations>       agent = std::make_shared<FakeOperations>();
     bool                                device_ready = true;
     std::set<std::string>               rejected_commands;
     std::vector<NoteCall>               note_calls;
@@ -791,7 +775,7 @@ struct PrinterFileSystemFixture
         agent->mutation_change.answered  = true;
         agent->mutation_change.result    = 0;
         fs = boost::make_shared<PrinterFileSystem>();
-        fs->Attach("printer-1", std::static_pointer_cast<IPrinterAgent>(agent), [this] { return device_context(); });
+        fs->Attach("printer-1", agent, [this] { return device_context(); });
     }
 
     ~PrinterFileSystemFixture()
@@ -1013,7 +997,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system recovers a same-
         fs->Detach();
         agent->clear_deferred();
         auto replacement = boost::make_shared<PrinterFileSystem>();
-        replacement->Attach("printer-1", std::static_pointer_cast<IPrinterAgent>(agent), [this] { return device_context(); });
+        replacement->Attach("printer-1", agent, [this] { return device_context(); });
         fs = replacement;
         agent->list_defer   = false;
         agent->delete_defer = false;
@@ -1193,7 +1177,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles repeated
     {
         agent->gcodes     = {entry("A.gcode", 1, 1)};
         agent->fail_from  = 0;
-        agent->list_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        agent->list_error = NetworkErrConnectionToServerFailed;
         connect();
         list(PrinterFileSystem::F_MODEL);
         CHECK(fs->GetCount() == 0);
@@ -1280,7 +1264,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps listing fai
     connect();
     SECTION("a missing timelapse root leaves the model listing usable without refresh")
     {
-        agent->root_list_errors[PrinterFileRoot::Timelapse] = BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
+        agent->root_list_errors[PrinterFileRoot::Timelapse] = NetworkErrFileNotExist;
         list(PrinterFileSystem::F_TIMELAPSE);
         CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
         CHECK(fs->GetLastError() == PrinterFileSystem::FILE_NO_EXIST);
@@ -1299,13 +1283,13 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps listing fai
     SECTION("listing failures map to their cause")
     {
         const std::vector<std::pair<int, int>> cases = {
-            {BAMBU_NETWORK_ERR_FILE_NOT_EXIST, PrinterFileSystem::FILE_NO_EXIST},
+            {NetworkErrFileNotExist, PrinterFileSystem::FILE_NO_EXIST},
             {ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, PrinterFileSystem::FILE_TYPE_ERR},
             {ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE, PrinterFileSystem::FILE_TYPE_ERR},
-            {BAMBU_NETWORK_ERR_INVALID_RESULT, PrinterFileSystem::ERROR_JSON},
-            {BAMBU_NETWORK_ERR_CANCELED, PrinterFileSystem::ERROR_CANCEL},
+            {NetworkErrInvalidResult, PrinterFileSystem::ERROR_JSON},
+            {NetworkErrCanceled, PrinterFileSystem::ERROR_CANCEL},
             {ORCA_NETWORK_ERR_REQUEST_FAILED, PrinterFileSystem::ERROR_LIST},
-            {BAMBU_NETWORK_ERR_TIMEOUT, PrinterFileSystem::ERROR_LIST},
+            {NetworkErrTimeout, PrinterFileSystem::ERROR_LIST},
         };
         for (auto const &[code, expected] : cases) {
             CAPTURE(code);
@@ -1323,7 +1307,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps listing fai
     SECTION("an actual transport loss marks the connection failed and reconnects")
     {
         agent->refuse     = true;
-        agent->list_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        agent->list_error = NetworkErrConnectionToServerFailed;
         list(PrinterFileSystem::F_MODEL);
         CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
         CHECK(fs->GetLastError() == PrinterFileSystem::ERROR_PIPE);
@@ -1367,7 +1351,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retries and refr
     SECTION("a dropped connection retries preparation and relists")
     {
         agent->refuse     = true;
-        agent->list_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        agent->list_error = NetworkErrConnectionToServerFailed;
         connect();
         list(PrinterFileSystem::F_MODEL);
         CHECK(fs->GetStatus() == PrinterFileSystem::Failed);
@@ -1410,7 +1394,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retries and refr
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system prepares again when retry is not handled", "[PrinterFileSystem]")
 {
     agent->refuse             = true;
-    agent->list_error         = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+    agent->list_error         = NetworkErrConnectionToServerFailed;
     agent->retry_uses_default = true;
     connect();
     list(PrinterFileSystem::F_MODEL);
@@ -1591,7 +1575,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system ignores a stale 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system composes capabilities and print options from agent actions and command offers", "[PrinterFileSystem]")
 {
     agent->capabilities = PrinterFileCapabilities{true, true, true, true, true, true, true, true, true, true};
-    agent->actions.start_stored_file = true;
+    agent->actions.stored_print = StoredPrintMode::StoredPath;
     agent->actions.print_history     = true;
     agent->actions.timelapse_space   = true;
     rejected_commands.insert("files.move");
@@ -1631,7 +1615,8 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system keeps legacy mod
     agent->capabilities.read   = true;
     agent->capabilities.directories = false;
     agent->actions.stored_print = StoredPrintMode::ModelArchive;
-    agent->actions.model_download = false;
+    agent->actions.allow_all_listed_models = true;
+    agent->actions.allow_model_download = false;
     connect();
     const Slic3r::GUI::PrinterStorageCapabilities& caps = fs->GetStorageCapabilities();
     CHECK(caps.stored_print == StoredPrintMode::ModelArchive);
@@ -1645,7 +1630,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system keeps legacy mod
     printable.name = "Cube.gcode";
     CHECK(fs->IsPrintable(printable));
 
-    agent->actions.model_download = true;
+    agent->actions.allow_model_download = true;
     fs->UpdateDeviceState();
     CHECK(fs->GetStorageCapabilities().model_download);
 }
@@ -1656,7 +1641,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system composes no stor
     ops->capabilities.read = true;
     ops->capabilities.list = true;
     fs->Detach();
-    fs->Attach("printer-2", std::static_pointer_cast<IPrinterFileOperations>(ops), [this] { return device_context(); });
+    fs->Attach("printer-2", ops, [this] { return device_context(); });
     const Slic3r::GUI::PrinterStorageCapabilities& caps = fs->GetStorageCapabilities();
     CHECK(fs->GetDeviceId() == "printer-2");
     CHECK(caps.ready);
@@ -1671,7 +1656,9 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system composes no stor
 TEST_CASE_METHOD(PrinterFileSystemFixture, "An explicit filesystem option overrides capability-derived options", "[PrinterFileSystem]")
 {
     agent->actions.stored_print = StoredPrintMode::ModelArchive;
-    fs->SetOptions(PrinterFileSystem::FileSystemOptions{false, false, true});
+    PrinterFileSystem::FileSystemOptions options;
+    options.restrict_printable_names = true;
+    fs->SetOptions(options);
     connect();
     PrinterFileSystem::File printable;
     printable.name = "Project.3mf";
@@ -1725,7 +1712,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reads model meta
     const PrinterFileSystem::File& file = fs->GetFile(0);
     CHECK(file.Metadata("Time", "") == "1h2m");
     CHECK(file.Metadata("Weight", "") == "32g");
-    CHECK(file.Metadata("Thumbnail", "") == "thumbnail");
+    CHECK(file.Metadata("Thumbnail", "").empty());
     CHECK(file.thumbnail.IsOk());
     CHECK((file.flags & PrinterFileSystem::FF_THUMNAIL) != 0);
     CHECK(agent->metadata_paths == std::vector<std::string>{"Cube.gcode"});
@@ -1734,7 +1721,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reads model meta
     CHECK(agent->picture_roots == std::vector<PrinterFileRoot>{PrinterFileRoot::GCodes});
     REQUIRE(agent->thumbnail_calls.size() == 1);
     CHECK(agent->thumbnail_calls[0].file.kind == PrinterFileIdentifierKind::Path);
-    CHECK(agent->thumbnail_calls[0].thumbnail == "thumbnail");
+    CHECK(agent->thumbnail_calls[0].thumbnail.empty());
 }
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Metadata title, thumbnail and plate thumbnails reach the file card", "[PrinterFileSystem]")
@@ -1851,7 +1838,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reports missing 
     CHECK(file_a.Metadata("Time", "") == "1m");
     CHECK(file_b.Metadata("Time", "").empty());
     CHECK((file_b.flags & PrinterFileSystem::FF_THUMNAIL) != 0);
-    CHECK(agent->picture_paths == std::vector<std::string>{"A.gcode"});
+    CHECK(agent->picture_paths == std::vector<std::string>{"A.gcode", "B.gcode"});
 }
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system downloads files in chunks and verifies the listed size", "[PrinterFileSystem]")
@@ -2052,7 +2039,12 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reports download
     SECTION("a checksum error marks the download incomplete")
     {
         const std::string dest = (dir.path() / "video_1.mp4").string();
-        agent->read_done_results["video_1.mp4"] = PrinterFileSystem::MD5_COMPARE_ERR;
+        agent->read_done_results["video_1.mp4"] = -16;
+        int completion = 0;
+        fs->Bind(EVT_DOWNLOAD, [&](wxCommandEvent &event) {
+            if (event.GetExtraLong() > PrinterFileSystem::CONTINUE)
+                completion = int(event.GetExtraLong());
+        });
         connect();
         list(PrinterFileSystem::F_TIMELAPSE);
         fs->DownloadFiles(0, dir.string());
@@ -2060,6 +2052,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reports download
         const PrinterFileSystem::File& file = fs->GetFile(0);
         CHECK(file.local_path.empty());
         CHECK(file.DownloadProgress() == -2);
+        CHECK(completion == PrinterFileSystem::FILE_CHECK_ERR);
         CHECK_FALSE(boost::filesystem::exists(dest));
         CHECK_FALSE(boost::filesystem::exists(dest + ".tmp"));
     }
@@ -2117,7 +2110,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps download co
 
     SECTION("cancellation maps to ERROR_CANCEL")
     {
-        const std::vector<int> results = download_and_capture(BAMBU_NETWORK_ERR_CANCELED);
+        const std::vector<int> results = download_and_capture(NetworkErrCanceled);
         REQUIRE(results.size() == 1);
         CHECK(results[0] == PrinterFileSystem::ERROR_CANCEL);
         CHECK_FALSE(fs->GetFile(0).IsDownload());
@@ -2126,7 +2119,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps download co
 
     SECTION("a missing file maps to FILE_NO_EXIST")
     {
-        const std::vector<int> results = download_and_capture(BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+        const std::vector<int> results = download_and_capture(NetworkErrFileNotExist);
         REQUIRE(results.size() == 1);
         CHECK(results[0] == PrinterFileSystem::FILE_NO_EXIST);
         CHECK(fs->GetFile(0).download == nullptr);
@@ -2160,7 +2153,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps download co
         REQUIRE(chunk);
         REQUIRE(done);
         CHECK_FALSE(chunk(2, "cd"));
-        done(BAMBU_NETWORK_ERR_CANCELED);
+        done(NetworkErrCanceled);
         pump_events();
         REQUIRE(completion_results->size() == 1);
         CHECK((*completion_results)[0] == PrinterFileSystem::FILE_SIZE_ERR);
@@ -2630,7 +2623,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system drains a large d
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles delete failures and dispatch errors", "[PrinterFileSystem]")
 {
-    SECTION("a failed single delete still clears the removed entry")
+    SECTION("a failed single delete retains the entry and clears its pending flag")
     {
         agent->delete_invoke = false;
         agent->delete_return = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
@@ -2639,11 +2632,15 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles delete f
         fs->DeleteFiles(0);
         pump_events();
         CHECK(agent->deleted.size() == 1);
-        CHECK(fs->GetCount() == 1);
-        CHECK(fs->GetFile(0).name == "Cube.gcode");
+        CHECK(agent->delete_calls.size() == 1);
+        REQUIRE(fs->GetCount() == 2);
+        CHECK(fs->GetFile(0).name == "Vase.gcode.3mf");
+        CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+        pump_events();
+        CHECK(agent->delete_calls.size() == 1);
     }
 
-    SECTION("a batch dispatch failure completes the delete queue")
+    SECTION("a batch dispatch failure retains every entry and clears pending")
     {
         agent->batch = true;
         agent->delete_batch_dispatch_fail = true;
@@ -2654,10 +2651,14 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles delete f
         pump_events();
         CHECK(agent->delete_batches.size() == 1);
         CHECK(agent->delete_batches[0].paths == std::vector<std::string>{"Vase.gcode.3mf", "Cube.gcode"});
-        CHECK(fs->GetCount() == 0);
+        REQUIRE(fs->GetCount() == 2);
+        CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+        CHECK((fs->GetFile(1).flags & PrinterFileSystem::FF_DELETED) == 0);
+        pump_events();
+        CHECK(agent->delete_batches.size() == 1);
     }
 
-    SECTION("a partial batch failure clears the batch")
+    SECTION("a partial batch failure removes confirmed successes and retains the failed entry")
     {
         agent->batch = true;
         agent->delete_batch_failed = {"Cube.gcode"};
@@ -2667,7 +2668,11 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles delete f
         fs->DeleteFiles(static_cast<size_t>(-1));
         pump_events();
         CHECK(agent->delete_batches.size() == 1);
-        CHECK(fs->GetCount() == 0);
+        REQUIRE(fs->GetCount() == 1);
+        CHECK(fs->GetFile(0).name == "Cube.gcode");
+        CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+        pump_events();
+        CHECK(agent->delete_batches.size() == 1);
     }
 
     SECTION("a synchronous delete callback followed by a nonzero return deletes once")
@@ -2707,14 +2712,15 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system handles delete f
         PrinterFileDeleteBatchFn late = agent->pending_delete_batch;
         pump_events();
         CHECK(agent->delete_batches.size() == 1);
-        CHECK(fs->GetCount() == 0);
+        REQUIRE(fs->GetCount() == 2);
         PrinterFileDeleteOutcome outcome;
         outcome.answered = true;
         outcome.result   = 0;
         late(outcome);
         pump_events();
-        CHECK(fs->GetCount() == 0);
+        REQUIRE(fs->GetCount() == 2);
         CHECK(agent->delete_batches.size() == 1);
+        CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
     }
 }
 
@@ -2779,6 +2785,428 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system validates captur
         pump_events();
         CHECK(agent->deleted == std::vector<std::pair<PrinterFileRoot, std::string>>{
                                      {PrinterFileRoot::Timelapse, "clip.gcode"}});
+    }
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system ignores a retained single-delete callback after detach", "[PrinterFileSystem]")
+{
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->DeleteFiles(0);
+    pump_events();
+    REQUIRE(agent->pending_delete);
+    PrinterFileDeleteFn late = agent->pending_delete;
+
+    auto fresh = boost::make_shared<PrinterFileSystem>();
+    fs->Detach();
+    fresh->Attach("printer-1", agent, [this] { return device_context(); });
+    fresh->SetFileType(PrinterFileSystem::F_MODEL);
+    fresh->Start();
+    pump_events();
+    fresh->ListAllFiles();
+    pump_events();
+    REQUIRE(fresh->GetCount() == 2);
+
+    late(0);
+    pump_events();
+    REQUIRE(fresh->GetCount() == 2);
+    CHECK(fresh->GetFile(0).name == "Vase.gcode.3mf");
+    CHECK(agent->delete_calls.size() == 1);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Sequential deletion stops after detach, quit or provider cancellation", "[PrinterFileSystem]")
+{
+    const int stop = GENERATE(0, 1, 2);
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SelectAll(true);
+    fs->DeleteFiles(size_t(-1));
+    REQUIRE(agent->pending_delete);
+    auto reply = agent->pending_delete;
+    if (stop == 0)
+        fs->Detach();
+    else if (stop == 1)
+        fs->Stop(true);
+    reply(stop == 2 ? NetworkErrCanceled : 0);
+    pump_events();
+    CHECK(agent->delete_calls.size() == 1);
+    if (stop != 0) {
+        REQUIRE(fs->GetCount() == 2);
+        CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+        CHECK((fs->GetFile(1).flags & PrinterFileSystem::FF_DELETED) == 0);
+    }
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Relative paths in a root listing delete without repeated dispatch", "[PrinterFileSystem]")
+{
+    agent->gcodes = {entry("sub/Cube.gcode", 3, 10)};
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    REQUIRE(fs->GetCount() == 1);
+    fs->DeleteFiles(0);
+    pump_events();
+    CHECK(agent->delete_calls.size() == 1);
+    CHECK(fs->GetCount() == 0);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "A bare path in a nested listing can be deleted", "[PrinterFileSystem]")
+{
+    agent->folders["sub"] = {entry("Cube.gcode", 3, 10)};
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->EnterDirectory("sub");
+    fs->ListAllFiles();
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    fs->DeleteFiles(0);
+    pump_events();
+    CHECK(agent->delete_calls.size() == 1);
+    CHECK(fs->GetCount() == 0);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Changing type clears undispatched delete flags from the cached list", "[PrinterFileSystem]")
+{
+    agent->gcodes.clear();
+    for (int i = 0; i < 65; ++i)
+        agent->gcodes.push_back(entry("file_" + std::to_string(i) + ".gcode", 1, 100 - i));
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SelectAll(true);
+    fs->DeleteFiles(size_t(-1));
+    REQUIRE(agent->pending_delete);
+    auto reply = agent->pending_delete;
+    fs->SetFileType(PrinterFileSystem::F_TIMELAPSE);
+    agent->delete_defer = false;
+    reply(0);
+    pump_events();
+    fs->SetFileType(PrinterFileSystem::F_MODEL);
+    REQUIRE(fs->GetCount() == 1);
+    for (size_t i = 0; i < fs->GetCount(); ++i)
+        CHECK((fs->GetFile(i).flags & PrinterFileSystem::FF_DELETED) == 0);
+    CHECK(agent->delete_calls.size() == 64);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Same timestamp replacement does not inherit active download or selection", "[PrinterFileSystem]")
+{
+    ScopedTemporaryDir dir("orca-pfs-replace-download");
+    agent->gcodes = {entry("Cube.gcode", 3, 10)};
+    agent->read_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SelectAll(true);
+    fs->DownloadFiles(0, dir.string());
+    auto chunk = agent->take_chunk_callback();
+    auto done = agent->take_done_callback();
+    REQUIRE(chunk);
+    REQUIRE(done);
+    agent->gcodes = {entry("Cube.gcode", 5, 10)};
+    fs->ListAllFiles();
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    CHECK_FALSE(fs->GetFile(0).IsSelect());
+    CHECK_FALSE(fs->GetFile(0).IsDownload());
+    CHECK(fs->GetFile(0).local_path.empty());
+    CHECK(chunk(0, "abc"));
+    done(0);
+    pump_events();
+    CHECK_FALSE(fs->GetFile(0).IsDownload());
+    CHECK(fs->GetFile(0).local_path.empty());
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "A thumbnail arriving after a replacement listing is discarded", "[PrinterFileSystem]")
+{
+    agent->gcodes = {entry("Cube.gcode", 3, 10)};
+    agent->capabilities.metadata = false;
+    agent->thumbnail_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SetFocusRange(0, 1);
+    REQUIRE(agent->pending_thumbnail);
+    auto reply = agent->pending_thumbnail;
+    agent->gcodes = {entry("Cube.gcode", 5, 10)};
+    fs->ListAllFiles();
+    pump_events();
+    reply(0, make_png_bytes());
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    CHECK(fs->GetFile(0).size == 5);
+    CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_THUMNAIL) == 0);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retains the first failed batch before deleting the next group", "[PrinterFileSystem]")
+{
+    agent->batch = true;
+    agent->timelapse = {legacy_entry("legacy.mp4", 5, 20), entry("folder/clip.mp4", 3, 10)};
+    PrinterFileDeleteOutcome first;
+    first.answered = true;
+    first.result   = -1;
+    first.reason   = "refused";
+    first.failed   = {"legacy.mp4"};
+    PrinterFileDeleteOutcome second;
+    second.answered = true;
+    second.result   = 0;
+    agent->delete_batch_scripted = {first, second};
+    connect();
+    list(PrinterFileSystem::F_TIMELAPSE);
+    fs->SelectAll(true);
+    fs->DeleteFiles(static_cast<size_t>(-1));
+    pump_events();
+    REQUIRE(agent->delete_batches.size() == 2);
+    CHECK(agent->delete_batches[0].kind == PrinterFileIdentifierKind::Name);
+    CHECK(agent->delete_batches[0].paths == std::vector<std::string>{"legacy.mp4"});
+    CHECK(agent->delete_batches[1].kind == PrinterFileIdentifierKind::Path);
+    CHECK(agent->delete_batches[1].paths == std::vector<std::string>{"folder/clip.mp4"});
+    REQUIRE(fs->GetCount() == 1);
+    CHECK(fs->GetFile(0).name == "legacy.mp4");
+    CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+    pump_events();
+    CHECK(agent->delete_batches.size() == 2);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Pausing with Stop is not a delete cancellation", "[PrinterFileSystem]")
+{
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->DeleteFiles(0);
+    pump_events();
+    REQUIRE(agent->pending_delete);
+    PrinterFileDeleteFn late = agent->pending_delete;
+    fs->Stop(false);
+    pump_events();
+    CHECK(fs->GetCount() == 2);
+    late(0);
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    CHECK(fs->GetFile(0).name == "Cube.gcode");
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Quitting with Stop cancels a pending delete and clears its pending flag", "[PrinterFileSystem]")
+{
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->DeleteFiles(0);
+    pump_events();
+    REQUIRE(agent->pending_delete);
+    PrinterFileDeleteFn late = agent->pending_delete;
+    fs->Stop(true);
+    pump_events();
+    REQUIRE(fs->GetCount() == 2);
+    CHECK(fs->GetFile(0).name == "Vase.gcode.3mf");
+    CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+    late(0);
+    pump_events();
+    REQUIRE(fs->GetCount() == 2);
+    CHECK(agent->delete_calls.size() == 1);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system retains every file when a batch reply is unanswered", "[PrinterFileSystem]")
+{
+    agent->batch = true;
+    PrinterFileDeleteOutcome unanswered;
+    unanswered.answered = false;
+    unanswered.result   = PrinterFileSystem::ERROR_PIPE;
+    agent->delete_batch_scripted = {unanswered};
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SelectAll(true);
+    fs->DeleteFiles(static_cast<size_t>(-1));
+    pump_events();
+    REQUIRE(agent->delete_batches.size() == 1);
+    REQUIRE(fs->GetCount() == 2);
+    CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+    CHECK((fs->GetFile(1).flags & PrinterFileSystem::FF_DELETED) == 0);
+    pump_events();
+    CHECK(agent->delete_batches.size() == 1);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system ignores duplicate single-delete callbacks", "[PrinterFileSystem]")
+{
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->DeleteFiles(0);
+    pump_events();
+    REQUIRE(agent->pending_delete);
+    PrinterFileDeleteFn late = agent->pending_delete;
+    late(0);
+    late(0);
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    CHECK(fs->GetFile(0).name == "Cube.gcode");
+    CHECK(agent->delete_calls.size() == 1);
+    late(0);
+    pump_events();
+    CHECK(fs->GetCount() == 1);
+    CHECK(agent->delete_calls.size() == 1);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "A same-name replacement is neither removed nor deleted by a late delete reply", "[PrinterFileSystem]")
+{
+    agent->gcodes = {entry("Cube.gcode", 3, 10)};
+    agent->delete_defer = true;
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->DeleteFiles(0);
+    pump_events();
+    REQUIRE(agent->pending_delete);
+    PrinterFileDeleteFn late = agent->pending_delete;
+
+    agent->gcodes = {entry("Cube.gcode", 5, 20)};
+    fs->ListAllFiles();
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    CHECK(fs->GetFile(0).size == 5);
+    CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+
+    late(0);
+    pump_events();
+    REQUIRE(fs->GetCount() == 1);
+    CHECK(fs->GetFile(0).name == "Cube.gcode");
+    CHECK(fs->GetFile(0).size == 5);
+    CHECK((fs->GetFile(0).flags & PrinterFileSystem::FF_DELETED) == 0);
+    CHECK(agent->delete_calls.size() == 1);
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Preview requests metadata and thumbnails independently", "[PrinterFileSystem]")
+{
+    const bool can_metadata  = GENERATE(false, true);
+    const bool can_thumbnail = GENERATE(false, true);
+    CAPTURE(can_metadata, can_thumbnail);
+    agent->gcodes = {entry("Cube.gcode", 1000, 10)};
+    agent->capabilities.metadata  = can_metadata;
+    agent->capabilities.thumbnail = can_thumbnail;
+    PrinterFileMetadata meta;
+    meta.estimated_time  = 60;
+    meta.filament_weight = 1.5;
+    meta.thumbnail       = "Metadata/plate_1.png";
+    agent->metadata_by_path["Cube.gcode"] = meta;
+    agent->pictures["Cube.gcode"]          = make_png_bytes();
+    agent->pictures["Metadata/plate_1.png"] = make_png_bytes();
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SetFocusRange(0, 1);
+    pump_events();
+    const PrinterFileSystem::File& file = fs->GetFile(0);
+    CHECK((file.flags & PrinterFileSystem::FF_THUMNAIL) != 0);
+    if (can_metadata) {
+        CHECK(agent->metadata_paths == std::vector<std::string>{"Cube.gcode"});
+        CHECK(file.Metadata("Time", "") == "1m");
+    } else {
+        CHECK(agent->metadata_paths.empty());
+        CHECK(file.Metadata("Time", "").empty());
+    }
+    if (can_thumbnail) {
+        REQUIRE(agent->thumbnail_calls.size() == 1);
+        if (can_metadata)
+            CHECK(agent->thumbnail_calls[0].thumbnail == "Metadata/plate_1.png");
+        else
+            CHECK(agent->thumbnail_calls[0].thumbnail.empty());
+    } else {
+        CHECK(agent->thumbnail_calls.empty());
+    }
+    CHECK(file.thumbnail.IsOk());
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "A metadata failure still requests the default thumbnail when thumbnails are supported", "[PrinterFileSystem]")
+{
+    agent->gcodes = {entry("Cube.gcode", 1000, 10)};
+    agent->metadata_result_by_path["Cube.gcode"] = ORCA_NETWORK_ERR_REQUEST_FAILED;
+    agent->pictures["Cube.gcode"] = make_png_bytes();
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    fs->SetFocusRange(0, 1);
+    pump_events();
+    REQUIRE(agent->metadata_paths.size() == 1);
+    REQUIRE(agent->thumbnail_calls.size() == 1);
+    CHECK(agent->thumbnail_calls[0].thumbnail.empty());
+    const PrinterFileSystem::File& file = fs->GetFile(0);
+    CHECK(file.Metadata("Time", "").empty());
+    CHECK((file.flags & PrinterFileSystem::FF_THUMNAIL) != 0);
+    CHECK(file.thumbnail.IsOk());
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "The composed storage actions expose the opaque selector and drive the placeholder and name policy", "[PrinterFileSystem]")
+{
+    agent->actions.stored_print              = StoredPrintMode::StoredPath;
+    agent->actions.allow_all_listed_models   = true;
+    agent->actions.internal_storage_selector = "provider-storage-token";
+    agent->actions.placeholder_asset         = "printer_file";
+    connect();
+    CHECK(fs->GetInternalStorageSelector() == "provider-storage-token");
+    CHECK(fs->GetStorageActions().internal_storage_selector == "provider-storage-token");
+    CHECK(fs->GetStorageActions().placeholder_asset == "printer_file");
+    list(PrinterFileSystem::F_MODEL);
+    CHECK(fs->GetCapabilities().list);
+    REQUIRE(fs->GetCount() == 2);
+    CHECK(fs->GetFile(0).thumbnail.IsOk());
+    PrinterFileSystem::File project;
+    project.name = "Project.3mf";
+    CHECK(fs->PrintPlan(project).mode == StoredPrintMode::StoredPath);
+
+    agent->actions.placeholder_asset = "";
+    fs->UpdateDeviceState();
+    fs->ListAllFiles();
+    pump_events();
+    REQUIRE(fs->GetCount() == 2);
+    CHECK(fs->GetFile(0).thumbnail.IsOk());
+    CHECK(fs->GetStorageActions().placeholder_asset.empty());
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Print plans distinguish stored G-code, projects, archive models and directories", "[PrinterFileSystem]")
+{
+    SECTION("stored-path printing needs metadata only for sliced projects")
+    {
+        agent->actions.stored_print = StoredPrintMode::StoredPath;
+        connect();
+        PrinterFileSystem::File gcode;
+        gcode.name = "Cube.gcode";
+        gcode.path = "Cube.gcode";
+        const PrinterFileSystem::StoredPrintPlan gcode_plan = fs->PrintPlan(gcode);
+        CHECK(gcode_plan.mode == StoredPrintMode::StoredPath);
+        CHECK_FALSE(gcode_plan.needs_plate_metadata);
+
+        PrinterFileSystem::File project;
+        project.name = "Vase.GCODE.3MF";
+        project.path = "Vase.GCODE.3MF";
+        const PrinterFileSystem::StoredPrintPlan project_plan = fs->PrintPlan(project);
+        CHECK(project_plan.mode == StoredPrintMode::StoredPath);
+        CHECK(project_plan.needs_plate_metadata);
+
+        agent->capabilities.metadata = false;
+        fs->UpdateDeviceState();
+        CHECK(fs->PrintPlan(project).mode == StoredPrintMode::NoPrint);
+
+        PrinterFileSystem::File other;
+        other.name = "notes.txt";
+        other.path = "notes.txt";
+        CHECK(fs->PrintPlan(other).mode == StoredPrintMode::NoPrint);
+        other.is_dir = true;
+        CHECK(fs->PrintPlan(other).mode == StoredPrintMode::NoPrint);
+    }
+
+    SECTION("archive printing uses the read capability regardless of metadata or download permission")
+    {
+        agent->actions.stored_print          = StoredPrintMode::ModelArchive;
+        agent->actions.allow_model_download  = false;
+        agent->actions.allow_all_listed_models = true;
+        agent->capabilities.metadata         = false;
+        connect();
+        CHECK_FALSE(fs->GetStorageCapabilities().model_download);
+        PrinterFileSystem::File project;
+        project.name = "Project.3mf";
+        project.path = "Project.3mf";
+        const PrinterFileSystem::StoredPrintPlan plan = fs->PrintPlan(project);
+        CHECK(plan.mode == StoredPrintMode::ModelArchive);
+        CHECK_FALSE(plan.needs_plate_metadata);
+
+        agent->capabilities.read = false;
+        fs->UpdateDeviceState();
+        CHECK(fs->PrintPlan(project).mode == StoredPrintMode::NoPrint);
     }
 }
 
@@ -2923,10 +3351,13 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system falls back to a 
     CHECK(calls == 1);
     CHECK(result == PrinterFileSystem::SUCCESS);
     CHECK(data == "archive bytes");
-    CHECK(agent->metadata_paths == std::vector<std::string>{"Vase.gcode.3mf"});
-    CHECK(agent->archive_paths == std::vector<std::string>{"Vase.gcode.3mf"});
-    REQUIRE(agent->archive_plate_thumbnails.size() == 1);
-    CHECK(agent->archive_plate_thumbnails[0].empty());
+    CHECK(agent->metadata_paths.empty());
+    REQUIRE(agent->archive_requests.size() == 1);
+    CHECK(agent->archive_requests[0].dev_id == "printer-1");
+    CHECK(agent->archive_requests[0].root == PrinterFileRoot::GCodes);
+    CHECK(agent->archive_requests[0].file.kind == PrinterFileIdentifierKind::Path);
+    CHECK(agent->archive_requests[0].file.value == "Vase.gcode.3mf");
+    CHECK(agent->archive_requests[0].size == 2000);
     CHECK(agent->reads == std::vector<std::pair<PrinterFileRoot, std::string>>{{PrinterFileRoot::GCodes, "Vase.gcode.3mf"}});
     CHECK(agent->read_sizes == std::vector<std::uint64_t>{2000});
 }
@@ -2934,9 +3365,6 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system falls back to a 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system fetches a model archive through the archive operation", "[PrinterFileSystem]")
 {
     agent->actions.stored_print = StoredPrintMode::ModelArchive;
-    PrinterFileMetadata meta;
-    meta.plate_thumbnails = {"Metadata/plate_1.png", "Metadata/plate_2.png"};
-    agent->metadata_by_path["Vase.gcode.3mf"] = meta;
     agent->archive_supported = true;
     agent->archive_bytes     = "zip archive";
     connect();
@@ -2953,11 +3381,39 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system fetches a model 
     CHECK(calls == 1);
     CHECK(result == PrinterFileSystem::SUCCESS);
     CHECK(data == "zip archive");
-    CHECK(agent->metadata_paths == std::vector<std::string>{"Vase.gcode.3mf"});
-    CHECK(agent->archive_paths == std::vector<std::string>{"Vase.gcode.3mf"});
-    REQUIRE(agent->archive_plate_thumbnails.size() == 1);
-    CHECK(agent->archive_plate_thumbnails[0] ==
-          std::vector<std::string>{"Metadata/plate_1.png", "Metadata/plate_2.png"});
+    CHECK(agent->metadata_paths.empty());
+    REQUIRE(agent->archive_requests.size() == 1);
+    CHECK(agent->archive_requests[0].root == PrinterFileRoot::GCodes);
+    CHECK(agent->archive_requests[0].file.kind == PrinterFileIdentifierKind::Path);
+    CHECK(agent->archive_requests[0].file.value == "Vase.gcode.3mf");
+    CHECK(agent->archive_requests[0].size == 2000);
+    CHECK(agent->reads.empty());
+}
+
+TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system fetches a model archive without requesting metadata", "[PrinterFileSystem]")
+{
+    agent->actions.stored_print = StoredPrintMode::ModelArchive;
+    agent->capabilities.metadata = false;
+    agent->metadata_result_by_path["Vase.gcode.3mf"] = ORCA_NETWORK_ERR_REQUEST_FAILED;
+    agent->archive_supported = true;
+    agent->archive_bytes     = "zip archive";
+    connect();
+    list(PrinterFileSystem::F_MODEL);
+    int result = -1;
+    int calls = 0;
+    std::string data;
+    REQUIRE(fs->FetchModel(0, [&](int r, std::string const &bytes) {
+        result = r;
+        data = bytes;
+        ++calls;
+    }));
+    pump_events();
+    CHECK(calls == 1);
+    CHECK(result == PrinterFileSystem::SUCCESS);
+    CHECK(data == "zip archive");
+    CHECK(agent->metadata_paths.empty());
+    REQUIRE(agent->archive_requests.size() == 1);
+    CHECK(agent->archive_requests[0].file.value == "Vase.gcode.3mf");
     CHECK(agent->reads.empty());
 }
 
@@ -2982,7 +3438,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system does not fall ba
         CHECK(calls == 1);
         CHECK(result == PrinterFileSystem::ERROR_PIPE);
         CHECK(data.empty());
-        CHECK(agent->archive_paths == std::vector<std::string>{"Vase.gcode.3mf"});
+        REQUIRE(agent->archive_requests.size() == 1);
         CHECK(agent->reads.empty());
     }
 
@@ -3002,28 +3458,6 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system does not fall ba
         CHECK(calls == 1);
         CHECK(result == PrinterFileSystem::PRINTER_UPDATE_REQUIRED);
         CHECK(data.empty());
-        CHECK(agent->reads.empty());
-    }
-
-    SECTION("metadata failure still fetches the archive without plate thumbnails")
-    {
-        agent->metadata_result_by_path["Vase.gcode.3mf"] = ORCA_NETWORK_ERR_REQUEST_FAILED;
-        agent->archive_supported = true;
-        agent->archive_bytes     = "zip archive";
-        int result = -1;
-        int calls = 0;
-        std::string data;
-        REQUIRE(fs->FetchModel(0, [&](int r, std::string const &bytes) {
-            result = r;
-            data = bytes;
-            ++calls;
-        }));
-        pump_events();
-        CHECK(calls == 1);
-        CHECK(result == PrinterFileSystem::SUCCESS);
-        CHECK(data == "zip archive");
-        REQUIRE(agent->archive_plate_thumbnails.size() == 1);
-        CHECK(agent->archive_plate_thumbnails[0].empty());
         CHECK(agent->reads.empty());
     }
 }
@@ -3048,16 +3482,13 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system falls back when 
     CHECK(calls == 1);
     CHECK(result == PrinterFileSystem::SUCCESS);
     CHECK(data == "full archive bytes");
-    CHECK(agent->archive_paths == std::vector<std::string>{"Vase.gcode.3mf"});
+    REQUIRE(agent->archive_requests.size() == 1);
     CHECK(agent->reads == std::vector<std::pair<PrinterFileRoot, std::string>>{{PrinterFileRoot::GCodes, "Vase.gcode.3mf"}});
 }
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system cancels a model archive fetch without falling back", "[PrinterFileSystem]")
 {
     agent->actions.stored_print = StoredPrintMode::ModelArchive;
-    PrinterFileMetadata meta;
-    meta.plate_thumbnails = {"Metadata/plate_1.png"};
-    agent->metadata_by_path["Vase.gcode.3mf"] = meta;
     agent->archive_supported = true;
     agent->archive_invoke    = false;
     agent->archive_bytes     = "late archive";
@@ -3074,50 +3505,19 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system cancels a model 
     pump_events();
     CHECK(calls == 0);
     REQUIRE(agent->pending_archive);
+    REQUIRE(agent->pending_cancelled);
+    CHECK_FALSE(agent->pending_cancelled());
     PrinterFileModelArchiveFn late = agent->pending_archive;
     fs->FetchModelCancel();
     pump_events();
     CHECK(calls == 1);
     CHECK(result == PrinterFileSystem::ERROR_CANCEL);
     CHECK(data.empty());
+    CHECK(agent->pending_cancelled());
     late(0, "late archive");
     pump_events();
     CHECK(calls == 1);
     CHECK(result == PrinterFileSystem::ERROR_CANCEL);
-    CHECK(agent->reads.empty());
-}
-
-TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system cancels a model archive metadata request without fetching the archive", "[PrinterFileSystem]")
-{
-    agent->actions.stored_print = StoredPrintMode::ModelArchive;
-    agent->metadata_invoke       = false;
-    agent->archive_supported     = true;
-    agent->archive_bytes         = "zip archive";
-    connect();
-    list(PrinterFileSystem::F_MODEL);
-    int result = -1;
-    int calls = 0;
-    std::string data = "kept";
-    REQUIRE(fs->FetchModel(0, [&](int r, std::string const &bytes) {
-        result = r;
-        data = bytes;
-        ++calls;
-    }));
-    pump_events();
-    CHECK(calls == 0);
-    REQUIRE(agent->pending_metadata);
-    PrinterFileMetadataFn late = agent->pending_metadata;
-    fs->FetchModelCancel();
-    pump_events();
-    CHECK(calls == 1);
-    CHECK(result == PrinterFileSystem::ERROR_CANCEL);
-    CHECK(data.empty());
-    PrinterFileMetadata meta;
-    meta.plate_thumbnails = {"Metadata/plate_1.png"};
-    late(0, meta);
-    pump_events();
-    CHECK(calls == 1);
-    CHECK(agent->archive_paths.empty());
     CHECK(agent->reads.empty());
 }
 
@@ -3163,7 +3563,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system maps model archi
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system fetches stored path model metadata", "[PrinterFileSystem]")
 {
-    agent->actions.start_stored_file = true;
+    agent->actions.stored_print = StoredPrintMode::StoredPath;
     PrinterFileMetadata meta;
     meta.estimated_time  = 3725;
     meta.filament_weight = 31.6;
@@ -3191,7 +3591,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system fetches stored p
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system returns an empty stored path fetch on metadata failure", "[PrinterFileSystem]")
 {
-    agent->actions.start_stored_file = true;
+    agent->actions.stored_print = StoredPrintMode::StoredPath;
     agent->metadata_result_by_path["Vase.gcode.3mf"] = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     connect();
     list(PrinterFileSystem::F_MODEL);
@@ -3230,7 +3630,7 @@ TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system reads a legacy n
 
 TEST_CASE_METHOD(PrinterFileSystemFixture, "Printer file system cancels a pending model fetch", "[PrinterFileSystem]")
 {
-    agent->actions.start_stored_file = true;
+    agent->actions.stored_print = StoredPrintMode::StoredPath;
     agent->metadata_invoke = false;
     connect();
     list(PrinterFileSystem::F_MODEL);

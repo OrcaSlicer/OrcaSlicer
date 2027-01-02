@@ -21,3 +21,16 @@
 #define ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED -7120 // the printer could not download or store the file
 #define ORCA_NETWORK_ERR_CLOUD_FETCH_TIMEOUT -7130 // the printer never said whether it has the file
 #define ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED -7140 // the printer's OrcaSonar is too old to send files through OrcaCloud
+
+namespace Slic3r {
+
+// The cause groups callers act on for a printer-file operation's network result. Callers that
+// preserve a specific user-facing error (such as PRINTER_UPDATE_REQUIRED) still keep it.
+enum class PrinterFileError { None, Connection, NotFound, Unsupported, InvalidReply, Cancelled, UpdateRequired, Other, Checksum };
+
+// Translates a network result into its cause group, preserving the listing classification:
+// explicit connection failures, missing files, unsupported capabilities, malformed replies,
+// cancellation, update requirement, and every other failure (including timeouts) as Other.
+PrinterFileError classify_printer_file_error(int result) noexcept;
+
+} // namespace Slic3r

@@ -945,6 +945,10 @@ bool discovery_owner_alive(const StorageDiscoveryState& state)
 void finish_discovery(const std::shared_ptr<StorageDiscoveryState>& state, PrinterUploadStorageList result,
                       bool cancel_handles = false)
 {
+    // A LAN discovery failure offers the send-job path; remote failures and cancellation stop. The
+    // decision uses the device snapshot captured with the request, never live device state.
+    if (result.error != 0 && result.error != BAMBU_NETWORK_ERR_CANCELED && state->device.lan_mode)
+        result.failure_action = PrinterUploadFailureAction::UseSendJob;
     PrinterUploadStorageDone            done;
     std::shared_ptr<FileTransferTunnel> tunnel;
     std::shared_ptr<FileTransferJob>    job;

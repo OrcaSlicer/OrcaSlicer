@@ -69,7 +69,7 @@ struct Agent
     IPrinterAgent& operator*() const { return *agent; }
 };
 
-Agent make_agent(const std::string& body)
+Agent make_agent(const std::string& body, bool initialize_hooks = true)
 {
     (void) PythonPluginBridge::instance(); // force the embedded module registration into the binary
     py::dict globals;
@@ -77,9 +77,18 @@ Agent make_agent(const std::string& body)
 
     py::exec("class Agent(orca.printer_agent.PrinterAgentBase):\n"
              "    def get_name(self): return 'agent'\n" + body, globals);
-    py::object instance   = globals["Agent"]();
-    auto       capability = instance.cast<std::shared_ptr<PluginCapabilityInterface>>();
+    py::object       instance   = globals["Agent"]();
+    auto             capability = instance.cast<std::shared_ptr<PluginCapabilityInterface>>();
     capability->set_audit_plugin_key("agent_plugin");
+    using PrinterAgent = PrinterAgentPluginCapability;
+    auto printer        = std::dynamic_pointer_cast<PrinterAgent>(capability);
+    if (printer) {
+        // Mirror the loader lifecycle: install the aliasing weak self during materialization and
+        // cache the file hook mask once after load, all under the GIL the test already holds.
+        printer->set_file_runtime_self(printer);
+        if (initialize_hooks)
+            printer->initialize_file_hooks();
+    }
     return {instance, std::dynamic_pointer_cast<IPrinterAgent>(capability)};
 }
 
@@ -232,9 +241,9 @@ T drain_call(Dispatcher& dispatcher, OneShot<T>& sink)
     return sink.get();
 }
 
-Agent make_file_agent(const std::string& body)
+Agent make_file_agent(const std::string& body, bool initialize_hooks = true)
 {
-    return make_agent("    def set_queue_on_main_fn(self, fn):\n        return 0\n" + body);
+    return make_agent("    def set_queue_on_main_fn(self, fn):\n        return 0\n" + body, initialize_hooks);
 }
 
 const std::string FILE_AGENT_BODY = R"PY(
@@ -860,7 +869,7 @@ TEST_CASE("A printer agent's PrintParams exposes the internal-storage flag to Py
                             "        return 0\n");
     REQUIRE(agent.agent);
     PrintParams params{};
-    apply_internal_storage_print(params, true);
+    params.try_emmc_print = true;
     CHECK(agent->start_local_print(params, nullptr, nullptr) == 0);
     CHECK(agent.instance.attr("seen_emmc").cast<bool>());
 }
@@ -956,10 +965,11 @@ TEST_CASE("A printer agent without file hooks keeps the default unsupported file
     CHECK_FALSE(caps.directories);
 
     const PrinterStorageActions actions = agent->storage_actions("dev-1");
-    CHECK(actions.start_stored_file);
     CHECK(actions.stored_print == StoredPrintMode::StoredPath);
-    CHECK(actions.effective_stored_print() == StoredPrintMode::StoredPath);
-    CHECK_FALSE(actions.model_download);
+    CHECK_FALSE(actions.allow_model_download);
+    CHECK_FALSE(actions.allow_all_listed_models);
+    CHECK(actions.internal_storage_selector.empty());
+    CHECK(actions.placeholder_asset.empty());
     CHECK_FALSE(actions.print_history);
     CHECK_FALSE(actions.timelapse_space);
 
@@ -1169,9 +1179,11 @@ TEST_CASE("A printer agent file listing validates roots, directories, offsets, a
     CHECK(caps.directories);
     CHECK_FALSE(caps.list_is_snapshot);
     const PrinterStorageActions actions = agent->storage_actions("dev-1");
-    CHECK(actions.start_stored_file);
     CHECK(actions.stored_print == StoredPrintMode::StoredPath);
-    CHECK(actions.model_download == false);
+    CHECK(actions.allow_model_download);
+    CHECK_FALSE(actions.allow_all_listed_models);
+    CHECK(actions.internal_storage_selector.empty());
+    CHECK(actions.placeholder_asset.empty());
     CHECK(actions.print_history);
     CHECK(actions.timelapse_space);
     Dispatcher dispatcher;
@@ -1711,6 +1723,43 @@ TEST_CASE("A printer agent runs file hooks off the submitting thread", "[PluginP
     CHECK(worker_ident != main_ident);
 }
 
+TEST_CASE("A printer agent's stored-print bridge dispatches to its start_sdcard_print hook", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto agent = make_file_agent(R"PY(
+    calls = 0
+    def start_sdcard_print(self, params, update_fn, cancel_fn):
+        type(self).calls += 1
+        type(self).seen = (params.dev_id, params.dst_file, params.plate_index, params.connection_type, params.try_emmc_print)
+        return -18
+)PY");
+    REQUIRE(agent.agent);
+
+    PrinterStoredPrintRequest request;
+    request.dev_id          = "dev-1";
+    request.path            = "folder/cube.gcode";
+    request.plate_index     = 2;
+    request.connection_type = "lan";
+    CHECK(agent->start_stored_print(request) == -18);
+    CHECK(agent.instance.attr("calls").cast<int>() == 1);
+    const py::tuple seen = agent.instance.attr("seen").cast<py::tuple>();
+    CHECK(seen[0].cast<std::string>() == "dev-1");
+    CHECK(seen[1].cast<std::string>() == "folder/cube.gcode");
+    CHECK(seen[2].cast<int>() == 2);
+    CHECK(seen[3].cast<std::string>() == "lan");
+    CHECK_FALSE(seen[4].cast<bool>());
+
+    auto capability = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(agent.agent);
+    REQUIRE(capability);
+    capability->set_enabled(false);
+    CHECK(agent->start_stored_print(request) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(agent.instance.attr("calls").cast<int>() == 1);
+}
+
 TEST_CASE("A disabled printer agent rejects file dispatch synchronously", "[PluginPrinterAgent][Python]")
 {
     ScopedPluginManager plugin_system;
@@ -1748,6 +1797,90 @@ TEST_CASE("A disabled printer agent rejects file dispatch synchronously", "[Plug
     CHECK(read_sent == BAMBU_NETWORK_ERR_INVALID_HANDLE);
     CHECK(chunk_calls == 0);
     CHECK(done_calls == 0);
+}
+
+TEST_CASE("A printer agent capability answers empty file and storage queries until it is initialized and enabled",
+          "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto uninitialized = make_file_agent(FILE_AGENT_BODY, /*initialize_hooks=*/false);
+    REQUIRE(uninitialized.agent);
+    const PrinterFileCapabilities uninitialized_caps = uninitialized->file_capabilities("dev-1");
+    CHECK_FALSE(uninitialized_caps.list);
+    CHECK_FALSE(uninitialized_caps.thumbnail);
+    CHECK_FALSE(uninitialized_caps.read);
+    CHECK_FALSE(uninitialized_caps.remove);
+    CHECK_FALSE(uninitialized_caps.metadata);
+    CHECK_FALSE(uninitialized_caps.read_project);
+    CHECK_FALSE(uninitialized_caps.move);
+    CHECK_FALSE(uninitialized_caps.mkdir);
+    CHECK_FALSE(uninitialized_caps.rmdir);
+    CHECK_FALSE(uninitialized_caps.directories);
+    const PrinterStorageActions uninitialized_actions = uninitialized->storage_actions("dev-1");
+    CHECK(uninitialized_actions.stored_print == StoredPrintMode::NoPrint);
+    CHECK_FALSE(uninitialized_actions.print_history);
+    CHECK_FALSE(uninitialized_actions.timelapse_space);
+    int uninitialized_list_calls = 0;
+    CHECK(uninitialized->list_printer_files(
+              "dev-1", PrinterFileRoot::GCodes, "", 0,
+              [&](int, std::vector<PrinterFileEntry>, bool) { ++uninitialized_list_calls; }) ==
+          ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(uninitialized_list_calls == 1);
+
+    auto agent = make_file_agent(FILE_AGENT_BODY);
+    REQUIRE(agent.agent);
+    auto capability = std::dynamic_pointer_cast<PrinterAgentPluginCapability>(agent.agent);
+    REQUIRE(capability);
+
+    capability->set_enabled(false);
+    const PrinterFileCapabilities disabled_caps = agent->file_capabilities("dev-1");
+    CHECK_FALSE(disabled_caps.list);
+    CHECK_FALSE(disabled_caps.read);
+    const PrinterStorageActions disabled_actions = agent->storage_actions("dev-1");
+    CHECK(disabled_actions.stored_print == StoredPrintMode::NoPrint);
+    CHECK_FALSE(disabled_actions.print_history);
+    CHECK_FALSE(disabled_actions.timelapse_space);
+
+    capability->set_enabled(true);
+    capability->mark_unloading();
+    const PrinterFileCapabilities unloading_caps = agent->file_capabilities("dev-1");
+    CHECK_FALSE(unloading_caps.list);
+    CHECK_FALSE(unloading_caps.read);
+    const PrinterStorageActions unloading_actions = agent->storage_actions("dev-1");
+    CHECK(unloading_actions.stored_print == StoredPrintMode::NoPrint);
+    CHECK_FALSE(unloading_actions.print_history);
+    CHECK_FALSE(unloading_actions.timelapse_space);
+}
+
+TEST_CASE("A printer agent file capability query reads the cached hook mask without the GIL", "[PluginPrinterAgent][Python]")
+{
+    ScopedPluginManager plugin_system;
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+    py::gil_scoped_acquire gil;
+
+    auto agent = make_file_agent(FILE_AGENT_BODY);
+    REQUIRE(agent.agent);
+
+    PrinterFileCapabilities caps;
+    {
+        py::gil_scoped_release nogil;
+        caps = agent->file_capabilities("dev-1");
+    }
+    CHECK(caps.list);
+    CHECK(caps.thumbnail);
+    CHECK(caps.read);
+    CHECK(caps.remove);
+    CHECK(caps.metadata);
+    CHECK(caps.read_project);
+    CHECK(caps.move);
+    CHECK(caps.mkdir);
+    CHECK(caps.rmdir);
+    CHECK(caps.directories);
 }
 
 TEST_CASE("A queued file operation rejected by the bounded queue answers synchronously", "[PluginPrinterAgent][Python]")

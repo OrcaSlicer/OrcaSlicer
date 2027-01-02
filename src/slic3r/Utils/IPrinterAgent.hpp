@@ -16,11 +16,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <utility>
 #include <nlohmann/json.hpp>
 #include <boost/format.hpp>
 
 namespace Slic3r {
 
+class AppConfig;
 class ICloudServiceAgent;
 
 // Upload directories are relative to the printer's storage, not local filesystem paths.
@@ -74,30 +76,6 @@ struct AgentInfo {
     std::string name;       ///< Human-readable agent name, e.g. "Orca", "Bambu Lab"
     std::string version;    ///< Agent version string, e.g. "1.0.0"
     std::string description; ///< Brief description of the agent's capabilities, e.g. "Orca printer agent"
-};
-
-// Printer-storage actions beyond the typed file operations: printing a file already stored on the
-// printer, reading its print history, and checking or freeing timelapse storage space.
-struct PrinterStorageActions {
-    bool start_stored_file = false;
-    bool print_history = false;
-    bool timelapse_space = false;
-    // How the Storage tab prints a model from the printer's storage: starting the stored file
-    // itself (StoredPath) through start_stored_file, reading the model archive (ModelArchive)
-    // through the legacy model-download path, or not printing it (NoPrint).
-    StoredPrintMode stored_print = StoredPrintMode::NoPrint;
-    // Whether the printer supports downloading a model from its storage. Agents whose file read
-    // capability already covers model downloads leave this false.
-    bool model_download = false;
-
-    // The print mode to compose: an explicit mode wins; an agent that only sets
-    // start_stored_file keeps StoredPath.
-    StoredPrintMode effective_stored_print() const
-    {
-        if (stored_print != StoredPrintMode::NoPrint)
-            return stored_print;
-        return start_stored_file ? StoredPrintMode::StoredPath : StoredPrintMode::NoPrint;
-    }
 };
 
 // Which device error is being looked up. The two kinds use different code widths and
@@ -258,13 +236,6 @@ public:
     // A credential the agent fetched through its own protocol for a printer, empty when it has none.
     virtual std::string access_code(const std::string& /*dev_id*/) const { return {}; }
     virtual void clear_access_code(const std::string& /*dev_id*/) {}
-    // Storage actions beyond the typed file operations. Agents must answer from cached state
-    // without network I/O.
-    virtual PrinterStorageActions storage_actions(const std::string& dev_id) const
-    {
-        (void) dev_id;
-        return {};
-    }
     // Optional transport operations. Agents without a vendor transport keep the defaults:
     // unsupported endpoint plans, no upload session, no internal upload probe and no status
     // tunnel. No backend or filesystem factory belongs on this interface.
@@ -624,6 +595,21 @@ public:
      */
     virtual int start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn) = 0;
 
+    // Compatibility bridge for agents that implement start_sdcard_print(): translate the neutral
+    // stored-print request into PrintParams, refusing when the provider does not advertise
+    // StoredPath.
+    int start_stored_print(const PrinterStoredPrintRequest& request) override
+    {
+        if (storage_actions(request.dev_id).stored_print != StoredPrintMode::StoredPath)
+            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        PrintParams params{};
+        params.dev_id          = request.dev_id;
+        params.dst_file        = request.path;
+        params.plate_index     = request.plate_index;
+        params.connection_type = request.connection_type;
+        return start_sdcard_print(std::move(params), {}, {});
+    }
+
     // ========================================================================
     // Callback Registration
     // ========================================================================
@@ -820,6 +806,12 @@ public:
      * Returns an empty string when no administration page is available.
      */
     virtual std::string get_printer_admin_url(const std::string& dev_id) const { (void) dev_id; return {}; }
+
+    // Whether the current configuration permits printing from the printer's internal storage, and
+    // the native print parameter that preference maps to. Agents without the vendor preference
+    // keep these defaults.
+    virtual bool allows_internal_storage_print(const std::string& /*dev_id*/, const AppConfig* /*config*/) const { return false; }
+    virtual void apply_internal_storage_print(PrintParams& /*params*/, bool /*enabled*/) const noexcept {}
 };
 
 } // namespace Slic3r

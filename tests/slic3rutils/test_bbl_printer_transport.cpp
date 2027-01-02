@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <slic3r/Utils/bambu_networking.hpp>
@@ -146,6 +147,128 @@ public:
     bool prepare(const PrinterTransportContext&, const std::string&, const std::string&) override { return false; }
     void upload(const PrinterUploadProgress&, PrinterUploadDone) override {}
     void cancel() override {}
+};
+
+PrinterModelArchiveRequest model_archive_request(std::uint64_t size = 0)
+{
+    PrinterModelArchiveRequest request;
+    request.dev_id = "dev";
+    request.root   = PrinterFileRoot::GCodes;
+    request.file   = PrinterFileIdentifier{"Vase.gcode.3mf", PrinterFileIdentifierKind::Path};
+    request.size   = size;
+    return request;
+}
+
+struct ModelArchiveCompletion
+{
+    int         calls  = 0;
+    int         result = 0;
+    std::string archive;
+
+    PrinterFileModelArchiveFn callback()
+    {
+        return [this](int value_result, std::string value_archive) {
+            ++calls;
+            result  = value_result;
+            archive = std::move(value_archive);
+        };
+    }
+};
+
+struct ModelArchiveProvider
+{
+    int                      metadata_calls = 0;
+    int                      archive_calls  = 0;
+    int                      read_calls     = 0;
+    std::string              metadata_path;
+    std::string              archive_path;
+    PrinterFileRoot          read_root = PrinterFileRoot::GCodes;
+    PrinterFileIdentifier    read_file;
+    std::uint64_t            read_size = 0;
+    std::vector<std::string> received_thumbnails;
+    std::vector<std::uint64_t> chunk_offsets;
+
+    int                 metadata_return = 0;
+    bool                metadata_invoke = true;
+    int                 metadata_result = 0;
+    PrinterFileMetadata metadata{};
+
+    int         archive_return = 0;
+    bool        archive_invoke = true;
+    int         archive_result = 0;
+    std::string archive_bytes;
+
+    int                                                   read_return = 0;
+    bool                                                  read_invoke = true;
+    int                                                   read_result = 0;
+    std::vector<std::string>                              read_chunks;
+    std::function<int(PrinterFileChunkFn, PrinterFileReadFn)> read_custom;
+
+    std::function<void()> pending_metadata;
+    std::function<void()> pending_archive;
+    std::function<void()> pending_read;
+
+    BBLModelArchivePrimitives primitives()
+    {
+        BBLModelArchivePrimitives p;
+        p.metadata = [this](const std::string& path, PrinterFileMetadataFn callback) {
+            ++metadata_calls;
+            metadata_path = path;
+            auto invoke   = [this, callback = std::move(callback)]() mutable {
+                if (callback)
+                    callback(metadata_result, metadata);
+            };
+            if (metadata_invoke)
+                invoke();
+            else
+                pending_metadata = std::move(invoke);
+            return metadata_return;
+        };
+        p.archive = [this](const std::string& path, const std::vector<std::string>& plate_thumbnails,
+                           PrinterFileModelArchiveFn callback) {
+            ++archive_calls;
+            archive_path        = path;
+            received_thumbnails = plate_thumbnails;
+            auto invoke         = [this, callback = std::move(callback)]() mutable {
+                if (callback)
+                    callback(archive_result, archive_bytes);
+            };
+            if (archive_invoke)
+                invoke();
+            else
+                pending_archive = std::move(invoke);
+            return archive_return;
+        };
+        p.read = [this](PrinterFileRoot root, const PrinterFileIdentifier& file, std::uint64_t size,
+                        PrinterFileChunkFn chunk, PrinterFileReadFn read_done) {
+            ++read_calls;
+            read_root = root;
+            read_file = file;
+            read_size = size;
+            if (read_custom)
+                return read_custom(std::move(chunk), std::move(read_done));
+            bool          accepted = true;
+            std::uint64_t offset   = 0;
+            for (const std::string& part : read_chunks) {
+                chunk_offsets.push_back(offset);
+                if (chunk)
+                    accepted = chunk(offset, part);
+                if (!accepted)
+                    break;
+                offset += static_cast<std::uint64_t>(part.size());
+            }
+            auto invoke = [this, read_done = std::move(read_done), accepted]() mutable {
+                if (read_done)
+                    read_done(accepted ? read_result : BAMBU_NETWORK_ERR_CANCELED);
+            };
+            if (read_invoke)
+                invoke();
+            else
+                pending_read = std::move(invoke);
+            return read_return;
+        };
+        return p;
+    }
 };
 
 } // namespace
@@ -539,6 +662,52 @@ TEST_CASE("Bambu storage discovery rejects unusable requests without calling bac
     CHECK_FALSE(called);
 }
 
+TEST_CASE("Bambu upload storage discovery reports a LAN failure as a send-job fallback and a remote failure as stop",
+          "[BBLPrinterTransport]")
+{
+    nlohmann::json print = base_print();
+    print["support_brtc"] = true;
+    auto transport = seeded_transport("dev", print);
+    auto life      = std::make_shared<int>(0);
+
+    SECTION("LAN discovery failure")
+    {
+        auto session = create_bbl_printer_upload_session(transport, life);
+        REQUIRE(session != nullptr);
+        bool                      called = false;
+        PrinterUploadStorageList  result;
+        const bool                dispatched = session->discover_storages(
+            context_for("dev", true, "192.168.1.9"),
+            [&](PrinterUploadStorageList value) {
+                called = true;
+                result = std::move(value);
+            });
+        CHECK(dispatched);
+        CHECK(called);
+        CHECK(result.error != 0);
+        CHECK(result.failure_action == PrinterUploadFailureAction::UseSendJob);
+        session->cancel();
+    }
+    SECTION("remote discovery failure")
+    {
+        auto session = create_bbl_printer_upload_session(transport, life);
+        REQUIRE(session != nullptr);
+        bool                     called = false;
+        PrinterUploadStorageList result;
+        const bool               dispatched = session->discover_storages(
+            context_for("dev", false, ""),
+            [&](PrinterUploadStorageList value) {
+                called = true;
+                result = std::move(value);
+            });
+        CHECK(dispatched);
+        CHECK(called);
+        CHECK(result.error != 0);
+        CHECK(result.failure_action == PrinterUploadFailureAction::Stop);
+        session->cancel();
+    }
+}
+
 TEST_CASE("Bambu upload storage lists classify aliases and preserve wire order", "[BBLPrinterTransport]")
 {
     std::vector<PrinterUploadStorage> storages;
@@ -593,35 +762,443 @@ TEST_CASE("Bambu upload storage resolves its default and rejects absent explicit
     CHECK_FALSE(resolve_bbl_upload_storage("missing", discovered, resolved));
 }
 
-TEST_CASE("Internal-storage print preference and native parameter adapter follow the config", "[BBLPrinterTransport]")
+TEST_CASE("Bambu internal-storage print preference follows only the literal configuration values", "[BBLPrinterTransport]")
 {
-    CHECK_FALSE(internal_storage_print_enabled(nullptr));
+    BBLPrinterAgent agent;
+    CHECK_FALSE(agent.allows_internal_storage_print("dev", nullptr));
 
     AppConfig config;
-    CHECK_FALSE(internal_storage_print_enabled(&config));
+    CHECK_FALSE(agent.allows_internal_storage_print("dev", &config));
     config.set("disable_emmc_print", std::string{});
-    CHECK_FALSE(internal_storage_print_enabled(&config));
-    config.set("disable_emmc_print", std::string("1"));
-    CHECK_FALSE(internal_storage_print_enabled(&config));
-    config.set("disable_emmc_print", std::string("true"));
-    CHECK_FALSE(internal_storage_print_enabled(&config));
-    config.set("disable_emmc_print", std::string("FALSE"));
-    CHECK_FALSE(internal_storage_print_enabled(&config));
-    config.set("disable_emmc_print", std::string("0"));
-    CHECK(internal_storage_print_enabled(&config));
-    config.set("disable_emmc_print", std::string("false"));
-    CHECK(internal_storage_print_enabled(&config));
+    CHECK_FALSE(agent.allows_internal_storage_print("dev", &config));
 
-    PrintParams enabled_params{};
+    const std::vector<std::pair<std::string, bool>> cases{
+        {"1", false},      {"true", false}, {"TRUE", false}, {"FALSE", false}, {"False", false},
+        {" 0", false},     {"0 ", false},   {"off", false},  {"0", true},      {"false", true},
+    };
+    for (const auto& [value, expected] : cases) {
+        CAPTURE(value);
+        config.set("disable_emmc_print", value);
+        CHECK(agent.allows_internal_storage_print("dev", &config) == expected);
+    }
+
+    const BBLPrinterAgent& const_agent = agent;
+    PrintParams            enabled_params{};
     CHECK_FALSE(enabled_params.try_emmc_print);
-    apply_internal_storage_print(enabled_params, true);
+    const_agent.apply_internal_storage_print(enabled_params, true);
     CHECK(enabled_params.try_emmc_print);
     CHECK(BBLNetworkPlugin::as_0203(enabled_params).try_emmc_print);
 
     PrintParams disabled_params{};
-    apply_internal_storage_print(disabled_params, false);
+    disabled_params.try_emmc_print = true;
+    const_agent.apply_internal_storage_print(disabled_params, false);
     CHECK_FALSE(disabled_params.try_emmc_print);
     CHECK_FALSE(BBLNetworkPlugin::as_0203(disabled_params).try_emmc_print);
+}
+
+TEST_CASE("Printer storage action defaults allow model downloads while Bambu advertises its storage actions", "[BBLPrinterTransport]")
+{
+    const PrinterStorageActions defaults;
+    CHECK(defaults.stored_print == StoredPrintMode::NoPrint);
+    CHECK_FALSE(defaults.print_history);
+    CHECK_FALSE(defaults.timelapse_space);
+    CHECK(defaults.allow_model_download);
+    CHECK_FALSE(defaults.allow_all_listed_models);
+    CHECK(defaults.internal_storage_selector.empty());
+    CHECK(defaults.placeholder_asset.empty());
+
+    BBLPrinterAgent            agent;
+    const PrinterStorageActions actions = agent.storage_actions("dev");
+    CHECK(actions.stored_print == StoredPrintMode::ModelArchive);
+    CHECK_FALSE(actions.print_history);
+    CHECK(actions.timelapse_space);
+    CHECK_FALSE(actions.allow_model_download);
+    CHECK(actions.allow_all_listed_models);
+    CHECK(actions.internal_storage_selector == "internal");
+    CHECK(actions.placeholder_asset == "printer_file");
+}
+
+TEST_CASE("Bambu model archive metadata supplies plate thumbnail keys to the lightweight archive", "[BBLPrinterTransport]")
+{
+    ModelArchiveProvider provider;
+    provider.metadata.plate_thumbnails = {"Metadata/plate_1.png", "Metadata/plate_2.png"};
+    provider.archive_bytes             = "zip archive";
+    ModelArchiveCompletion           completion;
+    const PrinterModelArchiveRequest request = model_archive_request(11);
+
+    const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(request, {}, completion.callback(), provider.primitives());
+
+    CHECK(sent == 0);
+    CHECK(completion.calls == 1);
+    CHECK(completion.result == 0);
+    CHECK(completion.archive == "zip archive");
+    CHECK(provider.metadata_calls == 1);
+    CHECK(provider.archive_calls == 1);
+    CHECK(provider.read_calls == 0);
+    CHECK(provider.metadata_path == request.file.value);
+    CHECK(provider.archive_path == request.file.value);
+    CHECK(provider.received_thumbnails == std::vector<std::string>{"Metadata/plate_1.png", "Metadata/plate_2.png"});
+}
+
+TEST_CASE("Bambu model archive metadata failure still fetches the archive without plate thumbnails", "[BBLPrinterTransport]")
+{
+    SECTION("a callback failure")
+    {
+        ModelArchiveProvider provider;
+        provider.metadata_result = ORCA_NETWORK_ERR_REQUEST_FAILED;
+        provider.archive_bytes   = "zip archive";
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(11), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "zip archive");
+        CHECK(provider.metadata_calls == 1);
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.received_thumbnails.empty());
+        CHECK(provider.read_calls == 0);
+    }
+    SECTION("a synchronous return failure")
+    {
+        ModelArchiveProvider provider;
+        provider.metadata_invoke = false;
+        provider.metadata_return = ORCA_NETWORK_ERR_REQUEST_FAILED;
+        provider.archive_bytes   = "zip archive";
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(11), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "zip archive");
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.received_thumbnails.empty());
+        CHECK(provider.read_calls == 0);
+    }
+}
+
+TEST_CASE("Bambu model archive accepts an asynchronous lightweight archive callback", "[BBLPrinterTransport]")
+{
+    ModelArchiveProvider provider;
+    provider.metadata.plate_thumbnails = {"Metadata/plate_1.png"};
+    provider.archive_invoke            = false;
+    provider.archive_bytes             = "late archive";
+    ModelArchiveCompletion completion;
+    const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+        model_archive_request(11), {}, completion.callback(), provider.primitives());
+    CHECK(sent == 0);
+    CHECK(completion.calls == 0);
+    REQUIRE(static_cast<bool>(provider.pending_archive));
+    provider.pending_archive();
+    CHECK(completion.calls == 1);
+    CHECK(completion.result == 0);
+    CHECK(completion.archive == "late archive");
+    CHECK(provider.read_calls == 0);
+}
+
+TEST_CASE("Bambu model archive falls back to a full read only when the archive is unsupported", "[BBLPrinterTransport]")
+{
+    SECTION("an asynchronous unsupported callback")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_invoke = false;
+        provider.archive_return = 0;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.read_chunks    = {"hello ", "world"};
+        ModelArchiveCompletion           completion;
+        const PrinterModelArchiveRequest request = model_archive_request(11);
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(request, {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(completion.calls == 0);
+        REQUIRE(static_cast<bool>(provider.pending_archive));
+        provider.pending_archive();
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "hello world");
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.read_calls == 1);
+        CHECK(provider.chunk_offsets == std::vector<std::uint64_t>{0, 6});
+        CHECK(provider.read_root == request.root);
+        CHECK(provider.read_file.value == request.file.value);
+        CHECK(provider.read_size == request.size);
+    }
+    SECTION("a synchronous unsupported return without a callback")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_invoke = false;
+        provider.archive_return = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.read_chunks    = {"whole file"};
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(10), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "whole file");
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.read_calls == 1);
+    }
+    SECTION("a callback followed by a failure return is not repeated")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.archive_return = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
+        provider.read_chunks    = {"whole file"};
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(10), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "whole file");
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.read_calls == 1);
+    }
+}
+
+TEST_CASE("Bambu model archive does not fall back for an ordinary archive failure", "[BBLPrinterTransport]")
+{
+    ModelArchiveProvider provider;
+    provider.archive_invoke = false;
+    provider.archive_return = ORCA_NETWORK_ERR_REQUEST_FAILED;
+    ModelArchiveCompletion completion;
+    const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+        model_archive_request(10), {}, completion.callback(), provider.primitives());
+    CHECK(sent == ORCA_NETWORK_ERR_REQUEST_FAILED);
+    CHECK(completion.calls == 1);
+    CHECK(completion.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
+    CHECK(completion.archive.empty());
+    CHECK(provider.read_calls == 0);
+}
+
+TEST_CASE("Bambu model archive preserves update-required errors at every stage", "[BBLPrinterTransport]")
+{
+    SECTION("metadata")
+    {
+        ModelArchiveProvider provider;
+        provider.metadata_result = ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED;
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(10), {}, completion.callback(), provider.primitives());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.archive_calls == 0);
+        CHECK(provider.read_calls == 0);
+    }
+    SECTION("lightweight archive")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED;
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(10), {}, completion.callback(), provider.primitives());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.read_calls == 0);
+    }
+    SECTION("full read")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.read_chunks    = {"abcd"};
+        provider.read_result    = ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED;
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(4), {}, completion.callback(), provider.primitives());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.read_calls == 1);
+    }
+}
+
+TEST_CASE("Bambu model archive stops at cancellation before every stage", "[BBLPrinterTransport]")
+{
+    SECTION("before metadata")
+    {
+        ModelArchiveProvider provider;
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(10), [] { return true; }, completion.callback(), provider.primitives());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.metadata_calls == 0);
+        CHECK(provider.archive_calls == 0);
+        CHECK(provider.read_calls == 0);
+    }
+    SECTION("after metadata")
+    {
+        ModelArchiveProvider        provider;
+        provider.metadata.plate_thumbnails = {"Metadata/plate_1.png"};
+        BBLModelArchivePrimitives   primitives = provider.primitives();
+        bool                        cancelled  = false;
+        primitives.metadata = [&](const std::string& path, PrinterFileMetadataFn callback) {
+            ++provider.metadata_calls;
+            provider.metadata_path = path;
+            cancelled              = true;
+            callback(0, provider.metadata);
+            return 0;
+        };
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(10), [&cancelled] { return cancelled; }, completion.callback(), std::move(primitives));
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.archive_calls == 0);
+        CHECK(provider.read_calls == 0);
+    }
+    SECTION("after lightweight archive")
+    {
+        ModelArchiveProvider      provider;
+        provider.archive_bytes    = "late archive";
+        BBLModelArchivePrimitives primitives = provider.primitives();
+        bool                      cancelled  = false;
+        primitives.archive = [&](const std::string& path, const std::vector<std::string>& thumbnails,
+                                 PrinterFileModelArchiveFn callback) {
+            ++provider.archive_calls;
+            provider.archive_path        = path;
+            provider.received_thumbnails = thumbnails;
+            cancelled                    = true;
+            callback(0, provider.archive_bytes);
+            return 0;
+        };
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(13), [&cancelled] { return cancelled; }, completion.callback(), std::move(primitives));
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.read_calls == 0);
+    }
+    SECTION("during the full read")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        bool cancelled          = false;
+        bool first_accepted     = false;
+        bool second_accepted    = true;
+        provider.read_custom = [&](PrinterFileChunkFn chunk, PrinterFileReadFn read_done) {
+            first_accepted  = chunk(0, "ab");
+            cancelled       = true;
+            second_accepted = chunk(2, "cd");
+            read_done(BAMBU_NETWORK_ERR_CANCELED);
+            return 0;
+        };
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(4), [&cancelled] { return cancelled; }, completion.callback(), provider.primitives());
+        CHECK(first_accepted);
+        CHECK_FALSE(second_accepted);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(completion.archive.empty());
+        CHECK(provider.read_calls == 1);
+    }
+}
+
+TEST_CASE("Bambu model archive full read validates contiguous offsets and final byte count", "[BBLPrinterTransport]")
+{
+    SECTION("a gap in offsets is rejected")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        std::vector<char> accepted;
+        provider.read_custom = [&](PrinterFileChunkFn chunk, PrinterFileReadFn read_done) {
+            accepted.push_back(chunk(0, "ab") ? 1 : 0);
+            accepted.push_back(chunk(3, "cd") ? 1 : 0);
+            read_done(BAMBU_NETWORK_ERR_CANCELED);
+            return 0;
+        };
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(4), {}, completion.callback(), provider.primitives());
+        REQUIRE(accepted.size() == 2u);
+        CHECK(accepted[0]);
+        CHECK_FALSE(accepted[1]);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(completion.archive.empty());
+    }
+    SECTION("a short final byte count is rejected")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.read_chunks    = {"abc"};
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(5), {}, completion.callback(), provider.primitives());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(completion.archive.empty());
+    }
+    SECTION("more bytes than the listed size are rejected")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.read_chunks    = {"abc", "d"};
+        ModelArchiveCompletion completion;
+        (void) BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(3), {}, completion.callback(), provider.primitives());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(completion.archive.empty());
+    }
+}
+
+TEST_CASE("Bambu model archive tolerates a provider that calls back and also returns failure", "[BBLPrinterTransport]")
+{
+    SECTION("metadata")
+    {
+        ModelArchiveProvider provider;
+        provider.metadata_return = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
+        provider.archive_bytes   = "zip";
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(3), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(provider.metadata_calls == 1);
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.received_thumbnails.empty());
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "zip");
+    }
+    SECTION("lightweight archive")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_return = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
+        provider.archive_bytes  = "zip";
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(3), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(provider.archive_calls == 1);
+        CHECK(provider.read_calls == 0);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "zip");
+    }
+    SECTION("full read")
+    {
+        ModelArchiveProvider provider;
+        provider.archive_result = ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+        provider.read_chunks    = {"abc"};
+        provider.read_return    = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
+        ModelArchiveCompletion completion;
+        const int sent = BBLPrinterAgent::fetch_printer_model_archive_sequence(
+            model_archive_request(3), {}, completion.callback(), provider.primitives());
+        CHECK(sent == 0);
+        CHECK(provider.read_calls == 1);
+        CHECK(completion.calls == 1);
+        CHECK(completion.result == 0);
+        CHECK(completion.archive == "abc");
+    }
 }
 
 TEST_CASE("A Bambu agent returns an upload session only when upload is supported", "[BBLPrinterTransport]")
@@ -741,8 +1318,13 @@ TEST_CASE("Bambu agent file operations accept storage and identifier forms and r
     int archive_calls = 0;
     int archive_result = 0;
     std::string archive = "kept";
+    PrinterModelArchiveRequest archive_request;
+    archive_request.dev_id = "dev";
+    archive_request.root   = PrinterFileRoot::GCodes;
+    archive_request.file   = PrinterFileIdentifier{"Vase.gcode.3mf", PrinterFileIdentifierKind::Path};
+    archive_request.size   = 10;
     const int archive_sent = agent.fetch_printer_model_archive(
-        "dev", "Vase.gcode.3mf", {"Metadata/plate_1.png"},
+        archive_request, {},
         [&](int result, std::string bytes) {
             ++archive_calls;
             archive_result = result;
@@ -754,7 +1336,7 @@ TEST_CASE("Bambu agent file operations accept storage and identifier forms and r
     CHECK(archive.empty());
 
     archive_calls = 0;
-    CHECK(agent.fetch_printer_model_archive("", "Vase.gcode.3mf", {}, [&](int result, std::string bytes) {
+    CHECK(agent.fetch_printer_model_archive(PrinterModelArchiveRequest{}, {}, [&](int result, std::string bytes) {
         ++archive_calls;
         archive_result = result;
         archive       = std::move(bytes);
@@ -796,11 +1378,12 @@ TEST_CASE("A Bambu agent reports native file capabilities and model archive acti
 
     const PrinterStorageActions actions = agent.storage_actions("dev");
     CHECK(actions.stored_print == StoredPrintMode::ModelArchive);
-    CHECK(actions.effective_stored_print() == StoredPrintMode::ModelArchive);
     CHECK(actions.timelapse_space);
-    CHECK_FALSE(actions.start_stored_file);
     CHECK_FALSE(actions.print_history);
-    CHECK_FALSE(actions.model_download);
+    CHECK_FALSE(actions.allow_model_download);
+    CHECK(actions.allow_all_listed_models);
+    CHECK(actions.internal_storage_selector == "internal");
+    CHECK(actions.placeholder_asset == "printer_file");
 
     PrinterFileChange change;
     int calls = 0;
@@ -830,7 +1413,7 @@ TEST_CASE("A Bambu agent reports native file capabilities and model archive acti
     print["ipcam"] = {{"file", {{"model_download", "enabled"}}}};
     agent.set_device_identity("dev", "C12");
     REQUIRE(agent.ingest_opcp("dev", "lan", nlohmann::json{{"print", print}}.dump()).accepted);
-    CHECK(agent.storage_actions("dev").model_download);
+    CHECK(agent.storage_actions("dev").allow_model_download);
 }
 
 TEST_CASE("A Bambu agent reports a disabled file connection while the printer is not ready", "[BBLPrinterTransport]")

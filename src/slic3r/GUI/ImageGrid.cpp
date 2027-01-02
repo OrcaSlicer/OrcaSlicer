@@ -1,5 +1,6 @@
 #include "ImageGrid.h"
 #include "Printer/PrinterFileSystem.h"
+#include "Printer/PrinterStorageTypes.hpp"
 #include "wxExtensions.hpp"
 #include "Widgets/Label.hpp"
 #include "I18N.hpp"
@@ -21,7 +22,6 @@
 #include <wx/arrstr.h>
 #include <wx/dcgraph.h>
 
-#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
@@ -58,13 +58,11 @@ static constexpr wchar_t const *TIME_FORMATS[] = {_T("%Y-%m-%d"), _T("%Y-%m"), _
 
 static wxString card_date(time_t time, int group_mode) { return wxDateTime(time).Format(_L(TIME_FORMATS[group_mode])); }
 
-// Whether a model card offers Print: the storage must support printing stored files, the file must
-// be printable, and a stored-path project needs file metadata to read its plates.
+// Whether a model card offers Print: the storage must support printing stored files and the file's
+// print plan must produce an action for its mode.
 static bool model_print_allowed(const PrinterFileSystem &fs, const PrinterFileSystem::File &file, bool show_print)
 {
-    if (!show_print || !fs.IsPrintable(file))
-        return false;
-    return !boost::algorithm::iends_with(file.path, ".gcode.3mf") || fs.GetCapabilities().metadata;
+    return show_print && fs.PrintPlan(file).mode != StoredPrintMode::NoPrint;
 }
 
 ImageGrid::ImageGrid(wxWindow * parent)
@@ -163,6 +161,8 @@ void Slic3r::GUI::ImageGrid::DoActionOnSelection(int action) { DoAction(-1, acti
 
 void Slic3r::GUI::ImageGrid::ShowDownload(bool show)
 {
+    if (m_show_download == show)
+        return;
     m_show_download = show;
     Refresh();
 }

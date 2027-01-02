@@ -1,5 +1,4 @@
 #include "PrintJob.hpp"
-#include "IPrinterAgent.hpp"
 #include "PrinterAgentErrors.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "libslic3r/Model.hpp"
@@ -16,8 +15,8 @@
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
 
 #include "slic3r/Utils/OrcaCloudPrintError.hpp"
-#include "NetworkAgent.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/PrinterTransport.hpp"
 #include <optional>
@@ -44,7 +43,6 @@
 #include <boost/nowide/convert.hpp>
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include <wx/event.h>
-#include <wx/app.h>
 #include "libslic3r/AppConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -176,6 +174,49 @@ PrintJob::PrintJob(std::string dev_id)
     m_print_job_completed_id = m_plater->get_print_finished_event();
 }
 
+void PrintJob::set_print_target(PrintTargetSnapshot target)
+{
+    internal_print_enabled = target.internal_print_enabled;
+    m_print_target = std::move(target);
+    m_print_target_valid = false;
+}
+
+bool print_job_target_matches(const PrintTargetSnapshot& target, const MachineObject* current,
+                              const std::shared_ptr<IPrinterAgent>& live_agent)
+{
+    if (!current || !target.owner || target.owner_agent_id.empty() || target.context.dev_id.empty())
+        return false;
+    if (live_agent != target.owner || target.context.agent != target.owner ||
+        target.owner->get_agent_info().id != target.owner_agent_id)
+        return false;
+    if (current->get_dev_id() != target.context.dev_id)
+        return false;
+    if (current->connection_generation() != target.connection_generation)
+        return false;
+    if (current->effective_printer_agent_id() != target.owner_agent_id)
+        return false;
+    const PrinterTransportContext current_context = current->make_transport_context();
+    if (current_context.agent != target.owner)
+        return false;
+    return true;
+}
+
+bool print_job_target_is_current(const PrintTargetSnapshot& target, DeviceManager* devices)
+{
+    if (!devices || !target.owner || target.context.dev_id.empty())
+        return false;
+    NetworkAgent* network = devices->get_agent();
+    return print_job_target_matches(target, devices->get_selected_machine(),
+                                    network ? network->get_printer_agent() : nullptr);
+}
+
+PrintParams make_print_job_print_params(const IPrinterAgent& agent, bool internal_print_enabled) noexcept
+{
+    PrintParams params{};
+    agent.apply_internal_storage_print(params, internal_print_enabled);
+    return params;
+}
+
 std::function<bool()> prepare_print_job_internal_upload_probe(
     const PrinterTransportContext& context, const std::string& dev_id, const std::string& dev_ip,
     const std::string& connection_type, const std::string& print_type, bool internal_print_enabled)
@@ -212,15 +253,20 @@ void PrintJob::prepare()
 {
     if (job_data.is_from_plater)
         m_plater->get_print_job_data(&job_data);
-    PrinterTransportContext probe_context;
-    if (internal_print_enabled) {
-        if (DeviceManager* dev = wxGetApp().getDeviceManager()) {
-            if (MachineObject* obj = dev->get_my_machine(m_dev_id))
-                probe_context = obj->make_transport_context();
-        }
+    m_print_target_valid = false;
+    m_internal_upload_probe = {};
+    if (!m_print_target || m_print_target->context.dev_id != m_dev_id ||
+        !print_job_target_is_current(*m_print_target, wxGetApp().getDeviceManager())) {
+        BOOST_LOG_TRIVIAL(warning) << "print_job: print target changed before send, aborting dev_id=" << m_dev_id;
+        m_job_finished = true;
+        m_target_changed = true;
+        return;
     }
+    const PrintTargetSnapshot& target = *m_print_target;
+    internal_print_enabled = target.internal_print_enabled;
+    m_print_target_valid = true;
     m_internal_upload_probe = prepare_print_job_internal_upload_probe(
-        probe_context, m_dev_id, m_dev_ip, connection_type, m_print_type, internal_print_enabled);
+        target.context, m_dev_id, m_dev_ip, connection_type, m_print_type, target.internal_print_enabled);
     std::string temp_file = Slic3r::resources_dir() + "/check_access_code.txt";
     auto check_access_code_path = temp_file.c_str();
     BOOST_LOG_TRIVIAL(trace) << "sned_job: check_access_code_path = " << check_access_code_path;
@@ -304,8 +350,6 @@ void PrintJob::process(Ctl &ctl)
     /* display info */
     std::string msg;
     int curr_percent = 10;
-    NetworkAgent* m_agent = wxGetApp().getAgent();
-    AppConfig* config = wxGetApp().app_config;
 
     if (this->connection_type == "lan") {
         msg = _u8L("Sending print job over LAN");
@@ -316,6 +360,47 @@ void PrintJob::process(Ctl &ctl)
 
     ctl.update_status(0, msg);
     ctl.call_on_main_thread([this] { prepare(); }).wait();
+    if (!m_print_target_valid || !m_print_target || !m_print_target->owner) {
+        BOOST_LOG_TRIVIAL(warning) << "print_job: no current print target, aborting dev_id=" << m_dev_id;
+        m_job_finished = true;
+        if (!ctl.was_canceled()) {
+            m_target_changed = true;
+            const std::string error = _u8L("Reconnecting the printer, the operation cannot be completed immediately, please try again later.");
+            ctl.call_on_main_thread([this, error] {
+                if (m_is_calibration_task)
+                    m_plater->update_calibration_print_error_info(m_calibration_job_target_id, BAMBU_NETWORK_ERR_CONNECT_FAILED, error, "");
+                else
+                    m_plater->update_print_error_info(BAMBU_NETWORK_ERR_CONNECT_FAILED, error, "");
+            }).wait();
+            if (m_is_calibration_task)
+                ctl.show_error_info(error, BAMBU_NETWORK_ERR_CONNECT_FAILED, error, "");
+        }
+        return;
+    }
+    const std::shared_ptr<IPrinterAgent> agent = m_print_target->owner;
+    const auto target_current = [this, &ctl]() {
+        bool current = false;
+        ctl.call_on_main_thread([this, &current] {
+            current = m_print_target && m_print_target->context.dev_id == m_dev_id &&
+                      print_job_target_is_current(*m_print_target, wxGetApp().getDeviceManager());
+        }).wait();
+        return current;
+    };
+    const auto reject_target = [this, &ctl]() {
+        if (ctl.was_canceled())
+            return;
+        m_target_changed = true;
+        m_job_finished = true;
+        const std::string error = _u8L("Reconnecting the printer, the operation cannot be completed immediately, please try again later.");
+        ctl.call_on_main_thread([this, error] {
+            if (m_is_calibration_task)
+                m_plater->update_calibration_print_error_info(m_calibration_job_target_id, BAMBU_NETWORK_ERR_CONNECT_FAILED, error, "");
+            else
+                m_plater->update_print_error_info(BAMBU_NETWORK_ERR_CONNECT_FAILED, error, "");
+        }).wait();
+        if (m_is_calibration_task)
+            ctl.show_error_info(error, BAMBU_NETWORK_ERR_CONNECT_FAILED, error, "");
+    };
 
     int result = -1;
     std::string http_body;
@@ -377,33 +462,33 @@ void PrintJob::process(Ctl &ctl)
         this->task_bed_type = bed_type_to_gcode_string(plate_data.is_valid ? plate_data.bed_type : curr_plate->get_bed_type(true));
     }
 
-    PrintParams params;
-    // The access-code verification below uses the ordinary upload path; the captured
-    // internal-storage setting is applied only to the real job's populated parameters.
-    apply_internal_storage_print(params, false);
-
-    // local print access
-    params.dev_ip = m_dev_ip;
-    params.use_ssl_for_ftp  = m_local_use_ssl_for_ftp;
-    params.use_ssl_for_mqtt  = m_local_use_ssl;
-    params.username = m_agent->default_lan_username();
-    params.password = m_access_code;
-
     // check access code and ip address. Agents that upload over HTTP validate the
     // credentials on the real transfer, so the dummy "verify_job" upload would only
-    // leave a stray file on the printer.
-    if (this->connection_type == "lan" && m_print_type == "from_normal" && m_agent->requires_upload_check()) {
+    // leave a stray file on the printer. Verification parameters are value-initialized
+    // and keep internal-storage printing disabled; the captured setting applies only to
+    // the real job below.
+    if (this->connection_type == "lan" && m_print_type == "from_normal" && agent->requires_upload_check()) {
+        PrintParams verify_params = make_print_job_print_params(*agent, false);
+        verify_params.dev_id          = m_dev_id;
+        verify_params.project_name    = "verify_job";
+        verify_params.filename        = job_data._temp_path.string();
+        verify_params.connection_type = this->connection_type;
+        verify_params.dev_ip          = m_dev_ip;
+        verify_params.use_ssl_for_ftp = m_local_use_ssl_for_ftp;
+        verify_params.use_ssl_for_mqtt = m_local_use_ssl;
+        verify_params.username        = agent->default_lan_username();
+        verify_params.password        = m_access_code;
+
         bool alternate_ok = false;
         if (internal_print_enabled)
             alternate_ok = consume_internal_upload_probe(m_internal_upload_probe);
-        {
-            params.dev_id = m_dev_id;
-            params.project_name = "verify_job";
-            params.filename = job_data._temp_path.string();
-            params.connection_type = this->connection_type;
-
-            result = m_agent->start_send_gcode_to_sdcard(params, nullptr, nullptr, nullptr);
+        result = agent->start_send_gcode_to_sdcard(verify_params, nullptr, nullptr, nullptr);
+        if (!target_current()) {
+            reject_target();
+            return;
         }
+        if (ctl.was_canceled())
+            return;
         const bool ftp_ok = result == 0;
         if (!finish_lan_upload_preflight(alternate_ok, result, m_enter_ip_address_fun_fail)) {
             BOOST_LOG_TRIVIAL(error) << "LAN connection verification failed:"
@@ -414,10 +499,15 @@ void PrintJob::process(Ctl &ctl)
             m_job_finished = true;
             return;
         }
-
-        params.project_name = "";
-        params.filename = "";
     }
+
+    PrintParams params{};
+    // local print access
+    params.dev_ip = m_dev_ip;
+    params.use_ssl_for_ftp  = m_local_use_ssl_for_ftp;
+    params.use_ssl_for_mqtt  = m_local_use_ssl;
+    params.username = agent->default_lan_username();
+    params.password = m_access_code;
 
     params.dev_id               = m_dev_id;
     params.ftp_folder           = m_ftp_folder;
@@ -445,13 +535,18 @@ void PrintJob::process(Ctl &ctl)
     params.extruder_cali_manual_mode = this->extruder_cali_manual_mode;
     params.task_ext_change_assist = this->task_ext_change_assist;
     // The GUI-thread eligibility already folds in the agent's preference; keep that captured value
-    // authoritative for the worker and hand it to the provider's parameter adapter.
-    apply_internal_storage_print(params, this->internal_print_enabled);
+    // authoritative for the worker and hand it to the captured owner's parameter adapter.
+    agent->apply_internal_storage_print(params, this->internal_print_enabled);
 
     if (m_print_type == "from_sdcard_view") {
         params.dst_file = m_dst_path;
     }
 
+    bool lan_mode_only = false;
+    bool calibration_finished_event = false;
+    ctl.call_on_main_thread([this, &params, &lan_mode_only, &calibration_finished_event] {
+    lan_mode_only = wxGetApp().app_config->get("lan_mode_only") == "1";
+    calibration_finished_event = m_print_job_completed_id == m_plater->get_send_calibration_finished_event();
     if (wxGetApp().model().model_info && wxGetApp().model().model_info.get()) {
         ModelInfo* model_info = wxGetApp().model().model_info.get();
         auto origin_profile_id = model_info->metadata_items.find(BBL_DESIGNER_PROFILE_ID_TAG);
@@ -531,6 +626,7 @@ void PrintJob::process(Ctl &ctl)
             params.stl_design_id = stl_design_id;
         }
     }
+    }).wait();
 
     if (params.preset_name.empty() && m_print_type == "from_normal") { params.preset_name = wxString::Format("%s_plate_%d", transport_project_name, curr_plate_idx).ToStdString(); }
     if (params.project_name.empty()) {params.project_name = transport_project_name;}
@@ -562,9 +658,8 @@ void PrintJob::process(Ctl &ctl)
     OrcaCloudPrintError::Payload cloud_error;
     wxString                     cloud_error_text;
 
-    DeviceManager* dev = wxGetApp().getDeviceManager();
-    MachineObject* obj = dev->get_selected_machine();
-    const bool     through_orca_cloud = obj != nullptr && obj->printer_agent_id == ORCA_PRINTER_AGENT_ID && this->connection_type != "lan";
+    const bool through_orca_cloud =
+        m_print_target->owner_agent_id == ORCA_PRINTER_AGENT_ID && this->connection_type != "lan";
 
     // Errors arrive on a network callback thread; marshal the UI update and, for calibration jobs,
     // route it to the originating wizard token instead of the current tab selection.
@@ -587,6 +682,7 @@ void PrintJob::process(Ctl &ctl)
 
     auto update_fn = [this, &ctl, &report_error,
         through_orca_cloud,
+        calibration_finished_event,
         &is_try_lan_mode,
         &is_try_lan_mode_failed,
         &error_info_reported,
@@ -654,7 +750,7 @@ void PrintJob::process(Ctl &ctl)
                                 msg = _u8L("Successfully sent.");
                             } else {
                                 msg = format(_u8L("Successfully sent. Will automatically jump to the device page in %ss"), info);
-                                if (m_is_calibration_task || m_print_job_completed_id == wxGetApp().plater()->get_send_calibration_finished_event()) {
+                                if (m_is_calibration_task || calibration_finished_event) {
                                     msg = format(_u8L("Successfully sent. Will automatically jump to the next page in %ss"), info);
                                 }
                             }
@@ -703,12 +799,8 @@ void PrintJob::process(Ctl &ctl)
         };
 
 
-    auto wait_fn = [&ctl, &obj](int state, std::string job_info) {
+    auto wait_fn = [this, &ctl](int state, std::string job_info) {
             BOOST_LOG_TRIVIAL(info) << "print_job: get_job_info = " << job_info;
-
-            if (!obj->is_support_wait_sending_finish) {
-                return true;
-            }
 
             std::string curr_job_id;
             json job_info_j;
@@ -723,43 +815,37 @@ void PrintJob::process(Ctl &ctl)
                 ;
             }
 
-            if (obj) {
-                int time_out = 0;
-                while (time_out < PRINT_JOB_SENDING_TIMEOUT) {
-                    BOOST_LOG_TRIVIAL(trace) << "print_job: obj job_id = " << obj->job_id_;
-                    if (!obj->job_id_.empty() && obj->job_id_.compare(curr_job_id) == 0) {
-                        BOOST_LOG_TRIVIAL(info) << "print_job: got job_id = " << obj->job_id_ << ", time_out=" << time_out;
-                        return true;
-                    }
-                    if (obj->is_in_printing_status(obj->print_status)) {
-                        BOOST_LOG_TRIVIAL(info) << "print_job: printer has enter printing status, s = " << obj->print_status;
-                        return true;
-                    }
-                    // Break the wait-for-print-start loop on user cancel.
-                    if (ctl.was_canceled()) {
-                        BOOST_LOG_TRIVIAL(info) << "print_job: user cancel the job " << obj->job_id_;
-                        return true;
-                    }
-                    time_out++;
-                    boost::this_thread::sleep_for(boost::chrono::milliseconds(1000));
-                }
-                //this->update_status(curr_percent, _L("Print task sending times out."));
-                //m_plater->update_print_error_info(BAMBU_NETWORK_ERR_TIMEOUT, wait_sending_finish.ToStdString(), desc_wait_sending_finish.ToStdString());
-                BOOST_LOG_TRIVIAL(info) << "print_job: timeout, cancel the job" << obj->job_id_;
-                /* handle tiemout */
-                //obj->command_task_cancel(curr_job_id);
-                //return false;
-                return true;
+            for (int time_out = 0; time_out < PRINT_JOB_SENDING_TIMEOUT; ++time_out) {
+                bool done = true;
+                ctl.call_on_main_thread([this, &done, &curr_job_id] {
+                    DeviceManager* devices = wxGetApp().getDeviceManager();
+                    if (!m_print_target || !print_job_target_is_current(*m_print_target, devices))
+                        return;
+                    MachineObject* current = devices->get_selected_machine();
+                    done = !current->is_support_wait_sending_finish ||
+                           (!current->job_id_.empty() && current->job_id_ == curr_job_id) ||
+                           MachineObject::is_in_printing_status(current->print_status);
+                }).wait();
+                if (done || ctl.was_canceled())
+                    return true;
+                boost::this_thread::sleep_for(boost::chrono::milliseconds(1000));
             }
-            BOOST_LOG_TRIVIAL(info) << "print_job: obj is null";
+            BOOST_LOG_TRIVIAL(info) << "print_job: timed out waiting for print start";
             return true;
     };
+
+    if (!target_current()) {
+        reject_target();
+        return;
+    }
+    if (ctl.was_canceled())
+        return;
 
     if (m_print_type == "from_sdcard_view") {
         BOOST_LOG_TRIVIAL(info) << "print_job: try to send with cloud, model is sdcard view";
         ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
         mark_lifecycle_started();
-        result = m_agent->start_sdcard_print(params, update_fn, cancel_fn);
+        result = agent->start_sdcard_print(params, update_fn, cancel_fn);
     } else if (params.connection_type != "lan") {
         if (params.dev_ip.empty())
             params.comments = "no_ip";
@@ -772,7 +858,7 @@ void PrintJob::process(Ctl &ctl)
 
 
         //use ftp only
-        if (!wxGetApp().app_config->get("lan_mode_only").empty() && wxGetApp().app_config->get("lan_mode_only") == "1") {
+        if (lan_mode_only) {
 
             if (params.password.empty() || params.dev_ip.empty()) {
                 error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
@@ -783,7 +869,7 @@ void PrintJob::process(Ctl &ctl)
                 ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                 is_try_lan_mode = true;
                 mark_lifecycle_started();
-                result = m_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
+                result = agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
                 if (result < 0) {
                     error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
                     // try to send with cloud
@@ -800,7 +886,7 @@ void PrintJob::process(Ctl &ctl)
                 BOOST_LOG_TRIVIAL(info) << "print_job: try to start local print with record";
                 ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                 mark_lifecycle_started();
-                result = m_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
+                result = agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
                 if (result == 0) {
                     params.comments = "";
                 }
@@ -812,27 +898,33 @@ void PrintJob::process(Ctl &ctl)
                 }
                 if (result < 0) {
                     is_try_lan_mode_failed = true;
+                    if (!target_current()) {
+                        reject_target();
+                        return;
+                    }
+                    if (ctl.was_canceled())
+                        return;
                     // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: try to send with cloud";
                     ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
                     // What the local attempt reported does not describe this one's result.
                     error_info_reported = false;
                     // Started was already emitted before the local attempt.
-                    result = m_agent->start_print(params, update_fn, cancel_fn, wait_fn);
+                    result = agent->start_print(params, update_fn, cancel_fn, wait_fn);
                 }
             }
             else {
                 BOOST_LOG_TRIVIAL(info) << "print_job: send with cloud";
                 ctl.update_status(curr_percent, _u8L("Sending print job through cloud service"));
                 mark_lifecycle_started();
-                result = m_agent->start_print(params, update_fn, cancel_fn, wait_fn);
+                result = agent->start_print(params, update_fn, cancel_fn, wait_fn);
             }
         }
     } else {
         if (this->internal_print_enabled) {
             ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
             mark_lifecycle_started();
-            result = m_agent->start_local_print(params, update_fn, cancel_fn);
+            result = agent->start_local_print(params, update_fn, cancel_fn);
         } else {
             switch(this->sdcard_state) {
                 case DevStorage::SdcardState::NO_SDCARD:
@@ -843,7 +935,7 @@ void PrintJob::process(Ctl &ctl)
                         // means the storage is abnormal but can be used option is enabled
                         ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
                         mark_lifecycle_started();
-                        result = m_agent->start_local_print(params, update_fn, cancel_fn);
+                        result = agent->start_local_print(params, update_fn, cancel_fn);
                         break;
                     }
                     ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending print job to printer."));
@@ -854,7 +946,7 @@ void PrintJob::process(Ctl &ctl)
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
                     mark_lifecycle_started();
-                    result = m_agent->start_local_print(params, update_fn, cancel_fn);
+                    result = agent->start_local_print(params, update_fn, cancel_fn);
                     break;
                 default:
                     ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));
@@ -911,8 +1003,11 @@ void PrintJob::process(Ctl &ctl)
             // and fill the panel on the main thread: both touch GUI state, and the panel
             // reads only what update_print_error_info() stores. The panel formats its
             // code field as a signed int, so the full unsigned code lives in the text.
-            ctl.call_on_main_thread([this, obj, &cloud_error_text, &cloud_error] {
-                cloud_error_text = cloud_print_error_text(obj, cloud_error.code, cloud_error.http_status, cloud_error.name);
+            ctl.call_on_main_thread([this, &cloud_error_text, &cloud_error] {
+                DeviceManager* current_dev = wxGetApp().getDeviceManager();
+                MachineObject* current_obj = m_print_target && print_job_target_is_current(*m_print_target, current_dev)
+                    ? current_dev->get_selected_machine() : nullptr;
+                cloud_error_text = cloud_print_error_text(current_obj, cloud_error.code, cloud_error.http_status, cloud_error.name);
                 m_plater->update_print_error_info(0, cloud_error_text.utf8_string(), "");
             }).wait();
             msg_text = cloud_error_text.utf8_string();
@@ -969,6 +1064,8 @@ void PrintJob::finalize(bool canceled, std::exception_ptr &eptr) {
 
     if (canceled || eptr)
         return;
+    if (m_target_changed && m_target_changed_fun)
+        m_target_changed_fun();
 }
 
 void PrintJob::set_project_name(std::string name)

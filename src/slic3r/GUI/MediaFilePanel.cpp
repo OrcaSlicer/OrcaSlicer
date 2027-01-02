@@ -163,10 +163,7 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
     , m_bmp_failed(this, "media_failed", 0)
     , m_bmp_empty(this, "media_empty", 0)
     , m_print_workflow(this, StoredPrintWorkflowHost{
-          [this]() { return m_files; },
-          [this]() -> const PrinterStorageCapabilities& { return storageCapabilities(); },
-          [this]() { return m_machine_id; },
-          [this](MachineObject* obj) { return obj && m_machine_id == obj->get_dev_id(); }
+          [this]() { return storageTarget(); }
       })
 {
     SetBackgroundColour(0xEEEEEE);
@@ -350,7 +347,7 @@ MediaFilePanel::MediaFilePanel(wxWindow * parent)
             showHistory(false);
         if (m_last_type == type)
             return;
-        m_image_grid->SetFileType(type, m_external ? "" : "internal");
+        m_image_grid->SetFileType(type, storageSelector());
         buttons[m_last_type]->SetValue(!buttons[m_last_type]->GetValue());
         m_last_type = type;
         buttons[m_last_type]->SetValue(!buttons[m_last_type]->GetValue());
@@ -452,18 +449,23 @@ void MediaFilePanel::on_show_hide(wxShowEvent& e)
 void MediaFilePanel::UpdateByObj(MachineObject* obj)
 {
     const std::string machine = obj ? obj->get_dev_id() : std::string();
-    const bool sdcard_exist = obj && obj->GetStorage() &&
-                              obj->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL;
     const auto agent = device_agent(obj);
     const std::uint64_t connection_generation = obj ? obj->connection_generation() : 0;
+    const DevStorage* storage = obj ? obj->GetStorage() : nullptr;
+    const int storage_state = storage ? static_cast<int>(storage->get_sdcard_state()) : -1;
+    const std::string storage_medium = storage ? storage->get_print_medium() : std::string();
+    const std::string removable_state = obj ? obj->get_storage_removable_state() : std::string();
     const bool machine_changed    = machine != m_machine_id;
-    const bool sdcard_changed     = sdcard_exist != m_sdcard_exist;
     const bool agent_changed      = agent != m_agent;
     const bool generation_changed = connection_generation != m_connection_generation;
-    const bool filesystem_changed = machine_changed || sdcard_changed || agent_changed || generation_changed;
-    m_sdcard_exist          = sdcard_exist;
+    const bool storage_changed = storage_state != m_storage_state || storage_medium != m_storage_medium ||
+                                 removable_state != m_storage_removable_state;
+    const bool filesystem_changed = machine_changed || agent_changed || generation_changed || storage_changed;
     m_agent                 = agent;
     m_connection_generation = connection_generation;
+    m_storage_state = storage_state;
+    m_storage_medium = storage_medium;
+    m_storage_removable_state = removable_state;
 
     boost::shared_ptr<PrinterFileSystem> old_fs;
     if (!filesystem_changed) {
@@ -473,6 +475,13 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
         m_print_workflow.Cancel();
         old_fs = m_files;
         m_files.reset();
+        if (old_fs) {
+            if (m_image_grid->GetFileSystem() == old_fs)
+                m_image_grid->SetFileSystem(nullptr);
+            unbindFileSystem(old_fs);
+            old_fs->Detach();
+            old_fs.reset();
+        }
         m_machine_id = machine;
         if (!machine.empty()) {
             boost::shared_ptr<PrinterFileSystem> fs(new PrinterFileSystem());
@@ -506,10 +515,11 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
         }
     }
     const auto& caps = storageCapabilities();
-    m_history_view->Update(obj, caps.history);
+    const bool  history_available = caps.history && m_files && m_files->GetStorageActions().print_history;
+    m_history_view->Update(obj, history_available);
     updateRoom(obj);
     Enable(caps.ready);
-    if (m_history_shown && !caps.history)
+    if (m_history_shown && !history_available)
         showHistory(false);
     updateStorageControls();
     if (!filesystem_changed) {
@@ -534,8 +544,12 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
     if (m_machine_id.empty()) {
         m_image_grid->SetStatus(m_bmp_failed, _L("Please confirm if the printer is connected."));
     } else if (m_files) {
+        if (!m_external && m_files->GetInternalStorageSelector().empty()) {
+            m_external = true;
+            m_type_panel->Show(true);
+        }
         m_image_grid->SetFileSystem(m_files);
-        m_image_grid->SetFileType(m_last_type, m_external ? "" : "internal");
+        m_image_grid->SetFileType(m_last_type, storageSelector());
         bindFileSystem(m_files);
         if (IsShown())
             m_files->Start();
@@ -557,6 +571,43 @@ const PrinterStorageCapabilities& MediaFilePanel::storageCapabilities() const
 {
     static const PrinterStorageCapabilities empty;
     return m_files ? m_files->GetStorageCapabilities() : empty;
+}
+
+std::optional<StoredPrintTarget> MediaFilePanel::storageTarget() const
+{
+    if (m_machine_id.empty() || !m_files || !m_files->IsAttached() || !m_agent)
+        return std::nullopt;
+    DeviceManager* devices  = wxGetApp().getDeviceManager();
+    MachineObject* selected = devices ? devices->get_selected_machine() : nullptr;
+    if (!selected || selected->get_dev_id() != m_machine_id)
+        return std::nullopt;
+    const std::string agent_id = selected->effective_printer_agent_id();
+    if (agent_id.empty() || agent_id != m_agent->get_agent_info().id)
+        return std::nullopt;
+    if (device_agent(selected) != m_agent)
+        return std::nullopt;
+    if (selected->connection_generation() != m_connection_generation)
+        return std::nullopt;
+    const DevStorage* storage = selected->GetStorage();
+    if ((storage ? static_cast<int>(storage->get_sdcard_state()) : -1) != m_storage_state ||
+        (storage ? storage->get_print_medium() : std::string()) != m_storage_medium ||
+        selected->get_storage_removable_state() != m_storage_removable_state)
+        return std::nullopt;
+    if (m_files->GetDeviceId() != m_machine_id)
+        return std::nullopt;
+    StoredPrintTarget target;
+    target.files                 = m_files;
+    target.operations            = m_agent;
+    target.dev_id                = m_machine_id;
+    target.connection_generation = m_connection_generation;
+    return target;
+}
+
+std::string MediaFilePanel::storageSelector() const
+{
+    if (m_external || !m_files)
+        return {};
+    return m_files->GetInternalStorageSelector();
 }
 
 void MediaFilePanel::bindFileSystem(boost::shared_ptr<PrinterFileSystem> const & fs)
@@ -609,10 +660,6 @@ void MediaFilePanel::onFsFileChanged(wxCommandEvent& e)
                                          _L("The printer sent only part of its file list, so some files are not shown."));
         }
     }
-    // A delete drops its cards whatever the printer answered, so the list is read again to bring
-    // back a file the printer refused to delete.
-    if (e.GetInt() > 0)
-        fs->ListAllFiles();
 }
 
 void MediaFilePanel::onFsSelectChanged(wxCommandEvent& e)
@@ -694,6 +741,8 @@ void MediaFilePanel::onFsDownload(wxCommandEvent& e)
 
 void MediaFilePanel::SwitchStorage(bool external)
 {
+    if (!external && (!m_files || m_files->GetInternalStorageSelector().empty()))
+        external = true;
     if (m_external == external)
         return;
     m_external = external;
@@ -705,7 +754,7 @@ void MediaFilePanel::SwitchStorage(bool external)
         event.SetEventObject(button);
         wxPostEvent(button, event);
     }
-    m_image_grid->SetFileType(m_last_type, m_external ? "" : "internal");
+    m_image_grid->SetFileType(m_last_type, storageSelector());
 }
 
 void MediaFilePanel::Rescale()
@@ -808,8 +857,13 @@ void MediaFilePanel::doAction(size_t index, int action)
                 _L("Delete files"), wxYES_NO | wxICON_WARNING);
             if (dlg.ShowModal() != wxID_YES)
                 return;
-            if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().remove)
+            const auto target = storageTarget();
+            if (!target || target->files != fs || m_image_grid->GetFileSystem() != fs || !fs->IsAttached() ||
+                !fs->GetCapabilities().remove)
                 return;
+            for (const auto& file : files)
+                if (!fs->ResolveFile(file))
+                    return;
             fs->DeleteFiles(files);
         } else {
             if (index >= fs->GetCount())
@@ -826,14 +880,22 @@ void MediaFilePanel::doAction(size_t index, int action)
                 _L("Delete file"), wxYES_NO | wxICON_WARNING);
             if (dlg.ShowModal() != wxID_YES)
                 return;
-            if (m_image_grid->GetFileSystem() != fs)
+            const auto target = storageTarget();
+            if (!target || target->files != fs || m_image_grid->GetFileSystem() != fs || !fs->IsAttached())
                 return;
             if (is_dir ? !fs->GetCapabilities().rmdir : !fs->GetCapabilities().remove)
                 return;
+            for (const auto& file : files)
+                if (!fs->ResolveFile(file))
+                    return;
             fs->DeleteFiles(files);
         }
     } else if (action == 1) {
         if (fs->GetFileType() == PrinterFileSystem::F_MODEL && index != size_t(-1)) {
+            if (index >= fs->GetCount())
+                return;
+            if (fs->PrintPlan(fs->GetFile(index)).mode == StoredPrintMode::NoPrint)
+                return;
             m_print_workflow.Start(index);
             return;
         }
@@ -910,7 +972,8 @@ void MediaFilePanel::openDownloadedFile(size_t index, bool reveal)
 // The free and the total room of the printer's timelapse storage, shown beside its videos.
 void MediaFilePanel::updateRoom(MachineObject* obj)
 {
-    const bool known = storageCapabilities().timelapse_space && m_last_type == PrinterFileSystem::F_TIMELAPSE && obj && obj->timelapse_free_kb && obj->timelapse_total_kb;
+    const bool has_timelapse_space = m_files && m_files->GetStorageActions().timelapse_space;
+    const bool known = has_timelapse_space && m_last_type == PrinterFileSystem::F_TIMELAPSE && obj && obj->timelapse_free_kb && obj->timelapse_total_kb;
     if (known) {
         // TRN The free and the total room of the printer's timelapse storage, such as "2.0 GB free of 7.0 GB".
         const wxString room = format_wxstr(_L("%1% free of %2%"),
@@ -954,11 +1017,12 @@ void MediaFilePanel::updateStorageControls()
 {
     auto       fs     = m_image_grid ? m_image_grid->GetFileSystem() : nullptr;
     const auto& caps  = storageCapabilities();
+    const bool  history_available = caps.history && m_files && m_files->GetStorageActions().print_history;
     const bool models = caps.files.directories && !m_history_shown && fs && fs->GetFileType() == PrinterFileSystem::F_MODEL;
 
     bool relayout = false;
-    if (wxSizerItem* item = m_type_panel->GetSizer()->GetItem(m_button_history); item && item->IsShown() != caps.history) {
-        m_type_panel->GetSizer()->Show(m_button_history, caps.history);
+    if (wxSizerItem* item = m_type_panel->GetSizer()->GetItem(m_button_history); item && item->IsShown() != history_available) {
+        m_type_panel->GetSizer()->Show(m_button_history, history_available);
         m_type_panel->Layout();
         relayout = true;
     }
@@ -978,7 +1042,21 @@ void MediaFilePanel::updateStorageControls()
         m_manage_panel->GetSizer()->Show(m_button_new_folder, new_folder);
         m_manage_panel->Layout();
     }
-    m_image_grid->ShowPrint(caps.stored_print != StoredPrintMode::NoPrint);
+    const bool can_print = m_files && m_files->GetStorageActions().stored_print != StoredPrintMode::NoPrint;
+    const bool download_support = fs && can_download_files(caps, *fs);
+    m_image_grid->ShowDownload(download_support);
+    if (fs) {
+        const bool bulk_support = caps.files.remove || download_support;
+        const bool selecting = m_image_grid->IsSelecting();
+        m_button_management->Enable(fs->GetCount() > 0 && (bulk_support || selecting));
+        m_button_select_all->Enable(fs->GetCount() > 0 && bulk_support);
+        m_button_download->Enable(fs->GetSelectCount() > 0 && download_support);
+        if (m_button_download->IsShown() != (selecting && download_support)) {
+            m_manage_panel->GetSizer()->Show(m_button_download, selecting && download_support);
+            m_manage_panel->Layout();
+        }
+    }
+    m_image_grid->ShowPrint(can_print);
     m_image_grid->ShowStorageActions(caps.move, caps.rmdir);
     if (relayout)
         Layout();
@@ -995,8 +1073,10 @@ void MediaFilePanel::createFolder()
     StoragePathDialog dlg(this, _L("New folder"), _L("Name of the new folder:"), wxEmptyString);
     if (dlg.ShowModal() != wxID_OK || dlg.value().empty())
         return;
-    if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().mkdir ||
-        fs->GetDirectory() != directory || fs->GetDeviceId() != device || fs->GetFileType() != type)
+    const auto target = storageTarget();
+    if (!target || target->files != fs || m_image_grid->GetFileSystem() != fs || !fs->IsAttached() ||
+        !fs->GetCapabilities().mkdir || fs->GetDirectory() != directory || fs->GetDeviceId() != device ||
+        fs->GetFileType() != type)
         return;
     const std::string path = PrinterFileSystem::JoinPath(directory, dlg.value());
     fs->MakeDirectory(path);
@@ -1017,7 +1097,9 @@ void MediaFilePanel::deleteFolder(size_t index)
                       _L("Delete folder"), wxYES_NO | wxICON_WARNING);
     if (dlg.ShowModal() != wxID_YES)
         return;
-    if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().rmdir || !fs->ResolveFile(files.front()))
+    const auto target = storageTarget();
+    if (!target || target->files != fs || m_image_grid->GetFileSystem() != fs || !fs->IsAttached() ||
+        !fs->GetCapabilities().rmdir || !fs->ResolveFile(files.front()))
         return;
     fs->RemoveDirectory(path);
 }
@@ -1035,7 +1117,9 @@ void MediaFilePanel::moveFile(size_t index)
     if (dlg.ShowModal() != wxID_OK || dlg.value().empty() || dlg.value() == path)
         return;
     const std::string to = dlg.value();
-    if (m_image_grid->GetFileSystem() != fs || !fs->GetCapabilities().move || !fs->ResolveFile(files.front()))
+    const auto target = storageTarget();
+    if (!target || target->files != fs || m_image_grid->GetFileSystem() != fs || !fs->IsAttached() ||
+        !fs->GetCapabilities().move || !fs->ResolveFile(files.front()))
         return;
     fs->MoveFile(path, to);
 }

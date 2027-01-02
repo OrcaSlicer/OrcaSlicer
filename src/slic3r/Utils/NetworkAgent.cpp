@@ -1606,12 +1606,12 @@ int NetworkAgent::get_printer_file_metadata_batch(const std::string& dev_id, Pri
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-int NetworkAgent::fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
-                                              const std::vector<std::string>& plate_thumbnails,
+int NetworkAgent::fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                              PrinterFileCancelledFn cancelled,
                                               PrinterFileModelArchiveFn callback)
 {
     if (m_printer_agent)
-        return m_printer_agent->fetch_printer_model_archive(dev_id, path, plate_thumbnails, std::move(callback));
+        return m_printer_agent->fetch_printer_model_archive(std::move(request), std::move(cancelled), std::move(callback));
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 

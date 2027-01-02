@@ -1316,13 +1316,16 @@ PrinterFileCapabilities OrcaPrinterAgent::file_capabilities(const std::string& /
 PrinterStorageActions OrcaPrinterAgent::storage_actions(const std::string& /*dev_id*/) const
 {
     // start_sdcard_print() starts stored files, the OPCP info.get_print_history command is always
-    // accepted, and timelapse storage room/cleanup are part of the same protocol.
+    // accepted, timelapse storage room/cleanup are part of the same protocol, and stored files stay
+    // downloadable through the file API.
     PrinterStorageActions actions;
-    actions.start_stored_file = true;
-    actions.print_history     = true;
-    actions.timelapse_space   = true;
-    actions.stored_print      = StoredPrintMode::StoredPath;
-    actions.model_download    = false;
+    actions.stored_print             = StoredPrintMode::StoredPath;
+    actions.print_history            = true;
+    actions.timelapse_space          = true;
+    actions.allow_model_download     = true;
+    actions.allow_all_listed_models  = false;
+    actions.internal_storage_selector.clear();
+    actions.placeholder_asset.clear();
     return actions;
 }
 

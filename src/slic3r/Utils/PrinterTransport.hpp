@@ -7,9 +7,7 @@
 
 namespace Slic3r {
 
-class AppConfig;
 class IPrinterAgent;
-struct PrintParams;
 
 using PrinterUploadProgressCallback = std::function<void(std::uint64_t sent, std::uint64_t total)>;
 
@@ -74,12 +72,5 @@ struct PrinterEndpointPlan
     PrinterEndpointState state = PrinterEndpointState::Unsupported;
     std::function<void(PrinterEndpointDone)> resolve;
 };
-
-// Compatibility adapters for the printer agent that owns the native print path. Generic callers
-// ask whether the current configuration permits internal-storage printing and pass the captured
-// GUI-thread eligibility into native parameters without reading the vendor preference key or
-// naming the native field themselves.
-bool internal_storage_print_enabled(const AppConfig* config);
-void apply_internal_storage_print(PrintParams& params, bool enabled) noexcept;
 
 } // namespace Slic3r

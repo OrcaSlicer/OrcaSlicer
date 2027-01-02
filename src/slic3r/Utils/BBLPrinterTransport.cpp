@@ -522,21 +522,29 @@ BblTransportDeviceInfo BBLPrinterTransport::device_info(const PrinterTransportCo
     return device;
 }
 
-std::string BBLPrinterTransport::file_connection_status(const BblTransportDeviceInfo& device) const
+BblFileRoute bbl_file_route(const BblTransportDeviceInfo& device)
 {
     const bool local  = device.media.file_local == BblFileLocal::Local;
     const bool remote = device.media.file_remote != BblTransportRemote::None;
     if (!local && !remote)
-        return _u8L("Browsing file in storage is not supported in current firmware. Please update the printer firmware.");
+        return {PrinterEndpointState::Unsupported,
+                _u8L("Browsing file in storage is not supported in current firmware. Please update the printer firmware.")};
     if (device.device_busy)
-        return _u8L("The printer is currently busy downloading. Please try again after it finishes.");
-    if (!((device.lan_mode || !remote) && local && !device.lan_ip.empty())) {
-        if (!remote && local)
-            return _u8L("Please enter the IP of the printer to connect.");
-        if (device.lan_mode)
-            return _u8L("Browsing file in storage is not supported in LAN Only Mode.");
-    }
-    return {};
+        return {PrinterEndpointState::Busy,
+                _u8L("The printer is currently busy downloading. Please try again after it finishes.")};
+    if ((device.lan_mode || !remote) && local && !device.lan_ip.empty())
+        return {PrinterEndpointState::Local, {}};
+    if (!remote && local)
+        return {PrinterEndpointState::AddressRequired, _u8L("Please enter the IP of the printer to connect.")};
+    if (device.lan_mode)
+        return {PrinterEndpointState::LanOnlyUnavailable,
+                _u8L("Browsing file in storage is not supported in LAN Only Mode.")};
+    return {PrinterEndpointState::Remote, {}};
+}
+
+std::string BBLPrinterTransport::file_connection_status(const BblTransportDeviceInfo& device) const
+{
+    return bbl_file_route(device).status;
 }
 
 std::string BBLPrinterTransport::local_file_url(const BblTransportDeviceInfo& device) const
@@ -647,24 +655,31 @@ PrinterEndpointPlan BBLPrinterTransport::plan_endpoint(const PrinterTransportCon
     const BblTransportDeviceInfo device = device_info(context);
 
     if (use == PrinterEndpointUse::FileBrowser) {
-        const bool local  = device.media.file_local == BblFileLocal::Local;
-        const bool remote = device.media.file_remote != BblTransportRemote::None;
-        if (!local && !remote)
-            return immediate_plan(PrinterEndpointState::Unsupported, file_connection_status(device), 0);
-        if (device.device_busy)
-            return immediate_plan(PrinterEndpointState::Busy, file_connection_status(device), 0);
-        const bool local_selected = local && (device.lan_mode || !remote) && !device.lan_ip.empty();
-        if (local_selected) {
+        const BblFileRoute route = bbl_file_route(device);
+        switch (route.state) {
+        case PrinterEndpointState::Local:
             if (std::string url = local_file_url(device); !url.empty())
                 return immediate_plan(PrinterEndpointState::Local, {}, 0, std::move(url));
+            // Preserve the old fall-through if no local URL could be built for a local route.
+            if (device.media.file_remote == BblTransportRemote::None && device.media.file_local == BblFileLocal::Local)
+                return immediate_plan(PrinterEndpointState::AddressRequired,
+                                      _u8L("Please enter the IP of the printer to connect."), 0);
+            if (device.lan_mode)
+                return immediate_plan(PrinterEndpointState::LanOnlyUnavailable,
+                                      _u8L("Browsing file in storage is not supported in LAN Only Mode."), 0);
+            if (device.media.file_remote == BblTransportRemote::None)
+                return immediate_plan(PrinterEndpointState::Unsupported, route.status, 0);
+            break;
+        case PrinterEndpointState::Remote:
+            break;
+        case PrinterEndpointState::Unsupported:
+        case PrinterEndpointState::Busy:
+        case PrinterEndpointState::AddressRequired:
+        case PrinterEndpointState::LanOnlyUnavailable:
+        case PrinterEndpointState::Disabled:
+        default:
+            return immediate_plan(route.state, route.status, 0);
         }
-        if (!remote && local)
-            return immediate_plan(PrinterEndpointState::AddressRequired, _u8L("Please enter the IP of the printer to connect."), 0);
-        if (device.lan_mode)
-            return immediate_plan(PrinterEndpointState::LanOnlyUnavailable,
-                                  _u8L("Browsing file in storage is not supported in LAN Only Mode."), 0);
-        if (!remote)
-            return immediate_plan(PrinterEndpointState::Unsupported, file_connection_status(device), 0);
 
         PrinterEndpointPlan plan;
         plan.state = PrinterEndpointState::Remote;

@@ -6,7 +6,6 @@
 #include <memory>
 #include <ostream>
 #include <string>
-#include <string_view>
 #include <functional>
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/fstream.hpp>
@@ -66,18 +65,15 @@ public:
 	// A HTTP request may fail at various stages of completeness (URL parsing, DNS lookup, TCP connection, ...).
 	// If the HTTP request could not be made or failed before completion, the `error` arg contains a description
 	// of the error and `http_status` is zero.
-	// If the HTTP request was completed but the response HTTP code is >= 400, `error` is empty and `http_status` contains the response code.
+	// If the HTTP request was completed but the response HTTP code is >= 400, or an unfollowed redirect
+	// (3xx other than a conditional 304, which completes as success) was received, `error` is empty and
+	// `http_status` contains the response code.
 	// In either case there may or may not be a body.
 	typedef std::function<void(std::string /* body */, std::string /* error */, unsigned /* http_status */)> ErrorFn;
 
 	// See the Progress struct above.
 	// Writing true to the `cancel` reference cancels the request in progress.
 	typedef std::function<void(Progress, bool& /* cancel */)> ProgressFn;
-
-	// Receives each chunk of a successful response body as it arrives instead of buffering it.
-	// The bytes are borrowed and valid only during the call; returning false cancels the request.
-	// Error responses are never passed to it. Without it the body is buffered for on_complete/on_error.
-	typedef std::function<bool(std::string_view)> BodyChunkFn;
 
 	typedef std::function<void(std::string/* address */)> IPResolveFn;
 
@@ -180,18 +176,17 @@ public:
 	// This can be used for hosts which do not support multipart requests.
 	Http& set_del_body(const std::string& body);
 
-	// Callback called on HTTP request complete
+	// Callback called on HTTP request complete. A conditional 304 also completes here, with its status.
 	Http& on_complete(CompleteFn fn);
 	// Callback called on an error occuring at any stage of the requests: Url parsing, DNS lookup,
-	// TCP connection, HTTP transfer, and finally also when the response indicates an error (status >= 400).
-	// Therefore, a response body may or may not be present.
+	// TCP connection, HTTP transfer, and finally also when the response indicates an error
+	// (status >= 400) or an unfollowed redirect (3xx other than a conditional 304), with the actual
+	// status. Therefore, a response body may or may not be present.
 	Http& on_error(ErrorFn fn);
 	// Callback called on data download/upload prorgess (called fairly frequently).
 	// See the `Progress` structure for description of the data passed.
 	// Writing a true-ish value into the cancel reference parameter cancels the request.
 	Http& on_progress(ProgressFn fn);
-	// Opt into receiving the response body in chunks; see BodyChunkFn above.
-	Http& on_body_chunk(BodyChunkFn fn);
 	// Callback called after succesful HTTP request (after on_complete callback)
 	// Called if curl_easy_getinfo resolved just used IP address.
 	Http& on_ip_resolve(IPResolveFn fn);

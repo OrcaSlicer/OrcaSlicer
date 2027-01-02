@@ -86,6 +86,17 @@ private:
     std::unique_ptr<State> m_state;
 };
 
+// The primitive operations of the BBL model-archive fetch sequence, injected so the sequence can
+// be exercised without a live file session.
+struct BBLModelArchivePrimitives
+{
+    std::function<int(const std::string& path, PrinterFileMetadataFn callback)> metadata;
+    std::function<int(const std::string& path, const std::vector<std::string>& plate_thumbnails,
+                      PrinterFileModelArchiveFn callback)> archive;
+    std::function<int(PrinterFileRoot root, const PrinterFileIdentifier& file, std::uint64_t size,
+                      PrinterFileChunkFn chunk, PrinterFileReadFn done)> read;
+};
+
 /**
  * BBLPrinterAgent - BBL DLL wrapper implementation of IPrinterAgent.
  *
@@ -150,6 +161,12 @@ public:
     // separate from the wxGetApp lookup so the policy stays explicit and reusable.
     bool allows_diagnostic_network(const std::string& dev_id) const override;
     static bool network_plugin_enabled(const AppConfig* config);
+
+    // Bambu's disable_emmc_print preference: only the literal "0" or "false" allows printing from
+    // internal storage when a configuration is supplied. The native print parameter is set only
+    // through this adapter.
+    bool allows_internal_storage_print(const std::string& dev_id, const AppConfig* config) const override;
+    void apply_internal_storage_print(PrintParams& params, bool enabled) const noexcept override;
 
     // Machine Selection
     std::string get_user_selected_machine() override;
@@ -230,9 +247,18 @@ public:
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
     int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root,
                                         const std::vector<std::string>& paths, PrinterFileMetadataBatchFn callback) override;
-    int fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
-                                    const std::vector<std::string>& plate_thumbnails,
-                                    PrinterFileModelArchiveFn callback) override;
+    int fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                    PrinterFileCancelledFn cancelled,
+                                    PrinterFileModelArchiveFn done) override;
+    // Runs the model-archive fetch sequence over the supplied primitive operations: metadata for
+    // plate thumbnail keys (failure still fetches the lightweight archive without keys), the
+    // lightweight archive, and a full read only when the archive reports
+    // ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED. The request lives unchanged in shared state; the
+    // cancellation predicate may be polled from a worker thread.
+    static int fetch_printer_model_archive_sequence(PrinterModelArchiveRequest request,
+                                                    PrinterFileCancelledFn cancelled,
+                                                    PrinterFileModelArchiveFn done,
+                                                    BBLModelArchivePrimitives primitives);
     int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
     int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
                           PrinterFileChangeFn callback) override;

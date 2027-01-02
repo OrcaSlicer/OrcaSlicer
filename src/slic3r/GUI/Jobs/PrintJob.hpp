@@ -8,14 +8,19 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <utility>
 #include <wx/string.h>
 #include <exception>
 #include "libslic3r/PrintConfig.hpp"
 #include "Job.hpp"
-#include "slic3r/GUI/DeviceCore/DevStorage.h" 
+#include "slic3r/GUI/DeviceCore/DevStorage.h"
+#include "slic3r/GUI/DeviceManager.hpp"
 
 namespace Slic3r {
+class DeviceManager;
+class IPrinterAgent;
 class MachineObject;
+struct PrintParams;
 struct PrinterTransportContext;
 
 namespace GUI {
@@ -70,6 +75,10 @@ class PrintJob : public Job
     std::function<void()> m_enter_ip_address_fun_fail{ nullptr };
     std::function<void()> m_enter_ip_address_fun_success{ nullptr };
     Plater *m_plater;
+    std::optional<PrintTargetSnapshot> m_print_target;
+    bool                m_print_target_valid{ false };
+    bool                m_target_changed{ false };
+    std::function<void()> m_target_changed_fun;
 
 public:
     PrintPrepareData job_data;
@@ -77,6 +86,10 @@ public:
 
     void prepare();
     PrintJob(std::string dev_id = "");
+    // Captures the GUI-thread print target and derives internal_print_enabled from it.
+    void set_print_target(PrintTargetSnapshot target);
+    void on_target_changed(std::function<void()> callback) { m_target_changed_fun = std::move(callback); }
+    const std::optional<PrintTargetSnapshot>& print_target() const { return m_print_target; }
 
     std::string m_project_name;
     std::string m_dev_ip;
@@ -164,6 +177,15 @@ public:
     void set_calibration_job_target_id(int job_target_id) { m_calibration_job_target_id = job_target_id; }
 
 };
+
+// GUI thread only: validate the selected device, live owning agent and connection generation.
+bool print_job_target_is_current(const PrintTargetSnapshot& target, DeviceManager* devices);
+bool print_job_target_matches(const PrintTargetSnapshot& target, const MachineObject* selected,
+                              const std::shared_ptr<IPrinterAgent>& live_agent);
+
+// Value-initializes print parameters and applies the owning agent's internal-storage setting:
+// verification uploads pass false; the real job passes the captured decision.
+PrintParams make_print_job_print_params(const IPrinterAgent& agent, bool internal_print_enabled) noexcept;
 
 // Builds the immutable internal-storage upload probe snapshot on the GUI thread from a job's device
 // and transport fields without network I/O. Only a normal LAN print with internal-storage printing

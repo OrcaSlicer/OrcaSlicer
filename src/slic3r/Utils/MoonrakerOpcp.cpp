@@ -877,11 +877,6 @@ const std::map<std::string, Handler>& commands()
 {
     using Kind = Action::Kind;
     static const std::map<std::string, Handler> table = {
-        // MoonrakerPrinterAgent performs these mutations through Moonraker's HTTP file API. The
-        // OPCP table offers them so the Storage view's command gating keeps the actions reachable.
-        {"files.mkdir", [](const PrinterState&, const json&) { return act(Kind::done); }},
-        {"files.move", [](const PrinterState&, const json&) { return act(Kind::done); }},
-        {"files.rmdir", [](const PrinterState&, const json&) { return act(Kind::done); }},
         {"info.get_capabilities", [](const PrinterState&, const json&) { return act(Kind::capabilities); }},
         {"info.get_version", [](const PrinterState&, const json&) { return act(Kind::version); }},
         {"print.clean_print_error", [](const PrinterState&, const json&) { return act(Kind::dismiss_error); }},

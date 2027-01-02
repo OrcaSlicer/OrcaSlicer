@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <set>
 #include <slic3r/GUI/Printer/PrinterStorageTypes.hpp>
 #include <string>
@@ -80,6 +81,8 @@ private:
     void updateRoom(MachineObject* obj);
 
     const PrinterStorageCapabilities& storageCapabilities() const;
+    std::optional<StoredPrintTarget>  storageTarget() const;
+    std::string                       storageSelector() const;
 
     // The History view, beside the videos and models of a printer that keeps one.
     void showHistory(bool show);
@@ -134,8 +137,10 @@ private:
     boost::shared_ptr<PrinterFileSystem> m_files;
     std::shared_ptr<Slic3r::IPrinterAgent> m_agent;
     std::string m_machine_id = "<null>";
-    bool        m_sdcard_exist = false;
     std::uint64_t m_connection_generation = 0;
+    int m_storage_state = -1;
+    std::string m_storage_medium;
+    std::string m_storage_removable_state;
 
     StoredPrintWorkflow   m_print_workflow;
 

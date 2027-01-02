@@ -164,6 +164,12 @@ public:
     }
     bool identity_read{false};
 
+    bool allows_internal_storage_print(const std::string& dev_id, const AppConfig* config) const override
+    {
+        return internal_storage_print_policy ? internal_storage_print_policy(dev_id, config) : false;
+    }
+    std::function<bool(const std::string&, const AppConfig*)> internal_storage_print_policy;
+
     using OrcaPrinterAgent::deliver_to_sink;
 
     // A scanning agent: it reports devices through the callback the host registered.
@@ -4231,25 +4237,21 @@ TEST_CASE("An OPCP printer's internal-storage print capability comes from its ma
     CHECK_FALSE(object.is_support_internal_storage_print);
     CHECK_FALSE(object.can_print_to_internal_storage());
 
-    // A missing or other preference disables the query; only literal "0" or "false" enables it.
+    // The canonical manifest capability alone does not enable printing: an agent without the
+    // explicit provider opt-in keeps refusing it, and the Bambu preference key does not opt an
+    // unrelated agent in.
     rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
     CHECK(object.is_support_internal_storage_print);
     CHECK_FALSE(object.can_print_to_internal_storage());
-    rig.app_config.config.set("disable_emmc_print", "1");
-    CHECK_FALSE(object.can_print_to_internal_storage());
-    rig.app_config.config.set("disable_emmc_print", "true");
-    CHECK_FALSE(object.can_print_to_internal_storage());
     rig.app_config.config.set("disable_emmc_print", "0");
-    CHECK(object.can_print_to_internal_storage());
+    CHECK_FALSE(object.can_print_to_internal_storage());
     rig.app_config.config.set("disable_emmc_print", "false");
-    CHECK(object.can_print_to_internal_storage());
-
-    // The capability gates the query regardless of the preference.
-    rig.manifest(R"({"flags":{"support_internal_storage_print":false}})");
-    CHECK_FALSE(object.is_support_internal_storage_print);
     CHECK_FALSE(object.can_print_to_internal_storage());
 
     // A later manifest that leaves the flag out, or sends it as null, takes it away.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":false}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
     rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
     REQUIRE(object.is_support_internal_storage_print);
     rig.manifest(R"({"flags":{}})");
@@ -4265,6 +4267,39 @@ TEST_CASE("An OPCP printer's internal-storage print capability comes from its ma
     REQUIRE(object.is_support_internal_storage_print);
     REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})") == 0);
     CHECK(object.is_support_internal_storage_print);
+}
+
+TEST_CASE("Internal-storage printing requires the owning agent's opt-in and the manifest capability",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    std::string    seen_dev_id;
+    const AppConfig* seen_config = nullptr;
+    rig.agent->internal_storage_print_policy = [&](const std::string& dev_id, const AppConfig* config) {
+        seen_dev_id = dev_id;
+        seen_config = config;
+        return config == &rig.app_config.config;
+    };
+
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    CHECK(object.can_print_to_internal_storage());
+    CHECK(seen_dev_id == object.get_dev_id());
+    CHECK(seen_config == &rig.app_config.config);
+
+    const PrintTargetSnapshot target = object.make_print_target();
+    CHECK(target.owner == rig.agent);
+    CHECK(target.owner_agent_id == ORCA_PRINTER_AGENT_ID);
+    CHECK(target.context.dev_id == object.get_dev_id());
+    CHECK(target.internal_print_enabled);
+
+    // The manifest capability gates the agent's opt-in; an opt-in cannot enable a printer whose
+    // manifest does not advertise internal-storage printing.
+    rig.manifest(R"({"flags":{"support_internal_storage_print":false}})");
+    CHECK_FALSE(object.is_support_internal_storage_print);
+    CHECK_FALSE(object.can_print_to_internal_storage());
+    CHECK_FALSE(object.make_print_target().internal_print_enabled);
 }
 
 TEST_CASE("An OPCP printer's timelapse storage room comes from device.cam", "[DeviceManager][OPCP]")

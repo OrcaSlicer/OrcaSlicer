@@ -875,8 +875,7 @@ int MachineObject::get_max_filament_color_count() const
 
 bool MachineObject::can_print_to_internal_storage() const
 {
-    AppConfig* config = m_manager ? m_manager->get_app_config() : GUI::wxGetApp().app_config;
-    return is_support_internal_storage_print && internal_storage_print_enabled(config);
+    return make_print_target().internal_print_enabled;
 }
 
 std::string MachineObject::get_printer_series_str() const{ return DevPrinterConfigUtil::get_printer_series_str(printer_type);};
@@ -4774,6 +4773,26 @@ PrinterTransportContext MachineObject::make_transport_context() const
     return context;
 }
 
+PrintTargetSnapshot MachineObject::make_print_target() const
+{
+    PrintTargetSnapshot target;
+    target.context = make_transport_context();
+    const std::string owner_id = effective_printer_agent_id();
+    if (!owner_id.empty() && target.context.agent &&
+        target.context.agent->get_agent_info().id == owner_id) {
+        target.owner          = target.context.agent;
+        target.owner_agent_id = owner_id;
+    } else {
+        target.context.agent.reset();
+    }
+    target.connection_generation = connection_generation();
+    AppConfig* config = m_manager ? m_manager->get_app_config()
+                                  : (wxTheApp ? GUI::wxGetApp().app_config : nullptr);
+    target.internal_print_enabled = is_support_internal_storage_print && target.owner &&
+        target.owner->allows_internal_storage_print(get_dev_id(), config);
+    return target;
+}
+
 // One advertised model identity from a status printer_type or a capability manifest. An empty or
 // missing report makes no claim; a nonempty report is resolved against installed models and an
 // unrecognized one clears the trusted identity while keeping what the printer reported.
@@ -6762,7 +6781,6 @@ void MachineObject::apply_capability_manifest(const json& info)
     parse_bool("support_remote_dry", is_support_remote_dry);
     parse_bool("support_zone_drying", is_support_zone_drying);
     parse_bool("support_consistency_recovery", is_support_consistency_recovery);
-    parse_bool("support_model_download", is_support_model_download);
     parse_bool("support_manual_multicolor", is_support_filament_manual_multi_color);
     if (const auto value = flag_bool("support_filament_change_abort")) {
         is_support_fila_change_abort        = *value;

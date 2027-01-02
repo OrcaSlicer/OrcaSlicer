@@ -984,6 +984,7 @@ set(SLIC3R_GUI_SOURCES
     Utils/IPrinterAgent.hpp
     Utils/IPrinterFileOperations.hpp
     Utils/IPrinterUploadSession.hpp
+    Utils/PrinterAgentErrors.cpp
     Utils/PrinterAgentErrors.hpp
     Utils/PrinterTransport.hpp
     Utils/ICameraSignalingChannel.hpp

@@ -1012,40 +1012,10 @@ private:
     PrinterFileReadFn   m_done;
 };
 
-void ensure_file_bridge_ready(PrinterAgentPluginCapability& self)
-{
-    if (self.file_hooks_initialized())
-        return;
-    PluginCapabilityInterface::RefCounter ref_counter(static_cast<PluginCapabilityInterface&>(self));
-    if (!self.is_enabled() || self.is_unloading())
-        return;
-
-    PythonGILState gil;
-    if (!gil || !self.is_enabled() || self.is_unloading())
-        return;
-    if (!self.file_runtime_self()) {
-        try {
-            py::object py_self = py::cast(static_cast<PrinterAgentPluginCapability*>(&self),
-                                          py::return_value_policy::reference);
-            if (py_self) {
-                auto alias = py_self.cast<std::shared_ptr<PrinterAgentPluginCapability>>();
-                if (alias)
-                    self.set_file_runtime_self(alias);
-            }
-        } catch (...) {
-            if (PyErr_Occurred())
-                PyErr_Clear();
-        }
-    }
-    if (!self.file_hooks_initialized())
-        self.initialize_file_hooks();
-}
-
 int check_file_dispatch(PrinterAgentPluginCapability& self, PrinterFileHook hook, bool needs_main_dispatcher,
                         std::shared_ptr<PrinterAgentPluginCapability>& capability)
 {
-    ensure_file_bridge_ready(self);
-    if ((self.file_hook_mask() & printer_file_hook_bit(hook)) == 0)
+    if (!self.file_hooks_initialized() || (self.file_hook_mask() & printer_file_hook_bit(hook)) == 0)
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     if (!self.is_enabled() || self.is_unloading())
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
@@ -1099,13 +1069,9 @@ std::shared_ptr<PrinterAgentPluginCapability> PrinterAgentPluginCapability::file
 PrinterFileCapabilities PrinterAgentPluginCapability::file_capabilities(const std::string& /*dev_id*/) const
 {
     PrinterFileCapabilities capabilities;
-    if (!is_enabled() || is_unloading())
-        return capabilities;
-
-    // Hooks are detected once after load; the lazy fallback covers a capability created without
-    // the loader. Once initialized, only the cached mask is read.
-    ensure_file_bridge_ready(const_cast<PrinterAgentPluginCapability&>(*this));
-    if (!is_enabled() || is_unloading())
+    // The loader initializes the hook mask once after load; the query reads only that cached state,
+    // so it is safe on any thread and before Python is entered.
+    if (!is_enabled() || is_unloading() || !file_hooks_initialized())
         return capabilities;
 
     const std::uint32_t mask = file_hook_mask();

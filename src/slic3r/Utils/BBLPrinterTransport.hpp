@@ -73,6 +73,18 @@ struct BblTransportDeviceInfo
     BblMediaTransport media;
 };
 
+// The BBL-private file-browsing connection decision for one device snapshot, shared by the
+// endpoint planner and the file session so both keep the same precedence: unsupported, busy,
+// usable local, missing IP, LAN-only unavailable, remote. `status` is the user-facing reason
+// when the route is blocked and is empty when it can proceed.
+struct BblFileRoute
+{
+    PrinterEndpointState state  = PrinterEndpointState::Unsupported;
+    std::string          status;
+};
+
+BblFileRoute bbl_file_route(const BblTransportDeviceInfo& device);
+
 struct BblRemoteResolution
 {
     bool        ok = false;

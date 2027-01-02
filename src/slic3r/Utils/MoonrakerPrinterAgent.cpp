@@ -1,5 +1,4 @@
 #include "MoonrakerPrinterAgent.hpp"
-#include "IPrinterFileOperations.hpp"
 #include "MoonrakerOpcp.hpp"
 #include "MoonrakerWebsocket.hpp"
 #include "MoonrakerFilamentSources.hpp"
@@ -76,7 +75,6 @@
 #include <functional>
 #include <future>
 #include <exception>
-#include <limits>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -374,18 +372,6 @@ struct FilamentFetchSlotGuard
     ~FilamentFetchSlotGuard() { if (owner) owner->release_fetch_slot(); }
 };
 
-// Releases the agent's in-flight file-operation slot on every exit path.
-struct FileOperationSlotGuard
-{
-    MoonrakerPrinterAgent* owner;
-    explicit FileOperationSlotGuard(MoonrakerPrinterAgent& agent) noexcept : owner(&agent) {}
-    FileOperationSlotGuard(FileOperationSlotGuard&& other) noexcept : owner(other.owner) { other.owner = nullptr; }
-    FileOperationSlotGuard(const FileOperationSlotGuard&)            = delete;
-    FileOperationSlotGuard& operator=(const FileOperationSlotGuard&) = delete;
-    FileOperationSlotGuard& operator=(FileOperationSlotGuard&&)      = delete;
-    ~FileOperationSlotGuard() { if (owner) owner->release_file_operation_slot(); }
-};
-
 // nlohmann::json::value() returns the default only when the key is absent; a present but
 // null/wrong-typed value throws. Firmware JSON is untrusted, so read defensively.
 int read_int_or(const nlohmann::json& obj, const char* key, int fallback)
@@ -631,163 +617,6 @@ int lane_data_index(const nlohmann::json& lane, const char* key)
     }
 }
 
-// Moonraker's file API names a root ("gcodes", "timelapse") and takes paths relative to it.
-std::string moonraker_file_root(PrinterFileRoot root)
-{
-    return root == PrinterFileRoot::Timelapse ? "timelapse" : "gcodes";
-}
-
-std::string strip_file_path(std::string path)
-{
-    const std::size_t first = path.find_first_not_of('/');
-    if (first == std::string::npos)
-        return {};
-    path.erase(0, first);
-    while (!path.empty() && path.back() == '/')
-        path.pop_back();
-    return path;
-}
-
-std::string moonraker_rooted_path(PrinterFileRoot root, const std::string& path)
-{
-    const std::string relative = strip_file_path(path);
-    return relative.empty() ? moonraker_file_root(root) : moonraker_file_root(root) + "/" + relative;
-}
-
-// Percent-encodes each path segment as UTF-8, keeping the separators that Moonraker's
-// file paths use. A '+' is encoded, so a query value never reads as a space.
-std::string encode_file_path(const std::string& path)
-{
-    std::string encoded;
-    std::size_t start = 0;
-    while (start <= path.size()) {
-        const std::size_t slash = path.find('/', start);
-        const std::string segment = path.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
-        encoded += Http::url_encode(segment);
-        if (slash == std::string::npos)
-            break;
-        encoded += '/';
-        start = slash + 1;
-    }
-    return encoded;
-}
-
-bool file_connection_ready(const std::string& base_url, const std::string& connected_dev_id, const std::string& dev_id)
-{
-    return !base_url.empty() && (connected_dev_id.empty() || dev_id.empty() || connected_dev_id == dev_id);
-}
-
-std::uint64_t json_file_size(const nlohmann::json& object, const char* key)
-{
-    const auto it = object.find(key);
-    if (it == object.end())
-        return 0;
-    if (it->is_number_unsigned())
-        return it->get<std::uint64_t>();
-    if (it->is_number_integer()) {
-        const std::int64_t value = it->get<std::int64_t>();
-        return value > 0 ? static_cast<std::uint64_t>(value) : 0;
-    }
-    if (it->is_number_float()) {
-        const double value = it->get<double>();
-        return std::isfinite(value) && value > 0.0 ? static_cast<std::uint64_t>(value) : 0;
-    }
-    return 0;
-}
-
-std::int64_t json_file_modified(const nlohmann::json& object, const char* key)
-{
-    const auto it = object.find(key);
-    if (it == object.end() || !it->is_number())
-        return 0;
-    const double value = it->get<double>();
-    return std::isfinite(value) && value >= 0.0 ? static_cast<std::int64_t>(value) : 0;
-}
-
-// Unwraps Moonraker's {"result": {...}} to the result object. Older endpoints answer
-// with the object itself.
-bool parse_moonraker_file_json(const std::string& body, nlohmann::json& result)
-{
-    result = nlohmann::json::parse(body, nullptr, false, true);
-    if (result.is_discarded() || !result.is_object())
-        return false;
-    if (const auto wrapped = result.find("result"); wrapped != result.end()) {
-        if (!wrapped->is_object())
-            return false;
-        result = *wrapped;
-    }
-    return true;
-}
-
-bool parse_moonraker_directory_json(const nlohmann::json& result, const std::string& relative_dir,
-                                    std::vector<PrinterFileEntry>& entries)
-{
-    entries.clear();
-    if (!result.is_object() || (!result.contains("dirs") && !result.contains("files")))
-        return false;
-    const auto add = [&](const char* array_key, const char* name_key, bool is_dir) {
-        const auto array = result.find(array_key);
-        if (array == result.end())
-            return true;
-        if (!array->is_array())
-            return false;
-        for (const nlohmann::json& item : *array) {
-            if (!item.is_object())
-                continue;
-            const auto name_it = item.find(name_key);
-            if (name_it == item.end() || !name_it->is_string())
-                continue;
-            const std::string name = name_it->get<std::string>();
-            if (name.empty())
-                continue;
-            PrinterFileEntry entry;
-            entry.name     = name;
-            entry.path     = relative_dir.empty() ? name : relative_dir + "/" + name;
-            entry.size     = json_file_size(item, "size");
-            entry.modified = json_file_modified(item, "modified");
-            entry.is_dir   = is_dir;
-            entries.push_back(std::move(entry));
-        }
-        return true;
-    };
-    return add("dirs", "dirname", true) && add("files", "filename", false);
-}
-
-bool parse_moonraker_metadata_json(const nlohmann::json& result, PrinterFileMetadata& meta)
-{
-    meta = PrinterFileMetadata{};
-    if (!result.is_object())
-        return false;
-    double value = 0.0;
-    const auto read_number = [&](const char* key, double& out) {
-        const auto it = result.find(key);
-        if (it == result.end() || !it->is_number())
-            return false;
-        out = it->get<double>();
-        return std::isfinite(out);
-    };
-    if (read_number("estimated_time", value) && value >= 0.0 && value <= static_cast<double>(std::numeric_limits<int>::max()))
-        meta.estimated_time = static_cast<int>(value);
-    if (read_number("filament_total", value))
-        meta.filament_total = value;
-    if (read_number("filament_weight_total", value))
-        meta.filament_weight = value;
-    if (const auto plates = result.find("plates"); plates != result.end() && plates->is_array()) {
-        for (const nlohmann::json& plate : *plates) {
-            if (plate.is_number_unsigned()) {
-                const std::uint64_t n = plate.get<std::uint64_t>();
-                if (n >= 1 && n <= static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
-                    meta.plates.push_back(static_cast<int>(n));
-            } else if (plate.is_number_integer()) {
-                const std::int64_t n = plate.get<std::int64_t>();
-                if (n >= 1 && n <= std::numeric_limits<int>::max())
-                    meta.plates.push_back(static_cast<int>(n));
-            }
-        }
-    }
-    return true;
-}
-
 } // namespace
 
 MoonrakerPrinterAgent::MoonrakerPrinterAgent(std::string log_dir) : m_cloud_agent(nullptr) { (void) log_dir; }
@@ -806,15 +635,6 @@ void MoonrakerPrinterAgent::shutdown()
         std::lock_guard<std::mutex> lock(callback_guard->mutex);
         callback_guard->alive = false;
     }
-    {
-        std::shared_ptr<FileDispatcher> dispatcher;
-        {
-            std::lock_guard<std::recursive_mutex> lock(state_mutex);
-            dispatcher = std::move(file_dispatcher);
-        }
-        if (dispatcher)
-            dispatcher->clear();
-    }
     tool_select_tracker.reset();
     {
         std::lock_guard<std::mutex> lock(m_report_gate->mutex);
@@ -824,8 +644,7 @@ void MoonrakerPrinterAgent::shutdown()
     // Stop the producers before waiting on in-flight fetches.
     {
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
-        const uint64_t generation = ++connect_generation;
-        file_generation->store(generation, std::memory_order_release);
+        ++connect_generation;
     }
     if (connect_thread.joinable()) {
         connect_thread.join();
@@ -844,9 +663,7 @@ void MoonrakerPrinterAgent::shutdown()
 
     {
         std::unique_lock<std::mutex> lock(fetch_lifecycle_mutex);
-        fetch_done_cv.wait(lock, [this] {
-            return filament_fetch_in_flight.load() == 0 && file_operations_in_flight.load() == 0;
-        });
+        fetch_done_cv.wait(lock, [this] { return filament_fetch_in_flight.load() == 0; });
     }
 
     // Fetches read device_info without the lock; clear it once none can run.
@@ -949,7 +766,6 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
                                 std::memory_order_relaxed);
         init_device_info(params);
         gen = ++connect_generation;
-        file_generation->store(gen, std::memory_order_release);
         connection.dev_id   = device_info.dev_id;
         connection.base_url = device_info.base_url;
         connection.api_key  = device_info.api_key;
@@ -1005,8 +821,7 @@ int MoonrakerPrinterAgent::disconnect_printer()
     {
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
         device_info = MoonrakerDeviceInfo{};
-        const uint64_t generation = ++connect_generation;  // Invalidate any in-flight connection
-        file_generation->store(generation, std::memory_order_release);
+        ++connect_generation;  // Invalidate any in-flight connection
         if (connect_thread.joinable()) {
             previous_connect_thread = std::move(connect_thread);
         }
@@ -1242,549 +1057,6 @@ int MoonrakerPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatus
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 }
 
-PrinterFileCapabilities MoonrakerPrinterAgent::file_capabilities(const std::string& /*dev_id*/) const
-{
-    // Moonraker's HTTP file manager lists directories, serves files and thumbnails, reads G-code
-    // metadata, deletes files, and supports move/mkdir/rmdir on the gcodes root. It has no
-    // current-project file endpoint and no batch metadata or delete.
-    PrinterFileCapabilities capabilities;
-    capabilities.list         = true;
-    capabilities.thumbnail    = true;
-    capabilities.read         = true;
-    capabilities.remove       = true;
-    capabilities.metadata     = true;
-    capabilities.read_project = false;
-    capabilities.move         = true;
-    capabilities.mkdir        = true;
-    capabilities.rmdir        = true;
-    capabilities.directories  = true;
-    return capabilities;
-}
-
-PrinterStorageActions MoonrakerPrinterAgent::storage_actions(const std::string& /*dev_id*/) const
-{
-    // A stored-path print needs start_sdcard_print(), which this agent does not implement, and
-    // Moonraker has no OPCP print-history or timelapse-space command behind these actions.
-    return {};
-}
-
-MoonrakerPrinterAgent::FileApiReply MoonrakerPrinterAgent::file_api_request(
-    const ConnectionSettings& connection, const std::string& method, const std::string& url, const std::string& json_body,
-    long timeout_max, std::size_t max_bytes, const std::string& range, const std::function<bool()>& cancelled)
-{
-    FileApiReply reply;
-    if (cancelled && cancelled()) {
-        reply.cancelled = true;
-        return reply;
-    }
-    Http http = method == "POST" ? Http::post(url) : method == "DELETE" ? Http::del(url) : Http::get(url);
-    configure_http(http, connection);
-    if (!connection.api_key.empty())
-        http.header("X-Api-Key", connection.api_key);
-    // A file request carries the API key; do not follow a redirect that could pass it to another host.
-    http.follow_redirects(false);
-    http.timeout_connect(5).timeout_max(timeout_max);
-    if (max_bytes > 0)
-        http.size_limit(max_bytes);
-    if (!range.empty())
-        http.set_range(range);
-    if (method == "POST") {
-        http.header("Content-Type", "application/json");
-        http.set_post_body(json_body);
-    }
-    if (cancelled) {
-        http.on_progress([&](Http::Progress, bool& cancel) {
-            if (cancelled()) {
-                reply.cancelled = true;
-                cancel          = true;
-            }
-        });
-    }
-    http.on_complete([&](std::string body, unsigned status) {
-            reply.status = status;
-            reply.body   = std::move(body);
-        })
-        .on_error([&](std::string body, std::string error, unsigned status) {
-            reply.status          = status;
-            reply.body            = std::move(body);
-            reply.error           = std::move(error);
-            reply.transport_error = status == 0;
-        })
-        .perform_sync();
-    if (reply.status == 0)
-        reply.transport_error = true;
-    if (cancelled && cancelled())
-        reply.cancelled = true;
-    return reply;
-}
-
-int MoonrakerPrinterAgent::file_api_result(const FileApiReply& reply)
-{
-    if (reply.cancelled)
-        return BAMBU_NETWORK_ERR_CANCELED;
-    if (reply.status >= 200 && reply.status < 300)
-        return BAMBU_NETWORK_SUCCESS;
-    if (reply.status == 404)
-        return BAMBU_NETWORK_ERR_FILE_NOT_EXIST;
-    if (reply.transport_error || reply.status == 0)
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    if (reply.status >= 300)
-        return ORCA_NETWORK_ERR_REQUEST_FAILED;
-    return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-std::string MoonrakerPrinterAgent::file_api_reason(const FileApiReply& reply)
-{
-    if (reply.cancelled)
-        return "Cancelled";
-    if (!reply.body.empty()) {
-        const nlohmann::json parsed = nlohmann::json::parse(reply.body, nullptr, false, true);
-        if (!parsed.is_discarded() && parsed.is_object()) {
-            if (const auto error_it = parsed.find("error"); error_it != parsed.end()) {
-                if (error_it->is_object()) {
-                    const auto message_it = error_it->find("message");
-                    if (message_it != error_it->end() && message_it->is_string() && !message_it->get<std::string>().empty())
-                        return message_it->get<std::string>();
-                } else if (error_it->is_string() && !error_it->get<std::string>().empty()) {
-                    return error_it->get<std::string>();
-                }
-            }
-            for (const char* key : {"reason", "message"}) {
-                const auto it = parsed.find(key);
-                if (it != parsed.end() && it->is_string() && !it->get<std::string>().empty())
-                    return it->get<std::string>();
-            }
-        }
-    }
-    if (!reply.error.empty())
-        return reply.error;
-    if (reply.transport_error || reply.status == 0)
-        return "Connection failed";
-    return "HTTP " + std::to_string(reply.status);
-}
-
-MoonrakerPrinterAgent::FileCallbackRoute MoonrakerPrinterAgent::file_callback_route() const
-{
-    std::lock_guard<std::recursive_mutex> lock(state_mutex);
-    FileCallbackRoute route;
-    route.had_dispatcher = file_dispatcher != nullptr;
-    route.dispatcher     = file_dispatcher;
-    return route;
-}
-
-void MoonrakerPrinterAgent::deliver_file_callback(const FileCallbackRoute& route, std::function<void()> fn)
-{
-    if (!fn)
-        return;
-    if (!route.had_dispatcher) {
-        fn();
-        return;
-    }
-    const std::shared_ptr<FileDispatcher> dispatcher = route.dispatcher.lock();
-    if (!dispatcher)
-        return; // The dispatcher was cleared after this work began.
-    QueueOnMainFn queue;
-    if (!dispatcher->take(queue))
-        return;
-    // Check the dispatcher again when the queued task runs: clearing it after the task was
-    // queued must still revoke the callback.
-    queue([route, fn = std::move(fn)]() mutable {
-        {
-            const std::shared_ptr<FileDispatcher> current = route.dispatcher.lock();
-            if (!current || !current->active())
-                return;
-        }
-        fn();
-    });
-}
-
-int MoonrakerPrinterAgent::dispatch_file_change(const std::string& dev_id, const std::string& method, const std::string& path,
-                                                const nlohmann::json& body, PrinterFileChangeFn callback)
-{
-    uint64_t                     generation = 0;
-    const ConnectionSettings     connection = connection_snapshot(generation);
-    if (!file_connection_ready(connection.base_url, connection.dev_id, dev_id)) {
-        PrinterFileChange change;
-        change.answered = false;
-        change.result   = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-        change.reason   = "printer is not connected";
-        if (callback)
-            callback(change);
-        return change.result;
-    }
-    const FileCallbackRoute route = file_callback_route();
-    const auto             epoch = file_generation;
-    const std::string      url = join_url(connection.base_url, path);
-    const std::string      payload = method == "POST" ? body.dump() : std::string();
-    const bool started = start_file_operation(generation,
-        [connection, method, url, payload, route, epoch, generation, callback = std::move(callback)](
-            const std::function<bool()>& cancelled) mutable {
-            FileApiReply reply = file_api_request(connection, method, url, payload, 10, 0, {}, cancelled);
-            if (cancelled())
-                return;
-            PrinterFileChange change;
-            const int result = file_api_result(reply);
-            change.answered = !reply.transport_error && reply.status != 0;
-            if (result == BAMBU_NETWORK_SUCCESS) {
-                change.result = BAMBU_NETWORK_SUCCESS;
-            } else {
-                change.result = result;
-                change.reason = file_api_reason(reply);
-                if (change.answered)
-                    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: file change refused: " << change.reason;
-                else
-                    BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: file change failed: " << change.reason;
-            }
-            if (cancelled())
-                return;
-            deliver_file_callback(route, [callback, change, epoch, generation]() {
-                if (epoch->load(std::memory_order_acquire) != generation)
-                    return;
-                if (callback)
-                    callback(change);
-            });
-        });
-    return started ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-int MoonrakerPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                              std::size_t offset, PrinterFileListFn callback)
-{
-    uint64_t                 generation = 0;
-    const ConnectionSettings connection = connection_snapshot(generation);
-    if (!file_connection_ready(connection.base_url, connection.dev_id, dev_id)) {
-        if (callback)
-            callback(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {}, false);
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    }
-    const FileCallbackRoute route = file_callback_route();
-    const auto             epoch = file_generation;
-    const std::string      relative_path = strip_file_path(path);
-    const std::string      url = join_url(connection.base_url, "/server/files/directory?path=" +
-                                                               encode_file_path(moonraker_rooted_path(root, relative_path)));
-    const bool started = start_file_operation(generation,
-        [connection, url, relative_path, offset, route, epoch, generation, callback = std::move(callback)](
-            const std::function<bool()>& cancelled) mutable {
-            FileApiReply reply = file_api_request(connection, "GET", url, {}, 10, 0, {}, cancelled);
-            if (cancelled())
-                return;
-            int result = file_api_result(reply);
-            std::vector<PrinterFileEntry> entries;
-            if (result == BAMBU_NETWORK_SUCCESS) {
-                nlohmann::json json;
-                if (!parse_moonraker_file_json(reply.body, json) || !parse_moonraker_directory_json(json, relative_path, entries))
-                    result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-            }
-            if (result != BAMBU_NETWORK_SUCCESS) {
-                entries.clear();
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: file list failed (" << result << "): "
-                                           << (result == BAMBU_NETWORK_ERR_INVALID_RESULT ? "invalid response" : file_api_reason(reply));
-            } else {
-                std::sort(entries.begin(), entries.end(), [](const PrinterFileEntry& a, const PrinterFileEntry& b) {
-                    if (a.modified != b.modified)
-                        return a.modified > b.modified;
-                    if (a.is_dir != b.is_dir)
-                        return a.is_dir;
-                    return a.path < b.path;
-                });
-                if (offset >= entries.size())
-                    entries.clear();
-                else if (offset > 0)
-                    entries.erase(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(offset));
-            }
-            if (cancelled())
-                return;
-            deliver_file_callback(route, [callback, result, entries = std::move(entries), epoch, generation]() mutable {
-                if (epoch->load(std::memory_order_acquire) != generation)
-                    return;
-                if (callback)
-                    callback(result, std::move(entries), false);
-            });
-        });
-    return started ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-int MoonrakerPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                                      PrinterFileThumbnailFn callback)
-{
-    uint64_t                 generation = 0;
-    const ConnectionSettings connection = connection_snapshot(generation);
-    if (!file_connection_ready(connection.base_url, connection.dev_id, dev_id)) {
-        if (callback)
-            callback(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {});
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    }
-    if (root != PrinterFileRoot::GCodes) {
-        // Moonraker's thumbnails come from G-code metadata; a timelapse root has no picture endpoint.
-        if (callback)
-            callback(BAMBU_NETWORK_SUCCESS, {});
-        return BAMBU_NETWORK_SUCCESS;
-    }
-    const FileCallbackRoute route = file_callback_route();
-    const auto             epoch = file_generation;
-    const std::string      relative_path = strip_file_path(path);
-    const std::string      metadata_url = join_url(connection.base_url, "/server/files/metadata?filename=" + encode_file_path(relative_path));
-    const bool started = start_file_operation(generation,
-        [connection, metadata_url, relative_path, route, epoch, generation, callback = std::move(callback)](
-            const std::function<bool()>& cancelled) mutable {
-            FileApiReply reply = file_api_request(connection, "GET", metadata_url, {}, 10, 0, {}, cancelled);
-            if (cancelled())
-                return;
-            int result = file_api_result(reply);
-            std::string image;
-            bool        image_failed = false;
-            if (result == BAMBU_NETWORK_SUCCESS) {
-                nlohmann::json metadata;
-                if (!parse_moonraker_file_json(reply.body, metadata)) {
-                    result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                } else if (const std::string thumbnail = thumbnail_url(metadata, connection.base_url, relative_path); !thumbnail.empty()) {
-                    FileApiReply image_reply = file_api_request(connection, "GET", thumbnail, {}, 30, 16 * 1024 * 1024, {}, cancelled);
-                    if (cancelled())
-                        return;
-                    result = file_api_result(image_reply);
-                    if (result == BAMBU_NETWORK_SUCCESS) {
-                        image = std::move(image_reply.body);
-                    } else {
-                        image_failed = true;
-                        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: thumbnail fetch failed (" << result << "): "
-                                                   << file_api_reason(image_reply);
-                    }
-                }
-            }
-            if (!image_failed && result != BAMBU_NETWORK_SUCCESS && result != BAMBU_NETWORK_ERR_INVALID_RESULT)
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: thumbnail metadata failed (" << result << "): "
-                                           << file_api_reason(reply);
-            if (cancelled())
-                return;
-            deliver_file_callback(route, [callback, result, image = std::move(image), epoch, generation]() mutable {
-                if (epoch->load(std::memory_order_acquire) != generation)
-                    return;
-                if (callback)
-                    callback(result, std::move(image));
-            });
-        });
-    return started ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-int MoonrakerPrinterAgent::read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                             std::uint64_t size, PrinterFileChunkFn chunk, PrinterFileReadFn done)
-{
-    uint64_t                 generation = 0;
-    const ConnectionSettings connection = connection_snapshot(generation);
-    if (!file_connection_ready(connection.base_url, connection.dev_id, dev_id))
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    const std::string relative_path = strip_file_path(path);
-    if (relative_path.empty())
-        return ORCA_NETWORK_ERR_REQUEST_FAILED;
-    const std::string url = join_url(connection.base_url, "/server/files/" + moonraker_file_root(root) + "/" +
-                                                           encode_file_path(relative_path));
-    const auto epoch = file_generation;
-    const bool started = start_file_operation(generation,
-        [this, connection, url, size, epoch, generation, chunk = std::move(chunk), done = std::move(done)](
-            const std::function<bool()>& cancelled) mutable {
-            const auto stale = [&] { return cancelled() || epoch->load(std::memory_order_acquire) != generation; };
-            // A shutdown drains the worker without calling consumer code; a reconnect cancels the
-            // interrupted download so its caller can recover on the new connection.
-            const auto finish = [&](int result) {
-                if (done && !shutting_down.load())
-                    done(result);
-            };
-            if (stale()) {
-                finish(BAMBU_NETWORK_ERR_CANCELED);
-                return;
-            }
-            bool          obsolete           = false;
-            bool          consumer_cancelled = false;
-            bool          oversized          = false;
-            bool          completed          = false;
-            unsigned      status             = 0;
-            std::string   error_body;
-            std::string   error_text;
-            std::uint64_t offset = 0;
-            Http          http = Http::get(url);
-            configure_http(http, connection);
-            if (!connection.api_key.empty())
-                http.header("X-Api-Key", connection.api_key);
-            http.follow_redirects(false);
-            // A streamed read has no fixed whole-file timeout; large videos can take arbitrarily long.
-            http.timeout_connect(5).timeout_max(0);
-            http.on_body_chunk([&](std::string_view data) {
-                if (stale()) {
-                    obsolete = true;
-                    return false;
-                }
-                const std::size_t count = data.size();
-                if (count > size - offset) {
-                    oversized = true;
-                    return false;
-                }
-                if (chunk && !chunk(offset, std::string(data))) {
-                    consumer_cancelled = true;
-                    return false;
-                }
-                offset += count;
-                return true;
-            });
-            http.on_progress([&](Http::Progress, bool& cancel) {
-                if (stale()) {
-                    obsolete = true;
-                    cancel   = true;
-                }
-            });
-            if (stale()) {
-                obsolete = true;
-            } else {
-                http.on_complete([&](std::string, unsigned http_status) {
-                        status    = http_status;
-                        completed = http_status >= 200 && http_status < 300;
-                    })
-                    .on_error([&](std::string body, std::string error, unsigned http_status) {
-                        status     = http_status;
-                        error_body = std::move(body);
-                        error_text = std::move(error);
-                    })
-                    .perform_sync();
-            }
-            if (obsolete || stale()) {
-                finish(BAMBU_NETWORK_ERR_CANCELED);
-                return;
-            }
-            if (consumer_cancelled || oversized) {
-                finish(consumer_cancelled ? BAMBU_NETWORK_ERR_CANCELED : BAMBU_NETWORK_ERR_INVALID_RESULT);
-                return;
-            }
-            int result = BAMBU_NETWORK_SUCCESS;
-            if (!completed) {
-                FileApiReply reply;
-                reply.status          = status;
-                reply.body            = std::move(error_body);
-                reply.error           = std::move(error_text);
-                reply.transport_error = status == 0;
-                result                = file_api_result(reply);
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: file read failed (" << result << "): " << file_api_reason(reply);
-            } else if (offset < size) {
-                result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: file read failed (" << result << "): short body";
-            } else if (size == 0 && chunk) {
-                if (stale())
-                    result = BAMBU_NETWORK_ERR_CANCELED;
-                else if (!chunk(0, std::string()))
-                    result = BAMBU_NETWORK_ERR_CANCELED;
-            }
-            if (stale())
-                result = BAMBU_NETWORK_ERR_CANCELED;
-            finish(result);
-        });
-    return started ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-int MoonrakerPrinterAgent::delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
-                                               PrinterFileDeleteFn callback)
-{
-    uint64_t                 generation = 0;
-    const ConnectionSettings connection = connection_snapshot(generation);
-    if (!file_connection_ready(connection.base_url, connection.dev_id, dev_id)) {
-        if (callback)
-            callback(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    }
-    const std::string relative_path = strip_file_path(path);
-    if (relative_path.empty()) {
-        if (callback)
-            callback(ORCA_NETWORK_ERR_REQUEST_FAILED);
-        return ORCA_NETWORK_ERR_REQUEST_FAILED;
-    }
-    const FileCallbackRoute route = file_callback_route();
-    const auto             epoch = file_generation;
-    const std::string      url = join_url(connection.base_url, "/server/files/" + moonraker_file_root(root) + "/" +
-                                                               encode_file_path(relative_path));
-    const bool started = start_file_operation(generation,
-        [connection, url, route, epoch, generation, callback = std::move(callback)](const std::function<bool()>& cancelled) mutable {
-            FileApiReply reply = file_api_request(connection, "DELETE", url, {}, 10, 0, {}, cancelled);
-            if (cancelled())
-                return;
-            const int result = file_api_result(reply);
-            if (result != BAMBU_NETWORK_SUCCESS && result != BAMBU_NETWORK_ERR_CANCELED)
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: file delete failed (" << result << "): "
-                                           << file_api_reason(reply);
-            if (cancelled())
-                return;
-            deliver_file_callback(route, [callback, result, epoch, generation]() {
-                if (epoch->load(std::memory_order_acquire) != generation)
-                    return;
-                if (callback)
-                    callback(result);
-            });
-        });
-    return started ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-int MoonrakerPrinterAgent::get_printer_file_metadata(const std::string& dev_id, const std::string& path,
-                                                     PrinterFileMetadataFn callback)
-{
-    uint64_t                 generation = 0;
-    const ConnectionSettings connection = connection_snapshot(generation);
-    if (!file_connection_ready(connection.base_url, connection.dev_id, dev_id)) {
-        if (callback)
-            callback(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {});
-        return BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    }
-    const FileCallbackRoute route = file_callback_route();
-    const auto             epoch = file_generation;
-    const std::string      relative_path = strip_file_path(path);
-    const std::string      url = join_url(connection.base_url, "/server/files/metadata?filename=" + encode_file_path(relative_path));
-    const bool started = start_file_operation(generation,
-        [connection, url, route, epoch, generation, callback = std::move(callback)](const std::function<bool()>& cancelled) mutable {
-            FileApiReply reply = file_api_request(connection, "GET", url, {}, 10, 0, {}, cancelled);
-            if (cancelled())
-                return;
-            int result = file_api_result(reply);
-            PrinterFileMetadata meta;
-            if (result == BAMBU_NETWORK_SUCCESS) {
-                nlohmann::json json;
-                if (!parse_moonraker_file_json(reply.body, json) || !parse_moonraker_metadata_json(json, meta))
-                    result = BAMBU_NETWORK_ERR_INVALID_RESULT;
-            } else if (result != BAMBU_NETWORK_ERR_CANCELED) {
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: file metadata failed (" << result << "): "
-                                           << file_api_reason(reply);
-            }
-            if (cancelled())
-                return;
-            deliver_file_callback(route, [callback, result, meta, epoch, generation]() {
-                if (epoch->load(std::memory_order_acquire) != generation)
-                    return;
-                if (callback)
-                    callback(result, meta);
-            });
-        });
-    return started ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-}
-
-int MoonrakerPrinterAgent::move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to,
-                                             PrinterFileChangeFn callback)
-{
-    return dispatch_file_change(dev_id, "POST", "/server/files/move",
-                                nlohmann::json{{"source", moonraker_rooted_path(PrinterFileRoot::GCodes, path)},
-                                               {"dest", moonraker_rooted_path(PrinterFileRoot::GCodes, to)}},
-                                std::move(callback));
-}
-
-int MoonrakerPrinterAgent::make_printer_directory(const std::string& dev_id, const std::string& path,
-                                                  PrinterFileChangeFn callback)
-{
-    return dispatch_file_change(dev_id, "POST", "/server/files/directory",
-                                nlohmann::json{{"path", moonraker_rooted_path(PrinterFileRoot::GCodes, path)}},
-                                std::move(callback));
-}
-
-int MoonrakerPrinterAgent::remove_printer_directory(const std::string& dev_id, const std::string& path,
-                                                    PrinterFileChangeFn callback)
-{
-    const std::string url = "/server/files/directory?path=" +
-                            encode_file_path(moonraker_rooted_path(PrinterFileRoot::GCodes, path)) + "&force=false";
-    return dispatch_file_change(dev_id, "DELETE", url, nlohmann::json::object(), std::move(callback));
-}
-
 int MoonrakerPrinterAgent::set_on_ssdp_msg_fn(OnMsgArrivedFn fn)
 {
     {
@@ -1838,21 +1110,8 @@ int MoonrakerPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
 
 int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 {
-    QueueOnMainFn                   old_queue;
-    std::shared_ptr<FileDispatcher> old_dispatcher;
-    {
-        std::lock_guard<std::recursive_mutex> lock(state_mutex);
-        old_queue = std::move(queue_on_main_fn);
-        queue_on_main_fn = fn;
-        old_dispatcher = std::move(file_dispatcher);
-        if (fn)
-            file_dispatcher = std::make_shared<FileDispatcher>(fn);
-    }
-    // Cleared dispatchers are revoked outside the lock: workers keep only a weak reference and see
-    // its callable taken away, and no consumer code runs with state_mutex held.
-    if (old_dispatcher)
-        old_dispatcher->clear();
-    old_queue = nullptr;
+    std::lock_guard<std::recursive_mutex> lock(state_mutex);
+    queue_on_main_fn = fn;
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -3308,43 +2567,6 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     }
 
-    // Storage mutations use Moonraker's HTTP file API directly, but an OPCP files.* request for
-    // one is answered over the same path. The OPCP table offers these commands for command gating.
-    if (const auto files_it = request.find("files"); files_it != request.end() && files_it->is_object()) {
-        const nlohmann::json& files   = *files_it;
-        const std::string     command = safe_json_string(files, "command");
-        if (command == "mkdir" || command == "rmdir" || command == "move") {
-            const MessageRouter router = make_message_router(dev_id);
-            const std::string   root   = safe_json_string(files, "root");
-            const std::string   path   = strip_file_path(safe_json_string(files, "path"));
-            const std::string   to     = command == "move" ? strip_file_path(safe_json_string(files, "to")) : std::string();
-            if (!root.empty() && root != "gcodes") {
-                router.deliver(MoonrakerOpcp::reply(request, OPCP_REJECTED, "only the gcodes root is writable").dump());
-                return BAMBU_NETWORK_SUCCESS;
-            }
-            if (path.empty() || (command == "move" && to.empty())) {
-                const char* reason = command == "move" ? "path and to are required" : "path is required";
-                router.deliver(MoonrakerOpcp::reply(request, OPCP_REJECTED, reason).dump());
-                return BAMBU_NETWORK_SUCCESS;
-            }
-            auto respond = [router, request, command, path, to](PrinterFileChange change) {
-                const int result = !change.answered ? OPCP_UNAVAILABLE :
-                                   change.result == BAMBU_NETWORK_SUCCESS ? BAMBU_NETWORK_SUCCESS : OPCP_REJECTED;
-                nlohmann::json answer = MoonrakerOpcp::reply(request, result, result == BAMBU_NETWORK_SUCCESS ? std::string() : change.reason);
-                if (result == BAMBU_NETWORK_SUCCESS && answer.contains("files") && answer["files"].is_object()) {
-                    answer["files"]["path"] = path;
-                    if (command == "move")
-                        answer["files"]["to"] = to;
-                }
-                router.deliver(answer.dump());
-            };
-            const int sent = command == "mkdir" ? make_printer_directory(dev_id, path, respond) :
-                             command == "rmdir" ? remove_printer_directory(dev_id, path, respond) :
-                                                  move_printer_file(dev_id, path, to, respond);
-            return sent == BAMBU_NETWORK_SUCCESS ? BAMBU_NETWORK_SUCCESS : sent;
-        }
-    }
-
     const ConnectionSettings action_connection = get_connection_settings();
     const bool              no_state          = m_printer.available.empty() && m_printer.config.tools.empty();
     // The Device tab's chamber light and toolhead commands may come before any status, or for a light the
@@ -3639,49 +2861,6 @@ void MoonrakerPrinterAgent::release_fetch_slot() noexcept
     std::lock_guard<std::mutex> lock(fetch_lifecycle_mutex);
     filament_fetch_in_flight.fetch_sub(1, std::memory_order_relaxed);
     fetch_done_cv.notify_all();
-}
-
-void MoonrakerPrinterAgent::release_file_operation_slot() noexcept
-{
-    std::lock_guard<std::mutex> lock(fetch_lifecycle_mutex);
-    file_operations_in_flight.fetch_sub(1, std::memory_order_relaxed);
-    fetch_done_cv.notify_all();
-}
-
-MoonrakerPrinterAgent::ConnectionSettings MoonrakerPrinterAgent::connection_snapshot(std::uint64_t& generation) const
-{
-    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
-    generation = file_generation->load(std::memory_order_acquire);
-    return get_connection_settings();
-}
-
-bool MoonrakerPrinterAgent::start_file_operation(std::uint64_t generation, std::function<void(const std::function<bool()>&)> work)
-{
-    const auto epoch = file_generation;
-    {
-        std::lock_guard<std::mutex> lock(fetch_lifecycle_mutex);
-        if (shutting_down.load() || epoch->load(std::memory_order_acquire) != generation)
-            return false;
-        file_operations_in_flight.fetch_add(1, std::memory_order_relaxed);
-    }
-    FileOperationSlotGuard guard{*this};
-    const auto cancelled = [this, epoch, generation] {
-        return shutting_down.load() || epoch->load(std::memory_order_acquire) != generation;
-    };
-    try {
-        std::thread([work = std::move(work), guard = std::move(guard), cancelled]() mutable {
-            try {
-                work(cancelled);
-            } catch (const std::exception& e) {
-                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: file operation failed: " << e.what();
-            } catch (...) {
-                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: file operation failed: unknown exception";
-            }
-        }).detach();
-    } catch (...) {
-        return false;
-    }
-    return true;
 }
 
 void MoonrakerPrinterAgent::configure_http(Http& http, const ConnectionSettings& connection)

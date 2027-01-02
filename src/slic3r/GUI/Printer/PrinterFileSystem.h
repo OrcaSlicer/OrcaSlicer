@@ -3,7 +3,6 @@
 
 #include <boost/cstdint.hpp>
 #include <boost/enable_shared_from_this.hpp>
-#include <boost/smart_ptr/enable_shared_from_this.hpp>
 #include <string>
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +11,6 @@
 #include <memory>
 #include <map>
 #include <vector>
-#include <istream>
 #include <utility>
 
 #include <wx/bitmap.h>
@@ -33,7 +31,6 @@ wxDECLARE_EVENT(EVT_THUMBNAIL, wxCommandEvent);
 wxDECLARE_EVENT(EVT_DOWNLOAD, wxCommandEvent);
 
 namespace Slic3r {
-class IPrinterAgent;
 namespace GUI { class BoostThreadWorker; }
 }
 
@@ -104,16 +101,21 @@ public:
     struct FileSystemOptions
     {
         bool directories = false;              // directory path in model listings/navigation
-        bool neutral_thumbnails = false;       // placeholder style used by agent-backed listings
         bool restrict_printable_names = false; // IsOpcpPrintableName() check for stored-print selection
+        // Placeholder picture resource for files without one; empty uses the neutral placeholder.
+        std::string placeholder_asset;
     };
 
     void SetOptions(const FileSystemOptions &options);
 
-    // The storage operations the attached agent offers for the current printer, kept in step with
-    // FileSystemOptions by the composed capabilities.
-    const Slic3r::PrinterFileCapabilities &GetCapabilities() const { return m_capabilities; }
+    // The storage operations the attached provider offers for the current printer, kept in step
+    // with FileSystemOptions by the composed capabilities.
+    const Slic3r::PrinterFileCapabilities &GetCapabilities() const { return m_storage_capabilities.files; }
     const Slic3r::GUI::PrinterStorageCapabilities &GetStorageCapabilities() const { return m_storage_capabilities; }
+    const Slic3r::PrinterStorageActions &GetStorageActions() const { return m_storage_actions; }
+    // The provider's opaque storage token, passed back to it when it names another storage than the
+    // default one. Empty when the provider uses its default storage.
+    const std::string &GetInternalStorageSelector() const { return m_storage_actions.internal_storage_selector; }
 
     void SetFileType(FileType type, std::string const & storage = {});
 
@@ -133,7 +135,6 @@ public:
         FF_DOWNLOAD       = 4,      // Request download
         FF_DELETED        = 8,      // Request delete
         FF_FETCH_MODEL    = 16,     // Request model
-        FF_THUMNAIL_RETRY = 0x100,  // Thumbnail need retry
     };
 
     struct Progress
@@ -232,9 +233,16 @@ public:
 
     File const &GetFile(size_t index, bool &select);
 
-    // Whether the Storage tab offers to print `file`. With restrict_printable_names only G-code, plain
-    // or in a sliced .gcode.3mf, is printable; otherwise every model file the printer lists is.
-    bool IsPrintable(File const &file) const { return !m_options.restrict_printable_names || IsOpcpPrintableName(file.name); }
+    // How the Storage tab prints `file`. A directory or a provider without a stored-print action is
+    // never printable. With restrict_printable_names only G-code, plain or in a sliced .gcode.3mf,
+    // is offered; otherwise every listed model file is. Stored-path projects need plate metadata.
+    struct StoredPrintPlan
+    {
+        Slic3r::StoredPrintMode mode = Slic3r::StoredPrintMode::NoPrint;
+        bool                    needs_plate_metadata = false;
+    };
+    bool IsPrintable(File const &file) const { return !file.is_dir && (!m_options.restrict_printable_names || IsOpcpPrintableName(file.name)); }
+    StoredPrintPlan PrintPlan(File const &file) const;
     static bool IsOpcpPrintableName(std::string const &name);
 
     // Whether the printer left files out of the latest list.
@@ -266,7 +274,6 @@ public:
     // thread and must remain valid while the filesystem is attached.
     void Attach(std::string dev_id, std::shared_ptr<Slic3r::IPrinterFileOperations> operations,
                 DeviceContextFn context = {});
-    void Attach(std::string dev_id, std::shared_ptr<Slic3r::IPrinterAgent> agent, DeviceContextFn context = {});
     // Stops the filesystem and forgets the device implementation, resetting its connection state.
     void Detach();
     bool IsAttached() const { return !m_dev_id.empty(); }
@@ -294,6 +301,7 @@ public:
 private:
     struct DownloadActivity;
     struct FetchModelActivity;
+    struct DeleteActivity;
     struct FocusRunner;
     struct CheckRequest;
     struct KnownFile
@@ -308,20 +316,25 @@ private:
     void UpdateGroupSelect();
 
     void DeleteFilesContinue();
+    void DispatchDeleteGroup(std::shared_ptr<DeleteActivity> const &activity, std::size_t group_index);
+    void ApplyDeleteGroupOutcome(std::shared_ptr<DeleteActivity> const &activity, std::size_t group_index,
+                                 Slic3r::PrinterFileDeleteOutcome const &outcome);
+    void ApplyDeleteSingleResult(std::shared_ptr<DeleteActivity> const &activity, std::size_t group_index, int result);
+    void FinishDeleteGroup(std::shared_ptr<DeleteActivity> const &activity, std::size_t group_index,
+                           std::vector<bool> const &success);
+    void AbandonDeleteActivity(std::shared_ptr<DeleteActivity> const &activity);
+    void InvalidateDeleteActivity();
+    bool HasFileIdentity(FileIdentity const &identity) const;
+    bool RemoveFileIdentity(FileIdentity const &identity);
+    void ClearFileIdentityPending(FileIdentity const &identity);
+    void ClearAllDeletePending();
 
     void DownloadNextFile();
 
     void UpdateFocusThumbnail();
-
-    static bool ParseThumbnail(File &file);
-
-    static bool ParseThumbnail(File &file, std::istream &is);
+    void CancelFocusPreview();
 
     static void ParseMetadata(File &file, Slic3r::PrinterFileMetadata const &meta);
-
-    void UpdateFocusThumbnail2(std::shared_ptr<std::vector<File>> files, int type);
-
-    void ApplyFocusPreview(std::shared_ptr<std::vector<File>> const &files, int type, int result, File const &file);
 
     void FileRemoved(std::pair<FileType, std::string> type, size_t index, std::string const &name, bool by_path);
 
@@ -333,8 +346,6 @@ private:
     void          ComposeCapabilities(DeviceContext const &context);
     void          RefreshCapabilities();
     void          ApplyOptionsFromCapabilities();
-    void          AttachImpl(std::string dev_id, std::shared_ptr<Slic3r::IPrinterFileOperations> operations,
-                             std::shared_ptr<Slic3r::IPrinterAgent> agent, DeviceContextFn context);
 
     void RetryInternal(bool explicit_retry);
     void PrepareConnection();
@@ -344,7 +355,7 @@ private:
     void Transition(Status status, long extra = 0, std::string const &str = {});
 
     void ApplyListing(FileType type, std::string const &storage, std::string const &directory, bool directories,
-                      bool neutral_thumbnails, std::uint64_t generation, int result,
+                      std::string const &placeholder_asset, std::uint64_t generation, int result,
                       std::vector<Slic3r::PrinterFileEntry> entries, bool truncated);
     void SchedulePendingListing();
 
@@ -369,6 +380,11 @@ private:
     void CompleteDownload(std::shared_ptr<DownloadActivity> const &activity, int result, std::string const &local_path,
                           std::string const &error);
     void CompleteFetchModel(std::shared_ptr<FetchModelActivity> const &activity, int result, std::string const &data);
+    void ApplyFetchArchiveResult(std::shared_ptr<FetchModelActivity> const &activity,
+                                 Slic3r::PrinterModelArchiveRequest const &request,
+                                 int result, std::string const &archive);
+    void StartFetchArchiveFallback(std::shared_ptr<FetchModelActivity> const &activity,
+                                   Slic3r::PrinterModelArchiveRequest const &request);
 
     template <typename T>
     void PostCallback(Callback<T> const& callback, int result, T const& resp)
@@ -397,7 +413,6 @@ private:
 private:
     std::string m_dev_id;
     std::shared_ptr<Slic3r::IPrinterFileOperations> m_operations;
-    std::shared_ptr<Slic3r::IPrinterAgent> m_agent;
     DeviceContextFn m_context;
     std::uint64_t m_attach_generation = 0;
     std::uint64_t m_prepare_serial    = 0;
@@ -416,7 +431,7 @@ private:
     int m_last_error = 0;
     FileSystemOptions m_options;
     bool m_options_explicit = false;
-    Slic3r::PrinterFileCapabilities m_capabilities;
+    Slic3r::PrinterStorageActions m_storage_actions;
     Slic3r::GUI::PrinterStorageCapabilities m_storage_capabilities;
     std::map<std::string, KnownFile> m_known_files;
     std::map<std::string, std::string> m_downloaded_checksums;
@@ -427,13 +442,14 @@ private:
     bool m_retry_listing = false;
     std::string m_directory;
 
-    std::uint64_t m_check_serial = 0;
     std::map<std::string, std::shared_ptr<CheckRequest>> m_check_requests;
     std::map<std::string, std::uint64_t> m_download_state_versions;
     std::unique_ptr<Slic3r::GUI::BoostThreadWorker> m_check_worker;
     wxTimer m_check_timer;
     std::shared_ptr<DownloadActivity> m_download_activity;
     std::shared_ptr<FetchModelActivity> m_fetch_activity;
+    std::shared_ptr<DeleteActivity> m_delete_activity;
+    std::shared_ptr<FocusRunner> m_focus_activity;
 };
 
 #endif // !slic3r_GUI_PrinterFileSystem_h_

@@ -214,13 +214,17 @@ PrinterFileChange unsupported_change()
 PrinterStorageActions PrinterAgentPluginCapability::storage_actions(const std::string& dev_id) const
 {
     PrinterStorageActions actions;
-    if (!is_enabled() || is_unloading())
+    if (!is_enabled() || is_unloading() || !file_hooks_initialized())
         return actions;
 
     // start_sdcard_print() is a required plugin operation, so stored-file printing is available.
-    actions.start_stored_file = true;
-    actions.stored_print      = StoredPrintMode::StoredPath;
-    actions.model_download    = false;
+    actions.stored_print = StoredPrintMode::StoredPath;
+    // Model download reads the stored file through the files_read hook, so it is allowed only when
+    // the plugin implements that hook.
+    actions.allow_model_download = (file_hook_mask() & printer_file_hook_bit(PrinterFileHook::Read)) != 0;
+    actions.allow_all_listed_models = false;
+    actions.internal_storage_selector.clear();
+    actions.placeholder_asset.clear();
     // The plugin API has no hook or supports_command() override for print history or timelapse
     // storage commands, and supports_command() inherits the always-true default. Preserve the
     // legacy Storage-tab behavior: offer these actions only when the plugin opts into

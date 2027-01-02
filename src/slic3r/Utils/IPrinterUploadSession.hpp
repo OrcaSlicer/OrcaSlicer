@@ -41,6 +41,10 @@ struct PrinterUploadStorage
     PrinterUploadStorageKind  kind = PrinterUploadStorageKind::Primary;
 };
 
+// What the caller should do when storage discovery fails: stop and report the error, or fall back
+// to the send-job path.
+enum class PrinterUploadFailureAction { Stop, UseSendJob };
+
 // The destinations the printer's upload protocol reports for a session. `error` is 0 on success
 // and negative on failure; `message` is user-facing.
 struct PrinterUploadStorageList
@@ -48,6 +52,7 @@ struct PrinterUploadStorageList
     std::vector<PrinterUploadStorage> storages;
     int                               error = 0;
     std::string                       message;
+    PrinterUploadFailureAction        failure_action = PrinterUploadFailureAction::Stop;
 };
 
 // Called once for a dispatched discovery; the callback may run on a worker thread.

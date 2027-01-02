@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -8245,11 +8246,13 @@ PrinterFileCapabilities BBLPrinterAgent::file_capabilities(const std::string& /*
 PrinterStorageActions BBLPrinterAgent::storage_actions(const std::string& dev_id) const
 {
     PrinterStorageActions actions;
-    actions.start_stored_file = false;
-    actions.print_history     = false;
-    actions.timelapse_space   = true;
-    actions.stored_print      = StoredPrintMode::ModelArchive;
-    actions.model_download    = m_file_state ? m_file_state->transport_snapshot(dev_id).model_download : false;
+    actions.stored_print              = StoredPrintMode::ModelArchive;
+    actions.print_history             = false;
+    actions.timelapse_space           = true;
+    actions.allow_model_download      = m_file_state ? m_file_state->transport_snapshot(dev_id).model_download : false;
+    actions.allow_all_listed_models   = true;
+    actions.internal_storage_selector = "internal";
+    actions.placeholder_asset         = "printer_file";
     return actions;
 }
 
@@ -8280,7 +8283,7 @@ std::shared_ptr<IPrinterUploadSession> BBLPrinterAgent::create_upload_session(co
     return create_bbl_printer_upload_session(m_transport, m_life_token, std::move(queue_on_main));
 }
 
-bool internal_storage_print_enabled(const AppConfig* config)
+bool BBLPrinterAgent::allows_internal_storage_print(const std::string& /*dev_id*/, const AppConfig* config) const
 {
     if (!config)
         return false;
@@ -8288,7 +8291,7 @@ bool internal_storage_print_enabled(const AppConfig* config)
     return disable_emmc_print == "0" || disable_emmc_print == "false";
 }
 
-void apply_internal_storage_print(PrintParams& params, bool enabled) noexcept
+void BBLPrinterAgent::apply_internal_storage_print(PrintParams& params, bool enabled) const noexcept
 {
     params.try_emmc_print = enabled;
 }
@@ -8297,8 +8300,9 @@ std::function<bool()> BBLPrinterAgent::make_internal_upload_probe(const PrinterT
 {
     if (!m_transport || !m_life_token)
         return {};
-    // Called on the GUI thread: snapshot the device and the internal-storage setting here so the
-    // worker probe never touches GUI or shared device state.
+    // Called on the GUI thread: snapshot the device here so the worker probe never touches GUI or
+    // shared device state. Eligibility, including the internal-storage print preference, is
+    // captured by the caller from the GUI before this preparation.
     const BblTransportDeviceInfo device = m_transport->device_info(context);
     bool internal_storage = device.media.internal_storage;
     if (!internal_storage && wxTheApp) {
@@ -8308,8 +8312,6 @@ std::function<bool()> BBLPrinterAgent::make_internal_upload_probe(const PrinterT
             internal_storage = obj->is_support_internal_storage_print;
     }
     if (!device.lan_mode || !internal_storage)
-        return {};
-    if (!internal_storage_print_enabled(wxTheApp ? GUI::wxGetApp().app_config : nullptr))
         return {};
     const std::string url = m_transport->local_upload_url(device);
     if (url.empty())
@@ -8564,22 +8566,289 @@ int BBLPrinterAgent::get_printer_file_metadata_batch(const std::string& dev_id, 
     return result;
 }
 
-int BBLPrinterAgent::fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
-                                                 const std::vector<std::string>& plate_thumbnails,
-                                                 PrinterFileModelArchiveFn callback)
+namespace {
+
+struct ModelArchiveFetchState
 {
-    if (!m_file_state || dev_id.empty()) {
-        if (callback)
-            callback(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+    ModelArchiveFetchState(PrinterModelArchiveRequest request_in, PrinterFileCancelledFn cancelled_in,
+                           PrinterFileModelArchiveFn done_in, BBLModelArchivePrimitives primitives_in)
+        : request(std::move(request_in))
+        , cancelled(std::move(cancelled_in))
+        , done(std::move(done_in))
+        , primitives(std::move(primitives_in))
+    {}
+
+    const PrinterModelArchiveRequest request;
+    const PrinterFileCancelledFn     cancelled;
+    PrinterFileModelArchiveFn        done;
+    const BBLModelArchivePrimitives  primitives;
+
+    std::mutex  cancelled_mutex;
+    std::mutex  bytes_mutex;
+    std::mutex  finish_mutex;
+    std::string read_bytes;
+    bool        read_invalid = false;
+    bool        finished     = false;
+    int         final_result = 0;
+
+    std::atomic<bool> metadata_once{false};
+    std::atomic<bool> archive_once{false};
+    std::atomic<bool> read_done_once{false};
+};
+
+bool model_archive_finished(const std::shared_ptr<ModelArchiveFetchState>& state)
+{
+    std::lock_guard<std::mutex> lock(state->finish_mutex);
+    return state->finished;
+}
+
+bool model_archive_cancelled(const std::shared_ptr<ModelArchiveFetchState>& state)
+{
+    if (!state->cancelled)
+        return false;
+    std::lock_guard<std::mutex> lock(state->cancelled_mutex);
+    if (!state->cancelled)
+        return false;
+    try {
+        return state->cancelled();
+    } catch (...) {
+        return true;
+    }
+}
+
+bool finish_model_archive(const std::shared_ptr<ModelArchiveFetchState>& state, int result, std::string archive)
+{
+    PrinterFileModelArchiveFn done;
+    {
+        std::lock_guard<std::mutex> lock(state->finish_mutex);
+        if (state->finished)
+            return false;
+        state->finished     = true;
+        state->final_result = result;
+        done                = std::move(state->done);
+    }
+    if (done)
+        done(result, std::move(archive));
+    return true;
+}
+
+void start_model_archive_metadata(const std::shared_ptr<ModelArchiveFetchState>& state);
+void start_model_archive_lightweight(const std::shared_ptr<ModelArchiveFetchState>& state,
+                                     std::vector<std::string> plate_thumbnails);
+void start_model_archive_full_read(const std::shared_ptr<ModelArchiveFetchState>& state);
+
+void on_model_archive_metadata(const std::shared_ptr<ModelArchiveFetchState>& state, int result, PrinterFileMetadata metadata)
+{
+    if (model_archive_finished(state))
+        return;
+    if (model_archive_cancelled(state)) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+        return;
+    }
+    if (result == BAMBU_NETWORK_ERR_CANCELED || result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED) {
+        finish_model_archive(state, result, {});
+        return;
+    }
+    // Metadata only supplies the plate thumbnail keys; losing it still permits the lightweight
+    // archive fetch without them.
+    std::vector<std::string> thumbnails;
+    if (result == 0)
+        thumbnails = std::move(metadata.plate_thumbnails);
+    start_model_archive_lightweight(state, std::move(thumbnails));
+}
+
+void start_model_archive_metadata(const std::shared_ptr<ModelArchiveFetchState>& state)
+{
+    if (model_archive_finished(state))
+        return;
+    if (model_archive_cancelled(state)) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+        return;
+    }
+    auto callback = [state](int result, PrinterFileMetadata metadata) {
+        if (state->metadata_once.exchange(true))
+            return;
+        on_model_archive_metadata(state, result, std::move(metadata));
+    };
+    const int sent = state->primitives.metadata
+                         ? state->primitives.metadata(state->request.file.value, callback)
+                         : ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (sent != 0 && !state->metadata_once.exchange(true))
+        on_model_archive_metadata(state, sent, {});
+}
+
+void on_model_archive_lightweight(const std::shared_ptr<ModelArchiveFetchState>& state, int result, std::string archive)
+{
+    if (model_archive_finished(state))
+        return;
+    if (model_archive_cancelled(state)) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+        return;
+    }
+    if (result == 0) {
+        finish_model_archive(state, 0, std::move(archive));
+        return;
+    }
+    if (result == BAMBU_NETWORK_ERR_CANCELED || result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED) {
+        finish_model_archive(state, result, {});
+        return;
+    }
+    if (result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED) {
+        start_model_archive_full_read(state);
+        return;
+    }
+    finish_model_archive(state, result, {});
+}
+
+void start_model_archive_lightweight(const std::shared_ptr<ModelArchiveFetchState>& state,
+                                     std::vector<std::string> plate_thumbnails)
+{
+    if (model_archive_finished(state))
+        return;
+    if (model_archive_cancelled(state)) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+        return;
+    }
+    auto callback = [state](int result, std::string archive) {
+        if (state->archive_once.exchange(true))
+            return;
+        on_model_archive_lightweight(state, result, std::move(archive));
+    };
+    const int sent = state->primitives.archive
+                         ? state->primitives.archive(state->request.file.value, plate_thumbnails, callback)
+                         : ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (sent != 0 && !state->archive_once.exchange(true))
+        on_model_archive_lightweight(state, sent, {});
+}
+
+void on_model_archive_full_read(const std::shared_ptr<ModelArchiveFetchState>& state, int result)
+{
+    if (model_archive_finished(state))
+        return;
+    if (model_archive_cancelled(state)) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+        return;
+    }
+    bool        invalid = false;
+    std::string bytes;
+    {
+        std::lock_guard<std::mutex> lock(state->bytes_mutex);
+        invalid = state->read_invalid;
+        if (!invalid && result == 0)
+            bytes = std::move(state->read_bytes);
+    }
+    if (invalid) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_INVALID_RESULT, {});
+        return;
+    }
+    if (result != 0) {
+        finish_model_archive(state, result, {});
+        return;
+    }
+    if (static_cast<std::uint64_t>(bytes.size()) != state->request.size) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_INVALID_RESULT, {});
+        return;
+    }
+    finish_model_archive(state, 0, std::move(bytes));
+}
+
+void start_model_archive_full_read(const std::shared_ptr<ModelArchiveFetchState>& state)
+{
+    if (model_archive_finished(state))
+        return;
+    if (model_archive_cancelled(state)) {
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+        return;
+    }
+    auto chunk = [state](std::uint64_t offset, std::string data) -> bool {
+        if (model_archive_finished(state))
+            return false;
+        if (model_archive_cancelled(state))
+            return false;
+        std::lock_guard<std::mutex> lock(state->bytes_mutex);
+        if (offset != static_cast<std::uint64_t>(state->read_bytes.size())) {
+            state->read_invalid = true;
+            return false;
+        }
+        if (offset > state->request.size || static_cast<std::uint64_t>(data.size()) > state->request.size - offset) {
+            state->read_invalid = true;
+            return false;
+        }
+        state->read_bytes.append(data);
+        return true;
+    };
+    auto callback = [state](int result) {
+        if (state->read_done_once.exchange(true))
+            return;
+        on_model_archive_full_read(state, result);
+    };
+    const int sent = state->primitives.read
+                         ? state->primitives.read(state->request.root, state->request.file, state->request.size, chunk, callback)
+                         : ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (sent != 0 && !state->read_done_once.exchange(true))
+        on_model_archive_full_read(state, sent);
+}
+
+} // namespace
+
+int BBLPrinterAgent::fetch_printer_model_archive_sequence(PrinterModelArchiveRequest request,
+                                                          PrinterFileCancelledFn cancelled,
+                                                          PrinterFileModelArchiveFn done,
+                                                          BBLModelArchivePrimitives primitives)
+{
+    if (!done)
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (request.dev_id.empty() || request.file.value.empty()) {
+        done(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
-    auto session = m_file_state->get_or_create(dev_id);
-    m_file_state->ensure_operation_preparation(session, dev_id);
-    auto report  = callback;
-    const int result = session->fetch_printer_model_archive(path, plate_thumbnails, std::move(callback));
-    if (result != 0 && report)
-        report(result, {});
-    return result;
+    auto state = std::make_shared<ModelArchiveFetchState>(std::move(request), std::move(cancelled), std::move(done),
+                                                          std::move(primitives));
+    if (model_archive_cancelled(state))
+        finish_model_archive(state, BAMBU_NETWORK_ERR_CANCELED, {});
+    else
+        start_model_archive_metadata(state);
+    std::lock_guard<std::mutex> lock(state->finish_mutex);
+    return state->finished ? state->final_result : 0;
+}
+
+int BBLPrinterAgent::fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                                 PrinterFileCancelledFn cancelled,
+                                                 PrinterFileModelArchiveFn done)
+{
+    if (!done)
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (!m_file_state || request.dev_id.empty() || request.file.value.empty()) {
+        done(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    auto session = m_file_state->get_or_create(request.dev_id);
+    if (!session) {
+        done(ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED, {});
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+    m_file_state->ensure_operation_preparation(session, request.dev_id);
+
+    std::weak_ptr<BBLPrinterFileSession> weak_session = session;
+    BBLModelArchivePrimitives            primitives;
+    primitives.metadata = [weak_session](const std::string& path, PrinterFileMetadataFn callback) {
+        auto current = weak_session.lock();
+        return current ? current->get_printer_file_metadata(path, std::move(callback)) : BAMBU_NETWORK_ERR_CANCELED;
+    };
+    primitives.archive = [weak_session](const std::string& path, const std::vector<std::string>& plate_thumbnails,
+                                        PrinterFileModelArchiveFn callback) {
+        auto current = weak_session.lock();
+        return current ? current->fetch_printer_model_archive(path, plate_thumbnails, std::move(callback))
+                       : BAMBU_NETWORK_ERR_CANCELED;
+    };
+    primitives.read = [weak_session](PrinterFileRoot root, const PrinterFileIdentifier& file, std::uint64_t size,
+                                     PrinterFileChunkFn chunk, PrinterFileReadFn read_done) {
+        auto current = weak_session.lock();
+        return current ? current->read_printer_file(root, file, size, std::move(chunk), std::move(read_done))
+                       : BAMBU_NETWORK_ERR_CANCELED;
+    };
+    return fetch_printer_model_archive_sequence(std::move(request), std::move(cancelled), std::move(done),
+                                                std::move(primitives));
 }
 
 int BBLPrinterAgent::read_project_file(const std::string& dev_id, const std::string& rel_path,

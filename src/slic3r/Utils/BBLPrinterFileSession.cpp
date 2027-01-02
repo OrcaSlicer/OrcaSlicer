@@ -243,6 +243,23 @@ private:
     }
 };
 
+struct NativeFileFrame
+{
+    std::string_view header;
+    std::string_view payload;
+};
+
+// Splits one native sample at the two-byte header delimiter. A sample without the delimiter is a
+// JSON-only frame with no payload, including one ending in a lone newline.
+NativeFileFrame split_native_file_frame(std::string_view sample)
+{
+    const std::size_t delimiter = sample.find("\n\n");
+    if (delimiter == std::string_view::npos)
+        return {sample, sample.substr(sample.size())};
+    const std::size_t header_size = delimiter + 2;
+    return {sample.substr(0, header_size), sample.substr(header_size)};
+}
+
 std::string encode_request(int command, std::uint32_t sequence, const nlohmann::json& request, const std::string& payload)
 {
     nlohmann::json root;
@@ -383,7 +400,9 @@ struct FileOperation
     virtual ~FileOperation() = default;
 
     virtual int  on_frame(int header_result, const nlohmann::json& resp, const unsigned char* payload, std::size_t payload_len) = 0;
-    virtual void on_error(int mapped_result, const nlohmann::json&) { finish(mapped_result); }
+    // Prepares the native error outcome; the session finishes the operation after reacquiring its
+    // ownership lock and checking whether a reset or shutdown canceled it.
+    virtual void on_error(int, const nlohmann::json&) {}
     virtual void finish(int result) = 0;
 
     std::atomic<bool> finished{false};
@@ -688,7 +707,6 @@ struct DeleteOperation final : FileOperation
         parse_reply(resp);
         outcome.answered = true;
         outcome.result   = mapped_result;
-        finish(mapped_result);
     }
 
     void finish(int result) override
@@ -704,7 +722,7 @@ struct DeleteOperation final : FileOperation
             return;
         }
         PrinterFileDeleteOutcome out = outcome;
-        if (out.result == 0 && result != 0)
+        if (result == BAMBU_NETWORK_ERR_CANCELED || (out.result == 0 && result != 0))
             out.result = result;
         if (out.result == 0 && !out.failed.empty())
             out.result = BAMBU_NETWORK_ERR_INVALID_RESULT;
@@ -1037,6 +1055,7 @@ struct BBLPrinterFileSession::Impl
         if (!worker_started && !shutdown_flag.load()) {
             worker = std::thread([this]() { worker_loop(); });
             worker_started = true;
+            worker_id      = worker.get_id();
         }
     }
 
@@ -1048,14 +1067,16 @@ struct BBLPrinterFileSession::Impl
         pending.clear();
     }
 
-    void assign_target_locked(const std::string& url, std::vector<std::shared_ptr<FileOperation>>& failed)
+    void assign_target_locked(const std::string& url, std::vector<std::shared_ptr<FileOperation>>& failed,
+                              bool start_worker = true, bool force_new_epoch = false)
     {
-        if (target_url != url || url.empty()) {
-            if (target_url != url || !url.empty()) {
+        const bool url_changed = target_url != url;
+        if (url_changed || url.empty() || force_new_epoch) {
+            if (url_changed || !url.empty() || force_new_epoch) {
                 take_pending_locked(failed);
                 send_queue.clear();
             }
-            if (target_url != url)
+            if (url_changed || force_new_epoch)
                 ++target_epoch;
             target_url = url;
         }
@@ -1065,14 +1086,17 @@ struct BBLPrinterFileSession::Impl
         } else {
             retry_after       = {};
             connect_requested = true;
-            ensure_worker_locked();
+            if (start_worker)
+                ensure_worker_locked();
         }
         cv.notify_all();
     }
 
     void clear_target_locked(std::vector<std::shared_ptr<FileOperation>>& failed)
     {
-        assign_target_locked(std::string(), failed);
+        // A reset clears the target even when it is already empty, and every reconnect to the same
+        // URL after it starts a new epoch.
+        assign_target_locked(std::string(), failed, true, true);
     }
 
     static bool same_prepare_state(const BblTransportDeviceInfo& a, bool a_enabled, const BblTransportDeviceInfo& b,
@@ -1155,12 +1179,12 @@ struct BBLPrinterFileSession::Impl
         return 0;
     }
 
-    void enqueue_cancel_task(std::uint32_t task_sequence)
+    void enqueue_cancel_task(std::uint32_t task_sequence, std::uint64_t epoch)
     {
         std::string message;
         {
             std::lock_guard<std::mutex> lock(mutex);
-            if (shutdown_flag.load() || target_url.empty())
+            if (shutdown_flag.load() || target_url.empty() || target_epoch != epoch)
                 return;
             ensure_worker_locked();
             nlohmann::json request;
@@ -1177,45 +1201,78 @@ struct BBLPrinterFileSession::Impl
 
     void shutdown()
     {
-        std::lock_guard<std::mutex> shutdown_lock(shutdown_mutex);
-        shutdown_flag.store(true);
         std::vector<std::shared_ptr<FileOperation>> failed;
-        std::thread to_join;
+        std::vector<DeferredRequest>                deferred;
+        std::thread                                 to_join;
+        {
+            std::unique_lock<std::mutex> shutdown_lock(shutdown_mutex);
+            if (shutdown_flag.exchange(true)) {
+                if (shutdown_complete)
+                    return;
+                // A callback re-entering shutdown from the shutdown thread or from the worker being
+                // joined must not wait on work that is waiting for it.
+                if (shutdown_owner == std::this_thread::get_id() || worker_id == std::this_thread::get_id())
+                    return;
+                shutdown_cv.wait(shutdown_lock, [this]() { return shutdown_complete; });
+                return;
+            }
+            shutdown_owner = std::this_thread::get_id();
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                ++prepare_generation;
+                waiting_enable  = false;
+                waiting_support = false;
+                status.clear();
+                done_cb          = nullptr;
+                failure_cb       = nullptr;
+                retry_cb         = nullptr;
+                prepared_once    = false;
+                last_enabled     = false;
+                tunnel_failed    = false;
+                prepare_in_flight = false;
+                prepare_scheduled = false;
+                pfs_prepared      = false;
+                ip_dialog_active  = false;
+                ip_dialog_prompted = false;
+                ip_dialog_generation = 0;
+                target_url.clear();
+                ++target_epoch;
+                connect_requested = false;
+                retry_after       = {};
+                take_pending_locked(failed);
+                send_queue.clear();
+                deferred.swap(deferred_requests);
+                if (worker_started && worker.joinable())
+                    to_join = std::move(worker);
+                worker_started = false;
+                cv.notify_all();
+            }
+        }
+        // Join and invoke external callbacks outside the shutdown serialization lock so a callback
+        // can re-enter the session without deadlocking and without delaying another shutdown.
+        if (to_join.joinable()) {
+            if (to_join.get_id() == std::this_thread::get_id())
+                to_join.detach();
+            else
+                to_join.join();
+        }
         {
             std::lock_guard<std::mutex> lock(mutex);
-            ++prepare_generation;
-            waiting_enable  = false;
-            waiting_support = false;
-            status.clear();
-            done_cb          = nullptr;
-            failure_cb       = nullptr;
-            retry_cb         = nullptr;
-            prepared_once    = false;
-            last_enabled     = false;
-            tunnel_failed    = false;
-            prepare_in_flight = false;
-            prepare_scheduled = false;
-            pfs_prepared      = false;
-            ip_dialog_active  = false;
-            ip_dialog_prompted = false;
-            ip_dialog_generation = 0;
-            target_url.clear();
-            ++target_epoch;
-            connect_requested = false;
-            retry_after       = {};
-            take_pending_locked(failed);
-            send_queue.clear();
-            if (worker_started && worker.joinable())
-                to_join = std::move(worker);
-            worker_started = false;
-            cv.notify_all();
+            connected       = false;
+            connected_epoch = 0;
+            connected_url.clear();
         }
-        if (to_join.joinable())
-            to_join.join();
-        fail_deferred(BAMBU_NETWORK_ERR_CANCELED);
+        for (DeferredRequest& request : deferred)
+            if (request.op)
+                request.op->finish(BAMBU_NETWORK_ERR_CANCELED);
         for (auto& op : failed)
             if (op)
                 op->finish(BAMBU_NETWORK_ERR_CANCELED);
+        {
+            std::lock_guard<std::mutex> shutdown_lock(shutdown_mutex);
+            shutdown_complete = true;
+            shutdown_cv.notify_all();
+        }
     }
 
     void reset_connection()
@@ -1320,30 +1377,35 @@ struct BBLPrinterFileSession::Impl
                     branch               = BRANCH_DISABLED;
                 } else {
                     info.waiting_enable = false;
-                    const std::string status_text = transport ? transport->file_connection_status(snap) : std::string();
-                    info.status = status_text;
-                    if (!snap.media.supports_file_browsing()) {
-                        info.waiting_support = true;
-                        branch               = BRANCH_UNSUPPORTED;
-                    } else if (snap.device_busy) {
-                        info.waiting_support = false;
-                        branch               = BRANCH_BUSY;
-                    } else if ((snap.lan_mode || snap.media.file_remote == BblTransportRemote::None) &&
-                               snap.media.file_local == BblFileLocal::Local && !snap.lan_ip.empty()) {
-                        info.waiting_support = false;
+                    const BblFileRoute route = bbl_file_route(snap);
+                    info.status              = transport ? route.status : std::string();
+                    info.waiting_support     = route.state == PrinterEndpointState::Unsupported;
+                    switch (route.state) {
+                    case PrinterEndpointState::Unsupported:
+                        branch = BRANCH_UNSUPPORTED;
+                        break;
+                    case PrinterEndpointState::Busy:
+                        branch = BRANCH_BUSY;
+                        break;
+                    case PrinterEndpointState::Local:
                         info.status.clear();
                         local_url = transport ? transport->local_file_url(snap) : std::string();
                         branch    = BRANCH_LOCAL;
-                    } else if (snap.media.file_remote == BblTransportRemote::None &&
-                               snap.media.file_local == BblFileLocal::Local) {
-                        info.waiting_support = false;
-                        branch               = BRANCH_IP_MISSING;
-                    } else if (snap.lan_mode) {
-                        info.waiting_support = false;
-                        branch               = BRANCH_LAN;
-                    } else {
-                        info.waiting_support = false;
-                        branch               = BRANCH_REMOTE;
+                        break;
+                    case PrinterEndpointState::AddressRequired:
+                        branch = BRANCH_IP_MISSING;
+                        break;
+                    case PrinterEndpointState::LanOnlyUnavailable:
+                        branch = BRANCH_LAN;
+                        break;
+                    case PrinterEndpointState::Remote:
+                        branch = BRANCH_REMOTE;
+                        break;
+                    case PrinterEndpointState::Disabled:
+                    default:
+                        info.waiting_support = true;
+                        branch               = BRANCH_UNSUPPORTED;
+                        break;
                     }
                 }
 
@@ -1374,7 +1436,7 @@ struct BBLPrinterFileSession::Impl
                 retry_handled = static_cast<bool>(done_cb) || static_cast<bool>(failure_cb);
 
                 if (branch == BRANCH_LOCAL) {
-                    assign_target_locked(local_url, failed);
+                    assign_target_locked(local_url, failed, true, force_retry);
                     flush_after = true;
                 } else {
                     clear_target_locked(failed);
@@ -1540,23 +1602,20 @@ struct BBLPrinterFileSession::Impl
     {
         if (!sample.buffer || sample.size <= 0)
             return;
-        const unsigned char* end = sample.buffer + sample.size;
-        const unsigned char* json_end = reinterpret_cast<const unsigned char*>(std::memchr(sample.buffer, '\n', sample.size));
-        while (json_end && json_end + 3 < end && json_end[1] != '\n')
-            json_end = reinterpret_cast<const unsigned char*>(
-                std::memchr(json_end + 2, '\n', static_cast<std::size_t>(end - json_end - 2)));
-        if (json_end)
-            json_end += 2;
-        else
-            json_end = end;
-        std::string msg(reinterpret_cast<const char*>(sample.buffer), static_cast<std::size_t>(json_end - sample.buffer));
+        const std::string_view frame(reinterpret_cast<const char*>(sample.buffer),
+                                     static_cast<std::size_t>(sample.size));
+        const NativeFileFrame parts = split_native_file_frame(frame);
+        const std::string     header(parts.header);
+        const unsigned char*  payload     = reinterpret_cast<const unsigned char*>(parts.payload.data());
+        const std::size_t     payload_len = parts.payload.size();
         PRINTER_COMM_LOG(PrinterCommLogger::instance().log_event(
             "tunnel", "response",
-            {{"header", PrinterCommLogger::body_for_log(msg, 65536)}, {"payload_bytes", static_cast<int>(end - json_end)}}));
+            {{"header", PrinterCommLogger::body_for_log(header, 65536)},
+             {"payload_bytes", static_cast<int>(payload_len)}}));
 
         nlohmann::json root;
         try {
-            std::istringstream iss(msg);
+            std::istringstream iss(header);
             iss >> root;
         } catch (...) {
             return;
@@ -1575,7 +1634,8 @@ struct BBLPrinterFileSession::Impl
             std::int64_t result_value = 0, seq_value = 0;
             if (!json_to_int64(*result_it, result_value) || !json_to_int64(*seq_it, seq_value))
                 return;
-            if (seq_value < 0 || seq_value > std::numeric_limits<int>::max())
+            if (result_value < std::numeric_limits<int>::min() || result_value > std::numeric_limits<int>::max() ||
+                seq_value < 0 || seq_value > std::numeric_limits<int>::max())
                 return;
             result     = static_cast<int>(result_value);
             sequence   = static_cast<int>(seq_value);
@@ -1598,51 +1658,61 @@ struct BBLPrinterFileSession::Impl
                 resp = *notify_it;
         }
 
-        const unsigned char* payload     = json_end;
-        const std::size_t    payload_len = static_cast<std::size_t>(end - json_end);
-        const std::uint32_t  seq         = static_cast<std::uint32_t>(sequence);
+        const std::uint32_t seq = static_cast<std::uint32_t>(sequence);
 
-        if (has_result && result != 0 && result != FILE_RESULT_CONTINUE) {
-            std::shared_ptr<FileOperation> op;
-            {
-                std::lock_guard<std::mutex> lock(mutex);
-                const auto it = pending.find(seq);
-                if (it != pending.end()) {
-                    op = std::move(it->second);
-                    pending.erase(it);
-                }
-            }
-            if (op)
-                op->on_error(map_file_result(result), resp);
-            return;
-        }
-
+        // Check the pending operation out of the map so this worker thread exclusively owns it while
+        // decoding the frame and running external callbacks; reset only drains operations still
+        // pending and the epoch check after decoding cancels one checked out across a reset.
         std::shared_ptr<FileOperation> op;
+        std::uint64_t                  epoch = 0;
         {
             std::lock_guard<std::mutex> lock(mutex);
+            epoch = target_epoch;
             const auto it = pending.find(seq);
-            if (it != pending.end())
-                op = it->second;
+            if (it != pending.end()) {
+                op = std::move(it->second);
+                pending.erase(it);
+            }
         }
         if (!op || op->finished.load())
             return;
-        const int op_result = op->on_frame(has_result ? result : 0, resp, payload, payload_len);
-        if (op_result == FILE_RESULT_CONTINUE)
+
+        if (has_result && result != 0 && result != FILE_RESULT_CONTINUE) {
+            const int mapped_result = map_file_result(result);
+            op->on_error(mapped_result, resp);
+            int final_result = mapped_result;
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                if (shutdown_flag.load() || target_epoch != epoch)
+                    final_result = BAMBU_NETWORK_ERR_CANCELED;
+            }
+            op->finish(final_result);
             return;
-        bool removed = false;
+        }
+
+        const int op_result = op->on_frame(has_result ? result : 0, resp, payload, payload_len);
+        int       final_result   = op_result;
+        bool      enqueue_cancel = false;
+        bool      still_owned    = true;
         {
             std::lock_guard<std::mutex> lock(mutex);
-            const auto it = pending.find(seq);
-            if (it != pending.end() && it->second == op) {
-                pending.erase(it);
-                removed = true;
+            if (shutdown_flag.load() || target_epoch != epoch) {
+                final_result = BAMBU_NETWORK_ERR_CANCELED;
+            } else if (op_result == FILE_RESULT_CONTINUE) {
+                if (pending.find(seq) == pending.end()) {
+                    pending.emplace(seq, std::move(op));
+                    still_owned = false;
+                } else {
+                    final_result = BAMBU_NETWORK_ERR_CANCELED;
+                }
+            } else if (has_result && result == FILE_RESULT_CONTINUE && op_result != 0) {
+                enqueue_cancel = true;
             }
         }
-        if (!removed)
-            return;
-        op->finish(op_result);
-        if (has_result && result == FILE_RESULT_CONTINUE && op_result != 0)
-            enqueue_cancel_task(seq);
+        if (still_owned)
+            op->finish(final_result);
+        if (enqueue_cancel)
+            enqueue_cancel_task(seq, epoch);
     }
 
     void worker_loop()
@@ -1660,7 +1730,7 @@ struct BBLPrinterFileSession::Impl
                 if (shutdown_flag.load())
                     break;
                 const bool has_target = !target_url.empty();
-                if (connected && (!has_target || connected_url != target_url)) {
+                if (connected && (!has_target || connected_url != target_url || connected_epoch != target_epoch)) {
                     action = Action::Close;
                 } else if (!has_target) {
                     cv.wait(lock, [this]() { return shutdown_flag.load() || !target_url.empty(); });
@@ -1683,8 +1753,12 @@ struct BBLPrinterFileSession::Impl
                 } else if (!send_queue.empty()) {
                     seq     = send_queue.front().first;
                     message = send_queue.front().second;
+                    url     = target_url;
+                    epoch   = target_epoch;
                     action  = Action::Send;
                 } else {
+                    url    = target_url;
+                    epoch  = target_epoch;
                     action = Action::Read;
                 }
             }
@@ -1692,7 +1766,8 @@ struct BBLPrinterFileSession::Impl
             if (action == Action::Close) {
                 tunnel.close();
                 std::lock_guard<std::mutex> lock(mutex);
-                connected = false;
+                connected         = false;
+                connected_epoch   = 0;
                 connected_url.clear();
                 cv.notify_all();
                 continue;
@@ -1710,12 +1785,14 @@ struct BBLPrinterFileSession::Impl
                         stale = true;
                     } else if (rc == 0) {
                         connected         = true;
+                        connected_epoch   = epoch;
                         connected_url     = url;
                         retry_after       = {};
                         connect_requested = !send_queue.empty();
                         cv.notify_all();
                     } else {
                         connected         = false;
+                        connected_epoch   = 0;
                         connected_url.clear();
                         connect_requested = false;
                         retry_after       = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -1746,19 +1823,30 @@ struct BBLPrinterFileSession::Impl
             }
             if (action == Action::Send) {
                 std::vector<std::shared_ptr<FileOperation>> failed;
+                bool stale = false;
                 bool error = false;
                 PrinterFileConnectionErrorFn failure_now;
                 std::string failure_text;
                 const int rc = tunnel.send(message);
                 {
                     std::unique_lock<std::mutex> lock(mutex);
+                    stale = shutdown_flag.load() || target_epoch != epoch || target_url != url;
                     if (rc == 0) {
                         if (!send_queue.empty() && send_queue.front().first == seq)
                             send_queue.pop_front();
                     } else if (rc == 2) {
-                        cv.wait_for(lock, std::chrono::milliseconds(20));
+                        if (!stale)
+                            cv.wait_for(lock, std::chrono::milliseconds(20));
+                    } else if (stale) {
+                        // An old target's send failure must not fail the new target's pending work,
+                        // enqueue a retry on it, or report its failure callback.
+                        connected       = false;
+                        connected_epoch = 0;
+                        connected_url.clear();
+                        cv.notify_all();
                     } else {
                         connected         = false;
+                        connected_epoch   = 0;
                         connected_url.clear();
                         connect_requested = false;
                         retry_after       = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -1774,6 +1862,8 @@ struct BBLPrinterFileSession::Impl
                         cv.notify_all();
                     }
                 }
+                if (stale && rc != 0 && rc != 2)
+                    tunnel.close();
                 if (error) {
                     tunnel.close();
                     if (failure_now && !failure_text.empty())
@@ -1792,6 +1882,8 @@ struct BBLPrinterFileSession::Impl
                 }
                 if (rc == 2) {
                     std::unique_lock<std::mutex> lock(mutex);
+                    if (shutdown_flag.load() || target_epoch != epoch || target_url != url)
+                        continue;
                     const int ms = (send_queue.empty() && pending.empty()) ? 1000 : 20;
                     cv.wait_for(lock, std::chrono::milliseconds(ms));
                     continue;
@@ -1800,29 +1892,37 @@ struct BBLPrinterFileSession::Impl
                 std::vector<std::shared_ptr<FileOperation>> failed;
                 PrinterFileConnectionErrorFn failure_now;
                 std::string failure_text;
+                bool stale = false;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
-                    connected         = false;
+                    stale = shutdown_flag.load() || target_epoch != epoch || target_url != url;
+                    connected       = false;
+                    connected_epoch = 0;
                     connected_url.clear();
-                    connect_requested = false;
-                    retry_after       = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-                    take_pending_locked(failed);
-                    send_queue.clear();
-                    if (!shutdown_flag.load()) {
+                    if (stale) {
+                        // A read failure from an old target must not drain or report on the new one.
+                        cv.notify_all();
+                    } else {
+                        connect_requested = false;
+                        retry_after       = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+                        take_pending_locked(failed);
+                        send_queue.clear();
                         status = _u8L("Connection Failed. Please check the network and try again");
                         if (!tunnel_failed) {
                             tunnel_failed = true;
                             failure_now   = failure_cb;
                             failure_text  = status;
                         }
+                        cv.notify_all();
                     }
-                    cv.notify_all();
                 }
-                if (failure_now && !failure_text.empty())
-                    failure_now(failure_text);
-                for (auto& op : failed)
-                    if (op)
-                        op->finish(BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED);
+                if (!stale) {
+                    if (failure_now && !failure_text.empty())
+                        failure_now(failure_text);
+                    for (auto& op : failed)
+                        if (op)
+                            op->finish(BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED);
+                }
                 continue;
             }
         }
@@ -1833,7 +1933,11 @@ struct BBLPrinterFileSession::Impl
 
     mutable std::mutex      mutex;
     std::mutex              shutdown_mutex;
+    std::condition_variable shutdown_cv;
     std::condition_variable cv;
+    bool                    shutdown_complete = false;
+    std::thread::id         shutdown_owner{};
+    std::thread::id         worker_id{};
 
     BblTransportDeviceInfo snapshot;
     bool                       waiting_enable  = false;
@@ -1862,6 +1966,7 @@ struct BBLPrinterFileSession::Impl
     std::uint64_t              target_epoch     = 0;
     bool                       connect_requested = false;
     bool                       connected       = false;
+    std::uint64_t              connected_epoch = 0;
     std::string                connected_url;
     std::chrono::steady_clock::time_point retry_after{};
     std::uint32_t              next_sequence = 1;
@@ -1869,6 +1974,88 @@ struct BBLPrinterFileSession::Impl
     std::map<std::uint32_t, std::shared_ptr<FileOperation>> pending;
     std::function<void(std::function<void()>)> main_queue;
 };
+
+void BBLPrinterFileSessionTestAccess::install_pending_read(BBLPrinterFileSession& session, std::uint32_t sequence,
+                                                           PrinterFileChunkFn chunk, PrinterFileReadFn done)
+{
+    if (!session.m_impl)
+        return;
+    auto op    = std::make_shared<ReadOperation>();
+    op->chunk  = std::move(chunk);
+    op->done   = std::move(done);
+    std::lock_guard<std::mutex> lock(session.m_impl->mutex);
+    if (session.m_impl->next_sequence <= sequence)
+        session.m_impl->next_sequence =
+            sequence == std::numeric_limits<std::uint32_t>::max() ? sequence : sequence + 1;
+    session.m_impl->pending[sequence] = std::move(op);
+}
+
+void BBLPrinterFileSessionTestAccess::set_target(BBLPrinterFileSession& session, const std::string& url)
+{
+    if (!session.m_impl)
+        return;
+    std::vector<std::shared_ptr<FileOperation>> failed;
+    {
+        std::lock_guard<std::mutex> lock(session.m_impl->mutex);
+        session.m_impl->assign_target_locked(url, failed, false, true);
+    }
+    for (auto& op : failed)
+        if (op)
+            op->finish(BAMBU_NETWORK_ERR_CANCELED);
+}
+
+void BBLPrinterFileSessionTestAccess::inject_sample(BBLPrinterFileSession& session, const std::string& sample)
+{
+    if (!session.m_impl || sample.empty())
+        return;
+    const std::int64_t sample_size = static_cast<std::int64_t>(sample.size());
+    const int          size        = static_cast<int>(
+        std::min<std::int64_t>(sample_size, static_cast<std::int64_t>(std::numeric_limits<int>::max())));
+    if (size <= 0)
+        return;
+    Bambu_Sample raw{};
+    raw.buffer = reinterpret_cast<const unsigned char*>(sample.data());
+    raw.size   = size;
+    session.m_impl->handle_sample(raw);
+}
+
+BBLPrinterFileSessionTestAccess::FrameParts BBLPrinterFileSessionTestAccess::split_frame(const std::string& sample)
+{
+    const NativeFileFrame parts = split_native_file_frame(std::string_view(sample));
+    return {std::string(parts.header), std::string(parts.payload)};
+}
+
+std::uint64_t BBLPrinterFileSessionTestAccess::target_epoch(const BBLPrinterFileSession& session)
+{
+    if (!session.m_impl)
+        return 0;
+    std::lock_guard<std::mutex> lock(session.m_impl->mutex);
+    return session.m_impl->target_epoch;
+}
+
+bool BBLPrinterFileSessionTestAccess::has_pending(const BBLPrinterFileSession& session, std::uint32_t sequence)
+{
+    if (!session.m_impl)
+        return false;
+    std::lock_guard<std::mutex> lock(session.m_impl->mutex);
+    return session.m_impl->pending.find(sequence) != session.m_impl->pending.end();
+}
+
+std::size_t BBLPrinterFileSessionTestAccess::pending_count(const BBLPrinterFileSession& session)
+{
+    if (!session.m_impl)
+        return 0;
+    std::lock_guard<std::mutex> lock(session.m_impl->mutex);
+    return session.m_impl->pending.size();
+}
+
+std::size_t BBLPrinterFileSessionTestAccess::send_queue_size(const BBLPrinterFileSession& session)
+{
+    if (!session.m_impl)
+        return 0;
+    std::lock_guard<std::mutex> lock(session.m_impl->mutex);
+    return session.m_impl->send_queue.size();
+}
 
 BBLPrinterFileSession::BBLPrinterFileSession(std::string dev_id, std::shared_ptr<BBLPrinterTransport> transport)
     : m_impl(std::make_unique<Impl>(std::move(transport)))

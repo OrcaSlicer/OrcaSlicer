@@ -12,7 +12,6 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <stdlib.h>
 #include <map>
 #include <mutex>
@@ -162,14 +161,11 @@ struct Http::priv
 	std::atomic_bool cancel;
     std::unique_ptr<form_file> putFile;
     bool follow_redirects = true;
-	std::size_t body_bytes = 0;     // Response bytes received so far
-	long        response_status = 0; // Status parsed from the response header
 
 	std::thread io_thread;
 	Http::CompleteFn completefn;
 	Http::ErrorFn errorfn;
 	Http::ProgressFn progressfn;
-	Http::BodyChunkFn bodychunkfn;
 	Http::IPResolveFn ipresolvefn;
 	Http::HeaderCallbackFn headerfn;
 
@@ -278,29 +274,13 @@ size_t Http::priv::writecb(void *data, size_t size, size_t nmemb, void *userp)
 	const char *cdata = static_cast<char*>(data);
 	const size_t realsize = size * nmemb;
 
-	if (self->bodychunkfn && self->response_status >= 200 && self->response_status < 300) {
-		// A streamed body is not buffered; an explicit limit still applies, while the default buffering
-		// cap does not, so large downloads stay bounded only by the consumer's own size check.
-		if (self->limit > 0 && self->body_bytes + realsize > self->limit) {
-			// This makes curl_easy_perform return CURLE_WRITE_ERROR
-			return 0;
-		}
-		if (!self->bodychunkfn(std::string_view(cdata, realsize))) {
-			self->cancel.store(true);
-			return 0;
-		}
-		self->body_bytes += realsize;
-		return realsize;
-	}
-
 	const size_t limit = self->limit > 0 ? self->limit : DEFAULT_SIZE_LIMIT;
-	if (self->body_bytes + realsize > limit) {
+	if (self->buffer.size() + realsize > limit) {
 		// This makes curl_easy_perform return CURLE_WRITE_ERROR
 		return 0;
 	}
 
 	self->buffer.append(cdata, realsize);
-	self->body_bytes += realsize;
 
 	return realsize;
 }
@@ -355,27 +335,12 @@ size_t Http::priv::form_file_read_cb(char *buffer, size_t size, size_t nitems, v
 size_t Http::priv::headers_cb(char *buffer, size_t size, size_t nitems, void *userp)
 {
 	auto self = static_cast<priv*>(userp);
-	const std::size_t  total = nitems * size;
-	const std::string_view line(buffer, total);
-
-	if (line.compare(0, 5, "HTTP/") == 0) {
-		const std::size_t first_space = line.find(' ');
-		if (first_space != std::string_view::npos) {
-			const std::size_t start = line.find_first_not_of(' ', first_space);
-			if (start != std::string_view::npos && line[start] >= '0' && line[start] <= '9') {
-				long status = 0;
-				for (std::size_t i = start; i < line.size() && line[i] >= '0' && line[i] <= '9'; ++i)
-					status = status * 10 + (line[i] - '0');
-				self->response_status = status;
-			}
-		}
-	}
 
 	if (self->headerfn) {
-        self->headers.append(buffer, total);
+        self->headers.append(buffer, nitems * size);
 		self->headerfn(self->headers);
 	}
-	return total;
+	return nitems * size;
 }
 
 void Http::priv::set_timeout_connect(long timeout)
@@ -585,12 +550,7 @@ void Http::priv::http_perform()
 			}
 		}
 		else if (res == CURLE_WRITE_ERROR) {
-			if (cancel.load()) {
-				// The body chunk callback cancelled the request: finish like a progress cancellation.
-				Progress dummyprogress(0, 0, 0, 0, std::string());
-				bool cancel = true;
-				if (progressfn) { progressfn(dummyprogress, cancel); }
-			} else if (errorfn) { errorfn(std::move(buffer), body_size_error(), 0); }
+			if (errorfn) { errorfn(std::move(buffer), body_size_error(), 0); }
 		} else {
 			if (errorfn) { errorfn(std::move(buffer), curl_error(res), 0); }
 		};
@@ -864,12 +824,6 @@ Http& Http::on_error(ErrorFn fn)
 Http& Http::on_progress(ProgressFn fn)
 {
 	if (p) { p->progressfn = std::move(fn); }
-	return *this;
-}
-
-Http& Http::on_body_chunk(BodyChunkFn fn)
-{
-	if (p) { p->bodychunkfn = std::move(fn); }
 	return *this;
 }
 

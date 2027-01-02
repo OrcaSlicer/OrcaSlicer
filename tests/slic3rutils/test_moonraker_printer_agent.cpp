@@ -21,7 +21,6 @@
 #include <mutex>
 #include <optional>
 #include <set>
-#include <slic3r/Utils/IPrinterFileOperations.hpp>
 #include <slic3r/Utils/PrinterAgentErrors.hpp>
 #include <string>
 #include <string_view>
@@ -45,6 +44,7 @@
 #include <boost/beast/http/field.hpp>
 #include <boost/beast/http/message.hpp>
 #include <boost/beast/http/read.hpp>
+#include <boost/beast/http/serializer.hpp>
 #include <boost/beast/http/status.hpp>
 #include <boost/beast/http/string_body.hpp>
 #include <boost/beast/http/write.hpp>
@@ -80,6 +80,7 @@
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/StatusPanel.hpp"
+#include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerOpcp.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
@@ -507,6 +508,11 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         return m_last_auth;
     }
+    std::string last_api_key()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_last_api_key;
+    }
 
     // The G-code scripts sent to the printer, also those it refused or did not answer.
     std::vector<std::string> scripts()
@@ -573,11 +579,15 @@ public:
         m_script_answers[target] = Answer{status, std::move(body)};
     }
 
-    // Takes HTTP requests for this target from now on, and answers them with a raw body once released.
-    void answer_on_release_raw(const std::string& target, unsigned status, std::string body)
+    // Sends a redirect to `location` for this target so from now on.
+    void answer_redirect(const std::string& target, unsigned status, std::string location)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_script_answers[target] = Answer{status, std::move(body), true};
+        Answer answer;
+        answer.status   = status;
+        answer.body     = "moved";
+        answer.location = std::move(location);
+        m_script_answers[target] = std::move(answer);
     }
 
     // Answers only the next request for this target so.
@@ -606,22 +616,6 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_script_answers[target] = std::nullopt;
-    }
-
-    // Serves a file body at this target. A Range header gets that slice as 206, and each further
-    // request sees the next replacement body, so a client that stitches separate range requests
-    // would mix versions while one streamed GET sees only the first.
-    void set_file(const std::string& target, std::string body)
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_files[target]      = {std::move(body)};
-        m_file_reads[target] = 0;
-    }
-
-    void replace_file_after_request(const std::string& target, std::string body)
-    {
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_files[target].push_back(std::move(body));
     }
 
     bool wait_for_stalled_request()
@@ -809,6 +803,8 @@ private:
             m_last_path = std::string(request.target());
             auto auth    = request.find(http::field::authorization);
             m_last_auth  = auth != request.end() ? std::string(auth->value()) : std::string();
+            const auto api_key = request.find("X-Api-Key");
+            m_last_api_key     = api_key != request.end() ? std::string(api_key->value()) : std::string();
             m_changed.notify_all();
         }
         if (request.target() == RUN_SCRIPT) {
@@ -877,8 +873,9 @@ private:
         }
         if (scripted) {
             response.result((*scripted)->status);
+            if (!(*scripted)->location.empty())
+                response.set(http::field::location, (*scripted)->location);
             response.body() = (*scripted)->body;
-        } else if (serve_file(request, response)) {
         } else if (request.target() == "/server/files/directory?path=gcodes") {
             nlohmann::json result = {{"dirs", nlohmann::json::array()}, {"files", nlohmann::json::array()}};
             {
@@ -959,45 +956,6 @@ private:
         response.prepare_payload();
         beast::error_code ec;
         http::write(stream, response, ec);
-    }
-
-    bool serve_file(const http::request<http::string_body>& request, http::response<http::string_body>& response)
-    {
-        std::string body;
-        {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            const std::string           target(request.target());
-            const auto                  found = m_files.find(target);
-            if (found == m_files.end())
-                return false;
-            std::size_t& reads = m_file_reads[target];
-            body = found->second[std::min(reads, found->second.size() - 1)];
-            ++reads;
-        }
-        if (const auto range = request.find(http::field::range); range != request.end()) {
-            const std::string value(range->value());
-            if (value.rfind("bytes=", 0) == 0) {
-                const std::size_t dash = value.find('-', 6);
-                if (dash != std::string::npos && dash > 6) {
-                    const std::size_t first = static_cast<std::size_t>(std::stoull(value.substr(6, dash - 6)));
-                    const std::size_t last  = dash + 1 < value.size() && value[dash + 1] != ','
-                                                  ? static_cast<std::size_t>(std::stoull(value.substr(dash + 1)))
-                                                  : (body.empty() ? 0 : body.size() - 1);
-                    if (first <= last && first < body.size()) {
-                        const std::size_t end = std::min(last + 1, body.size());
-                        response.result(http::status::partial_content);
-                        response.set(http::field::content_range,
-                                     "bytes " + std::to_string(first) + "-" + std::to_string(end - 1) + "/" +
-                                         std::to_string(body.size()));
-                        response.body() = body.substr(first, end - first);
-                        return true;
-                    }
-                }
-            }
-        }
-        response.result(http::status::ok);
-        response.body() = std::move(body);
-        return true;
     }
 
     void record_request(std::string name)
@@ -1146,6 +1104,7 @@ private:
         unsigned    status = 200;
         std::string body;
         bool        on_release = false;
+        std::string location;
     };
     struct Request
     {
@@ -1188,10 +1147,9 @@ private:
     std::vector<std::string> m_scripts;
     std::string m_script;
     std::vector<std::string> m_ws_messages;
-    std::map<std::string, std::vector<std::string>> m_files;
-    std::map<std::string, std::size_t>               m_file_reads;
     std::string m_last_path;
     std::string m_last_auth;
+    std::string m_last_api_key;
     nlohmann::json m_print_start;
     bool m_reject_print_start = false;
     // By target; no answer stalls the request. A stream that can read neither of these asks for them again.
@@ -5486,385 +5444,59 @@ TEST_CASE("A new job does not keep the estimate of the file before", "[Moonraker
     CHECK(agent.reported_status()["thumbnail_url"].get<std::string>().empty());
 }
 
-namespace {
-struct QueuedListResult
-{
-    int             sent   = -1;
-    int             result = -1;
-    bool            called = false;
-    std::thread::id thread;
-};
-
-bool list_queued(MoonrakerPrinterAgent& agent, HeldQueue& queue, PrinterFileRoot root, const std::string& path,
-                 QueuedListResult& out)
-{
-    out.sent = agent.list_printer_files("printer", root, path, 0, [&out](int result, std::vector<PrinterFileEntry>, bool) {
-        out.result = result;
-        out.called = true;
-        out.thread = std::this_thread::get_id();
-    });
-    return out.sent == BAMBU_NETWORK_SUCCESS && queue.run_until([&out] { return out.called; });
-}
-
-struct ReadResult
-{
-    std::mutex              mutex;
-    std::condition_variable changed;
-    bool                    done   = false;
-    int                     result = -1;
-    std::string             bytes;
-    std::size_t             chunks = 0;
-
-    bool add(std::uint64_t /*offset*/, std::string chunk)
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        bytes += chunk;
-        ++chunks;
-        return true;
-    }
-
-    void finish(int result_code)
-    {
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            result = result_code;
-            done   = true;
-        }
-        changed.notify_all();
-    }
-
-    bool wait(std::chrono::milliseconds timeout = 10s)
-    {
-        std::unique_lock<std::mutex> lock(mutex);
-        return changed.wait_for(lock, timeout, [&] { return done; });
-    }
-};
-} // namespace
-
-TEST_CASE("Moonraker file listings report a missing timelapse root", "[MoonrakerPrinterAgent][Files]")
+TEST_CASE("Http reports an unfollowed redirect with its status and a 304 as complete",
+          "[MoonrakerPrinterAgent][Http]")
 {
     FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue queue;
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    queue.attach(agent);
+    FakePrinter destination(Behavior::AnswersPings);
 
-    QueuedListResult listed;
-    REQUIRE(list_queued(agent, queue, PrinterFileRoot::Timelapse, "", listed));
-    CHECK(listed.result == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
-    CHECK(listed.thread == std::this_thread::get_id());
-}
-
-TEST_CASE("Moonraker file listings separate malformed replies and refusals from a missing connection", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue queue;
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    queue.attach(agent);
-    const std::string target = "/server/files/directory?path=gcodes";
-    QueuedListResult listed;
-
-    SECTION("A malformed reply is an invalid result, not a connection failure")
+    SECTION("An unfollowed redirect invokes the error callback with its actual status")
     {
-        printer.answer(target, 200, nlohmann::json("not a directory"));
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        const std::string target = "/server/files/gcodes/moved.gcode";
+        printer.answer_redirect(target, 302, destination.base_url() + target);
+        Http http = Http::get(printer.base_url() + target);
+        http.follow_redirects(false);
+        http.header("X-Api-Key", "secret-api-key");
+        http.timeout_connect(5).timeout_max(10);
+        bool         completed = false;
+        bool         failed    = false;
+        unsigned     status    = 0;
+        std::string  error     = "unset";
+        http.on_complete([&](std::string, unsigned http_status) {
+                completed = true;
+                status    = http_status;
+            })
+            .on_error([&](std::string, std::string message, unsigned http_status) {
+                failed = true;
+                status = http_status;
+                error  = std::move(message);
+            })
+            .perform_sync();
+        CHECK_FALSE(completed);
+        CHECK(failed);
+        CHECK(status == 302);
+        CHECK(error.empty());
+        CHECK(printer.last_api_key() == "secret-api-key");
+        CHECK(destination.requests().empty());
     }
-    SECTION("An authentication refusal is a refusal, not a disconnect")
+    SECTION("A conditional 304 completes with status 304")
     {
-        printer.answer(target, 401, nlohmann::json{{"error", {{"message", "Unauthorized"}}}});
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
-    }
-    SECTION("A server error is a refusal, not a disconnect")
-    {
-        printer.answer(target, 503, nlohmann::json{{"error", {{"message", "Unavailable"}}}});
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
-    }
-    SECTION("A redirect is a refusal, not a disconnect")
-    {
-        printer.answer_raw(target, 302, "moved");
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
-    }
-    SECTION("A 304 for a listing is not a successful listing")
-    {
+        const std::string target = "/server/files/gcodes/unchanged.gcode";
         printer.answer_raw(target, 304, "");
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
+        Http http = Http::get(printer.base_url() + target);
+        http.follow_redirects(false);
+        http.timeout_connect(5).timeout_max(10);
+        bool     completed = false;
+        bool     failed    = false;
+        unsigned status    = 0;
+        http.on_complete([&](std::string, unsigned http_status) {
+                completed = true;
+                status    = http_status;
+            })
+            .on_error([&](std::string, std::string, unsigned) { failed = true; })
+            .perform_sync();
+        CHECK(completed);
+        CHECK_FALSE(failed);
+        CHECK(status == 304);
     }
-    SECTION("A dropped transfer is a connection failure")
-    {
-        printer.hang_up_on(target, false);
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
-    }
-    SECTION("A reset transfer is a connection failure")
-    {
-        printer.hang_up_on(target, true);
-        REQUIRE(list_queued(agent, queue, PrinterFileRoot::GCodes, "", listed));
-        CHECK(listed.result == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
-    }
-}
-
-TEST_CASE("Moonraker reads a large file in one streamed request even if it changes between would-be ranges", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-
-    const std::string target = "/server/files/gcodes/movie.gcode";
-    const std::string first(3 * 1024 * 1024, 'A');
-    printer.set_file(target, first);
-    printer.replace_file_after_request(target, std::string(first.size(), 'B'));
-
-    ReadResult read;
-    const int sent = agent.read_printer_file("printer", PrinterFileRoot::GCodes, "movie.gcode", first.size(),
-        [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-        [&read](int result) { read.finish(result); });
-    CHECK(sent == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(read.wait());
-    CHECK(read.result == BAMBU_NETWORK_SUCCESS);
-    CHECK(read.bytes == first);
-
-    const std::vector<std::string> requests = printer.requests();
-    CHECK(std::count(requests.begin(), requests.end(), target) == 1);
-}
-
-TEST_CASE("Moonraker reads an empty file", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    printer.set_file("/server/files/gcodes/empty.gcode", "");
-
-    ReadResult read;
-    const int sent = agent.read_printer_file("printer", PrinterFileRoot::GCodes, "empty.gcode", 0,
-        [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-        [&read](int result) { read.finish(result); });
-    CHECK(sent == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(read.wait());
-    CHECK(read.result == BAMBU_NETWORK_SUCCESS);
-    CHECK(read.bytes.empty());
-    CHECK(read.chunks == 1);
-}
-
-TEST_CASE("Moonraker reads only a 2xx response as file content", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-
-    SECTION("An empty 304 is not a successful download")
-    {
-        printer.answer_raw("/server/files/gcodes/unchanged.gcode", 304, "");
-        ReadResult read;
-        CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "unchanged.gcode", 0,
-                  [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-                  [&read](int result) { read.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-        REQUIRE(read.wait());
-        CHECK(read.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
-        CHECK(read.bytes.empty());
-    }
-    SECTION("A redirect is a refusal, not a connection failure")
-    {
-        printer.answer_raw("/server/files/gcodes/moved.gcode", 302, "moved");
-        ReadResult read;
-        CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "moved.gcode", 5,
-                  [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-                  [&read](int result) { read.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-        REQUIRE(read.wait());
-        CHECK(read.result == ORCA_NETWORK_ERR_REQUEST_FAILED);
-        CHECK(read.bytes.empty());
-    }
-}
-
-TEST_CASE("Moonraker rejects a file body that does not match its listed size", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-
-    SECTION("A short body fails")
-    {
-        printer.set_file("/server/files/gcodes/short.gcode", "abc");
-        ReadResult read;
-        CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "short.gcode", 5,
-                  [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-                  [&read](int result) { read.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-        REQUIRE(read.wait());
-        CHECK(read.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
-        CHECK(read.bytes == "abc");
-    }
-    SECTION("An oversized body fails without passing bytes beyond the listed size")
-    {
-        printer.set_file("/server/files/gcodes/long.gcode", "abcdef");
-        ReadResult read;
-        CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "long.gcode", 4,
-                  [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-                  [&read](int result) { read.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-        REQUIRE(read.wait());
-        CHECK(read.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
-        CHECK(read.bytes.size() <= 4);
-    }
-}
-
-TEST_CASE("Moonraker stops a file read when its chunk consumer cancels", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    printer.set_file("/server/files/gcodes/large.gcode", std::string(4 * 1024 * 1024, 'C'));
-
-    ReadResult read;
-    std::atomic<int> chunks{0};
-    CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "large.gcode", 4 * 1024 * 1024,
-              [&](std::uint64_t, std::string) {
-                  ++chunks;
-                  return false;
-              },
-              [&read](int result) { read.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(read.wait());
-    CHECK(read.result == BAMBU_NETWORK_ERR_CANCELED);
-    CHECK(chunks.load() == 1);
-}
-
-TEST_CASE("Moonraker cancels a blocked file operation when the connection is replaced", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue queue;
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    queue.attach(agent);
-    const std::string target = "/server/files/directory?path=gcodes";
-    printer.stall(target);
-
-    QueuedListResult listed;
-    CHECK(agent.list_printer_files("printer", PrinterFileRoot::GCodes, "", 0,
-              [&listed](int result, std::vector<PrinterFileEntry>, bool) {
-                  listed.result = result;
-                  listed.called = true;
-              }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(printer.wait_for_stalled_request());
-
-    MoonrakerPrinterAgentTestAccess::invalidate_file_connection(agent);
-    printer.release();
-    CHECK(MoonrakerPrinterAgentTestAccess::wait_for_file_operations(agent, 5s));
-    queue.run_pending();
-    CHECK_FALSE(listed.called);
-}
-
-TEST_CASE("Moonraker revokes file callbacks when the main dispatcher is cleared while HTTP is blocked", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue queue;
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    queue.attach(agent);
-    const std::string target = "/server/files/directory?path=gcodes";
-    printer.stall(target);
-
-    bool called = false;
-    CHECK(agent.list_printer_files("printer", PrinterFileRoot::GCodes, "", 0,
-              [&called](int, std::vector<PrinterFileEntry>, bool) { called = true; }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(printer.wait_for_stalled_request());
-
-    agent.set_queue_on_main_fn(nullptr);
-    printer.release();
-    CHECK(MoonrakerPrinterAgentTestAccess::wait_for_file_operations(agent, 5s));
-    queue.run_pending();
-    CHECK_FALSE(called);
-}
-
-TEST_CASE("Moonraker shutdown drains a file worker blocked in HTTP without running its callback", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue   queue;
-    auto        agent = std::make_unique<MoonrakerPrinterAgent>("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(*agent, printer.base_url());
-    queue.attach(*agent);
-    const std::string target = "/server/files/directory?path=gcodes";
-    printer.stall(target);
-
-    std::atomic<int> calls{0};
-    CHECK(agent->list_printer_files("printer", PrinterFileRoot::GCodes, "", 0,
-              [&](int, std::vector<PrinterFileEntry>, bool) { ++calls; }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(printer.wait_for_stalled_request());
-
-    CHECK(destroys_within(agent, 5s));
-    printer.release();
-    queue.run_pending();
-    CHECK(calls.load() == 0);
-}
-
-TEST_CASE("Moonraker revokes file callbacks already queued for the main thread", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue   queue;
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    queue.attach(agent);
-
-    bool called = false;
-    CHECK(agent.list_printer_files("printer", PrinterFileRoot::GCodes, "", 0,
-              [&called](int, std::vector<PrinterFileEntry>, bool) { called = true; }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(queue.wait_for_pending(1));
-    CHECK(MoonrakerPrinterAgentTestAccess::wait_for_file_operations(agent, 5s));
-
-    agent.set_queue_on_main_fn(nullptr);
-    queue.run_pending();
-    CHECK_FALSE(called);
-}
-
-TEST_CASE("Moonraker drops a queued file callback after a same-device reconnect", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    HeldQueue   queue;
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    queue.attach(agent);
-
-    bool called = false;
-    CHECK(agent.list_printer_files("printer", PrinterFileRoot::GCodes, "", 0,
-              [&called](int, std::vector<PrinterFileEntry>, bool) { called = true; }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(queue.wait_for_pending(1));
-    CHECK(MoonrakerPrinterAgentTestAccess::wait_for_file_operations(agent, 5s));
-
-    MoonrakerPrinterAgentTestAccess::invalidate_file_connection(agent);
-    queue.run_pending();
-    CHECK_FALSE(called);
-}
-
-TEST_CASE("Moonraker recovers an interrupted download after a same-device reconnect", "[MoonrakerPrinterAgent][Files]")
-{
-    FakePrinter printer(Behavior::AnswersPings);
-    MoonrakerPrinterAgent agent("");
-    MoonrakerPrinterAgentTestAccess::set_file_connection(agent, printer.base_url());
-    const std::string old_body = "old file contents";
-    printer.answer_on_release_raw("/server/files/gcodes/old.gcode", 200, old_body);
-
-    ReadResult read;
-    CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "old.gcode", old_body.size(),
-              [&read](std::uint64_t offset, std::string chunk) { return read.add(offset, std::move(chunk)); },
-              [&read](int result) { read.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(printer.wait_for_stalled_request());
-
-    // The same device reconnects while its download is waiting for the body.
-    MoonrakerPrinterAgentTestAccess::invalidate_file_connection(agent);
-    printer.release();
-    REQUIRE(read.wait());
-    CHECK(read.result == BAMBU_NETWORK_ERR_CANCELED);
-    CHECK(read.bytes.empty());
-
-    // The reconnected device can be read again.
-    printer.set_file("/server/files/gcodes/new.gcode", "new file");
-    ReadResult next;
-    CHECK(agent.read_printer_file("printer", PrinterFileRoot::GCodes, "new.gcode", 8,
-              [&next](std::uint64_t offset, std::string chunk) { return next.add(offset, std::move(chunk)); },
-              [&next](int result) { next.finish(result); }) == BAMBU_NETWORK_SUCCESS);
-    REQUIRE(next.wait());
-    CHECK(next.result == BAMBU_NETWORK_SUCCESS);
-    CHECK(next.bytes == "new file");
 }

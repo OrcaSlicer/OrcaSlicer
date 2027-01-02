@@ -293,8 +293,8 @@ public:
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
     int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
                                         PrinterFileMetadataBatchFn callback);
-    int fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
-                                    const std::vector<std::string>& plate_thumbnails,
+    int fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                    PrinterFileCancelledFn cancelled,
                                     PrinterFileModelArchiveFn callback);
     int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
     int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback);

@@ -57,6 +57,28 @@ enum class StoredPrintMode {
     StoredPath,
 };
 
+// Printer-storage actions beyond the typed file operations: printing a file already stored on the
+// printer, reading its print history, and checking or freeing timelapse storage space. Agents must
+// answer from cached state without network I/O.
+struct PrinterStorageActions {
+    StoredPrintMode stored_print = StoredPrintMode::NoPrint;
+    bool print_history = false;
+    bool timelapse_space = false;
+    bool allow_model_download = true;
+    bool allow_all_listed_models = false;
+    std::string internal_storage_selector;
+    std::string placeholder_asset;
+};
+
+// A request to start a file already stored on the printer, naming the device, storage-relative path,
+// plate and connection type the provider needs to dispatch it.
+struct PrinterStoredPrintRequest {
+    std::string dev_id;
+    std::string path;
+    int plate_index = 0;
+    std::string connection_type;
+};
+
 // The printer-storage operations an agent implements for one device, so callers do not infer
 // support from a feature flag or a protocol name.
 struct PrinterFileCapabilities {
@@ -133,6 +155,16 @@ using PrinterFileDeleteBatchFn = std::function<void(const PrinterFileDeleteOutco
 
 // Async fetch of one G-code file's Moonraker metadata. `meta` fields default to 0.
 using PrinterFileMetadataFn = std::function<void(int result, PrinterFileMetadata meta)>;
+
+// A request to fetch one stored file's lightweight model archive, preserving its root, path or
+// legacy name, and listed size.
+struct PrinterModelArchiveRequest {
+    std::string dev_id;
+    PrinterFileRoot root = PrinterFileRoot::GCodes;
+    PrinterFileIdentifier file;
+    std::uint64_t size = 0;
+};
+using PrinterFileCancelledFn = std::function<bool()>;
 
 // Async fetch of the lightweight model archive (the archive members a provider needs for stored
 // printing: relationships, model and metadata configs, plus plate thumbnails) without downloading
@@ -393,14 +425,15 @@ public:
 
     /**
      * Fetch the lightweight model archive needed to start a stored print without downloading the
-     * G-code body. `plate_thumbnails` are keys from PrinterFileMetadata::plate_thumbnails. Agents
-     * without a subfile protocol leave this unsupported and callers may fall back to reading the file.
+     * G-code body. Agents without a subfile protocol leave this unsupported and callers may fall
+     * back to reading the file. `cancelled` is polled during the transfer; `done` keeps the old
+     * result-and-archive callback shape.
      */
-    virtual int fetch_printer_model_archive(const std::string& dev_id, const std::string& path,
-                                            const std::vector<std::string>& plate_thumbnails,
-                                            PrinterFileModelArchiveFn callback)
+    virtual int fetch_printer_model_archive(PrinterModelArchiveRequest request,
+                                            PrinterFileCancelledFn cancelled,
+                                            PrinterFileModelArchiveFn done)
     {
-        (void) dev_id; (void) path; (void) plate_thumbnails; (void) callback;
+        (void) request; (void) cancelled; (void) done;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 
@@ -434,6 +467,26 @@ public:
     virtual int remove_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * The printer-storage actions beyond the typed file operations, answered from cached state
+     * without network I/O.
+     */
+    virtual PrinterStorageActions storage_actions(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return {};
+    }
+
+    /**
+     * Start a file already stored on the printer. The default reports unsupported; the neutral
+     * request shape lets providers implement it without the legacy PrintParams surface.
+     */
+    virtual int start_stored_print(const PrinterStoredPrintRequest& request)
+    {
+        (void) request;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 };

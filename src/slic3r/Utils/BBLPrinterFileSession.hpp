@@ -76,8 +76,31 @@ public:
     static bool parse_model_archive_metadata(const std::string& bytes, PrinterFileMetadata& meta);
 
 private:
+    friend struct BBLPrinterFileSessionTestAccess;
     struct Impl;
     std::unique_ptr<Impl> m_impl;
+};
+
+// Test-only seam: installs a pending read and injects native tunnel samples into the session
+// without opening a native tunnel, so tests exercise the real frame ownership and reset code.
+struct BBLPrinterFileSessionTestAccess
+{
+    struct FrameParts
+    {
+        std::string header;
+        std::string payload;
+    };
+
+    static void install_pending_read(BBLPrinterFileSession& session, std::uint32_t sequence,
+                                     PrinterFileChunkFn chunk, PrinterFileReadFn done);
+    // Installs or reconnects the session target, advancing its epoch without starting a worker.
+    static void set_target(BBLPrinterFileSession& session, const std::string& url);
+    static void inject_sample(BBLPrinterFileSession& session, const std::string& sample);
+    static FrameParts split_frame(const std::string& sample);
+    static std::uint64_t target_epoch(const BBLPrinterFileSession& session);
+    static bool          has_pending(const BBLPrinterFileSession& session, std::uint32_t sequence);
+    static std::size_t   pending_count(const BBLPrinterFileSession& session);
+    static std::size_t   send_queue_size(const BBLPrinterFileSession& session);
 };
 
 // Live BBL file sessions are registered so plug-in unload can stop and join every file-session

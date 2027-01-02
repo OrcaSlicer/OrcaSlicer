@@ -150,6 +150,19 @@ enum class OpcpReplyFeedback { Fallback, Covered, Notice };
 
 OpcpNotice compose_opcp_reply_notice(const nlohmann::json& reply, bool print_namespace, const PrinterErrorInfo& info);
 
+// GUI-thread snapshot of the target a print job was prepared for: the device transport context,
+// the captured owning printer agent and its identity, the connection generation, and the
+// internal-storage print preference folded in at capture time. A worker keeps this snapshot
+// rather than looking the device or agent up again.
+struct PrintTargetSnapshot
+{
+    PrinterTransportContext        context;
+    std::shared_ptr<IPrinterAgent> owner;
+    std::string                    owner_agent_id;
+    std::uint64_t                  connection_generation = 0;
+    bool                           internal_print_enabled = false;
+};
+
 class MachineObject
 {
 private:
@@ -316,6 +329,9 @@ public:
     PrinterSeries get_printer_series() const;
     PrinterArch get_printer_arch() const;
     std::string get_printer_ams_type() const;
+    // Whether the owning agent's configuration permits printing from the printer's internal
+    // storage; the captured snapshot is the authority for a print job after preparation.
+    bool can_print_to_internal_storage() const;
     wxString get_printer_type_display_str() const;
     std::string get_auto_pa_cali_thumbnail_img_str() const;
 
@@ -331,7 +347,6 @@ public:
     bool is_series_p() const;
     bool is_series_x() const;
     bool is_series_o() const;
-    bool can_print_to_internal_storage() const;
 
     void reload_printer_settings();
     std::string get_printer_thumbnail_img_str() const;
@@ -709,6 +724,9 @@ public:
     void parse_opcp_message(nlohmann::json& j, bool key_field_only, bool full_snapshot = false);
     // Generic device context for an agent transport decision, built from canonical device state.
     PrinterTransportContext make_transport_context() const;
+    // GUI-thread snapshot of this device as a print target, validating the resolved owning agent's
+    // identity and folding its internal-storage print policy into the captured decision.
+    PrintTargetSnapshot make_print_target() const;
     OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
     bool parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
@@ -860,7 +878,6 @@ public:
     bool is_support_upgrade_kit{false};
     bool is_support_zone_drying{false};
     bool is_support_consistency_recovery{false};
-    bool is_support_model_download{false};
     bool is_support_internal_timelapse { false };
     bool m_support_mqtt_homing { false };
     bool is_support_ext_change_assist{false};

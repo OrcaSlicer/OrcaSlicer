@@ -22,6 +22,7 @@
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 #include <slic3r/Utils/PrinterTransport.hpp>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -54,13 +55,26 @@ public:
 
     void cancel() override { ++cancel_calls; }
 
-    bool        prepare_result = true;
-    int         prepare_calls  = 0;
-    int         upload_calls   = 0;
-    int         cancel_calls   = 0;
-    std::string prepared_storage;
-    std::string prepared_path;
-    std::string prepared_filename;
+    bool discover_storages(const PrinterTransportContext&, PrinterUploadStorageDone done) override
+    {
+        ++discover_calls;
+        if (!discovery_dispatched)
+            return false;
+        if (done)
+            done(discovery_result);
+        return true;
+    }
+
+    bool                    prepare_result      = true;
+    int                     prepare_calls       = 0;
+    int                     upload_calls        = 0;
+    int                     cancel_calls        = 0;
+    int                     discover_calls      = 0;
+    bool                    discovery_dispatched = false;
+    PrinterUploadStorageList discovery_result;
+    std::string             prepared_storage;
+    std::string             prepared_path;
+    std::string             prepared_filename;
 };
 
 class ProbeAgent final : public OrcaPrinterAgent
@@ -225,6 +239,151 @@ TEST_CASE("A send with no selected upload session keeps the SendJob path", "[Sen
     CHECK(result == SendUploadStart::UseSendJob);
     CHECK(session.prepare_calls == 0);
     CHECK(context.upload_storage == "provider-default");
+}
+
+TEST_CASE("Storage discovery distinguishes an unsupported dispatch from a failed result",
+          "[SendToPrinter]")
+{
+    FakeUploadSession session;
+    PrinterUploadStorageList delivered;
+    bool                      called = false;
+    auto done = [&](PrinterUploadStorageList result) {
+        called    = true;
+        delivered = std::move(result);
+    };
+
+    CHECK_FALSE(session.discover_storages(PrinterTransportContext{}, done));
+    CHECK_FALSE(called);
+    CHECK(session.discover_calls == 1);
+
+    session.discovery_dispatched = true;
+    session.discovery_result.error = -1;
+    REQUIRE(session.discover_storages(PrinterTransportContext{}, done));
+    CHECK(called);
+    CHECK(delivered.failure_action == PrinterUploadFailureAction::Stop);
+    CHECK(delivered.storages.empty());
+}
+
+TEST_CASE("Discovery failure follows the provider's failure action", "[SendToPrinter]")
+{
+    StorageRig rig;
+    rig.report(0, R"("sdcard":true)");
+
+    PrinterUploadStorageList result;
+    result.error = -1;
+    CHECK(result.failure_action == PrinterUploadFailureAction::Stop);
+    CHECK(send_upload_plan(UploadDiscoveryState::Failed, result.failure_action,
+                           upload_send_job_storage_available(rig.object, false)) == SendUploadPlan::Blocked);
+    CHECK(upload_discovery_failure_status(result.failure_action, true) == PrintDialogStatus::PrintStatusPublicInitFailed);
+
+    result.failure_action = PrinterUploadFailureAction::UseSendJob;
+    CHECK(send_upload_plan(UploadDiscoveryState::Failed, result.failure_action,
+                           upload_send_job_storage_available(rig.object, false)) == SendUploadPlan::SendJob);
+    CHECK(upload_discovery_failure_status(result.failure_action, true) == PrintDialogStatus::PrintStatusReadingFinished);
+
+    rig.report(0, R"("sdcard":false)");
+    CHECK(send_upload_plan(UploadDiscoveryState::Failed, result.failure_action,
+                           upload_send_job_storage_available(rig.object, false)) == SendUploadPlan::Blocked);
+    CHECK(upload_discovery_failure_status(result.failure_action, false) == PrintDialogStatus::PrintStatusNoSdcard);
+
+    CHECK(send_upload_plan(UploadDiscoveryState::Unsupported, PrinterUploadFailureAction::Stop, false) ==
+          SendUploadPlan::SendJob);
+    CHECK(send_upload_plan(UploadDiscoveryState::Pending, PrinterUploadFailureAction::UseSendJob, true) ==
+          SendUploadPlan::Blocked);
+    CHECK(send_upload_plan(UploadDiscoveryState::Ready, PrinterUploadFailureAction::Stop, false) ==
+          SendUploadPlan::Upload);
+    CHECK(send_upload_plan(UploadDiscoveryState::Idle, PrinterUploadFailureAction::UseSendJob, true) ==
+          SendUploadPlan::Blocked);
+
+}
+
+TEST_CASE("Failed discovery fallback is blocked if storage disappears during export", "[SendToPrinter]")
+{
+    StorageRig rig;
+    rig.report(0, R"("sdcard":true)");
+    const auto action = PrinterUploadFailureAction::UseSendJob;
+    REQUIRE(send_upload_plan(UploadDiscoveryState::Failed, action,
+                             upload_send_job_storage_available(rig.object, false)) == SendUploadPlan::SendJob);
+
+    rig.report(0, R"("sdcard":false)");
+    CHECK(send_upload_plan(UploadDiscoveryState::Failed, action,
+                           upload_send_job_storage_available(rig.object, false)) == SendUploadPlan::Blocked);
+}
+
+TEST_CASE("SendJob storage availability honors writable media and the abnormal-media opt-in",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+
+    rig.report(0, R"("sdcard":true)");
+    CHECK(upload_send_job_storage_available(rig.object, false));
+    CHECK(upload_send_job_storage_available(rig.object, true));
+
+    rig.report(0, R"("sdcard":false)");
+    CHECK_FALSE(upload_send_job_storage_available(rig.object, false));
+    CHECK_FALSE(upload_send_job_storage_available(rig.object, true));
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"read_only"}})");
+    CHECK_FALSE(upload_send_job_storage_available(rig.object, false));
+    CHECK_FALSE(upload_send_job_storage_available(rig.object, true));
+
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"removable_state":"error"}})");
+    CHECK_FALSE(upload_send_job_storage_available(rig.object, false));
+    CHECK(upload_send_job_storage_available(rig.object, true));
+}
+
+TEST_CASE("A frozen destination removed during export aborts the upload without falling back",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    const std::vector<PrinterUploadStorage> storages{{"opaque-removable", PrinterUploadStorageKind::Removable}};
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+    const auto destinations = upload_destinations(rig.object, storages, false);
+    REQUIRE(upload_storage_selected_available(rig.object, destinations, "opaque-removable", false));
+
+    // The destination disappears while the file is exported.
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"absent"}})");
+    const bool destination_available =
+        upload_storage_selected_available(rig.object, destinations, "opaque-removable", false);
+    CHECK_FALSE(destination_available);
+
+    FakeUploadSession session;
+    PrinterTransportContext context;
+    context.dev_id = "storage-printer";
+
+    const SendUploadStart result = start_selected_upload(
+        &session, context, true, "opaque-removable", true, destination_available,
+        "/tmp/model.gcode.3mf", "model.gcode.3mf");
+
+    CHECK(result == SendUploadStart::AbortedStorageUnavailable);
+    CHECK(result != SendUploadStart::UseSendJob);
+    CHECK(session.prepare_calls == 0);
+    CHECK(session.upload_calls == 0);
+}
+
+TEST_CASE("A client-side upload callback is stale after cancellation or reconnect", "[SendToPrinter]")
+{
+    auto agent       = std::make_shared<ProbeAgent>("storage-agent");
+    auto other_agent = std::make_shared<ProbeAgent>("other-agent");
+    const std::weak_ptr<IPrinterAgent> frozen_agent(agent);
+    const std::weak_ptr<IPrinterAgent> other(other_agent);
+    const std::weak_ptr<IPrinterAgent> expired;
+
+    CHECK(upload_binding_is_current(4, "storage-printer", frozen_agent, 2,
+                                    4, "storage-printer", frozen_agent, 2));
+    // Cancellation advances the epoch, stale completion is ignored.
+    CHECK_FALSE(upload_binding_is_current(4, "storage-printer", frozen_agent, 2,
+                                          5, "storage-printer", frozen_agent, 2));
+    // Reconnect advances the generation.
+    CHECK_FALSE(upload_binding_is_current(4, "storage-printer", frozen_agent, 2,
+                                          4, "storage-printer", frozen_agent, 3));
+    // Device or owning-agent replacement breaks the binding.
+    CHECK_FALSE(upload_binding_is_current(4, "storage-printer", frozen_agent, 2,
+                                          4, "other-printer", frozen_agent, 2));
+    CHECK_FALSE(upload_binding_is_current(4, "storage-printer", frozen_agent, 2,
+                                          4, "storage-printer", other, 2));
+    CHECK_FALSE(upload_binding_is_current(4, "storage-printer", expired, 2,
+                                          4, "storage-printer", frozen_agent, 2));
 }
 
 TEST_CASE("A print job prepares its internal-storage probe only for an enabled normal LAN print",
@@ -431,9 +590,10 @@ TEST_CASE("An internal destination is available from internal-storage capability
           "[SendToPrinter]")
 {
     StorageRig rig;
-    CHECK_FALSE(internal_storage_print_enabled(&rig.config));
+    rig.config.set("disable_emmc_print", "1");
     rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
     CHECK(rig.object->is_support_internal_storage_print);
+    CHECK_FALSE(rig.object->can_print_to_internal_storage());
     rig.report(0, R"("sdcard":false,"device":{"storage":{"print_medium":"removable"}})");
     const PrinterUploadStorage internal{"opaque-internal", PrinterUploadStorageKind::Internal};
     CHECK(upload_storage_available(rig.object, internal, false));
@@ -569,12 +729,50 @@ TEST_CASE("A frozen destination is available only while offered and usable", "[S
     const std::vector<PrinterUploadStorage> storages{{"opaque-internal", PrinterUploadStorageKind::Internal},
                                                      {"opaque-removable", PrinterUploadStorageKind::Removable}};
     rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
-    CHECK(upload_storage_selected_available(rig.object, storages, "opaque-removable", false));
-    CHECK_FALSE(upload_storage_selected_available(rig.object, storages, "unknown-id", false));
-    CHECK_FALSE(upload_storage_selected_available(rig.object, storages, "opaque-internal", false));
+    const auto destinations = upload_destinations(rig.object, storages, false);
+    CHECK(upload_storage_selected_available(rig.object, destinations, "opaque-removable", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, destinations, "unknown-id", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, destinations, "opaque-internal", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, destinations, "", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, std::vector<UploadDestination>{},
+                                                  "opaque-removable", false));
 
     rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"absent"}})");
-    CHECK_FALSE(upload_storage_selected_available(rig.object, storages, "opaque-removable", false));
+    CHECK_FALSE(upload_storage_selected_available(rig.object, destinations, "opaque-removable", false));
+}
+
+TEST_CASE("Refreshing destinations keeps an available selection and clears an empty or unusable one",
+          "[SendToPrinter]")
+{
+    StorageRig rig;
+    rig.manifest(R"({"flags":{"support_internal_storage_print":true}})");
+    const std::vector<PrinterUploadStorage> storages{{"opaque-internal", PrinterUploadStorageKind::Internal},
+                                                     {"opaque-removable", PrinterUploadStorageKind::Removable}};
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"ready"}})");
+
+    std::vector<UploadDestination> destinations = upload_destinations(rig.object, storages, false);
+    REQUIRE(destinations.size() == 2);
+    CHECK(destinations[0].internal);
+    CHECK(destinations[0].available);
+    CHECK_FALSE(destinations[1].internal);
+    CHECK(destinations[1].available);
+
+    CHECK(upload_selection_for_destinations(destinations, "") == "opaque-internal");
+    CHECK(upload_selection_for_destinations(destinations, "opaque-removable") == "opaque-removable");
+    // Reconnect or an unsupported provider clears the destination list and the selected token.
+    CHECK(upload_selection_for_destinations({}, "opaque-removable").empty());
+
+    // The removable destination disappears while the internal one stays available.
+    rig.report(0, R"("sdcard":true,"device":{"storage":{"print_medium":"removable","removable_state":"absent"}})");
+    CHECK(refresh_upload_destinations(rig.object, destinations, false));
+    CHECK(destinations[0].available);
+    CHECK_FALSE(destinations[1].available);
+    CHECK_FALSE(refresh_upload_destinations(rig.object, destinations, false));
+    CHECK(upload_selection_for_destinations(destinations, "opaque-removable") == "opaque-internal");
+
+    UploadDestination unavailable;
+    unavailable.storage = {"opaque-removable", PrinterUploadStorageKind::Removable};
+    CHECK(upload_selection_for_destinations({unavailable}, "opaque-removable").empty());
 }
 
 TEST_CASE("A primary destination's internal label follows the live print medium", "[SendToPrinter]")

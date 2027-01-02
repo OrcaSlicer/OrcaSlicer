@@ -4161,7 +4161,7 @@ void SelectMachineDialog::on_send_print()
                || m_print_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL)
             : m_print_job->sdcard_state == DevStorage::SdcardState::HAS_SDCARD_NORMAL;
 
-    m_print_job->internal_print_enabled = obj_->can_print_to_internal_storage();
+    m_print_job->set_print_target(obj_->make_print_target());
     if (obj_->is_support_internal_storage_print && !m_print_job->internal_print_enabled) {
         BOOST_LOG_TRIVIAL(info) << "print_job: internal-storage print disabled by config";
     }
@@ -4223,6 +4223,18 @@ void SelectMachineDialog::on_send_print()
     BOOST_LOG_TRIVIAL(info) << "print_job: use_ams = " << m_print_job->task_use_ams;
 
     m_print_job->on_success([this]() { finish_mode(); });
+
+    m_print_job->on_target_changed([this, token = std::weak_ptr<int>(m_token)] {
+        CallAfter([this, token] {
+            if (token.expired())
+                return;
+            show_status(PrintDialogStatus::PrintStatusInit);
+            MessageDialog dialog(this,
+                _L("Reconnecting the printer, the operation cannot be completed immediately, please try again later."),
+                _L("Send Failed"), wxOK | wxICON_ERROR);
+            dialog.ShowModal();
+        });
+    });
 
     m_print_job->on_check_ip_address_fail([this]() {
         // Invoked from the PrintJob worker thread when the LAN pre-flight (file upload
@@ -7327,7 +7339,6 @@ void SelectMachineDialog::show_init() {
 
 SelectMachineDialog::~SelectMachineDialog()
 {
-    m_required_data_plate_data_list.clear();
     delete m_refresh_timer;
     if (m_timelapse_check_timer)
         m_timelapse_check_timer->Stop();
