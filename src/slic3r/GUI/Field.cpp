@@ -969,6 +969,23 @@ void release_window_pools()
     spools2.clear();
 }
 
+// ORCA: wxWidgets updates the fonts and minimum sizes of a window for another scale when its top-level window gets a
+// DPI change, but not when the window is moved to a top-level window with another scale. The pools are shared by the
+// main window and the settings dialog, which can be on monitors with different scaling. Without the update the sizes
+// of such a control stay those of the other scale, and every later DPI change scales them from there.
+static void reparent_pooled(wxWindow* win, wxWindow* parent)
+{
+#ifdef __WXMSW__
+    const wxSize old_dpi = win->GetDPI();
+#endif
+    win->Reparent(parent);
+#ifdef __WXMSW__
+    const wxSize new_dpi = win->GetDPI();
+    if (new_dpi != old_dpi)
+        win->MSWUpdateOnDPIChange(old_dpi, new_dpi);
+#endif
+}
+
 // ORCA: A control from a pool was made for the scale of that time, and nobody rescales it while it waits there
 static void rescale_reused(wxWindow*) {} // wxTextCtrl
 static void rescale_reused(::TextInput* win) { win->Rescale(); } // ComboBox as well
@@ -994,7 +1011,7 @@ struct Builder
         }
         auto t = dynamic_cast<T*>(pool_->front());
         pool_->pop_front();
-        t->Reparent(p);
+        reparent_pooled(t, p);
         t->Enable();
         t->Show();
         rescale_reused(t);
@@ -1048,7 +1065,7 @@ void free_window(wxWindow *win)
     win->Hide();
     if (auto sizer = win->GetContainingSizer())
         sizer->Clear();
-    win->Reparent(wxGetApp().mainframe);
+    reparent_pooled(win, wxGetApp().mainframe);
     if (win->GetClientData())
         reinterpret_cast<std::deque<wxWindow *>*>(win->GetClientData())->push_back(win);
     else
