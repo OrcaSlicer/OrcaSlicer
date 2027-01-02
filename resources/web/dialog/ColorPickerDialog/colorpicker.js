@@ -62,6 +62,11 @@
     if (window.wx && typeof window.wx.postMessage === "function")
       window.wx.postMessage(JSON.stringify({command, page_id: pageId, ...data}));
   }
+  // The host registers its bridge a moment after it starts loading this page (WebView::CreateWebView), so the bridge can
+  // still be missing when the page finishes loading. The "ready" sent then is lost, and the host, which sends "init" only
+  // in answer to it, leaves the editors disabled. So "ready" is repeated until "init" arrives: the host answers the first
+  // one it gets and ignores the rest.
+  const readyRepeat = setInterval(() => { if (initialized) clearInterval(readyRepeat); else emit("ready"); }, 100);
 
   function scheduleResize() {
     if (!initialized || resizePending) return;
