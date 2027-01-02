@@ -4519,8 +4519,8 @@ void EditFilamentPresetDialog::update_preset_tree()
         m_note_text->Hide();
     }
 
-    // A short tree is widened to the note shown under it
-    m_preset_tree_sizer->SetMinSize(wxSize(m_note_text->GetSize().GetWidth(), -1));
+    // ORCA widen a short tree to the dialog and the note. A spacer rescales on DPI change, a sizer minimum size does not
+    m_preset_tree_sizer->Add(std::max(FromDIP(600 - 2 * 15), m_note_text->GetBestSize().GetWidth()), 0);
     wxGetApp().UpdateDlgDarkUI(this);
     update_dialog_size(this, m_preset_tree_window, FromDIP(wxSize(1000, 400)));
     this->Thaw();
