@@ -396,6 +396,15 @@ static wxGridSizer* create_grid_sizer(wxWindow *parent, int cols = 3)
     return grid;
 }
 
+// ORCA wxWidgets rescales the borders and spacers of a sizer on a DPI change, but not the gaps of a grid
+static void rescale_grid_gaps(wxWindow *parent, wxGridSizer *grid)
+{
+    if (!grid)
+        return;
+    grid->SetVGap(parent->FromDIP(3));
+    grid->SetHGap(parent->FromDIP(GRID_COLUMN_GAP));
+}
+
 static StaticLine* create_section_title(wxWindow *parent, const wxString &label)
 {
     StaticLine *title = new StaticLine(parent, false, label);
@@ -889,6 +898,7 @@ CreateFilamentPresetDialog::~CreateFilamentPresetDialog()
 
 void CreateFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
     rescale_controls(this);
+    rescale_grid_gaps(this, m_filament_presets_sizer);
 
     // ORCA size the printer list for the new scale and screen as well. Also lays out and fits the dialog
     update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
@@ -1738,6 +1748,8 @@ CreatePrinterPresetDialog::~CreatePrinterPresetDialog()
 
 void CreatePrinterPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
     rescale_controls(this);
+    rescale_grid_gaps(this, m_filament_preset_template_sizer);
+    rescale_grid_gaps(this, m_process_preset_template_sizer);
 
     // rebuild step icons and call Layout
     if (m_page1->IsShown())
@@ -3605,6 +3617,7 @@ ExportConfigsDialog::~ExportConfigsDialog()
 
 void ExportConfigsDialog::on_dpi_changed(const wxRect &suggested_rect) {
     rescale_controls(this);
+    rescale_grid_gaps(this, m_preset_sizer);
 
     // ORCA size the preset list for the new scale and screen as well. Also lays out and fits the dialog
     update_dialog_size(this, m_scrolled_preset_window, FromDIP(wxSize(GRID_MAX_WIDTH, 600)));
