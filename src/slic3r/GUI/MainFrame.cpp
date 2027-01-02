@@ -637,6 +637,10 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, main_frame_style(
         Layout();
 #ifdef __WXGTK__
         update_edge_panels();
+        // GTK drops a resize request made below a widget that already waits for one. Ask from the top, or a page shown
+        // while the window gets its first size, such as the Home web view, stays at 1x1 pixels.
+        if (has_system_titlebar())
+            gtk_widget_queue_resize(m_wxwindow);
 #endif
         wxQueueEvent(wxGetApp().plater(), new SimpleEvent(EVT_NOTICE_CHILDE_SIZE_CHANGED));
 
