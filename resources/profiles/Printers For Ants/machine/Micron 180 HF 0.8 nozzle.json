@@ -1,0 +1,41 @@
+{
+	"type": "machine",
+	"name": "Micron 180 HF 0.8 nozzle",
+	"inherits": "fdm_machine_micron_common",
+	"from": "system",
+	"setting_id": "fSlUhHynAjnX8gT8",
+	"instantiation": "true",
+	"printable_area": [
+		"0x0",
+		"180x0",
+		"180x180",
+		"0x180"
+	],
+	"printable_height": "160",
+	"min_layer_height": [
+		"0.2"
+	],
+	"max_layer_height": [
+		"0.6"
+	],
+	"nozzle_diameter": [
+		"0.8"
+	],
+	"printer_variant": "0.8",
+	"z_hop": [
+		"0.25"
+	],
+	"retract_before_wipe": [
+		"50%"
+	],
+	"machine_max_jerk_x": [
+		"10",
+		"8"
+	],
+	"machine_max_jerk_y": [
+		"10",
+		"8"
+	],
+	"printer_model": "Micron 180 HF",
+	"default_print_profile": "0.40mm Strength @MICRON - HF0.8mm"
+}
