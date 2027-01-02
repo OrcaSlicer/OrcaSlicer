@@ -1157,8 +1157,17 @@ void TextCtrl::BUILD() {
     if (!m_opt.multiline)
         temp->SetLabel(_L(m_opt.sidetext));
 	auto text_ctrl = m_opt.multiline ? (wxTextCtrl *)temp : ((TextInput *) temp)->GetTextCtrl();
+    if (m_opt.multiline) {
+        // ORCA: Size it as a new control is sized: the given size is the size and the minimum size, and where no
+        // height is given it is the default of an empty control. A control from the pool otherwise keeps those of
+        // the field it was used for before, and a field in a sizer gets its height from the minimum size.
+        text_ctrl->ChangeValue(wxString());
+        temp->InvalidateBestSize();
+        temp->SetInitialSize(size);
+    }
     text_ctrl->SetValue(text_value);
-    temp->SetSize(size);
+    if (!m_opt.multiline)
+        temp->SetSize(size);
     m_combine_side_text = !m_opt.multiline;
     if (parent_is_custom_ctrl && m_opt.height < 0)
         opt_height = (double) text_ctrl->GetSize().GetHeight() / m_em_unit;
