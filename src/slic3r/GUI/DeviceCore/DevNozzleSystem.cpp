@@ -872,4 +872,14 @@ std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot
     const std::optional<int> addr = GetRackPositionByBindSlot(slot);
     return addr && GetNozzleByAddrId(*addr) ? addr : std::nullopt;
 }
+
+std::optional<DevNozzle> DevNozzleSystem::GetNozzleByBindSlot(const DevAmsSlotId& slot) const
+{
+    for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
+        const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
+        if (nozzle && GetBindAmsSlot(*nozzle) == slot) { return nozzle; }
+    }
+    const std::optional<int> addr = GetAddrIdByBindSlot(slot);
+    return addr ? GetNozzleByAddrId(*addr) : std::nullopt;
+}
 };

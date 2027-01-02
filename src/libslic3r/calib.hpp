@@ -195,7 +195,7 @@ public:
         CALI_RESULT_FAILED  = 2,
     };
     int         extruder_id = 0;
-    NozzleVolumeType nozzle_volume_type;
+    NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
     int         tray_id = 0;
     int         ams_id = 0;
     int         slot_id = 0;

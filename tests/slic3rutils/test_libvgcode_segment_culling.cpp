@@ -1,11 +1,14 @@
 // The chunks the G-code preview splits the toolpaths into, to leave out the ones hidden behind others.
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <numeric>
+#include <utility>
 #include <vector>
 
 #include "libvgcode/include/PathVertex.hpp"
@@ -26,6 +29,7 @@ namespace {
 constexpr float LAYER_HEIGHT = 0.2f;
 constexpr float LINE_WIDTH   = 0.4f;
 constexpr float TRAVEL_RADIUS = 0.1f;
+constexpr libvgcode::Vec3 UPRIGHT = { 0.0f, 0.0f, 1.0f };
 
 // Adds a path along x from 0 to length in the given number of segments.
 void add_path(std::vector<PathVertex>& vertices, uint32_t layer, EGCodeExtrusionRole role, float y, float length, size_t segments)
@@ -61,9 +65,9 @@ std::vector<uint32_t> all_segments(const std::vector<PathVertex>& vertices)
     return segments;
 }
 
-std::vector<SegmentChunk> chunks_of(const std::vector<PathVertex>& vertices, size_t split_at)
+std::vector<SegmentChunk> chunks_of(const std::vector<PathVertex>& vertices, size_t split_at, const libvgcode::Vec3& layer_up = UPRIGHT)
 {
-    return libvgcode::make_segment_chunks(all_segments(vertices), split_at, vertices, TRAVEL_RADIUS, TRAVEL_RADIUS);
+    return libvgcode::make_segment_chunks(all_segments(vertices), split_at, vertices, TRAVEL_RADIUS, TRAVEL_RADIUS, layer_up);
 }
 
 // Looks along -z at the square from -10 to 10, from 1 to 100 below the origin.
@@ -92,7 +96,7 @@ TEST_CASE("The chunks hold every enabled segment once and in order", "[Libvgcode
 
 TEST_CASE("A print without enabled segments has no chunks", "[Libvgcode]")
 {
-    CHECK(libvgcode::make_segment_chunks({}, 0, {}, TRAVEL_RADIUS, TRAVEL_RADIUS).empty());
+    CHECK(libvgcode::make_segment_chunks({}, 0, {}, TRAVEL_RADIUS, TRAVEL_RADIUS, UPRIGHT).empty());
 }
 
 TEST_CASE("The box of a chunk encloses the extrusions of its segments", "[Libvgcode]")
@@ -126,6 +130,42 @@ TEST_CASE("The box of a short vertical extrusion encloses its caps", "[Libvgcode
     // the caps extend the segment by half its width, from the middle of its height
     CHECK(chunks[0].box[0][2] <= vertices[0].position[2] - 0.5f * LAYER_HEIGHT - 0.3f);
     CHECK(chunks[0].box[1][2] >= vertices[1].position[2] - 0.5f * LAYER_HEIGHT + 0.3f);
+}
+
+TEST_CASE("The box of an extrusion in a tilted layer encloses it", "[Libvgcode]")
+{
+    // the upright view of a belt print: layers tilted by 45 degrees around x, with one line along x and one up the slope
+    const float s = std::sqrt(0.5f);
+    const libvgcode::Vec3 layer_up = { 0.0f, s, s };
+    const libvgcode::Vec3 along_x = { 1.0f, 0.0f, 0.0f };
+    const libvgcode::Vec3 up_the_slope = { 0.0f, s, -s };
+    for (const auto& [line, side] : { std::pair{ along_x, up_the_slope }, std::pair{ up_the_slope, along_x } }) {
+        std::vector<PathVertex> vertices;
+        // wide and flat, so that its sides reach further up than the box of a level line does
+        constexpr float width = 1.2f;
+        add_path(vertices, 0, EGCodeExtrusionRole::TopSolidInfill, 0.0f, 0.0f, 1);
+        for (PathVertex& v : vertices)
+            v.width = width;
+        for (size_t axis = 0; axis < 3; ++axis)
+            vertices[1].position[axis] = vertices[0].position[axis] + 10.0f * line[axis];
+
+        const std::vector<SegmentChunk> chunks = chunks_of(vertices, vertices.size(), layer_up);
+        REQUIRE(chunks.size() == 1);
+        for (size_t end = 0; end < 2; ++end) {
+            const float outwards = end == 0 ? -1.0f : 1.0f;
+            for (size_t axis = 0; axis < 3; ++axis) {
+                CAPTURE(end, axis);
+                // drawn from its top down, with caps half its width long
+                const float top = vertices[end].position[axis];
+                const float center = top - 0.5f * LAYER_HEIGHT * layer_up[axis];
+                const float bottom = top - LAYER_HEIGHT * layer_up[axis];
+                const float across = 0.5f * width * std::abs(side[axis]);
+                const float tip = center + outwards * 0.5f * width * line[axis];
+                CHECK(chunks[0].box[0][axis] <= std::min({ top, bottom, center - across, tip }));
+                CHECK(chunks[0].box[1][axis] >= std::max({ top, bottom, center + across, tip }));
+            }
+        }
+    }
 }
 
 TEST_CASE("A long infill is not in one chunk with the walls around it", "[Libvgcode]")

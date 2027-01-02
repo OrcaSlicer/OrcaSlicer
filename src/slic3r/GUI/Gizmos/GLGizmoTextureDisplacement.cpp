@@ -8129,7 +8129,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
                     if (projector_open) {
                         if (int_row("##projector_opacity", _L("Opacity"), &m_projector_opacity, 20, 255, "%d", card_pad,
-                                    _L("How solid the frame window looks while you place it. Lower to see the "
+                                    _L("How solid the frame window looks while you place it. Lower it to see the "
                                        "model through it; it does not affect the result.")))
                             m_projector_frame->set_opacity(m_projector_opacity);
 

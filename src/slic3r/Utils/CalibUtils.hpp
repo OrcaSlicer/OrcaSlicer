@@ -107,6 +107,8 @@ public:
     static bool is_support_auto_pa_cali(std::string filament_id);
 
     static int get_selected_calib_idx(const std::vector<PACalibResult> &pa_calib_values, int cali_idx);
+    // The saved profiles for a rack hotend's nozzle diameter and flow type, and the one in use even when it is for another.
+    static std::vector<PACalibResult> get_pa_calib_results_for_hotend(const std::vector<PACalibResult> &pa_calib_values, const DevNozzle &hotend, int used_cali_idx);
     static bool get_pa_k_n_value_by_cali_idx(const MachineObject* obj, int cali_idx, float& out_k, float& out_n);
 
     static bool validate_input_name(wxString name);

@@ -97,6 +97,11 @@ wxString format_nozzle_diameter(float diameter)
     return wxString::Format("%smm", wxString::FromDouble(diameter));
 }
 
+TimeUnits localized_time_units()
+{
+    return {_u8L_CONTEXT("d", "day"), _u8L_CONTEXT("h", "hour"), _u8L_CONTEXT("min", "minute"), _u8L_CONTEXT("s", "second")};
+}
+
 CopyFileResult copy_file_gui(const std::string &from, const std::string &to, std::string& error_message, const bool with_check)
 {
 #ifdef WIN32

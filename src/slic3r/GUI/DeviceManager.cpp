@@ -206,7 +206,7 @@ wxString Slic3r::get_stage_string(int stage)
     case 16:
         return _L("Paused by the user");
     case 17:
-        return _L("Pause (front cover fall off)");
+        return _L("Pause (front cover fell off)");
     case 18:
         return _L("Calibrating the micro lidar");
     case 19:
@@ -266,9 +266,9 @@ wxString Slic3r::get_stage_string(int stage)
     case 46:
         return _L("Calibrating BirdsEye Camera");
     case 47:
-        return _L("Auto bed leveling -phase 1");
+        return _L("Auto bed leveling - phase 1");
     case 48:
-        return _L("Auto bed leveling -phase 2");
+        return _L("Auto bed leveling - phase 2");
     case 49:
         return _L("Heating chamber");
     case 50:
@@ -1448,7 +1448,7 @@ bool MachineObject::canEnableTimelapse(wxString &error_message) const
         } else if (m_storage->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_ABNORMAL) {
             error_message = _L("Timelapse is not supported while the storage is unavailable.");
         } else if (m_storage->get_sdcard_state() == DevStorage::SdcardState::HAS_SDCARD_READONLY) {
-            error_message = _L("Timelapse is not supported while the storage is readonly.");
+            error_message = _L("Timelapse is not supported while the storage is read-only.");
         }
 
         return false;
@@ -1803,7 +1803,7 @@ bool MachineObject::resume_only_at_printer() const
 int MachineObject::check_resume_condition()
 {
     if (resume_only_at_printer()) {
-        GUI::wxGetApp().show_dialog(_L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on printer."));
+        GUI::wxGetApp().show_dialog(_L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on the printer."));
         return 1;
     }
     return 0;
@@ -3504,7 +3504,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 }
                             } else {
                                 if (jj["errno"].get<int>() == -2) {
-                                    wxString text = _L("The current chamber temperature or the target chamber temperature exceeds 45\u2103. In order to avoid extruder clogging, low temperature filament(PLA/PETG/TPU) is not allowed to be loaded.");
+                                    wxString text = _L("The current chamber temperature or the target chamber temperature exceeds 45\u2103. In order to avoid extruder clogging, low temperature filament (PLA/PETG/TPU) is not allowed to be loaded.");
                                     GUI::wxGetApp().push_notification(this, text);
                                 }
                             }
@@ -3517,7 +3517,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         if (jj["errno"].is_number()) {
                             wxString text;
                             if (jj["errno"].get<int>() == -2) {
-                                 text = _L("Low temperature filament(PLA/PETG/TPU) is loaded in the extruder. In order to avoid extruder clogging, it is not allowed to set the chamber temperature.");
+                                 text = _L("Low temperature filament (PLA/PETG/TPU) is loaded in the extruder. In order to avoid extruder clogging, it is not allowed to set the chamber temperature.");
                             }
                             else if (jj["errno"].get<int>() == -4) {
                                  text = _L("When you set the chamber temperature below 40\u2103, the chamber temperature control will not be activated, "
@@ -4681,6 +4681,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     get_flexible_float(*it, "k_value", pa_calib_result.k_value);
                                     get_flexible_float(*it, "n_coef", pa_calib_result.n_coef);
 
+                                    const bool valid = check_pa_result_validation(pa_calib_result);
+                                    if (valid)
+                                        pa_calib_tab_unfiltered.push_back(pa_calib_result);
+
                                     // full-table request: keep only the rows for the nozzle diameter (and extruder) the caller asked for
                                     if (pa_calib_tab_filter_dia > 0.0f) {
                                         const float dia_diff = pa_calib_result.nozzle_diameter - pa_calib_tab_filter_dia;
@@ -4690,7 +4694,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                     if (pa_calib_tab_filter_ext >= 0 && pa_calib_result.extruder_id != pa_calib_tab_filter_ext)
                                         continue;
 
-                                    if (check_pa_result_validation(pa_calib_result))
+                                    if (valid)
                                         pa_calib_tab.push_back(pa_calib_result);
                                     else {
                                         BOOST_LOG_TRIVIAL(info) << "pa result is invalid";

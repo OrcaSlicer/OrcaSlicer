@@ -27,10 +27,10 @@ struct SegmentChunk
 //
 // Splits the enabled segments, vertex indices in ascending order, into chunks. No chunk crosses the segment at
 // split_at. Chunks end where the layer or the role changes, so that a long infill is not in one box with the walls
-// around it, except for runs too short to be worth a chunk of their own.
+// around it, except for runs too short to be worth a chunk of their own. The layers are stacked along layer_up.
 //
 std::vector<SegmentChunk> make_segment_chunks(const std::vector<uint32_t>& segments, size_t split_at,
-    const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius);
+    const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius, const Vec3& layer_up);
 
 //
 // Whether a box is outside of the view or on the side cut away by the clipping plane, and whether it reaches the near

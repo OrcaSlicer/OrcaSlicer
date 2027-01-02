@@ -129,43 +129,10 @@ static std::string gcode(Type type)
     //}
 }
 
-static std::string short_and_splitted_time(const std::string &time)
+static std::string layer_time_text(float time)
 {
-    // Parse the dhms time format.
-    int days    = 0;
-    int hours   = 0;
-    int minutes = 0;
-    int seconds = 0;
-    if (time.find('d') != std::string::npos)
-        ::sscanf(time.c_str(), "%dd %dh %dm %ds", &days, &hours, &minutes, &seconds);
-    else if (time.find('h') != std::string::npos)
-        ::sscanf(time.c_str(), "%dh %dm %ds", &hours, &minutes, &seconds);
-    else if (time.find('m') != std::string::npos)
-        ::sscanf(time.c_str(), "%dm %ds", &minutes, &seconds);
-    else if (time.find('s') != std::string::npos)
-        ::sscanf(time.c_str(), "%ds", &seconds);
-
-    // Format the dhm time.
-    char buffer[64];
-    if (days > 0)
-        ::sprintf(buffer, "%dd%dh%dm", days, hours, minutes);
-    else if (hours > 0) {
-        if (hours < 10 && minutes < 10 && seconds < 10)
-            ::sprintf(buffer, "%dh%dm%ds", hours, minutes, seconds);
-        else if (hours > 10 && minutes > 10 && seconds > 10)
-            ::sprintf(buffer, "%dh%dm%ds", hours, minutes, seconds);
-        else if ((minutes < 10 && seconds > 10) || (minutes > 10 && seconds < 10))
-            ::sprintf(buffer, "%dh%dm%ds", hours, minutes, seconds);
-        else
-            ::sprintf(buffer, "%dh%dm%ds", hours, minutes, seconds);
-    } else if (minutes > 0) {
-        if (minutes > 10 && seconds > 10)
-            ::sprintf(buffer, "%dm%ds", minutes, seconds);
-        else
-            ::sprintf(buffer, "%dm%ds", minutes, seconds);
-    } else
-        ::sprintf(buffer, "%ds", seconds);
-    return std::string(buffer);
+    const TimeUnits units = localized_time_units();
+    return time >= 86400.f ? get_bbl_monitor_time_dhm(time, units) : get_bbl_time_dhms(time, units);
 }
 
 
@@ -1835,9 +1802,9 @@ std::string IMSlider::get_label(int tick, LabelType label_type)
         if (label_type == ltEstimatedTime) {
             if (m_is_wipe_tower) {
                 size_t layer_number = get_layer_number(value, label_type);
-                return (layer_number == size_t(-1) || layer_number == m_layers_times.size()) ? "" : short_and_splitted_time(get_time_dhms(m_layers_times[layer_number]));
+                return (layer_number == size_t(-1) || layer_number == m_layers_times.size()) ? "" : layer_time_text(m_layers_times[layer_number]);
             }
-            return value < m_layers_times.size() ? short_and_splitted_time(get_time_dhms(m_layers_times[value])) : "";
+            return value < m_layers_times.size() ? layer_time_text(m_layers_times[value]) : "";
         }
 
         char layer_height[64];
