@@ -185,9 +185,7 @@ void DropDown::Rescale()
         subDropDown->check_bitmap.msw_rescale();
         subDropDown->arrow_bitmap.msw_rescale();
     }
-    need_sync = true;
-    messureSize();
-    paintNow();
+    need_sync = true; // the list is measured when it opens
 }
 
 bool DropDown::HasDismissLongTime()
