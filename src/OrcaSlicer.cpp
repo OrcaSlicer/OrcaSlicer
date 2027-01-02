@@ -6852,7 +6852,7 @@ int CLI::run(int argc, char **argv)
                             }
 
                             // The printer routes logical tools itself; Print::apply pins the maps.
-                            if (new_extruder_count > 1 && !decouples_filaments_from_tools(m_print_config)) {
+                            if (new_extruder_count > 1 && !plate_assigns_tools(m_print_config)) {
                                 std::vector<std::vector<int>> unprintable_filament_vec;
                                 for (const std::set<int>& filamnt_ids : unprintable_filament_ids) {
                                     unprintable_filament_vec.emplace_back(std::vector<int>(filamnt_ids.begin(), filamnt_ids.end()));

@@ -443,12 +443,16 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         "spiral_mode_max_xy_smoothing",
         "spiral_starting_flow_ratio",
         "spiral_finishing_flow_ratio",
+        // apply() renumbers the plate itself when this changes the numbering.
+        "device_tool_count"
     };
 
     static std::unordered_set<std::string> steps_ignore = {
         // Which printer asset packs and printer plugins the printer preset uses: no influence on slicing.
         "printer_asset_plugins",
         "printer_plugins",
+        // apply() turns it into the numbering or the filament_map, and compares those.
+        "filament_synced_toolhead",
     };
     static const std::unordered_set<std::string> steps_exclusion_geometry = {
         "bed_exclude_area",
@@ -2651,8 +2655,30 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
     }
 
     // Orca: only part filaments are certain before slicing; process() checks the rest.
-    if (decouples_filaments_from_tools(this->full_print_config(), this->filament_map_assigns_tools()) && m_filament_compaction.certain_count > nozzles)
-        return {too_many_filaments_error(m_filament_compaction.certain_count, nozzles)};
+    if (decouples_filaments_from_tools(this->full_print_config(), this->filament_map_assigns_tools()) || m_settings_take_mapping.load()) {
+        if (!m_filament_assignment_error.empty())
+            return {m_filament_assignment_error};
+        const size_t capacity = filament_capacity(this->full_print_config(), nozzles);
+        if (m_filament_compaction.certain_count > capacity)
+            return {too_many_filaments_error(m_filament_compaction.certain_count, capacity)};
+        // Per-filament vectors are gathered by tool here; nozzle_type is per tool. Whether the nozzle
+        // actually installed is hard enough is decided at print time, so this is a warning.
+        const auto& types = m_config.nozzle_type;
+        for (int slot : m_filament_compaction.used_slots) {
+            const int tool     = m_filament_compaction.tool_of_slot(slot);
+            const int extruder = m_filament_compaction.extruder_of_slot(slot);
+            if (tool < 0 || extruder < 0 || size_t(extruder) >= std::min<size_t>(nozzles, types.size()) || types.is_nil(size_t(extruder)))
+                continue;
+            const int required = m_config.required_nozzle_HRC.get_at(size_t(tool));
+            const auto type    = NozzleType(types.values[size_t(extruder)]);
+            if (required <= 0 || type == NozzleType::ntUndefine)
+                continue;
+            if (const int available = get_hrc_by_nozzle_type(type); available < required)
+                warn((boost::format(L("Filament %1% needs a nozzle of %2% HRC or harder, but tool %3% has a %4% nozzle (%5% HRC)."))
+                      % (slot + 1) % required % (extruder + 1) % ConfigOptionEnum<NozzleType>::get_enum_names()[int(type)] % available).str(),
+                     "nozzle_type");
+        }
+    }
 
     if (nozzles < 2 && extruders.size() > 1) {
         auto ret = check_multi_filament_valid(*this);
@@ -4121,15 +4147,17 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         }
         m_lane_layout_advice = Slic3r::lane_layout_advice(*this);
         // Orca: check the tools the G-code will command. Thrown before set_done so the step reruns.
-        if (decouples_filaments_from_tools(full_print_config(), filament_map_assigns_tools())) {
-            const size_t nozzles = m_config.nozzle_diameter.size();
+        if (decouples_filaments_from_tools(full_print_config(), filament_map_assigns_tools()) || m_settings_take_mapping.load()) {
+            const size_t nozzles    = m_config.nozzle_diameter.size();
+            const size_t capacity   = filament_capacity(full_print_config(), nozzles);
+            const size_t tool_count = filament_namespace_size(full_print_config(), nozzles);
             const std::vector<unsigned int> tools = this->emitted_tools();
             // apply() rebuilds the compaction and reads the hint on the UI thread.
             this->throw_if_canceled();
             std::scoped_lock<std::mutex> lock(this->state_mutex());
-            if (tools.size() > nozzles)
-                throw Slic3r::SlicingError(too_many_filaments_error(tools.size(), nozzles));
-            if (!tools.empty() && tools.back() >= nozzles) {
+            if (tools.size() > capacity)
+                throw Slic3r::SlicingError(too_many_filaments_error(tools.size(), capacity));
+            if (!tools.empty() && tools.back() >= tool_count) {
                 std::vector<int> unprinted;
                 for (int slot : m_filament_compaction.used_slots)
                     if (std::none_of(tools.begin(), tools.end(), [&](unsigned int tool) {

@@ -358,6 +358,7 @@ static std::vector<std::string> s_project_options {
     "filament_nozzle_map",
     // Multi nozzle diameter mode and the per-slot rack model (H3C), project-level like the maps above.
     "filament_diameter_map",
+    "filament_synced_toolhead",
     "multi_nozzle_diameter_mode",
     "extruder_nozzle_count",
     "extruder_nozzle_volume_type",
@@ -4657,6 +4658,12 @@ void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
     if (auto *diameter_map = project_config.option<ConfigOptionStrings>("filament_diameter_map"); diameter_map && !diameter_map->values.empty())
         diameter_map->values.resize(n);
 
+    // A new filament has no toolhead until the next sync.
+    if (auto *toolheads = project_config.option<ConfigOptionInts>("filament_synced_toolhead"); toolheads && !toolheads->values.empty()) {
+        toolheads->values.resize(std::min(old_slot_count, toolheads->values.size()));
+        toolheads->values.resize(n, 0);
+    }
+
     resize_mixed_filament_metadata(project_config, old_slot_count, n);
 
     //BBS set new filament color to new_color
@@ -4728,6 +4735,9 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
     erase_or_resize(filament_multi_color->values);
     erase_or_resize(filament_color_type->values);
     erase_or_resize(ams_multi_color_filment);
+
+    if (auto *toolheads = project_config.option<ConfigOptionInts>("filament_synced_toolhead"); toolheads && toolheads->values.size() > to_del_flament_id)
+        toolheads->values.erase(toolheads->values.begin() + to_del_flament_id);
 
     // Mixed nozzle sizes: the deleted filament's size goes with it, and the rack may need fewer hotends.
     if (auto *diameter_map = project_config.option<ConfigOptionStrings>("filament_diameter_map");

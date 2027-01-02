@@ -89,12 +89,21 @@ already holds another list, so the project slices the same offline.
 `filament_map` is the plan: which tool prints each filament. `filament_map_assigns_tools()` says whether it holds,
 whoever filled it in: the slicer's grouping, the user, or the printer through its agent. It does on a printer family
 whose slicer groups filaments onto its nozzles (`Machine::groups_filaments_onto_nozzles()`), on one tool with a nozzle rack,
-on any printer whose agent reports `takes_filament_mapping`, and on a printer whose lanes pick its tools
+on any printer that takes a filament mapping (its agent reports `takes_filament_mapping`, or its settings say so, below), and on a printer whose lanes pick its tools
 (`lanes_pick_tools()`), such as one with a `lane_feeds` setting. Where it does not, filament n prints on tool n.
 
 Two narrower questions build on it, for the GUI. `groups_filaments()` is true where the map assigns tools and `lane_feeds`
 does not already fix them, so there is a choice to make. `shows_filament_map()` is true where the filament map dialog has a
 page for that choice: two tools, or one tool with a nozzle rack (`is_one_tool_rack()`).
+
+`takes_filament_mapping(config)` reads the same answer from the settings, so an offline slice agrees with a connected
+one: a toolchanger with the `snapmaker` value of `filament_mapping_protocol`, or with a `device_changer` a sync found,
+unless `lane_feeds` is set. On such a printer without a changer each toolhead holds one filament, so `Print::apply()`
+plans the plate itself (`FilamentCompaction::extruder_of_tool`): each filament takes its own toolhead, or a free one
+when its number is past the last, or the one the plate's manual map gives it. It writes that plan to `filament_map` in
+the manual mode, and `validate()` refuses a plate with more filaments than toolheads. With a changer the grouping
+decides as described here. The T numbers stay the filament numbers in both cases, and a plate is renumbered only when a
+filament's number is past the printer's last `T<n>` (`device_tool_count`, or 32 on the U1).
 
 `lane_feeds` describes a toolchanger fed by a filament changer such as AFC, where G-code `T<n>` loads lane n+1 and
 each lane reaches one fixed tool. No map is sent to such a printer: its wiring carries the plan out, so the plan
@@ -111,8 +120,8 @@ filaments (`T<filament>`); the agent carries the map to the printer.
 `Print::apply()` slices the objects again whenever the answer changes, whether the printer, its report or its
 topology changed it, so a caller sets the printer's identity before `apply()`.
 The GUI's bed exclusion checks and the calibration dialogs ask it for the selected printer's config, since a print
-has the previous printer's settings until its next `apply()`. They pass the print's `takes_filament_mapping()`, which
-only an agent's report sets, and read `lanes_pick_tools()` from the topology the config describes, so a change of
+has the previous printer's settings until its next `apply()`. They pass `takes_filament_mapping()` of the selected
+printer's settings, or the print's when an agent reported, and read `lanes_pick_tools()` from the topology the config describes, so a change of
 printer or of `lane_feeds` is seen at once.
 
 The line widths use a filament's nozzle diameter from `nozzle_diameter_for_filament()` (`PrintConfig`), which reads
@@ -146,7 +155,7 @@ names no nozzle always counts, and so do a toolhead's lanes that all name the sa
 
 `Print::flushes_per_toolhead()` says whether a toolhead changes between filaments of its own. It does on a printer
 with several toolheads that takes a filament mapping or whose lanes pick its tools, such as a toolchanger whose
-toolheads are fed from several lanes. Then:
+toolheads are fed from several lanes, unless the plate was planned with one filament per toolhead. Then:
 
 - the filament ordering uses the real flush volumes, whatever the tower type, and orders each toolhead's filaments
   on their own (`reorder_filaments_for_multi_nozzle_extruder`), on the static path;

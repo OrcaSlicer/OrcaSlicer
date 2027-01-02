@@ -1424,23 +1424,41 @@ Print::ApplyStatus Print::apply(const Model &model_in, DynamicPrintConfig new_fu
     const size_t nozzle_count = new_full_config.option<ConfigOptionFloats>("nozzle_diameter", true)->values.size();
     // process() reads the compaction and writes the renumber hint on the slicing thread.
     std::unique_lock<std::mutex> compaction_lock(this->state_mutex());
-    const std::vector<int> previous_slot_of_tool = std::move(m_filament_compaction.slot_of_tool);
+    const std::vector<int> previous_slot_of_tool     = std::move(m_filament_compaction.slot_of_tool);
+    const std::vector<int> previous_extruder_of_tool = std::move(m_filament_compaction.extruder_of_tool);
     m_filament_compaction = FilamentCompaction();
     // Decided as below, after the report a printer sent since the last apply() is taken.
     const std::optional<ReportedCapabilities> &report = m_reported_capabilities_pending ? m_pending_reported_capabilities : m_reported_capabilities;
     PrintConfig printer_config;
     printer_config.apply(new_full_config, true);
-    const bool decouples = decouples_filaments_from_tools(
+    // The settings say it too, so a slice with no printer connected is the same. A report that lists the
+    // lanes says how many filaments each toolhead holds, so it decides instead.
+    const bool   config_takes_mapping = Slic3r::takes_filament_mapping(new_full_config) && !(report && !report->material_units.empty());
+    const bool   takes_mapping        = config_takes_mapping || (report && report->takes_filament_mapping);
+    const size_t tool_count           = filament_namespace_size(new_full_config, nozzle_count);
+    const bool   decouples            = decouples_filaments_from_tools(
         new_full_config, Slic3r::filament_map_assigns_tools(describe_topology(printer_config, new_full_config, report ? &*report : nullptr),
-                                                            m_machine.groups_filaments_onto_nozzles(), report && report->takes_filament_mapping));
-    if (decouples) {
+                                                            m_machine.groups_filaments_onto_nozzles(), takes_mapping));
+    m_filament_assignment_error.clear();
+    if (decouples || config_takes_mapping) {
         const ModelFilaments filaments = collect_model_filaments(model_in, new_full_config, FeatureGate::Printed, /*with_wipe_tower=*/true);
-        m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, new_full_config, nozzle_count);
+        try {
+            m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, new_full_config, tool_count);
+        } catch (const DuplicateToolAssignment& error) {
+            // apply() must not throw; number the plate automatically and let validate() refuse it.
+            m_filament_assignment_error = error.what();
+            DynamicPrintConfig automatic = new_full_config;
+            automatic.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmAutoForFlush;
+            automatic.erase("filament_synced_toolhead");
+            m_filament_compaction = build_filament_compaction(filaments, m_filament_renumber_hint, automatic, tool_count);
+        }
     }
     compaction_lock.unlock();
     const bool compacting = !m_filament_compaction.slot_of_tool.empty();
     // The numbering can change with no edit to the source, which mirrored timestamps can't show.
-    const bool compaction_changed = m_filament_compaction.slot_of_tool != previous_slot_of_tool;
+    const bool compaction_changed = m_filament_compaction.slot_of_tool != previous_slot_of_tool ||
+                                    m_filament_compaction.extruder_of_tool != previous_extruder_of_tool;
+    m_one_filament_per_extruder = m_filament_compaction.one_filament_per_extruder();
     if (compacting) {
         m_compacted_model = model_in;
         apply_filament_compaction(m_compacted_model, model_in, m_filament_compaction);
@@ -1486,8 +1504,9 @@ Print::ApplyStatus Print::apply(const Model &model_in, DynamicPrintConfig new_fu
 
     //new_full_config.normalize_fdm(used_filaments);
     new_full_config.normalize_fdm_1();
-    if (compacting)
+    if (compacting && !config_takes_mapping)
         apply_identity_filament_maps(new_full_config);
+    set_planned_filament_map(new_full_config, m_filament_compaction);
     // Orca: used_filaments and objects() still describe the previous model. The check after the
     // region update normalizes this copy again by the current ones.
     DynamicPrintConfig unnormalized_config = new_full_config;
@@ -1828,10 +1847,11 @@ Print::ApplyStatus Print::apply(const Model &model_in, DynamicPrintConfig new_fu
             device_state_changed = true;
             m_reported_capabilities = std::move(m_pending_reported_capabilities);
             m_reports_capabilities  = m_reported_capabilities.has_value();
-            m_takes_filament_mapping = m_reported_capabilities && m_reported_capabilities->takes_filament_mapping;
         }
         m_reported_capabilities_pending = false;
     }
+    m_takes_filament_mapping = takes_mapping;
+    m_settings_take_mapping  = config_takes_mapping;
     if (device_state_changed) {
         // Both steps are attempted on purpose, and the status escalates only when one was actually
         // taken back, so a print that is already invalid stays UNCHANGED.

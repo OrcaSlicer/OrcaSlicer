@@ -115,6 +115,14 @@ enum class WipeTowerType {
     Type2,
 };
 
+// Orca: how a printer that maps filaments natively receives the map. A changer reported at sync
+// (reported_changer_of) overrides this for delivery.
+enum class FilamentMappingProtocol {
+    fmpNone = 0,
+    fmpSnapmaker,
+    fmpWonderMaker,
+};
+
 enum PrintHostType {
     htPrusaLink, htPrusaConnect, htOctoPrint, htDuet, htUltiMaker, htFlashAir, htAstroBox, htRepetier, htMKS, htESP3D, htCrealityPrint, htObico, htFlashforge, htSimplyPrint, htElegooLink, ht3DPrinterOS, htMoonraker
 };
@@ -913,6 +921,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TopSurfaceExpansionDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FilamentMappingProtocol)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NoiseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(IroningType)
@@ -1936,6 +1945,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInts,                filament_nozzle_map))
     // Multi nozzle diameter mode (H3C): per-filament chosen nozzle diameter ("" = not chosen).
     ((ConfigOptionStrings,             filament_diameter_map))
+    ((ConfigOptionInts,                filament_synced_toolhead))
     ((ConfigOptionInts,                filament_map_2)) //used for multi nozzle, map filament to the index identified by extruder+nozzle_volume_type
     //((ConfigOptionInts,                filament_extruder_id))
     ((ConfigOptionStrings,             filament_extruder_variant))
@@ -2011,6 +2021,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionStrings,             imex_mode_names))
     ((ConfigOptionStrings,             imex_mode_active_tools))
     ((ConfigOptionStrings,             imex_mode_gcodes))
+    ((ConfigOptionInt,                 device_tool_count))
     ((ConfigOptionBool,                single_extruder_multi_material_priming))
     ((ConfigOptionEnum<ToolChangeOrderingType>, toolchange_ordering))
     ((ConfigOptionString,              toolchange_cyclic_order))
@@ -3040,6 +3051,8 @@ bool decouples_filaments_from_tools(const ConfigBase& printer_config, bool filam
 // The same for a printer config no Print has applied yet, with no printer report: the Bambu family
 // groups its filaments onto its nozzles, and the lanes pick the tools where lane_feeds says so.
 bool decouples_filaments_from_tools(const DynamicPrintConfig& printer_config);
+// Sets filament_map (1-based extruders), the maps derived from it, and filament_map_mode.
+void set_filament_maps(DynamicPrintConfig& config, const std::vector<int>& extruder_of_filament, FilamentMapMode map_mode);
 // Sets filament_map, filament_volume_map and filament_nozzle_map so filament i prints on extruder i,
 // and a filament past the nozzle count on master_extruder_id.
 void apply_identity_filament_maps(DynamicPrintConfig& config);
@@ -3070,6 +3083,27 @@ std::string lane_feed_list_text(const std::vector<LaneFeed> &lanes);
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 // The filaments among filament_indices that each toolhead (1-based) prints, for toolheads that print more than one.
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
+// The filament changer the printer reported at the last sync ("afc", "happy_hare", "openace"), or "".
+std::string reported_changer_of(const ConfigBase& printer_config);
+// The 1-based toolhead each project filament was matched to at the last sync, 0 or absent for none.
+std::vector<int> synced_toolheads(const ConfigBase& config);
+// fmpNone if the option is absent.
+FilamentMappingProtocol filament_mapping_protocol_of(const ConfigBase& printer_config);
+// Caches a sync's report in the printer config. An empty changer clears the cached one; a tool count
+// of 0 means the count was not read and keeps it. Returns whether the config changed.
+bool seed_printer_from_report(DynamicPrintConfig& printer_config, const std::string& reported_changer, int reported_tool_count);
+// ReportedCapabilities::takes_filament_mapping as the settings give it, so an offline slice agrees with
+// a connected one: a toolchanger with the Snapmaker protocol or a reported changer, unless lane_feeds
+// fixes the tool of each lane.
+bool takes_filament_mapping(const ConfigBase& printer_config);
+// Whether a plate gives its filaments toolheads of its own choosing, by renumbering them or through the
+// mapping the printer takes.
+bool plate_assigns_tools(const DynamicPrintConfig& printer_config);
+// How many T<n> numbers the G-code may use.
+size_t filament_namespace_size(const ConfigBase& printer_config, size_t nozzle_count);
+// How many filaments one plate may print: one per nozzle, or the T<n> numbers where a changer feeds
+// the nozzles.
+size_t filament_capacity(const ConfigBase& printer_config, size_t nozzle_count);
 
 } // namespace Slic3r
 

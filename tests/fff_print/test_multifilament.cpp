@@ -3779,6 +3779,171 @@ TEST_CASE("A filament past the last tool prints from the free tool and its nozzl
     CHECK(nozzle_lines(gcode).count("; nozzle 0.6 for 3") == 1);
 }
 
+TEST_CASE("A synced toolhead decides the tool, and so the nozzle, of each filament", "[MultiFilament]") {
+    DynamicPrintConfig config = multifilament_config(3, {
+        { "nozzle_diameter",                "0.4,0.4,0.6" },
+        { "single_extruder_multi_material", "0" },
+        { "filament_synced_toolhead",       "3,1,2" },
+        { "outer_wall_filament_id",         1 },
+        { "inner_wall_filament_id",         1 },
+        { "sparse_infill_filament_id",      2 },
+        { "internal_solid_filament_id",     3 },
+        { "enable_prime_tower",             "0" },
+        { "change_filament_gcode",          "; nozzle {nozzle_diameter[next_extruder]} for {next_extruder}" },
+    });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print({ TestMesh::cube_with_hole }, print, model, config);
+    CHECK(print.filament_compaction().slot_of_tool == std::vector<int>{ 1, 2, 0 });
+    const std::string gcode = Slic3r::Test::gcode(print);
+    CHECK(commanded_tools(gcode, 3) == std::set<int>{ 0, 1, 2 });
+    CHECK(nozzle_lines(gcode).count("; nozzle 0.6 for 2") == 1);
+}
+
+namespace {
+// A Snapmaker U1 with 0.4 mm nozzles on toolheads 1 and 2 and 0.6 mm on 3 and 4. Its T numbers are
+// the project's filament numbers.
+DynamicPrintConfig u1_config(unsigned int filaments, std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> extra = {})
+{
+    DynamicPrintConfig config = multifilament_config(filaments, {
+        { "nozzle_diameter",                "0.4,0.4,0.6,0.6" },
+        { "single_extruder_multi_material", "0" },
+        { "filament_mapping_protocol",      "snapmaker" },
+        { "enable_prime_tower",             "0" },
+        { "gcode_comments",                 "1" },   // init_print forces it; re-apply must match
+        { "layer_change_gcode",             "G92 E0" },
+    });
+    config.set_deserialize_strict(extra);
+    return config;
+}
+} // namespace
+
+TEST_CASE("A U1 plate keeps its filament numbers and plans one filament per toolhead", "[MultiFilament][FilamentCompaction]") {
+    // Filaments 1-3 keep their own toolheads; 5 takes the free one. A sync, or the plate's own map, says otherwise.
+    const auto [mode, map, synced, toolheads] = GENERATE(table<const char*, const char*, const char*, std::vector<int>>({
+        { "Auto For Flush", "1,1,1,1,1", "0,0,0,0,0", { 1, 2, 3, 4 } },
+        { "Auto For Flush", "1,1,1,1,1", "0,4,0,0,1", { 2, 4, 3, 1 } },
+        { "Manual",         "4,1,2,2,3", "0,0,0,0,0", { 4, 1, 2, 3 } },
+        { "Manual",         "4,1,2,2,3", "1,2,3,0,4", { 4, 1, 2, 3 } },
+    }));
+    DYNAMIC_SECTION(mode << ", synced " << synced) {
+        const DynamicPrintConfig config = u1_config(5, { { "filament_map_mode", mode }, { "filament_map", map }, { "filament_synced_toolhead", synced } });
+        const auto overrides = one_filament_each({ "1", "2", "3", "5" });
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20), cube(20), cube(20) }, print, model, config, &overrides);
+        CHECK(print.takes_filament_mapping());
+        CHECK_FALSE(print.flushes_per_toolhead());
+        std::vector<StringObjectException> warnings;
+        CHECK(print.validate(&warnings).string == "");
+        for (const StringObjectException &warning : warnings)
+            CHECK(warning.string.find("configured tool count") == std::string::npos);
+
+        CHECK(commanded_tools(Slic3r::Test::gcode(print), 100) == std::set<int>{ 0, 1, 2, 4 });
+        const std::vector<int> used = { 0, 1, 2, 4 };
+        for (size_t i = 0; i < used.size(); ++i) {
+            CAPTURE(used[i]);
+            CHECK(print.get_filament_maps()[used[i]] == toolheads[i]);
+            CHECK(print.filament_nozzle(used[i] + 1).diameter == (toolheads[i] > 2 ? 0.6 : 0.4));
+        }
+        CHECK((int) print.apply(model, config) == (int) PrintBase::APPLY_STATUS_UNCHANGED);
+    }
+}
+
+TEST_CASE("A U1 plate prints one filament per toolhead, or as many as a changer feeds", "[MultiFilament][FilamentCompaction]") {
+    const auto [changer, fits] = GENERATE(table<const char*, bool>({ { "", false }, { "afc", true } }));
+    DYNAMIC_SECTION("changer \"" << changer << "\"") {
+        DynamicPrintConfig config = u1_config(5);
+        config.set_key_value("device_changer", new ConfigOptionString(changer));
+        const auto overrides = one_filament_each({ "1", "2", "3", "4", "5" });
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20), cube(20), cube(20), cube(20) }, print, model, config, &overrides);
+        const std::string error = print.validate().string;
+        INFO(error);
+        CHECK(error.empty() == fits);
+        if (fits) {
+            CHECK(print.flushes_per_toolhead());
+            CHECK(commanded_tools(Slic3r::Test::gcode(print), 100) == std::set<int>{ 0, 1, 2, 3, 4 });
+        }
+    }
+}
+
+TEST_CASE("A filament numbered past the printer's T numbers is renumbered", "[MultiFilament][FilamentCompaction]") {
+    // The sync read T0..T5, so filament 8 takes the lowest free number.
+    DynamicPrintConfig config = u1_config(8, { { "device_tool_count", "6" }, { "filament_map_mode", "Manual" }, { "filament_map", "1,2,3,4,1,1,1,3" } });
+    const auto overrides = one_filament_each({ "1", "8" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20) }, print, model, config, &overrides);
+    CHECK(commanded_tools(Slic3r::Test::gcode(print), 100) == std::set<int>{ 0, 1 });
+    // The plate's map still picks its toolhead.
+    CHECK(print.filament_compaction().extruder_of_slot(7) == 2);
+    CHECK(print.get_filament_maps()[1] == 3);
+}
+
+TEST_CASE("A changer's toolheads hold the filaments the sync found on them", "[MultiFilament][FilamentCompaction]") {
+    // Filaments 1 and 3 sit in lanes of toolhead 4 and filament 2 in one of toolhead 1. Without a toolhead for
+    // filament 2 the grouping decides for all.
+    const auto [synced, planned] = GENERATE(table<const char*, bool>({ { "4,1,4", true }, { "4,0,4", false } }));
+    DYNAMIC_SECTION("synced " << synced) {
+        const DynamicPrintConfig config = u1_config(3, { { "device_changer", "afc" }, { "filament_synced_toolhead", synced } });
+        const auto overrides = one_filament_each({ "1", "2", "3" });
+        Model model;
+        Print print;
+        Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20), cube(20) }, print, model, config, &overrides);
+        CHECK(print.validate().string == "");
+        CHECK(print.flushes_per_toolhead());
+        CHECK(print.filament_compaction().plans_extruders() == planned);
+        CHECK(commanded_tools(Slic3r::Test::gcode(print), 100) == std::set<int>{ 0, 1, 2 });
+        if (planned)
+            CHECK(print.get_filament_maps() == std::vector<int>{ 4, 1, 4 });
+    }
+}
+
+TEST_CASE("A new sync slices the plate again for the new toolheads", "[MultiFilament][FilamentCompaction]") {
+    DynamicPrintConfig config = u1_config(2);
+    const auto overrides = one_filament_each({ "1", "2" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20) }, print, model, config, &overrides);
+    Slic3r::Test::gcode(print);
+    CHECK(print.filament_nozzle(1).diameter == 0.4);
+    config.set_deserialize_strict({ { "filament_synced_toolhead", "3,2" } });
+    CHECK((int) print.apply(model, config) == (int) PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK(print.filament_nozzle(1).diameter == 0.6);
+}
+
+TEST_CASE("Two used filaments synced to one tool are refused before slicing", "[MultiFilament][FilamentCompaction]") {
+    const DynamicPrintConfig config = four_tool_config({ { "filament_synced_toolhead", "2,2,0,0,0,0,0,0" } });
+    const auto overrides = one_filament_each({ "1", "2" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20), cube(20) }, print, model, config, &overrides);
+    const std::string error = print.validate().string;
+    INFO(error);
+    CHECK(error.find("both print from tool 2") != std::string::npos);
+}
+
+TEST_CASE("A filament harder than its tool's nozzle is warned about", "[MultiFilament][FilamentCompaction]") {
+    // Filament 1 (55 HRC) prints from tool 1, a stainless steel nozzle.
+    const DynamicPrintConfig config = four_tool_config({ { "nozzle_type", "stainless_steel,hardened_steel,stainless_steel,stainless_steel" },
+                                                          { "required_nozzle_HRC", "55,0,0,0,0,0,0,0" } });
+    const auto overrides = one_filament_each({ "1" });
+    Model model;
+    Print print;
+    Slic3r::Test::init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    std::vector<std::string> hardness;
+    for (const StringObjectException &w : warnings)
+        if (w.string.find("HRC") != std::string::npos)
+            hardness.push_back(w.string);
+    REQUIRE(hardness.size() == 1);
+    INFO(hardness.front());
+    CHECK(hardness.front().find("tool 1") != std::string::npos);
+}
+
 TEST_CASE("A toolchanger plate that fits its tools keeps their numbers", "[MultiFilament]") {
     using Items = std::vector<Slic3r::ConfigBase::SetDeserializeItem>;
     const auto [name, items] = GENERATE(table<const char*, Items>({

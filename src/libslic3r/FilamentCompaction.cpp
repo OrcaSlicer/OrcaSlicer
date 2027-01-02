@@ -2,7 +2,9 @@
 
 #include "Config.hpp"
 #include "CustomGCode.hpp"
+#include "Exception.hpp"
 #include "FilamentMixer.hpp"
+#include "I18N.hpp"
 #include "Model.hpp"
 #include "Preset.hpp"
 #include "Print.hpp" // ModelFilaments
@@ -10,6 +12,7 @@
 #include "TriangleSelector.hpp"
 
 #include <algorithm>
+#include <boost/format.hpp>
 #include <cstddef>
 #include <cassert>
 #include <memory>
@@ -34,44 +37,111 @@ int FilamentCompaction::tool_of_slot(int slot_0based) const
     return it == slot_of_tool.end() ? -1 : int(it - slot_of_tool.begin());
 }
 
-int FilamentCompaction::project_slot_of_tool(int tool) const
+bool FilamentCompaction::plans_extruders() const
 {
-    return tool >= 0 && size_t(tool) < slot_of_tool.size() ? slot_of_tool[tool] : tool;
+    return std::any_of(extruder_of_tool.begin(), extruder_of_tool.end(), [](int extruder) { return extruder >= 0; });
 }
 
-// The slot of every tool up to the highest one used, then the slots that found no tool. `order` is
-// the used slots, surest to print first. A tool no used slot takes holds an unused one.
-static std::vector<int> assign_tools(std::vector<int> order, const std::vector<int>& demoted, size_t tool_count)
+int FilamentCompaction::extruder_of_slot(int slot_0based) const
+{
+    const int tool = tool_of_slot(slot_0based);
+    if (tool < 0 || extruder_of_tool.empty())
+        return tool;
+    return size_t(tool) < extruder_of_tool.size() ? extruder_of_tool[size_t(tool)] : -1;
+}
+
+int FilamentCompaction::project_slot_of_tool(int tool) const
+{
+    if (tool < 0 || size_t(tool) >= slot_of_tool.size())
+        return tool;
+    if (slot_of_tool[tool] >= 0)
+        return slot_of_tool[tool];
+    // A filler tool: its column is a copy of the first used slot's.
+    for (int slot : slot_of_tool)
+        if (slot >= 0)
+            return slot;
+    return tool;
+}
+
+std::vector<int> FilamentCompaction::project_filament_map(size_t filament_count, size_t extruder_count) const
+{
+    std::vector<int> map(filament_count, 1);
+    for (size_t slot = 0; slot < filament_count; ++slot) {
+        const int extruder = extruder_of_slot(int(slot));
+        if (extruder >= 0 && size_t(extruder) < extruder_count)
+            map[slot] = extruder + 1;
+    }
+    return map;
+}
+
+DuplicateToolAssignment::DuplicateToolAssignment(int tool, int slot_a, int slot_b)
+    : SlicingError((boost::format(L("Filaments %1% and %2% both print from tool %3%, which holds one filament. Load them in different tools and sync filaments, or print them on separate plates."))
+                    % (slot_a + 1) % (slot_b + 1) % (tool + 1)).str())
+    , tool(tool), slot_a(slot_a), slot_b(slot_b)
+{}
+
+std::vector<int> resolve_filament_tools(const std::vector<int>& order, const std::vector<int>& pinned, const std::vector<int>& demoted,
+                                        size_t tool_count, size_t filament_count)
 {
     const auto is_demoted = [&demoted](int slot) { return std::find(demoted.begin(), demoted.end(), slot) != demoted.end(); };
-    std::stable_partition(order.begin(), order.end(), [&](int slot) { return !is_demoted(slot); });
-
-    // Only slots sure enough to fit keep their own tool, so none pushes a surer one past the tools.
-    const size_t     fitting = std::min(order.size(), tool_count);
     std::vector<int> slot_of_tool(tool_count, -1);
-    std::vector<int> moved;
-    for (size_t i = 0; i < fitting; ++i) {
-        const int slot = order[i];
-        if (size_t(slot) < tool_count && !is_demoted(slot))
-            slot_of_tool[slot] = slot;
-        else
-            moved.push_back(slot);
-    }
-    for (int slot : moved)
-        *std::find(slot_of_tool.begin(), slot_of_tool.end(), -1) = slot;
-    while (slot_of_tool.back() < 0)
-        slot_of_tool.pop_back();
-
-    // A used slot is past the last tool, so there are more slots than tools and every hole finds one.
-    const auto taken = [&](int slot) { return std::find(slot_of_tool.begin(), slot_of_tool.end(), slot) != slot_of_tool.end(); };
-    for (size_t tool = 0; tool < slot_of_tool.size(); ++tool)
-        if (slot_of_tool[tool] < 0) {
-            int slot = taken(int(tool)) ? 0 : int(tool);
-            while (taken(slot))
-                ++slot;
-            slot_of_tool[tool] = slot;
+    std::vector<int> pending;
+    for (int slot : order) {
+        const int tool = size_t(slot) < pinned.size() && !is_demoted(slot) ? pinned[slot] : -1;
+        if (tool < 0 || size_t(tool) >= tool_count) {
+            pending.push_back(slot);
+            continue;
         }
-    slot_of_tool.insert(slot_of_tool.end(), order.begin() + fitting, order.end());
+        if (slot_of_tool[tool] >= 0)
+            throw DuplicateToolAssignment(tool, slot_of_tool[tool], slot);
+        slot_of_tool[tool] = slot;
+    }
+    std::stable_partition(pending.begin(), pending.end(), [&](int slot) { return !is_demoted(slot); });
+    // The slots that fit beside the pinned ones are the surest; only they may keep their own tool,
+    // so a less sure slot never pushes a surer one past the tools.
+    const size_t taken_tools = size_t(std::count_if(slot_of_tool.begin(), slot_of_tool.end(), [](int slot) { return slot >= 0; }));
+    size_t       fitting     = std::min(pending.size(), tool_count - taken_tools);
+    for (size_t i = 0; i < fitting;) {
+        const int slot = pending[i];
+        if (!is_demoted(slot) && size_t(slot) < tool_count && slot_of_tool[slot] < 0) {
+            slot_of_tool[slot] = slot;
+            pending.erase(pending.begin() + i);
+            --fitting;
+        } else
+            ++i;
+    }
+    // The rest take the lowest free tool, surest first; the ones that find none go past the tools.
+    std::vector<int> overflow;
+    for (int slot : pending) {
+        auto free_tool = std::find(slot_of_tool.begin(), slot_of_tool.end(), -1);
+        if (free_tool == slot_of_tool.end())
+            overflow.push_back(slot);
+        else
+            *free_tool = slot;
+    }
+    while (!slot_of_tool.empty() && slot_of_tool.back() < 0)
+        slot_of_tool.pop_back();
+    // Holes hold unused project slots so every tool has a config column.
+    std::vector<bool> taken(filament_count, false);
+    for (int slot : slot_of_tool)
+        if (slot >= 0 && size_t(slot) < filament_count)
+            taken[slot] = true;
+    for (size_t tool = 0; tool < slot_of_tool.size(); ++tool) {
+        if (slot_of_tool[tool] >= 0)
+            continue;
+        int pick = -1;
+        if (tool < filament_count && !taken[tool])
+            pick = int(tool);
+        else
+            for (size_t slot = 0; slot < filament_count && pick < 0; ++slot)
+                if (!taken[slot])
+                    pick = int(slot);
+        if (pick >= 0) {
+            taken[pick]        = true;
+            slot_of_tool[tool] = pick;
+        }
+    }
+    slot_of_tool.insert(slot_of_tool.end(), overflow.begin(), overflow.end());
     return slot_of_tool;
 }
 
@@ -100,10 +170,42 @@ FilamentCompaction build_filament_compaction(const ModelFilaments& filaments, co
 
     compaction.used_slots = order;
     std::sort(compaction.used_slots.begin(), compaction.used_slots.end());
-    if (compaction.used_slots.empty() || size_t(compaction.used_slots.back()) + 1 <= tool_count)
+    if (compaction.used_slots.empty())
         return compaction;
 
-    compaction.slot_of_tool = assign_tools(std::move(order), demoted, tool_count);
+    const auto*  colours        = config.option<ConfigOptionStrings>("filament_colour");
+    const size_t filament_count = std::max(colours == nullptr ? size_t(0) : colours->size(), size_t(compaction.used_slots.back()) + 1);
+    const bool takes_mapping = takes_filament_mapping(config);
+    // Only where the map assigns the tools does a manual one come before the sync.
+    const auto* mode       = config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
+    const auto* map        = config.option<ConfigOptionInts>("filament_map");
+    const bool  manual_map = takes_mapping && mode != nullptr && mode->value == FilamentMapMode::fmmManual && map != nullptr;
+    std::vector<int> pinned = manual_map ? map->values : synced_toolheads(config);
+    for (int& toolhead : pinned)
+        --toolhead;
+    const bool any_pinned = std::any_of(pinned.begin(), pinned.end(), [](int toolhead) { return toolhead >= 0; });
+    if (!takes_mapping && !any_pinned && size_t(compaction.used_slots.back()) < tool_count)
+        return compaction;
+    compaction.slot_of_tool = resolve_filament_tools(order, takes_mapping ? std::vector<int>() : pinned, demoted, tool_count, filament_count);
+    if (takes_mapping) {
+        compaction.extruder_of_tool.assign(compaction.slot_of_tool.size(), -1);
+        compaction.changer = !reported_changer_of(config).empty();
+        const size_t extruder_count = config.option<ConfigOptionFloats>("nozzle_diameter")->size();
+        if (compaction.changer) {
+            const auto is_synced = [&](int slot) { return size_t(slot) < pinned.size() && pinned[slot] >= 0 && size_t(pinned[slot]) < extruder_count; };
+            if (!manual_map && std::all_of(order.begin(), order.end(), is_synced))
+                for (int slot : order)
+                    compaction.extruder_of_tool[size_t(compaction.tool_of_slot(slot))] = pinned[slot];
+        } else {
+            const std::vector<int> slot_of_extruder = resolve_filament_tools(order, pinned, demoted, extruder_count, filament_count);
+            for (size_t extruder = 0; extruder < slot_of_extruder.size(); ++extruder) {
+                const int slot = slot_of_extruder[extruder];
+                // The other slots only fill the holes between used ones.
+                if (std::find(order.begin(), order.end(), slot) != order.end())
+                    compaction.extruder_of_tool[size_t(compaction.tool_of_slot(slot))] = int(extruder);
+            }
+        }
+    }
     if (any_mixed)
         for (unsigned int slot : filaments.all())
             if (slot < is_mixed->values.size() && is_mixed->values[slot])
@@ -137,6 +239,20 @@ static void compact_model_config(ModelConfig& model_config, const ModelConfig& s
     for (const char* key : s_filament_keys)
         compact_key(key);
     model_config.mirror_timestamp_of(source_config);
+}
+
+// An object with no filament of its own prints with filament 1, which the engine reads as tool 0.
+// Once filament 1 sits on another tool the object must name that tool.
+static void pin_default_object_filament(ModelConfig& model_config, const ModelConfig& source_config, const FilamentCompaction& compaction)
+{
+    const ConfigOption* opt = model_config.option("extruder");
+    if (opt != nullptr && opt->getInt() > 0)
+        return;
+    const int tool = compaction.tool_of_slot(0);
+    if (tool > 0) {
+        model_config.set("extruder", tool + 1);
+        model_config.mirror_timestamp_of(source_config);
+    }
 }
 
 // The painting's bitstream can't be remapped in place, so the selector is rebuilt from the mesh.
@@ -185,6 +301,7 @@ void apply_filament_compaction(Model& model, const Model& source, const Filament
         const ModelObject* source_object = source.objects[obj_i];
         assert(object->id() == source_object->id());
         compact_model_config(object->config, source_object->config, compaction);
+        pin_default_object_filament(object->config, source_object->config, compaction);
         for (auto& layer_range : object->layer_config_ranges)
             compact_model_config(layer_range.second, source_object->layer_config_ranges.at(layer_range.first), compaction);
         assert(object->volumes.size() == source_object->volumes.size());
@@ -208,7 +325,7 @@ static const std::vector<std::string>& filament_indexed_keys()
     static const std::vector<std::string> keys = [] {
         std::vector<std::string> out = Preset::filament_options();
         for (const char* extra : { "filament_colour", "filament_multi_colour", "filament_settings_id",
-                                   "filament_ids", "filament_self_index",
+                                   "filament_ids", "filament_self_index", "filament_synced_toolhead",
                                    "filament_is_mixed", "filament_mixed_components",
                                    "filament_mixed_sublayer_ratios", "filament_mixed_gradient",
                                    "filament_mixed_gradient_range", "filament_mixed_gradient_curve",
@@ -236,8 +353,14 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
     const size_t new_count = compaction.slot_of_tool.size();
     if (new_count > old_count)
         return;
+    // A filler tool (-1) copies the column of the slot project_slot_of_tool() reports for it.
+    const auto source_slot = [&compaction](size_t tool) { return size_t(compaction.project_slot_of_tool(int(tool))); };
 
-    for (const std::string& key : filament_indexed_keys()) {
+    std::vector<std::string> keys = filament_indexed_keys();
+    // The plate's map of a printer that takes one is per filament too; elsewhere it already chose the tools.
+    if (!compaction.extruder_of_tool.empty())
+        keys.insert(keys.end(), { "filament_map", "filament_volume_map", "filament_nozzle_map" });
+    for (const std::string& key : keys) {
         ConfigOption* opt = config.option(key, false);
         if (opt == nullptr || !opt->is_vector())
             continue;
@@ -247,7 +370,7 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
             continue;
         const std::unique_ptr<ConfigOption> source(vec->clone());
         for (size_t tool = 0; tool < new_count; ++tool)
-            vec->set_at(source.get(), tool, size_t(compaction.slot_of_tool[tool]));
+            vec->set_at(source.get(), tool, source_slot(tool));
         vec->resize(new_count);
     }
 
@@ -271,8 +394,7 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
             for (size_t row = 0; row < new_count; ++row)
                 for (size_t col = 0; col < new_count; ++col)
                     gathered[dst_base + row * new_count + col] =
-                        matrix->values[src_base + size_t(compaction.slot_of_tool[row]) * old_count +
-                                       size_t(compaction.slot_of_tool[col])];
+                        matrix->values[src_base + source_slot(row) * old_count + source_slot(col)];
         }
         matrix->values = std::move(gathered);
     }
@@ -284,7 +406,7 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
         for (size_t tool = 0; tool < new_count; ++tool)
             for (size_t entry = 0; entry < per_filament; ++entry)
                 gathered[tool * per_filament + entry] =
-                    vector->values[size_t(compaction.slot_of_tool[tool]) * per_filament + entry];
+                    vector->values[source_slot(tool) * per_filament + entry];
         vector->values = std::move(gathered);
     }
 
@@ -295,6 +417,28 @@ void apply_filament_compaction(DynamicPrintConfig& config, const FilamentCompact
     for (const char* key : s_filament_keys)
         compact_scalar(key);
     compact_scalar("wipe_tower_filament");
+}
+
+void set_planned_filament_map(DynamicPrintConfig& config, const FilamentCompaction& compaction)
+{
+    if (!compaction.plans_extruders())
+        return;
+    const auto*      colours    = config.option<ConfigOptionStrings>("filament_colour");
+    const auto*      nozzles    = config.option<ConfigOptionFloats>("nozzle_diameter");
+    const int        extruders  = nozzles == nullptr ? 1 : int(nozzles->size());
+    std::vector<int> map(std::max(colours == nullptr ? size_t(0) : colours->size(), compaction.extruder_of_tool.size()), 1);
+    for (size_t tool = 0; tool < compaction.extruder_of_tool.size(); ++tool)
+        if (const int extruder = compaction.extruder_of_tool[tool]; extruder >= 0 && extruder < extruders)
+            map[tool] = extruder + 1;
+    // A mixed slot prints from its components; the first one's nozzle stands for it.
+    const auto* is_mixed   = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto* components = config.option<ConfigOptionStrings>("filament_mixed_components");
+    if (is_mixed != nullptr && components != nullptr)
+        for (size_t slot = 0; slot < std::min({ map.size(), is_mixed->size(), components->size() }); ++slot)
+            if (is_mixed->values[slot])
+                if (const auto parts = parse_mixed_components(components->values[slot]); !parts.empty() && parts.front() >= 1 && parts.front() <= map.size())
+                    map[slot] = map[parts.front() - 1];
+    set_filament_maps(config, map, FilamentMapMode::fmmManual);
 }
 
 } // namespace Slic3r

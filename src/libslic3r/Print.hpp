@@ -1457,7 +1457,7 @@ public:
     }
     // Whether a printer agent reported the printer's capabilities.
     bool reports_capabilities() const { return m_reports_capabilities.load(); }
-    // Whether the printer reports that it takes a filament_mapping when a print starts.
+    // Whether the printer takes a filament_mapping when a print starts, by its report or its settings.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
     bool filament_map_assigns_tools() const
@@ -1466,11 +1466,11 @@ public:
     }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
     // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping or whose
-    // lanes pick its tools.
+    // lanes pick its tools, unless each filament of the plate has a toolhead of its own.
     bool flushes_per_toolhead() const
     {
         return (takes_filament_mapping() || topology()->lanes_pick_tools()) && !m_config.single_extruder_multi_material.value &&
-               topology()->tools.size() > 1;
+               topology()->tools.size() > 1 && !m_one_filament_per_extruder.load();
     }
     // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
     // nozzle_diameter_for_filament(), which the line widths use.
@@ -1651,6 +1651,8 @@ private:
     FilamentCompaction                      m_filament_compaction;
     // Orca: project slots the last slice showed never print; build_filament_compaction numbers them last.
     std::vector<int>                        m_filament_renumber_hint;
+    // Why the plate's filaments could not be given their toolheads (DuplicateToolAssignment); validate() reports it.
+    std::string                             m_filament_assignment_error;
     // Orca: must outlive apply(): PrintObjects keep raw pointers into the model sliced from.
     Model                                   m_compacted_model;
     PrintObjectConfig                       m_default_object_config;
@@ -1694,6 +1696,10 @@ private:
     std::optional<ReportedCapabilities>        m_reported_capabilities;
     std::atomic<bool>                          m_reports_capabilities { false };
     std::atomic<bool>                          m_takes_filament_mapping { false };
+    // The settings say so and no report overrides them, so apply() plans the plate's toolheads.
+    std::atomic<bool>                          m_settings_take_mapping { false };
+    // FilamentCompaction::one_filament_per_extruder(), for the slicing threads.
+    std::atomic<bool>                          m_one_filament_per_extruder { false };
     // What filament_map_assigns_tools() gave when process() last ran, which the objects are sliced with.
     std::atomic<bool>                          m_map_assigns_tools_sliced { false };
     // Payload handed to set_reported_capabilities(), installed by Print::apply().

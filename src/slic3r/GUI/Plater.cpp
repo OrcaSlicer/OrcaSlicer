@@ -6165,6 +6165,7 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
         rotate_ints("filament_map");
         rotate_ints("filament_nozzle_map");
         rotate_ints("filament_volume_map");
+        rotate_ints("filament_synced_toolhead");
         rotate_bools("filament_is_mixed");
         rotate_strings("filament_mixed_components");
         rotate_strings("filament_mixed_sublayer_ratios");
