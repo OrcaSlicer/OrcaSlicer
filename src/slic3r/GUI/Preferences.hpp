@@ -105,6 +105,8 @@ public:
     ::SpinInput *m_dim_previous_layers_brightness_input = {nullptr};
     // Disabled while persistent outlines are off.
     wxWindow *   m_persistent_outline_color_button = {nullptr};
+    // Disabled unless the accent color is set to Custom.
+    wxWindow *   m_custom_accent_button      = {nullptr};
     // Disabled while Phong shading is off.
     ::ComboBox * m_env_map_combobox          = {nullptr};
     wxStaticText *m_download_path_text       = {nullptr}; // the downloads folder, in its row
@@ -164,6 +166,10 @@ public:
     // What the dialog adds after preference `p`'s row `row`: the rows of its section that store no preference of the
     // table, and the state of controls that follow the rows built so far.
     void add_rows_after(wxFlexGridSizer *g_sizer, const Ops::Preference &p, wxBoxSizer *row);
+    // Adds a row whose swatch picks the color stored under `key`, and returns the swatch. `invalid_message` is shown where
+    // the stored text is no color.
+    wxWindow *add_color_row(wxFlexGridSizer *g_sizer, const wxString &label, const wxString &tooltip, const std::string &key,
+                            const wxString &invalid_message);
     // What a number field's change of `key` does: Ops::apply_preference(), or later for the filament area's height.
     void preference_changed(const std::string &key);
     // Enables the environment map choice as Phong shading is on.

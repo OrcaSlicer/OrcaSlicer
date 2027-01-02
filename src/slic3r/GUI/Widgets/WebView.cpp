@@ -1,4 +1,5 @@
 #include "WebView.hpp"
+#include "WebViewHostDialog.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/Utils/MacDarkMode.hpp"
@@ -307,6 +308,7 @@ class FakeWebView : public wxWebView
 wxDEFINE_EVENT(EVT_WEBVIEW_RECREATED, wxCommandEvent);
 
 static std::vector<wxWebView*> g_webviews;
+static bool                    g_webviews_dark = false; // the theme the pages were loaded with
 // Raw views that follow the app theme but cannot be reloaded; each entry re-themes in place.
 static std::vector<std::pair<wxWeakRef<wxWebView>, std::function<std::string()>>> g_theme_targets;
 // Webviews waiting for their script handler while another one is added; adding it yields, so a
@@ -452,6 +454,7 @@ wxWebView* WebView::CreateWebView(wxWindow * parent, wxString const & url)
     }
     webView->SetRefData(new WebViewRef(webView));
     g_webviews.push_back(webView);
+    g_webviews_dark = Slic3r::GUI::wxGetApp().dark_mode();
     return webView;
 }
 
@@ -621,6 +624,8 @@ void WebView::RunScriptAsync(wxWebView* webView, const wxString& javascript, std
 void WebView::RecreateAll()
 {
     auto dark = Slic3r::GUI::wxGetApp().dark_mode();
+    const bool theme_changed = g_webviews_dark != dark;
+    g_webviews_dark          = dark;
     wxString language_code = Slic3r::GUI::wxGetApp().current_language_code().BeforeFirst('_');
     language_code          = language_code.ToStdString();
     for (auto webView : g_webviews) {
@@ -634,8 +639,12 @@ void WebView::RecreateAll()
         // from the user agent set above.
         wxCommandEvent evt(EVT_WEBVIEW_RECREATED);
         evt.SetEventObject(webView);
-        if (!webView->GetEventHandler()->ProcessEvent(evt))
+        if (webView->GetEventHandler()->ProcessEvent(evt))
+            continue;
+        if (theme_changed)
             webView->Reload();
+        else // the accent color at most, which is no reason to lose what the user has open in a printer's own page
+            RunScript(webView, wxString::FromUTF8(Slic3r::GUI::WebViewHostDialog::own_page_theme_apply_script()));
     }
 
     for (auto it = g_theme_targets.begin(); it != g_theme_targets.end();) {

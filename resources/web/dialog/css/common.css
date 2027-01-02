@@ -53,7 +53,7 @@ body
 {
 	font-size:28px;
 	line-height: 28px;
-	color: #009688;
+	color: var(--orca-main-color-fixed, #009688);
 	padding: 0px 10mm;
 }
 
@@ -94,7 +94,7 @@ body
 /*---HyperLink---*/
 .HyperLink
 {
-	color: #009688;
+	color: var(--orca-main-color-fixed, #009688);
 	text-decoration: underline;
     font-weight: 700;
 	cursor: pointer;
@@ -137,8 +137,8 @@ input[type="checkbox"]::before {
 }
 
 input[type="checkbox"]:checked {
-	border-color:#009688;
-	background-color:#009688;
+	border-color:var(--orca-main-color-fixed, #009688);
+	background-color:var(--orca-main-color-fixed, #009688);
 }
 
 input[type="checkbox"]:checked::before {

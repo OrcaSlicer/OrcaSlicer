@@ -449,6 +449,9 @@ void AppConfig::set_defaults()
     if (get("show_axes").empty())
         set_bool("show_axes", true);
 
+    if (get("accent_color_custom").empty())
+        set("accent_color_custom", "#009688");
+
     if (get("show_labels").empty())
         set_bool("show_labels", false);
     if (get("show_collision_volumes").empty())

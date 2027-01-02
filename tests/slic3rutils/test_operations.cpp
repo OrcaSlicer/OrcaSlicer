@@ -1595,7 +1595,7 @@ TEST_CASE("the rows the Preferences dialog marks as needing a restart are flagge
     for (const Preference& p : preferences())
         if (p.restart_needed)
             flagged.insert(p.key);
-    std::set<std::string> expected = {"enable_multi_machine", SETTING_OPENGL_AA_SAMPLES, SETTING_USE_ENCRYPTED_TOKEN_FILE};
+    std::set<std::string> expected = {"accent_color", "enable_multi_machine", SETTING_OPENGL_AA_SAMPLES, SETTING_USE_ENCRYPTED_TOKEN_FILE};
 #ifdef SLIC3R_CAD
     expected.insert("enable_cad_feature");
 #endif

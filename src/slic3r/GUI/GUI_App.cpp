@@ -8,6 +8,7 @@
 #include <future>
 #include "libslic3r/Memory.hpp"
 #include "GUI_App.hpp"
+#include "AccentColor.hpp"
 #ifdef __APPLE__
 #include "MacUpdater.hpp"
 #endif
@@ -3387,6 +3388,8 @@ bool GUI_App::on_init_inner()
 
     BOOST_LOG_TRIVIAL(info) << get_system_info();
 
+    apply_accent_color(*app_config);
+
 // initialize label colors and fonts
     init_label_colours();
     init_fonts();
@@ -3944,6 +3947,16 @@ bool GUI_App::on_init_inner()
     // Close the splash now that the main UI is visible.
     if (scrn) { scrn->SetText(_L("Showing main window") + dots, 100); scrn->Destroy(); scrn = nullptr; }
     BOOST_LOG_TRIVIAL(info) << "main frame firstly shown";
+
+    watch_system_accent_color([this]() {
+        if (is_closing() || is_recreating_gui())
+            return;
+        for (wxWindow* win : wxTopLevelWindows) {
+            wxSysColourChangedEvent event;
+            event.SetEventObject(win);
+            win->HandleWindowEvent(event);
+        }
+    });
 
 //#if BBL_HAS_FIRST_PAGE
     //BBS: set tp3DEditor firstly

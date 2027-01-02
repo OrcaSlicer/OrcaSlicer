@@ -1,9 +1,12 @@
 #include "StateColor.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <wx/colour.h>
 #include <map>
+#include <string>
 #include <tuple>
+#include <vector>
 #include <wx/string.h>
 
 static bool gDarkMode = false;
@@ -55,6 +58,58 @@ static std::map<wxColour, wxColour> gDarkColors{
     {"#BFE1DE", "#223C3C"}, // rgb(191, 225, 222)  Dropdown checked item background color > ORCA color with %25 opacity
     {"#E5F0EE", "#283232"}, // rgb(229, 240, 238)  Combo / Dropdown focused background color > ORCA color with %10 opacity
 };
+
+// ORCA: the accent family of the palette in both modes
+struct AccentShade
+{
+    wxColour key;       // the color code names
+    wxColour key_dark;  // its dark color in the default palette
+    double   opacity;   // 1: a shade as much lighter or darker than the accent as `key` is; below 1: the accent over the window background
+    wxColour light;     // the colors in use
+    wxColour dark;
+};
+
+static constexpr size_t link_shade = 1; // the index of "#009687" below
+
+static std::vector<AccentShade> default_accent_shades()
+{
+    std::vector<AccentShade> shades{
+        {"#009688", "#00675b", 1.},   // accent, always the first
+        {"#009687", "#009687", 1.},   // links, which keep the brighter accent in dark mode
+        {"#26A69A", "#008172", 1.},   // hover
+        {"#00897B", "#00897B", 1.},   // pressed
+        {"#22BFB0", "#22BFB0", 1.},   // focus border of confirm buttons
+        {"#00FFD4", "#00FFD4", 1.},   // focus border of confirm buttons, hovered
+        {"#BFE1DE", "#223C3C", 0.25}, // checked item background
+        {"#E5F0EE", "#283232", 0.1},  // focused background
+    };
+    for (AccentShade &shade : shades) {
+        shade.light = shade.key;
+        shade.dark  = shade.key_dark;
+    }
+    return shades;
+}
+
+static std::vector<AccentShade> &accent_shades()
+{
+    static std::vector<AccentShade> shades = default_accent_shades();
+    return shades;
+}
+
+// Shades of the accents set before, which open windows may still hold, and the teal family color each stands for
+static std::map<wxColour, wxColour> &former_accent_shades()
+{
+    static std::map<wxColour, wxColour> shades;
+    return shades;
+}
+
+static const AccentShade *find_accent_shade(wxColour const &key)
+{
+    for (const AccentShade &shade : accent_shades())
+        if (key == shade.key)
+            return &shade;
+    return nullptr;
+}
 
 std::tuple<double, double, double> StateColor::GetLAB(const wxColour& color) {
     // Convert color to RGB color space
@@ -192,13 +247,128 @@ std::map<wxColour, wxColour> const & StateColor::GetDarkMap()
 
 void StateColor::SetDarkMode(bool dark) { gDarkMode = dark; }
 
+static wxColour blend(wxColour const &color, wxColour const &background, double opacity)
+{
+    auto mix = [opacity](unsigned char c, unsigned char b) { return (unsigned char) std::lround(c * opacity + b * (1. - opacity)); };
+    return wxColour(mix(color.Red(), background.Red()), mix(color.Green(), background.Green()), mix(color.Blue(), background.Blue()));
+}
+
+// The WCAG contrast ratio of `light` on `dark`
+static double contrast(wxColour const &light, wxColour const &dark)
+{
+    auto luminance = [](wxColour const &color) {
+        auto linear = [](unsigned char channel) {
+            const double c = channel / 255.;
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.Red()) + 0.7152 * linear(color.Green()) + 0.0722 * linear(color.Blue());
+    };
+    return (luminance(light) + 0.05) / (luminance(dark) + 0.05);
+}
+
+void StateColor::SetAccentColor(wxColour const &accent)
+{
+    std::vector<AccentShade> &shades = accent_shades();
+    // A shade of a gray accent can equal a neutral color of the palette, which keeps its meaning.
+    auto in_palette = [](wxColour const &color) {
+        return std::any_of(gDarkColors.begin(), gDarkColors.end(), [&color](auto &pair) { return color == pair.first || color == pair.second; });
+    };
+    for (const AccentShade &shade : shades)
+        for (const wxColour &color : {shade.light, shade.dark})
+            if (!HasCustomAccent() || !in_palette(color))
+                former_accent_shades().emplace(color, shade.key);
+
+    shades = default_accent_shades();
+    const wxColour teal = shades.front().key, white("#FFFFFF"), dark_background("#2D2D31");
+    if (!accent.IsOk() || accent == teal)
+        return;
+
+    // The accent keeps its color unless it is too dark to stand out from the dark window background, which is at 49 on
+    // GetLightness()'s scale, or too light for the white text drawn on it. The teal's contrast with white is 3.7.
+    constexpr double min_lightness = 57., min_contrast = 3.;
+    wxColour         light(accent.Red(), accent.Green(), accent.Blue());
+    if (GetLightness(light) < min_lightness)
+        light = SetLightness(light, min_lightness);
+    for (double lightness = GetLightness(light); contrast(white, light) < min_contrast && lightness > min_lightness;)
+        light = SetLightness(accent, lightness -= 0.5);
+
+    const double light_base = GetLightness(light), teal_base = GetLightness(teal);
+    auto         shade_like = [&](wxColour const &key) {
+        return SetLightness(light, std::max(min_lightness, light_base + GetLightness(key) - teal_base));
+    };
+    const wxColour dark = shade_like(shades.front().key_dark);
+    for (AccentShade &shade : shades) {
+        if (shade.opacity < 1.) {
+            shade.light = blend(light, white, shade.opacity);
+            shade.dark  = blend(dark, dark_background, shade.opacity);
+        } else {
+            shade.light = shade_like(shade.key);
+            shade.dark  = shade_like(shade.key_dark);
+        }
+    }
+    shades.front().light = light; // without the rounding of the conversion
+
+    wxColour on_dark = light;
+    for (double lightness = light_base; contrast(on_dark, dark_background) < min_contrast && lightness < 100.;)
+        on_dark = SetLightness(light, lightness += 0.5);
+    // One step beside the accent, as the key is: the lookups would take the accent itself to its dark shade.
+    auto beside = [&light](wxColour const &color) {
+        return color == light ? wxColour(color.Red(), color.Green(), color.Blue() > 0 ? color.Blue() - 1 : 1) : color;
+    };
+    shades[link_shade].light = beside(light);
+    shades[link_shade].dark  = beside(on_dark);
+}
+
+wxColour StateColor::AccentColor() { return AccentColor(gDarkMode); }
+
+wxColour StateColor::AccentColor(bool dark)
+{
+    if (!HasCustomAccent())
+        return accent_shades().front().key;
+    const AccentShade &link = accent_shades()[link_shade];
+    return dark ? link.dark : link.light;
+}
+
+wxColour StateColor::AccentHoverColor(bool dark)
+{
+    const wxColour teal("#009688"), teal_hover("#26A69A");
+    if (!HasCustomAccent())
+        return teal_hover;
+    const wxColour accent = AccentColor(dark);
+    return SetLightness(accent, GetLightness(accent) + GetLightness(teal_hover) - GetLightness(teal));
+}
+
+wxColour StateColor::AccentShadeOf(wxColour const &color, bool dark)
+{
+    const AccentShade *shade = find_accent_shade(color);
+    return shade == nullptr ? color : dark ? shade->dark : shade->light;
+}
+
+bool StateColor::HasCustomAccent()
+{
+    const AccentShade &accent = accent_shades().front();
+    return accent.light != accent.key;
+}
+
+std::string StateColor::AccentCacheKey(bool dark)
+{
+    return HasCustomAccent() ? "-ac" + AccentColor(dark).GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : std::string();
+}
+
 inline wxColour darkModeColorFor2(wxColour const &color)
 {
-    if (!gDarkMode)
-        return color;
-    auto iter = gDarkColors.find(color);
-    if (iter != gDarkColors.end()) return iter->second;
-    return color;
+    if (const AccentShade *shade = find_accent_shade(color))
+        return gDarkMode ? shade->dark : shade->light;
+    if (gDarkMode) {
+        auto iter = gDarkColors.find(color);
+        if (iter != gDarkColors.end()) return iter->second;
+    }
+    // A window that already shows a shade, when the theme or the accent changes
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.light || color == shade.dark)
+            return color == shade.light && gDarkMode ? shade.dark : color;
+    auto former = former_accent_shades().find(color);
+    return former == former_accent_shades().end() ? color : StateColor::AccentShadeOf(former->second, gDarkMode);
 }
 
 std::map<wxColour, wxColour> revert(std::map<wxColour, wxColour> const & map)
@@ -210,10 +380,17 @@ std::map<wxColour, wxColour> revert(std::map<wxColour, wxColour> const & map)
 
 wxColour StateColor::lightModeColorFor(wxColour const &color)
 {
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.key || color == shade.key_dark)
+            return shade.light;
     static std::map<wxColour, wxColour> gLightColors = revert(gDarkColors);
     auto iter = gLightColors.find(color);
     if (iter != gLightColors.end()) return iter->second;
-    return color;
+    for (const AccentShade &shade : accent_shades())
+        if (color == shade.dark)
+            return shade.light;
+    auto former = former_accent_shades().find(color);
+    return former == former_accent_shades().end() ? color : AccentShadeOf(former->second, false);
 }
 
 wxColour StateColor::darkModeColorFor(wxColour const &color) { return darkModeColorFor2(color); }

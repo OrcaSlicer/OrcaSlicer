@@ -31,8 +31,8 @@ void CurveEditorPanel::paint_chart()
     const int gap = FromDIP(8), tick_size = FromDIP(2), label_gap = FromDIP(2);
     const int bottom = top + height;
     const bool dark = wxGetApp().dark_mode();
-    const wxColour colour("#009688");
-    const wxColour accent(dark ? "#223C3C" : "#BFE1DE");
+    const wxColour colour = StateColor::AccentColor();
+    const wxColour accent = StateColor::AccentShadeOf(wxColour("#BFE1DE"), dark);
     std::vector<wxPoint> curve;
     std::vector<double> curve_factors;
     if (!m_x.empty() && m_interpolate) {

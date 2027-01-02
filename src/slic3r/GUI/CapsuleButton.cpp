@@ -22,7 +22,6 @@ static const wxColour TextNormalColor = wxColour("#262E30");
 static const wxColour TextSelectColor = wxColour("#262E30"); // ORCA use same color on selected to improve readability
 
 static const wxColour BorderNormalColor   = wxColour("#CECECE");
-static const wxColour BorderSelectColor = wxColour("#009688");
 
 CapsuleButton::CapsuleButton(wxWindow *parent, wxWindowID id, const wxString &label, bool selected) : wxPanel(parent, id)
 {
@@ -79,7 +78,7 @@ void CapsuleButton::OnPaint(wxPaintEvent &event)
         gc->SetBrush(wxTransparentColour);
         gc->DrawRoundedRectangle(0, 0, rect.width, rect.height, 0);
         wxColour bg_color     = m_selected ? BgSelectColor : BgNormalColor;
-        wxColour border_color = m_hovered || m_selected ? BorderSelectColor : BorderNormalColor;
+        wxColour border_color = m_hovered || m_selected ? StateColor::AccentColor() : BorderNormalColor;
         bg_color = StateColor::darkModeColorFor(bg_color);
         border_color = StateColor::darkModeColorFor(border_color);
         gc->SetBrush(wxBrush(bg_color));

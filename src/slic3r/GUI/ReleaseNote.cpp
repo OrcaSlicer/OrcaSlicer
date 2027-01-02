@@ -19,6 +19,7 @@
 #include "Jobs/PlaterWorker.hpp"
 
 #include <libslic3r/UpdateChannel.hpp>
+#include <wx/colour.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
@@ -442,6 +443,7 @@ wxWebView* UpdateVersionDialog::CreateTipView(wxWindow* parent)
 	wxWebView* tipView = WebView::CreateWebView(parent, "");
 	// guide/0 themes on data-orca-theme, so it needs the theme script like every other page host.
 	tipView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
+	WebViewHostDialog::keep_accent_current(tipView);
 	tipView->Bind(wxEVT_WEBVIEW_LOADED, &UpdateVersionDialog::OnLoaded, this);
 	tipView->Bind(wxEVT_WEBVIEW_NAVIGATED, &UpdateVersionDialog::OnTitleChanged, this);
 	tipView->Bind(wxEVT_WEBVIEW_ERROR, &UpdateVersionDialog::OnError, this);
@@ -570,7 +572,7 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     auto bg_color = StateColor::darkModeColorFor(wxColour("#FFFFFF")).GetAsString();
     auto fg_color = StateColor::darkModeColorFor(wxColour("#262E30")).GetAsString();
     auto style    = "body {color:" + fg_color + "; background-color:" + bg_color + "; font-family:sans-serif}"
-                  + "a    {color: #009688}"               // matches hyperlink colors
+                  + "a    {color: " + StateColor::AccentColor().GetAsString(wxC2S_HTML_SYNTAX) + "}"               // matches hyperlink colors
                   + "img  {max-width:100%; height:auto}"  // fixes overflowing images
                   + "ul   {padding-inline-start: 20px}";  // reduce left padding on list items
     html_source = (boost::format("<html><head><style>%1%</style></head><body>") % style).str();
