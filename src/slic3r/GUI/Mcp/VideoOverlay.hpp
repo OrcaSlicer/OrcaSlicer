@@ -209,10 +209,6 @@ private:
     std::deque<Call> m_calls; // oldest started first
 };
 
-// Whether a setting's value must not be shown: its key names a password, API key, access code, token
-// or secret (printhost_apikey and printhost_password are plain text fields).
-bool is_sensitive_key(const std::string& key);
-
 // What a tool call acts on, worded for its caption from its arguments: a GUI tool's target, a
 // setting field's value when it is not sensitive, a key chord, files, settings, a command. Values of
 // sensitive settings show as "•••"; typed text and the value of a field reached any other way than by
@@ -226,11 +222,11 @@ std::string caption_detail(const std::string& tool, const nlohmann::json& args);
 std::string caption_error(const std::string& tool, const nlohmann::json& args, const std::string& error);
 
 // What caption_detail() leaves out of `tool`'s caption on purpose, as text: the values of sensitive settings and
-// arguments (is_sensitive_key()), typed text, a value set into a field not found by its setting key, and a page's
+// arguments (is_secret_key()), typed text, a value set into a field not found by its setting key, and a page's
 // JavaScript.
 std::vector<std::string> hidden_values(const std::string& tool, const nlohmann::json& args);
 
-// `value` with what must not show replaced by "•••": every member of a sensitive key (is_sensitive_key()), every string
+// `value` with what must not show replaced by "•••": every member of a sensitive key (is_secret_key()), every string
 // or number that is one of `hidden`, and `hidden`'s values inside longer strings, as they are and as JSON escapes them,
 // where a value has three characters or more (a shorter one would take out pieces of unrelated text).
 nlohmann::json mask_hidden(nlohmann::json value, std::vector<std::string> hidden);

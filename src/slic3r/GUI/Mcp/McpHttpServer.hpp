@@ -28,12 +28,15 @@ struct HttpCheck
 {
     int         status = 0;
     std::string message;
+    std::string scope;   // when accepted: "" for the install's token, kAssistantScope for the Assistant's
 };
 
 // Endpoint rules applied before any JSON is parsed: only POST /mcp, Host must name this loopback
 // port (DNS rebinding), a browser Origin must be loopback, the body must be JSON, and the bearer
-// token must match.
-HttpCheck validate_request(const HttpRequestView& request, uint16_t port, const std::string& token, std::size_t max_body);
+// token must match. `assistant_token`, when not empty, is a second token the endpoint accepts for a connection that is bound to the
+// Assistant's scope (McpProtocol::set_scope_guard): the reply names it in `scope`.
+HttpCheck validate_request(const HttpRequestView& request, uint16_t port, const std::string& token, std::size_t max_body,
+                           const std::string& assistant_token = std::string());
 
 struct HttpLimits
 {
@@ -55,7 +58,7 @@ class McpHttpServer
 public:
     using Handler = std::function<PostReply(const PostRequest&)>;
 
-    McpHttpServer(std::string token, Handler handler, HttpLimits limits = {});
+    McpHttpServer(std::string token, Handler handler, HttpLimits limits = {}, std::string assistant_token = {});
     ~McpHttpServer();
     McpHttpServer(const McpHttpServer&)            = delete;
     McpHttpServer& operator=(const McpHttpServer&) = delete;

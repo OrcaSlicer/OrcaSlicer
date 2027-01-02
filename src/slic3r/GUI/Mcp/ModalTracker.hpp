@@ -154,8 +154,16 @@ struct MessageCell
 std::vector<MessageCell> layout_cells(std::vector<MessageCell> cells);
 // A selector's options in one line, the selected one marked: "(*) A | ( ) B".
 std::string selector_line(const std::vector<std::string>& options, int selected);
-// Whether a setting's option key names a secret: a password, API key, token or secret.
+// Whether a setting's or an argument's key names a secret, so its value must not be shown: a password, API key, access code, token or
+// secret (printhost_apikey and printhost_password are plain text fields).
 bool is_secret_key(const std::string& key);
+// Whether a field's value is a secret, which no reading of the window shows.
+bool is_secret_field(wxWindow* w);
+// A setting's value, or a field's, without the credentials of the addresses in it.
+std::string redact_setting_value(const std::string& key, const std::string& value);
+std::string redacted_value(wxWindow* w, const std::string& value);
+// What a listing of the window shows as a field's value: asterisks for a secret one, else redacted_value().
+std::string listed_value(wxWindow* w, const std::string& value);
 
 // True for dialogs implemented by the OS (wxMessageDialog, file and directory pickers): they have
 // no wx children to inspect or click. An open message box can still be pressed on Windows and Linux

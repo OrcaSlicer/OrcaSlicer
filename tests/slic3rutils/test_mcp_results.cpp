@@ -1982,6 +1982,7 @@ TEST_CASE("a dialog's cells read in rows, and the cells side by side in a row jo
     CHECK(selector_line({"Left Nozzle", "Right Nozzle"}, -1) == "( ) Left Nozzle | ( ) Right Nozzle");
     CHECK(is_secret_key("printhost_password"));
     CHECK(is_secret_key("printhost_apikey"));
+    CHECK(is_secret_key("Access_Code"));   // a printer's
     CHECK_FALSE(is_secret_key("print_host"));
     CHECK_FALSE(is_secret_key("layer_height"));
 }

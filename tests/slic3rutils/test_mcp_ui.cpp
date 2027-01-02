@@ -42,6 +42,7 @@
 #include <wx/menu.h>
 #include <wx/menuitem.h>
 #include <wx/panel.h>
+#include <wx/textctrl.h>
 #include <wx/window.h>
 
 #include <cmath>
@@ -586,6 +587,29 @@ TEST_CASE("a key goes to the hooks of the target and its parents before the targ
         allow_next = true;
         inspector.key(&target, "Escape", "");
         CHECK(seen == std::vector<std::string>{"panel hook", "key down"});
+    }
+}
+
+TEST_CASE("a listing of the window shows no password or access code", "[Mcp]")
+{
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
+    if (wxTheApp == nullptr)
+        wxApp::SetInstance(new wxApp);
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    {
+        wxFrame frame(nullptr, wxID_ANY, "secrets");
+        auto*   password = new wxTextCtrl(&frame, wxID_ANY, "SECRET-PW", wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD);
+        auto*   code     = new wxTextCtrl(&frame, wxID_ANY, "SECRET-CODE");
+        code->SetName(kSecretField);
+        auto* address = new wxTextCtrl(&frame, wxID_ANY, "http://user:SECRET-URL@printer.local");
+        CHECK(listed_value(password, "SECRET-PW") == "******");
+        CHECK(listed_value(code, "SECRET-CODE") == "******");
+        CHECK(listed_value(code, "").empty());
+        CHECK(listed_value(address, "http://user:SECRET-URL@printer.local") == "http://REDACTED:REDACTED@printer.local");
     }
 }
 
