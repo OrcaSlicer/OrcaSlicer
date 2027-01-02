@@ -755,13 +755,14 @@ static std::string get_printer_nozzle_diameter(std::string printer_name) {
     }
 }
 
-// Moves the dialog left / up when it goes over the right / bottom edge of its screen. 50 leaves room for a taskbar
+// Moves the dialog left / up when it goes over the right / bottom edge of its screen
 static void adjust_dialog_in_screen(DPIDialog* dialog) {
-    // ORCA use the screen the dialog is on. Measured against the primary one, a dialog on another monitor was moved back to it
-    const wxRect  screen = wxDisplay(dialog).GetGeometry();
+    // ORCA use the screen the dialog is on. Measured against the primary one, a dialog on another monitor was moved back to it.
+    // The client area is the screen without the taskbar, at any scale and on any edge
+    const wxRect  screen = wxDisplay(dialog).GetClientArea();
     const wxSize  size   = dialog->GetSize();
     const wxPoint pos    = dialog->GetPosition();
-    const wxPoint new_pos(std::min(pos.x, screen.GetRight() + 1 - size.x), std::min(pos.y, screen.GetBottom() + 1 - 50 - size.y));
+    const wxPoint new_pos(std::min(pos.x, screen.GetRight() + 1 - size.x), std::min(pos.y, screen.GetBottom() + 1 - size.y));
     if (new_pos != pos)
         dialog->SetPosition(new_pos);
 }
