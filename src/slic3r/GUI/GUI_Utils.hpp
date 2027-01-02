@@ -149,6 +149,10 @@ void update_dark_config();
 void update_dark_ui(wxWindow* window);
 #endif
 
+// ORCA: Rescales the custom controls found below parent, at any depth, after a DPI change.
+// Meant to be called from on_dpi_changed(); the caller still does its own Layout() / Fit().
+void rescale_controls(wxWindow* parent);
+
 extern std::deque<wxDialog*> dialogStack;
 
 template<class P> class DPIAware : public P, public wxInspector::wxInspectable

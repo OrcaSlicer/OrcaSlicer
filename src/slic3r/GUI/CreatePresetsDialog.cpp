@@ -38,7 +38,6 @@
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/StaticLine.hpp"
 #include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
-#include "slic3r/GUI/Widgets/SpinInput.hpp"
 #include "libslic3r/Utils.hpp"
 #include <cmath>
 #include "libslic3r/Point.hpp"
@@ -825,32 +824,6 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
     dialog->Refresh();
     adjust_dialog_in_screen(dialog);
     dialog->Thaw();
-}
-
-// ORCA: rescales the custom controls of a dialog after a DPI change
-static void rescale_controls(wxWindow *parent)
-{
-    if (!parent) return;
-
-    for (auto *child : parent->GetChildren()) {
-        if (!child)
-            continue;
-        if (auto *lchk = dynamic_cast<LabeledCheckBox *>(child)) {
-            lchk->Rescale(); // rescales its own check box
-            continue;
-        }
-        if (auto *btn = dynamic_cast<Button *>(child))
-            btn->Rescale();
-        else if (auto *chk = dynamic_cast< ::CheckBox *>(child))
-            chk->Rescale();
-        else if (auto *txt = dynamic_cast<TextInput *>(child)) // ComboBox as well
-            txt->Rescale();
-        else if (auto *spn = dynamic_cast<SpinInput *>(child))
-            spn->Rescale();
-        else if (auto *rbx = dynamic_cast<RadioBox *>(child))
-            rbx->Rescale();
-        rescale_controls(child);
-    }
 }
 
 CreateFilamentPresetDialog::CreateFilamentPresetDialog(wxWindow *parent)
