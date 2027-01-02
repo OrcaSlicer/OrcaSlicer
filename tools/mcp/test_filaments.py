@@ -1028,9 +1028,9 @@ class FilamentsTest:
 
         check("single nozzle", "0", "1", True)
         self.run("settings_set", type="printer", values={"extruder_max_nozzle_count": "7"})
-        check("rack disabled", "0", "7", True)
+        check("seven-position rack with hotend flag off", "0", "7", False)
         self.run("settings_set", type="printer", values={"handle_hotend_as_extruder": True})
-        check("seven-position rack", "1", "7", False)
+        check("seven-position rack with hotend flag on", "1", "7", False)
         self.run("settings_set", type="printer", values={"extruder_max_nozzle_count": "1"})
         check("one hotend", "1", "1", True)
         self.run("settings_set", type="printer", values={"handle_hotend_as_extruder": False})
