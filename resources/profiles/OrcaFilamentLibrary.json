@@ -1,6 +1,6 @@
 {
 	"name": "OrcaFilamentLibrary",
-	"version": "02.04.00.38",
+	"version": "02.04.00.39",
 	"force_update": "0",
 	"description": "Orca Filament Library",
 	"filament_list": [
@@ -743,6 +743,10 @@
 		{
 			"name": "Recycling Fabrik rPETG @base",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rPETG @base.json"
+		},
+		{
+			"name": "SUNLU PETG 2.0 @base",
+			"sub_path": "filament/SUNLU/SUNLU PETG 2.0 @base.json"
 		},
 		{
 			"name": "SUNLU PETG @base",
@@ -1587,6 +1591,10 @@
 		{
 			"name": "Generic TPU @System",
 			"sub_path": "filament/Generic TPU @System.json"
+		},
+		{
+			"name": "INSLOGIC TPU 95A @base",
+			"sub_path": "filament/INSLOGIC/INSLOGIC TPU 95A @base.json"
 		},
 		{
 			"name": "NOVTAU PEBA @base",
@@ -2915,6 +2923,10 @@
 		{
 			"name": "Recycling Fabrik rPETG @System",
 			"sub_path": "filament/Recycling Fabrik/Recycling Fabrik rPETG @System.json"
+		},
+		{
+			"name": "SUNLU PETG 2.0 @Snapmaker U1 0.4 nozzle",
+			"sub_path": "filament/SUNLU/Snapmaker/SUNLU PETG 2.0 @Snapmaker U1 0.4 nozzle.json"
 		},
 		{
 			"name": "SUNLU PETG @System",
@@ -5187,6 +5199,10 @@
 		{
 			"name": "Goofoo 95A TPU @base",
 			"sub_path": "filament/Goofoo/Goofoo 95A TPU @base.json"
+		},
+		{
+			"name": "INSLOGIC TPU 95A @Snapmaker U1 0.4 nozzle",
+			"sub_path": "filament/INSLOGIC/Snapmaker/INSLOGIC TPU 95A @Snapmaker U1 0.4 nozzle.json"
 		},
 		{
 			"name": "NOVTAU PEBA @System",
