@@ -485,6 +485,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // as gcode_Z + this offset, so the designed-view back-transform must subtract it
         // to recover the model's belt coordinate.
         float belt_z_origin{ 0.f };
+        // Set when post-processing scripts or plugins already edited this->filename in place after slicing.
+        // Export and upload of this plate then copy the file as it is, so they are applied only once.
+        bool gcode_post_processed{ false };
         // Belt printer: post-gcode shear/scale/post_remap is configured and
         // non-identity.  When set, the layer Z values in `moves` are in the
         // machine frame and should not be compared against `printable_height`
@@ -562,6 +565,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             bed_exclude_area = std::forward<Other>(other).bed_exclude_area;
             wrapping_exclude_area = std::forward<Other>(other).wrapping_exclude_area;
             toolpath_outside = std::forward<Other>(other).toolpath_outside;
+            gcode_post_processed = other.gcode_post_processed;
             exclusion_volume_path_checked = other.exclusion_volume_path_checked;
             exclusion_volume_path_conflict = other.exclusion_volume_path_conflict;
             exclusion_volume_travel_conflict = other.exclusion_volume_travel_conflict;
