@@ -530,6 +530,13 @@ std::string CoolingBuffer::timer_setup(unsigned int extruder, const std::vector<
            float_to_string_decimal_point(m_config.use_relative_e_distances.value ? 0. : position[3]) + '\n';
 }
 
+// Tool changes in custom G-code may be indented. Keep the original line offsets for output.
+static std::string_view toolchange_command(std::string_view line)
+{
+    line.remove_prefix(std::min(line.size(), line.find_first_not_of(" \t")));
+    return line;
+}
+
 // Parse the layer G-code for the moves, which could be adjusted.
 // Return the list of parsed lines, bucketed by an extruder.
 void CoolingBuffer::parse_layer_gcode(CoolingLayer &layer, std::vector<float> &current_pos)
@@ -579,6 +586,7 @@ void CoolingBuffer::parse_layer_gcode(CoolingLayer &layer, std::vector<float> &c
             ++ line_end;
         CoolingLine line(0, line_start - gcode.c_str(), line_end - gcode.c_str());
         this->remember_motion_setting(sline);
+        const std::string_view tool_command = toolchange_command(sline);
         if (boost::starts_with(sline, "G0 "))
             line.type = CoolingLine::TYPE_G0;
         else if (boost::starts_with(sline, "G1 "))
@@ -716,9 +724,9 @@ void CoolingBuffer::parse_layer_gcode(CoolingLayer &layer, std::vector<float> &c
         } else if (boost::starts_with(sline, ";_EXTRUDE_END")) {
             line.type = CoolingLine::TYPE_EXTRUDE_END;
             active_speed_modifier = size_t(-1);
-        } else if (boost::starts_with(sline, m_toolchange_prefix)) {
+        } else if (boost::starts_with(tool_command, m_toolchange_prefix)) {
             unsigned int new_extruder = 0;
-            auto ret = std::from_chars(sline.data() + m_toolchange_prefix.size(), sline.data() + sline.size(), new_extruder);
+            auto ret = std::from_chars(tool_command.data() + m_toolchange_prefix.size(), tool_command.data() + tool_command.size(), new_extruder);
             if (std::errc::invalid_argument != ret.ec) {
                 // Only change extruder in case the number is meaningful. User could provide an out-of-range index through custom gcodes -
                 // those shall be ignored.
@@ -1206,7 +1214,8 @@ std::string CoolingBuffer::apply_layer_cooldown(
             new_gcode.append(pos, line_start - pos);
         if (line->type & CoolingLine::TYPE_SET_TOOL) {
             unsigned int new_extruder = 0;
-            auto ret = std::from_chars(line_start + m_toolchange_prefix.size(), line_end, new_extruder);
+            const std::string_view tool_command = toolchange_command(std::string_view(line_start, line_end - line_start));
+            auto ret = std::from_chars(tool_command.data() + m_toolchange_prefix.size(), line_end, new_extruder);
             if (std::errc::invalid_argument != ret.ec) {
                 if (new_extruder != m_current_extruder) {
                     m_current_extruder = new_extruder;
