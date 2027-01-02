@@ -100,7 +100,7 @@ public:
     // Physical Z range which travel_to_xyz() will emit without mutating writer state.
     // This includes an existing lift or a pending lazy lift.
     std::pair<double, double> planned_travel_z(const Vec3d &point, bool force_z = false) const;
-    std::string travel_to_z(double z, const std::string &comment = std::string(), bool force = false);
+    std::string travel_to_z(double z, const std::string &comment = std::string(), bool force = false, const std::string &cooling_marker = std::string());
     bool        will_move_z(double z) const;
     std::string extrude_to_xy(const Vec2d &point, double dE, const std::string &comment = std::string(), bool force_no_extrusion = false);
     //BBS: generate G2 or G3 extrude which moves by arc
@@ -212,7 +212,7 @@ protected:
     bool            m_is_current_pos_clear = false;
     double          m_current_speed;
 
-    std::string _travel_to_z(double z, const std::string &comment);
+    std::string _travel_to_z(double z, const std::string &comment, const std::string &cooling_marker = std::string());
 
     // Whether a destination gets first-layer treatment.  With a point test
     // installed it decides; otherwise the layer-coarse m_is_first_layer flag does.
