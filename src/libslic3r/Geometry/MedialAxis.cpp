@@ -2,6 +2,7 @@
 #include "MedialAxis.hpp"
 
 #include <boost/polygon/polygon.hpp>
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <utility>
@@ -454,8 +455,8 @@ private:
     const Lines &lines;
 };
 
-MedialAxis::MedialAxis(double min_width, double max_width, const ExPolygon &expolygon) :
-    m_expolygon(expolygon), m_lines(expolygon.lines()), m_min_width(min_width), m_max_width(max_width)
+MedialAxis::MedialAxis(double min_width, double max_width, const ExPolygon &expolygon, bool connected) :
+    m_expolygon(expolygon), m_lines(expolygon.lines()), m_min_width(min_width), m_max_width(max_width), m_connected(connected)
 {}
 
 void MedialAxis::build(ThickPolylines* polylines)
@@ -686,7 +687,7 @@ bool MedialAxis::validate_edge(const VD::edge_type* edge)
             // angle is not narrow enough
             // only apply this filter to segments that are not too short otherwise their 
             // angle could possibly be not meaningful
-            if (w0 < SCALED_EPSILON || w1 < SCALED_EPSILON || line.length() >= m_min_width)
+            if (w0 < SCALED_EPSILON || w1 < SCALED_EPSILON || (line.length() >= m_min_width && ! (m_connected && std::min(w0, w1) >= m_min_width)))
                 return false;
         }
     } else {

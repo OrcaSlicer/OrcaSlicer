@@ -16,6 +16,7 @@
 #include "PrintConfig.hpp"
 #include "ShortestPath.hpp"
 #include "Surface.hpp"
+#include "TangoWalls.hpp"
 #include "VariableWidth.hpp"
 #include "Arachne/WallToolPaths.hpp"
 #include "Geometry/ConvexHull.hpp"
@@ -561,6 +562,11 @@ static ExtrusionEntityCollection traverse_extrusions(const PerimeterGenerator& p
                                 break;
                             }
                         }
+                    // ORCA: Tango has already put the better end first.
+                    if (perimeter_generator.object_config->wall_generator.value == PerimeterGeneratorType::Tango)
+                        if (const auto it = point_occurrence.find(extrusion->junctions.front().p);
+                            it != point_occurrence.end() && it->second.occurrence == 1 && ! it->second.is_overhang)
+                            start_point = it->first;
                 }
 
                 chain_and_reorder_extrusion_paths(paths, &start_point);
@@ -834,6 +840,54 @@ static Polygons walls_footprint(const Arachne::VariableWidthLines &walls)
                 append(footprint, offset(Polyline(a.p, b.p), float(width) / 2.f));
         }
     return union_(footprint);
+}
+
+// ORCA: tango_short_inner_walls - takes out the inner walls shorter than a length, except around holes and on top and bottom
+// surfaces. Infill behind them takes their place.
+static void remove_short_inner_walls(std::vector<Arachne::VariableWidthLines> &perimeters, ExPolygons &infill_contour, double min_length,
+                                     coord_t spacing, const ExPolygons &lower_slices, const ExPolygons &upper_slices)
+{
+    std::vector<Arachne::ExtrusionLine *> candidates;
+    BoundingBox                           bbox;
+    for (Arachne::VariableWidthLines &walls : perimeters)
+        for (Arachne::ExtrusionLine &wall : walls)
+            if (wall.inset_idx > 0 && ! wall.empty() && wall.getLength() < min_length && (! wall.is_closed || wall.is_contour())) {
+                candidates.emplace_back(&wall);
+                for (const Arachne::ExtrusionJunction &junction : wall.junctions)
+                    bbox.merge(junction.p);
+            }
+    if (candidates.empty())
+        return;
+
+    bbox.offset(2 * spacing);
+    const Polygons lower = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices, bbox);
+    const Polygons upper = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slices, bbox);
+    Polygons       freed;
+    for (Arachne::ExtrusionLine *wall : candidates) {
+        // With round joints, so that the area for infill gets smooth edges.
+        Polygons footprint;
+        for (size_t i = 1; i < wall->size(); ++i)
+            append(footprint, offset(Polyline(wall->junctions[i - 1].p, wall->junctions[i].p), 0.5f * float(wall->junctions[i].w), jtRound, scaled<double>(0.01), etOpenRound));
+        const auto exposed   = [&footprint, spacing](const Polygons &slices) { return ! opening_ex(diff_ex(footprint, slices), 0.1f * float(spacing)).empty(); };
+        if (exposed(lower) || exposed(upper))
+            continue;
+        append(freed, std::move(footprint));
+        wall->clear();
+    }
+    if (freed.empty())
+        return;
+    for (Arachne::VariableWidthLines &walls : perimeters)
+        walls.erase(std::remove_if(walls.begin(), walls.end(), [](const Arachne::ExtrusionLine &wall) { return wall.empty(); }), walls.end());
+
+    // A space narrower than a line gets no infill.
+    const ExPolygons infill = opening_ex(infill_contour, 0.5f * float(spacing));
+    if (infill.empty())
+        return;
+    append(freed, to_polygons(infill_contour));
+    ExPolygons areas = closing_ex(freed, 0.1f * float(spacing));
+    areas.erase(std::remove_if(areas.begin(), areas.end(), [&infill](const ExPolygon &area) { return intersection_ex(ExPolygons{ area }, infill).empty(); }), areas.end());
+    append(infill_contour, std::move(areas));
+    infill_contour = union_ex(infill_contour);
 }
 
 // ORCA: the classic generator's one wall threshold.
@@ -2456,9 +2510,9 @@ void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perim
 // nominal spacing. Widths are taken locally so a line widened in one place (a wedge tip, a wall
 // transition) does not count as touching where it passes close to other perimeters. min_threshold keeps
 // the nominal spacing threshold as the lower bound.
-static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::ExtrusionLine &b, double min_threshold)
+static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::ExtrusionLine &b, double min_threshold, double slack = 0.)
 {
-    auto one_way = [min_threshold](const Arachne::ExtrusionLine &from, const Arachne::ExtrusionLine &to) {
+    auto one_way = [min_threshold, slack](const Arachne::ExtrusionLine &from, const Arachne::ExtrusionLine &to) {
         for (const Arachne::ExtrusionJunction &j : from.junctions) {
             const Vec2d p = j.p.cast<double>();
             for (size_t k = 0; k + 1 < to.junctions.size(); ++k) {
@@ -2469,7 +2523,7 @@ static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::
                 const double l2  = seg.squaredNorm();
                 const double t   = l2 > 0. ? std::clamp((p - s0).dot(seg) / l2, 0., 1.) : 0.;
                 const double w   = double(j0.w) + t * double(j1.w - j0.w); // width of `to` at the closest point
-                const double touch_distance = std::max(min_threshold, 0.5 * (double(j.w) + w));
+                const double touch_distance = std::max(min_threshold, 0.5 * (double(j.w) + w)) + slack;
                 if ((s0 + t * seg - p).norm() <= touch_distance)
                     return true;
             }
@@ -2487,7 +2541,7 @@ static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::
 // wall it touches, if any.
 // outer_touch / inner_touch: the touching distance to an outer / an inner wall.
 static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &outer_walls, std::vector<Arachne::VariableWidthLines> &inner_walls,
-                                          coord_t outer_touch, coord_t inner_touch)
+                                          coord_t outer_touch, coord_t inner_touch, double slack)
 {
     std::vector<Arachne::ExtrusionLine> lines;
     for (Arachne::VariableWidthLines &group : inner_walls)
@@ -2515,8 +2569,8 @@ static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &out
     const double rounding        = double(scaled<coord_t>(0.001));
     const double outer_threshold = double(outer_touch) + rounding;
     const double inner_threshold = double(inner_touch) + rounding;
-    auto touch = [&lines, &line_bboxes, inner_threshold](size_t a, size_t b) {
-        return line_bboxes[a].overlap(line_bboxes[b]) && arachne_lines_touch(lines[a], lines[b], inner_threshold);
+    auto touch = [&lines, &line_bboxes, inner_threshold, slack](size_t a, size_t b) {
+        return line_bboxes[a].overlap(line_bboxes[b]) && arachne_lines_touch(lines[a], lines[b], inner_threshold, slack);
     };
 
     // Walls numbered from the outer walls.
@@ -2525,7 +2579,7 @@ static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &out
     for (const Arachne::ExtrusionLine &outer : outer_walls) {
         const BoundingBox outer_bbox = grown_bbox(outer);
         for (size_t i = 0; i < lines.size(); ++i)
-            if (depth[i] == 0 && lines[i].inset_idx == 1 && outer_bbox.overlap(line_bboxes[i]) && arachne_lines_touch(outer, lines[i], outer_threshold)) {
+            if (depth[i] == 0 && lines[i].inset_idx == 1 && outer_bbox.overlap(line_bboxes[i]) && arachne_lines_touch(outer, lines[i], outer_threshold, slack)) {
                 depth[i] = 1;
                 frontier.push_back(i);
             }
@@ -2583,9 +2637,10 @@ static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &out
  * @param threshold_external The minimum touching distance for a reference perimeter with inset index 0 
  * @param threshold_internal The minimum touching distance for a reference perimeter with inset index 1+ 
  * @param considered_inset_idx What perimeter inset index are we searching for (eg. if we are searching for first internal perimeters proximate to the current reference perimeter, this value should be set to 1 etc).
+ * @param slack Added to the touching distance.
  * @return std::vector<int> A vector of indices representing the touching perimeters.
  */
-std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorArachneExtrusion>& entities, const std::unordered_set<int>& referenceIndices, size_t threshold_external, size_t threshold_internal , size_t considered_inset_idx) {
+std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorArachneExtrusion>& entities, const std::unordered_set<int>& referenceIndices, size_t threshold_external, size_t threshold_internal , size_t considered_inset_idx, double slack) {
     std::unordered_set<int> touchingIndices;
 
     for (const int refIdx : referenceIndices) {
@@ -2602,7 +2657,7 @@ std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorA
             
             // Add to touchingIndices if the lines touch.
             const double threshold = double(referenceEntity.extrusion->inset_idx == 0 ? threshold_external : threshold_internal);
-            if (arachne_lines_touch(*referenceEntity.extrusion, *entity.extrusion, threshold)) {
+            if (arachne_lines_touch(*referenceEntity.extrusion, *entity.extrusion, threshold, slack)) {
                 touchingIndices.insert(i);
             }
         }
@@ -2620,9 +2675,10 @@ std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorA
  * @param referenceIndex The index of the reference perimeter.
  * @param threshold_external The distance threshold to consider for proximity for a reference perimeter with inset index 0
  * @param threshold_internal The distance threshold to consider for proximity for a reference perimeter with inset index 1+
+ * @param slack Added to the touching distance.
  * @return std::vector<PerimeterGeneratorArachneExtrusion> The reordered list of perimeters based on proximity.
  */
-std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std::vector<PerimeterGeneratorArachneExtrusion> entities, size_t threshold_external, size_t threshold_internal) {
+std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std::vector<PerimeterGeneratorArachneExtrusion> entities, size_t threshold_external, size_t threshold_internal, double slack) {
     std::vector<PerimeterGeneratorArachneExtrusion> reordered;
     std::unordered_set<int> includedIndices;
 
@@ -2635,14 +2691,14 @@ std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std
         std::vector<int> outerIndices{referenceIndex};
         std::vector<int> firstLevelTouchingIndices;
         for (size_t next = 0; next < outerIndices.size(); ++next)
-            for (int idx : findAllTouchingPerimeters(entities, {outerIndices[next]}, threshold_external, threshold_internal, 1)) {
+            for (int idx : findAllTouchingPerimeters(entities, {outerIndices[next]}, threshold_external, threshold_internal, 1, slack)) {
                 if (std::find(firstLevelTouchingIndices.begin(), firstLevelTouchingIndices.end(), idx) != firstLevelTouchingIndices.end())
                     continue;
                 firstLevelTouchingIndices.push_back(idx);
                 for (size_t i = 0; i < entities.size(); ++i)
                     if (entities[i].extrusion->inset_idx == 0 && includedIndices.count(int(i)) == 0 &&
                         std::find(outerIndices.begin(), outerIndices.end(), int(i)) == outerIndices.end() &&
-                        arachne_lines_touch(*entities[i].extrusion, *entities[idx].extrusion, double(threshold_external)))
+                        arachne_lines_touch(*entities[i].extrusion, *entities[idx].extrusion, double(threshold_external), slack))
                         outerIndices.push_back(int(i));
             }
         std::stable_partition(outerIndices.begin(), outerIndices.end(),
@@ -2673,7 +2729,7 @@ std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std
         size_t currentInsetIndex = 2;
         while (true) {
             std::unordered_set<int> currentLevelIndices(firstLevelTouchingIndices.begin(), firstLevelTouchingIndices.end());
-            std::vector<int> currentLevelTouchingIndices = findAllTouchingPerimeters(entities, currentLevelIndices, threshold_external, threshold_internal, currentInsetIndex);
+            std::vector<int> currentLevelTouchingIndices = findAllTouchingPerimeters(entities, currentLevelIndices, threshold_external, threshold_internal, currentInsetIndex, slack);
 
             // Break if no more touching perimeters are found
             if (currentLevelTouchingIndices.empty()) {
@@ -2742,8 +2798,85 @@ void bringContoursToFront(std::vector<PerimeterGeneratorArachneExtrusion>& order
 // Inner Outer Inner wall ordering mode perimeter order optimisation functions ended
 
 
+// The walls of one outline, from either variable width generator.
+struct VariableWidthWalls
+{
+    std::vector<Arachne::VariableWidthLines> walls;
+    Polygons                                 inner_contour;
+    ExPolygons                               gaps;
+};
+
+static TangoWallsParams make_tango_params(const PerimeterGenerator &generator)
+{
+    const ConfigOptionPercent &min_line_width = generator.layer_id == 0 ? generator.object_config->initial_layer_min_bead_width :
+                                                                          generator.object_config->tango_min_line_width;
+    const auto width = [&generator, &min_line_width](const Flow &flow) {
+        const double nozzle    = flow.nozzle_diameter();
+        const float  min_width = float(min_line_width.get_abs_value(nozzle));
+        const float  max_width = float(generator.object_config->tango_max_line_width.get_abs_value(nozzle));
+        // A line narrower than the layer is high does not hold its shape.
+        const float  narrowest = std::min(flow.width(), std::max(flow.height(), min_width));
+        return TangoWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
+                                           std::max(flow.scaled_spacing(), flow.with_width(max_width).scaled_spacing()) };
+    };
+    TangoWallsParams params;
+    params.outer         = width(generator.ext_perimeter_flow);
+    params.inner         = width(generator.perimeter_flow);
+    if (generator.config->precise_outer_wall && generator.config->wall_sequence == WallSequence::InnerOuter)
+        params.outer_wall_clearance = (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing()) / 2;
+    params.min_step      = scaled<coord_t>(generator.ext_perimeter_flow.nozzle_diameter() / 3.);
+    // The outline is already smaller by the rounded sides of the lines.
+    // Thinner slivers beside the walls are noise.
+    params.min_feature   = std::max(scaled<coord_t>(generator.object_config->tango_min_feature_size.get_abs_value(generator.ext_perimeter_flow.nozzle_diameter())) -
+                                    (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing()), scaled<coord_t>(0.03));
+    // Arachne leaves room for infill from one more line on.
+    const bool for_infill = generator.object_config->tango_fill_narrow_spaces == TangoNarrowSpaces::Infill;
+    params.narrow_infill = for_infill ? params.inner.nominal : 2 * generator.solid_infill_flow.scaled_spacing();
+    params.infill_overlap = scaled<coord_t>(generator.config->infill_wall_overlap.get_abs_value(generator.perimeter_flow.spacing()));
+    params.wall_count    = size_t(std::max(generator.config->wall_loops.value, 0));
+    params.wall_count_preference = generator.object_config->tango_wall_count_preference;
+    params.close_pockets = ! for_infill;
+    params.outer_wall_width = generator.object_config->tango_outer_wall_width;
+    if (generator.config->sparse_infill_density > 0)
+        params.min_infill_area = generator.config->minimum_sparse_infill_area * Slic3r::sqr(scaled<double>(1.));
+    return params;
+}
+
+static coord_t max_tango_gap_fill_spacing(const ConfigOptionPercent &max_width, const Flow &flow)
+{
+    const double width = max_width.get_abs_value(flow.nozzle_diameter());
+    // A line narrower than the layer is high has no spacing.
+    return width > flow.height() ? flow.with_width(float(width)).scaled_spacing() : 0;
+}
+
+// The parts of an area between these two widths that are on a top or bottom surface.
+static ExPolygons strips_on_surfaces(const PerimeterGenerator &generator, const ExPolygons &area, coord_t min_width, coord_t max_width)
+{
+    const bool top = has_top_shell_layers(*generator.config), bottom = has_bottom_shell_layers(*generator.config);
+    if (min_width >= max_width || area.empty() || ! (top || bottom))
+        return {};
+    const ExPolygons strips = diff_ex(opening_ex(area, 0.5f * float(min_width)), opening_ex(area, 0.5f * float(max_width)), ApplySafetyOffset::Yes);
+    if (strips.empty())
+        return {};
+    const BoundingBox bbox         = get_extents(strips).inflated(SCALED_EPSILON);
+    const auto        uncovered_by = [&strips, &bbox](const ExPolygons *slices) {
+        return slices == nullptr ? strips : diff_ex(strips, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*slices, bbox)); };
+    ExPolygons uncovered;
+    if (top) {
+        const ExPolygons same_region = generator.object_config->interface_shells && generator.upper_slices_same_region != nullptr ?
+                                           to_expolygons(generator.upper_slices_same_region->surfaces) : ExPolygons();
+        uncovered = uncovered_by(generator.object_config->interface_shells && generator.upper_slices != nullptr ? &same_region : generator.upper_slices);
+    }
+    if (bottom)
+        append(uncovered, uncovered_by(generator.lower_slices));
+    // Without the slivers of a sloped side, and as wide as the strip.
+    const float sliver = 0.25f * float(min_width);
+    return intersection_ex(offset2_ex(union_ex(uncovered), -sliver, sliver + 0.5f * float(max_width)), offset_ex(strips, float(SCALED_EPSILON)));
+}
+
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
 // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling"
+// ORCA: Tango walls share all of this but the generation of the walls themselves.
 void PerimeterGenerator::process_arachne()
 {
     group_region_by_fuzzify(*this);
@@ -2796,6 +2929,48 @@ void PerimeterGenerator::process_arachne()
         bool                      has_loops = false;
         ExPolygons                infill;
         ExPolygons                no_overlap;
+        ExtrusionEntityCollection gap_fill;
+    };
+    const bool           tango          = this->object_config->wall_generator.value == PerimeterGeneratorType::Tango;
+    TangoWallsParams     tango_params   = tango ? make_tango_params(*this) : TangoWallsParams();
+    // The filament of these walls prints gap fill.
+    const bool           inner_gap_fill = this->config->wall_loops > 1;
+    const Flow          &gap_fill_flow  = inner_gap_fill ? this->perimeter_flow : this->ext_perimeter_flow;
+    // Strips between the innermost walls narrower than this get gap fill instead of infill.
+    const coord_t        max_gap_fill = tango && this->object_config->tango_fill_narrow_spaces == TangoNarrowSpaces::Walls ?
+                                        max_tango_gap_fill_spacing(this->object_config->tango_max_gap_fill_width, gap_fill_flow) : 0;
+    const size_t         outer_wall_extruder = get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1);
+    const bool           has_gap_fill = tango && this->config->gap_infill_speed.get_at(outer_wall_extruder) > 0;
+    if (has_gap_fill)
+        tango_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
+    // Tango rounds the widths, so walls that touch can seem a few microns apart.
+    const double         touch_slack = tango ? scaled<double>(0.01) + tango_params.outer_wall_clearance : 0.;
+    // outer: whether the first wall is the outer one. later_walls: how many another call generates inside these.
+    const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params, int later_walls = 0) {
+        VariableWidthWalls out;
+        if (tango) {
+            TangoWallsParams walls_params = tango_params;
+            if (! outer) {
+                walls_params.outer                = walls_params.inner;
+                walls_params.outer_wall_clearance = 0;
+                if (walls_params.outer_wall_width == TangoOuterWallWidth::Fixed)
+                    walls_params.outer_wall_width = TangoOuterWallWidth::Steady;
+                // As for gap fill, which these strips would get if all walls were generated together.
+                walls_params.min_feature = walls_params.min_step = walls_params.inner.min;
+            }
+            walls_params.wall_count  = size_t(std::max(count, 0));
+            walls_params.later_walls = size_t(later_walls);
+            TangoWalls tango_walls = generate_tango_walls(union_ex(outline), walls_params);
+            out.walls          = std::move(tango_walls.walls);
+            out.inner_contour  = to_polygons(tango_walls.inner_area);
+            out.gaps           = std::move(tango_walls.gaps);
+        } else {
+            Arachne::WallToolPaths tool_paths(outline, outer ? ext_perimeter_spacing : perimeter_spacing, perimeter_spacing, coord_t(count),
+                                              outer_wall_inset, layer_height, params);
+            out.walls         = tool_paths.getToolPaths();
+            out.inner_contour = tool_paths.getInnerContour();
+        }
+        return out;
     };
     std::vector<ArachneSurfaceResult> results(all_surfaces.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, all_surfaces.size()), [&](const tbb::blocked_range<size_t> &range) {
@@ -2820,9 +2995,11 @@ void PerimeterGenerator::process_arachne()
                 loop_number = 0;
         
             auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
+            // Tango keeps the inner walls away instead, as two outer walls that meet need no space between them.
+            const bool inset_outer_wall = apply_precise_outer_wall && ! tango;
             // Orca: properly adjust offset for the outer wall if precise_outer_wall is enabled.
             ExPolygons last = offset_ex(surface.expolygon.simplify_p(surface_simplify_resolution),
-                           apply_precise_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
+                           inset_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
                                                      : -float(ext_perimeter_width / 2. - ext_perimeter_spacing / 2.));
         
             Arachne::WallToolPathsParams input_params = Arachne::make_paths_params(this->layer_id, *object_config, *print_config);
@@ -2830,7 +3007,7 @@ void PerimeterGenerator::process_arachne()
             input_params.is_top_or_bottom_layer = (is_bottom_layer || is_topmost_layer) ? true : false;
 
             coord_t wall_0_inset = 0;
-            if (apply_precise_outer_wall)
+            if (inset_outer_wall)
                wall_0_inset = -coord_t(ext_perimeter_width / 2 - ext_perimeter_spacing / 2);
 
             //PS: One wall top surface for Arachne
@@ -2871,10 +3048,10 @@ void PerimeterGenerator::process_arachne()
             input_params_tmp.keep_last_printed_line = true;
 
             Polygons   last_p = to_polygons(last);
-            Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
-                                                   wall_0_inset, layer_height, input_params_tmp);
-            std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
-            ExPolygons  infill_contour = union_ex(wallToolPaths.getInnerContour());
+            VariableWidthWalls first_walls = generate_walls(last_p, true, loop_number + 1, wall_0_inset, input_params_tmp, inner_loop_number + 1);
+            std::vector<Arachne::VariableWidthLines>   perimeters = std::move(first_walls.walls);
+            ExPolygons  infill_contour = union_ex(first_walls.inner_contour);
+            ExPolygons  gaps           = std::move(first_walls.gaps);
 
             // Check if there are some remaining perimeters to generate (the number of perimeters
             // is greater than one together with enabled the single perimeter on top surface feature).
@@ -2923,13 +3100,15 @@ void PerimeterGenerator::process_arachne()
                 // Walls with the full count, as generated when the single perimeter feature is disabled. Generated on first use.
                 std::vector<Arachne::VariableWidthLines> full_perimeters;
                 Polygons                                 full_inner_contour;
+                ExPolygons                               full_gaps;
                 bool                                     full_perimeters_generated = false;
                 auto generate_full_perimeters = [&]() {
                     if (full_perimeters_generated)
                         return;
-                    Arachne::WallToolPaths full_tool_paths(last_p, bead_width_0, perimeter_spacing, coord_t(inner_loop_number + 2), wall_0_inset, layer_height, input_params_tmp);
-                    full_perimeters           = full_tool_paths.getToolPaths();
-                    full_inner_contour        = full_tool_paths.getInnerContour();
+                    VariableWidthWalls full_walls = generate_walls(last_p, true, inner_loop_number + 2, wall_0_inset, input_params_tmp);
+                    full_perimeters           = std::move(full_walls.walls);
+                    full_inner_contour        = std::move(full_walls.inner_contour);
+                    full_gaps                 = std::move(full_walls.gaps);
                     full_perimeters_generated = true;
                 };
 
@@ -2978,8 +3157,9 @@ void PerimeterGenerator::process_arachne()
                     const Polygons inner_region        = to_polygons(offset_ex(reroute_over_top ? diff_ex(infill_contour, top_expolygons)
                                                                                                 : infill_contour,
                                                                               wall_0_inset));
-                    Arachne::WallToolPaths inner_wall_tool_paths(inner_region, perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params);
-                    std::vector<Arachne::VariableWidthLines> inner_perimeters = inner_wall_tool_paths.getToolPaths();
+                    VariableWidthWalls inner_walls = generate_walls(inner_region, false, inner_loop_number + 1, 0, input_params);
+                    std::vector<Arachne::VariableWidthLines> inner_perimeters = std::move(inner_walls.walls);
+                    append(gaps, std::move(inner_walls.gaps));
 
                     // A wall cut for a bottom surface can reach past it; the fill takes all it leaves.
                     Polygons walls_before_bottom;
@@ -3009,10 +3189,10 @@ void PerimeterGenerator::process_arachne()
                         renumber_inner_walls_by_depth(perimeters.front(), inner_perimeters,
                                                       apply_precise_outer_wall ? ext_perimeter_spacing + perimeter_spacing / 2
                                                                                : (ext_perimeter_spacing + perimeter_spacing) / 2,
-                                                      perimeter_spacing);
+                                                      perimeter_spacing, touch_slack);
 
                     perimeters.insert(perimeters.end(), inner_perimeters.begin(), inner_perimeters.end());
-                    infill_contour = union_ex(top_expolygons, inner_wall_tool_paths.getInnerContour());
+                    infill_contour = union_ex(top_expolygons, inner_walls.inner_contour);
                     if (! bottom_expolygons.empty())
                         infill_contour = union_ex(infill_contour, bottom_expolygons);
                     if (! walls_before_bottom.empty()) {
@@ -3028,16 +3208,70 @@ void PerimeterGenerator::process_arachne()
                     generate_full_perimeters();
                     perimeters     = std::move(full_perimeters);
                     infill_contour = union_ex(full_inner_contour);
+                    gaps           = std::move(full_gaps);
                 }
             }
             //PS
+
+            // ORCA: more Tango inner walls can fill the rooms too small for infill.
+            if (tango && this->object_config->tango_small_areas == TangoSmallAreas::Walls && ! perimeters.empty()) {
+                ExPolygons rooms;
+                if (tango_params.min_infill_area > 0. && this->config->wall_loops > 1 && upper_slices != nullptr && lower_slices != nullptr)
+                    rooms = tango_small_rooms(infill_contour, tango_params);
+                if (! rooms.empty()) {
+                    // Except at the top and bottom of the part, and on top of sparse infill.
+                    const float       depth      = 0.5f * float(ext_perimeter_width + ext_perimeter_spacing) + float(this->config->wall_loops - 1) * float(perimeter_spacing);
+                    const BoundingBox bbox       = get_extents(last).inflated(coord_t(depth) + SCALED_EPSILON);
+                    const Polygons    lower      = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*lower_slices, bbox);
+                    ExPolygons        for_infill = tango_infill_rooms(offset_ex(lower, -depth), tango_params);
+                    append(for_infill, diff_ex(rooms, lower));
+                    append(for_infill, diff_ex(rooms, ClipperUtils::clip_clipper_polygons_with_subject_bbox(*upper_slices, bbox)));
+                    append(for_infill, top_expolygons);
+                    append(for_infill, bottom_expolygons);
+                    rooms.erase(std::remove_if(rooms.begin(), rooms.end(), [&](const ExPolygon &room) {
+                        return ! opening_ex(intersection_ex(ExPolygons{ room }, for_infill), 0.1f * float(ext_perimeter_width)).empty(); }), rooms.end());
+                }
+                if (! rooms.empty()) {
+                    VariableWidthWalls room_walls = generate_walls(to_polygons(rooms), false, 100, 0, input_params);
+                    infill_contour = diff_ex(infill_contour, rooms);
+                    append(gaps, std::move(room_walls.gaps));
+                    append(gaps, union_ex(room_walls.inner_contour));
+                    for (Arachne::VariableWidthLines &walls : room_walls.walls) {
+                        // A short line is not worth the travel move.
+                        walls.erase(std::remove_if(walls.begin(), walls.end(), [&](const Arachne::ExtrusionLine &wall) {
+                            return ! wall.is_closed && wall.getLength() < 3 * perimeter_spacing; }), walls.end());
+                        for (Arachne::ExtrusionLine &wall : walls)
+                            wall.inset_idx += perimeters.size();
+                    }
+                    append(perimeters, std::move(room_walls.walls));
+                }
+            }
+
+            if (tango)
+                shape_inner_corners(perimeters, infill_contour, gaps, last,
+                                    { this->object_config->tango_corner_type, this->object_config->tango_corner_walls == TangoCornerWalls::All, print_config->resolution,
+                                      scaled<double>(this->object_config->tango_corner_infill_depth.get_abs_value(this->perimeter_flow.nozzle_diameter())) },
+                                    tango_params);
+
+            if (tango)
+                straighten_steps(perimeters);
+
+            // ORCA: Tango prints no inner wall shorter than this on its own beside a longer one.
+            const double min_length = tango ? scaled<double>(this->object_config->tango_min_inner_wall_length.get_abs_value(this->perimeter_flow.nozzle_diameter())) : 0.;
+            if (min_length > 0. && ! perimeters.empty()) {
+                if (this->object_config->tango_short_inner_walls == TangoShortWalls::Remove && lower_slices != nullptr && upper_slices != nullptr)
+                    remove_short_inner_walls(perimeters, infill_contour, min_length, perimeter_spacing, *lower_slices, *upper_slices);
+                join_short_walls(perimeters, min_length);
+            }
+            if (tango)
+                join_pinched_walls(perimeters);
 
             loop_number = int(perimeters.size()) - 1;
 
             #ifdef ARACHNE_DEBUG
             {
                 static int iRun = 0;
-                export_perimeters_to_svg(debug_out_path("arachne-perimeters-%d-%d.svg", layer_id, iRun++), to_polygons(last), perimeters, union_ex(wallToolPaths.getInnerContour()));
+                export_perimeters_to_svg(debug_out_path("arachne-perimeters-%d-%d.svg", layer_id, iRun++), to_polygons(last), perimeters, infill_contour);
             }
     #endif
 
@@ -3096,6 +3330,12 @@ void PerimeterGenerator::process_arachne()
             Point             current_position = all_extrusions.empty() ? Point::Zero() : all_extrusions.front()->junctions.front().p; // Some starting position.
             std::vector<PerimeterGeneratorArachneExtrusion> ordered_extrusions;         // To store our result in. At the end we'll std::swap.
             ordered_extrusions.reserve(all_extrusions.size());
+            // ORCA: An open Tango wall starts at its nearer end.
+            const auto starts_at_back = [tango, &current_position](const Arachne::ExtrusionLine &wall) {
+                return tango && ! wall.is_closed && ! wall.junctions.empty() &&
+                       (wall.junctions.back().p - current_position).cast<double>().squaredNorm() <
+                       (wall.junctions.front().p - current_position).cast<double>().squaredNorm();
+            };
 
             while (ordered_extrusions.size() < all_extrusions.size()) {
                 size_t best_candidate = 0;
@@ -3124,7 +3364,7 @@ void PerimeterGenerator::process_arachne()
                         continue;
                     }
 
-                    const Point candidate_position = path->junctions.front().p;
+                    const Point candidate_position = starts_at_back(*path) ? path->junctions.back().p : path->junctions.front().p;
                     double      distance_sqr = (current_position - candidate_position).cast<double>().norm();
                     if (distance_sqr < best_distance_sqr) { // Closer than the best candidate so far.
                         if (path->is_closed || (!path->is_closed && best_distance_sqr != std::numeric_limits<double>::max()) || (!path->is_closed && !is_best_closed)) {
@@ -3136,6 +3376,8 @@ void PerimeterGenerator::process_arachne()
                 }
 
                 auto& best_path = all_extrusions[best_candidate];
+                if (starts_at_back(*best_path))
+                    std::reverse(best_path->junctions.begin(), best_path->junctions.end());
                 ordered_extrusions.push_back({ best_path, best_path->is_contour() });
                 processed[best_candidate] = true;
                 for (size_t unlocked_idx : blocking[best_candidate])
@@ -3179,7 +3421,7 @@ void PerimeterGenerator::process_arachne()
                 
                     // Re-order extrusions based on distance
                     // Alorithm will aggresively optimise for the appearance of the outermost perimeter
-                    ordered_extrusions = reorderPerimetersByProximity(ordered_extrusions,threshold_external,threshold_internal );
+                    ordered_extrusions = reorderPerimetersByProximity(ordered_extrusions,threshold_external, threshold_internal, touch_slack);
                     reordered_extrusions = ordered_extrusions; // copy them into the reordered extrusions vector to allow for IOI operations to be performed below without altering the base ordered extrusions list.
                 
                     // Now start the sandwich mode wall re-ordering using the reordered_extrusions as the basis
@@ -3266,6 +3508,7 @@ void PerimeterGenerator::process_arachne()
 
             const coord_t spacing = (perimeters.size() == 1) ? ext_perimeter_spacing2 : perimeter_spacing;
 
+            const ExPolygons unwalled = infill_contour;
             if (offset_ex(infill_contour, -float(spacing / 2.)).empty())
                 infill_contour.clear(); // Infill region is too small, so let's filter it out.
 
@@ -3294,7 +3537,19 @@ void PerimeterGenerator::process_arachne()
                 ex.simplify_p(m_scaled_resolution, &pp);
             ExPolygons not_filled_exp = union_ex(pp);
             // collapse too narrow infill areas
-            const auto    min_perimeter_infill_spacing = coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE));
+            coord_t       min_perimeter_infill_spacing = coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE));
+            const bool    fill_gaps = has_gap_fill && ! perimeters.empty();
+            // ORCA: sparse infill may leave a strip that one line can close empty. Top and bottom surfaces have a limit of their own.
+            ExPolygons    surface_strips;
+            coord_t       min_surface_infill_spacing = min_perimeter_infill_spacing;
+            if (fill_gaps) {
+                min_surface_infill_spacing   = std::max(min_perimeter_infill_spacing,
+                                                        max_tango_gap_fill_spacing(this->object_config->tango_max_surface_gap_fill_width, gap_fill_flow));
+                min_perimeter_infill_spacing = std::max(min_perimeter_infill_spacing, max_gap_fill);
+                surface_strips = strips_on_surfaces(*this, not_filled_exp, std::min(min_perimeter_infill_spacing, min_surface_infill_spacing),
+                                                    std::max(min_perimeter_infill_spacing, min_surface_infill_spacing));
+            }
+            const bool    strips_get_infill = min_surface_infill_spacing < min_perimeter_infill_spacing;
 
             ExPolygons infill_exp = offset2_ex(
                 not_filled_exp,
@@ -3306,6 +3561,9 @@ void PerimeterGenerator::process_arachne()
             }
             if (!bottom_expolygons.empty())
                 infill_exp = union_ex(infill_exp, offset_ex(bottom_expolygons, double(top_inset)));
+            if (! surface_strips.empty())
+                infill_exp = strips_get_infill ? union_ex(infill_exp, offset_ex(surface_strips, float(top_inset))) :
+                                                 diff_ex(infill_exp, offset_ex(surface_strips, float(inset)));
             result.infill = std::move(infill_exp);
 
             // BBS: get the no-overlap infill expolygons
@@ -3319,7 +3577,32 @@ void PerimeterGenerator::process_arachne()
                     polyWithoutOverlap = union_ex(polyWithoutOverlap, top_expolygons);
                 if (!bottom_expolygons.empty())
                     polyWithoutOverlap = union_ex(polyWithoutOverlap, bottom_expolygons);
+                if (! surface_strips.empty())
+                    polyWithoutOverlap = strips_get_infill ? union_ex(polyWithoutOverlap, surface_strips) : diff_ex(polyWithoutOverlap, surface_strips);
                 result.no_overlap = std::move(polyWithoutOverlap);
+            }
+
+            // ORCA: Tango leaves to gap fill what no wall may be wide enough to close.
+            if (fill_gaps) {
+                // Gap fill keeps to the width limits of the walls.
+                const coord_t                 spacing = gap_fill_flow.scaled_spacing();
+                const TangoWallsParams::Width limits  = { spacing, (inner_gap_fill ? tango_params.inner : tango_params.outer).min,
+                                                          2 * spacing };
+                ThickPolylines                gap_lines;
+                const auto                    fill    = [&result, &gap_lines](const ExPolygons &areas, const TangoWallsParams::Width &widths, bool even) {
+                    for (const ExPolygon &gap : opening_ex(diff_ex(areas, result.no_overlap, ApplySafetyOffset::Yes), 0.5f * float(widths.min)))
+                        append(gap_lines, tango_gap_lines(gap, widths, even));
+                };
+                if (tango_params.outer_wall_width == TangoOuterWallWidth::Fixed) {
+                    // The outer walls do not close thin slits between them, so these get lines as thin as with Classic.
+                    fill(gaps, { spacing, coord_t(0.2 * (1. - INSET_OVERLAP_TOLERANCE) * gap_fill_flow.scaled_width()), 2 * spacing }, true);
+                    gaps = unwalled;
+                } else
+                    append(gaps, unwalled);
+                fill(gaps, limits, false);
+                gap_lines.erase(std::remove_if(gap_lines.begin(), gap_lines.end(), [this](const ThickPolyline &line) {
+                    return line.length() < scale_(config->filter_out_gap_fill.value); }), gap_lines.end());
+                variable_width(gap_lines, erGapFill, this->solid_infill_flow, result.gap_fill.entities);
             }
       }
     });
@@ -3331,6 +3614,8 @@ void PerimeterGenerator::process_arachne()
         this->fill_surfaces->append(result.infill, stInternal);
         apply_extra_perimeters(result.infill, all_surfaces[surface_idx].expolygon);
         append(*this->fill_no_overlap, std::move(result.no_overlap));
+        if (! result.gap_fill.empty())
+            this->gap_fill->append(std::move(result.gap_fill.entities));
     }
 }
 
@@ -3345,16 +3630,18 @@ bool PerimeterGeneratorLoop::is_internal_contour() const
     return true;
 }
 
-// ORCA: Arachne drops features below min_feature_size, classic builds nothing thinner than a third of the
-// nozzle. Both describe the layer below, a union of regions sharing neither nozzle nor generator, so every
+// ORCA: Arachne and Tango drop features below a size of their own, classic builds nothing thinner than a third of the
+// nozzle. All describe the layer below, a union of regions sharing neither nozzle nor generator, so every
 // ambiguity resolves low: it may keep a sliver that was never printed, but it never drops one that was.
 ExPolygons PerimeterGenerator::printable_slices(const ExPolygons &slices) const
 {
-    double min_width = *std::min_element(print_config->nozzle_diameter.values.begin(),
-                                         print_config->nozzle_diameter.values.end()) / 3.;
-    if (object_config->wall_generator.value == PerimeterGeneratorType::Arachne) {
-        const double min_feature_size = Arachne::make_paths_params(layer_id, *object_config, *print_config).min_feature_size;
-        // Spiral vase can put a classic layer under an Arachne one, so there both limits apply.
+    const double min_nozzle = *std::min_element(print_config->nozzle_diameter.values.begin(), print_config->nozzle_diameter.values.end());
+    double       min_width  = min_nozzle / 3.;
+    if (has_variable_width_walls(object_config->wall_generator.value)) {
+        const double min_feature_size = object_config->wall_generator.value == PerimeterGeneratorType::Tango ?
+                                            object_config->tango_min_feature_size.get_abs_value(min_nozzle) :
+                                            Arachne::make_paths_params(layer_id, *object_config, *print_config).min_feature_size;
+        // Spiral vase can put a classic layer under one of these, so there both limits apply.
         min_width = print_config->spiral_mode ? std::min(min_width, min_feature_size) : min_feature_size;
     }
     return min_width > EPSILON ? opening_ex(slices, float(scale_(min_width / 2.))) : slices;

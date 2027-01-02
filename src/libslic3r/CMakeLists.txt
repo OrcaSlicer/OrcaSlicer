@@ -552,6 +552,8 @@ set(lisbslic3r_sources
     SurfaceMesh.hpp
     SVG.cpp
     SVG.hpp
+    TangoWalls.cpp
+    TangoWalls.hpp
     Technologies.hpp
     Tesselate.cpp
     Tesselate.hpp

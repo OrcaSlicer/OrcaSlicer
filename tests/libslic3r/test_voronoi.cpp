@@ -2071,6 +2071,28 @@ TEST_CASE("Voronoi missing vertex 3", "[VoronoiMissingVertex3]")
 //    REQUIRE(!has_missing_voronoi_vertices(poly, vd));
 }
 
+TEST_CASE("A Voronoi diagram built again does not keep the one before", "[Voronoi]")
+{
+    const Polygon square{ { 0, 0 }, { 10000000, 0 }, { 10000000, 10000000 }, { 0, 10000000 } };
+    // The triangles have no valid diagram, since they run clockwise. The attempts to repair it leave a copy that is used in its place.
+    const Polygon small{ { 0, -16000000 }, { 0, -15800000 }, { 1000000, -16000000 } };
+    const Polygon large{ { 1000000, -13000000 }, { 1000000, -15000000 }, { -1000000, -15000000 } };
+    const bool    valid = GENERATE(true, false);
+
+    VD    fresh, reused;
+    Lines lines = to_lines(valid ? Polygons{ square } : Polygons{ small, large });
+    reused.construct_voronoi(lines.begin(), lines.end());
+    REQUIRE(reused.is_valid() == valid);
+    lines = to_lines(square);
+    REQUIRE_NOTHROW(reused.construct_voronoi(lines.begin(), lines.end()));
+    fresh.construct_voronoi(lines.begin(), lines.end());
+
+    CHECK(reused.is_valid());
+    CHECK(reused.num_cells() == fresh.num_cells());
+    CHECK(reused.num_edges() == fresh.num_edges());
+    CHECK(reused.num_vertices() == fresh.num_vertices());
+}
+
 // In this case, the Voronoi vertex (146873, -146873) is included twice.
 // Also, near to those duplicate Voronoi vertices is another Voronoi vertex (146872, -146872).
 // Rotating the polygon will help solve this problem, but then there arise three very close Voronoi vertices.

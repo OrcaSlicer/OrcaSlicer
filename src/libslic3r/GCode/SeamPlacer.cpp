@@ -573,7 +573,7 @@ bool precise_seam_modifier_near(const GlobalModelInfo &global_model_info, const 
 }
 
 // Layers where Precise Seam measures how deep the centerline lies below the model surface instead of taking half
-// the line width: the first layers with elephant foot compensation and every layer of Arachne perimeters.
+// the line width: the first layers with elephant foot compensation and every layer of Arachne or Tango perimeters.
 struct LayerShiftMeasurement {
   std::unique_ptr<AABBTreeLines::LinesDistancer<Line>> outline; // Set on a measured layer with modifier regions.
   double elephant_foot = 0.; // Compensation of this layer, mm.
@@ -598,7 +598,7 @@ LayerShiftMeasurement layer_shift_measurement(const PrintObject *po, size_t laye
   if (config.raft_layers.value == 0 && config.elefant_foot_compensation.value > 0. && int(layer_idx) < foot_layers)
     measurement.elephant_foot = config.elefant_foot_compensation.value * (1. - double(layer_idx) / double(foot_layers));
   // As LayerRegion::make_perimeters() chooses the generator.
-  measurement.arachne = config.wall_generator.value == PerimeterGeneratorType::Arachne && !po->print()->config().spiral_mode.value;
+  measurement.arachne = has_variable_width_walls(config.wall_generator.value) && !po->print()->config().spiral_mode.value;
   // Without a modifier region on the layer no loop is processed.
   if (!precise_seam_modifier_near(global_model_info, layer))
     return measurement;

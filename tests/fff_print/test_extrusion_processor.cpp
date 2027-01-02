@@ -2152,7 +2152,7 @@ TEST_CASE("Overhang metadata measures walls against the layer directly below", "
 TEST_CASE("Overhang metadata leaves printer commands unchanged", "[ExtrusionProcessor][Overhang][Regression]")
 {
     const bool overhang_speed = GENERATE(false, true);
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const std::string without_metadata = overhang_metadata_gcode(wall_generator, shallow_slowed_top_offset, overhang_speed, false);
     const std::string with_metadata = overhang_metadata_gcode(wall_generator, shallow_slowed_top_offset, overhang_speed, true);
     // Orca: Ensure the enabled case really exercises variable-speed output on this branch.
@@ -2171,7 +2171,7 @@ TEST_CASE("Overhang metadata leaves printer commands unchanged", "[ExtrusionProc
 // including speeds: metadata prepares its own estimators for every layer.
 TEST_CASE("Overhang metadata preserves printer commands across height modifier transitions", "[ExtrusionProcessor][Overhang][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const bool initial_slowdown = GENERATE(false, true);
     CAPTURE(wall_generator, initial_slowdown);
     std::vector<std::string> baseline_commands;
@@ -2437,7 +2437,7 @@ TEST_CASE("Overhang metadata follows spiral and scarf linear extrusions", "[Extr
 TEST_CASE("Fitted cylindrical walls keep zero overhang on identical layers", "[ExtrusionProcessor][Overhang][ArcFitting][Regression]")
 {
     const bool arc_fitting = GENERATE(false, true);
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(arc_fitting, wall_generator);
     DynamicPrintConfig config = overhang_metadata_config(wall_generator, false, true);
     config.set_deserialize_strict({{"enable_arc_fitting", arc_fitting ? "1" : "0"}, {"resolution", "0.012"},
@@ -2606,7 +2606,7 @@ TEST_CASE("Object layers directly over a raft exclude overhang estimates", "[Ext
 // interior of the same 45-degree span consistently.
 TEST_CASE("Caged external overhangs are slowed along their span", "[ExtrusionProcessor][Regression]")
 {
-    const char* wall_generator = GENERATE("classic", "arachne");
+    const char* wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<double> feed_rates = caged_slope_feed_rates(caged_overhang_gcode(wall_generator));
@@ -2626,7 +2626,7 @@ TEST_CASE("Caged external overhangs are slowed along their span", "[ExtrusionPro
 // speed it was configured with.
 TEST_CASE("Supported vertical walls keep their normal speed", "[ExtrusionProcessor][Regression]")
 {
-    const char* wall_generator = GENERATE("classic", "arachne");
+    const char* wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<double> feed_rates = back_wall_feed_rates(caged_overhang_gcode(wall_generator));
@@ -2642,7 +2642,7 @@ TEST_CASE("Supported vertical walls keep their normal speed", "[ExtrusionProcess
 TEST_CASE("Overhang preview metadata is optional and independent of overhang speed",
           "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     constexpr double ten_percent_top_offset = 0.1 * shallow_wall_width / shallow_layer_height;
@@ -2700,7 +2700,7 @@ TEST_CASE("Overhang metadata leaves moves that extrude nothing unmarked", "[Extr
 
 TEST_CASE("Mild overhang speed is interpolated from the supported wall speed", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     const std::string gcode = shallow_overhang_gcode(wall_generator, shallow_overhang_speed);
@@ -2724,7 +2724,7 @@ TEST_CASE("Mild overhang speed is interpolated from the supported wall speed", "
 
 TEST_CASE("Mild overhang speed is reached at ten percent unsupported", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     constexpr double ten_percent_top_offset = 0.1 * shallow_wall_width / shallow_layer_height;
@@ -2779,7 +2779,7 @@ TEST_CASE("Mild overhang speed is interpolated from where overhangs exceed the r
 // speed along walls that are supported.
 TEST_CASE("Mild overhang speed leaves vertical curved walls at the wall speed", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const bool  speedup        = GENERATE(false, true);
     INFO("wall generator: " << wall_generator << ", speed-up: " << speedup);
 
@@ -2871,7 +2871,7 @@ TEST_CASE("The contour error leaves the slowdown for curled perimeters alone", "
 
 TEST_CASE("Overhang control points above the wall speed speed up that band", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const char *setting = GENERATE("80", "120", "200%");
     const double unsupported = GENERATE(0.05, 0.1);
     const double requested = std::string(setting) == "80" ? 80. : 120.;
@@ -2903,7 +2903,7 @@ TEST_CASE("Overhang control points above the wall speed speed up that band", "[E
 // are allowed, such a speed still prints at the wall speed.
 TEST_CASE("Overhang speeds above the wall speed print at the wall speed unless speed-ups are allowed", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const auto [key, unsupported] = GENERATE(table<const char *, double>({
         {"overhang_0_4_speed", 0.05},  // between 0% and the 10% control point
         {"overhang_1_4_speed", 0.175}, // between the 10% and 25% control points
@@ -2936,7 +2936,7 @@ TEST_CASE("Overhang speeds above the wall speed print at the wall speed unless s
 // below 10% unsupported.
 TEST_CASE("Overhang speed-ups preserve small perimeter limits at other control points", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const double mild_speed = GENERATE(30., 120.);
     const double unsupported = GENERATE(0.05, 0.1, 0.25, 0.375, 0.5);
     CAPTURE(wall_generator, mild_speed, unsupported);
@@ -3422,7 +3422,7 @@ TEST_CASE("Allowed overhang speed-ups leave scarf seams at the scarf joint speed
 // Orca: A speed-up request beyond the volumetric flow limit prints at the limit, not the request.
 TEST_CASE("Overhang speed-up requests are capped to the volumetric flow limit", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     constexpr double ten_percent_top_offset = 0.1 * shallow_wall_width / shallow_layer_height;
@@ -3442,7 +3442,7 @@ TEST_CASE("Overhang speed-up requests are capped to the volumetric flow limit", 
 
 TEST_CASE("Disabled mild overhang speed preserves the wall speed", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<double> feed_rates = shallow_face_feed_rates(shallow_overhang_gcode(wall_generator, 0.), true);
@@ -3454,7 +3454,7 @@ TEST_CASE("Disabled mild overhang speed preserves the wall speed", "[ExtrusionPr
 
 TEST_CASE("Mild overhang interpolation respects resonance-adjusted wall speeds", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     const bool curled = GENERATE(false, true);
     const double reference_speed = GENERATE(80., 100.);
     const char *mild_setting = GENERATE("0", "30", "30%");
@@ -3497,7 +3497,7 @@ TEST_CASE("Mild overhang interpolation respects resonance-adjusted wall speeds",
 // both does not speed the wall up.
 TEST_CASE("Walls raised by resonance avoidance are not sped up", "[ExtrusionProcessor][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
     DynamicPrintConfig config = shallow_overhang_config(wall_generator, 150.);
     config.set_deserialize_strict({
@@ -3525,7 +3525,7 @@ TEST_CASE("Walls raised by resonance avoidance are not sped up", "[ExtrusionProc
 // slowed these fully supported ends along with the rest.
 TEST_CASE("Wall sections beside a caged overhang keep their normal speed", "[ExtrusionProcessor][Regression]")
 {
-    const char* wall_generator = GENERATE("classic", "arachne");
+    const char* wall_generator = GENERATE("classic", "arachne", "tango");
     INFO("wall generator: " << wall_generator);
 
     const std::vector<double> feed_rates = cage_shoulder_feed_rates(caged_overhang_gcode(wall_generator));
@@ -4394,7 +4394,7 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
 }
 
 TEST_CASE("Benchmark caged overhang interior sampling", "[ExtrusionProcessor][!benchmark]"){
-    const char* wall_generator = GENERATE("classic", "arachne");
+    const char* wall_generator = GENERATE("classic", "arachne", "tango");
 
     BENCHMARK(wall_generator)
     {

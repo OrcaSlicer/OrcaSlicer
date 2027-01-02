@@ -534,8 +534,71 @@ enum class PerimeterGeneratorType
     Classic,
     // Perimeter generator with variable extrusion width based on the paper
     // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling" ported from Cura.
-    Arachne
+    Arachne,
+    // Clipper offsets as in Classic, with the extrusion width fitted to the space the walls have. See docs/HLSD/tango-walls.md.
+    Tango
 };
+
+// What becomes of the space between the innermost Tango walls where all of them fit.
+enum class TangoNarrowSpaces
+{
+    Walls,
+    Infill
+};
+
+// How many inner Tango walls fill a part that is too thin for all of them.
+enum class TangoWallCount
+{
+    // As few as the maximum line width allows.
+    Fewest,
+    // The count that keeps them closest to their line width.
+    Balanced,
+    // As many as the minimum line width allows.
+    Most
+};
+
+// How Tango walls turn around an inner corner.
+enum class TangoCornerType
+{
+    Sharp,
+    Round,
+    Chamfer,
+    // The fastest of them where there is infill behind the walls, and sharp elsewhere.
+    Auto
+};
+
+enum class TangoCornerWalls
+{
+    Inner,
+    All
+};
+
+// What fills the areas inside the Tango walls that are too small for sparse infill.
+enum class TangoSmallAreas
+{
+    Infill,
+    Walls
+};
+
+// How much the width of outer Tango walls may change in parts with room for two of them.
+enum class TangoOuterWallWidth
+{
+    Adaptive,
+    // The same past short changes of the thickness.
+    Steady,
+    // Always nominal.
+    Fixed
+};
+
+// What happens to the inner Tango walls that are too short to print on their own.
+enum class TangoShortWalls
+{
+    // A longer wall beside them runs around them on its way.
+    Combine,
+    Remove
+};
+
+inline bool has_variable_width_walls(PerimeterGeneratorType type) { return type != PerimeterGeneratorType::Classic; }
 
 enum class ToolChangeOrderingType
 {
@@ -942,6 +1005,13 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PrintHostType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(AuthorizationType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerWallType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PerimeterGeneratorType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoNarrowSpaces)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoSmallAreas)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoShortWalls)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoOuterWallWidth)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoWallCount)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TangoCornerWalls)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ToolChangeOrderingType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(PowerLossRecoveryMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(ArcFittingMode)
@@ -1540,6 +1610,20 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,            min_bead_width))
 
     // Orca
+    ((ConfigOptionPercent,            tango_min_line_width))
+    ((ConfigOptionPercent,            tango_max_line_width))
+    ((ConfigOptionPercent,            tango_min_feature_size))
+    ((ConfigOptionEnum<TangoNarrowSpaces>, tango_fill_narrow_spaces))
+    ((ConfigOptionPercent,            tango_max_gap_fill_width))
+    ((ConfigOptionPercent,            tango_max_surface_gap_fill_width))
+    ((ConfigOptionEnum<TangoSmallAreas>, tango_small_areas))
+    ((ConfigOptionEnum<TangoWallCount>, tango_wall_count_preference))
+    ((ConfigOptionFloatOrPercent,     tango_min_inner_wall_length))
+    ((ConfigOptionEnum<TangoShortWalls>, tango_short_inner_walls))
+    ((ConfigOptionEnum<TangoCornerType>, tango_corner_type))
+    ((ConfigOptionEnum<TangoCornerWalls>, tango_corner_walls))
+    ((ConfigOptionPercent,            tango_corner_infill_depth))
+    ((ConfigOptionEnum<TangoOuterWallWidth>, tango_outer_wall_width))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionBool,               wall_sharp_inner_corners))

@@ -609,11 +609,12 @@ Polygons top_level_islands(const Slic3r::Polygons &polygons);
 // Top level expolygons of the even-odd union, the ones nested in their holes go to `nested`.
 ExPolygons top_level_expolygons(const ExPolygons &expolygons, ExPolygons *nested = nullptr);
 
-Points mittered_offset_path_scaled(const Points &contour, const std::vector<float> &deltas, double miter_limit);
+// next_deltas: the deltas of the edges leaving the points, where they differ from those of the edges arriving there.
+Points mittered_offset_path_scaled(const Points &contour, const std::vector<float> &deltas, double miter_limit, const std::vector<float> *next_deltas = nullptr);
 Polygons  variable_offset_inner(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit = 2.);
 Polygons  variable_offset_outer(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit = 2.);
-ExPolygons variable_offset_outer_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit = 2.);
-ExPolygons variable_offset_inner_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit = 2.);
+ExPolygons variable_offset_outer_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit = 2., const std::vector<std::vector<float>> *next_deltas = nullptr);
+ExPolygons variable_offset_inner_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit = 2., const std::vector<std::vector<float>> *next_deltas = nullptr);
 
 Pointfs make_counter_clockwise(const Pointfs& pointfs);
 

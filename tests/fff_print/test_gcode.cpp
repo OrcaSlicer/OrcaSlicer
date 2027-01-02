@@ -599,7 +599,7 @@ TEST_CASE("Retract after outer wall retracts on a layer change that follows the 
 
 TEST_CASE("Retract after outer wall tells walls apart by wall index on a full overhang", "[GCode]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
     // A 10 mm plate on a 2 mm pillar: the plate's first layer prints all three walls in mid air, so every
     // path there has the overhang role. Only the outer wall may skip the 5 mm threshold.

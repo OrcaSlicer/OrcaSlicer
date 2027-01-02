@@ -1543,6 +1543,8 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "min_width_top_surface"
             || opt_key == "only_one_wall_first_layer"
             || opt_key == "only_one_wall_bottom"
+            // The walls depend on where the top surfaces are.
+            || opt_key == "interface_shells"
             || opt_key == "extra_perimeters_on_overhangs"
             || opt_key == "detect_overhang_wall"
             || opt_key == "initial_layer_line_width"
@@ -1715,8 +1717,7 @@ bool PrintObject::invalidate_state_by_config_options(
             }
 #endif
         } else if (
-               opt_key == "interface_shells"
-            || opt_key == "infill_multiline"
+               opt_key == "infill_multiline"
             || opt_key == "infill_combination"
             || opt_key == "infill_combination_max_layer_height"
             || opt_key == "bottom_shell_thickness"
@@ -1726,7 +1727,6 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_expansion"
             || opt_key == "bottom_surface_expansion_margin"
             || opt_key == "bottom_surface_expansion_direction"
-            || opt_key == "minimum_sparse_infill_area"
             || opt_key == "sparse_infill_filament_id"
             || opt_key == "internal_solid_filament_id"
             || opt_key == "top_surface_filament_id"
@@ -1800,6 +1800,11 @@ bool PrintObject::invalidate_state_by_config_options(
                    || opt_key == "infill_lock_depth"
                    || opt_key == "skin_infill_depth") {
             steps.emplace_back(posPrepareInfill);
+        } else if (opt_key == "minimum_sparse_infill_area") {
+            // Orca: Tango walls close the areas that it makes solid.
+            if (m_config.wall_generator == PerimeterGeneratorType::Tango)
+                steps.emplace_back(posPerimeters);
+            steps.emplace_back(posPrepareInfill);
         } else if (opt_key == "sparse_infill_density") {
             // One likely wants to reslice only when switching between zero infill to simulate boolean difference (subtracting volumes),
             // normal infill and 100% (solid) infill.
@@ -1863,6 +1868,20 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSupportMaterial);
         } else if (
                 opt_key == "wall_generator"
+            || opt_key == "tango_min_line_width"
+            || opt_key == "tango_max_line_width"
+            || opt_key == "tango_fill_narrow_spaces"
+            || opt_key == "tango_max_gap_fill_width"
+            || opt_key == "tango_max_surface_gap_fill_width"
+            || opt_key == "tango_small_areas"
+            || opt_key == "tango_wall_count_preference"
+            || opt_key == "tango_min_inner_wall_length"
+            || opt_key == "tango_short_inner_walls"
+            || opt_key == "tango_corner_type"
+            || opt_key == "tango_corner_walls"
+            || opt_key == "tango_corner_infill_depth"
+            || opt_key == "tango_min_feature_size"
+            || opt_key == "tango_outer_wall_width"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"

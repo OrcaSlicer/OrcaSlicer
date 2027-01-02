@@ -57,6 +57,28 @@ TriangleMesh step_with_ledge()
     return m;
 }
 
+// The Tango limits the tests are measured against, unless they set their own.
+void set_tango_limits(DynamicPrintConfig &config)
+{
+    config.set_deserialize_strict({
+        { "tango_min_line_width",        "75%" },
+        { "tango_max_line_width",        "160%" },
+        { "tango_fill_narrow_spaces",           "with_walls" },
+        { "tango_max_gap_fill_width",    "160%" },
+        { "tango_max_surface_gap_fill_width", "0%" },
+        { "tango_small_areas",           "solid_infill" },
+        { "tango_wall_count_preference", "fewest" },
+        { "tango_min_inner_wall_length", "2000%" },
+        { "tango_short_inner_walls",     "combine" },
+        { "tango_corner_type",           "sharp" },
+        { "tango_corner_walls",          "inner_walls" },
+        { "tango_corner_infill_depth",   "600%" },
+        { "tango_min_feature_size",      "33%" },
+        { "tango_outer_wall_width",      "steady" },
+        { "initial_layer_min_bead_width", "85%" },
+    });
+}
+
 // Every setting the assertions depend on, so none of them rests on a default.
 DynamicPrintConfig base_config(const char *wall_generator)
 {
@@ -76,6 +98,7 @@ DynamicPrintConfig base_config(const char *wall_generator)
         // Do not let the one-wall threshold discard the 3mm ledge before the feature sees it.
         { "min_width_top_surface",      0.0 },
     });
+    set_tango_limits(config);
     return config;
 }
 
@@ -513,7 +536,7 @@ TEST_CASE("Generating the walls again leaves the no-overlap fill area of a fresh
 // equality checks above it would hold for an unrelated reason.
 TEST_CASE("Top surface expansion only acts where there is a top fill", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](int top_shell_layers, const char *top_surface_density, double expansion) {
@@ -558,7 +581,7 @@ TEST_CASE("Top surface expansion only acts where there is a top fill", "[Perimet
 // perimeters - is itself switched off for want of a top surface to act on.
 TEST_CASE("Top surface density does not affect a slice without a top shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](const char *top_surface_density) {
@@ -588,7 +611,7 @@ TEST_CASE("Top surface density does not affect a slice without a top shell", "[P
 // top boundary - putting that layer back between the plain and the one-wall slice.
 TEST_CASE("Only one wall on top surfaces drops inner walls only where a top fill replaces them", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto ledge_perimeters_for = [wall_generator](bool only_one_wall_top, const char *top_surface_density, double expansion) {
@@ -624,7 +647,7 @@ TEST_CASE("Only one wall on top surfaces drops inner walls only where a top fill
 // state so a profile that left it enabled cannot act behind a hidden checkbox.
 TEST_CASE("Only one wall on the first layer needs a bottom shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto first_layer_perimeters_for = [wall_generator](bool only_one_wall_first_layer, int bottom_shell_layers) {
@@ -820,7 +843,7 @@ double inner_walls_inside(const Layer &layer, const ExPolygons &area)
 // walls, and the first layer is left to only_one_wall_first_layer.
 TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom surface", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     struct Result {
@@ -860,7 +883,7 @@ TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom 
 // Zero bottom shell layers retype the bottom surfaces as internal, so the option has nothing to act on.
 TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto shelf_perimeters_for = [wall_generator](bool only_one_wall_bottom) {
@@ -884,7 +907,7 @@ TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]
 // for a 45 degree slope at 0.2mm layers, narrower than the one wall threshold, so the slope keeps its walls.
 TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging slope", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](bool only_one_wall_bottom) {
@@ -937,7 +960,7 @@ double uncovered_area(const Layer &layer, const ExPolygons &area)
 // they leave: no part of the wall's top is left without an extrusion.
 TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the walls", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1084,7 +1107,7 @@ TEST_CASE("Bottom surface expansion leaves the steps of an overhanging slope alo
 // the perimeter generator has to give them up rather than print the fill over them.
 TEST_CASE("Only one wall on top surfaces keeps the top fill off inner walls that cross it between their vertices", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1133,7 +1156,7 @@ TEST_CASE("Only one wall on top surfaces keeps the Arachne inner walls under the
 // whole outer wall gives that wall no other crossing to be caught by.
 TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall beside the outer wall", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1189,7 +1212,7 @@ DynamicPrintConfig rerouted_walls_config(const char *wall_generator)
 // The strokes are too narrow for inner walls, so the top fill runs on under the letter.
 TEST_CASE("Only one wall on top surfaces leaves no inner walls round lettering", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1548,7 +1571,7 @@ std::string layer_gcode(const std::string &gcode, double print_z)
 // the outer wall first sequence would otherwise put it down before any of them.
 TEST_CASE("Unsupported wall loops are extruded after the walls that anchor them", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto slice_cone = [wall_generator](bool unsupported_wall_last, Print &print) {
@@ -1587,7 +1610,7 @@ TEST_CASE("Unsupported wall loops are extruded after the walls that anchor them"
 // bridges anchor on it instead.
 TEST_CASE("A wall loop out of reach of the layer below waits for the infill", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1623,7 +1646,7 @@ TEST_CASE("A wall loop out of reach of the layer below waits for the infill", "[
 // perimeters, then infill, then the perimeters that were waiting for it.
 TEST_CASE("Loops waiting for the infill are extruded after it", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     auto ceiling_roles = [wall_generator](bool unsupported_wall_last) {
@@ -1774,7 +1797,7 @@ double overhang_length_at(const Print &print, double print_z)
 // without which the first check would hold for want of any sensitivity to the rib.
 TEST_CASE("A lower layer sliver too thin to print does not support the wall above it", "[Perimeters]")
 {
-    const char *wall_generator   = GENERATE("classic", "arachne");
+    const char *wall_generator   = GENERATE("classic", "arachne", "tango");
     const bool  detect_thin_wall = GENERATE(true, false);
     CAPTURE(wall_generator, detect_thin_wall);
 
@@ -1796,6 +1819,23 @@ TEST_CASE("A lower layer sliver too thin to print does not support the wall abov
     CHECK_THAT(unprintable, Catch::Matchers::WithinAbs(no_rib, scale_(1.)));
     // A rib that does get printed takes the 20mm outer wall running along it out of the overhangs.
     CHECK(printable < no_rib - scale_(15.));
+}
+
+TEST_CASE("A rib holds up a wall if it is over the minimum feature size of Tango", "[Perimeters]")
+{
+    // The rib is 0.11mm wide. Of a 0.4mm nozzle, 33% is 0.132mm and 20% is 0.08mm.
+    const auto [min_size, printed] = GENERATE(table<const char*, bool>({ { "33%", false }, { "20%", true } }));
+    CAPTURE(min_size);
+    DynamicPrintConfig config = printable_rib_config("tango", false);
+    config.set_deserialize_strict({ { "tango_min_feature_size", min_size } });
+    const auto overhang_for = [&config](double rib_width) {
+        Print print;
+        Model model;
+        slab_over_rib(print, model, rib_width, config);
+        print.process();
+        return overhang_length_at(print, slab_first_layer_z);
+    };
+    CHECK((overhang_for(0.11) < overhang_for(0.) - scale_(15.)) == printed);
 }
 
 namespace {
@@ -1852,7 +1892,7 @@ double mid_span_wall_spread(const Print &print, double print_z)
 // first layer (print_z 5.2) crosses the span unsupported; the layers above it rest on the deck.
 TEST_CASE("Fuzzy skin leaves the walls of a bridge smooth", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1872,7 +1912,7 @@ TEST_CASE("Fuzzy skin leaves the walls of a bridge smooth", "[Perimeters]")
 // printed on it; the layers above rest on the floating block.
 TEST_CASE("Fuzzy skin leaves the walls over an empty layer smooth", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     TriangleMesh mesh     = make_cube(20., 20., 3.);
@@ -2059,6 +2099,7 @@ DynamicPrintConfig tube_config(const char *wall_generator, int wall_loops)
         { "overhang_reverse",           false },
         { "overhang_reverse_threshold", "0%" },
     });
+    set_tango_limits(config);
     return config;
 }
 
@@ -2168,7 +2209,8 @@ std::string wall_order(const std::vector<TubeLoop> &loops)
 
 // Each side of a tube wall prints its walls in the order the wall sequence asks for, from two walls a side up to
 // four. The inner wall Arachne lays in the middle of a wall too narrow for a pair of them is an inner wall of both
-// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there.
+// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there. Tango walls come in
+// pairs, narrow enough to fill it.
 TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order", "[Perimeters]")
 {
     struct TubeWall {
@@ -2177,10 +2219,11 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
         // Walls a side, a shared inner wall included.
         int    arachne_walls;
         int    classic_walls;
+        int    tango_walls;
     };
     const TubeWall tube = GENERATE(values<TubeWall>({
-        { 1.5, 3, 2, 1 }, { 2.0, 2, 2, 2 }, { 2.5, 3, 3, 2 }, { 3.0, 3, 3, 3 }, { 4.0, 4, 4, 4 } }));
-    const char       *wall_generator = GENERATE("classic", "arachne");
+        { 1.5, 3, 2, 1, 2 }, { 2.0, 2, 2, 2, 2 }, { 2.5, 3, 3, 2, 3 }, { 3.0, 3, 3, 3, 3 }, { 4.0, 4, 4, 4, 4 } }));
+    const char       *wall_generator = GENERATE("classic", "arachne", "tango");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(tube.wall, tube.wall_loops, wall_generator, wall_sequence);
 
@@ -2193,7 +2236,8 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
     // 2mm at 0.2mm layers.
     REQUIRE(layers.size() == 10);
 
-    const int walls = std::string(wall_generator) == "arachne" ? tube.arachne_walls : tube.classic_walls;
+    const int walls = std::string(wall_generator) == "arachne" ? tube.arachne_walls :
+                      std::string(wall_generator) == "tango"     ? tube.tango_walls : tube.classic_walls;
     for (size_t i = 0; i < layers.size(); ++ i) {
         for (const TubeSide side : { TubeSide::Contour, TubeSide::Hole }) {
             const bool contour_side = side == TubeSide::Contour;
@@ -2205,11 +2249,30 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
     }
 }
 
+// Widened walls are further apart than nominal ones, and still count as neighbours when the walls are ordered.
+TEST_CASE("Tango walls of any width print in the wall sequence order", "[Perimeters]")
+{
+    const double wall = GENERATE(range(2.8, 3.55, 0.05));
+    CAPTURE(wall);
+    DynamicPrintConfig config = tube_config("tango", 3);
+    config.set_deserialize_strict("wall_sequence", "inner-outer-inner wall");
+    Print print;
+    Model model;
+    round_tube(print, model, config, wall);
+    const std::vector<std::vector<TubeLoop>> layers = tube_loops(print, wall);
+    REQUIRE(layers.size() == 10);
+    for (const TubeSide side : { TubeSide::Contour, TubeSide::Hole }) {
+        const std::vector<int> insets = side_insets(layers[5], side);
+        REQUIRE(insets.size() == 3);
+        CHECK(insets == wall_sequence_insets("inner-outer-inner wall", false, 2));
+    }
+}
+
 // The outer wall of a thin wall hole touches the contour's with nothing between them. The hole is printed first, so
 // the contour leans on it, unless the wall sequence puts the outer walls first.
 TEST_CASE("A thin wall hole is printed before the contour unless the outer walls go first", "[Perimeters]")
 {
-    const char       *wall_generator = GENERATE("classic", "arachne");
+    const char       *wall_generator = GENERATE("classic", "arachne", "tango");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(wall_generator, wall_sequence);
 
@@ -2449,7 +2512,7 @@ TEST_CASE("Walls beside a top surface keep their order by depth with only one wa
 TEST_CASE("Tube walls run in the wall direction and hole walls against it", "[Perimeters]")
 {
     const double      wall           = GENERATE(1.0, 1.5, 2.0, 3.0);
-    const char       *wall_generator = GENERATE("classic", "arachne");
+    const char       *wall_generator = GENERATE("classic", "arachne", "tango");
     const std::string wall_direction = GENERATE("ccw", "cw");
     CAPTURE(wall, wall_generator, wall_direction);
 
@@ -2478,7 +2541,7 @@ TEST_CASE("Tube walls run in the wall direction and hole walls against it", "[Pe
 TEST_CASE("Reverse on even reverses the tube walls of every other layer", "[Perimeters]")
 {
     const double wall                  = GENERATE(1.0, 1.5, 3.0);
-    const char  *wall_generator        = GENERATE("classic", "arachne");
+    const char  *wall_generator        = GENERATE("classic", "arachne", "tango");
     const bool   reverse_internal_only = GENERATE(false, true);
     CAPTURE(wall, wall_generator, reverse_internal_only);
 
@@ -2540,7 +2603,7 @@ TEST_CASE("A brim against the outer walls makes the first layer print them first
         { "no_brim", 5., false }, { "inner_only", 5., false }, { "auto_brim", 5., false }, { "outer_only", 0., false },
         { "outer_only", 5., true }, { "outer_and_inner", 5., true }, { "leading_edge_only", 5., true } }));
     const double      wall           = GENERATE(1.0, 3.0);
-    const char       *wall_generator = GENERATE("classic", "arachne");
+    const char       *wall_generator = GENERATE("classic", "arachne", "tango");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "inner-outer-inner wall");
     CAPTURE(brim.type, brim.width, wall, wall_generator, wall_sequence);
 
@@ -2579,7 +2642,7 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     const BrimChange change = GENERATE(values<BrimChange>({
         { "outer_only", 0., "outer_only", 5. }, { "outer_only", 5., "outer_only", 0. },
         { "no_brim", 5., "outer_and_inner", 5. }, { "outer_and_inner", 5., "inner_only", 5. } }));
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(change.from_type, change.from_width, change.to_type, change.to_width, wall_generator);
 
     const std::string wall_sequence = "inner wall/outer wall";
@@ -2628,7 +2691,7 @@ TriangleMesh near_square_spike()
 
 TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "tango");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -2730,4 +2793,849 @@ TEST_CASE("A modifier that changes only the small support perimeter speed leaves
         CAPTURE(layer->print_z);
         CHECK(wall_groups(*layer) == 1);
     }
+}
+
+namespace {
+
+// The plastic of a layer as a share of what a solid layer takes.
+double solid_share(const Layer &layer)
+{
+    double volume = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntityCollection *extrusions : { &region->perimeters, &region->fills })
+            for (const ExtrusionEntity *entity : extrusions->flatten().entities)
+                volume += entity->total_volume();
+    return volume / (unscaled(unscaled(area(layer.lslices))) * layer.height);
+}
+
+double infill_area(const Layer &layer)
+{
+    double sum = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const Surface &surface : region->fill_surfaces.surfaces)
+            sum += unscaled(unscaled(surface.expolygon.area()));
+    return sum;
+}
+
+double gap_fill_length(const Layer &layer)
+{
+    double length = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (entity->role() == erGapFill)
+                length += unscaled(entity->length());
+    return length;
+}
+
+// A 40mm long, 2mm tall wedge from 1mm to 5mm thick.
+TriangleMesh thickening_wedge()
+{
+    std::vector<Vec3f> corners;
+    for (const float z : { 0.f, 2.f })
+        for (const Vec2f &xy : { Vec2f(0.f, 0.f), Vec2f(40.f, 0.f), Vec2f(40.f, 5.f), Vec2f(0.f, 1.f) })
+            corners.emplace_back(xy.x(), xy.y(), z);
+    return TriangleMesh(its_convex_hull(corners));
+}
+
+} // namespace
+
+// A wedge goes through every thickness, and classic walls leave a gap wherever a whole number of them does not fit.
+TEST_CASE("Tango walls leave less to gap infill than classic ones", "[Perimeters]")
+{
+    const auto wedge_gap_fill = [](const char *wall_generator, const char *min_width, const char *max_width) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "nozzle_diameter",        "0.4" },
+            { "outer_wall_line_width",  0.4 },
+            { "inner_wall_line_width",  0.4 },
+            { "gap_infill_speed",       "50" },
+            { "filter_out_gap_fill",    0 },
+            { "tango_min_line_width",     min_width },
+            { "tango_max_line_width",     max_width },
+        });
+        Print print;
+        init_and_process_print({ thickening_wedge() }, print, config);
+        return gap_fill_length(*print.objects().front()->layers()[5]);
+    };
+
+    const double classic = wedge_gap_fill("classic", "60%", "160%");
+    REQUIRE(classic > 10.);
+    CHECK(wedge_gap_fill("tango", "60%", "160%") < 0.1 * classic);
+    // With walls as wide as the nozzle these limits leave no room to change the width, so the gaps are filled as with the classic walls.
+    CHECK(wedge_gap_fill("tango", "100%", "100%") > 0.4 * classic);
+}
+
+// Closing the strip between two walls a side takes a 0.53mm wide line in the 2mm plate and a 0.68mm one in the 2.15mm plate.
+// Walls that may widen close the first one themselves. The strips are about 38mm long.
+TEST_CASE("Tango fills the strip between the innermost walls up to the maximum gap fill width", "[Perimeters]")
+{
+    enum class Closed { GapFill, Walls, Infill };
+    auto [thickness, max_wall_width, max_width, filter, closed] = GENERATE(table<double, const char *, const char *, double, Closed>({
+        { 2., "100%", "160%", 0., Closed::GapFill }, { 2., "160%", "160%", 0., Closed::Walls }, { 2., "100%", "0%", 0., Closed::Infill },
+        { 2.15, "100%", "160%", 0., Closed::Infill }, { 2.15, "100%", "200%", 0., Closed::GapFill }, { 3., "100%", "200%", 0., Closed::Infill },
+        { 2., "100%", "160%", 30., Closed::GapFill } }));
+    CAPTURE(thickness, max_wall_width, max_width, filter);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            2 },
+        { "gap_infill_speed",      "50" },
+        { "filter_out_gap_fill",   filter },
+        { "tango_max_line_width",        max_wall_width },
+        { "tango_max_gap_fill_width",    max_width },
+        { "tango_min_inner_wall_length", 0 },
+    });
+    Print print;
+    init_and_process_print({ make_cube(40., thickness, 2.) }, print, config);
+    const Layer &layer = *print.objects().front()->layers()[5];
+    CAPTURE(gap_fill_length(layer), infill_area(layer), solid_share(layer));
+    if (closed == Closed::GapFill)
+        CHECK(gap_fill_length(layer) > 35.);
+    else
+        CHECK(gap_fill_length(layer) < 1.);
+    if (closed == Closed::Infill)
+        CHECK(infill_area(layer) > 15.);
+    else
+        CHECK(infill_area(layer) < 1.);
+    if (closed != Closed::Infill)
+        CHECK(solid_share(layer) > 0.95);
+}
+
+// The walls leave the same 38mm long strip on every layer of the 2mm plate. A block on half of it covers that half of the 10th layer.
+TEST_CASE("Tango fills the strips of top and bottom surfaces up to a width of their own", "[Perimeters]")
+{
+    auto [inside, on_surfaces] = GENERATE(table<const char *, const char *>({ { "160%", "0%" }, { "0%", "160%" }, { "160%", "160%" }, { "0%", "0%" } }));
+    const bool shells = GENERATE(true, false);
+    CAPTURE(inside, on_surfaces, shells);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            2 },
+        { "only_one_wall_top",     0 },
+        { "top_shell_layers",      shells ? 3 : 0 },
+        { "bottom_shell_layers",   shells ? 3 : 0 },
+        { "gap_infill_speed",      "50" },
+        { "filter_out_gap_fill",   0 },
+        { "tango_max_line_width",             "100%" },
+        { "tango_max_gap_fill_width",         inside },
+        { "tango_max_surface_gap_fill_width", on_surfaces },
+    });
+    TriangleMesh mesh = make_cube(40., 2., 2.);
+    TriangleMesh block = make_cube(20., 2., 2.);
+    block.translate(0.f, 0.f, 2.f);
+    mesh.merge(block);
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    const auto filled = [](const char *width) { return std::string(width) != "0%"; };
+    const bool surface_filled = shells ? filled(on_surfaces) : filled(inside);
+    CHECK((gap_fill_length(*layers[0]) > 35.) == surface_filled);
+    CHECK((gap_fill_length(*layers[5]) > 35.) == filled(inside));
+    CHECK((gap_fill_length(*layers[19]) > 15.) == surface_filled);
+    const double expected = 19. * filled(inside) + 19. * surface_filled;
+    CHECK_THAT(gap_fill_length(*layers[9]), Catch::Matchers::WithinAbs(expected, 2.));
+    if (shells)
+        for (const size_t i : { 0, 9, 19 }) {
+            CAPTURE(i);
+            CHECK(solid_share(*layers[i]) > 0.93);
+        }
+}
+
+// Two 2mm plates on top of each other, each with a filament of its own. The walls leave the same 38mm long strip on every layer.
+TEST_CASE("Tango leaves the strip under an interface shell open once the shells are turned on", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",             "0.4,0.4" },
+        { "filament_diameter",           "1.75,1.75" },
+        { "outer_wall_line_width",       0.4 },
+        { "inner_wall_line_width",       0.4 },
+        { "wall_loops",                  2 },
+        { "gap_infill_speed",            "50" },
+        { "filter_out_gap_fill",         0 },
+        { "tango_max_line_width",     "100%" },
+        { "tango_max_gap_fill_width", "160%" },
+        { "interface_shells",            false },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(40., 2., 2.) }, print, model, config, nullptr, false);
+    TriangleMesh upper = make_cube(40., 2., 2.);
+    upper.translate(0.f, 0.f, 2.f);
+    model.objects.front()->add_volume(std::move(upper), ModelVolumeType::MODEL_PART, false)->config.set("extruder", 2);
+    print.apply(model, config);
+    print.process();
+    const auto gap_fill = [&print](size_t i) { return gap_fill_length(*print.objects().front()->layers()[i]); };
+    REQUIRE(print.objects().front()->layer_count() == 20);
+    CHECK(gap_fill(9) > 35.);
+    CHECK(gap_fill(19) < 1.);
+
+    config.set_deserialize_strict("interface_shells", "1");
+    print.apply(model, config);
+    print.process();
+    CHECK(gap_fill(5) > 35.);
+    CHECK(gap_fill(9) < 1.);
+    CHECK(gap_fill(19) < 1.);
+}
+
+// The walls leave a strip 0.7mm wide in the 2.3mm plate, 9mm2 in all, which would get solid infill.
+TEST_CASE("Tango walls take the place of small solid infill areas", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("arachne", "tango");
+    CAPTURE(wall_generator);
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "sparse_infill_density",      "15%" },
+        { "minimum_sparse_infill_area", 0 },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(15., 2.3, 4.) }, print, model, config);
+    print.process();
+    CHECK(infill_area(*print.objects().front()->layers()[10]) > 5.);
+
+    config.set_deserialize_strict("minimum_sparse_infill_area", "15");
+    print.apply(model, config);
+    const bool tango = std::string(wall_generator) == "tango";
+    CHECK(print.objects().front()->is_step_done(posPerimeters) != tango);
+    print.process();
+    CHECK((infill_area(*print.objects().front()->layers()[10]) < 0.1) == tango);
+    CHECK(solid_share(*print.objects().front()->layers()[10]) > 0.95);
+}
+
+// The outer walls leave 2.1mm of the 2.9mm plate, for two inner walls a side of 0.525mm or three of 0.35mm.
+TEST_CASE("Tango prints the preferred count of walls", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            4 },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(40., 2.9, 2.) }, print, model, config);
+    print.process();
+    const auto wall_count = [&print] {
+        size_t count = 0;
+        for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+            count += region->perimeters.flatten().entities.size();
+        return count;
+    };
+    CHECK(wall_count() == 3);
+
+    config.set_deserialize_strict("tango_wall_count_preference", GENERATE("balanced", "most"));
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    CHECK(wall_count() == 4);
+}
+
+// Two walls a side leave a strip of 0.3, 0.55 and 0.7mm. One more line would be 0.41mm wide.
+TEST_CASE("Tango fills the narrow space between the inner walls with walls or infill", "[Perimeters]")
+{
+    auto [thickness, for_infill] = GENERATE(table<double, bool>({ { 1.9, false }, { 2.15, true }, { 2.3, true } }));
+    CAPTURE(thickness);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "gap_infill_speed",           "50" },
+        { "filter_out_gap_fill",        0 },
+        { "minimum_sparse_infill_area", 15 },
+        { "tango_fill_narrow_spaces",       "with_walls" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(15., thickness, 4.) }, print, model, config);
+    print.process();
+    CHECK(infill_area(*print.objects().front()->layers()[10]) < 0.1);
+    CHECK(solid_share(*print.objects().front()->layers()[10]) > 0.93);
+
+    config.set_deserialize_strict("tango_fill_narrow_spaces", "with_infill");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    const Layer &layer = *print.objects().front()->layers()[10];
+    CHECK((infill_area(layer) > 5.) == for_infill);
+    CHECK(gap_fill_length(layer) < 1.);
+    if (! for_infill)
+        CHECK(solid_share(layer) > 0.93);
+}
+
+// Two walls leave a room of 7.7mm2 in the 4.5mm column. It stands on two legs, so the lowest layer of it is a bridge.
+TEST_CASE("Tango inner walls fill rooms too small for infill inside the part only", "[Perimeters]")
+{
+    const char *one_wall_top = GENERATE("0", "1");
+    CAPTURE(one_wall_top);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "only_one_wall_top",          one_wall_top },
+        { "minimum_sparse_infill_area", 15 },
+        { "tango_min_inner_wall_length", GENERATE("0", "2000%") },
+        { "tango_small_areas",       "solid_infill" },
+    });
+    TriangleMesh mesh = make_cube(4.5, 4.5, 4.);
+    mesh.translate(0.f, 0.f, 2.f);
+    for (const float x : { 0.f, 3.5f }) {
+        TriangleMesh leg = make_cube(1., 4.5, 2.);
+        leg.translate(x, 0.f, 0.f);
+        mesh.merge(leg);
+    }
+    Print print;
+    Model model;
+    init_print({ mesh }, print, model, config);
+    print.process();
+    // 0.2mm layers, so the block goes from the 11th to the 30th.
+    const auto layer = [&print](size_t number) -> const Layer & { return *print.objects().front()->layers()[number - 1]; };
+    REQUIRE(print.objects().front()->layer_count() == 30);
+    CHECK(infill_area(layer(20)) > 5.);
+    CHECK(solid_share(layer(20)) > 0.95);
+
+    config.set_deserialize_strict("tango_small_areas", "inner_walls");
+    print.apply(model, config);
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    print.process();
+    CHECK(infill_area(layer(11)) > 5.);
+    for (const size_t number : { 12, 20, 29 }) {
+        CAPTURE(number);
+        CHECK(infill_area(layer(number)) < 0.1);
+        CHECK(solid_share(layer(number)) > 0.95);
+    }
+    CHECK(infill_area(layer(30)) > 5.);
+}
+
+// The room inside the walls shrinks from layer to layer until it is too small for infill.
+TEST_CASE("Tango prints no inner walls of a small room on sparse infill", "[Perimeters]")
+{
+    const char *shell_thickness = GENERATE("none", "ensure_all");
+    CAPTURE(shell_thickness);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",                 "0.4" },
+        { "outer_wall_line_width",           0.42 },
+        { "inner_wall_line_width",           0.45 },
+        { "wall_loops",                      2 },
+        { "minimum_sparse_infill_area",      15 },
+        { "ensure_vertical_shell_thickness", shell_thickness },
+        { "tango_small_areas",            "inner_walls" },
+    });
+    Print print;
+    init_and_process_print({ make_cone(6., 20.) }, print, config);
+    size_t rooms = 0, sparse = 0;
+    bool   sparse_below = false;
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        // From 3.2mm on two walls leave a room inside.
+        if (infill_area(*layer) < 0.1 && unscaled(unscaled(area(layer->lslices))) > 8.) {
+            ++rooms;
+            CHECK_FALSE(sparse_below);
+        }
+        sparse_below = false;
+        for (const LayerRegion *region : layer->regions())
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                sparse_below |= surface.surface_type == stInternal;
+        sparse += sparse_below;
+    }
+    CHECK(rooms > 5);
+    CHECK(sparse > 5);
+}
+
+// A 4.5mm column whose upper half has a filament of its own. Interface shells print a top surface between the halves.
+TEST_CASE("Tango fills a small room once under an interface shell", "[Perimeters]")
+{
+    const char *one_wall_top = GENERATE("0", "1");
+    CAPTURE(one_wall_top);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4,0.4" },
+        { "filament_diameter",          "1.75,1.75" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 2 },
+        { "only_one_wall_top",          one_wall_top },
+        { "minimum_sparse_infill_area", 15 },
+        { "interface_shells",           true },
+        { "tango_small_areas",       "inner_walls" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(4.5, 4.5, 2.) }, print, model, config, nullptr, false);
+    TriangleMesh upper = make_cube(4.5, 4.5, 2.);
+    upper.translate(0.f, 0.f, 2.f);
+    model.objects.front()->add_volume(std::move(upper), ModelVolumeType::MODEL_PART, false)->config.set("extruder", 2);
+    print.apply(model, config);
+    print.process();
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    for (const size_t i : { 8, 9, 10 }) {
+        CAPTURE(i);
+        CHECK_THAT(solid_share(*layers[i]), Catch::Matchers::WithinAbs(1., 0.05));
+    }
+}
+
+// The rim of a comb holds two walls a side, and the third one is a 13mm long loop in each of its four teeth.
+TEST_CASE("Tango prints short inner walls together with the longer one beside them", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 3 },
+        { "minimum_sparse_infill_area", 0 },
+        { "tango_min_inner_wall_length",  0 },
+    });
+    TriangleMesh comb = make_cube(34., 1.8, 2.);
+    for (int i = 0; i < 4; ++i) {
+        TriangleMesh tooth = make_cube(4.5, 6., 2.);
+        tooth.translate(1.5f + 8.5f * i, 0.f, 0.f);
+        comb.merge(tooth);
+    }
+    Print print;
+    Model model;
+    init_print({ comb }, print, model, config);
+    // The number of inner walls and the plastic of all.
+    const auto walls = [&print] {
+        print.process();
+        std::pair<size_t, double> out{ 0, 0. };
+        for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                out.first  += entity->role() == erPerimeter;
+                out.second += entity->total_volume();
+            }
+        return out;
+    };
+    const auto [apart, volume] = walls();
+    CHECK(apart == 5);
+
+    // A percentage is of the 0.4mm nozzle, so this is 8mm.
+    config.set_deserialize_strict("tango_min_inner_wall_length", "2000%");
+    print.apply(model, config);
+    CHECK(walls().first == 5);
+
+    config.set_deserialize_strict("tango_min_inner_wall_length", GENERATE("20", "5000%"));
+    print.apply(model, config);
+    const auto [joined, volume_joined] = walls();
+    CHECK(joined == 1);
+    CHECK_THAT(volume_joined, Catch::Matchers::WithinRel(volume, 0.001));
+}
+
+TEST_CASE("Tango removes short inner walls", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",            "0.4" },
+        { "outer_wall_line_width",      0.42 },
+        { "inner_wall_line_width",      0.45 },
+        { "wall_loops",                 3 },
+        { "minimum_sparse_infill_area", 0 },
+    });
+    struct Inside { size_t walls = 0; double volume = 0., infill = 0.; };
+    // The inner walls and the area for infill of a layer, with short walls combined and removed.
+    const auto inside = [&config](const TriangleMesh &mesh, const char *min_length, const char *mode, int layer) {
+        config.set_deserialize_strict({ { "tango_min_inner_wall_length", min_length }, { "tango_short_inner_walls", mode } });
+        Print print;
+        Model model;
+        init_print({ mesh }, print, model, config);
+        print.process();
+        const auto &layers = print.objects().front()->layers();
+        Inside      out;
+        for (const LayerRegion *region : layers[layer < 0 ? layers.size() + layer : layer]->regions()) {
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+                if (entity->role() == erPerimeter) {
+                    ++out.walls;
+                    out.volume += entity->total_volume();
+                }
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                out.infill += unscaled(unscaled(surface.expolygon.area()));
+        }
+        return out;
+    };
+
+    SECTION("in the teeth of a comb, but not on its top and bottom surfaces") {
+        TriangleMesh comb = make_cube(34., 1.8, 2.);
+        for (int i = 0; i < 4; ++i) {
+            TriangleMesh tooth = make_cube(4.5, 6., 2.);
+            tooth.translate(1.5f + 8.5f * i, 0.f, 0.f);
+            comb.merge(tooth);
+        }
+        const int    layer    = GENERATE(0, 5, -1);
+        CAPTURE(layer);
+        const Inside combined = inside(comb, "20", "combine", layer), removed = inside(comb, "20", "remove_walls", layer);
+        CHECK(combined.walls == 1);
+        CHECK(removed.walls == 1);
+        if (layer == 5)
+            CHECK(removed.volume < 0.8 * combined.volume);
+        else
+            CHECK_THAT(removed.volume, Catch::Matchers::WithinRel(combined.volume, 0.001));
+    }
+    SECTION("and infill takes the place of those around it") {
+        // The inner walls are 19mm and 15.5mm long.
+        const TriangleMesh block    = make_cube(6., 6., 2.);
+        const Inside       combined = inside(block, "17", "combine", 5), removed = inside(block, "17", "remove_walls", 5);
+        CHECK(removed.walls == 1);
+        CHECK_THAT(removed.infill - combined.infill, Catch::Matchers::WithinAbs(15.5 * 0.41, 0.8));
+    }
+    SECTION("and infill takes all of their space in a round part") {
+        const TriangleMesh pin = make_cylinder(2.5, 2., PI / 32.);
+        config.set_deserialize_strict({ { "wall_loops", 1 } });
+        const Inside one_wall = inside(pin, "20", "remove_walls", 5);
+        config.set_deserialize_strict({ { "wall_loops", 2 } });
+        const Inside removed = inside(pin, "20", "remove_walls", 5);
+        CHECK(removed.walls == 0);
+        CHECK_THAT(removed.infill, Catch::Matchers::WithinRel(one_wall.infill, 0.03));
+    }
+    SECTION("but not around a hole") {
+        // The inner walls around the hole are under 50mm long, and those along the outside over 70mm.
+        const TriangleMesh ring     = mesh(TestMesh::cube_with_hole);
+        const Inside       combined = inside(ring, "60", "combine", 5), removed = inside(ring, "60", "remove_walls", 5);
+        CHECK(removed.walls == combined.walls);
+        CHECK(removed.volume == combined.volume);
+    }
+}
+
+// The hole of a square ring has four inner corners.
+TEST_CASE("Tango corner type changes the walls it applies to", "[Perimeters]")
+{
+    const std::string type  = GENERATE("sharp", "round", "chamfer", "automatic");
+    const std::string which = GENERATE("inner_walls", "all_walls");
+    CAPTURE(type, which);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.42 },
+        { "inner_wall_line_width", 0.45 },
+        { "wall_loops",            3 },
+        { "tango_corner_type",  type },
+        { "tango_corner_walls", which },
+    });
+    Print print;
+    Model model;
+    init_print({ mesh(TestMesh::cube_with_hole) }, print, model, config);
+    print.process();
+    // The points of the outer and of the inner walls.
+    size_t outer = 0, inner = 0;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            (entity->role() == erExternalPerimeter ? outer : inner) += entity->as_polyline().points.size();
+    CAPTURE(outer, inner);
+    CHECK((outer > 12) == (type != "sharp" && which == "all_walls"));
+    CHECK((inner > 24) == (type != "sharp"));
+}
+
+TEST_CASE("Tango rounds corners on its own by the depth of the infill behind them", "[Perimeters]")
+{
+    const auto [depth, round] = GENERATE(table<const char*, bool>({ { "600%", true }, { "5000%", false } }));
+    CAPTURE(depth);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",           "0.4" },
+        { "tango_corner_type",         "automatic" },
+        { "tango_corner_infill_depth", depth },
+    });
+    Print print;
+    init_and_process_print({ mesh(TestMesh::cube_with_hole) }, print, config);
+    size_t inner = 0;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (entity->role() == erPerimeter)
+                inner += entity->as_polyline().points.size();
+    CHECK((inner > 24) == round);
+}
+
+TEST_CASE("Tango changes the width of the outer wall at ribs only if it may", "[Perimeters]")
+{
+    const std::string type = GENERATE("adaptive", "steady", "fixed");
+    CAPTURE(type);
+    TriangleMesh plate = make_cube(40., 1.06, 2.);
+    for (const float x : { 15.05f, 19.05f, 23.05f }) {
+        TriangleMesh rib = make_cube(1.9, 2.5, 2.);
+        rib.translate(x, 0.5f, 0.f);
+        plate.merge(rib);
+    }
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",         "0.4" },
+        { "outer_wall_line_width",   0.42 },
+        { "inner_wall_line_width",   0.45 },
+        { "wall_loops",              2 },
+        { "tango_outer_wall_width",  type },
+        { "gap_infill_speed",        "50" },
+    });
+    Print print;
+    init_and_process_print({ plate }, print, config);
+    // How much the outer wall changes its width in all.
+    double change = 0., widest = 0.;
+    bool   gap_fill = false;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions()) {
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity); loop != nullptr && loop->role() == erExternalPerimeter)
+                for (size_t i = 0; i < loop->paths.size(); ++i) {
+                    change += i == 0 ? 0. : std::abs(loop->paths[i].width - loop->paths[i - 1].width);
+                    widest = std::max(widest, double(loop->paths[i].width));
+                }
+        for (const ExtrusionEntity *entity : region->thin_fills.flatten().entities)
+            gap_fill |= entity->role() == erGapFill;
+    }
+    CHECK((change < 0.3) == (type != "adaptive"));
+    CHECK((widest < 0.43) == (type == "fixed"));
+    CHECK(gap_fill == (type == "fixed"));
+}
+
+TEST_CASE("Tango closes the hole that round corners leave where bars cross", "[Perimeters]")
+{
+    // Two walls from each side fill bars of 2 mm.
+    TriangleMesh cross = make_cube(20., 2., 2.), across = make_cube(2., 20., 2.);
+    cross.translate(0.f, 9.f, 0.f);
+    across.translate(9.f, 0.f, 0.f);
+    cross.merge(across);
+    const std::string type = GENERATE("sharp", "round", "chamfer", "automatic");
+    CAPTURE(type);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",                "0.4" },
+        { "outer_wall_line_width",          0.42 },
+        { "inner_wall_line_width",          0.45 },
+        { "wall_loops",                     3 },
+        { "tango_corner_type",           type },
+        { "tango_corner_walls",          "all_walls" },
+        { "tango_min_inner_wall_length", 0 },
+    });
+    Print print;
+    Model model;
+    init_print({ cross }, print, model, config);
+    print.process();
+    size_t inner = 0;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            inner += entity->role() == erPerimeter;
+    CHECK(inner == (type == "round" || type == "chamfer" ? 2 : 1));
+}
+
+// The innermost walls leave a strip for a 1mm wide line, more than 160% of the 0.4mm outer wall nozzle and less than 160% of the
+// 0.8mm inner wall nozzle. The filament of the innermost walls prints gap fill.
+TEST_CASE("Tango limits the gap fill width by the nozzle that prints it", "[Perimeters]")
+{
+    auto [wall_loops, filled] = GENERATE(table<int, bool>({ { 1, false }, { 2, true } }));
+    CAPTURE(wall_loops);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",        "0.4,0.8" },
+        { "filament_diameter",      "1.75,1.75" },
+        { "outer_wall_filament_id", 1 },
+        { "inner_wall_filament_id", 2 },
+        { "outer_wall_line_width",  0.4 },
+        { "inner_wall_line_width",  0.8 },
+        { "wall_loops",             wall_loops },
+        { "gap_infill_speed",       "50" },
+        { "filter_out_gap_fill",    0 },
+        { "tango_min_line_width",     "100%" },
+        { "tango_max_line_width",     "100%" },
+        { "tango_max_gap_fill_width", "160%" },
+    });
+    Print print;
+    init_and_process_print({ make_cube(40., 1. + 2. * 0.4 + (wall_loops - 1) * 2. * 0.8, 2.) }, print, config);
+    const Layer &layer = *print.objects().front()->layers()[5];
+    if (filled) {
+        CHECK(gap_fill_length(layer) > 35.);
+    } else {
+        CHECK(gap_fill_length(layer) < 1.);
+        CHECK(infill_area(layer) > 15.);
+    }
+}
+
+// Of a 0.8mm nozzle, 33% is 0.264mm, 25% is 0.2mm and 45% is 0.36mm.
+TEST_CASE("Tango prints walls down to the minimum feature size", "[Perimeters]")
+{
+    auto [thickness, min_size, printed] = GENERATE(table<double, const char*, bool>({ { 0.29, "33%", true }, { 0.24, "33%", false }, { 0.24, "25%", true }, { 0.29, "45%", false } }));
+    CAPTURE(thickness, min_size);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.8" },
+        { "layer_height",          0.4 },
+        { "outer_wall_line_width", 0.8 },
+        { "inner_wall_line_width", 0.8 },
+        { "tango_min_line_width",    "75%" },
+        { "tango_min_feature_size",  min_size },
+    });
+    // The block below makes the first layer.
+    TriangleMesh mesh = make_cube(20., 5., 1.);
+    TriangleMesh wall = make_cube(20., thickness, 3.);
+    wall.translate(0.f, 2.f, 1.f);
+    mesh.merge(wall);
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    double length = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers().back()->regions())
+        length += unscaled(collection_length(region->perimeters));
+    if (printed)
+        CHECK(length > 18.);
+    else
+        CHECK(length < 1.);
+}
+
+TEST_CASE("Tango starts single lines at their nearer ends", "[Perimeters]")
+{
+    // A comb with teeth 20mm long and 3mm apart.
+    TriangleMesh comb = make_cube(4., 23.5, 2.);
+    for (int i = 0; i < 8; ++i) {
+        TriangleMesh tooth = make_cube(22., 0.5, 2.);
+        tooth.translate(2.f, 1.f + 3.f * i, 0.f);
+        comb.merge(tooth);
+    }
+    const char *overhang_detection = GENERATE("0", "1");
+    CAPTURE(overhang_detection);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict("detect_overhang_wall", overhang_detection);
+    Print print;
+    init_and_process_print({ comb }, print, config);
+    Points ends;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (! entity->is_loop()) {
+                ends.push_back(entity->first_point());
+                ends.push_back(entity->last_point());
+            }
+    REQUIRE(ends.size() == 16);
+    double travel = 0.;
+    for (size_t i = 2; i < ends.size(); i += 2)
+        travel += unscaled((ends[i] - ends[i - 1]).cast<double>().norm());
+    CHECK(travel < 30.);
+}
+
+TEST_CASE("Tango prints no dabs inside an outer wall generated on its own", "[Perimeters]")
+{
+    // The steps leave pockets of 0.4 x 0.2mm inside the outer wall.
+    TriangleMesh part = make_cube(40., 20., 2.);
+    for (int i = 0; i < 6; ++i) {
+        TriangleMesh step = make_cube(1.2, 1., 2.);
+        step.translate(3.f + 6.f * i, 19.2f, 0.f);
+        part.merge(step);
+    }
+    // The layers below it have a top surface beside it.
+    TriangleMesh top = make_cube(40., 10., 1.);
+    top.translate(0.f, 10.f, 2.f);
+    part.merge(top);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.42 },
+        { "inner_wall_line_width", 0.45 },
+        { "wall_loops",            3 },
+        { "only_one_wall_top",     true },
+    });
+    Print print;
+    init_and_process_print({ part }, print, config);
+    const auto &layers = print.objects().front()->layers();
+    // The tenth layer is the one with the top surface, where the outer wall is generated on its own.
+    REQUIRE(layers.size() == 15);
+    double inner_walls[2] = {};
+    int    dabs           = 0;
+    for (const size_t i : { 8, 9 })
+        for (const LayerRegion *region : layers[i]->regions())
+            for (const ExtrusionEntity *entity : region->perimeters.flatten().entities) {
+                dabs += ! entity->is_loop();
+                if (entity->role() == erPerimeter)
+                    inner_walls[i - 8] += unscaled(entity->length());
+            }
+    REQUIRE(inner_walls[1] > 0.);
+    REQUIRE(inner_walls[1] < 0.9 * inner_walls[0]);
+    CHECK(dabs == 0);
+}
+
+TEST_CASE("Tango closes a strip under a partly covered top surface without gap fill", "[Perimeters]")
+{
+    // Four 0.4mm walls leave 0.6mm of the 2.1mm rim, and walls of 160% close it. The outer wall is generated on its own here.
+    TriangleMesh part = make_cube(40., 2.1, 2.);
+    TriangleMesh top  = make_cube(10., 2.1, 2.);
+    top.translate(0.f, 0.f, 2.f);
+    part.merge(top);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            2 },
+        { "only_one_wall_top",     true },
+        { "gap_infill_speed",      "50" },
+        { "filter_out_gap_fill",   0 },
+        { "tango_max_line_width",    "160%" },
+    });
+    Print print;
+    init_and_process_print({ part }, print, config);
+    REQUIRE(print.objects().front()->layer_count() == 20);
+    for (const Layer *layer : print.objects().front()->layers()) {
+        CAPTURE(layer->print_z);
+        CHECK(gap_fill_length(*layer) < 1.);
+        CHECK(solid_share(*layer) > 0.95);
+    }
+}
+
+TEST_CASE("Tango has a minimum line width of its own on the first layer", "[Perimeters]")
+{
+    const auto [layer, least] = GENERATE(table<size_t, double>({ { 0, 0.36 }, { 5, 0.28 } }));
+    CAPTURE(layer);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",              "0.4" },
+        { "initial_layer_line_width",     0.42 },
+        { "outer_wall_line_width",        0.42 },
+        { "inner_wall_line_width",        0.42 },
+        { "tango_min_line_width",         "70%" },
+        { "initial_layer_min_bead_width", "90%" },
+    });
+    Print print;
+    init_and_process_print({ thickening_wedge() }, print, config);
+    double narrowest = 1.;
+    for (const LayerRegion *region : print.objects().front()->layers()[layer]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+                for (const ExtrusionPath &path : loop->paths)
+                    narrowest = std::min(narrowest, double(path.width));
+    CHECK_THAT(narrowest, Catch::Matchers::WithinAbs(least, 0.02));
+}
+
+TEST_CASE("Tango limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")
+{
+    const double line_width = GENERATE(0.4, 0.5);
+    CAPTURE(line_width);
+    DynamicPrintConfig config = base_config("tango");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", line_width },
+        { "inner_wall_line_width", line_width },
+        { "tango_min_line_width",    "70%" },
+        { "tango_max_line_width",    "140%" },
+    });
+    Print print;
+    init_and_process_print({ thickening_wedge() }, print, config);
+
+    double narrowest = 1., widest = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+                for (const ExtrusionPath &path : loop->paths) {
+                    narrowest = std::min(narrowest, double(path.width));
+                    widest    = std::max(widest, double(path.width));
+                }
+    // 70% and 140% of 0.4mm.
+    CHECK_THAT(narrowest, Catch::Matchers::WithinAbs(0.28, 0.02));
+    CHECK_THAT(widest, Catch::Matchers::WithinAbs(0.56, 0.02));
 }
