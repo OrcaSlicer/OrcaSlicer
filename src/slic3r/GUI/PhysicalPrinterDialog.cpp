@@ -710,6 +710,8 @@ void PhysicalPrinterDialog::update(bool printer_change)
             m_optgroup->show_field("printhost_apikey");
             m_optgroup->show_field("flashforge_serial_number");
             m_optgroup->hide_field("printhost_authorization_type");
+            // The Device tab is always the built-in dashboard for Flashforge, so Device UI would do nothing.
+            m_optgroup->hide_field("print_host_webui");
         } else {
             m_optgroup->hide_field("flashforge_serial_number");
         }        
