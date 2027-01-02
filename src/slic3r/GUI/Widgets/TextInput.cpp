@@ -34,20 +34,6 @@ END_EVENT_TABLE()
  * calling Refresh()/Update().
  */
 
-// ORCA: Sizes the text control for its current font. TextInput places it by hand, not with a sizer,
-// so nothing else updates its size when the font changes, as it does on a DPI change.
-static void fit_text_ctrl_to_font(wxTextCtrl* text_ctrl)
-{
-    text_ctrl->InvalidateBestSize();
-    wxSize best_size = text_ctrl->GetBestSize();
-#ifdef __WXGTK__
-    // ORCA: wx asks GTK for the entry height, and before the style is revalidated GTK still reports the theme
-    // padding, border and default font instead of the CSS from RemoveInputBorder() and Body_14.
-    best_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
-#endif
-    text_ctrl->SetInitialSize(best_size);
-}
-
 TextInput::TextInput()
     : label_color(std::make_pair(0x6B6B6B, (int) StateColor::Disabled),
                  std::make_pair(0x6B6B6B, (int) StateColor::Normal))
@@ -105,7 +91,7 @@ void TextInput::Create(wxWindow *     parent,
 #endif
 
     text_ctrl->SetFont(Label::Body_14);
-    fit_text_ctrl_to_font(text_ctrl);
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
     text_ctrl->SetBackgroundColour(background_color.colorForStates(state_handler.states()));
     text_ctrl->SetForegroundColour(text_color.colorForStates(state_handler.states()));
     state_handler.attach_child(text_ctrl);
@@ -198,8 +184,7 @@ void TextInput::Rescale()
     if (!this->icon_1.name().empty())
         this->icon_1.msw_rescale();
     apply_input_corner_radius();
-    // ORCA: on a DPI change wx scales the font of the text control but leaves its size, which clips the text
-    fit_text_ctrl_to_font(text_ctrl);
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
     // ORCA: messureSize() starts from the current height and only makes it larger. After a change to a lower scale that
     // is the old, larger height, so start from the minimum height, which wxWidgets has scaled already.
     if (const int min_height = GetMinSize().y; min_height > 0 && GetSize().y > min_height)

@@ -561,6 +561,10 @@ int  GetInputTextHeight(wxWindow* win);   // line height of win's font, includin
 void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& troughColor);
 #endif
 
+// ORCA: Sizes the text control of an input (TextInput, SpinInput) for its current font. The inputs place it by hand,
+// not with a sizer, so nothing else updates its size when the font changes, as it does on a DPI change.
+void FitInputTextToFont(wxTextCtrl* text_ctrl);
+
 #if defined(__WXOSX__) || defined(__linux__)
 bool is_debugger_present();
 #endif

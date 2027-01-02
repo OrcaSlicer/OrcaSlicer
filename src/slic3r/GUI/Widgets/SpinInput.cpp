@@ -41,19 +41,6 @@ END_EVENT_TABLE()
  * calling Refresh()/Update().
  */
 
-// ORCA: Sizes the text control for its current font, same as in TextInput. SpinInput places it by hand,
-// not with a sizer, so nothing else updates its size when the font changes, as it does on a DPI change.
-static void fit_text_ctrl_to_font(wxTextCtrl* text_ctrl)
-{
-    text_ctrl->InvalidateBestSize();
-    wxSize best_size = text_ctrl->GetBestSize();
-#ifdef __WXGTK__
-    // ORCA: See TextInput: GTK reports the theme entry height, not the one from RemoveInputBorder() and Body_14.
-    best_size.y = Slic3r::GUI::GetInputTextHeight(text_ctrl);
-#endif
-    text_ctrl->SetInitialSize(best_size);
-}
-
 SpinInput::SpinInput()
     : label_color(std::make_pair(0x6B6B6B, (int) StateColor::Disabled), std::make_pair(0x6B6B6B, (int) StateColor::Normal))
     , text_color(std::make_pair(0x6B6B6B, (int) StateColor::Disabled), std::make_pair(0x262E30, (int) StateColor::Normal))
@@ -101,7 +88,7 @@ void SpinInput::Create(wxWindow *parent,
     text_ctrl->SetFont(Label::Body_14);
     text_ctrl->SetBackgroundColour(background_color.colorForStates(state_handler.states()));
     text_ctrl->SetForegroundColour(text_color.colorForStates(state_handler.states()));
-    fit_text_ctrl_to_font(text_ctrl);
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
     state_handler.attach_child(text_ctrl);
     text_ctrl->Bind(wxEVT_KILL_FOCUS, &SpinInput::onTextLostFocus, this);
     text_ctrl->Bind(wxEVT_TEXT_ENTER, &SpinInput::onTextEnter, this);
@@ -188,8 +175,7 @@ void SpinInput::Rescale()
     button_inc->Rescale();
     button_dec->Rescale();
     apply_input_corner_radius();
-    // ORCA: on a DPI change wx scales the font of the text control but leaves its size, which clips the text
-    fit_text_ctrl_to_font(text_ctrl);
+    Slic3r::GUI::FitInputTextToFont(text_ctrl); // ORCA on DPI change wx scales font of control keeps its size, which clips text
     // ORCA: messureSize() keeps the current width, and the current height unless the text needs more. After a DPI change
     // both are from the old scale, so start from the minimum size, which wxWidgets has scaled already.
     const wxSize min_size = GetMinSize();

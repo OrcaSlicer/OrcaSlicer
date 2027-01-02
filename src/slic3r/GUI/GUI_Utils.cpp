@@ -1104,6 +1104,18 @@ void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& tro
 
 #endif // __WXGTK__
 
+void FitInputTextToFont(wxTextCtrl* text_ctrl)
+{
+    text_ctrl->InvalidateBestSize();
+    wxSize best_size = text_ctrl->GetBestSize();
+#ifdef __WXGTK__
+    // ORCA: wx asks GTK for the entry height, and before the style is revalidated GTK still reports the theme
+    // padding, border and default font instead of the CSS from RemoveInputBorder() and Body_14.
+    best_size.y = GetInputTextHeight(text_ctrl);
+#endif
+    text_ctrl->SetInitialSize(best_size);
+}
+
 #ifdef __linux__
 // Detect if the application is running inside a debugger.
 // https://stackoverflow.com/a/69842462/3289421
