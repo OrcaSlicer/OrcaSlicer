@@ -38,7 +38,7 @@ show_help() {
     echo "  -j, --jobs JOBS        Number of parallel build jobs for flatpak-builder and modules [default: $JOBS]"
     echo "  -c, --cleanup          Clean build directory before building"
     echo "  -f, --force-clean      Force clean build (disables caching)"
-    echo "  --ccache               Enable ccache for faster rebuilds (requires ccache in SDK)"
+    echo "  --ccache               Cache OrcaSlicer Clang compilations (requires ccache in SDK)"
     echo "  --disable-rofiles-fuse Disable rofiles-fuse (workaround for FUSE issues)"
     echo "  --with-debuginfo       Include debug info (slower builds, needed for Flathub)"
     echo "  --cache-dir DIR        Flatpak builder cache directory [default: $CACHE_DIR]"
@@ -254,8 +254,8 @@ fi
 mkdir -p "$BUILD_DIR"
 rm -rf "$BUILD_DIR/build-dir"
 
-# Check if flatpak manifest exists
-if [[ ! -f "./scripts/flatpak/com.orcaslicer.OrcaSlicer.yml" ]]; then
+MANIFEST="scripts/flatpak/com.orcaslicer.OrcaSlicer.yml"
+if [[ ! -f "$MANIFEST" ]]; then
     echo -e "${RED}Error: Flatpak manifest not found at scripts/flatpak/com.orcaslicer.OrcaSlicer.yml${NC}"
     exit 1
 fi
@@ -306,10 +306,14 @@ else
     echo -e "${GREEN}Using build cache for faster rebuilds${NC}"
 fi
 
-# Add ccache if enabled
+# --ccache makes the persistent compiler cache available inside the SDK.
 if [[ "$ENABLE_CCACHE" == true ]]; then
     BUILDER_ARGS+=(--ccache)
-    echo -e "${GREEN}Using ccache for compiler caching${NC}"
+    compiler_cache_dir="$CACHE_DIR/ccache"
+    if [[ "${CCACHE_DIR:-}" == /* ]]; then
+        compiler_cache_dir="$CCACHE_DIR"
+    fi
+    echo -e "${GREEN}OrcaSlicer compiler cache: $compiler_cache_dir${NC}"
 fi
 
 # Disable rofiles-fuse if requested (workaround for FUSE issues)
@@ -318,13 +322,34 @@ if [[ "$DISABLE_ROFILES_FUSE" == true ]]; then
     echo -e "${YELLOW}rofiles-fuse disabled${NC}"
 fi
 
-# Use a temp manifest with no-debuginfo if requested
-MANIFEST="scripts/flatpak/com.orcaslicer.OrcaSlicer.yml"
+# Keep the existing no-debug manifest name so toggling ccache can reuse cached dependencies.
+MANIFEST_SUFFIX=""
+MANIFEST_EDITS=()
 if [[ "$NO_DEBUGINFO" == true ]]; then
-    MANIFEST="scripts/flatpak/com.orcaslicer.OrcaSlicer.no-debug.yml"
-    sed '/^build-options:/a\  no-debuginfo: true\n  strip: true' \
-        scripts/flatpak/com.orcaslicer.OrcaSlicer.yml > "$MANIFEST"
+    MANIFEST_SUFFIX=".no-debug"
+    MANIFEST_EDITS+=(-e '/^build-options:/a\  no-debuginfo: true\n  strip: true')
     echo -e "${YELLOW}Debug info disabled (using temp manifest)${NC}"
+fi
+
+if [[ "$ENABLE_CCACHE" == true ]]; then
+    if [[ "$NO_DEBUGINFO" == false ]]; then
+        MANIFEST_SUFFIX=".ccache"
+    fi
+    # Flatpak Builder wraps cc/gcc, so Clang needs the CMake launcher used by CI.
+    MANIFEST_EDITS+=(-e '/^  - name: OrcaSlicer$/a\
+    build-options:\
+      env:\
+        CMAKE_C_COMPILER_LAUNCHER: /usr/bin/ccache\
+        CMAKE_CXX_COMPILER_LAUNCHER: /usr/bin/ccache\
+        CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime\
+        CCACHE_DEPEND: "1"')
+fi
+
+if [[ -n "$MANIFEST_SUFFIX" ]]; then
+    SOURCE_MANIFEST="$MANIFEST"
+    MANIFEST="${SOURCE_MANIFEST%.yml}$MANIFEST_SUFFIX.yml"
+    trap 'rm -f -- "$MANIFEST"' EXIT
+    sed "${MANIFEST_EDITS[@]}" "$SOURCE_MANIFEST" > "$MANIFEST"
 fi
 
 if ! flatpak-builder \
@@ -333,12 +358,8 @@ if ! flatpak-builder \
     "$MANIFEST"; then
     echo -e "${RED}Error: flatpak-builder failed${NC}"
     echo -e "${YELLOW}Check the build log above for details${NC}"
-    rm -f "scripts/flatpak/com.orcaslicer.OrcaSlicer.no-debug.yml"
     exit 1
 fi
-
-# Clean up temp manifest
-rm -f "scripts/flatpak/com.orcaslicer.OrcaSlicer.no-debug.yml"
 
 # Create bundle
 echo -e "${YELLOW}Creating Flatpak bundle...${NC}"
