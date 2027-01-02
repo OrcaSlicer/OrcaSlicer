@@ -1066,6 +1066,8 @@ void CalibrationPanel::set_default()
 
 void CalibrationPanel::msw_rescale()
 {
+    m_side_tools->msw_rescale(); //ORCA
+    m_tabpanel->Rescale(); //ORCA
     for (const HostedPage& hosted : m_hosted_pages) {
         if (!hosted.retired && hosted.page)
             hosted.page->msw_rescale();
