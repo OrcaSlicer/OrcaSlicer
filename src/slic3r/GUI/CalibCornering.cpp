@@ -82,6 +82,7 @@ Ops::Outcome<Ops::Done> CalibCornering::prepare(Plater& plater, const Calib_Para
     const double filament_max_volumetric_speed = filament_config->option<ConfigOptionFloats>("filament_max_volumetric_speed")->get_at(0);
     filament_config->set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats{std::max(filament_max_volumetric_speed, 200.0)});
     set_config_values<bool, ConfigOptionBools>(print_config, "enable_overhang_speed", false);
+    set_config_values<bool, ConfigOptionBoolsNullable>(print_config, "enable_height_slowdown", false);
     print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));

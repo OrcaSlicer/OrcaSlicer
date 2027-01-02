@@ -78,6 +78,7 @@ Ops::Outcome<Ops::Done> CalibInputShapingDamp::prepare(Plater& plater, const Cal
     filament_config->set_key_value("slow_down_min_speed", new ConfigOptionFloats { 0.0 });
     filament_config->set_key_value("slow_down_for_layer_cooling", new ConfigOptionBools{false});
     set_config_values<bool, ConfigOptionBools>(print_config, "enable_overhang_speed", false);
+    set_config_values<bool, ConfigOptionBoolsNullable>(print_config, "enable_height_slowdown", false);
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBool(true));
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercent(100));

@@ -1747,6 +1747,13 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsOrPercentsNullable, overhang_3_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_4_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_totally_speed))
+    ((ConfigOptionBoolsNullable,            enable_height_slowdown))
+    ((ConfigOptionFloatsNullable,           slowdown_start_height))
+    ((ConfigOptionFloatsNullable,           slowdown_start_speed))
+    ((ConfigOptionFloatsNullable,           slowdown_start_acc))
+    ((ConfigOptionFloatsNullable,           slowdown_end_height))
+    ((ConfigOptionFloatsNullable,           slowdown_end_speed))
+    ((ConfigOptionFloatsNullable,           slowdown_end_acc))
     ((ConfigOptionBool,                 only_one_wall_top))
 
     //SoftFever
