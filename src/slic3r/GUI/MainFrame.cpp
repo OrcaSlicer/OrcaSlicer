@@ -1433,10 +1433,6 @@ void MainFrame::shutdown()
         panel->main_window_closing();
     if (m_plater != nullptr)
         m_plater->remove_dock_panes();
-#ifdef SLIC3R_CAD
-    if (DesignPanel* design = DesignPanel::if_built())
-        design->shutdown();
-#endif
 #ifdef __WXGTK__
     // Edge panels are child windows — wxWidgets destroys them automatically.
     m_edge_bottom = nullptr;

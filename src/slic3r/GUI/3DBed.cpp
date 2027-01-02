@@ -210,6 +210,11 @@ const float Bed3D::Axes::DefaultTipLength = 5.0f;
 ColorRGBA Bed3D::DEFAULT_MODEL_COLOR             = { 0.3255f, 0.337f, 0.337f, 1.0f };
 ColorRGBA Bed3D::DEFAULT_MODEL_COLOR_DARK        = { 0.255f, 0.255f, 0.283f, 1.0f };
 ColorRGBA Bed3D::DEFAULT_SOLID_GRID_COLOR        = { 0.9f, 0.9f, 0.9f, 1.0f };
+// Opacity of the bed's floor while the Design tab draws it as a surface of the scene (GLCanvas3D); 1 everywhere else.
+float g_design_bed_alpha = 1.0f;
+// Design tab option "Bed shows through": off = the bed lies behind every body (never drawn over one); on = it is a translucent surface the
+// part of a body below it is seen through.
+bool  g_design_bed_see_through = false;
 ColorRGBA Bed3D::DEFAULT_TRANSPARENT_GRID_COLOR  = { 0.9f, 0.9f, 0.9f, 0.6f };
 
 void Bed3D::update_render_colors()
@@ -838,6 +843,15 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
                 shader->set_uniform("view_normal_matrix", view_normal_matrix);
             }
             set_print_volume_uniforms(*shader);
+            // "Bed shows through" draws the Design tab's bed translucent, the model like the flat floor.
+            ColorRGBA color = m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR;
+            color.a(color.a() * g_design_bed_alpha);
+            m_model.set_color(color);
+            const bool translucent = color.a() < 1.0f;
+            if (translucent) {
+                glsafe(::glEnable(GL_BLEND));
+                glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+            }
             if (sheet) {
                 m_model_sheet.set_color(m_model.get_color());
                 m_model_rest.set_color(m_model.get_color());
@@ -848,6 +862,8 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
             }
             else
                 m_model.render();
+            if (translucent)
+                glsafe(::glDisable(GL_BLEND));
             shader->stop_using();
         }
     }
@@ -1012,7 +1028,7 @@ void Bed3D::render_default(bool bottom, const Transform3d& view_matrix, const Tr
             // draw background
             glsafe(::glDepthMask(GL_FALSE));
             ColorRGBA color = m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR;   // ORCA add dark mode support
-            color = ColorRGBA(color[0] * 0.8f, color[1] * 0.8f,color[2] * 0.8f, color[3]);  // ORCA shift color a darker tone to fix difference between flat / gouraud_light shader
+            color = ColorRGBA(color[0] * 0.8f, color[1] * 0.8f,color[2] * 0.8f, color[3] * g_design_bed_alpha);  // ORCA shift color a darker tone to fix difference between flat / gouraud_light shader
             m_triangles.set_color(color);
             m_triangles.render();
             glsafe(::glDepthMask(GL_TRUE));

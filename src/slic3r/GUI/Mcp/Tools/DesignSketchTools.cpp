@@ -360,7 +360,8 @@ json action_sketch_finish(DesignPanel* panel, const json& params)
     (void)params;
     DesignSketchTool& t      = mcp_sketch(panel);
     const int         edited = panel->mcp_edited_sketch();
-    if (edited < 0 && t.entities().empty()) throw CadPrecondition("the sketch is empty; add entities or call sketch_cancel");
+    if (edited < 0 && (t.entities().empty() || DesignSketchTool::is_only_origin_reference(t.entities(), t.constraints())))
+        throw CadPrecondition("the sketch is empty; add entities or call sketch_cancel");
     const DesignPanel::SketchFinish done = panel->mcp_finish_sketch();
     if (!done.committed && edited >= 0)
         return json{{"ok", false}, {"replaced", false}, {"sketch_index", edited},
