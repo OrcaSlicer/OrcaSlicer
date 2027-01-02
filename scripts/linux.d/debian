@@ -29,7 +29,6 @@ REQUIRED_DEV_PACKAGES=(
     texinfo
     wget
     pkgconf
-    yasm
     nasm
 )
 

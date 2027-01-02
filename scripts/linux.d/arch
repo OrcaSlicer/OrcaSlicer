@@ -25,7 +25,6 @@ export REQUIRED_DEV_PACKAGES=(
     webkit2gtk-4.1
     wget
     pkgconf
-    yasm
     nasm
 )
 
