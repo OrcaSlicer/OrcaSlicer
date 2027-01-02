@@ -2431,16 +2431,10 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
         return;
     }
 
-    auto remap_one = [&](const TriangleSelector::TriangleSplittingData& src_data,
-                         FacetsAnnotation& target_facets) {
-        if (src_data.bitstream.empty())
-            return;
-        auto result =
-            TriangleSelector::remap_painting(saved->mesh.its, src_data, mesh().its, Geometry::translation_transform(mesh().get_init_shift()),
-                                             keep_existing_paint ?
-                                                 std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{std::ref(target_facets.get_data())} :
-                                                 std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{},
-                                             saved->inside_out);
+    TriangleSelector::PaintingRemapper remapper(saved->mesh.its, mesh().its, Geometry::translation_transform(mesh().get_init_shift()),
+                                               saved->inside_out);
+    auto remap_one = [&](const TriangleSelector::TriangleSplittingData &src_data, FacetsAnnotation &target_facets) {
+        auto result = remapper.remap(src_data, keep_existing_paint ? &target_facets.get_data() : nullptr);
         if (!result.bitstream.empty())
             target_facets.set_data(std::move(result));
     };
