@@ -1476,6 +1476,16 @@ public:
         wxGetApp().UpdateDarkUIWin(this);
     }
 
+    // ORCA: A new popup has the scale of the primary screen until it is placed and shown. On a screen with another scale
+    // wxWidgets then scales its fonts and margins itself, but not the controls that size themselves: the spin inputs and icons.
+    void Popup(wxWindow *focus = nullptr) override
+    {
+        PopupWindow::Popup(focus);
+        rescale_controls(this);
+        Layout();
+        Fit();
+    }
+
     static void SetAMSCount(int index, int ams4, int ams1)
     {
         PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
