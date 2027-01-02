@@ -121,6 +121,11 @@ constexpr std::array<ShortcutInfo, size_t(Shortcut::Count)> shortcut_table = {{
     SHORTCUT(GizmoAssembly,     "gizmo_assembly",     L("Gizmo assemble"),                                       PLATER, { 'Y' }),
     SHORTCUT(GizmoBrimEars,     "gizmo_brim_ears",    L("Gizmo brim ears"),                                      PLATER, { 'E' }),
     SHORTCUT(GizmoDisplacement, "gizmo_displacement", L("Gizmo texture displacement painting"),                  PLATER, { 'D' }),
+    // Shift+Space, as Space opens the Speed Dial.
+    SHORTCUT(GizmoCycleNext,     "gizmo_cycle_next",     L("Next tool in the open tool's group, or on the gizmo bar"),     PLATER, { WXK_SPACE, SHIFT }),
+    SHORTCUT(GizmoCyclePrevious, "gizmo_cycle_previous", L("Previous tool in the open tool's group, or on the gizmo bar"), PLATER, {}),
+    SHORTCUT(GizmoGroupNext,     "gizmo_group_next",     L("Next group or tool on the gizmo bar"),                         PLATER, {}),
+    SHORTCUT(GizmoGroupPrevious, "gizmo_group_previous", L("Previous group or tool on the gizmo bar"),                     PLATER, {}),
 
     // Sliders
     SHORTCUT(GoToLayer,           "go_to_layer",           L("Jump to layer"),                                   PREVIEW, { 'G', SHIFT }),

@@ -446,4 +446,31 @@ std::string bar_slot_shown_for(const std::vector<ToolbarBarSlot>& slots, const s
     return {};
 }
 
+std::vector<std::string> bar_cycle_order(const std::vector<ToolbarBarSlot>& slots,
+                                         const std::string&                 open_id,
+                                         bool                               between_slots,
+                                         bool                               forward,
+                                         const std::set<std::string>&       cannot_open)
+{
+    const auto at = std::find_if(slots.begin(), slots.end(),
+                                 [&open_id](const ToolbarBarSlot& slot) { return slot.shown == open_id || contains(slot.members, open_id); });
+    if (at == slots.end())
+        return {};
+
+    std::vector<std::string> ring;
+    if (!between_slots && at->group >= 0)
+        ring = at->members;
+    else
+        for (auto it = slots.begin(); it != slots.end(); ++it)
+            ring.push_back(it == at ? open_id : it->shown);
+
+    const size_t n     = ring.size();
+    const size_t start = static_cast<size_t>(std::find(ring.begin(), ring.end(), open_id) - ring.begin());
+    std::vector<std::string> out;
+    for (size_t step = 1; step < n; ++step)
+        if (const std::string& id = ring[(start + (forward ? step : n - step)) % n]; cannot_open.count(id) == 0)
+            out.push_back(id);
+    return out;
+}
+
 }} // namespace Slic3r::GUI
