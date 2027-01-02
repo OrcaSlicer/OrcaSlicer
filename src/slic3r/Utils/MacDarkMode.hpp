@@ -10,6 +10,7 @@ namespace Slic3r {
 namespace GUI {
 
 #if __APPLE__
+void apply_mac_theme(const std::string& theme);
 extern bool mac_dark_mode();
 extern double mac_max_scaling_factor();
 extern void set_miniaturizable(void * window);
