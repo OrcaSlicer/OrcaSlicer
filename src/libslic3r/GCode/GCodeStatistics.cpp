@@ -4,6 +4,7 @@
 #include "libslic3r/Exception.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/I18N.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/format.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r_version.h"
@@ -18,6 +19,7 @@
 #include <map>
 #include <math.h>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -55,6 +57,37 @@ struct Usage
 
     json to_json() const { return json{ { "time", rounded(time, 3) }, { "volume", rounded(volume, 3) }, { "weight", rounded(weight, 4) } }; }
 };
+
+json vector_json(const Vec3d &v) { return json::array({ rounded(v.x(), 4), rounded(v.y(), 4), rounded(v.z(), 4) }); }
+
+// The center of mass and the inertia tensor about it, in mm and g mm², with the products of inertia negated as in
+// I = ∫ (r² E - r rᵀ) dm.
+json mass_properties_json(const Vec3d &center, const Matrix3d &inertia)
+{
+    json rows = json::array();
+    for (int i = 0; i < 3; ++i)
+        rows.push_back(vector_json(inertia.row(i).transpose()));
+    return json{ { "center_of_mass", vector_json(center) }, { "inertia", rows } };
+}
+
+// Of a sum in the world, and in the frame its part was read in when the instance only moves and turns that.
+void add_mass_properties(json &out, const GCodeProcessorResult::ObjectMass &object, const GCodeProcessorResult::ObjectMass::Sum &sum)
+{
+    if (sum.mass <= 0.)
+        return;
+    const Vec3d    center = sum.moment / sum.mass;
+    // The second moments about the center, mg mm² into g mm².
+    const Matrix3d spread  = 0.001 * (sum.second_moments() - sum.mass * center * center.transpose());
+    const Matrix3d inertia = spread.trace() * Matrix3d::Identity() - spread;
+    out.update(mass_properties_json(center, inertia));
+    if (!object.source_to_world)
+        return;
+    const Matrix3d rotation = object.source_to_world->linear();
+    if ((rotation.transpose() * rotation - Matrix3d::Identity()).cwiseAbs().maxCoeff() > 1e-6 || rotation.determinant() < 0.)
+        return;
+    out["source_frame"] = mass_properties_json(rotation.transpose() * (center - object.source_to_world->translation()),
+                                               rotation.transpose() * inertia * rotation);
+}
 
 json features_json(const std::map<ExtrusionRole, Usage> &features)
 {
@@ -164,18 +197,20 @@ std::string gcode_statistics_json(const GCodeProcessorResult &result)
         const GCodeProcessorResult::ObjectMass::Sum  support = i < result.support_masses.size() ? result.support_masses[i].total() :
                                                                                                   GCodeProcessorResult::ObjectMass::Sum{};
         // In mg, as volumes in mm³ at g/cm³.
-        objects_json.push_back(json{ { "name", object.name },
-                                     { "instance", object.instance },
-                                     { "volume", rounded(part.volume, 3) },
-                                     { "weight", rounded(0.001 * part.mass, 4) },
-                                     { "support_volume", rounded(support.volume, 3) },
-                                     { "support_weight", rounded(0.001 * support.mass, 4) } });
+        json object_json = json{ { "name", object.name },
+                                 { "instance", object.instance },
+                                 { "volume", rounded(part.volume, 3) },
+                                 { "weight", rounded(0.001 * part.mass, 4) },
+                                 { "support_volume", rounded(support.volume, 3) },
+                                 { "support_weight", rounded(0.001 * support.mass, 4) } };
+        add_mass_properties(object_json, object, part);
+        objects_json.push_back(std::move(object_json));
     }
 
     // The version goes up only when a key is removed, renamed or changes meaning.
     const json out = json{ { "version", 1 },
                            { "generator", std::string(SLIC3R_APP_NAME) + " " + SoftFever_VERSION },
-                           { "units", json{ { "time", "s" }, { "length", "mm" }, { "volume", "mm3" }, { "weight", "g" } } },
+                           { "units", json{ { "time", "s" }, { "length", "mm" }, { "volume", "mm3" }, { "weight", "g" }, { "inertia", "g*mm2" } } },
                            { "summary", summary },
                            { "layers", layers_json },
                            { "objects", objects_json } };
