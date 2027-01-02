@@ -160,8 +160,8 @@ std::vector<Preference> build_table()
     t.choice("default_page", L("Default page"), {{"0", L("Home")}, {"1", L("Prepare")}}, {L("Set the page opened on startup.")});
     t.checkbox("single_instance", L("Allow only one OrcaSlicer instance"),
 #if __APPLE__
-               {L("On OSX there is always only one instance of app running by default. However it is allowed to run multiple instances "
-                  "of same app from the command line. In such case this settings will allow only one instance.")});
+               {L("On OSX there is always only one instance of an app running by default. However, it is allowed to run multiple instances "
+                  "of the same app from the command line. In such a case this setting will allow only one instance.")});
 #else
                {L("If this is enabled, when starting OrcaSlicer and another instance of the same OrcaSlicer is already running, that "
                   "instance will be reactivated instead.")});
@@ -185,7 +185,7 @@ std::vector<Preference> build_table()
 
     t.section(kGeneral, L("Appearance"));
 #ifdef _WIN32
-    Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
+    Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark mode"));
     dark_mode.fallback    = "0"; // stored as 1 or 0
     dark_mode.own_row     = true;
 #endif
@@ -332,7 +332,7 @@ std::vector<Preference> build_table()
     association("associate_3mf", L("Associate 3MF files to OrcaSlicer"),
                 L("If enabled, this sets OrcaSlicer as the default application to open 3MF files."));
     association("associate_drc", L("Associate DRC files to OrcaSlicer"),
-                L("If enabled, sets OrcaSlicer as default application to open DRC files."));
+                L("If enabled, sets OrcaSlicer as the default application to open DRC files."));
     association("associate_stl", L("Associate STL files to OrcaSlicer"),
                 L("If enabled, this sets OrcaSlicer as the default application to open STL files."));
     association("associate_step", L("Associate STEP files to OrcaSlicer"),
@@ -343,7 +343,7 @@ std::vector<Preference> build_table()
     t.section(kBehaviour, L("Prepare"));
     t.choice("auto_calculate_flush", L("Auto flush after changing..."),
              {{"all", L("All")}, {"color change", L("Color")}, {"disabled", L("None")}},
-             {L("Auto calculate flushing volumes when selected values changed")});
+             {L("Auto calculate flushing volumes when selected values change")});
     t.checkbox("auto_arrange", L("Auto arrange plate after cloning"));
     // The checkbox and the delay's field share a row.
     t.checkbox("auto_slice_after_change", L("Auto slice after changes"),
@@ -399,7 +399,7 @@ std::vector<Preference> build_table()
     t.number("preview_dim_previous_layers_brightness", L("Dimmed layer brightness"), 0, 99,
              {L("How brightly the dimmed layers are rendered when \"Dim lower layers\" is enabled.\n"
                 "99% is barely darkened, 0% renders them black. Capped at 99% because 100% would be the same as disabling the option.")})
-        .unit = L("%");
+        .unit = "%";
 
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));
@@ -534,7 +534,7 @@ std::vector<Preference> build_table()
              {L("Set the Multi-Sample Anti-Aliasing level.\n"
                 "Higher values result in smoother edges, but the impact on performance is exponential.\n"
                 "Lower values improve performance, at the cost of jagged edges.\n"
-                "If disabled, its recommended to enable FXAA to reduce jagged edges with minimal performance impact.\n\n"
+                "If disabled, it's recommended to enable FXAA to reduce jagged edges with minimal performance impact.\n\n"
                 "Requires application restart.")})
         .restart_needed = true;
     t.checkbox(SETTING_OPENGL_FXAA_ENABLED, L("FXAA post-processing"),
@@ -630,7 +630,7 @@ std::vector<Preference> build_table()
     t.section(kDeveloper, L("Experimental Features"));
     t.checkbox("keep_painting", L("Keep painted feature after mesh change"),
                {L("Attempt to keep painted features (color/seam/support/fuzzy etc.) after changing the object mesh (such as cut/reload "
-                  "from disk/simplify/fix etc.)\nHighly experimental! Slow and may create artifact.")});
+                  "from disk/simplify/fix etc.)\nHighly experimental! Slow and may create artifacts.")});
     t.checkbox("use_printer_agents", L("Use printer agents instead of print hosts"),
                {L("Route print jobs for non-Bambu printers through printer plug-in agents instead of the classic print-host upload "
                   "flow.\nWhen disabled, OrcaSlicer uses the legacy print-host behavior.")});
@@ -638,7 +638,7 @@ std::vector<Preference> build_table()
     //// DEVELOPER > Storage
     t.section(kDeveloper, L("Storage"));
     t.checkbox("allow_abnormal_storage", L("Allow Abnormal Storage"),
-               {L("This allows the use of Storage that is marked as abnormal by the Printer.\nUse at your own risk, can cause issues!")});
+               {L("This allows the use of storage that is marked as abnormal by the printer.\nUse at your own risk, can cause issues!")});
 
     //// DEVELOPER > Log Level
     t.section(kDeveloper, L("Log Level"));

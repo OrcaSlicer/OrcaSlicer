@@ -403,6 +403,11 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
     }
 
     static bool pending_right_up = false;
+    static Vec2d click_pos = Vec2d::Zero();
+    // A right press is no longer a click once the cursor leaves the click radius, even if it comes back.
+    if (pending_right_up && (click_pos - mouse_pos).norm() >= 5.)
+        pending_right_up = false;
+
     if (mouse_event.LeftDown()) {
         bool grabber_contains_mouse = (get_hover_id() != -1);
         const bool shift_down = mouse_event.ShiftDown();
@@ -439,36 +444,39 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
         return true;
     }
     else if (mouse_event.RightDown()) {
-        if (! m_connectors_editing && mouse_event.GetModifiers() == wxMOD_NONE &&
-            CutMode(m_mode) == CutMode::cutPlanar) {
-            // Check the internal part raycasters.
-            const bool had_part_selection = m_part_selection.valid();
-            if (!had_part_selection) {
-                if (!is_mouse_over_selected_object(mouse_pos))
-                    return true;
-                process_contours();
-            }
-            if (!m_part_selection.toggle_selection(mouse_pos)) {
-                // An empty-space click must not enter contour cutting mode.
-                if (!had_part_selection)
-                    reset_cut_by_contours();
-                return true;
-            }
-            check_and_update_connectors_state(); // after a contour is deactivated, its connectors are inside the object
-            return true;
-        }
-
-        if (m_parent.get_selection().get_object_idx() != -1 &&
-            gizmo_event(SLAGizmoEventType::RightDown, mouse_pos, false, false, false)) {
-            // we need to set the following right up as processed to avoid showing
-            // the context menu if the user release the mouse over the object
-            pending_right_up = true;
-            // event was taken care of by the SlaSupports gizmo
+        // A part or a connector reacts on release, so a right-button camera drag leaves it alone.
+        const bool part_click      = ! m_connectors_editing && mouse_event.GetModifiers() == wxMOD_NONE &&
+                                     CutMode(m_mode) == CutMode::cutPlanar;
+        const bool connector_click = m_connectors_editing && m_hover_id >= m_connectors_group_id;
+        pending_right_up = part_click || connector_click;
+        if (pending_right_up) {
+            click_pos = mouse_pos;
             return true;
         }
     }
     else if (pending_right_up && mouse_event.RightUp()) {
         pending_right_up = false;
+        if (m_connectors_editing) {
+            // Removes the connector under the cursor.
+            if (m_parent.get_selection().get_object_idx() != -1)
+                gizmo_event(SLAGizmoEventType::RightDown, mouse_pos, false, false, false);
+            return true;
+        }
+
+        // Check the internal part raycasters.
+        const bool had_part_selection = m_part_selection.valid();
+        if (!had_part_selection) {
+            if (!is_mouse_over_selected_object(mouse_pos))
+                return true;
+            process_contours();
+        }
+        if (!m_part_selection.toggle_selection(mouse_pos)) {
+            // An empty-space click must not enter contour cutting mode.
+            if (!had_part_selection)
+                reset_cut_by_contours();
+            return true;
+        }
+        check_and_update_connectors_state(); // after a contour is deactivated, its connectors are inside the object
         return true;
     }
     return false;
@@ -3705,7 +3713,7 @@ void GLGizmoCut3D::perform_cut(const Selection& selection)
                     if (its_num_open_edges(new_objects[i]->volumes[j]->mesh().its) > 0) {
                         if (!is_showed_dialog) {
                             is_showed_dialog = true;
-                            MessageDialog dlg(nullptr, _L("Non-manifold edges be caused by cut tool: do you want to fix now\?"), "", wxYES | wxCANCEL);
+                            MessageDialog dlg(nullptr, _L("Non-manifold edges may be caused by the cut tool: do you want to fix now\?"), "", wxYES | wxCANCEL);
                             int           ret = dlg.ShowModal();
                             if (ret == wxID_YES) {
                                 user_fix_model = true;

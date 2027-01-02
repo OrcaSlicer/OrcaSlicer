@@ -14,6 +14,7 @@ add_executable(${_TEST_NAME}_tests
     test_calib_utils.cpp
     test_rack_hotend_slots.cpp
     test_dev_nozzle_system.cpp
+    test_auto_flow_cali_rule.cpp
     test_ext_spool_listing.cpp
     test_device_access.cpp
     test_moonraker_printer_agent.cpp
@@ -33,6 +34,8 @@ add_executable(${_TEST_NAME}_tests
     test_libvgcode_layers.cpp
     # The vertex that stands for a role when the solid model takes the toolpaths' colours.
     test_libvgcode_sampling.cpp
+    # The chunks of toolpaths the preview leaves out when they are hidden.
+    test_libvgcode_segment_culling.cpp
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp

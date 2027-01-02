@@ -34,13 +34,13 @@ class RotoptimizeJob : public Job
             L("Optimize object rotation for best surface quality.")},
            {L("Reduced overhang slopes"),
             sla::find_least_supports_rotation,
-            L("Optimize object rotation to have minimum amount of overhangs needing support "
+            L("Optimize object rotation to have a minimum amount of overhangs needing support "
               "structures.\nNote that this method will try to find the best surface of the object "
               "for touching the print bed if no elevation is set.")},
            // Just a min area bounding box that is done for all methods anyway.
            {L("Lowest Z height"),
             sla::find_min_z_height_rotation,
-            L("Rotate the model to have the lowest z height for faster print time.")}};
+            L("Rotate the model to have the lowest Z height for faster print time.")}};
 
     size_t m_method_id = 0;
     float  m_accuracy  = 0.75;

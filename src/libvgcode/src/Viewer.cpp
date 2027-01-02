@@ -399,6 +399,11 @@ size_t Viewer::get_vertices_count() const
     return m_impl->get_vertices_count();
 }
 
+const Vec3& Viewer::get_layer_up() const
+{
+    return m_impl->get_layer_up();
+}
+
 const PathVertex& Viewer::get_current_vertex() const
 {
     return m_impl->get_current_vertex();

@@ -1,9 +1,6 @@
 #ifndef slic3r_GUI_Utils_hpp_
 #define slic3r_GUI_Utils_hpp_
 
-#ifdef __WXOSX__
-#include "slic3r/Utils/MacDarkMode.hpp"
-#endif
 #include <deque>
 #include <cstddef>
 #include <cmath>
@@ -71,6 +68,9 @@ static ColorRGBA decode_color_to_float_array(const std::string color)
     decode_color(color, ret);
     return ret;
 }
+
+// Translated units for the time formatters in libslic3r/Utils.hpp. The text they give is UTF-8.
+TimeUnits localized_time_units();
 
 extern CopyFileResult copy_file_gui(const std::string &from, const std::string &to, std::string& error_message, const bool with_check = false);
 
@@ -363,21 +363,6 @@ public:
 
         return wxDialog::EndModal(retCode);
     }
-
-#ifdef __WXOSX__
-    // Re-activating the app via Cmd+Tab orders the main frame front and buries the dialog;
-    // AppKit keeps a child window above its parent. wx detaches it in Show(false) and on destroy.
-    // ShowModal() goes through Show() too.
-    bool Show(bool show = true) override
-    {
-        if (!wxDialog::Show(show))
-            return false;
-        if (show)
-            if (wxWindow* top = wxGetTopLevelParent(GetParent()))
-                keep_window_above(GetHandle(), top->GetHandle(), true);
-        return true;
-    }
-#endif
 };
 
 

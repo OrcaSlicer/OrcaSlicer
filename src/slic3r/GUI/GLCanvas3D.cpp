@@ -268,7 +268,7 @@ std::string& get_object_limited_text() {
 }
 
 std::string& get_object_clashed_text() {
-    static std::string object_clashed_text = _u8L("An object is laid over the boundary of plate or exceeds the height limit.\n"
+    static std::string object_clashed_text = _u8L("An object is laid over the boundary of the plate or exceeds the height limit.\n"
             "Please solve the problem by moving it totally on or off the plate, and confirming that the height is within the build volume.");
     return object_clashed_text;
 }
@@ -2467,7 +2467,7 @@ static bool construct_error_string(ObjectFilamentResults& object_result, std::st
 {
     error_string.clear();
     if (!object_result.partly_outside_objects.empty()) {
-        error_string += _u8L("Following objects are laid over the boundary of plate or exceeds the height limit:\n");
+        error_string += _u8L("Following objects are laid over the boundary of the plate or exceed the height limit:\n");
         for(auto& object: object_result.partly_outside_objects)
         {
             error_string += object->name;
@@ -4395,32 +4395,30 @@ void GLCanvas3D::reload_scene(bool refresh_immediately, bool force_full_scene_re
                 float brim_width = float(footprint.brim_width);
                 Vec3d wipe_tower_size(footprint.width, footprint.depth, footprint.height);
 
-                // set_default_wipe_tower_pos_for_plate doesn't rerun when painting changes the
+                // Slicing moves a tower that did not fit where it was placed. Store where it is printed,
+                // which the generated tower fits, so the plate shows it there and keeps it there.
+                const std::optional<Vec2d> moved = current_print->is_step_done(psWipeTower) ?
+                    current_print->wipe_tower_moved_position(Vec2d(proj_cfg.opt<ConfigOptionFloats>("wipe_tower_x")->get_at(plate_id),
+                                                                   proj_cfg.opt<ConfigOptionFloats>("wipe_tower_y")->get_at(plate_id))) :
+                    std::nullopt;
+                if (moved) {
+                    x = float(moved->x());
+                    y = float(moved->y());
+                    ConfigOptionFloat wt_x_opt(moved->x()), wt_y_opt(moved->y());
+                    dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_x"))->set_at(&wt_x_opt, plate_id, 0);
+                    dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_y"))->set_at(&wt_y_opt, plate_id, 0);
+                    // The stored position changes once, so this is shown once per move.
+                    if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr)
+                        notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
+                            format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), plate_id + 1));
+                }
+                // Otherwise: set_default_wipe_tower_pos_for_plate doesn't rerun when painting changes the
                 // filament count, so redo its clamp here on every reload — unconditionally: a
                 // paint-triggered reload can arrive before the background process invalidates
                 // psWipeTower, so gating on it would skip the clamp exactly when it is needed.
-                {
-                    Vec3d clamped_pos, clamped_size;
-                    WipeTowerRelocation relocation;
-                    part_plate->estimate_wipe_tower_polygon(full_config, plate_id, clamped_pos, clamped_size, 0, false, &relocation);
-                    if (std::abs(x - (float) clamped_pos(0)) > EPSILON || std::abs(y - (float) clamped_pos(1)) > EPSILON) {
-                        x = (float) clamped_pos(0);
-                        y = (float) clamped_pos(1);
-                        ConfigOptionFloat wt_x_opt(x), wt_y_opt(y);
-                        dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_x"))->set_at(&wt_x_opt, plate_id, 0);
-                        dynamic_cast<ConfigOptionFloats*>(proj_cfg.option("wipe_tower_y"))->set_at(&wt_y_opt, plate_id, 0);
-                        // The stored position changes once, so this is shown once per move.
-                        if (NotificationManager *notifications = wxGetApp().notification_manager(); notifications != nullptr && relocation.moved) {
-                            if (relocation.overlaps_objects)
-                                notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::WarningNotificationLevel,
-                                    // TRN %1% is the plate number.
-                                    format(_u8L("The prime tower on plate %1% no longer fits where it was placed. There is no free space left on the plate for it, so it was moved onto an object."), plate_id + 1));
-                            else
-                                notifications->push_notification(NotificationType::CustomNotification, NotificationManager::NotificationLevel::RegularNotificationLevel,
-                                    // TRN %1% is the plate number.
-                                    format(_u8L("The prime tower on plate %1% no longer fits where it was placed, so it was moved to free space on the plate."), plate_id + 1));
-                        }
-                    }
+                else if (part_plate->fit_wipe_tower_estimate(full_config, proj_cfg)) {
+                    x = float(proj_cfg.opt<ConfigOptionFloats>("wipe_tower_x")->get_at(plate_id));
+                    y = float(proj_cfg.opt<ConfigOptionFloats>("wipe_tower_y")->get_at(plate_id));
                 }
 
                 if (!current_print->is_step_done(psWipeTower) || !current_print->wipe_tower_data().wipe_tower_mesh_data) {
@@ -13838,7 +13836,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
         int         layer    = m_gcode_viewer.m_conflict_result.value().layer;
         const PrintInstance *inst2 = reinterpret_cast<const PrintInstance *>(m_gcode_viewer.m_conflict_result.value()._obj2);
 
-        text = (boost::format(_u8L("Conflicts of G-code paths have been found at layer %d, Z = %.2lfmm. Please separate the conflicted objects farther (%s <-> %s).")) % layer %
+        text = (boost::format(_u8L("Conflicts of G-code paths have been found at layer %d, Z = %.2lfmm. Please separate the conflicting objects farther (%s <-> %s).")) % layer %
                 height % objName1 % objName2)
                    .str();
         prevConflictText        = text;
@@ -13853,7 +13851,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
     case EWarning::ToolHeightOutside:  text = _u8L("A G-code path goes beyond the max print height."); error = ErrorType::SLICING_ERROR; break;
     case EWarning::ToolpathOutside:    text = _u8L("A G-code path goes beyond plate boundaries."); error = ErrorType::SLICING_ERROR; break;
     case EWarning::TPUPrintableError: {
-        text = _u8L("Not support printing 2 or more TPU filaments.");
+        text = _u8L("Printing 2 or more TPU filaments is not supported.");
         error = ErrorType::SLICING_ERROR;
         break;
     }

@@ -199,6 +199,7 @@ static wxString s_h3c_flow_short_name(NozzleFlowType flow_type)
     case NozzleFlowType::S_FLOW: return "Std";
     case NozzleFlowType::H_FLOW: return "HF";
     case NozzleFlowType::U_FLOW: return "TPU HF";
+    case NozzleFlowType::T_FLOW: return _L("TPU285");
     case NozzleFlowType::E_FLOW: return "E3D HF";
     default: return wxEmptyString;
     }
@@ -257,15 +258,15 @@ wgtDeviceNozzleRackDirect::wgtDeviceNozzleRackDirect(wxWindow* parent)
     rack_label->SetForegroundColour(wxColour("#6B6B6B"));
 
     wxBoxSizer* top_sizer = new wxBoxSizer(wxHORIZONTAL);
-    top_sizer->Add(rack_label, 0, wxLEFT | wxTOP | wxALIGN_CENTER_VERTICAL, FromDIP(10));
-    top_sizer->Add(m_btn_rack_lift, 0, wxLEFT | wxTOP, FromDIP(8));
-    top_sizer->Add(m_btn_rack_center, 0, wxLEFT | wxTOP, FromDIP(6));
-    top_sizer->Add(m_btn_rack_lower, 0, wxLEFT | wxTOP, FromDIP(6));
+    top_sizer->Add(rack_label, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
+    top_sizer->Add(m_btn_rack_lift, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(8));
+    top_sizer->Add(m_btn_rack_center, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
+    top_sizer->Add(m_btn_rack_lower, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(6));
     top_sizer->AddStretchSpacer();
-    top_sizer->Add(m_btn_read_all, 0, wxRIGHT | wxTOP, FromDIP(10));
+    top_sizer->Add(m_btn_read_all, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
     wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
-    main_sizer->Add(top_sizer, 0, wxEXPAND);
+    main_sizer->Add(top_sizer, 0, wxEXPAND | wxTOP, FromDIP(8));
     main_sizer->AddStretchSpacer();
     SetSizer(main_sizer);
 
@@ -329,6 +330,9 @@ void wgtDeviceNozzleRackDirect::OnPaint(wxPaintEvent& WXUNUSED(evt))
 
     // Same pattern as AMSItem: draw anti-aliased into a bitmap, then blit it.
     wxBitmap   bmp(size.x, size.y);
+#ifdef __WXMSW__
+    bmp.SetScaleFactor(GetDPIScaleFactor()); // text in a memory DC is sized by its bitmap's scale factor
+#endif
     wxMemoryDC memdc(bmp);
     memdc.SetBackground(wxBrush(GetBackgroundColour()));
     memdc.Clear();
@@ -550,7 +554,7 @@ void wgtDeviceNozzleRackDirect::OnBtnReadAll(wxCommandEvent& evt)
 static const int RACK_FILA_W        = 566; // DIP; sits in the 586-wide AMS box with 10 px margins
 static const int RACK_FILA_H        = 424;
 static const int RACK_FILA_PITCH    = 58;  // centre-to-centre between neighbouring positions, narrower when more fit
-static const int RACK_FILA_CARD_W   = 76;
+static const int RACK_FILA_CARD_W   = 86;
 static const int RACK_FILA_CARD_H   = 108;
 static const int RACK_FILA_TOP_Y    = 48;  // even positions (2, 4, 6, 8)
 static const int RACK_FILA_BOTTOM_Y = 186; // odd positions (1, 3, 5, 7, 9)
@@ -558,6 +562,8 @@ static const int RACK_FILA_NOZZLE_Y = 340;
 
 wgtDeviceRackFilament::wgtDeviceRackFilament(wxWindow* parent)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxFULL_REPAINT_ON_RESIZE)
+    , m_edit_icon(this, "ams_editable", 10)
+    , m_readonly_icon(this, "ams_readonly", 10)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetBackgroundColour(*wxWHITE);
@@ -566,6 +572,7 @@ wgtDeviceRackFilament::wgtDeviceRackFilament(wxWindow* parent)
     SetSize(WX_DIP_SIZE(RACK_FILA_W, RACK_FILA_H));
     Bind(wxEVT_PAINT, &wgtDeviceRackFilament::OnPaint, this);
     Bind(wxEVT_LEFT_DOWN, &wgtDeviceRackFilament::OnLeftDown, this);
+    Bind(wxEVT_LEFT_DCLICK, &wgtDeviceRackFilament::OnLeftDown, this); // the second press of a double-click
 }
 
 void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
@@ -631,6 +638,7 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
                             p.colour = tray->get_color();
                             p.name   = wxString::FromUTF8(type);
                         }
+                        p.readonly = !obj->is_fdm_type() || (!p.ext && DevFilaSystem::IsBBL_Filament(tray->tag_uid));
                     }
                 }
             }
@@ -665,7 +673,7 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
     std::ostringstream sig;
     sig << env_humidity << '|' << env_temp << '|' << wxGetApp().dark_mode() << '#';
     for (const PosInfo& p : pos) {
-        sig << p.nozzle << p.mounted << p.bound << p.ext << p.tray << p.feed << ',' << p.dryer << ','
+        sig << p.nozzle << p.mounted << p.bound << p.ext << p.tray << p.feed << p.readonly << ',' << p.dryer << ','
             << (p.colour.IsOk() ? p.colour.GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : std::string("-")) << ','
             << p.name.ToStdString() << ',' << p.diameter.ToStdString() << ',' << p.flow.ToStdString() << ';';
     }
@@ -691,6 +699,8 @@ void wgtDeviceRackFilament::Rescale()
 {
     SetMinSize(WX_DIP_SIZE(RACK_FILA_W, RACK_FILA_H));
     SetMaxSize(WX_DIP_SIZE(RACK_FILA_W, RACK_FILA_H));
+    m_edit_icon.msw_rescale();
+    m_readonly_icon.msw_rescale();
     m_signature.clear();
     Refresh();
 }
@@ -741,12 +751,15 @@ void wgtDeviceRackFilament::OnLeftDown(wxMouseEvent& evt)
             }
         }
     }
-    const int sel = (idx >= 0 && m_pos[idx].bound && !m_pos[idx].ams_id.empty()) ? idx : -1;
+    const int  sel  = (idx >= 0 && m_pos[idx].bound && !m_pos[idx].ams_id.empty()) ? idx : -1;
+    const bool edit = sel >= 0 && m_pos[sel].has_settings() &&
+                      (sel == m_selected || (sel < (int) m_edit_rects.size() && m_edit_rects[sel].Contains(evt.GetPosition())));
     if (sel != m_selected) {
         m_selected = sel;
         Refresh();
         if (m_on_selection) m_on_selection();
     }
+    if (edit && m_on_edit) m_on_edit(m_pos[sel].ams_id, m_pos[sel].slot_id);
     evt.Skip();
 }
 
@@ -769,6 +782,9 @@ void wgtDeviceRackFilament::OnPaint(wxPaintEvent& WXUNUSED(evt))
     if (size.x <= 0 || size.y <= 0) return;
 
     wxBitmap   bmp(size.x, size.y);
+#ifdef __WXMSW__
+    bmp.SetScaleFactor(GetDPIScaleFactor()); // text in a memory DC is sized by its bitmap's scale factor
+#endif
     wxMemoryDC memdc(bmp);
     memdc.SetBackground(wxBrush(GetBackgroundColour()));
     memdc.Clear();
@@ -882,6 +898,7 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
         dc.DrawLine(cx(idx), y_from, cx(idx), nozzle_y + FromDIP(2));
     }
 
+    m_edit_rects.assign(count, wxRect());
     for (int idx = 0; idx < count; ++idx) {
         const PosInfo& p  = m_pos[idx];
         const wxRect   rc(cx(idx) - card_w / 2, top_y(idx), card_w, card_h);
@@ -930,15 +947,25 @@ void wgtDeviceRackFilament::Render(wxDC& dc)
         }
 
         // name strip
-        const int strip_y = rc.GetBottom() - FromDIP(26);
+        const int strip_h = FromDIP(26);
+        const int strip_y = rc.GetBottom() - strip_h;
+        const int name_x  = rc.x + FromDIP(6);
+        int       name_r  = rc.GetRight() - FromDIP(6);
         dc.SetPen(wxPen(card_line, 1));
         dc.DrawLine(rc.x + 1, strip_y, rc.GetRight(), strip_y);
+        if (p.has_settings()) {
+            const ScalableBitmap& icon = p.readonly ? m_readonly_icon : m_edit_icon;
+            const wxSize          is   = icon.GetBmpSize();
+            name_r -= is.x;
+            dc.DrawBitmap(icon.bmp(), name_r, strip_y + (strip_h - is.y) / 2);
+            name_r -= FromDIP(2);
+            m_edit_rects[idx] = wxRect(rc.GetRight() - strip_h, strip_y, strip_h, strip_h);
+        }
         dc.SetFont(Label::Body_12);
         wxString name = p.tray ? (p.name.empty() ? wxString("?") : p.name) : _L("Empty");
-        name = wxControl::Ellipsize(name, dc, wxELLIPSIZE_END, rc.width - FromDIP(8));
+        name = wxControl::Ellipsize(name, dc, wxELLIPSIZE_END, std::max(1, name_r - name_x));
         dc.SetTextForeground(p.tray ? text_clr : muted_clr);
-        const wxSize nts = dc.GetTextExtent(name);
-        dc.DrawText(name, rc.x + (rc.width - nts.x) / 2, strip_y + (FromDIP(26) - nts.y) / 2);
+        dc.DrawText(name, name_x, strip_y + (strip_h - dc.GetTextExtent(name).y) / 2);
     }
 
     // hotends under the feed lines; the one on the toolhead is drawn hollow

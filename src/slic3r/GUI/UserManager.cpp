@@ -63,7 +63,7 @@ int UserManager::parse_json(std::string payload)
 
                         if (GUI::wxGetApp().m_ping_code_binding_dialog && GUI::wxGetApp().m_ping_code_binding_dialog->IsShown()) {
                             GUI::wxGetApp().m_ping_code_binding_dialog->EndModal(wxCLOSE);
-                            GUI::MessageDialog msgdialog(nullptr, _L("Log in successful."), "", wxAPPLY | wxOK);
+                            GUI::MessageDialog msgdialog(nullptr, _L("Login successful."), "", wxAPPLY | wxOK);
                             msgdialog.ShowModal();
                         }
                         dev->update_user_machine_list_info(GUI::wxGetApp().get_printer_cloud_provider());

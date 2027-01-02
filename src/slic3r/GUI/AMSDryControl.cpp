@@ -57,6 +57,7 @@
 namespace Slic3r { namespace GUI {
 
 const int AMS_DRY_STATUS_IMAGE_SIZE = 96;
+const int AMS_DRY_MAX_HOURS = 72;
 
 static std::string get_humidity_level_img_path(int humidity_percent)
 {
@@ -444,7 +445,7 @@ wxBoxSizer* AMSDryCtrWin::create_status_descriptions_section(wxPanel* parent)
     wxStaticLine* vert_separator2 = new wxStaticLine(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxLI_VERTICAL);
     m_time_descrition_container->Add(vert_separator2, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(5));
 
-    wxBoxSizer* time_desc_sizer = create_description_item(parent, _L("Left Time"), m_time_data_label);
+    wxBoxSizer* time_desc_sizer = create_description_item(parent, _L("Time Left"), m_time_data_label);
     m_time_descrition_container->Add(time_desc_sizer, 1, wxEXPAND, FromDIP(1));
 
     desc_sizer->Add(m_time_descrition_container, 1, wxEXPAND, 0);
@@ -1220,8 +1221,9 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     if (time_val < 1) {
         warning_text += _L("Minimum time value cannot be less than 1.") + "\n";
         can_enable_button = false;
-    } else if (time_val > 24) {
-        warning_text += _L("Maximum time value cannot be greater than 24.") + "\n";
+    } else if (time_val > AMS_DRY_MAX_HOURS) {
+        warning_text += wxString::Format(_L("Value %s is out of range. The valid range is from %d to %d."),
+                                         m_time_input->GetValue(), 1, AMS_DRY_MAX_HOURS) + "\n";
         can_enable_button = false;
     }
 
@@ -1329,7 +1331,7 @@ wxString get_cannot_reason_text(DevAms::CannotDryReason reason)
         break;
     case DevAms::CannotDryReason::DryingInProgress:
         cannot_reason_text = "*" + _L("Task in progress") + "\n";
-        cannot_reason_text += _L("  The AMS might be in use during Task.") + "\n";
+        cannot_reason_text += _L("  The AMS might be in use during the task.") + "\n";
         break;
     case DevAms::CannotDryReason::Upgrading:
         cannot_reason_text = "*" + _L("Upgrading") + "\n";
@@ -1432,7 +1434,7 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
         m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 
-    m_time_input->SetHint("1-24 h");
+    m_time_input->SetHint(wxString::Format("1-%d h", AMS_DRY_MAX_HOURS));
 
     return 0;
 }

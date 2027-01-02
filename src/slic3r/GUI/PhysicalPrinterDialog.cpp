@@ -341,7 +341,7 @@ void PhysicalPrinterDialog::build_printhost_settings(ConfigOptionsGroup* m_optgr
                 return;
             }
 
-            wxString msg_text = _L("Are you sure to log out?");
+            wxString msg_text = _L("Are you sure you want to log out?");
             MessageDialog dialog(this, msg_text, "", wxICON_QUESTION | wxYES_NO);
 
             if (dialog.ShowModal() == wxID_YES) {
@@ -382,7 +382,7 @@ void PhysicalPrinterDialog::build_printhost_settings(ConfigOptionsGroup* m_optgr
         def.type     = coBool;
         def.width    = Field::def_width_wider();
         def.label    = L("View print host webui in Device tab");
-        def.tooltip  = L("Replace the BambuLab's device tab with print host webui");
+        def.tooltip  = L("Replace BambuLab's device tab with print host webui");
         def.set_default_value(new ConfigOptionBool(false));
 
         auto option = Option(def, "bbl_use_print_host_webui");

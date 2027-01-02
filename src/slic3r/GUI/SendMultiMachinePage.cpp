@@ -815,7 +815,7 @@ void SendMultiMachinePage::on_send(wxCommandEvent& event)
 
 
     if (print_params.size() <= 0) {
-        MessageDialog msg_wingow(nullptr, _L("There is no device available to send printing."), "", wxICON_WARNING | wxOK);
+        MessageDialog msg_wingow(nullptr, _L("There is no device available to send the print to."), "", wxICON_WARNING | wxOK);
         msg_wingow.ShowModal();
         return;
     }
@@ -1440,7 +1440,7 @@ wxPanel* SendMultiMachinePage::create_page()
     wxBoxSizer* title_print_option = create_item_title(_L("Printing Options"), main_page, "");
     wxBoxSizer* item_bed_level = create_item_checkbox(_L("Bed leveling"), main_page, "", 50, "bed_leveling");
     wxBoxSizer* item_timelapse = create_item_checkbox(_L("Timelapse"), main_page, "", 50, "timelapse");
-    wxBoxSizer* item_flow_dy_ca = create_item_checkbox(_L("Flow Dynamic Calibration"), main_page, "", 50, "flow_cali");
+    wxBoxSizer* item_flow_dy_ca = create_item_checkbox(_L("Flow Dynamics Calibration"), main_page, "", 50, "flow_cali");
     sizer->Add(title_print_option, 0, wxEXPAND, 0);
     wxBoxSizer* options_sizer_v = new wxBoxSizer(wxHORIZONTAL);
     options_sizer_v->Add(item_bed_level, 0, wxLEFT, 0);
@@ -1452,7 +1452,7 @@ wxPanel* SendMultiMachinePage::create_page()
     // add send option
     wxBoxSizer* title_send_option = create_item_title(_L("Send Options"), main_page, "");
     wxBoxSizer* max_printer_send = create_item_input(_L("Send to"), _L("printers at the same time. (It depends on how many devices can undergo heating at the same time.)"), main_page, "", "max_send");
-    wxBoxSizer* delay_time = create_item_input(_L("Wait"), _L("minute each batch. (It depends on how long it takes to complete heating.)"), main_page, "", "sending_interval");
+    wxBoxSizer* delay_time = create_item_input(_L("Wait"), _L("minutes each batch. (It depends on how long it takes to complete heating.)"), main_page, "", "sending_interval");
     sizer->Add(title_send_option, 0, wxEXPAND, 0);
     sizer->Add(max_printer_send, 0, wxLEFT, FromDIP(20));
     sizer->AddSpacer(FromDIP(3));
@@ -1622,15 +1622,15 @@ void SendMultiMachinePage::set_default_normal(const ThumbnailData& data)
     wxString   time;
     PartPlate* plate = m_plater->get_partplate_list().get_curr_plate();
     if (plate) {
-        if (plate->get_slice_result()) { time = wxString::Format("%s", short_time(get_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time))); }
+        if (plate->get_slice_result()) { time = from_u8(get_short_time_dhms(plate->get_slice_result()->print_statistics.modes[0].time, localized_time_units())); }
     }
 
     char weight[64];
     if (wxGetApp().app_config->get("use_inches") == "1") {
-        ::sprintf(weight, "  %.2f oz", aprint_stats.total_weight * 0.035274);
+        ::sprintf(weight, "  %.2f%s", aprint_stats.total_weight * 0.035274, L_CONTEXT("oz", "ounce"));
     }
     else {
-        ::sprintf(weight, "  %.2f g", aprint_stats.total_weight);
+        ::sprintf(weight, "  %.2f%s", aprint_stats.total_weight, L_CONTEXT("g", "gram"));
     }
 
     m_stext_time->SetLabel(time);

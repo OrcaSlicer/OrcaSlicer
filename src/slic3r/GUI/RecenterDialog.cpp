@@ -25,7 +25,7 @@ RecenterDialog::RecenterDialog(wxWindow* parent, wxWindowID id, const wxString& 
       : DPIDialog(parent, id, _L("Confirm"), pos, size, style)
 {
     // TRN %1% marks where the Home button icon is drawn; keep it in the translation.
-    const wxString hint = _L("Please home all axes (click %1%) to locate the toolhead's position. This prevents device moving beyond the printable boundary and causing equipment wear.");
+    const wxString hint = _L("Please home all axes (click %1%) to locate the toolhead's position. This prevents the device from moving beyond the printable boundary and causing equipment wear.");
     const int      icon_pos = hint.Find("%1%");
     hint1 = icon_pos == wxNOT_FOUND ? hint : hint.Left(icon_pos);
     hint2 = icon_pos == wxNOT_FOUND ? wxString() : hint.Mid(icon_pos + 3);

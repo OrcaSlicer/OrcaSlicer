@@ -287,7 +287,7 @@ void CaliPASaveAutoPanel::create_panel(wxWindow* parent)
 
     m_top_sizer->AddSpacer(FromDIP(10));
 
-    auto naming_hints = new Label(parent, _L("*We recommend you to add brand, materia, type, and even humidity level in the Name"));
+    auto naming_hints = new Label(parent, _L("*We recommend you add brand, material, type, and even humidity level in the Name"));
     naming_hints->SetFont(Label::Body_14);
     naming_hints->SetForegroundColour(wxColour(157, 157, 157));
     m_top_sizer->Add(naming_hints, 0, wxEXPAND, 0);
@@ -555,7 +555,7 @@ void CaliPASaveAutoPanel::save_to_result_from_widgets(wxWindow* window, bool* ou
         int extruder_id = comboBox->get_extruder_id();
         wxString name = comboBox->GetTextCtrl()->GetValue().ToStdString();
         if (name.IsEmpty()) {
-            *out_msg = _L("Please enter the name you want to save to printer.");
+            *out_msg = _L("Please enter the name you want to save to the printer.");
             *out_is_valid = false;
         }
         else if (name.Length() > 40) {
@@ -1002,7 +1002,7 @@ void CaliPASaveManualPanel::create_panel(wxWindow* parent)
 
     m_top_sizer->AddSpacer(FromDIP(10));
 
-    auto naming_hints = new Label(parent, _L("*We recommend you to add brand, materia, type, and even humidity level in the Name"));
+    auto naming_hints = new Label(parent, _L("*We recommend you add brand, material, type, and even humidity level in the Name"));
     naming_hints->SetFont(Label::Body_14);
     naming_hints->SetForegroundColour(wxColour(157, 157, 157));
     m_top_sizer->Add(naming_hints, 0, wxEXPAND, 0);
@@ -1753,7 +1753,7 @@ void CalibrationFlowCoarseSavePage::create_page(wxWindow* parent)
     m_top_sizer->AddSpacer(FromDIP(20));
 
     auto coarse_value_sizer = new wxBoxSizer(wxVERTICAL);
-    auto coarse_value_text = new Label(parent, _L("Fill in the value above the block with smoothest top surface"));
+    auto coarse_value_text = new Label(parent, _L("Fill in the value above the block with the smoothest top surface"));
     coarse_value_text->SetFont(Label::Head_14);
     coarse_value_text->Wrap(-1);
     m_optimal_block_coarse = new ComboBox(parent, wxID_ANY, "", wxDefaultPosition, CALIBRATION_OPTIMAL_INPUT_SIZE, 0, nullptr, wxCB_READONLY);
@@ -1825,7 +1825,7 @@ void CalibrationFlowCoarseSavePage::create_page(wxWindow* parent)
 
     m_optimal_block_coarse->Bind(wxEVT_COMBOBOX, [this](auto& e) {
         m_coarse_flow_ratio = m_curr_flow_ratio * (100.0f + stof(m_optimal_block_coarse->GetValue().ToStdString())) / 100.0f;
-        m_coarse_calc_result_text->SetLabel(wxString::Format(_L("flow ratio : %s "), std::to_string(m_coarse_flow_ratio)));
+        m_coarse_calc_result_text->SetLabel(wxString::Format(_L("flow ratio: %s "), std::to_string(m_coarse_flow_ratio)));
         });
 
     m_sending_panel = new CaliPageSendingPanel(parent);
@@ -1870,7 +1870,7 @@ void CalibrationFlowCoarseSavePage::set_curr_flow_ratio(const float value) {
 bool CalibrationFlowCoarseSavePage::get_result(float* out_value, wxString* out_name) {
     // Check if the value is valid
     if (m_optimal_block_coarse->GetSelection() == -1 || m_coarse_flow_ratio <= 0.0 || m_coarse_flow_ratio >= 2.0) {
-        MessageDialog msg_dlg(nullptr, _L("Please choose a block with smoothest top surface."), wxEmptyString, wxICON_WARNING | wxOK);
+        MessageDialog msg_dlg(nullptr, _L("Please choose a block with the smoothest top surface."), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return false;
     }
@@ -1988,7 +1988,7 @@ void CalibrationFlowFineSavePage::create_page(wxWindow* parent)
     m_top_sizer->AddSpacer(FromDIP(20));
 
     auto fine_value_sizer = new wxBoxSizer(wxVERTICAL);
-    auto fine_value_text = new Label(parent, _L("Fill in the value above the block with smoothest top surface"));
+    auto fine_value_text = new Label(parent, _L("Fill in the value above the block with the smoothest top surface"));
     fine_value_text->Wrap(-1);
     fine_value_text->SetFont(::Label::Head_14);
     m_optimal_block_fine = new ComboBox(parent, wxID_ANY, "", wxDefaultPosition, CALIBRATION_OPTIMAL_INPUT_SIZE, 0, nullptr, wxCB_READONLY);
@@ -2016,7 +2016,7 @@ void CalibrationFlowFineSavePage::create_page(wxWindow* parent)
 
     m_optimal_block_fine->Bind(wxEVT_COMBOBOX, [this](auto& e) {
         m_fine_flow_ratio = m_curr_flow_ratio * (100.0f + stof(m_optimal_block_fine->GetValue().ToStdString())) / 100.0f;
-        m_fine_calc_result_text->SetLabel(wxString::Format(_L("flow ratio : %s "), std::to_string(m_fine_flow_ratio)));
+        m_fine_calc_result_text->SetLabel(wxString::Format(_L("flow ratio: %s "), std::to_string(m_fine_flow_ratio)));
         });
 
     m_action_panel = new CaliPageActionPanel(parent, m_cali_mode, CaliPageType::CALI_PAGE_FINE_SAVE);
@@ -2044,7 +2044,7 @@ void CalibrationFlowFineSavePage::set_curr_flow_ratio(const float value) {
 bool CalibrationFlowFineSavePage::get_result(float* out_value, wxString* out_name) {
     // Check if the value is valid
     if (m_optimal_block_fine->GetSelection() == -1 || m_fine_flow_ratio <= 0.0 || m_fine_flow_ratio >= 2.0) {
-        MessageDialog msg_dlg(nullptr, _L("Please choose a block with smoothest top surface."), wxEmptyString, wxICON_WARNING | wxOK);
+        MessageDialog msg_dlg(nullptr, _L("Please choose a block with the smoothest top surface."), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return false;
     }

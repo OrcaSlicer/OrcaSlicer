@@ -1388,7 +1388,7 @@ wxString ObjectGridTable::GetValue (int row, int col)
             case col_wall_loops:
                 return "Perimeter";
             case col_fill_density:
-                return "Infill density(%)";
+                return "Infill density (%)";
             case col_enable_support:
                 return "Support";
             case col_brim_type:
@@ -1934,7 +1934,7 @@ void ObjectGridTable::init_cols(ObjectGrid *object_grid)
 
     //object/volume fill density
     col = new ObjectGridCol(coPercent, "sparse_infill_density", L("Strength"), false, false, true, true, wxALIGN_CENTRE);
-    col->size = object_grid->GetTextExtent(L("Infill density(%)")).x;
+    col->size = object_grid->GetTextExtent(L("Infill density (%)")).x;
     m_col_data.push_back(col);
 
     //reset icon for fill density
@@ -2949,7 +2949,7 @@ void ObjectTablePanel::load_data()
     m_object_grid->SetColLabelValue(ObjectGridTable::col_layer_height_reset, "");
     m_object_grid->SetColLabelValue(ObjectGridTable::col_wall_loops, _L("Wall loops"));
     m_object_grid->SetColLabelValue(ObjectGridTable::col_wall_loops_reset, "");
-    m_object_grid->SetColLabelValue(ObjectGridTable::col_fill_density, _L("Infill density(%)"));
+    m_object_grid->SetColLabelValue(ObjectGridTable::col_fill_density, _L("Infill density (%)"));
     m_object_grid->SetColLabelValue(ObjectGridTable::col_fill_density_reset, "");
     m_object_grid->SetColLabelValue(ObjectGridTable::col_enable_support, _L("Support"));
     m_object_grid->SetColLabelValue(ObjectGridTable::col_enable_support_reset, "");

@@ -9,6 +9,7 @@
 #include "Widgets/Button.hpp"
 #include "Widgets/RadioBox.hpp"
 #include "Widgets/CheckBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/DialogButtons.hpp"
 #include "miniz.h"
@@ -66,7 +67,6 @@ private:
     void          get_filament_presets_by_machine();
     void          get_all_filament_presets();
     void          get_all_visible_printer_name();
-    void          update_dialog_size();
     template<typename T>
     void          sort_printer_by_nozzle(std::vector<std::pair<std::string, T>> &printer_name_to_filament_preset);
 
@@ -79,8 +79,8 @@ private:
 
 private:
     std::vector<std::pair<RadioBox *, wxString>>                     m_create_type_btns;
-    std::unordered_map<::CheckBox *, std::pair<std::string, Preset *>> m_filament_preset;
-    std::unordered_map<::CheckBox *, std::pair<std::string, Preset *>> m_machint_filament_preset;
+    std::unordered_map<LabeledCheckBox*, std::pair<std::string, Preset *>> m_filament_preset;
+    std::unordered_map<LabeledCheckBox*, std::pair<std::string, Preset *>> m_machint_filament_preset;
     std::unordered_map<std::string, std::vector<Preset *>>           m_filament_choice_map;
     std::unordered_map<wxString, std::string>                        m_public_name_to_filament_id_map;
     std::unordered_map<std::string, Preset *>                        m_all_presets_map;
@@ -88,7 +88,7 @@ private:
     std::set<std::string>                                            m_visible_printers;
     CreateType                                                       m_create_type;
     ComboBox *                                                       m_filament_vendor_combobox     = nullptr;
-    ::CheckBox *                                                     m_can_not_find_vendor_checkbox = nullptr;
+    LabeledCheckBox *                                                m_can_not_find_vendor_checkbox = nullptr;
     ComboBox *                                                       m_filament_type_combobox       = nullptr;
     ComboBox *                                                       m_filament_preset_combobox     = nullptr;
     TextInput *                                                      m_filament_custom_vendor_input = nullptr;
@@ -106,6 +106,9 @@ class CreatePrinterPresetDialog : public DPIDialog
 public:
     CreatePrinterPresetDialog(wxWindow *parent);
     ~CreatePrinterPresetDialog();
+
+    // The system preset the user chose to select in place of creating a printer, empty otherwise.
+    const std::string &existing_preset() const { return m_existing_preset; }
 
 protected:
     void on_dpi_changed(const wxRect &suggested_rect) override;
@@ -139,8 +142,8 @@ protected:
     void          on_select_printer_model(wxCommandEvent &e);
     void          set_current_visible_printer();
     void          select_curr_radiobox(std::vector<std::pair<RadioBox *, wxString>> &radiobox_list, int btn_idx);
-    void          select_all_preset_template(std::vector<std::pair<::CheckBox *, Preset *>> &preset_templates);
-    void          deselect_all_preset_template(std::vector<std::pair<::CheckBox *, Preset *>> &preset_templates);
+    void          select_all_preset_template(std::vector<std::pair<LabeledCheckBox*, Preset *>> &preset_templates);
+    void          deselect_all_preset_template(std::vector<std::pair<LabeledCheckBox*, Preset *>> &preset_templates);
     void          update_presets_list(bool jast_template = false);
     void          on_preset_model_value_change(wxCommandEvent &e);
     void          clear_preset_combobox();
@@ -174,10 +177,11 @@ private:
     };
 
     CreatePrinterType                                  m_create_type;
+    std::string                                        m_existing_preset;
     std::vector<std::pair<RadioBox *, wxString>>       m_create_type_btns;
     std::vector<std::pair<RadioBox *, wxString>>       m_create_presets_btns;
-    std::vector<std::pair<::CheckBox *, Preset *>>           m_filament_preset;
-    std::vector<std::pair<::CheckBox *, Preset *>>           m_process_preset;
+    std::vector<std::pair<LabeledCheckBox*, Preset *>>           m_filament_preset;
+    std::vector<std::pair<LabeledCheckBox*, Preset *>>           m_process_preset;
     std::unordered_map<std::string, std::shared_ptr<Preset>> m_printer_name_to_preset;
     VendorProfile                                      m_printer_preset_vendor_selected;
     Slic3r::VendorProfile::PrinterModel                m_printer_preset_model_selected;
@@ -194,12 +198,11 @@ private:
     ComboBox *                                         m_select_vendor                  = nullptr;
     ComboBox *                                         m_select_model                   = nullptr;
     ComboBox *                                         m_select_printer                 = nullptr;
-    ::CheckBox *                                       m_can_not_find_vendor_combox     = nullptr;
-    ::CheckBox *                                       m_can_not_find_nozzle_checkbox   = nullptr;
-    wxStaticText *                                     m_can_not_find_vendor_text       = nullptr;
-    wxTextCtrl *                                       m_custom_vendor_text_ctrl        = nullptr;
-    wxTextCtrl *                                       m_custom_model_text_ctrl         = nullptr;
-    wxTextCtrl *                                       m_custom_nozzle_diameter_ctrl    = nullptr;
+    LabeledCheckBox*                                   m_can_not_find_vendor_combox     = nullptr;
+    LabeledCheckBox*                                   m_can_not_find_nozzle_checkbox   = nullptr;
+    TextInput *                                        m_custom_vendor_text_ctrl        = nullptr;
+    TextInput *                                        m_custom_model_text_ctrl         = nullptr;
+    TextInput *                                        m_custom_nozzle_diameter_ctrl    = nullptr;
     ComboBox *                                         m_nozzle_diameter                = nullptr;
     ComboBox *                                         m_printer_vendor                 = nullptr;
     ComboBox *                                         m_printer_model                  = nullptr;
@@ -294,8 +297,8 @@ private:
 
 private:
     std::vector<std::pair<RadioBox *, wxString>>           m_export_type_btns;
-    std::vector<std::pair<::CheckBox *, Preset *>>         m_preset;         // for printer preset bundle,printer preset, process preset export
-    std::vector<std::pair<::CheckBox *, std::string>>      m_printer_name;    // for filament and peocess preset export, collaborate with m_filament_name_to_presets
+    std::vector<std::pair<LabeledCheckBox*, Preset *>>         m_preset;         // for printer preset bundle,printer preset, process preset export
+    std::vector<std::pair<LabeledCheckBox*, std::string>>      m_printer_name;    // for filament and peocess preset export, collaborate with m_filament_name_to_presets
     std::unordered_map<std::string, Preset *>              m_printer_presets;//first: printer name, second: printer presets have same printer name
     std::unordered_map<std::string, std::vector<Preset *>> m_filament_presets;//first: printer name, second: filament presets have same printer name
     std::unordered_map<std::string, std::vector<Preset *>> m_process_presets;//first: printer name, second: filament presets have same printer name
@@ -306,8 +309,7 @@ private:
     wxGridSizer *                                          m_preset_sizer   = nullptr;
     wxPanel *                                              m_presets_window = nullptr;
     wxStaticText *                                         m_serial_text    = nullptr;
-    ::CheckBox *                                           m_include_bed_assets       = nullptr;
-    wxStaticText *                                         m_include_bed_assets_label = nullptr;
+    LabeledCheckBox*                                       m_include_bed_assets       = nullptr;
     wxString                                               m_export_dir;
 };
 

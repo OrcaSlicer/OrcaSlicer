@@ -997,7 +997,7 @@ TriangleMesh create_mesh(DataBase &input, const Fnc& was_canceled, Job::Ctl& ctl
             return {};
         // only info
         ctl.call_on_main_thread([]() {
-            create_message(_u8L("It is used default volume for embossed text, try to change text or font to fix it."));
+            create_message(_u8L("A default volume is used for embossed text, try to change text or font to fix it."));
         });
     }
 
@@ -1122,7 +1122,7 @@ void create_volume(TriangleMesh                    &&mesh,
     if (mesh.its.empty()) 
         return create_message(_u8L("Can't create empty volume."));
 
-    plater->take_snapshot(_u8L("Add Emboss text Volume"));
+    plater->take_snapshot(_u8L("Add Emboss text volume"));
 
     BoundingBoxf3 instance_bb;
     if (!trmat.has_value()) {

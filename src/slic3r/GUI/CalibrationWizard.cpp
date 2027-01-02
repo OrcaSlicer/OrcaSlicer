@@ -313,7 +313,7 @@ bool CalibrationWizard::save_preset(const std::string &old_preset_name, const st
     // Preset* preset = &m_presets.preset(it - m_presets.begin(), true);
     if (!new_preset) {
         BOOST_LOG_TRIVIAL(info) << "create new preset failed";
-        message = _L("create new preset failed.");
+        message = _L("Create new preset failed.");
         return false;
     }
 
@@ -397,7 +397,7 @@ bool CalibrationWizard::save_preset_with_index(const std::string &old_preset_nam
     // Preset* preset = &m_presets.preset(it - m_presets.begin(), true);
     if (!new_preset) {
         BOOST_LOG_TRIVIAL(info) << "create new preset failed";
-        message = _L("create new preset failed.");
+        message = _L("Create new preset failed.");
         return false;
     }
 
@@ -541,7 +541,7 @@ void CalibrationWizard::on_cali_go_home()
             }
         });
 
-        go_home_dialog->update_text(_L("Are you sure to cancel the current calibration and return to the home page?"));
+        go_home_dialog->update_text(_L("Are you sure you want to cancel the current calibration and return to the home page?"));
         go_home_dialog->on_show();
     } else {
         if (!m_page_steps.empty()) {
@@ -1000,7 +1000,7 @@ bool PressureAdvanceWizard::can_save_cali_result(const std::vector<PACalibResult
         wxString duplicate_name_info = wxString::Format(_L("There is already a previous calibration result with the same name: %s. Only one result with a name is saved. Are you sure you want to overwrite the previous result\?"), same_pa_names);
 
         if (curr_obj->is_multi_extruders())
-            duplicate_name_info = wxString::Format(_L("Within the same extruder, the name(%s) must be unique when the filament type, nozzle diameter, and nozzle flow are the same.\n"
+            duplicate_name_info = wxString::Format(_L("Within the same extruder, the name (%s) must be unique when the filament type, nozzle diameter, and nozzle flow are the same.\n"
                                                       "Are you sure you want to override the historical result?"), same_pa_names);
 
         MessageDialog msg_dlg(nullptr, duplicate_name_info, wxEmptyString, wxICON_WARNING | wxYES_NO);

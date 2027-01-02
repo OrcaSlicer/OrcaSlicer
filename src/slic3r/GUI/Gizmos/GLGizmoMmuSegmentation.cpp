@@ -56,10 +56,10 @@ static inline void show_notification_extruders_limit_exceeded()
         .plater()
         ->get_notification_manager()
         ->push_notification(NotificationType::MmSegmentationExceededExtrudersLimit, NotificationManager::NotificationLevel::PrintInfoNotificationLevel,
-                            GUI::format(_L_PLURAL("Filament count exceeds the maximum number that painting tool supports. Only the "
-                                                  "first %1% filament will be available in painting tool.",
-                                                  "Filament count exceeds the maximum number that painting tool supports. Only the "
-                                                  "first %1% filaments will be available in painting tool.",
+                            GUI::format(_L_PLURAL("Filament count exceeds the maximum number that the painting tool supports. Only the "
+                                                  "first %1% filament will be available in the painting tool.",
+                                                  "Filament count exceeds the maximum number that the painting tool supports. Only the "
+                                                  "first %1% filaments will be available in the painting tool.",
                                                   unsigned(GLGizmoMmuSegmentation::EXTRUDERS_LIMIT)),
                                         GLGizmoMmuSegmentation::EXTRUDERS_LIMIT));
 }
