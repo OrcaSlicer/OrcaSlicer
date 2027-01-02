@@ -20,12 +20,36 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/MeshRepair.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Slicing.hpp"
+#include "libslic3r/SlicingAdaptive.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
+
+TEST_CASE("Adaptive surface heights include part and instance transforms but exclude modifiers", "[Model][LayerAlignment]")
+{
+    Model model;
+    ModelObject *object = model.add_object();
+    auto *part = object->add_volume(make_cube(2, 2, .5), ModelVolumeType::MODEL_PART, false);
+    part->set_offset({0, 0, .25});
+    object->add_volume(make_cube(1, 1, .375), ModelVolumeType::PARAMETER_MODIFIER, false);
+    ModelInstance *instance = object->add_instance();
+    instance->set_scaling_factor({1, 1, 2});
+    instance->set_offset({4, 5, .125});
+
+    SlicingParameters params;
+    params.object_print_z_max = params.object_print_z_uncompensated_max = object->max_z();
+    SlicingAdaptive adaptive;
+    adaptive.set_slicing_parameters(params);
+    adaptive.prepare(*object);
+    const auto levels = adaptive.horizontal_surfaces();
+    REQUIRE(levels.size() == 2);
+    CHECK(levels[0].z == 625);
+    CHECK(levels[1].z == 1625);
+}
 
 // convex_hull_2d does not clip geometry below the bed, so these cases avoid
 // sinking transforms.

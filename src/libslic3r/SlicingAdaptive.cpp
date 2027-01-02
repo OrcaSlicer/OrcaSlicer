@@ -1,4 +1,5 @@
 #include "libslic3r.h"
+#include "LayerAlignment.hpp"
 #include "Model.hpp"
 #include "TriangleMesh.hpp"
 #include "SlicingAdaptive.hpp"
@@ -11,6 +12,7 @@
 #include <utility>
 #include <cstdlib>
 #include <cstddef>
+#include <vector>
 
 // Based on the work of Florens Waserfall (@platch on github)
 // and his paper
@@ -80,16 +82,18 @@ void SlicingAdaptive::clear()
 
 void SlicingAdaptive::prepare(const ModelObject &object)
 {
-    this->clear();
-
     TriangleMesh		 mesh			= object.raw_mesh();
     const ModelInstance &first_instance = *object.instances.front();
     mesh.transform(first_instance.get_matrix(), first_instance.is_left_handed());
+    prepare(mesh.its);
+}
 
-    // 1) Collect faces from mesh.
-    m_faces.reserve(mesh.facets_count());
-	for (stl_triangle_vertex_indices face : mesh.its.indices) {
-		stl_vertex vertex[3] = { mesh.its.vertices[face[0]], mesh.its.vertices[face[1]], mesh.its.vertices[face[2]] };
+void SlicingAdaptive::prepare(const indexed_triangle_set &mesh)
+{
+    this->clear();
+    m_faces.reserve(mesh.indices.size());
+    for (const auto &face : mesh.indices) {
+        stl_vertex vertex[3] = { mesh.vertices[face[0]], mesh.vertices[face[1]], mesh.vertices[face[2]] };
 		stl_vertex n         = face_normal_normalized(vertex);
 		std::pair<float, float> face_z_span {
 			std::min(std::min(vertex[0].z(), vertex[1].z()), vertex[2].z()),
@@ -100,6 +104,23 @@ void SlicingAdaptive::prepare(const ModelObject &object)
 
 	// 2) Sort faces lexicographically by their Z span.
 	std::sort(m_faces.begin(), m_faces.end(), [](const FaceZ &f1, const FaceZ &f2) { return f1.z_span < f2.z_span; });
+}
+
+std::vector<LayerAlignment::Surface> SlicingAdaptive::horizontal_surfaces() const
+{
+    std::vector<LayerAlignment::Surface> out;
+    // Both signs of the normal matter: an enclosed pocket has a floor and a ceiling.
+    // Test the slope too, so very small triangles on a slope do not become anchors.
+    for (const FaceZ &face : m_faces) {
+        const auto [low, high] = face.z_span;
+        if (!(face.n_cos > 0.999999f && high - low < EPSILON && low > 0 &&
+              high <= m_slicing_params.object_print_z_uncompensated_height() + EPSILON))
+            continue;
+        const auto z = LayerAlignment::Z(std::lround(500. * (double(low) + high)));
+        if (z > 0 && (out.empty() || out.back().z != z))
+            out.push_back({z});
+    }
+    return out;
 }
 
 // current_facet is in/out parameter, rememebers the index of the last face of m_faces visited, 
@@ -198,25 +219,6 @@ float SlicingAdaptive::next_layer_height(const float print_z, float quality_fact
     BOOST_LOG_TRIVIAL(trace) << "adaptive layer computation, layer-bottom at z:" << print_z << ", quality_factor:" << quality_factor << ", resulting layer height:" << height;
 #endif  /* ADAPTIVE_LAYER_HEIGHT_DEBUG */
 	return height; 
-}
-
-// Returns the distance to the next horizontal facet in Z-dir 
-// to consider horizontal object features in slice thickness
-float SlicingAdaptive::horizontal_facet_distance(float z)
-{
-	for (size_t i = 0; i < m_faces.size(); ++ i) {
-        std::pair<float, float> zspan = m_faces[i].z_span;
-        // facet's minimum is higher than max forward distance -> end loop
-		if (zspan.first > z + m_slicing_params.max_layer_height)
-			break;
-		// min_z == max_z -> horizontal facet
-		if (zspan.first > z && zspan.first == zspan.second)
-			return zspan.first - z;
-	}
-	
-	// objects maximum?
-	return (z + (float)m_slicing_params.max_layer_height > (float)m_slicing_params.object_print_z_height()) ? 
-		std::max((float)m_slicing_params.object_print_z_height() - z, 0.f) : (float)m_slicing_params.max_layer_height;
 }
 
 }; // namespace Slic3r

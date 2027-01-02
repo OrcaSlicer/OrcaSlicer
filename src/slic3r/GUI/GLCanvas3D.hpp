@@ -238,6 +238,7 @@ wxDECLARE_EVENT(EVT_GLCANVAS_UPDATE, SimpleEvent);
 wxDECLARE_EVENT(EVT_CUSTOMEVT_TICKSCHANGED, wxCommandEvent);
 wxDECLARE_EVENT(EVT_GLCANVAS_RESET_LAYER_HEIGHT_PROFILE, SimpleEvent);
 wxDECLARE_EVENT(EVT_GLCANVAS_ADAPTIVE_LAYER_HEIGHT_PROFILE, Event<float>);
+wxDECLARE_EVENT(EVT_GLCANVAS_ALIGN_LAYER_HEIGHT_PROFILE, Event<float>);
 wxDECLARE_EVENT(EVT_GLCANVAS_SMOOTH_LAYER_HEIGHT_PROFILE, HeightProfileSmoothEvent);
 wxDECLARE_EVENT(EVT_GLCANVAS_PRINTABLE, SimpleEvent);
 
@@ -403,7 +404,7 @@ class GLCanvas3D
         void adjust_layer_height_profile();
         void accept_changes(GLCanvas3D& canvas);
         void reset_layer_height_profile(GLCanvas3D& canvas);
-        void adaptive_layer_height_profile(GLCanvas3D& canvas, float quality_factor);
+        void adaptive_layer_height_profile(GLCanvas3D& canvas, float quality_factor, bool align);
         void smooth_layer_height_profile(GLCanvas3D& canvas, const HeightProfileSmoothingParams& smoothing_params);
 
         static float get_cursor_z_relative(const GLCanvas3D& canvas);
@@ -1246,7 +1247,7 @@ public:
     std::vector<int> get_layers_editing_object_idxs() const;
 
     void reset_layer_height_profile();
-    void adaptive_layer_height_profile(float quality_factor);
+    void adaptive_layer_height_profile(float quality_factor, bool align = false);
     void smooth_layer_height_profile(const HeightProfileSmoothingParams& smoothing_params);
 
     bool is_reload_delayed() const { return m_reload_delayed; }

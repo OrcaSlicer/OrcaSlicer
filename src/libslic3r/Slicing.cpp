@@ -11,6 +11,7 @@
 #include "libslic3r.h"
 #include "Slicing.hpp"
 #include "SlicingAdaptive.hpp"
+#include "LayerAlignment.hpp"
 #include "PrintConfig.hpp"
 #include "Model.hpp"
 #include "Config.hpp"
@@ -325,7 +326,12 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
     as.set_slicing_parameters(slicing_params);
     as.prepare(object);
 
-    // 2) Generate layers using the algorithm of @platsch 
+    return as.profile(quality_factor, &object.layer_config_ranges);
+}
+
+std::vector<double> SlicingAdaptive::profile(float quality_factor, const t_layer_config_ranges *ranges)
+{
+    const SlicingParameters &slicing_params = m_slicing_params;
     std::vector<double> layer_height_profile;
     layer_height_profile.push_back(0.0);
     layer_height_profile.push_back(slicing_params.first_object_layer_height);
@@ -341,33 +347,7 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
         float height = slicing_params.max_layer_height;
         // Slic3r::debugf "\n Slice layer: %d\n", $id;
         // determine next layer height
-        float cusp_height = as.next_layer_height(float(print_z), quality_factor, current_facet);
-
-#if 0
-        // check for horizontal features and object size
-        if (this->config.match_horizontal_surfaces.value) {
-            coordf_t horizontal_dist = as.horizontal_facet_distance(print_z + height, min_layer_height);
-            if ((horizontal_dist < min_layer_height) && (horizontal_dist > 0)) {
-                #ifdef SLIC3R_DEBUG
-                std::cout << "Horizontal feature ahead, distance: " << horizontal_dist << std::endl;
-                #endif
-                // can we shrink the current layer a bit?
-                if (height-(min_layer_height - horizontal_dist) > min_layer_height) {
-                    // yes we can
-                    height -= (min_layer_height - horizontal_dist);
-                    #ifdef SLIC3R_DEBUG
-                    std::cout << "Shrink layer height to " << height << std::endl;
-                    #endif
-                } else {
-                    // no, current layer would become too thin
-                    height += horizontal_dist;
-                    #ifdef SLIC3R_DEBUG
-                    std::cout << "Widen layer height to " << height << std::endl;
-                    #endif
-                }
-            }
-        }
-#endif
+        float cusp_height = next_layer_height(float(print_z), quality_factor, current_facet);
         height = std::min(cusp_height, height);
 
         // apply z-gradation
@@ -396,12 +376,12 @@ std::vector<double> layer_height_profile_adaptive(const SlicingParameters& slici
         else if (layer_height_profile.back() > height && layer_height_profile.back() - height > LAYER_HEIGHT_CHANGE_STEP)
             height = layer_height_profile.back() - LAYER_HEIGHT_CHANGE_STEP;
 
-        for (auto const& [range,options] : object.layer_config_ranges) {
-            if ( print_z >= range.first && print_z <= range.second) {
+        if (ranges != nullptr)
+            for (const auto &[range, options] : *ranges)
+                if (print_z >= range.first && print_z <= range.second) {
                     height = options.opt_float("layer_height");
                     break;
-            };
-        };
+                }
 
         layer_height_profile.push_back(print_z);
         layer_height_profile.push_back(height);
@@ -906,6 +886,122 @@ std::vector<coordf_t> layer_height_profile_merge_finest(
     out.push_back(top);
     out.push_back(out[out.size() - 2]);
     return out;
+}
+
+LayerAlignment::Result align_adaptive_profiles(const std::vector<SlicingParameters> &params,
+                                              std::vector<LayerAlignment::Surface> surfaces,
+                                              std::vector<std::vector<double>> &profiles,
+                                              const std::vector<std::pair<int, int>> &event_layers)
+{
+    using LayerAlignment::Z;
+    using LayerAlignment::failure;
+    if (params.empty() || params.size() != profiles.size())
+        return failure("Missing adaptive profile.");
+    auto um = [](double mm) { return Z(std::lround(1000. * mm)); };
+    SlicingParameters common = params.front();
+    for (size_t i = 0; i < params.size(); ++i) {
+        const auto &p = params[i];
+        const auto &curve = profiles[i];
+        if (!p.valid || p.has_raft() || p.object_print_z_min != 0. || p.belt_floor_shear_factor != 0. ||
+            p.object_shrinkage_compensation_z != 1. || !equal_layering(p, common))
+            return failure("Incompatible layer origins, heights or Z compensation.");
+        const double top = p.object_print_z_uncompensated_height();
+        if (!(top > p.first_object_layer_height && top < 2e6 && p.first_object_layer_height >= .001 &&
+              p.min_layer_height >= .001 && p.min_layer_height <= p.layer_height && p.layer_height <= p.max_layer_height &&
+              p.max_layer_height < 1e5 && std::abs(top - p.object_print_z_height()) < EPSILON))
+            return failure("Invalid object height or layer limits.");
+        if (top / p.min_layer_height > 1'000'000)
+            return failure("Adaptive profile may exceed one million layers.");
+        if (curve.size() < 4 || curve.size() % 2 || curve.front() != 0. || curve[1] != p.first_object_layer_height ||
+            std::abs(curve[curve.size() - 2] - top) > EPSILON)
+            return failure("Invalid adaptive profile endpoints.");
+        for (size_t j = 0; j < curve.size(); j += 2)
+            if (!std::isfinite(curve[j]) || (j && curve[j] < curve[j - 2]) ||
+                !std::isfinite(curve[j + 1]) || curve[j + 1] < .001)
+                return failure("Invalid adaptive profile sample.");
+        common.min_layer_height = std::max(common.min_layer_height, p.min_layer_height);
+        common.max_layer_height = std::min(common.max_layer_height, p.max_layer_height);
+        common.object_print_z_max = std::max(common.object_print_z_max, p.object_print_z_max);
+        common.object_print_z_uncompensated_max = std::max(common.object_print_z_uncompensated_max, top);
+    }
+
+    const LayerAlignment::Settings limits{um(common.first_object_layer_height),
+        Z(std::ceil(common.min_layer_height * 1000. - 1e-6)),
+        Z(std::floor(common.max_layer_height * 1000. + 1e-6)), um(common.layer_height)};
+    if (limits.min <= 0 || limits.min > limits.nominal || limits.nominal > limits.max ||
+        std::abs(limits.first / 1000. - common.first_object_layer_height) > 1e-9)
+        return failure("Layer limits are incompatible with micrometre resolution.");
+    // Compare actual layer tops. Merging an already shared stepped profile
+    // would smooth the transition above each shorter object on every click.
+    auto sample = [&](const SlicingParameters &p, std::vector<double> curve) {
+        for (size_t i = 1; i < curve.size(); i += 2)
+            curve[i] = std::clamp(curve[i], limits.min / 1000., limits.max / 1000.);
+        const auto layers = generate_object_layers(p, curve, false);
+        std::vector<Z> tops;
+        tops.reserve(layers.size() / 2);
+        for (size_t i = 1; i < layers.size(); i += 2)
+            tops.push_back(um(layers[i]));
+        return tops;
+    };
+    auto reference = sample(params.front(), profiles.front());
+    for (size_t i = 1; i < profiles.size(); ++i) {
+        auto current = sample(params[i], profiles[i]);
+        if (current.size() > reference.size())
+            current.swap(reference);
+        if (!std::equal(current.begin(), current.end(), reference.begin())) {
+            reference = sample(common, layer_height_profile_merge_finest(profiles));
+            break;
+        }
+    }
+    // A project event is attached to the top of the layer about to start.
+    // Keep that layer intact, including consecutive pauses on the same plate.
+    const size_t count = surfaces.size();
+    for (auto [bottom, top] : event_layers) {
+        if (bottom < limits.first || top <= bottom || top - bottom < limits.min || top - bottom > limits.max)
+            return failure("Event layer is outside the profile limits.");
+        surfaces.push_back({bottom, true});
+        surfaces.push_back({top, true});
+    }
+    auto plan = LayerAlignment::optimize_adaptive(limits, surfaces, reference);
+    if (!plan.error.empty())
+        return plan;
+    for (auto [bottom, top] : event_layers) {
+        // A soft target inside this layer can only match one of its
+        // locked endpoints. Recompute the signed error after removing
+        // interior layers. Another lock inside it is a hard conflict.
+        for (const auto &surface : surfaces)
+            if (surface.locked && bottom < surface.z && surface.z < top)
+                return failure("A locked boundary would split an event layer.");
+        plan.layers.erase(std::upper_bound(plan.layers.begin(), plan.layers.end(), bottom),
+                          std::lower_bound(plan.layers.begin(), plan.layers.end(), top));
+    }
+    std::vector<std::vector<double>> fitted;
+    size_t printed = 0;
+    for (const auto &p : params) {
+        auto &curve = fitted.emplace_back(LayerAlignment::layer_height_profile(plan, limits.nominal, p.object_print_z_uncompensated_height()));
+        // The profile reader uses an exact comparison on the first height.
+        curve[1] = p.first_object_layer_height;
+        const auto actual = generate_object_layers(p, curve, false);
+        printed = std::max(printed, actual.size() / 2);
+        for (size_t i = 0; i < actual.size() / 2; ++i) {
+            // If no original boundary above the last shelf was reachable,
+            // the encoder continues at nominal height over the rounded tip.
+            if (i == plan.layers.size())
+                plan.layers.push_back(plan.layers.back() + limits.nominal);
+            if (std::abs(actual[2 * i + 1] - plan.layers[i] / 1000.) > 0.5 * EPSILON)
+                return failure("The fitted curves produce different layers.");
+        }
+    }
+    if (printed == 0 || std::any_of(plan.aligned.begin(), plan.aligned.end(),
+                                    [&](Z z) { return z > plan.layers[printed - 1]; }))
+        return failure("An aligned surface or event lies above the printed layers.");
+    plan.layers.resize(printed);
+    if (!event_layers.empty()) {
+        surfaces.resize(count);
+        plan.update_matches(surfaces);
+    }
+    profiles.swap(fitted);
+    return plan;
 }
 
 // Produce object layers as pairs of low / high layer boundaries, stored into a linear vector.
