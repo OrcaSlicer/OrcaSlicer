@@ -1,3 +1,4 @@
+#include "FilamentMixer.hpp"
 #ifdef _WIN32
 // Keep this first. A header below reaches boost/regex, whose w32_regex_traits
 // needs the Win32 types declared already.
@@ -60,6 +61,7 @@
 #include "IMEXZones.hpp"
 #include "Print.hpp"
 #include "Memory.hpp"
+#include "AdaptiveLayerMerge.hpp"
 #include "BoundingBox.hpp"
 #include "Brim.hpp"
 #include "ClipperUtils.hpp"
@@ -502,6 +504,7 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
                opt_key == "slicing_pipeline_plugin"
             || opt_key == "print_plugin_config_overrides"
             || opt_key == "initial_layer_print_height"
+            || opt_key == "extruder_layer_height"
             || opt_key == "nozzle_diameter"
             || opt_key == "filament_shrink"
             || opt_key == "filament_shrinkage_compensation_z"
@@ -523,6 +526,21 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
         } else if (
                opt_key == "belt_support_floor_offset") {
             osteps.emplace_back(posSupportMaterial);
+        } else if (
+               opt_key == "filament_map"
+            || opt_key == "filament_map_mode") {
+            // A fixed lane can remap a filament without changing the object's slicing grid.
+            // Re-slice when the tool choice affects geometry, limits or per-tool heights.
+            const auto uniform = [](const auto &option) {
+                const auto &v = option.values;
+                return std::all_of(v.begin(), v.end(), [&](const auto &value) { return value == v.front(); });
+            };
+            if (opt_key == "filament_map_mode" || !uniform(m_config.nozzle_diameter) ||
+                !uniform(m_config.min_layer_height) || !uniform(m_config.max_layer_height) ||
+                has_bed_exclude_volumes(m_config) || m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config))
+                osteps.emplace_back(posSlice);
+            steps.emplace_back(psWipeTower);
+            steps.emplace_back(psSkirtBrim);
         } else if (
                opt_key == "print_sequence"
             || opt_key == "filament_type"
@@ -579,8 +597,6 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "toolchange_cyclic_reduce_purge"
             || opt_key == "extruder_ams_count"
             || opt_key == "extruder_nozzle_stats"
-            || opt_key == "filament_map_mode"
-            || opt_key == "filament_map"
             || opt_key == "lane_feeds"
             || opt_key == "filament_nozzle_map"
             || opt_key == "filament_volume_map"
@@ -1623,18 +1639,24 @@ StringObjectException Print::compacted_wipe_tower_clearance_valid(const Print &p
 // against it.
 void Print::validate_compacted_wipe_tower_clearance() const
 {
-    // Nothing to check when the tower is not compacted: it then follows the object as usual and the
-    // regular by-layer clearance check already covers it. Asking wipe_tower_sparse_layers_skipped()
-    // rather than the raw option keeps this from rejecting plates whose tower is in fact full height.
-    if (! wipe_tower_sparse_layers_skipped(m_config) || m_config.print_sequence != PrintSequence::ByLayer)
+    const auto &tool_changes = m_wipe_tower_data.tool_changes;
+    if (tool_changes.empty() || m_objects.empty() || m_config.print_sequence != PrintSequence::ByLayer)
         return;
-
-    const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = m_wipe_tower_data.tool_changes;
-    if (tool_changes.empty() || m_objects.empty())
+    const bool independent_columns = std::any_of(tool_changes.begin(), tool_changes.end(), [](const auto &layer) {
+        return std::any_of(layer.begin(), layer.end(), [](const auto &change) { return !change.segments.empty(); });
+    });
+    if (!independent_columns && !wipe_tower_sparse_layers_skipped(m_config))
         return;
-
-    // Same accumulation the G-code emitter runs, so validation and output cannot disagree.
-    const std::vector<float> tower_z = compute_compacted_wipe_tower_z(tool_changes, float(m_config.z_offset.value));
+    // A tool first used high on the model must fill its column's foundation.
+    // Check that descent just like a visit to a compacted tower.
+    std::vector<float> tower_z = compute_compacted_wipe_tower_z(tool_changes, float(m_config.z_offset.value));
+    if (independent_columns)
+        for (size_t layer = 0; layer < tool_changes.size(); ++layer) {
+            tower_z[layer] = std::numeric_limits<float>::max();
+            for (const auto &change : tool_changes[layer])
+                for (const auto &segment : change.segments)
+                    tower_z[layer] = std::min(tower_z[layer], segment.print_z + float(m_config.z_offset.value));
+        }
 
     // Wipe tower footprint: build it from the ACTUAL tool-change extrusions rather than the nominal
     // width x depth rectangle returned by first_layer_wipe_tower_corners(). With a rib wall the printed
@@ -1719,7 +1741,8 @@ static bool wipe_tower_fits_at_set_layer_height(const Print &print, const Vec2d 
         layer_height = std::min(layer_height, object->config().layer_height.value);
     }
     const PrintConfig       &config = print.config();
-    const WipeTowerFootprint size   = estimate_wipe_tower_footprint(config, print.wipe_tower_type(), print.extruders(true), layer_height, max_height);
+    const WipeTowerFootprint size   = estimate_wipe_tower_footprint(config, print.wipe_tower_type(), print.extruders(true), layer_height, max_height,
+                                                                     print.default_object_config().layer_height.value);
     const double             brim   = config.prime_tower_brim_width.value >= 0 ? size.brim_width : 0.;
     Polygon footprint = BoundingBox(Point(scale_(-brim), scale_(-brim)), Point(scale_(size.width + brim), scale_(size.depth + brim))).polygon();
     footprint.rotate(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
@@ -1998,6 +2021,14 @@ int Print::get_compatible_filament_type(const std::set<int>& filament_types)
     else if (has_low_temperature_filament)
         return LowTemp;
     return HighLowCompatible;
+}
+
+std::vector<unsigned int> Print::layer_height_filaments() const
+{
+    auto filaments = expand_mixed_filaments(this->extruders(), m_config.filament_is_mixed.values,
+                                           m_config.filament_mixed_components.values);
+    sort_remove_duplicates(filaments);
+    return filaments;
 }
 
 //BBS: this function is used to check whether multi filament can be printed
@@ -2300,6 +2331,49 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                                          nozzles, MAXIMUM_EXTRUDER_NUMBER);
             err.opt_key = "lane_feeds";
             return err;
+        }
+    }
+
+    const auto layer_filaments = layer_height_filaments();
+    for (unsigned int filament : layer_filaments)
+        if (const double height = extruder_layer_height_for_filament(m_config, filament + 1, 0.); !std::isfinite(height) || height < 0.)
+            return {L("Extruder layer heights must be finite, non-negative values."), nullptr, "extruder_layer_height"};
+    // Automatic grouping has not chosen physical tools yet, so their height overrides cannot be resolved.
+    if ((m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config)) &&
+        filament_map_assigns_tools() && is_auto_filament_map_mode(m_config.filament_map_mode.value))
+        return {L("Assign filaments to extruders manually before using per-extruder layer heights."), nullptr, "filament_map_mode"};
+    if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return has_extruder_layer_heights(*object); })) {
+        if (m_config.spiral_mode)
+            return {L("Per-extruder layer heights cannot be used with spiral vase mode."), nullptr, "extruder_layer_height"};
+        for (const PrintObject *object : m_objects) {
+            if (!has_extruder_layer_heights(*object))
+                continue;
+            for (const PrintRegion &region : object->all_regions()) {
+                const PrintRegionConfig &config = region.config();
+                const auto height = [&](unsigned int filament) {
+                    return region_layer_height_for_filament(m_config, config, filament, object->config().layer_height.value);
+                };
+                std::vector<unsigned int> used;
+                region.collect_object_printing_extruders(*this, used);
+                for (unsigned int filament : used)
+                    if (!extruder_layer_height_range(m_config, filament + 1).contains(height(filament + 1)))
+                        return {L("An extruder layer height is outside that extruder's layer height limits."), object, "extruder_layer_height"};
+                if (config.wall_loops.value > 1 &&
+                    std::abs(height(config.outer_wall_filament_id.value) - height(config.inner_wall_filament_id.value)) > EPSILON)
+                    return {L("Inner and outer walls of one part must use matching extruder layer heights."), object, "inner_wall_filament_id"};
+                if ((config.top_shell_layers.value > 0 && std::abs(height(config.top_surface_filament_id.value) - height(config.internal_solid_filament_id.value)) > EPSILON) ||
+                    (config.bottom_shell_layers.value > 0 && std::abs(height(config.bottom_surface_filament_id.value) - height(config.internal_solid_filament_id.value)) > EPSILON))
+                    return {L("Solid infill and top and bottom surfaces of one part must use matching extruder layer heights."), object, "internal_solid_filament_id"};
+            }
+            if (object->slicing_parameters().layer_height < 0.01 - EPSILON)
+                return {L("Extruder layer heights must share a slicing step of at least 0.01 mm."), object, "extruder_layer_height"};
+            if (!object->model_object()->layer_height_profile.get().empty())
+                return {L("Clear variable layer heights before using per-extruder layer heights."), object, "extruder_layer_height"};
+            for (unsigned int filament : object->printing_extruders()) {
+                const double height = extruder_layer_height_for_filament(m_config, filament + 1, object->config().layer_height.value);
+                if (!extruder_layer_height_range(m_config, filament + 1).contains(height))
+                    return {L("An extruder layer height is outside that extruder's layer height limits."), object, "extruder_layer_height"};
+            }
         }
     }
 
@@ -2932,7 +3006,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 		double min_nozzle_diameter = std::numeric_limits<double>::max();
 		double max_nozzle_diameter = 0;
 		for (unsigned int extruder_id : extruders) {
-			double dmr = m_config.nozzle_diameter.get_at(extruder_id);
+			double dmr = nozzle_diameter_for_filament(m_config, extruder_id + 1, filament_map_assigns_tools());
 			min_nozzle_diameter = std::min(min_nozzle_diameter, dmr);
 			max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
 		}
@@ -2947,7 +3021,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("One or more objects were assigned an extruder that the printer does not have.")};
 #endif
 
-        auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
+        auto validate_extrusion_width = [](const ConfigBase &config, const char *opt_key, double layer_height,
+                                           double min_nozzle_diameter, double max_nozzle_diameter, std::string &err_msg) -> bool {
             double extrusion_width_min = config.get_abs_value(opt_key, min_nozzle_diameter);
             double extrusion_width_max = config.get_abs_value(opt_key, max_nozzle_diameter);
             if (extrusion_width_min == 0) {
@@ -3040,7 +3115,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     : object->config().support_filament-1;
                 first_layer_min_nozzle_diameter = (first_layer_extruder == size_t(-1)) ?
                     min_nozzle_diameter :
-                    m_config.nozzle_diameter.get_at(first_layer_extruder);
+                    nozzle_diameter_for_filament(m_config, first_layer_extruder + 1, filament_map_assigns_tools());
             } else {
                 // if we don't have raft layers, any nozzle diameter is potentially used in first layer
                 first_layer_min_nozzle_diameter = min_nozzle_diameter;
@@ -3049,31 +3124,62 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                 return {L("Layer height cannot exceed nozzle diameter."), object, "initial_layer_print_height"};
 
             // validate layer_height
-            double layer_height = object->config().layer_height.value;
+            double layer_height = extruder_layer_height_grid(m_config, object->config().layer_height.value, layer_filaments);
             if (layer_height > min_nozzle_diameter)
                 return {L("Layer height cannot exceed nozzle diameter."), object, "layer_height"};
 
-            // Validate extrusion widths.
+            // For per-tool heights the grid is only a slicing increment. Compare each
+            // width (including a default inherited from the object) with the bead
+            // deposited by that role's nozzle, using that same nozzle for percentages.
+            const bool per_tool = has_extruder_layer_heights(*object);
+            const double base_height = object->config().layer_height.value;
             std::string err_msg;
-            if (!validate_extrusion_width(object->config(), "line_width", layer_height, err_msg))
-            	return {err_msg, object, "line_width"};
-            if (object->has_support() || object->has_raft()) {
-                if (!validate_extrusion_width(object->config(), "support_line_width", layer_height, err_msg))
-                    return {err_msg, object, "support_line_width"};
+            auto invalid_width = [&](const ConfigBase &config, const char *key, unsigned int filament, double height,
+                                     bool inherit = true) -> const char * {
+                if (!per_tool)
+                    return validate_extrusion_width(config, key, layer_height, min_nozzle_diameter, max_nozzle_diameter, err_msg) ? nullptr : key;
+                const double nozzle = nozzle_diameter_for_filament(m_config, filament, filament_map_assigns_tools());
+                if (inherit && config.option<ConfigOptionFloatOrPercent>(key)->value == 0.)
+                    return validate_extrusion_width(object->config(), "line_width", height, nozzle, nozzle, err_msg) ? nullptr : "line_width";
+                return validate_extrusion_width(config, key, height, nozzle, nozzle, err_msg) ? nullptr : key;
+            };
+            if (!per_tool && invalid_width(object->config(), "line_width", 0, layer_height))
+                return {err_msg, object, "line_width"};
+            if (object->has_support_material()) {
+                for (int filament : {object->config().support_filament.value, object->config().support_interface_filament.value}) {
+                    const double height = per_tool ? extruder_layer_height_for_filament(m_config, filament, base_height) : layer_height;
+                    if (const char *key = invalid_width(object->config(), "support_line_width", filament, height))
+                        return {err_msg, object, key};
+                }
             }
-            for (const char *opt_key : { "inner_wall_line_width", "outer_wall_line_width", "sparse_infill_line_width", "internal_solid_infill_line_width", "top_surface_line_width"})
-				for (const PrintRegion &region : object->all_regions())
-                    if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
-		            	return  {err_msg, object, opt_key};
-            // Only the Locked Zag sparse infill prints skin and skeleton lines.
-            for (const PrintRegion &region : object->all_regions())
-                if (region.config().sparse_infill_pattern == ipLockedZag)
-                    for (const char *opt_key : { "skin_infill_line_width", "skeleton_infill_line_width" })
-                        if (!validate_extrusion_width(region.config(), opt_key, layer_height, err_msg))
-                            return {err_msg, object, opt_key};
 
             const bool allow_thin_bridge_width = object->config().thick_bridges && object->config().thick_internal_bridges;
             for (const PrintRegion &region : object->all_regions()) {
+                const auto &config = region.config();
+                const auto role_height = [&](FlowRole role) {
+                    return per_tool ? region_layer_height_for_filament(m_config, config, region.extruder(role), base_height) : layer_height;
+                };
+                const bool sparse = config.sparse_infill_density.value > 0.;
+                const bool solid = sparse || config.top_shell_layers > 0 || config.bottom_shell_layers > 0;
+                const struct { const char *key; FlowRole role; bool used; } widths[] = {
+                    {"inner_wall_line_width", frPerimeter, config.wall_loops > 1},
+                    {"outer_wall_line_width", frExternalPerimeter, config.wall_loops > 0},
+                    {"sparse_infill_line_width", frInfill, sparse},
+                    {"internal_solid_infill_line_width", frSolidInfill, solid},
+                    {"top_surface_line_width", frTopSolidInfill, config.top_shell_layers > 0}
+                };
+                for (const auto &width : widths) {
+                    if (per_tool && !width.used)
+                        continue;
+                    if (const char *key = invalid_width(config, width.key, region.extruder(width.role), role_height(width.role)))
+                        return {err_msg, object, key};
+                }
+                // Only the Locked Zag sparse infill prints skin and skeleton lines.
+                if (config.sparse_infill_pattern == ipLockedZag && (!per_tool || sparse))
+                    for (const char *key : {"skin_infill_line_width", "skeleton_infill_line_width"})
+                        if (invalid_width(config, key, region.extruder(frInfill), role_height(frInfill), false))
+                            return {err_msg, object, key};
+
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
                     const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->filament_map_assigns_tools());
@@ -3085,7 +3191,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                         return { err_msg, object, "bridge_line_width" };
                     }
                     // A bridge as wide as the layer is tall is a round strand, the same as a thick bridge.
-                    if (!allow_thin_bridge_width && bridge_width < layer_height) {
+                    if (!allow_thin_bridge_width && bridge_width < role_height(bridge_role)) {
                         err_msg = L("Line width too small");
                         return { err_msg, object, "bridge_line_width" };
                     }
@@ -5731,7 +5837,8 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
     if (max_height < EPSILON)
         return m_wipe_tower_data;
 
-    const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, this->wipe_tower_type(), this->extruders(true), layer_height, max_height);
+    const WipeTowerFootprint footprint = estimate_wipe_tower_footprint(m_config, this->wipe_tower_type(), this->extruders(true), layer_height, max_height,
+                                                                      default_object_config().layer_height.value);
     WipeTowerData &data = const_cast<Print *>(this)->m_wipe_tower_data;
     data.depth      = float(footprint.depth);
     data.width      = float(footprint.width);

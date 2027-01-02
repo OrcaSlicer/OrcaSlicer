@@ -66,6 +66,10 @@ static const std::set<std::string> custom_keys = {
     "start_end_points",
     "grab_length",
 
+    // Layer profiles keep optional overrides by physical tool, including inactive slots.
+    "extruder_layer_height",
+    "range_extruder_layer_height",
+
     // Flush / wiping volumes (matrices and multipliers, not one-per-N).
     "flush_volumes_matrix",
     "flush_volumes_vector",
