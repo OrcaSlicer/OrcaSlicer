@@ -2102,12 +2102,10 @@ void AppConfig::publish_install_overrides() const
         const char* forced[][2] = { { "reduce_infill_retraction", "false" }, { "disable_interference_travel", "true" } };
         for (const auto& entry : forced) {
             const std::string key(entry[0]);
-            auto              it = std::find_if(overrides.begin(), overrides.end(),
-                                                [&key](const ConfigOverride& override) { return override.key == key; });
-            if (it != overrides.end())
-                it->value = entry[1];
-            else
-                overrides.push_back({key, entry[1]});
+            overrides.erase(std::remove_if(overrides.begin(), overrides.end(),
+                                           [&key](const ConfigOverride& item) { return item.key == key; }),
+                            overrides.end());
+            overrides.push_back({key, entry[1]});
         }
     }
     set_global_config_overrides(overrides);

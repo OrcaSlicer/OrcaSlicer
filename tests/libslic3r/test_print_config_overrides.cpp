@@ -54,6 +54,13 @@ TEST_CASE("Config overrides are parsed loosely enough to survive a reload", "[Co
     CHECK(multiline.front().value == "G28\nG1 X10 F3000 ; go");
 }
 
+TEST_CASE("Unknown escape sequences keep their backslash", "[ConfigOverrides]")
+{
+    const ConfigOverrides overrides = parse_config_overrides(R"(start_gcode=C:\Macros\G28)");
+    REQUIRE(overrides.size() == 1);
+    CHECK(overrides.front().value == R"(C:\Macros\G28)");
+}
+
 TEST_CASE("Config overrides survive a round trip through the settings file", "[ConfigOverrides]")
 {
     const ConfigOverrides overrides = parse_config_overrides("reduce_infill_retraction=false; z_hop=0.4");
@@ -244,8 +251,9 @@ TEST_CASE("The interference-travel switch forces its keys over the table", "[Con
     {
         AppConfig config;
         config.set_bool("global_disable_interference_travel", true);
-        // The table says the opposite of the switch for one of the two keys.
-        config.set("print_config_overrides", "reduce_infill_retraction=true; disable_interference_travel=false; z_hop=0.4");
+        // Even a later duplicate in the table must yield to the switch.
+        config.set("print_config_overrides", "reduce_infill_retraction=false; disable_interference_travel=true; z_hop=0.4;"
+                                             "reduce_infill_retraction=true; disable_interference_travel=false");
         config.save();
     }
 
@@ -288,7 +296,7 @@ TEST_CASE("The interference-travel switch forces its keys over the table", "[Con
         REQUIRE(config.load_if_exists().empty());
         CHECK_FALSE(config.get_global_disable_interference_travel());
         const ConfigOverrides overrides = global_config_overrides();
-        REQUIRE(overrides.size() == 3);
+        REQUIRE(overrides.size() == 5);
         // The table alone: its value wins over what the configuration carries.
         DynamicPrintConfig config_to_slice = full_config();
         config_to_slice.set_key_value("reduce_infill_retraction", new ConfigOptionBool(false));

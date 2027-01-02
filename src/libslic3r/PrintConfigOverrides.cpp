@@ -38,6 +38,8 @@ std::string unescaped(const std::string& raw)
     for (size_t i = 0; i < raw.size(); ++i) {
         if (raw[i] == '\\' && i + 1 < raw.size()) {
             const char escaped = raw[++i];
+            if (escaped != 'n' && escaped != 'r' && escaped != ';' && escaped != '\\')
+                out += '\\';
             out += escaped == 'n' ? '\n' : escaped == 'r' ? '\r' : escaped;
         } else
             out += raw[i];
