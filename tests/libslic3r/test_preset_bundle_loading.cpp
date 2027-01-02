@@ -1416,6 +1416,103 @@ TEST_CASE("A user printer with more extruders than its parent keeps every extrud
     }
 }
 
+TEST_CASE("A kept setting keeps its value when the parent preset changes", "[Preset][Bundle]")
+{
+    // The system process an installed version ships. "Update" gives both settings a new value.
+    auto add_parent = [](PresetCollection &coll, double layer_height, double brim_width) {
+        Preset &parent = add_inmemory_preset(coll, "Parent Process");
+        parent.config.option<ConfigOptionFloat>("layer_height", true)->value = layer_height;
+        parent.config.option<ConfigOptionFloat>("brim_width", true)->value   = brim_width;
+        parent.is_system  = true;
+        parent.setting_id = "parent-id";
+    };
+    auto find_child = [](PresetCollection &coll) {
+        Preset *child = coll.find_preset("User Process", false, true);
+        REQUIRE(child != nullptr);
+        return child;
+    };
+
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection installed;
+    add_parent(installed, 0.2, 5);
+    write_minimal_child(temp_dir.path() / PRESET_PRINT_NAME / "User Process.json", "User Process", "Parent Process");
+    PresetsConfigSubstitutions substitutions;
+    auto load = [&](PresetCollection &coll) {
+        coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions, ForwardCompatibilitySubstitutionRule::Disable);
+    };
+    load(installed);
+    CHECK(find_child(installed)->kept_keys.empty());
+
+    installed.select_preset_by_name("User Process", true);
+    installed.get_edited_preset().kept_keys = {"layer_height"};
+    installed.save_current_preset("User Process");
+
+    SECTION("loaded from its file") {
+        RenameTestCollection updated;
+        add_parent(updated, 0.3, 8);
+        load(updated);
+        const Preset *child = find_child(updated);
+        CHECK_THAT(child->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.2, 1e-9));
+        CHECK_THAT(child->config.opt_float("brim_width"), Catch::Matchers::WithinAbs(8, 1e-9));
+    }
+
+    SECTION("loaded and saved again before the update") {
+        RenameTestCollection reopened;
+        add_parent(reopened, 0.2, 5);
+        load(reopened);
+        CHECK(find_child(reopened)->kept_keys == std::set<std::string>{"layer_height"});
+        reopened.select_preset_by_name("User Process", true);
+        reopened.save_current_preset("User Process");
+
+        RenameTestCollection updated;
+        add_parent(updated, 0.3, 8);
+        load(updated);
+        CHECK_THAT(find_child(updated)->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.2, 1e-9));
+    }
+
+    SECTION("saved again without keeping it") {
+        installed.get_edited_preset().kept_keys.clear();
+        installed.save_current_preset("User Process");
+
+        RenameTestCollection updated;
+        add_parent(updated, 0.3, 8);
+        load(updated);
+        CHECK_THAT(find_child(updated)->config.opt_float("layer_height"), Catch::Matchers::WithinAbs(0.3, 1e-9));
+    }
+
+    SECTION("synced through the cloud") {
+        std::map<std::string, std::string> uploaded;
+        REQUIRE(installed.get_differed_values_to_update(*find_child(installed), uploaded) == 0);
+        uploaded[BBL_JSON_KEY_SETTING_ID] = "child-id";
+        uploaded[BBL_JSON_KEY_USER_ID]    = "user";
+
+        RenameTestCollection other_computer;
+        add_parent(other_computer, 0.2, 5);
+        REQUIRE(other_computer.load_user_preset("User Process", uploaded, substitutions, ForwardCompatibilitySubstitutionRule::Disable));
+        CHECK(find_child(other_computer)->kept_keys == std::set<std::string>{"layer_height"});
+    }
+
+    SECTION("detached") {
+        installed.save_current_preset("User Process", true);
+        CHECK(installed.get_selected_preset().kept_keys.empty());
+    }
+}
+
+TEST_CASE("A project lists the kept settings of its presets", "[Preset][Bundle]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.prints, "Parent Process").is_system = true;
+    add_inmemory_preset(bundle.prints, "User Process", "Parent Process").kept_keys = {"layer_height"};
+    bundle.prints.select_preset_by_name("User Process", true);
+
+    const DynamicPrintConfig config = bundle.full_config();
+    const auto *listed = config.option<ConfigOptionStrings>("different_settings_to_system");
+    REQUIRE(listed != nullptr);
+    REQUIRE(!listed->values.empty());
+    CHECK(PresetBundle::project_different_keys(listed->values.front()).count("layer_height") == 1);
+    CHECK(PresetBundle::project_different_keys(listed->values.front()).count("brim_width") == 0);
+}
+
 TEST_CASE("A user preset synced to the cloud and back keeps its values on every nozzle variant", "[Preset][Bundle]")
 {
     // Two extruders with a Standard and a High Flow variant each, as on a dual-nozzle printer.
@@ -1511,6 +1608,7 @@ TEST_CASE("A user filament synced to the cloud and back keeps its values and uns
             REQUIRE(synced != nullptr);
             CHECK(synced->config.opt_serialize("nozzle_temperature") == "200,210");
             CHECK(synced->config.opt_serialize("filament_retraction_length") == "1.2,nil");
+            CHECK(synced->kept_keys.empty());
         }
     }
 }

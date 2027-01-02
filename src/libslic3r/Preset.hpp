@@ -302,6 +302,9 @@ public:
     // Configuration data, loaded from a file, or set from the defaults.
     DynamicPrintConfig  config;
 
+    // Settings saved even while they equal the parent's, so a change to the parent does not reach this preset.
+    std::set<std::string> kept_keys;
+
     // Alias of the preset
     std::string         alias;
     // List of profile names, from which this profile was renamed at some point of time.
@@ -347,6 +350,12 @@ public:
     // Returns false when the preset file could not be written.
     bool                save(DynamicPrintConfig* parent_config);
     void                reload(Preset const & parent);
+    // Settings to save for a preset with this parent: those that differ from it, and the kept ones.
+    std::vector<std::string> keys_to_save(const DynamicPrintConfig &parent_config) const;
+    // True for an override that is off on some extruder. It can not be kept: the cloud copy always lists those.
+    static bool         has_unset_value(const ConfigOption &option);
+    // Fills kept_keys from a saved preset: its settings that equal the parent's were saved to be kept.
+    void                find_kept_keys(const DynamicPrintConfig &saved, const DynamicPrintConfig &parent_config);
 
     // Return a label of this preset, consisting of a name and a "(modified)" suffix, if this preset is dirty.
     std::string         label(bool no_alias) const;

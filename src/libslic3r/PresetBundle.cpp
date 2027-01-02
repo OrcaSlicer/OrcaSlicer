@@ -6189,7 +6189,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
                 filament_parent_preset =  const_cast<PresetBundle*>(this)->filaments.find_preset(filament_inherits, false, true);
 
             if (filament_parent_preset) {
-                std::vector<std::string> dirty_options = cfg_rw.diff(filament_parent_preset->config);
+                std::vector<std::string> dirty_options = preset->keys_to_save(filament_parent_preset->config);
                 if (!dirty_options.empty()) {
                     auto iter = dirty_options.begin();
                     while (iter != dirty_options.end()) {

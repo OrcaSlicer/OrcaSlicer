@@ -820,7 +820,7 @@ bool Preset::save(DynamicPrintConfig* parent_config)
 
     //BBS: only save difference if it has parent
     if (parent_config) {
-        std::vector<std::string> dirty_options = config.diff(*parent_config);
+        std::vector<std::string> dirty_options = keys_to_save(*parent_config);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -837,7 +837,7 @@ bool Preset::save(DynamicPrintConfig* parent_config)
         {
             ConfigOption *opt_src = config.option(option);
             ConfigOption *opt_dst = temp_config.option(option, true);
-            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option))
+            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option) || kept_keys.count(option) > 0)
                 opt_dst->set(opt_src);
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
@@ -884,6 +884,41 @@ bool Preset::save(DynamicPrintConfig* parent_config)
         this->save_info(idx_file.string());
     }
     return true;
+}
+
+std::vector<std::string> Preset::keys_to_save(const DynamicPrintConfig &parent_config) const
+{
+    std::vector<std::string>    keys = config.diff(parent_config);
+    const std::set<std::string> differing(keys.begin(), keys.end());
+    for (const std::string &key : kept_keys)
+        if (differing.count(key) == 0 && config.has(key))
+            keys.push_back(key);
+    return keys;
+}
+
+bool Preset::has_unset_value(const ConfigOption &option)
+{
+    const auto *vec = dynamic_cast<const ConfigOptionVectorBase *>(&option);
+    for (size_t i = 0; vec != nullptr && i < vec->size(); ++i)
+        if (vec->is_nil(i))
+            return true;
+    return false;
+}
+
+void Preset::find_kept_keys(const DynamicPrintConfig &saved, const DynamicPrintConfig &parent_config)
+{
+    std::string extruder_id_name, extruder_variant_name;
+    std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
+    Preset::get_extruder_names_and_keysets(type, extruder_id_name, extruder_variant_name, &key_set1, &key_set2);
+
+    kept_keys.clear();
+    for (const std::string &key : saved.keys()) {
+        if (key == extruder_id_name || key == extruder_variant_name)
+            continue; // always saved
+        const ConfigOption *own = config.option(key), *inherited = parent_config.option(key);
+        if (own != nullptr && inherited != nullptr && *own == *inherited && !has_unset_value(*own))
+            kept_keys.insert(key);
+    }
 }
 
 void Preset::reload(Preset const &parent)
@@ -1999,6 +2034,7 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
             preset.config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
             merge_legacy_printer_plugin_manifest(preset.config, legacy_plugin_refs);
             pad_printer_variant_vectors(preset.config);
+            preset.find_kept_keys(config, inherit_preset->config);
         }
         else {
             auto inherits_config2 = dynamic_cast<ConfigOptionString *>(inherits_config);
@@ -2280,7 +2316,7 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
         *new_preset = preset;
 
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        std::vector<std::string> dirty_options = preset.keys_to_save(parent_preset->config);
 
         std::string extruder_id_name, extruder_variant_name;
         std::set<std::string> *key_set1 = nullptr, *key_set2 = nullptr;
@@ -2297,7 +2333,7 @@ Preset* PresetCollection::get_preset_differed_for_save(Preset& preset)
         {
             ConfigOption *opt_src = preset.config.option(option);
             ConfigOption *opt_dst = temp_config.option(option, true);
-            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option))
+            if (opt_dst->is_scalar() || !(opt_dst->nullable()) || is_filament_extruder_override_key(option) || preset.kept_keys.count(option) > 0)
                 opt_dst->set(opt_src);
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
@@ -2346,7 +2382,7 @@ int PresetCollection::get_differed_values_to_update(Preset& preset, std::map<std
     }
     if (parent_preset) {
         DynamicPrintConfig temp_config;
-        std::vector<std::string> dirty_options = preset.config.diff(parent_preset->config);
+        std::vector<std::string> dirty_options = preset.keys_to_save(parent_preset->config);
 
         // Send the variant layout even when it matches the parent's, as the local save does: the loader
         // sizes the per-variant values by it and would otherwise keep only the first one.
@@ -2467,6 +2503,7 @@ void PresetCollection::load_project_embedded_presets(std::vector<Preset*>& proje
                 extend_default_config_length(config, false, {});
                 preset->config.update_diff_values_to_child_config(config, extruder_id_name, extruder_variant_name, *key_set1, *key_set2);
                 merge_legacy_printer_plugin_manifest(preset->config, legacy_plugin_refs);
+                preset->find_kept_keys(config, inherit_preset->config);
             }
             else if (inherits_value.empty() && m_type == Preset::TYPE_FILAMENT &&
                      config.has("filament_extruder_variant")) {
@@ -2907,6 +2944,12 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
                 m_edited_preset.config = new_config;
             }
             iter->config = new_config;
+            if (inherit_preset)
+                iter->find_kept_keys(cloud_config, inherit_preset->config);
+            else
+                iter->kept_keys.clear();
+            if (iter->name == m_edited_preset.name)
+                m_edited_preset.kept_keys = iter->kept_keys;
             iter->updated_time = cloud_update_time;
             iter->sync_info    = "save";
             iter->version      = cloud_version.value();
@@ -2929,6 +2972,8 @@ bool PresetCollection::load_user_preset(std::string name, std::map<std::string, 
             preset.loaded = true;
             preset.bundle_id = load_origin.bundle_id;
             preset.config = new_config;
+            if (inherit_preset)
+                preset.find_kept_keys(cloud_config, inherit_preset->config);
             preset.updated_time = cloud_update_time;
             preset.sync_info   = "save";
             preset.version      = cloud_version.value();
@@ -3626,12 +3671,14 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         }
         // Overwriting an existing preset.
         preset.config = std::move(curr_preset.config);
+        preset.kept_keys = std::move(curr_preset.kept_keys);
         // The newly saved preset will be activated -> make it visible.
         preset.is_visible = true;
         //TODO: remove the detach logic
         if (detach) {
             // Clear the link to the parent profile.
             preset.vendor = nullptr;
+            preset.kept_keys.clear();
 			preset.inherits().clear();
 			preset.alias.clear();
 			preset.renamed_from.clear();
@@ -3668,6 +3715,7 @@ void PresetCollection::save_current_preset(const std::string &new_name, bool det
         if (detach) {
         	// Clear the link to the parent profile.
         	inherits.clear();
+            preset.kept_keys.clear();
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(": save preset %1% , with detach")%new_name;
         } else if (is_base_preset(preset)) {
             inherits = old_name;
@@ -4412,6 +4460,10 @@ std::vector<std::string> PresetCollection::dirty_options_without_option_list(con
             if (reference->config.has(opt_key) != edited->config.has(opt_key))
                 changed.emplace_back(opt_key);
         }
+        // A project lists the kept settings too, or opening it after a profile update would replace them.
+        for (const std::string &opt_key : edited->kept_keys)
+            if (std::find(changed.begin(), changed.end(), opt_key) == changed.end())
+                changed.emplace_back(opt_key);
         auto iter = changed.begin();
         while (iter != changed.end()) {
             if (option_ignore_list.find(*iter) != option_ignore_list.end()) {

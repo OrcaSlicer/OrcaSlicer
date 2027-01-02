@@ -756,7 +756,8 @@ wxString DiffViewCtrl::get_short_string(wxString full_string)
 
 void DiffViewCtrl::context_menu(wxDataViewEvent& event)
 {
-    if (!m_has_long_strings)
+    // Only a list with two value columns has something to compare.
+    if (!m_has_long_strings || this->GetColumnCount() < DiffModel::colMax)
         return;
 
     wxDataViewItem item = event.GetItem();
@@ -813,6 +814,16 @@ bool DiffViewCtrl::has_unselected_options()
             return true;
 
     return false;
+}
+
+void DiffViewCtrl::select_options(const std::set<std::string>& keys)
+{
+    for (const auto& [item, data] : m_items_map) {
+        static_cast<ModelNode*>(item.GetID())->Toggle(keys.count(get_pure_opt_key(data.opt_key)) > 0);
+        model->UpdateItemEnabling(item);
+    }
+    m_empty_selection = selected_options().empty();
+    Refresh();
 }
 
 std::vector<std::string> DiffViewCtrl::options(Preset::Type type, bool selected)
@@ -2174,6 +2185,85 @@ FullCompareDialog::FullCompareDialog(const wxString& option_name, const wxString
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
+
+//------------------------------------------
+//          KeepInheritedDialog
+//------------------------------------------
+
+KeepInheritedDialog::KeepInheritedDialog(wxWindow* parent, const Preset& preset, const Preset& parent_preset, const std::set<std::string>& kept_keys)
+    : DPIDialog(parent, wxID_ANY, _L("Keep inherited values"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER)
+    , m_kept_not_listed(kept_keys)
+{
+    SetBackgroundColour(*wxWHITE);
+    SetFont(Label::Body_14);
+    const int em = em_unit();
+
+    auto* info = new Label(this, _L("Select the settings that keep their current value in this preset when an update changes the parent preset. "
+                                    "Settings that already differ from the parent are not listed: they are always kept."));
+    info->Wrap(70 * em);
+
+    m_tree = new DiffViewCtrl(this, wxSize(70 * em, 40 * em));
+    m_tree->AppendToggleColumn_(L"\u2714", DiffModel::colToggle, wxLinux ? 9 : 6);
+    m_tree->AppendBmpTextColumn("", DiffModel::colIconText, 42);
+    m_tree->AppendBmpTextColumn(_L("Value"), DiffModel::colOldValue, 18);
+
+    const Preset::Type type = preset.type;
+    m_tree->model->AddPreset(type, from_u8(parent_preset.name), parent_preset.printer_technology());
+
+    // The settings of every mode, one row per setting.
+    std::map<std::string, const Search::Option*> listed;
+    for (const Search::Option& option : wxGetApp().sidebar().settings_index().all_options())
+        if (const std::string key = get_pure_opt_key(option.opt_key()); option.type == type) {
+            const ConfigOption *own = preset.config.option(key), *inherited = parent_preset.config.option(key);
+            if (own != nullptr && inherited != nullptr && *own == *inherited && !Preset::has_unset_value(*own))
+                listed.emplace(key, &option);
+        }
+
+    const std::map<std::string, int> tab_order = build_tab_order_map();
+    std::vector<std::string>         keys;
+    for (const auto& item : listed)
+        keys.push_back(item.first);
+    std::stable_sort(keys.begin(), keys.end(), [&tab_order](const std::string& a, const std::string& b) {
+        return order_of(tab_order, a) < order_of(tab_order, b);
+    });
+
+    const std::map<wxString, std::string>& category_icons = wxGetApp().get_tab(type)->get_category_icon_map();
+    for (const std::string& key : keys) {
+        const Search::Option& option = *listed.at(key);
+        const auto            icon   = category_icons.find(option.category);
+        m_tree->Append(key, type, option.category_local, option.group_local, option.label_local, get_string_value(key, preset.config),
+                       wxEmptyString, icon != category_icons.end() ? icon->second : std::string());
+        m_kept_not_listed.erase(key);
+    }
+    m_tree->select_options(kept_keys);
+
+    auto* buttons = new DialogButtons(this, {"OK", "Cancel"});
+
+    auto* sizer = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(info, 0, wxEXPAND | wxALL, FromDIP(10));
+    sizer->Add(m_tree, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+    sizer->Add(buttons, 0, wxEXPAND);
+    SetSizerAndFit(sizer);
+    CenterOnParent();
+    wxGetApp().UpdateDlgDarkUI(this);
+}
+
+std::set<std::string> KeepInheritedDialog::kept_keys()
+{
+    std::set<std::string> keys = m_kept_not_listed;
+    for (const std::string& key : m_tree->selected_options())
+        keys.insert(key);
+    return keys;
+}
+
+bool KeepInheritedDialog::all_kept() { return m_tree->has_selection() && !m_tree->has_unselected_options(); }
+
+void KeepInheritedDialog::on_dpi_changed(const wxRect&)
+{
+    m_tree->Rescale(em_unit());
+    GetSizer()->SetSizeHints(this);
+    Refresh();
+}
 
 static PresetCollection* get_preset_collection(Preset::Type type, PresetBundle* preset_bundle) {
     if (!preset_bundle)
