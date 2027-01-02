@@ -68,6 +68,8 @@ namespace GUI {
 // OrcaCloud is a native pane of its own: the site refuses to be framed
 // (x-frame-options: DENY / CSP frame-ancestors 'none').
 static const char *const kCloudUrl = "https://cloud.orcaslicer.com";
+// How often a sign-out clear is retried while the cloud pane's native view is being created.
+static const int kCloudReadyRetryMs = 50;
 // #LeftBoard in resources/web/homepage/css/home.css is a 262px column plus a 1px right
 // border; the homepage keeps that width as the nav column while the cloud pane is open.
 static const int kLeftNavWidth = 220 + 1; // 1px border
@@ -285,6 +287,11 @@ WebViewPanel::WebViewPanel(wxWindow *parent)
     Bind(wxEVT_CLOSE_WINDOW, &WebViewPanel::OnClose, this);
 
     m_LoginUpdateTimer = nullptr;
+    m_cloud_ready_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+        // Only a sign-out that is still pending is retried; anything else already handled it.
+        if (m_cloud_browser && m_cloud_pending_signout)
+            load_cloud_after_signout(m_cloud_deferred_url);
+    });
     update_mode();
  }
 
@@ -292,6 +299,7 @@ WebViewPanel::~WebViewPanel()
 {
     BOOST_LOG_TRIVIAL(trace) << __FUNCTION__ << " Start";
     SetEvtHandlerEnabled(false);
+    m_cloud_ready_timer.Stop();
     
     delete m_tools_menu;
 
@@ -494,16 +502,33 @@ bool WebViewPanel::should_divert_cloud_url(const wxString& url) const
 // everything) and needs an invalid `since` to delete cookies, so the default "all" call is used.
 void WebViewPanel::clear_cloud_storage()
 {
-    if (m_cloud_browser)
+    if (cloud_view_ready())
         m_cloud_browser->ClearBrowsingData(wxWEBVIEW_BROWSING_DATA_ALL);
+}
+
+// WebView2 (Windows) creates its native view asynchronously, some event-loop turns after
+// CreateWebView returns. Until then wxWebViewEdge queues LoadURL, but ClearBrowsingData
+// dereferences the still-null view and crashes. The other backends are ready at once.
+bool WebViewPanel::cloud_view_ready() const
+{
+    return m_cloud_browser && m_cloud_browser->GetNativeBackend() != nullptr;
 }
 
 void WebViewPanel::load_cloud_after_signout(const wxString& url)
 {
     if (m_cloud_pending_signout && !m_cloud_signout_url.IsEmpty()) {
-        // The pane did not exist when the user signed out, so its persisted session must be
-        // cleared before the sign-out page runs and `url` loads once that navigation finishes
-        // (see OnCloudWebViewEvent).
+        if (m_cloud_browser && !cloud_view_ready()) {
+            // The clear cannot run yet (see cloud_view_ready), and it must run before anything
+            // loads with the old session. Try again shortly: a timer, not CallAfter, so the
+            // event loop keeps running and the native view can finish being created.
+            m_cloud_deferred_url = url;
+            m_cloud_ready_timer.StartOnce(kCloudReadyRetryMs);
+            return;
+        }
+        // The pane did not exist (or was not ready) when the user signed out, so its persisted
+        // session must be cleared before the sign-out page runs and `url` loads once that
+        // navigation finishes (see OnCloudWebViewEvent).
+        m_cloud_ready_timer.Stop();
         m_cloud_pending_signout    = false;
         m_cloud_after_signout_url  = url;
         clear_cloud_storage();
@@ -532,11 +557,17 @@ void WebViewPanel::cloud_signed_out(const wxString& signout_url)
     // The next Start URL must re-seed the pane (it now reflects the signed-out state), so forget
     // the previous seed regardless of which branch below runs.
     m_cloud_seed_url.clear();
-    if (m_cloud_browser) {
+    if (cloud_view_ready()) {
+        m_cloud_ready_timer.Stop();
         m_cloud_pending_signout = false;
         // Run the sign-out page (ends the server-side session), then clear the pane's stored data.
         load_cloud_url(signout_url);
         clear_cloud_storage();
+    } else if (m_cloud_browser) {
+        // The pane exists but its native view is still being created: apply the sign-out as
+        // soon as it is ready. A first load that is still queued re-enters with its own URL.
+        m_cloud_pending_signout = true;
+        load_cloud_after_signout(wxString());
     } else {
         // Pane never opened this run: clear the persisted session on its first open.
         m_cloud_pending_signout = true;
@@ -590,6 +621,7 @@ void WebViewPanel::reset_browser()
     m_content_sizer->Insert(size_t(0), m_browser, wxSizerFlags().Expand().Proportion(1));
 
     if (m_cloud_browser) {
+        m_cloud_ready_timer.Stop();
         m_cloud_browser->Destroy();
         m_cloud_browser = nullptr;
         create_cloud_browser();
