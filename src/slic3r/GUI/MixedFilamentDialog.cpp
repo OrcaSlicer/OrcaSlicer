@@ -205,8 +205,6 @@ void MixedFilamentDialog::on_dpi_changed(const wxRect&)
     // The swatch bitmaps of the combo box items are rendered at a fixed size, so build them again.
     rebuild_all_combos();
     update_gradient_direction_items();
-    // The recommendation swatches and the gaps between them are sized when they are built as well.
-    rebuild_recommendation_items();
     fit_within_display();
     Refresh();
 }
