@@ -4,6 +4,9 @@
     "inherits": "fdm_filament_common",
     "from": "system",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "75"
+    ],
     "cool_plate_temp": [
         "0"
     ],

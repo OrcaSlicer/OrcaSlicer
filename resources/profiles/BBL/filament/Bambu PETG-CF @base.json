@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFTRZ8Y4",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "55"
+    ],
     "cool_plate_temp": [
         "0"
     ],

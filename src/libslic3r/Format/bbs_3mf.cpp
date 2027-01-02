@@ -821,12 +821,6 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
     if (layered_group_result)
         nozzle_group_result = *layered_group_result;
 
-    /* only for test
-    GCodeProcessorResult::SliceWarning sw;
-    sw.msg = BED_TEMP_TOO_HIGH_THAN_FILAMENT;
-    sw.level = 1;
-    result->warnings.push_back(sw);
-    */
     warnings = result->warnings;
 }
 

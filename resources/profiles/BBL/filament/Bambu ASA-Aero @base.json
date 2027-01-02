@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFXzQ4yL",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "70"
+    ],
     "description": "This filament is only used to print models with a low density usually, and some special parameters are required. To get better printing quality, please refer to this wiki: ASA Aero Printing Guide.",
     "fan_cooling_layer_time": [
         "30"

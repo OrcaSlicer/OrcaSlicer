@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFg57Nmc",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "90"
+    ],
     "filament_cost": [
         "51.99"
     ],

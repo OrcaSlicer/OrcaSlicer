@@ -49,7 +49,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
 
 // slice warnings enum strings
 #define NOZZLE_HRC_CHECKER                                          "the_actual_nozzle_hrc_smaller_than_the_required_nozzle_hrc"
-#define BED_TEMP_TOO_HIGH_THAN_FILAMENT                             "bed_temperature_too_high_than_filament"
 #define NOT_SUPPORT_TRADITIONAL_TIMELAPSE                           "not_support_traditional_timelapse"
 #define NOT_GENERATE_TIMELAPSE                                      "not_generate_timelapse"
 #define SMOOTH_TIMELAPSE_WITHOUT_PRIME_TOWER                        "smooth_timelapse_without_prime_tower"
@@ -498,7 +497,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::vector<int>   required_nozzle_HRC;
         std::vector<float> filament_densities;
         std::vector<float> filament_costs;
-        std::vector<int> filament_vitrification_temperature;
         std::vector<int>   filament_maps;
         // Per filament, bit i is set when extruder i + 1 can't print it.
         std::vector<uint64_t> limit_filament_maps;
@@ -1572,7 +1570,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         ExtruderColors m_extruder_colors;
         ExtruderTemps m_extruder_temps;
         bool  m_is_XL_printer = false;
-        int m_highest_bed_temp;
         float m_extruded_last_z;
         float m_first_layer_height; // mm
         float m_zero_layer_height; // mm
@@ -1847,9 +1844,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Set tool (MakerWare)
         void process_M135(const GCodeReader::GCodeLine& line);
 
-        //BBS: Set bed temperature
-        void process_M140(const GCodeReader::GCodeLine& line);
-
         //BBS: wait bed temperature
         void process_M190(const GCodeReader::GCodeLine& line);
 
@@ -1985,7 +1979,6 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         float get_filament_load_time(size_t extruder_id);
         float get_filament_unload_time(size_t extruder_id);
         float get_extruder_change_time(size_t extruder_id);
-        int   get_filament_vitrification_temperature(size_t extrude_id);
         void process_custom_gcode_time(CustomGCode::Type code);
         void process_filaments(CustomGCode::Type code);
 

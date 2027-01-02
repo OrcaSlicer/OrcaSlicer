@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFtkLO6q",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "40"
+    ],
     "description": "This filament is too soft and not compatible with the AMS. Printing it is of many requirements, and to get better printing quality, please refer to this wiki: TPU printing guide.",
     "filament_cost": [
         "38.99"

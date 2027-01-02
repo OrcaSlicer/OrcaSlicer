@@ -5,6 +5,9 @@
     "from": "system",
     "filament_id": "OFdyfQvU",
     "instantiation": "false",
+    "temperature_vitrification": [
+        "55"
+    ],
     "description": "To get better transparent or translucent results with the corresponding filament, please refer to this wiki: Printing tips for transparent PETG.",
     "cool_plate_temp": [
         "0"

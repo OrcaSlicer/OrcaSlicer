@@ -5671,6 +5671,16 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         std::unordered_set<int> unknown_fila_soften_extruders;
         auto preset_full_config = wxGetApp().preset_bundle->full_config();
         auto chamber_temperatures = preset_full_config.option<ConfigOptionInts>("chamber_temperature");
+        const bool direct_rack = obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
+        const PresetCollection& filaments = wxGetApp().preset_bundle->filaments;
+        auto prints_in_chamber = [&](const std::string& fila_id, int chamber_temp) {
+            return std::any_of(filaments.begin(), filaments.end(), [&](const Preset& preset) {
+                return preset.is_compatible && preset.filament_id == fila_id && preset.config.opt_int("chamber_temperature", 0) >= chamber_temp;
+            }) || std::any_of(m_ams_mapping_result.begin(), m_ams_mapping_result.end(), [&](const FilamentInfo& fila) {
+                // fila.filament_id isn't updated when the user picks another slot.
+                return obj_->get_filament_id(fila.ams_id, fila.slot_id) == fila_id && chamber_temperatures->get_at(fila.id) >= chamber_temp;
+            });
+        };
         for (const FilamentInfo& item : m_ams_mapping_result) {
             try
             {
@@ -5684,7 +5694,8 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
                         const auto& fila_id = obj_->get_filament_id(extder.GetSlotNow().ams_id, extder.GetSlotNow().slot_id);
                         auto filament_info = wxGetApp().preset_bundle->get_filament_by_filament_id(fila_id);
                         if (filament_info) {
-                            if (filament_info->temperature_vitrification - chamber_temp <= 5) {
+                            if (!direct_rack && filament_info->temperature_vitrification - chamber_temp <= 5 &&
+                                !prints_in_chamber(fila_id, chamber_temp)) {
                                 known_fila_soften_extruders.insert(extder.GetExtId());
                             }
                         } else {
