@@ -1,0 +1,53 @@
+{
+	"type": "filament",
+	"name": "INSLOGIC TPU 95A @base",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"filament_id": "OFDExtnF",
+	"instantiation": "false",
+	"filament_vendor": [
+		"INSLOGIC"
+	],
+	"filament_type": [
+		"TPU"
+	],
+	"filament_density": [
+		"1.23"
+	],
+	"filament_diameter": [
+		"1.75"
+	],
+	"nozzle_temperature_range_low": [
+		"190"
+	],
+	"nozzle_temperature_range_high": [
+		"230"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"nozzle_temperature_initial_layer": [
+		"210"
+	],
+	"textured_plate_temp": [
+		"55"
+	],
+	"textured_plate_temp_initial_layer": [
+		"55"
+	],
+	"cool_plate_temp": [
+		"50"
+	],
+	"cool_plate_temp_initial_layer": [
+		"50"
+	],
+	"fan_min_speed": [
+		"70"
+	],
+	"fan_max_speed": [
+		"70"
+	],
+	"filament_notes": [
+		"INSLOGIC TPU 95A, 1.75 mm. Manufacturer: dry 50 C/4 h, 190–230 C nozzle, 50–60 C bed, 70% cooling. Use the printer's supported direct flexible filament feed path."
+	]
+}
