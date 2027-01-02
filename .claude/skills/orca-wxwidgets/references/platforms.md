@@ -653,7 +653,8 @@ and a `wxMediaCtrl` fix (402) in 3.1.6, GDK errors from `PopupMenu()` avoided (3
 
 ## Window decoration and custom title bars
 
-Only `MainFrame` replaces the native title bar. Dialogs keep native decorations, chosen through their
+Only `MainFrame` replaces the native title bar, except on Linux with the `use_system_titlebar` preference
+(`MainFrame::has_system_titlebar()`, see the GTK design below). Dialogs keep native decorations, chosen through their
 style flags (`references/windows-dialogs.md`). `MainFrame` is created with
 
 ```cpp
@@ -664,7 +665,7 @@ style flags (`references/windows-dialogs.md`). `MainFrame` is created with
 #endif
 ```
 
-There is no `wxCAPTION` on any platform; each port then needs its own handling.
+There is no `wxCAPTION` in this style on any platform; each port then needs its own handling.
 
 ### MSW: the MainFrame custom title bar
 
@@ -740,6 +741,9 @@ required by other styles (#23575)" (`docs/changes.txt:581`). Commit eefdabcd98 a
   realised, so the window manager draws no title bar, while `m_gdkFunc` keeps move, resize, minimise,
   maximise and close. `BBLTopbar` is the only title bar (d50b4cbf3d, #12600 "No more double title
   bar").
+- **System title bar.** With `use_system_titlebar` the frame gets `wxDEFAULT_FRAME_STYLE`: wx and the desktop
+  decorate, move and resize it, and there are no `ResizeEdgePanel`s. `BBLTopbar` then has no title and no window
+  buttons, and sits in the tab row (`ButtonsListCtrl::SetLeadingControl`), so there is still one title bar.
 - **Move.** `BBLTopbar::OnMouseLeftDown`, on empty bar areas and the title, calls
   `gtk_window_begin_move_drag(GTK_WINDOW(m_frame->m_widget), 1, x, y, gtk_get_current_event_time())`
   with `x, y` taken from `ClientToScreen(event.GetPosition())`. This is a compositor-driven move, and
@@ -942,7 +946,7 @@ Say in the PR which platforms you exercised.
 **Linux, GTK3 on native Wayland**: at least GNOME (mutter) and one wlroots compositor (Sway or
 Hyprland); KDE is worth a run for decoration differences.
 - [ ] Moving and resizing the main window through the top bar and the edges; maximise/restore; no
-      second title bar; the splash has no title bar.
+      second title bar; the splash has no title bar. The same with "Use the system title bar" on.
 - [ ] Popups, chained dropdown submenus and search dropdowns open in the right place, track hover and
       dismiss correctly.
 - [ ] Nothing depends on `wxGetMousePosition()`, `SetPosition()` on a top-level window, or

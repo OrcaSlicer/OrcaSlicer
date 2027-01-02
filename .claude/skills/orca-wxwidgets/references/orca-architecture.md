@@ -305,6 +305,7 @@ and draws its own title bar. Each platform restores the missing decoration diffe
 `references/platforms.md`.
 
 Off macOS the title bar is `BBLTopbar` (a `wxAuiToolBar` in the frame's sizer, not an AUI pane) that
+(on Linux with the system title bar: in the tab row, without title and window buttons)
 hosts the File menu, the Edit/View/Help drop-down submenus, the Calibration menu and undo/redo. On
 macOS the same menus are attached to a native `wxMenuBar` (`m_menubar`), with Preferences under
 `OSXGetAppleMenu()`. `MainFrame::init_menubar_as_editor` builds the `wxMenu`s once and branches only

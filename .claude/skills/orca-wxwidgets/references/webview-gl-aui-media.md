@@ -1120,7 +1120,7 @@ Plater (Prepare and Preview); `DesignPanel::m_aui` manages the Design tab's body
 
 **OrcaSlicer.** `BBLTopbar` (`BBLTopbar.hpp/.cpp`) is a standalone
 `wxAuiToolBar(…, wxAUI_TB_TEXT | wxAUI_TB_HORZ_TEXT)` used as the custom title bar in `MainFrame`'s
-sizer on Windows and Linux (macOS uses the native menu bar — see `references/popups-menus.md`); it is
+sizer on Windows and Linux, or in the tab row with the Linux system title bar (macOS uses the native menu bar — see `references/popups-menus.md`); it is
 not an AUI pane. It draws with `BBLTopbarArt : wxAuiDefaultToolBarArt`, calls `Realize()` after
 building and fixes its height to `FromDIP(30)`, and `BBLTopbar::Rescale()` rebuilds bitmaps and
 re-`Realize()`s on DPI change. **Every** button — menus, undo/redo, open/save, iconize/maximize/close —

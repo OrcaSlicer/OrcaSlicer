@@ -80,6 +80,8 @@ public:
     void SaveNormalRect();
 
     void ShowCalibrationButton(bool show = true);
+    // Whether the File and Calibration buttons show their text next to the icon.
+    void ShowLabels(bool show);
 
     void sys_color_changed();
 
@@ -114,6 +116,8 @@ private:
     wxBitmap window_bitmap;
 
     int m_toolbar_h;
+
+    bool m_labels_shown{true};
 
     bool is_title(wxAuiToolBarItem& item) const;
     void ProcessToolClick(wxMouseEvent& event);

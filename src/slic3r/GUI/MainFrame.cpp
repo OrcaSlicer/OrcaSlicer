@@ -1928,30 +1928,33 @@ void MainFrame::fit_tab_labels()
     update_filament_group_btn(m_slice_btn->IsShown());
 
     // Restore all
+#ifndef __APPLE__
+    m_topbar->ShowLabels(true);
+#endif
     for (size_t i = 1; i < count; ++i)
         ctrl->SetCompact(i, false);
     m_tabpanel->Refresh();
     Layout();
 
-    // The side tools start at the REC pill while it shows, else at the filament grouping button, else at the slice button's dropdown.
-    const wxWindow* side = m_slice_option_btn;
-    if (m_filament_group_btn->IsShown())
-        side = m_filament_group_btn;
-    if (m_recording->IsShown())
-        side = m_recording;
+    // Measured by what the row needs, not by where its parts are: a row that is too narrow squeezes the last ones to nothing.
+    auto fits = [this, ctrl] { return ctrl->GetSizer()->CalcMin().GetWidth() + FromDIP(15) < ctrl->GetClientSize().GetWidth(); };
 
     // Compact (last to first)
-    for (size_t i = count - 1; i >= 1; --i) {
-        int right = ScreenToClient(side->ClientToScreen({})).x;
-        int left  = sizer->GetPosition().x + sizer->GetSize().GetWidth();
-        // The overflow button sits between the tab buttons and the side tools, so it is not free space.
-        if (const wxWindow* overflow = ctrl->GetOverflowButton())
-            left += overflow->GetSize().GetWidth();
-        if (right - left - FromDIP(15) > 0) return;
+    for (int i = count - 1; i >= 1; --i) {
+        if (fits())
+            return;
         ctrl->SetCompact(i, true);
         m_tabpanel->Refresh();
         Layout();
     }
+
+#ifndef __APPLE__
+    // In the tab row, the top bar gives up its labels too.
+    if (has_system_titlebar() && !fits()) {
+        m_topbar->ShowLabels(false);
+        ctrl->Layout();
+    }
+#endif
 }
 
 bool MainFrame::preview_only_hint()

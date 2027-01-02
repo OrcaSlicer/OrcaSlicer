@@ -321,15 +321,15 @@ void BBLTopbar::Init(wxFrame* parent)
     m_calib_item->SetDisabledBitmap(calib_bitmap_inactive);
 
     if (m_is_titlebar) {
-    this->AddSpacer(FromDIP(25));
-    //this->AddStretchSpacer(1);
+        this->AddSpacer(FromDIP(25));
+        //this->AddStretchSpacer(1);
 
-    m_title_ctrl = new CenteredTitle(this);
-    m_title_ctrl->SetFont(Label::Body_12);
-    wxAuiToolBarItem* title_item = this->AddControl(m_title_ctrl, "");
-    title_item->SetProportion(1); 
+        m_title_ctrl = new CenteredTitle(this);
+        m_title_ctrl->SetFont(Label::Body_12);
+        wxAuiToolBarItem* title_item = this->AddControl(m_title_ctrl, "");
+        title_item->SetProportion(1);
 
-    this->AddSpacer(FromDIP(25));
+        this->AddSpacer(FromDIP(25));
     } else {
         this->AddSpacer(FromDIP(10));
     }
@@ -472,6 +472,16 @@ void BBLTopbar::ShowCalibrationButton(bool show)
     if (!show)
         m_calib_item->GetSizerItem()->SetDimension({-1000, 0}, {0, 0});
     Refresh();
+}
+
+void BBLTopbar::ShowLabels(bool show)
+{
+    if (m_labels_shown == show)
+        return;
+    m_labels_shown = show;
+    SetToolLabel(ID_TOP_FILE_MENU, show ? _L("File") : wxString());
+    SetToolLabel(ID_CALIB, show ? _L("Calibration") : wxString());
+    Realize();
 }
 
 void BBLTopbar::OnModelStoreClicked(wxAuiToolBarEvent& event)

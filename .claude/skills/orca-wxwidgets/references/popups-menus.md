@@ -1254,8 +1254,8 @@ macOS. On MSW it breaks `wxTopLevelWindowMSW::OnActivate`'s focus restore in the
 - macOS gets a native `wxMenuBar` (`MainFrame::init_menubar_as_editor`, `SetMenuBar(m_menubar)`).
 - Windows and Linux have no menubar. `BBLTopbar` (a `wxAuiToolBar` serving as the custom title bar) owns
   `m_top_menu`, `m_calib_menu` and the file menu, and shows them with
-  `GetParent()->PopupMenu(menu, wxPoint(toolRect.GetLeft(), GetSize().GetHeight() - 2))`. The invoking window is
-  therefore the topbar's parent (MainFrame). Accelerators in these labels are display-only (§13). Keys are
+  `popup_menu(*GetParent(), menu, GetPosition() + wxPoint(toolRect.GetLeft(), GetSize().GetHeight() - 2))`. The
+  invoking window is therefore the topbar's parent: MainFrame, or the tab row with the Linux system title bar. Accelerators in these labels are display-only (§13). Keys are
   dispatched through Orca's shortcut registry instead (`references/mouse-keyboard-focus.md`). The
   `m_skip_popup_*` flags implement "click the tool again to close", and the `wxEVT_MENU_CLOSE` they depend on
   must be bound per §14.

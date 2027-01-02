@@ -570,7 +570,7 @@ but Orca does (§4), so they move with their parent; non-tool windows get `setHi
   dialogs too: `DPIDialog(parent, id, title)` without a style is resizable with min/max boxes. Pass
   `wxCAPTION | wxCLOSE_BOX` or `wxDEFAULT_DIALOG_STYLE` (§7).
 - `MainFrame` uses `BORDERLESS_FRAME_STYLE` (`MainFrame.cpp`: min/max/close boxes, plus `wxRESIZE_BORDER`
-  off Apple, no `wxCAPTION`) and paints its own title bar: MSW strips the `WS_CAPTION` that wx adds,
+  off Apple, no `wxCAPTION`) and paints its own title bar, unless the Linux system title bar is on: MSW strips the `WS_CAPTION` that wx adds,
   macOS calls `set_miniaturizable`, GTK adds `ResizeEdgePanel`s. Custom titlebar rules:
   `references/platforms.md`.
 - `TextureProjectorFrame` is the model for a tool frame floating above the main window:

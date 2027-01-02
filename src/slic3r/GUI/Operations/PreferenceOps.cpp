@@ -196,7 +196,9 @@ std::vector<Preference> build_table()
                   "the row of tabs.")})
         .note = L("(Requires restart)");
     table.back().restart_needed = true;
-    t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
+    t.checkbox("window_buttons_on_left", L("Use window buttons on left side"),
+               {L("Has no effect with the system title bar, where your desktop places the buttons.")})
+        .note = L("(Requires restart)");
     table.back().restart_needed = true;
 #endif
     // ORCA: the values are the names in UI_COLOR_SET_NAMES of GUI_Colors.cpp
