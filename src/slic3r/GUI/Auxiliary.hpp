@@ -206,6 +206,7 @@ public:
 class AuxiliaryPanel : public wxPanel, public StagedBuild
 {
 private:
+    Button * m_back_btn = {nullptr};
     Tabbook *m_tabpanel = {nullptr};
     wxSizer *m_main_sizer = {nullptr};
 
