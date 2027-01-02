@@ -18,7 +18,7 @@ PLA slot. Nothing it checks needs a Bambu Lab printer's own behaviour.
 **Starts from:** `start(client)`, whose `presets()` must be `{printer: "MyKlipper 0.4 nozzle", process: "0.20mm
 Standard @MyKlipper", filaments: ["Generic PLA @System"]}`. It sets nothing beyond the baseline. It reads back with
 `preferences_get` the preferences its checks depend on, each at the baseline's value, a new folder's:
-`project_load_behaviour` `ask_when_relevant` (an open loads the project's settings and asks nothing about them),
+`project_load_behaviour` `always_ask` (a person's open asks how to open the file, which `project_open` does not),
 `max_recent_count` 18 and `recent_models` false (the recent projects), `enable_step_mesh_setting` true (the STEP options
 dialog) and `auto_slice_after_change` false (no plate slices by itself); and `drc_bits`, which "drc_bits is 0,
 lossless" checks is 0, under which the DRC rows read their meshes back exactly. The Preferences dialog's field takes 8

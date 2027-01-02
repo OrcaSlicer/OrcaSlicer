@@ -319,6 +319,7 @@
 #include "../Utils/OrcaCloudServiceAgent.hpp"
 #include "StepMeshDialog.hpp"
 #include "GeometryImportDialog.hpp"
+#include "ProjectPresets.hpp"
 #include "libslic3r/Format/ImportNames.hpp"
 #include "libslic3r/Utils.hpp"
 #include <stdexcept>
@@ -10058,7 +10059,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                     // BBS:: project embedded presets (skipped for published projects: the author's
                     // embedded presets must not pollute the receiver's library, the overlay applies
                     // the published keys to the receiver's own presets instead).
-                    if ((project_presets.size() > 0) && load_config && !published_config.published) {
+                    if ((project_presets.size() > 0) && load_config && !published_config.published && !(strategy & LoadStrategy::OwnPresets)) {
                         // load project embedded presets
                         PresetsConfigSubstitutions preset_substitutions;
                         PresetBundle &             preset_bundle = *wxGetApp().preset_bundle;
@@ -10199,7 +10200,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                         }
 
                         auto choise = wxGetApp().app_config->get("no_warn_when_modified_gcodes");
-                        if (!published_config.published && (choise.empty() || choise != "true")) {
+                        if (!published_config.published && !(strategy & LoadStrategy::OwnPresets) && (choise.empty() || choise != "true")) {
                             // BBS: first validate the printer
                             // validate the system profiles
                             std::set<std::string> modified_gcodes;
@@ -17264,12 +17265,24 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
     return wxID_YES;
 }
 
-LoadType determine_load_type(std::string filename, std::string override_setting = "");
+// How a 3MF is opened.
+struct ProjectOpenChoice
+{
+    LoadType                              type = LoadType::Unknown; // Unknown: cancelled
+    ProjectPresetNames                    project_presets;
+    std::optional<ProjectPresetSelection> own_presets; // to switch the opened project to
+};
+static ProjectOpenChoice choose_project_open(const fs::path& file, LoadType preselected);
 
 // BBS: FIXME, missing resotre logic
-void Plater::load_project(wxString const& filename2,
-    wxString const& originfile)
+void Plater::load_project(wxString const& filename2, wxString const& originfile)
 {
+    load_project(filename2, originfile, {});
+}
+
+void Plater::load_project(wxString const& filename2, wxString const& originfile, const ProjectOpenChoice& choice)
+{
+    ProjectOpenChoice open_choice = choice;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "filename is: " << filename2 << "and originfile is: " << originfile;
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__;
     auto filename = filename2;
@@ -17313,12 +17326,15 @@ void Plater::load_project(wxString const& filename2,
     } else if (originfile != "-") {
         strategy = strategy | LoadStrategy::Restore;
     } else {
-        switch (determine_load_type(filename.ToStdString())) {
+        open_choice = choose_project_open(path, LoadType::OpenProject);
+        switch (open_choice.type) {
             case LoadType::OpenProject: break; // Do nothing
             case LoadType::LoadGeometry:; strategy = LoadStrategy::LoadModel; break;
             default: return; // User cancelled
         }
     }
+    if (open_choice.own_presets)
+        strategy = strategy | LoadStrategy::OwnPresets;
     bool load_restore = strategy & LoadStrategy::Restore;
 
     std::optional<Plater::TakeSnapshot> snapshot;
@@ -17436,6 +17452,11 @@ void Plater::load_project(wxString const& filename2,
     // Frames drawn mid-load can leave valid but blank plate thumbnails; redraw them all now the scene is complete.
     invalid_all_plate_thumbnails();
     p->view3D->set_as_dirty();
+
+    if (open_choice.own_presets && loaded) {
+        m_loading_project = false;
+        use_project_presets(open_choice.project_presets, *open_choice.own_presets);
+    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
 }
@@ -18494,11 +18515,11 @@ class ProjectDropDialog : public DPIDialog
 {
 private:
     wxColour          m_def_color = wxColour(255, 255, 255);
-    int               m_action{1};
-    bool              m_remember_choice{false};
+    LoadType          m_action{LoadType::OpenProject};
+    ProjectPresetsPanel* m_own_presets{nullptr}; // null where the file holds no settings of a project
 
 public:
-    ProjectDropDialog(const std::string &filename);
+    ProjectDropDialog(const fs::path &file, LoadType preselected, const std::optional<ProjectPresetNames>& project_presets);
 
     wxPanel *     m_top_line;
     wxStaticText *m_fname_title;
@@ -18508,23 +18529,21 @@ public:
     void      on_select_ok(wxCommandEvent &event);
     void      on_select_cancel(wxCommandEvent &event);
 
-    int       get_action() const { return m_action; }
-    void      set_action(int index) { m_action = index; }
-
-    wxBoxSizer *create_remember_checkbox(wxString title, wxWindow* parent, wxString tooltip);
+    LoadType  get_action() const { return m_action; }
+    std::optional<ProjectPresetSelection> own_presets() const;
 
 protected:
     void on_dpi_changed(const wxRect &suggested_rect) override;
 };
 
-ProjectDropDialog::ProjectDropDialog(const std::string &filename)
+ProjectDropDialog::ProjectDropDialog(const fs::path &file, LoadType preselected, const std::optional<ProjectPresetNames>& project_presets)
     : DPIDialog(static_cast<wxWindow *>(wxGetApp().mainframe),
                 wxID_ANY,
-                from_u8((boost::format(_utf8(L("Drop project file")))).str()),
+                _L("Load 3MF"),
                 wxDefaultPosition,
                 wxDefaultSize,
                 wxCAPTION | wxCLOSE_BOX)
-    , m_action(2)
+    , m_action(preselected)
 {
     // def setting
     SetBackgroundColour(m_def_color);
@@ -18543,7 +18562,7 @@ ProjectDropDialog::ProjectDropDialog(const std::string &filename)
     m_fname_title->SetFont(::Label::Body_14);
     m_fname_title->SetForegroundColour(wxColour("#363636"));
 
-    m_fname_f = new wxStaticText(this, wxID_ANY, filename);
+    m_fname_f = new wxStaticText(this, wxID_ANY, from_path(file.filename()));
     m_fname_f->SetFont(::Label::Head_14);
     m_fname_f->SetMaxSize(wxSize(FromDIP(300),-1));
     m_fname_f->Wrap(FromDIP(300));
@@ -18554,28 +18573,32 @@ ProjectDropDialog::ProjectDropDialog(const std::string &filename)
     m_sizer_main->Add(m_fname_f    , 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
     m_sizer_main->AddSpacer(FromDIP(10));
 
-    auto radio_group = new RadioGroup(this, {
-        _L("Open as project"),     // 0
-        _L("Import geometry only") // 1
-    }, wxVERTICAL);
+    std::vector<wxString> labels  = {_L("Open as project"), _L("Import geometry only")};
+    std::vector<LoadType> actions = {LoadType::OpenProject, LoadType::LoadGeometry};
+    if (project_presets && !selectable_printers(*wxGetApp().preset_bundle).empty()) {
+        labels.insert(labels.begin() + 1, _L("Open as project with my presets"));
+        actions.insert(actions.begin() + 1, LoadType::OpenProject);
+        m_own_presets = new ProjectPresetsPanel(this, *project_presets);
+        m_own_presets->Hide();
+    }
+    auto radio_group = new RadioGroup(this, labels, wxVERTICAL);
     radio_group->SetMinSize(wxSize(FromDIP(300),-1));
-    radio_group->SetSelection(get_action() - 1);
-    radio_group->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this, radio_group](wxCommandEvent &e) {
-        set_action(radio_group->GetSelection() + 1);
+    radio_group->SetSelection(int(std::find(actions.begin(), actions.end(), m_action) - actions.begin()));
+    radio_group->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this, radio_group, actions](wxCommandEvent &e) {
+        const int selection = radio_group->GetSelection();
+        m_action = actions[selection];
+        if (m_own_presets != nullptr && m_own_presets->IsShown() != (selection == 1)) {
+            m_own_presets->Show(selection == 1);
+            GetSizer()->SetSizeHints(this);
+            CentreOnParent();
+        }
     });
 
     m_sizer_main->Add(radio_group, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
+    if (m_own_presets != nullptr)
+        m_sizer_main->Add(m_own_presets, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(20));
 
     m_sizer_main->AddSpacer(FromDIP(10));
-
-    // wxBoxSizer *m_sizer_bottom = new wxBoxSizer(wxHORIZONTAL);
-    // Orca: hide the "Don't show again" checkbox, people keeps accidentally checked this then forgot
-    // wxBoxSizer *m_sizer_left = new wxBoxSizer(wxHORIZONTAL);
-    //
-    // auto dont_show_again = create_remember_checkbox(_L("Remember my choice."), this, _L("This option can be changed later in preferences, under 'Load Behavior'."));
-    // m_sizer_left->Add(dont_show_again, 0, wxALL, 5);
-    //
-    // m_sizer_bottom->Add(m_sizer_left, 0, wxEXPAND, 5);
 
     auto dlg_btns = new DialogButtons(this, {"OK", "Cancel"});
 
@@ -18593,47 +18616,13 @@ ProjectDropDialog::ProjectDropDialog(const std::string &filename)
     wxGetApp().UpdateDlgDarkUI(this);
 }
 
-wxBoxSizer *ProjectDropDialog::create_remember_checkbox(wxString title, wxWindow *parent, wxString tooltip)
+std::optional<ProjectPresetSelection> ProjectDropDialog::own_presets() const
 {
-    wxBoxSizer *m_sizer_checkbox = new wxBoxSizer(wxHORIZONTAL);
-    m_sizer_checkbox->Add(0, 0, 0, wxEXPAND | wxLEFT, 5);
-
-    auto checkbox = new ::CheckBox(parent);
-    checkbox->SetValue(m_remember_choice);
-    checkbox->SetToolTip(tooltip);
-    m_sizer_checkbox->Add(checkbox, 0, wxALIGN_CENTER, 0);
-    m_sizer_checkbox->Add(0, 0, 0, wxEXPAND | wxLEFT, 8);
-
-    auto checkbox_title = new wxStaticText(parent, wxID_ANY, title, wxDefaultPosition, wxSize(-1, -1), 0);
-    checkbox_title->SetForegroundColour(wxColour(144,144,144));
-    checkbox_title->SetFont(::Label::Body_13);
-    checkbox_title->Wrap(-1);
-    checkbox_title->SetToolTip(tooltip);
-    m_sizer_checkbox->Add(checkbox_title, 0, wxALIGN_CENTER | wxALL, 3);
-
-    checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox](wxCommandEvent &e) {
-        m_remember_choice = checkbox->GetValue();
-        e.Skip();
-    });
-
-    return m_sizer_checkbox;
+    return m_own_presets != nullptr && m_own_presets->IsShown() ? std::make_optional(m_own_presets->selection()) : std::nullopt;
 }
 
 void ProjectDropDialog::on_select_ok(wxCommandEvent &event)
 {
-    if (m_remember_choice) {
-        LoadType load_type = static_cast<LoadType>(get_action());
-        switch (load_type)
-        {
-            case LoadType::OpenProject:
-                wxGetApp().app_config->set(SETTING_PROJECT_LOAD_BEHAVIOUR, OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_ALL);
-                break;
-            case LoadType::LoadGeometry:
-                wxGetApp().app_config->set(SETTING_PROJECT_LOAD_BEHAVIOUR, OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY);
-                break;
-        }
-    }
-
     EndModal(wxID_OK);
 }
 
@@ -18644,19 +18633,42 @@ void ProjectDropDialog::on_select_cancel(wxCommandEvent &event)
 
 void ProjectDropDialog::on_dpi_changed(const wxRect& suggested_rect)
 {
-    Fit();
+    if (m_own_presets != nullptr)
+        m_own_presets->rescale();
+    GetSizer()->SetSizeHints(this);
     Refresh();
 }
 
-LoadType determine_load_type(std::string filename, std::string override_setting);
-
-static LoadType choose_3mf_load_type(Plater& plater, const fs::path& file)
+static ProjectOpenChoice choose_project_open(const fs::path& file, LoadType preselected)
 {
-    if (is_geometry_only_3mf(file.string()))
-        return LoadType::LoadGeometry;
-    const std::string filename = encode_path(file.filename().string().c_str());
-    const bool ask_when_relevant = wxGetApp().app_config->get(SETTING_PROJECT_LOAD_BEHAVIOUR) == OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT;
-    return determine_load_type(filename, !plater.model().objects.empty() && ask_when_relevant ? OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK : "");
+    ProjectOpenChoice choice;
+    const std::string setting = wxGetApp().app_config->get(SETTING_PROJECT_LOAD_BEHAVIOUR);
+    if (is_geometry_only_3mf(file.string()) || setting == OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY) {
+        choice.type = LoadType::LoadGeometry;
+        return choice;
+    }
+    // A sliced file holds no geometry to import.
+    if (setting != OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK || boost::algorithm::iends_with(file.string(), ".gcode.3mf")) {
+        choice.type = LoadType::OpenProject;
+        return choice;
+    }
+    const std::optional<ProjectPresetNames> project_presets = read_project_preset_names(file.string());
+    ProjectDropDialog dlg(file, preselected, project_presets);
+    if (dlg.ShowModal() != wxID_OK)
+        return choice;
+    choice.type        = dlg.get_action();
+    choice.own_presets = dlg.own_presets();
+    if (choice.own_presets)
+        choice.project_presets = *project_presets;
+    wxGetApp().app_config->set("import_project_action", std::to_string(int(choice.type)));
+    wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
+    return choice;
+}
+
+// For a file added to the plate: with objects on it, the geometry is the likely choice.
+static ProjectOpenChoice choose_3mf_open(const Plater& plater, const fs::path& file)
+{
+    return choose_project_open(file, plater.model().objects.empty() ? LoadType::OpenProject : LoadType::LoadGeometry);
 }
 
 //BBS: remove GCodeViewer as seperate APP logic
@@ -18770,15 +18782,15 @@ bool Plater::load_files(const wxArrayString& filenames)
     const auto first_3mf = std::find_if(normal_paths.begin(), normal_paths.end(), [](const fs::path& path) {
         return boost::algorithm::iends_with(path.string(), ".3mf");
     });
-    LoadType first_3mf_action = LoadType::Unknown;
+    ProjectOpenChoice first_3mf_action;
     if (first_3mf != normal_paths.end()) {
-        first_3mf_action = choose_3mf_load_type(*this, *first_3mf);
-        if (first_3mf_action == LoadType::Unknown)
+        first_3mf_action = choose_3mf_open(*this, *first_3mf);
+        if (first_3mf_action.type == LoadType::Unknown)
             return false;
         const bool contains_zip = std::any_of(normal_paths.begin(), normal_paths.end(), [](const fs::path& path) {
             return boost::algorithm::iends_with(path.string(), ".zip");
         });
-        if (first_3mf_action == LoadType::LoadGeometry && !contains_zip) {
+        if (first_3mf_action.type == LoadType::LoadGeometry && !contains_zip) {
             // Do not split a geometry operation into several imports: Cancel applies to the entire set.
             Plater::TakeSnapshot snapshot(this, snapshot_label);
             return !load_files(normal_paths, LoadStrategy::LoadModel, false).empty();
@@ -18840,50 +18852,20 @@ bool Plater::load_files(const wxArrayString& filenames)
     return res;
 }
 
-LoadType determine_load_type(std::string filename, std::string override_setting)
-{
-    std::string setting;
-
-    if (override_setting != "") {
-        setting = override_setting;
-    } else {
-        setting = wxGetApp().app_config->get(SETTING_PROJECT_LOAD_BEHAVIOUR);
-    }
-
-    if (setting == OPTION_PROJECT_LOAD_BEHAVIOUR_LOAD_GEOMETRY) {
-        return LoadType::LoadGeometry;
-    } else if (setting == OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK) {
-        ProjectDropDialog dlg(filename);
-        if (dlg.ShowModal() == wxID_OK) {
-            int      choice    = dlg.get_action();
-            LoadType load_type = static_cast<LoadType>(choice);
-            wxGetApp().app_config->set("import_project_action", std::to_string(choice));
-
-            // BBS: jump to plater panel
-            wxGetApp().mainframe->select_tab(TAB_ID_PREPARE);
-            return load_type;
-        }
-
-        return LoadType::Unknown; // Cancel
-    } else {
-        return LoadType::OpenProject;
-    }
-}
-
 bool Plater::open_3mf_file(const fs::path &file_path)
 {
     if (!boost::algorithm::iends_with(file_path.string(), ".3mf"))
         return false;
-    return open_3mf_file(file_path, choose_3mf_load_type(*this, file_path));
+    return open_3mf_file(file_path, choose_3mf_open(*this, file_path));
 }
 
-bool Plater::open_3mf_file(const fs::path &file_path, LoadType load_type)
+bool Plater::open_3mf_file(const fs::path &file_path, const ProjectOpenChoice& choice)
 {
-    switch (load_type) {
+    switch (choice.type) {
         case LoadType::OpenProject:
             if (!wxGetApp().can_load_project())
                 return false;
-            load_project(from_path(file_path), "<loadall>");
+            load_project(from_path(file_path), "<loadall>", choice);
             return true;
         case LoadType::LoadGeometry: {
             Plater::TakeSnapshot snapshot(this, "Import Object");
@@ -18933,12 +18915,12 @@ void Plater::add_file()
     const auto first_3mf = std::find_if(paths.begin(), paths.end(), [](const fs::path& path) {
         return boost::algorithm::iends_with(path.string(), ".3mf");
     });
-    LoadType first_3mf_action = LoadType::Unknown;
+    ProjectOpenChoice first_3mf_action;
     if (first_3mf != paths.end()) {
-        first_3mf_action = choose_3mf_load_type(*this, *first_3mf);
-        if (first_3mf_action == LoadType::Unknown)
+        first_3mf_action = choose_3mf_open(*this, *first_3mf);
+        if (first_3mf_action.type == LoadType::Unknown)
             return;
-        if (first_3mf_action == LoadType::LoadGeometry) {
+        if (first_3mf_action.type == LoadType::LoadGeometry) {
             Plater::TakeSnapshot snapshot(this, snapshot_label);
             if (!load_files(paths, LoadStrategy::LoadModel, false).empty()) {
                 if (get_project_name() == _L("Untitled"))

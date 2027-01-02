@@ -1583,7 +1583,9 @@ def rung_roundtrip():
         # saving would write the emptied design over the file about to be opened.
         gui.client.call("dialog_auto_answer",
                         rules=[{"match": "Choose one file", "button": "ok", "path": path},
-                               {"match": "unsaved changes", "button": "no"}])
+                               {"match": "unsaved changes", "button": "no"},
+                               # How to open the file: as a project, which is preselected.
+                               {"match": "Load 3MF", "button": "ok"}])
         unanswered(gui.menu("File>Open Project..."), "opening")
     finally:
         gui.client.call("dialog_auto_answer", rules=[])

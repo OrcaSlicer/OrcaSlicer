@@ -110,6 +110,7 @@ add_executable(${_TEST_NAME}_tests
     test_sequential_clearance.cpp
     test_object_list.cpp
     test_geometry_import.cpp
+    test_project_presets.cpp
     test_multi_nozzle_sync.cpp
     test_wipe_tower_dialog.cpp
     test_connection_lines.cpp

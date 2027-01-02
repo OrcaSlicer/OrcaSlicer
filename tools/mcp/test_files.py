@@ -30,9 +30,9 @@ STEP = os.path.join(REPO, "tests", "data", "named_single_body.step")
 BENCHY = os.path.join(REPO, "resources", "handy_models", "3DBenchy.drc")
 HEIGHTMAP = os.path.join(HERE, "tests", "fixtures", "heightmap.png")
 
-# The preferences the checks depend on, each at the baseline's value, a new data folder's: an open that asks nothing
-# about the project's settings, the recent projects, the STEP options dialog and no slice by itself.
-PREFERENCES = {"project_load_behaviour": "ask_when_relevant", "max_recent_count": 18, "recent_models": False,
+# The preferences the checks depend on, each at the baseline's value, a new data folder's: a person's open that
+# asks how to open the file, which project_open does not, the recent projects, the STEP options dialog and no slice by itself.
+PREFERENCES = {"project_load_behaviour": "always_ask", "max_recent_count": 18, "recent_models": False,
                "enable_step_mesh_setting": True, "auto_slice_after_change": False}
 # A filament preset file no other test writes, imported as a model.
 USER_PLA = "MCP Files PLA"

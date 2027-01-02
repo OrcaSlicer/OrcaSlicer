@@ -650,8 +650,9 @@ void AppConfig::set_defaults()
         set("mouse_wheel", "0");
     }
 
-    if (get(SETTING_PROJECT_LOAD_BEHAVIOUR).empty()) {
-        set(SETTING_PROJECT_LOAD_BEHAVIOUR, OPTION_PROJECT_LOAD_BEHAVIOUR_ASK_WHEN_RELEVANT);
+    // "ask_when_relevant" asked only for a file added to a plate with objects.
+    if (const std::string behaviour = get(SETTING_PROJECT_LOAD_BEHAVIOUR); behaviour.empty() || behaviour == "ask_when_relevant") {
+        set(SETTING_PROJECT_LOAD_BEHAVIOUR, OPTION_PROJECT_LOAD_BEHAVIOUR_ALWAYS_ASK);
     }
 
     if (get("max_recent_count").empty()) {
