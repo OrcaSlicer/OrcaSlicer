@@ -10916,6 +10916,79 @@ TEST_CASE("Renaming a user preset rewrites its file and its children, keeping th
     CHECK(filaments.find_preset("New Root", false) != nullptr);
 }
 
+TEST_CASE("Renaming a preset onto the name of a deleted one keeps the delete still pending for it", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetCollection   filaments(Preset::TYPE_FILAMENT, Preset::filament_options(),
+                                 static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults()));
+    point_at_temp_dir(filaments, temp_dir, PRESET_FILAMENT_NAME);
+    const boost::filesystem::path base_dir = temp_dir.path() / PRESET_FILAMENT_NAME / "base";
+    {
+        Preset &preset    = add_saved_user_preset(filaments, "First");
+        preset.setting_id = "cloud-1";
+        preset.save_info();
+    }
+
+    REQUIRE(filaments.rename_preset("First", "Second"));
+    REQUIRE(filaments.rename_preset("Second", "First"));
+
+    // The preset has an .info of its own, and the delete of its first cloud profile is found by the next start.
+    CHECK(read_text_file(base_dir / "First.info").find("sync_info = create") != std::string::npos);
+    CHECK(read_text_file(base_dir / "First.info").find("cloud-1") == std::string::npos);
+    REQUIRE(boost::filesystem::exists(base_dir / "cloud-1.info"));
+    CHECK(read_text_file(base_dir / "cloud-1.info").find("setting_id = cloud-1") != std::string::npos);
+    CHECK_FALSE(boost::filesystem::exists(base_dir / "cloud-1.json"));
+}
+
+TEST_CASE("Renaming a printer keeps the filaments for it known by alias", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    point_at_temp_dir(bundle.filaments, temp_dir, PRESET_FILAMENT_NAME);
+    add_saved_user_preset(bundle.printers, "My Printer");
+    const auto add_filament = [&bundle](const std::string &name, const std::string &printer) {
+        Preset &filament = add_saved_user_preset(bundle.filaments, name);
+        filament.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true);
+        filament.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {printer};
+        bundle.filaments.get_preset_alias(filament);
+    };
+    add_filament("My PETG @Mine", "My Printer");
+    add_filament("My ABS @Other", "Other Printer");
+    REQUIRE(bundle.filaments.get_preset_name_by_alias("My PETG") == "My PETG @Mine");
+    REQUIRE(bundle.filaments.get_preset_name_by_alias("My ABS") == "My ABS @Other");
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "My Printer", "Renamed Printer"));
+
+    CHECK(bundle.filaments.get_preset_name_by_alias("My PETG") == "My PETG @Mine");
+    CHECK(bundle.filaments.get_preset_name_by_alias("My ABS") == "My ABS @Other");
+    Preset probe(Preset::TYPE_FILAMENT, "Probe");
+    probe.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"Renamed Printer"};
+    CHECK(bundle.filaments.is_alias_exist("My PETG", &probe));
+    probe.config.option<ConfigOptionStrings>("compatible_printers")->values = {"My Printer"};
+    CHECK_FALSE(bundle.filaments.is_alias_exist("My PETG", &probe));
+}
+
+TEST_CASE("Renaming a printer follows it into unsaved changes naming it", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    point_at_temp_dir(bundle.filaments, temp_dir, PRESET_FILAMENT_NAME);
+    add_saved_user_preset(bundle.printers, "My Printer");
+    add_saved_user_preset(bundle.filaments, "My PLA");
+    bundle.filaments.select_preset_by_name("My PLA", true);
+    auto printers = [](Preset &preset) -> std::vector<std::string> & {
+        return preset.config.option<ConfigOptionStrings>("compatible_printers", true)->values;
+    };
+    printers(bundle.filaments.get_edited_preset()) = {"Other Printer", "My Printer"};
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "My Printer", "Renamed Printer"));
+
+    CHECK(printers(bundle.filaments.get_edited_preset()) == std::vector<std::string>{"Other Printer", "Renamed Printer"});
+    CHECK(printers(bundle.filaments.get_selected_preset()).empty());
+}
+
 TEST_CASE("Renaming a printer preset keeps its remembered nozzle flow type and counts", "[Preset][Rename]")
 {
     ScopedTemporaryDir temp_dir;

@@ -751,7 +751,7 @@ public:
     bool            rename_preset(const std::string &old_name, const std::string &new_name);
     // Replace `old_name` by `new_name` in the option `key` (a string or a list of strings, such as
     // compatible_printers) of every preset that is neither a system, default nor bundle preset, saving the ones
-    // that changed. The edited copy of the selected preset follows. Returns how many presets changed.
+    // that changed. The unsaved changes of the selected preset follow. Returns how many presets changed.
     size_t          rename_preset_references(const std::string &key, const std::string &old_name, const std::string &new_name);
 
     // Verify and correct the sync metadata for the preset to ensure proper cloud synchronization.

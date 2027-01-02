@@ -3978,6 +3978,22 @@ bool PresetCollection::rename_preset(const std::string &old_name, const std::str
         // The renamed preset is uploaded as a new cloud profile, the old one is deleted with the old file.
         renamed.setting_id.clear();
         renamed.sync_info = "create";
+
+        // A deleted preset of this name can have left its .info to mark a cloud delete still to be confirmed. It is
+        // kept under the profile's id, where the next start finds it, as the renamed preset takes its place.
+        fs::path new_info = new_json;
+        new_info.replace_extension(".info");
+        InstanceLock instance_lock(user_presets_lock_path());
+        if (fs::exists(new_info, ec)) {
+            Preset deleted(m_type, new_name);
+            deleted.load_info(new_info.string());
+            // An id that isn't a plain file name can't name a cloud profile either.
+            if (!deleted.setting_id.empty() && fs::path(deleted.setting_id).filename() == deleted.setting_id) {
+                fs::rename(new_info, new_info.parent_path() / (deleted.setting_id + ".info"), ec);
+                if (ec)
+                    BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": can not keep the pending delete in " << new_info.string() << ": " << ec.message();
+            }
+        }
     }
 
     if (!this->save_with_parent(renamed)) {
@@ -4073,21 +4089,25 @@ size_t PresetCollection::rename_preset_references(const std::string &key, const 
     for (Preset &preset : m_presets) {
         if (preset.is_system || preset.is_default || preset.is_from_bundle() || !preset.config.has(key))
             continue;
-        const bool holds_alias = key == "compatible_printers" && !preset.alias.empty();
-        if (holds_alias)
-            set_printer_hold_alias(preset.alias, preset, true);
-        const bool renamed = rename_in_option(preset.config, key, old_name, new_name);
-        if (holds_alias)
-            set_printer_hold_alias(preset.alias, preset);
-        if (!renamed)
+        if (!rename_in_option(preset.config, key, old_name, new_name))
             continue;
+        if (key == "compatible_printers" && !preset.alias.empty())
+            set_printer_hold_alias(preset.alias, preset);
         if (!preset.setting_id.empty())
             preset.sync_info = "update";
-        if (m_edited_preset.name == preset.name)
-            rename_in_option(m_edited_preset.config, key, old_name, new_name);
         if (m_saved_preset.name == preset.name)
             rename_in_option(m_saved_preset.config, key, old_name, new_name);
         changed.push_back(&preset);
+    }
+    if (key == "compatible_printers")
+        m_printer_hold_alias.erase(old_name);
+    if (m_idx_selected != size_t(-1)) {
+        // Unsaved changes can name the preset where the saved preset doesn't. A selected preset skipped above still
+        // names it, and its edited copy is left the same.
+        DynamicPrintConfig selected;
+        selected.apply_only(m_presets[m_idx_selected].config, {key}, true);
+        if (!rename_in_option(selected, key, old_name, new_name))
+            rename_in_option(m_edited_preset.config, key, old_name, new_name);
     }
     unlock();
 

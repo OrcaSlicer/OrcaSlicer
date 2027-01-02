@@ -298,7 +298,13 @@ PresetNameStatus check_preset_name(const PresetCollection &presets, const std::s
         return PresetNameStatus::Invalid;
     }
 
-    if (presets.get_preset_name_by_alias(name) != name) {
+    // A renamed preset gives up its own alias, so only another preset's stands in the way.
+    const bool alias_taken = renaming_existing ?
+        std::any_of(presets.begin(), presets.end(), [&](const Preset &preset) {
+            return preset.alias == name && preset.is_visible && preset.is_compatible && preset.name != presets.get_selected_preset_name();
+        }) :
+        presets.get_preset_name_by_alias(name) != name;
+    if (alias_taken) {
         info_line = _L("The name cannot be the same as a preset alias name.");
         return PresetNameStatus::Invalid;
     }
