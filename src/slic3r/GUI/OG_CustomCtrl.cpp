@@ -779,7 +779,7 @@ void OG_CustomCtrl::CtrlLine::msw_rescale()
 
     // if we have a single option with no label, no sidetext
     if (draw_just_act_buttons)
-        height = get_bitmap_size(create_scaled_bitmap("empty")).GetHeight();
+        height = get_bitmap_size(create_scaled_bitmap("empty")).GetHeight() + ctrl->m_v_gap; // ORCA keep the gap the line is created with
 
     if (ctrl->opt_group->label_width != 0 && !og_line.label.IsEmpty()) {
         wxSize label_sz = ctrl->GetTextExtent(og_line.label);
