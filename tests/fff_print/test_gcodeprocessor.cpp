@@ -2458,3 +2458,37 @@ TEST_CASE("Parsed G-code gives the same moves with and without prepared memory",
         return l.type == r.type && l.position == r.position && l.actual_feedrate == r.actual_feedrate && l.time == r.time;
     }));
 }
+
+TEST_CASE("A G-code file read again keeps the print time of its export", "[GCodeProcessor][Regression]")
+{
+    // The limits differ from the defaults and only the config block states them, so a reading without them gives another time.
+    const std::string flavor = GENERATE(as<std::string>{}, "marlin", "marlin2", "klipper", "reprapfirmware");
+    CAPTURE(flavor);
+    Print print;
+    Model model;
+    Test::init_print({ Test::cube(20) }, print, model,
+                     { { "gcode_flavor", flavor },
+                       { "emit_machine_limits_to_gcode", false },
+                       { "machine_max_acceleration_x", "700,700" },
+                       { "machine_max_acceleration_y", "700,700" },
+                       { "machine_max_acceleration_extruding", "600,600" },
+                       { "machine_max_acceleration_travel", "300,300" },
+                       { "machine_max_speed_x", "70,70" },
+                       { "machine_max_speed_y", "70,70" },
+                       { "machine_max_jerk_x", "3,3" },
+                       { "machine_max_jerk_y", "3,3" },
+                       { "machine_min_extruding_rate", "25,25" },
+                       { "machine_min_travel_rate", "90,90" } });
+    GCodeProcessorResult exported;
+    ScopedTemporaryFile  file(".gcode");
+    save_string_file(file.path(), Test::gcode(print, &exported));
+
+    GCodeProcessor processor;
+    processor.set_machine(print.machine());
+    processor.process_file(file.string());
+
+    const auto normal = static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal);
+    REQUIRE(processor.result().moves.size() == exported.moves.size());
+    CHECK_THAT(processor.result().print_statistics.modes[normal].time,
+               Catch::Matchers::WithinRel(exported.print_statistics.modes[normal].time, 1e-4));
+}
