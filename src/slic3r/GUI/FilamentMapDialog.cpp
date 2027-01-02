@@ -414,7 +414,7 @@ int FilamentMapDialog::ShowModal()
         frame->m_filament_group_popup->Dismiss();
 
     update_panel_status(m_page_type);
-    return wxDialog::ShowModal();
+    return DPIDialog::ShowModal();
 }
 
 void FilamentMapDialog::on_checkbox(wxCommandEvent &event)
