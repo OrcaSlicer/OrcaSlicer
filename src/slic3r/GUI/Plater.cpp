@@ -2488,6 +2488,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     std::vector<float> nozzle_diameters;
     nozzle_diameters.resize(extruder_nums);
     std::vector<NozzleVolumeType> target_types(extruder_nums, NozzleVolumeType::nvtStandard);
+    std::vector<bool>             flow_unset(extruder_nums, false);
     for (size_t index = 0; index < extruder_nums; ++index) {
         int extruder_id = extruder_map[index];
         nozzle_diameters[extruder_id] = nozzle_option ? string_to_double_decimal_point(nozzle_option->diameter) : obj->GetExtderSystem()->GetNozzleDiameter(index);
@@ -2502,7 +2503,14 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 select_type = stats.begin()->first;
         }
         if (obj->is_nozzle_flow_type_supported()) {
-            if (obj->GetExtderSystem()->GetNozzleFlowType(index) == NozzleFlowType::NONE_FLOWTYPE) {
+            if (obj->GetExtderSystem()->GetNozzleFlowType(extruder_id) == NozzleFlowType::NONE_FLOWTYPE) {
+                // nozzle_option counts an unset nozzle as Standard.
+                if (select_type && obj->GetNozzleSystem()->HasKnownFlowType(index, nozzle_option->diameter))
+                    target_types[index] = *select_type;
+                else
+                    // A 0.2 nozzle only has standard flow.
+                    flow_unset[index] = std::fabs(obj->GetExtderSystem()->GetNozzleDiameter(extruder_id) - 0.2) > EPSILON;
+                // Shown last because the printer's report can change while it is open.
                 MessageDialog dlg(this->plater, _L("There are unset nozzle types. Please set the nozzle types of all extruders before synchronizing."),
                                   _L("Sync extruder information"), wxICON_WARNING | wxOK);
                 dlg.ShowModal();
@@ -2574,6 +2582,11 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     // set nozzle volume type after switching prset, so this value can override the old value stored in conf
     auto printer_tab = dynamic_cast<TabPrinter *>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
     for (size_t idx = 0; idx < target_types.size(); ++idx) {
+        // target_types and the synced nozzle counts have Standard for an unset nozzle.
+        if (flow_unset[idx]) {
+            target_types[idx] = NozzleVolumeType(preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values[idx]);
+            setExtruderNozzleCount(preset_bundle, idx, target_types[idx], getExtruderNozzleCountTotal(preset_bundle, idx), true);
+        }
         printer_tab->set_extruder_volume_type(idx, target_types[idx]);
     }
 
@@ -15782,11 +15795,11 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
                     // Hybrid: expand into separate groups for each nozzle type from stats
                     int std_count = getExtruderNozzleCount(preset_bundle, extruder_id, nvtStandard);
                     int hf_count  = getExtruderNozzleCount(preset_bundle, extruder_id, nvtHighFlow);
-                    if (std_count > 0)
+                    // One group with count 0 if neither type is counted, so the comparison below can still ask to sync.
+                    if (std_count > 0 || hf_count == 0)
                         preset_nozzle_infos[extruder_id].emplace_back(preset_diameter, nvtStandard, extruder_id, std_count);
                     if (hf_count > 0)
                         preset_nozzle_infos[extruder_id].emplace_back(preset_diameter, nvtHighFlow, extruder_id, hf_count);
-                    // If both are 0 → never synced → empty group → will mismatch
                 } else {
                     int count = getExtruderNozzleCount(preset_bundle, extruder_id, preset_volume_type);
                     preset_nozzle_infos[extruder_id].emplace_back(preset_diameter, preset_volume_type, extruder_id, count);
@@ -15794,11 +15807,19 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
             }
 
             // Compare with printer nozzle groups
-            auto printer_groups = obj->GetNozzleSystem()->GetNozzleGroups();
+            const auto reported_groups = obj->GetNozzleSystem()->GetNozzleGroups();
             for (const auto& preset_groups : preset_nozzle_infos) {
                 for (const auto& preset_group : preset_groups) {
+                    auto printer_groups = reported_groups;
+                    // A count of 0 or an unset nozzle matches any flow type, but the groups of a Hybrid extruder can't all be the same unset nozzle.
+                    if (preset_group.nozzle_count == 0 ||
+                        (preset_groups.size() == 1 &&
+                         !obj->GetNozzleSystem()->HasKnownFlowType(preset_group.extruder_id, preset_group.diameter))) {
+                        for (auto& group : printer_groups)
+                            group.volume_type = preset_group.volume_type;
+                    }
                     if (preset_group.nozzle_count == 0) {
-                        // Never synced: if printer has nozzles of this type → needs sync
+                        // No nozzles counted: if printer has nozzles of this size → needs sync
                         if (std::find_if(printer_groups.begin(), printer_groups.end(),
                                 [&preset_group](const NozzleGroupInfo& elem) { return preset_group.is_same_type(elem); })
                             != printer_groups.end()) {

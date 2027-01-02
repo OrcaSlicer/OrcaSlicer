@@ -5,6 +5,7 @@
 #include "DevUtil.h"
 #include "DevFilaSystem.h"
 
+#include <algorithm>
 #include <cstdlib>
 #include <set>
 #include <nlohmann/json.hpp>
@@ -364,6 +365,19 @@ std::vector<MultiNozzleUtils::NozzleGroupInfo> DevNozzleSystem::GetNozzleGroups(
             nozzle_groups.emplace_back(diameter, volume_type, extruder_id, 1);
     }
     return nozzle_groups;
+}
+
+bool DevNozzleSystem::HasKnownFlowType(int logic_extruder_id, const std::string& diameter) const
+{
+    const auto is_known = [&](const DevNozzle& nozzle) {
+        return nozzle.GetNozzleFlowType() != NozzleFlowType::NONE_FLOWTYPE && nozzle.GetLogicExtruderId() == logic_extruder_id &&
+               format_diameter_to_str(nozzle.m_diameter) == diameter;
+    };
+    const auto& rack = GetRackNozzles();
+    return std::any_of(m_ext_nozzles.begin(), m_ext_nozzles.end(), [&](const auto& elem) { return is_known(elem.second); }) ||
+           std::any_of(rack.begin(), rack.end(), [&](const auto& elem) {
+               return !elem.second.IsUnknown() && !elem.second.IsAbnormal() && is_known(elem.second);
+           });
 }
 
 bool DevNozzleSystem::IsRackMaximumInstalled() const
