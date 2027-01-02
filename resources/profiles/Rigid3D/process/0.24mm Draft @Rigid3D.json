@@ -1,0 +1,11 @@
+{
+	"type": "process",
+	"name": "0.24mm Draft @Rigid3D",
+	"inherits": "fdm_process_rigid3d_common",
+	"from": "system",
+	"setting_id": "mp8COts0bon6MYl9",
+	"instantiation": "true",
+	"layer_height": "0.24",
+	"bottom_shell_layers": "3",
+	"top_shell_layers": "4"
+}
