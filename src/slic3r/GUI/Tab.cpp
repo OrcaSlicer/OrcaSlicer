@@ -11,6 +11,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PublishSettings.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/SlicingExtension.hpp"
 
 #include "Search.hpp"
 #include "OG_CustomCtrl.hpp"
@@ -7322,6 +7323,14 @@ void TabPrinter::toggle_options()
         bool gcf_is_marlin_firmware = m_config->option<ConfigOptionEnum<GCodeFlavor>>("gcode_flavor")->value == GCodeFlavor::gcfMarlinFirmware;
         toggle_line("enable_power_loss_recovery", is_BBL_printer || gcf_is_marlin_firmware, -1,
             _L("Power loss recovery requires a Bambu Lab printer or the Marlin firmware G-code flavor."));
+
+        const std::string &printer_extension = m_config->opt_string("slicing_extension");
+        for (const auto &extension : slicing_extensions())
+            for (const std::string &key : extension->option_keys())
+                if (m_config->has(key)) {
+                    const std::string reason = extension->hidden_option_reason(key, *m_config, extension->id() == printer_extension);
+                    toggle_line(key, reason.empty(), -1, reason.empty() ? wxString() : _(reason));
+                }
 
         // Belt printer: show belt-specific settings only when belt_printer is enabled.
         bool is_belt = m_config->opt_bool("belt_printer");

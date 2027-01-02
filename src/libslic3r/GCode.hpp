@@ -13,6 +13,7 @@
 #include "Point.hpp"
 #include "PlaceholderParser.hpp"
 #include "PrintConfig.hpp"
+#include "SlicingExtension.hpp"
 #include "GCode/AvoidCrossingPerimeters.hpp"
 #include "GCode/CoolingBuffer.hpp"
 #include "GCode/ExclusionVolumeTravelAvoidance.hpp"
@@ -489,6 +490,11 @@ protected:
     // rather than through an override of their own.
     virtual bool should_disable_arc_fitting() const
         { return ! m_writer.kinematics().supports_arc_moves(); }
+
+    // See SlicingExtension.
+    std::vector<SlicingExtensionLayer> slicing_extension_layers(const std::vector<LayerToPrint> &layers, size_t single_object_instance_idx) const;
+    SlicingExtensionGCodeState         slicing_extension_state() const;
+    void                               finish_with_slicing_extension(const SlicingExtension &extension, const Print &print, const std::string &path);
 
     void            _do_export(Print &print, GCodeOutputStream &file, ThumbnailsGeneratorCallback thumbnail_cb);
 
