@@ -45,24 +45,26 @@ void its_short_edge_collpase(indexed_triangle_set &mesh, size_t target_triangle_
     std::vector<bool> face_removal_flags(mesh.indices.size(), false);
 
     std::vector<Vec3i32> triangles_neighbors;
-    std::vector<Vec3f> face_normals;
-    std::vector<Vec3f> vertex_normals;
-    tbb::parallel_invoke([&] { triangles_neighbors = its_face_neighbors_par(mesh); },
-                         [&] { face_normals = its_face_normals(mesh); },
-                         [&] { vertex_normals = NormalUtils::create_normals(mesh); });
-
     // now compute vertices dot product - this is used during edge collapse,
     // to determine which vertex to remove and which to keep;  We try to keep the one with larger angle, because it defines the shape "more".
     // The min vertex dot product is lowest dot product of its normal with the normals of faces around it.
     // the lower the dot product, the more we want to keep the vertex
     // NOTE: This score is not updated, even though the decimation does change the mesh. It saves computation time, and there are no strong reasons to update.
     std::vector<float> min_vertex_dot_product(mesh.vertices.size(), 1);
-    for (size_t face_idx = 0; face_idx < mesh.indices.size(); ++face_idx) {
-        Vec3i32 t = mesh.indices[face_idx];
-        Vec3f n = face_normals[face_idx];
-        min_vertex_dot_product[t[0]] = std::min(min_vertex_dot_product[t[0]], n.dot(vertex_normals[t[0]]));
-        min_vertex_dot_product[t[1]] = std::min(min_vertex_dot_product[t[1]], n.dot(vertex_normals[t[1]]));
-        min_vertex_dot_product[t[2]] = std::min(min_vertex_dot_product[t[2]], n.dot(vertex_normals[t[2]]));
+    {
+        std::vector<Vec3f> face_normals;
+        std::vector<Vec3f> vertex_normals;
+        tbb::parallel_invoke([&] { triangles_neighbors = its_face_neighbors_par(mesh); },
+                             [&] { face_normals = its_face_normals(mesh); },
+                             [&] { vertex_normals = NormalUtils::create_normals(mesh); });
+
+        for (size_t face_idx = 0; face_idx < mesh.indices.size(); ++face_idx) {
+            Vec3i32 t = mesh.indices[face_idx];
+            Vec3f n = face_normals[face_idx];
+            min_vertex_dot_product[t[0]] = std::min(min_vertex_dot_product[t[0]], n.dot(vertex_normals[t[0]]));
+            min_vertex_dot_product[t[1]] = std::min(min_vertex_dot_product[t[1]], n.dot(vertex_normals[t[1]]));
+            min_vertex_dot_product[t[2]] = std::min(min_vertex_dot_product[t[2]], n.dot(vertex_normals[t[2]]));
+        }
     }
 
     // lambda to remove face. It flags the face as removed, and updates neighbourhood info
