@@ -268,7 +268,7 @@ std::string& get_object_limited_text() {
 }
 
 std::string& get_object_clashed_text() {
-    static std::string object_clashed_text = _u8L("An object is laid over the boundary of plate or exceeds the height limit.\n"
+    static std::string object_clashed_text = _u8L("An object is laid over the boundary of the plate or exceeds the height limit.\n"
             "Please solve the problem by moving it totally on or off the plate, and confirming that the height is within the build volume.");
     return object_clashed_text;
 }
@@ -2467,7 +2467,7 @@ static bool construct_error_string(ObjectFilamentResults& object_result, std::st
 {
     error_string.clear();
     if (!object_result.partly_outside_objects.empty()) {
-        error_string += _u8L("Following objects are laid over the boundary of plate or exceeds the height limit:\n");
+        error_string += _u8L("Following objects are laid over the boundary of the plate or exceed the height limit:\n");
         for(auto& object: object_result.partly_outside_objects)
         {
             error_string += object->name;
@@ -13836,7 +13836,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
         int         layer    = m_gcode_viewer.m_conflict_result.value().layer;
         const PrintInstance *inst2 = reinterpret_cast<const PrintInstance *>(m_gcode_viewer.m_conflict_result.value()._obj2);
 
-        text = (boost::format(_u8L("Conflicts of G-code paths have been found at layer %d, Z = %.2lfmm. Please separate the conflicted objects farther (%s <-> %s).")) % layer %
+        text = (boost::format(_u8L("Conflicts of G-code paths have been found at layer %d, Z = %.2lfmm. Please separate the conflicting objects farther (%s <-> %s).")) % layer %
                 height % objName1 % objName2)
                    .str();
         prevConflictText        = text;
@@ -13851,7 +13851,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
     case EWarning::ToolHeightOutside:  text = _u8L("A G-code path goes beyond the max print height."); error = ErrorType::SLICING_ERROR; break;
     case EWarning::ToolpathOutside:    text = _u8L("A G-code path goes beyond plate boundaries."); error = ErrorType::SLICING_ERROR; break;
     case EWarning::TPUPrintableError: {
-        text = _u8L("Not support printing 2 or more TPU filaments.");
+        text = _u8L("Printing 2 or more TPU filaments is not supported.");
         error = ErrorType::SLICING_ERROR;
         break;
     }

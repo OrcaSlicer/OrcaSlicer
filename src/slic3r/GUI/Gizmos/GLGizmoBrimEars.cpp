@@ -851,7 +851,7 @@ bool GLGizmoBrimEars::on_is_activable() const
 std::string GLGizmoBrimEars::on_get_name() const
 {
     if (!on_is_activable() && m_state == EState::Off) {
-        return _u8L("Brim Ears") + ":\n" + _u8L("Please select single object.");
+        return _u8L("Brim Ears") + ":\n" + _u8L("Please select a single object.");
     } else {
         return _u8L("Brim Ears");
     }

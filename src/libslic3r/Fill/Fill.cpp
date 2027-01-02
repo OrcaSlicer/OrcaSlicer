@@ -92,6 +92,54 @@ inline double get_layer_z(const PrintObject* object, int layer_id)
     return object->get_layer(idx)->bottom_z() + sdx * object->config().layer_height.value;
 };
 
+// An absolute value after the range of its kind is the value that the next instruction starts from.
+// Splits such values into an instruction of their own: "+22.5A0C50%" gives "+22.5C50%" and "0*".
+static std::vector<std::string> split_next_values(const std::string &instruction)
+{
+    // The density and multiline zone, or the position, shift and angle ones.
+    static const std::regex zone_regex("[Dd]([+\\-]?[\\d.]*)%?[<>]?(?:([:=])([+\\-]?[\\d.]*)%?)?|"
+                                       "(?:([XxYy])([_\\-]?[Yy])?|A?)([+\\-_]?[\\d.]*)(?::[\\d.]*)?(?:[&@%'\"]|cm?|mm?)?");
+
+    std::map<char, int> values; // per kind: 1 after its start value, 2 after its range
+    std::string range, next;
+    std::smatch match;
+    auto pos = instruction.cbegin();
+    while (std::regex_search(pos, instruction.cend(), match, zone_regex, std::regex_constants::match_continuous) && match.length() > 0) {
+        std::string zone = match.str();
+        std::vector<std::pair<char, std::string>> parts; // kind and value
+        if (zone[0] == 'D' || zone[0] == 'd') {
+            if (match[2].matched && match[1].length() > 0)
+                parts.emplace_back(':', match[1].str());
+            if (!match[2].matched || match[3].length() > 0)
+                parts.emplace_back('D', match[2].matched ? match[3].str() : match[1].str());
+        } else if (match[4].matched) {
+            parts.emplace_back(zone[0], match[6].str());
+            if (match[5].matched && zone[0] != 'Y' && zone[0] != 'y')
+                parts.emplace_back(zone[0] == 'X' ? 'Y' : 'y', match[6].str());
+        } else {
+            parts.emplace_back('A', match[6].str());
+            if (zone[0] != 'A')
+                zone.insert(0, 1, 'A'); // the zone before it may be split off
+        }
+
+        auto is_absolute_part = [](const std::pair<char, std::string> &part) {
+            return part.second.find_first_of("+-") == std::string::npos && part.second.find_first_of("0123456789") != std::string::npos;
+        };
+        if (std::any_of(parts.begin(), parts.end(), [&](const auto &part) { return is_absolute_part(part) && values[part.first] == 2; }))
+            next += zone;
+        else {
+            range += zone;
+            for (const auto &part : parts)
+                values[part.first] = is_absolute_part(part) ? values[part.first] + 1 : 2;
+        }
+        pos = match[0].second;
+    }
+    if (next.empty())
+        return {instruction};
+    const std::string height_and_runtime(pos, instruction.cend());
+    return {range + height_and_runtime, next + (height_and_runtime.find('!') == std::string::npos ? "*" : "*!")};
+}
+
 // Calculate infill rotation angle (in radians) for a given layer from a rotation template.
 // Check the link for more info: https://www.orcaslicer.com/wiki/print_settings/strength/strength_settings_infill_rotation_template_metalanguage
 // Attention: all incoming and outgoing direction values in radians!
@@ -124,14 +172,14 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
 
     std::string template_string2 = std::regex_replace(template_string, semicolon, std::string()); // remove the easy-reading separators
     if (regex_search(template_string2, metalang_sign)) { // template metalanguage of rotating infill
-        // Check for the "0X" character combination, which may be interpreted incorrectly by the strtod() function.
-        // Replace it with "X". The cases like "10X" not replaced.
-        template_string2 = std::regex_replace(template_string2, hex, replace12);
         std::sregex_token_iterator it(template_string2.begin(), template_string2.end(), del, -1);
         std::vector<std::string> tk;                    // metacommands array
         std::sregex_token_iterator end;
         while (it != end) {
-            tk.push_back(*it++);
+            // Check for the "0X" character combination, which may be interpreted incorrectly by the strtod() function.
+            // Replace it with "X". The cases like "10X" not replaced.
+            for (const std::string &instruction : split_next_values(*it++))
+                tk.push_back(std::regex_replace(instruction, hex, replace12));
         }
         
         int t{0};                                       // metacommand index
@@ -201,7 +249,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
             }
         };
 
-        // The first absolute value of an instruction is the start of its range, a later one is the end.
+        // The first absolute value of an instruction is the start of its range, the second one is the end.
         auto set_absolute = [&](bool &is_set, double value, double &start, double &add) {
             if (is_set) {
                 add           = value - start;

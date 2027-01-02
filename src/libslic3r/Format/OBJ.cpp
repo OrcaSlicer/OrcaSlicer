@@ -96,7 +96,7 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
             } else if (num_face_vertices < 3) {
                 // Non-triangular and non-quad faces are not supported as of now.
                 BOOST_LOG_TRIVIAL(error) << "load_obj: failed to parse " << path << ". The file contains polygons with less than 2 vertices.";
-                message = _L("The file contains polygons with less than 2 vertices.");
+                message = _L("The file contains polygons with fewer than 2 vertices.");
                 return false;
             }
             if (num_face_vertices == 4)
@@ -139,7 +139,7 @@ bool load_obj(const char *path, TriangleMesh *meshptr, ObjInfo& obj_info, std::s
                     assert(cnt < OBJ_VERTEX_LENGTH);
                     if (vertex.coordIdx < 0 || vertex.coordIdx >= int(its.vertices.size())) {
                         BOOST_LOG_TRIVIAL(error) << "load_obj: failed to parse " << path << ". The file contains invalid vertex index.";
-                        message = _L("The file contains invalid vertex index.");
+                        message = _L("The file contains an invalid vertex index.");
                         return false;
                     }
                     indices[cnt] = vertex.coordIdx;

@@ -1160,7 +1160,7 @@ class PresetsTest:
         export = self.c.call("preset_export", path=folder)
         self.t.equal(f"{s} 2: the export is held by its dialog", export.get("status"), "blocked_by_dialog")
         within = "Export Preset Bundle"
-        self.c.call("widget_click", target={"label": "Filament presets(.zip)", "within": within})
+        self.c.call("widget_click", target={"label": "Filament presets (.zip)", "within": within})
         self.c.call("widget_set_value", target={"name": "MCP Export PLA", "within": within}, value=True)
         ok = self.c.call("dialog_answer", dialog={"title": within}, button="ok")
         # Read from app_state rather than with app_wait's dialog condition, which Export Preset Bundle, still open

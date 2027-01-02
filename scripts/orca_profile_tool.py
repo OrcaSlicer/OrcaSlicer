@@ -218,6 +218,12 @@ VECTOR_KEYS = {
     "filament_type",
 }
 
+# The only plates a BBL printer model may hide, by model name. Add one only when the printer
+# cannot use it at all: Bambu Studio's profiles also list plates that third parties sell.
+BBL_UNSUPPORTED_BED_TYPES = {
+    "Bambu Lab A1 mini": {"Engineering Plate"},
+}
+
 PRINT_CONFIG_CPP = os.path.normpath(
     os.path.join(SCRIPTS_DIR, "..", "src", "libslic3r", "PrintConfig.cpp"))
 TAB_CPP = os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "src", "slic3r", "GUI", "Tab.cpp"))
@@ -999,6 +1005,25 @@ def iter_machine_models(profiles_dir):
             if isinstance(data, dict) and data.get("type") == "machine_model":
                 yield (vendor, os.path.relpath(path, profiles_dir).replace(os.sep, "/"),
                        data)
+
+
+def check_bbl_unsupported_bed_types(profiles_dir):
+    """A BBL printer model may hide only the plates in BBL_UNSUPPORTED_BED_TYPES.
+
+    Files copied from Bambu Studio name more in not_support_bed_type, and the slicer
+    would stop offering those plates. Returns the error count.
+    """
+    errors = 0
+    for vendor, rel, data in iter_machine_models(profiles_dir):
+        if vendor != "BBL":
+            continue
+        names = {n.strip() for n in data.get("not_support_bed_type", "").split(";")} - {""}
+        extra = names - BBL_UNSUPPORTED_BED_TYPES.get(data.get("name"), set())
+        if extra:
+            print_error(f"{rel}: not_support_bed_type must not list {', '.join(sorted(extra))} "
+                        "(see BBL_UNSUPPORTED_BED_TYPES in orca_profile_tool.py)")
+            errors += 1
+    return errors
 
 
 def check_machine_model_name_uniqueness(profiles_dir):
@@ -2126,6 +2151,9 @@ def check_profiles(profiles_dir=PROFILES_DIR, vendors=None, strict=False):
     for category, hint in REMEDY_HINTS.items():
         if remedies[category]:
             print_warning(f"{remedies[category]} {hint}")
+
+    if "BBL" in checked:
+        errors_found += check_bbl_unsupported_bed_types(profiles_dir)
 
     # Cross-vendor checks: setting_id uniqueness, machine_model names and
     # model_ids, and the whole filament_id state, all validated over the entire

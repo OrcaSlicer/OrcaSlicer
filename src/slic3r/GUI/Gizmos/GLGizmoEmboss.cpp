@@ -969,7 +969,7 @@ void GLGizmoEmboss::on_render_input_window(float x, float y, float bottom_limit)
 
     // Not known situation when could happend this is only for sure
     if (!m_is_unknown_font && !m_style_manager.is_active_font())
-        create_notification_not_valid_font(_u8L("No active font in style. Select correct one."));
+        create_notification_not_valid_font(_u8L("No active font in style. Select the correct one."));
     else if (!m_is_unknown_font && !m_style_manager.get_wx_font().IsOk())
         create_notification_not_valid_font(_u8L("WxFont is not loaded properly."));
 
@@ -1701,7 +1701,7 @@ void GLGizmoEmboss::draw_text_input()
         if (is_text_empty(m_text)) 
             append_warning(_u8L("Embossed text cannot contain only white spaces."));
         if (m_text_contain_unknown_glyph)
-            append_warning(_u8L("Text contains character glyph (represented by '?') unknown by font."));
+            append_warning(_u8L("Text contains character glyph (represented by '?') unknown to the font."));
 
         const FontProp &prop = m_style_manager.get_font_prop();
         if (prop.skew.has_value())     append_warning(_u8L("Text input doesn't show font skew."));
@@ -2087,7 +2087,7 @@ void GLGizmoEmboss::draw_model_type()
         m_imgui->tooltip(_u8L("Click to change text into object part."), m_gui_cfg->max_tooltip_width);
 
     ImGui::SameLine();
-    std::string last_solid_part_hint = _u8L("You can't change a type of the last solid part of the object.");
+    std::string last_solid_part_hint = _u8L("You can't change the type of the last solid part of the object.");
     if (ImGui::RadioButton(_u8L_CONTEXT(L_CONTEXT("Cut", "EmbossOperation"), "EmbossOperation").c_str(), type == negative))
         new_type = negative;
     else if (ImGui::IsItemHovered()) {
@@ -2214,7 +2214,7 @@ void GLGizmoEmboss::draw_style_save_button(bool is_modified)
     }else if (ImGui::IsItemHovered()) {
         std::string tooltip;
         if (!m_style_manager.exist_stored_style()) {
-            tooltip = _u8L("First Add style to list.");
+            tooltip = _u8L("First add style to list.");
         } else if (is_modified) {
             tooltip = GUI::format(_L("Save %1% style"), m_style_manager.get_style().name);
         } else {
@@ -2282,7 +2282,7 @@ void GLGizmoEmboss::draw_style_add_button()
         }
     } else if (ImGui::IsItemHovered()) {
         if (!can_add) {
-            m_imgui->tooltip(_u8L("Only valid font can be added to style."), m_gui_cfg->max_tooltip_width);
+            m_imgui->tooltip(_u8L("Only a valid font can be added to a style."), m_gui_cfg->max_tooltip_width);
         } else if (only_add_style) {
             m_imgui->tooltip(_u8L("Add style to my list."), m_gui_cfg->max_tooltip_width);
         } else {
@@ -2349,7 +2349,7 @@ void GLGizmoEmboss::draw_delete_style_button() {
         const std::string &style_name = m_style_manager.get_style().name;
         std::string tooltip;
         if (can_delete)        tooltip = GUI::format(_L("Delete \"%1%\" style."), style_name);
-        else if (is_last)      tooltip = GUI::format(_L("Can't delete \"%1%\". It is last style."), style_name);
+        else if (is_last)      tooltip = GUI::format(_L("Can't delete \"%1%\". It is the last style."), style_name);
         else/*if(!is_stored)*/ tooltip = GUI::format(_L("Can't delete temporary style \"%1%\"."), style_name);      
         m_imgui->tooltip(tooltip, m_gui_cfg->max_tooltip_width);  
     }
@@ -2483,7 +2483,7 @@ void GLGizmoEmboss::draw_style_list() {
             process();
         } else {
             wxString title   = _L("Not valid style.");
-            wxString message = GUI::format_wxstr(_L("Style \"%1%\" can't be used and will be removed from a list."), style.name);
+            wxString message = GUI::format_wxstr(_L("Style \"%1%\" can't be used and will be removed from the list."), style.name);
             MessageDialog not_loaded_style_message(nullptr, message, title, wxOK);
             not_loaded_style_message.ShowModal();
             m_style_manager.erase(*selected_style_index);
@@ -2919,7 +2919,7 @@ void GLGizmoEmboss::draw_advanced()
     StyleManager::Style &current_style = m_style_manager.get_style();
     bool &use_surface = current_style.projection.use_surface;
     if (rev_checkbox(tr.use_surface, use_surface, def_use_surface,
-                     _u8L("Revert using of model surface."))) {
+                     _u8L("Revert use of model surface."))) {
         if (use_surface)
             // when using surface distance is not used
             current_style.distance.reset();        
@@ -2933,7 +2933,7 @@ void GLGizmoEmboss::draw_advanced()
     m_imgui->disabled_begin(!can_use_per_glyph);
     const bool *def_per_glyph = stored_style ? &stored_style->prop.per_glyph : nullptr;
     if (rev_checkbox(tr.per_glyph, per_glyph, def_per_glyph,
-        _u8L("Revert Transformation per glyph."))) {
+        _u8L("Revert transformation per glyph."))) {
         if (per_glyph && !m_text_lines.is_init())
             reinit_text_lines();
         process();
@@ -3273,7 +3273,7 @@ void GLGizmoEmboss::draw_advanced()
         &def_angle_deg_val : nullptr;
     if (rev_slider(tr.rotation, angle_deg, def_angle_deg, _u8L("Undo rotation"), 
         limits.angle.min, limits.angle.max, u8"%.2f °",
-                   _L("Rotate text Clockwise."))) {
+                   _L("Rotate text clockwise."))) {
         // convert back to radians and CCW
         double angle_rad = -angle_deg * M_PI / 180.0;
         Geometry::to_range_pi_pi(angle_rad);                
@@ -3503,9 +3503,9 @@ void GLGizmoEmboss::create_notification_not_valid_font(
     }
     const std::string &face_name = face_name_opt.value_or(face_name_by_wx.value_or(es.path));
     std::string text =
-        GUI::format(_L("Can't load exactly same font (\"%1%\"). "
+        GUI::format(_L("Can't load exactly the same font (\"%1%\"). "
                        "Application selected a similar one (\"%2%\"). "
-                       "You have to specify font for enable edit text."),
+                       "You have to specify a font to enable text editing."),
                     face_name_3mf, face_name);
     create_notification_not_valid_font(text);
 }

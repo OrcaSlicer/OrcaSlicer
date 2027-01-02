@@ -279,7 +279,7 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
                 result_item.info_msg = wxString::Format(_L(description), check_info.fila_type);
             } else if (description == "%s has a risk of nozzle clogging when using 0.4, 0.6, 0.8mm high-flow nozzles. Use with caution.") {
                 result_item.info_msg = wxString::Format(_L(description), check_info.fila_name);
-            } else if (description == "%s may fail to load or unload due to the Filament Track Switch. If you wish to continue.") {
+            } else if (description == "%s may fail to load or unload due to the Filament Track Switch. Do you wish to continue?") {
                 result_item.info_msg = wxString::Format(_L(description), check_info.fila_name);
             } else {
                 result_item.info_msg = _L(description);
@@ -305,13 +305,13 @@ void check_filaments(const DevFilaBlacklist::CheckFilamentInfo& check_info, DevF
             L("The rough surface of PLA Glow can accelerate wear on the AMS system, particularly on the internal components of the AMS Lite.");
             L("PLA Glow may wear the AMS first stage feeder. Use an external spool instead.");
             L("CF/GF filaments are hard and brittle, it's easy to break or get stuck in AMS, please use with caution.");
-            L("PPS-CF is brittle and could break in bended PTFE tube above Toolhead.");
-            L("PPA-CF is brittle and could break in bended PTFE tube above Toolhead.");
+            L("PPS-CF is brittle and could break in bent PTFE tube above Toolhead.");
+            L("PPA-CF is brittle and could break in bent PTFE tube above Toolhead.");
             L("Default settings may affect print quality. Adjust as needed for best results.");
             L("%s has a risk of nozzle clogging when using 0.4mm high-flow nozzles. Use with caution.");
             L("%s filaments are hard and brittle and could break in AMS, and there is also a risk of nozzle clogging when using 0.4mm high-flow nozzles. Use with caution.");
             L("%s has a risk of nozzle clogging when using 0.4, 0.6, 0.8mm high-flow nozzles. Use with caution.");
-            L("%s may fail to load or unload due to the Filament Track Switch. If you wish to continue.");
+            L("%s may fail to load or unload due to the Filament Track Switch. Do you wish to continue?");
         }
     }
 }

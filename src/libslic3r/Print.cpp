@@ -1058,7 +1058,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
                     print, *print_object, *instance.model_instance, exclusion_volumes);
                 if (exclusion_collision.has_value()) {
                     const std::string collision_message = !exclusion_collision->collision_volume ?
-                        (boost::format(L("%1% is too close to exclusion area. There may be collisions when printing.")) % instance.model_instance->get_object()->name).str() :
+                        (boost::format(L("%1% is too close to an exclusion area. There may be collisions when printing.")) % instance.model_instance->get_object()->name).str() :
                         is_auto_filament_map_mode(print.get_filament_map_mode()) && print.filament_map_assigns_tools() ?
                             // TRN %1% is the object name.
                             (boost::format(L("%1% intersects collision volumes for every available extruder.")) % instance.model_instance->get_object()->name).str() :
@@ -1771,7 +1771,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         if (const std::optional<BedExclusionCollision> exclusion_collision = colliding_bed_exclusion(
                 print, *inst->print_object, *inst->model_instance, exclusion_volumes); exclusion_collision.has_value()) {
             const std::string message = !exclusion_collision->collision_volume ?
-                (boost::format(L("%1% is too close to exclusion area. There may be collisions when printing.")) % inst->model_instance->get_object()->name).str() :
+                (boost::format(L("%1% is too close to an exclusion area. There may be collisions when printing.")) % inst->model_instance->get_object()->name).str() :
                 is_auto_filament_map_mode(print.get_filament_map_mode()) && print.filament_map_assigns_tools() ?
                     (boost::format(L("%1% intersects collision volumes for every available extruder.")) % inst->model_instance->get_object()->name).str() :
                     (boost::format(L("%1% intersects a collision volume for extruder %2%.")) % inst->model_instance->get_object()->name % (exclusion_collision->extruder_id + 1)).str();
@@ -2944,7 +2944,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         unsigned int total_extruders_count = m_config.nozzle_diameter.size();
         for (const auto& extruder_idx : extruders)
             if ( extruder_idx >= total_extruders_count )
-                return {L("One or more object were assigned an extruder that the printer does not have.")};
+                return {L("One or more objects were assigned an extruder that the printer does not have.")};
 #endif
 
         auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
@@ -6207,11 +6207,9 @@ float Print::object_skirt_offset(const Polygon* hull, const PrintObjectConfig* o
 DynamicConfig PrintStatistics::config() const
 {
     DynamicConfig config;
-    std::string normal_print_time = short_time(this->estimated_normal_print_time);
-    std::string silent_print_time = short_time(this->estimated_silent_print_time);
-    config.set_key_value("print_time", new ConfigOptionString(normal_print_time));
-    config.set_key_value("normal_print_time", new ConfigOptionString(normal_print_time));
-    config.set_key_value("silent_print_time", new ConfigOptionString(silent_print_time));
+    config.set_key_value("print_time",                new ConfigOptionString(this->estimated_normal_print_time));
+    config.set_key_value("normal_print_time",         new ConfigOptionString(this->estimated_normal_print_time));
+    config.set_key_value("silent_print_time",         new ConfigOptionString(this->estimated_silent_print_time));
     config.set_key_value("used_filament",             new ConfigOptionFloat(this->total_used_filament / 1000.));
     config.set_key_value("extruded_volume",           new ConfigOptionFloat(this->total_extruded_volume));
     config.set_key_value("total_cost",                new ConfigOptionFloat(this->total_cost));

@@ -1156,7 +1156,7 @@ std::vector<std::string> create_shape_warnings(const EmbossShape &shape, float s
 
         // This waning is not connected to NSVGshape. It is about union of paths, but Zero index is shown first
         size_t index = 0;
-        add_warning(index, _u8L("Final shape contains self-intersection or multiple points with same coordinate."));
+        add_warning(index, _u8L("Final shape contains self-intersection or multiple points with the same coordinate."));
     }
 
     size_t shape_index = 0;
@@ -1353,7 +1353,7 @@ void GLGizmoSVG::draw_window()
     assert(m_volume_id.valid());
     if (m_volume == nullptr ||
         m_volume_id.invalid()) {
-        ImGui::Text("%s", _u8L("Not valid state please report reproduction steps on GitHub").c_str());
+        ImGui::Text("%s", _u8L("Not valid state, please report reproduction steps on GitHub").c_str());
         return;
     }
 
@@ -1736,7 +1736,7 @@ void GLGizmoSVG::draw_size()
         for (const auto &s : m_volume_shape.shapes_with_ids)
             count_points += Slic3r::count_points(s.expoly);
         // TRN: The placeholder contains a number.
-        m_imgui->tooltip(GUI::format(_L("Scale also changes amount of curve samples (%1%)"), count_points), m_gui_cfg->max_tooltip_width);
+        m_imgui->tooltip(GUI::format(_L("Scale also changes the amount of curve samples (%1%)"), count_points), m_gui_cfg->max_tooltip_width);
     }
 
     bool use_inch = wxGetApp().app_config->get_bool("use_inches");
@@ -1957,7 +1957,7 @@ void GLGizmoSVG::draw_rotation()
     // minus create clockwise roation from CCW
     float angle = m_angle.value_or(0.f);
     float angle_deg = static_cast<float>(-angle * 180 / M_PI);
-    if (m_imgui->slider_float("##angle", &angle_deg, limits.angle.min, limits.angle.max, u8"%.2f °", 1.f, false, _L("Rotate text Clockwise."))){
+    if (m_imgui->slider_float("##angle", &angle_deg, limits.angle.min, limits.angle.max, u8"%.2f °", 1.f, false, _L("Rotate text clockwise."))){
         // convert back to radians and CCW
         double angle_rad = -angle_deg * M_PI / 180.0;
         Geometry::to_range_pi_pi(angle_rad);                
@@ -2076,7 +2076,7 @@ void GLGizmoSVG::draw_model_type()
         m_imgui->tooltip(_u8L("Click to change text into object part."), m_gui_cfg->max_tooltip_width);
     ImGui::SameLine();
 
-    std::string last_solid_part_hint = _u8L("You can't change a type of the last solid part of the object.");
+    std::string last_solid_part_hint = _u8L("You can't change the type of the last solid part of the object.");
     if (ImGui::RadioButton(_u8L_CONTEXT(L_CONTEXT("Cut", "EmbossOperation"), "EmbossOperation").c_str(), type == negative))
         new_type = negative;
     else if (ImGui::IsItemHovered()) {

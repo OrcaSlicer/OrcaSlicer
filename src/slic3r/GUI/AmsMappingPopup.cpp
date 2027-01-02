@@ -909,9 +909,9 @@ AmsMapingPopup::AmsMapingPopup(wxWindow *parent, bool use_in_sync_dialog) :
 
      std::string amp_pt = wxGetApp().preset_bundle->printers.get_edited_preset().get_printer_type(wxGetApp().preset_bundle);
      m_single_tip_text = _L("Please select from the following filaments");
-     m_left_tip_text = wxString::Format(_L("Select filament that installed to the %s"),
+     m_left_tip_text = wxString::Format(_L("Select filament that is installed on the %s"),
          _L(DevPrinterConfigUtil::get_toolhead_display_name(amp_pt, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)));
-     m_right_tip_text = wxString::Format(_L("Select filament that installed to the %s"),
+     m_right_tip_text = wxString::Format(_L("Select filament that is installed on the %s"),
          _L(DevPrinterConfigUtil::get_toolhead_display_name(amp_pt, MAIN_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)));
 
      m_left_tips = new Label(m_left_first_text_panel);
@@ -1528,11 +1528,11 @@ void MappingItem::set_data(const wxString &tag_name, wxColour colour, wxString n
             if (!m_name.IsEmpty() && (m_name != "-")) {
                 wxString msg;
                 if (is_external_spool) {
-                    msg = wxString::Format(_L("Tips: the filament type(%s) does not match with the filament type(%s) in the slicing file. "
+                    msg = wxString::Format(_L("Tips: the filament type (%s) does not match with the filament type (%s) in the slicing file. "
                                               "If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."),
                                                m_name, tag_name, tag_name, m_name);
                 } else {
-                    msg = wxString::Format(_L("Cannot select: the filament type(%s) does not match with the filament type(%s) in the slicing file. "
+                    msg = wxString::Format(_L("Cannot select: the filament type (%s) does not match with the filament type (%s) in the slicing file. "
                                               "If you want to use this slot, you can install %s instead of %s and change slot information on the 'Device' page."),
                                                m_name, tag_name, tag_name, m_name);
                 }
@@ -1735,7 +1735,7 @@ AmsHumidityTipPopup::AmsHumidityTipPopup(wxWindow* parent)
     curr_humidity_img = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("hum_level1_light", this, 132), wxDefaultPosition, wxSize(FromDIP(132), FromDIP(132)), 0);
 
     // Orca: kept the grammatically-corrected desiccant note (existing translation)
-    m_staticText_note = new Label(this, _L("Please change the desiccant when it is too wet. The indicator may not represent accurately in following cases: when the lid is open or the desiccant pack is changed. It takes a few hours to absorb the moisture, and low temperatures also slow down the process."));
+    m_staticText_note = new Label(this, _L("Please change the desiccant when it is too wet. The indicator may not be accurate in the following cases: when the lid is open or the desiccant pack is changed. It takes a few hours to absorb the moisture, and low temperatures also slow down the process."));
     m_staticText_note->SetMinSize(wxSize(FromDIP(680), -1));
     m_staticText_note->SetMaxSize(wxSize(FromDIP(680), -1));
     m_staticText_note->Wrap(FromDIP(680));
@@ -1965,7 +1965,7 @@ AmsIntroducePopup::AmsIntroducePopup(wxWindow* parent)
 
     wxBoxSizer* bSizer4 = new wxBoxSizer(wxVERTICAL);
 
-    m_staticText_top = new Label(this, _L("Do not Enable AMS"));
+    m_staticText_top = new Label(this, _L("Do not enable AMS"));
     m_staticText_top->SetFont(::Label::Head_13);
     // m_staticText_top->SetForegroundColour(wxColour("#323A3D"));
     m_staticText_top->Wrap(-1);
@@ -2012,7 +2012,7 @@ void AmsIntroducePopup::set_mode(bool enable_ams)
         m_img_disable_ams->Hide();
     }
     else {
-        m_staticText_top->SetLabelText(_L("Do not Enable AMS"));
+        m_staticText_top->SetLabelText(_L("Do not enable AMS"));
         m_staticText_bottom->SetLabelText(_L("Print with filament on external spool")); // Orca: kept string (existing translation)
         m_staticText_bottom->SetMinSize(wxSize(FromDIP(180), -1));
         m_staticText_bottom->Wrap(FromDIP(180));
@@ -2183,7 +2183,7 @@ void AmsReplaceMaterialDialog::create()
     m_nozzle_btn_panel->Hide();
     m_nozzle_btn_panel->Connect(wxCUSTOMEVT_SWITCH_POS, wxCommandEventHandler(AmsReplaceMaterialDialog::on_nozzle_selected), NULL, this);
 
-    label_txt = new Label(this, _L("When the current material run out, the printer will continue to print in the following order."));
+    label_txt = new Label(this, _L("When the current material runs out, the printer will continue to print in the following order."));
     label_txt->SetFont(Label::Body_13);
     label_txt->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#323A3C")));
     label_txt->SetMinSize(wxSize(FromDIP(380), -1));

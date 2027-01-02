@@ -769,6 +769,32 @@ class TestCheck(TreeCase):
         errors, out = self.machine_models()
         self.assertEqual(errors, 0, out)
 
+    def test_a_bbl_model_may_hide_only_the_allowed_plates(self):
+        for model, plates, errors in (
+                ("Bambu Lab A1 mini", "Engineering Plate", 0),
+                ("Bambu Lab A1 mini", "Cool Plate;Engineering Plate", 1),
+                ("Bambu Lab H2C", "Cool Plate;Smooth PEI Plate / High Temp Plate", 1),
+                ("Bambu Lab H2C", "", 0)):
+            with self.subTest(model=model, plates=plates):
+                self.t.write("BBL", "machine/model.json", {
+                    "type": "machine_model", "name": model, "not_support_bed_type": plates})
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(apt.check_bbl_unsupported_bed_types(self.t.profiles), errors)
+                self.assertEqual("must not list Cool Plate" in buf.getvalue(), errors == 1)
+
+    def test_another_vendor_may_hide_any_plate(self):
+        self.t.write("V", "machine/model.json", {
+            "type": "machine_model", "name": "M", "not_support_bed_type": "Cool Plate"})
+        self.assertEqual(apt.check_bbl_unsupported_bed_types(self.t.profiles), 0)
+
+    def test_check_reports_a_hidden_bbl_plate(self):
+        self.t.write("BBL", "machine/model.json", {
+            "type": "machine_model", "name": "M", "not_support_bed_type": "Cool Plate"})
+        rc, out = self.run_command("check", "--vendor", "BBL")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("not_support_bed_type must not list Cool Plate", out)
+
     def coverage(self, vendor="V"):
         """The index-coverage check for one bundle: (errors, gaps, output)."""
         buf = io.StringIO()

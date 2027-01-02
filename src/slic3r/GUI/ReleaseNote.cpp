@@ -161,7 +161,7 @@ void ReleaseNoteDialog::on_dpi_changed(const wxRect &suggested_rect)
 
 void ReleaseNoteDialog::update_release_note(wxString release_note, std::string version)
 {
-    m_text_up_info->SetLabel(wxString::Format(_L("version %s update information:"), version));
+    m_text_up_info->SetLabel(wxString::Format(_L("Version %s update information:"), version));
     wxBoxSizer * sizer_text_release_note = new wxBoxSizer(wxVERTICAL);
     auto        m_staticText_release_note = new ::Label(m_vebview_release_note, release_note, LB_AUTO_WRAP);
     m_staticText_release_note->SetMinSize(wxSize(FromDIP(530), -1));
@@ -1668,7 +1668,7 @@ InputIpAddressDialog::InputIpAddressDialog(wxWindow *parent)
     m_tip4->SetMaxSize(wxSize(FromDIP(355), -1));
 
     // ORCA standardized HyperLink
-    m_trouble_shoot = new HyperLink(this, _L("How to trouble shooting"));
+    m_trouble_shoot = new HyperLink(this, _L("How to troubleshoot"));
 
     m_img_help = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("input_access_code_x1_en", this, 198), wxDefaultPosition, wxSize(FromDIP(355), -1), 0);
 
@@ -2251,7 +2251,7 @@ void InputIpAddressDialog::on_check_ip_address_failed(wxCommandEvent& evt)
     }
     else {
         if (m_need_input_sn) {
-            update_test_msg(_L("Connection failed! If your IP and Access Code is correct, please move to step 3 for troubleshooting network issues"), false);
+            update_test_msg(_L("Connection failed! If your IP and Access Code are correct, please move to step 3 for troubleshooting network issues"), false);
         }
         else {
             update_test_msg(_L("Connection failed! Please refer to the wiki page."), false);

@@ -2438,7 +2438,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     }
     if (!optional_printer_model && !optional_target_model && machine_print_name != target_model_id) {
         MessageDialog dlg(this->plater, _L("The currently selected machine preset is inconsistent with the connected printer type.\n"
-                                            "Are you sure to continue syncing?"), _L("Sync printer information"), wxICON_WARNING | wxYES | wxNO);
+                                            "Are you sure you want to continue syncing?"), _L("Sync printer information"), wxICON_WARNING | wxYES | wxNO);
         if (dlg.ShowModal() == wxID_NO) {
             return false;
         }
@@ -2504,7 +2504,7 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         if (obj->is_nozzle_flow_type_supported()) {
             if (obj->GetExtderSystem()->GetNozzleFlowType(index) == NozzleFlowType::NONE_FLOWTYPE) {
                 MessageDialog dlg(this->plater, _L("There are unset nozzle types. Please set the nozzle types of all extruders before synchronizing."),
-                                  _L("Sync extruder infomation"), wxICON_WARNING | wxOK);
+                                  _L("Sync extruder information"), wxICON_WARNING | wxOK);
                 dlg.ShowModal();
                 continue;
             }
@@ -3187,7 +3187,7 @@ Sidebar::Sidebar(Plater *parent)
         p->combo_printer_bed->GetDropDown().SetUseContentWidth(true);
         p->combo_printer_bed->SetMinSize(FromDIP(wxSize(18,-1))); // ORCA show only arrow
         p->combo_printer_bed->SetMaxSize(FromDIP(wxSize(18,-1))); // ORCA show only arrow
-        reset_bed_type_combox_choices(true);
+        reset_bed_type_combox_choices();
 
         p->combo_printer_bed->Bind(wxEVT_COMBOBOX, [this](auto &e) {
             auto image_path        = get_cur_select_bed_image();
@@ -3970,6 +3970,8 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
         // Orca: don't update bed type if loading project
         if (!p->plater->is_loading_project()) {
             bool has_changed = reset_bed_type_combox_choices();
+            if (has_changed)
+                p->plater->get_partplate_list().check_all_plate_local_bed_type(m_cur_combox_bed_types);
             bool flag         = m_begin_sync_printer_status && !has_changed;
             if (!(flag)) {
                 auto str_bed_type = wxGetApp().app_config->get_printer_setting(wxGetApp().preset_bundle->printers.get_selected_preset_name(),
@@ -3991,6 +3993,7 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
         }
     } else {
         // m_bed_type_list->SelectAndNotify(btPEI - 1);
+        reset_bed_type_combox_choices();
         BedType bed_type = preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle);
         set_bed_type_accord_combox(bed_type);
         p->combo_printer_bed->Disable();
@@ -4306,16 +4309,16 @@ std::string Sidebar::get_cur_select_bed_image()
 }
 
 void Sidebar::set_bed_type_accord_combox(BedType bed_type) {
-    for (size_t i = 0; i < m_cur_combox_bed_types.size(); i++) {
-        if (m_cur_combox_bed_types[i] == bed_type) {
-            p->combo_printer_bed->SelectAndNotify(i);
-            return;
-        }
+    const auto &offered = m_cur_combox_bed_types;
+    auto        it      = std::find(offered.begin(), offered.end(), bed_type);
+    if (it == offered.end()) {
+        PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+        it = std::find(offered.begin(), offered.end(), preset_bundle.printers.get_edited_preset().get_default_bed_type(&preset_bundle));
     }
-    p->combo_printer_bed->SelectAndNotify(0);
+    p->combo_printer_bed->SelectAndNotify(it == offered.end() ? 0 : int(it - offered.begin()));
 }
 
-bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
+bool Sidebar::reset_bed_type_combox_choices()
 {
     if (!p->combo_printer_bed) {
         return false;
@@ -4327,31 +4330,29 @@ bool Sidebar::reset_bed_type_combox_choices(bool is_sidebar_init)
             m_cur_image_bed_type = pm->image_bed_type;
         }
     }
-    if (m_last_combo_bedtype_count != 0 && pm) {
-        auto cur_count = (int) BedType::btCount - 1 - pm->not_support_bed_types.size();
-        if (cur_count == m_last_combo_bedtype_count) {//no change
-            return false;
-        }
-    }
+    if (!pm)
+        m_cur_image_bed_type = "";
     // ORCA: the order of the bed temperatures in the filament settings; the enum order is kept for saved configs
     static const BedType bed_types_in_display_order[] = {btSuperTack, btPC, btPCT, btEP, btPEI, btPTE};
     static_assert(std::size(bed_types_in_display_order) == btCount - 1);
+    PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
+    const bool selectable = preset_bundle.is_bbl_vendor() ||
+                            preset_bundle.printers.get_edited_preset().config.opt_bool("support_multi_bed_types");
+    // A model added to a sliced file is sliced for the selected printer.
+    const bool sliced_file = (p->plater->only_gcode_mode() || p->plater->is_gcode_3mf()) && p->plater->model().objects.empty();
+    std::vector<BedType> bed_types;
+    // ORCA: a sliced file and a printer without a plate selector can use a bed type that the printer's model leaves out
+    for (BedType bed_type : bed_types_in_display_order)
+        if (!pm || !selectable || sliced_file || pm->supports_bed_type(bed_type))
+            bed_types.push_back(bed_type);
+    if (bed_types == m_cur_combox_bed_types)
+        return false;
+
+    m_cur_combox_bed_types = std::move(bed_types);
     const ConfigOptionDef *bed_type_def = print_config_def.get("curr_bed_type");
     p->combo_printer_bed->Clear();
-    m_cur_combox_bed_types.clear();
-    if (!pm)
-        m_cur_image_bed_type = "";
-    for (BedType bed_type : bed_types_in_display_order) {
-        const std::string& label = bed_type_def->enum_labels[bed_type - 1];
-        if (pm && std::find(pm->not_support_bed_types.begin(), pm->not_support_bed_types.end(), label) != pm->not_support_bed_types.end())
-            continue;
-        m_cur_combox_bed_types.emplace_back(bed_type);
-        p->combo_printer_bed->AppendString(_L(label));
-    }
-    m_last_combo_bedtype_count = p->combo_printer_bed->GetCount();
-    if (!is_sidebar_init) {
-        p->plater->get_partplate_list().check_all_plate_local_bed_type(m_cur_combox_bed_types);
-    }
+    for (BedType bed_type : m_cur_combox_bed_types)
+        p->combo_printer_bed->AppendString(_L(bed_type_def->enum_labels[bed_type - 1]));
     return true;
 }
 
@@ -6171,7 +6172,7 @@ bool Sidebar::is_new_project_in_gcode3mf()
     // A .gcode previewed with its own settings shows them here too, and is closed the same way.
     if (p->plater->using_exported_file() || p->plater->gcode_settings_loaded()) {
         auto          filename = p->plater->get_preview_only_filename();
-        auto          text     = wxString::Format(_L("After completing your operation, %s project will be closed and create a new project."), filename);
+        auto          text     = wxString::Format(_L("After completing your operation, %s project will be closed and a new project will be created."), filename);
         MessageDialog dlg(wxGetApp().plater(), text, _L("Warning"),
                           wxOK | wxICON_WARNING);
         dlg.ShowModal();
@@ -6612,7 +6613,7 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     choice.every_slot_changed = dlg_res == wxID_YES;
     choice.unknowns_found     = [this](const wxString &detail) {
         MessageDialog dlg(this,
-            _L("There are some unknown or incompatible filaments mapped to generic preset.\nPlease update Orca Slicer or restart "
+            _L("There are some unknown or incompatible filaments mapped to a generic preset.\nPlease update Orca Slicer or restart "
                "Orca Slicer to check if there is an update to system presets.") + detail,
             _L("Sync filaments with AMS"), wxOK);
         dlg.ShowModal();
@@ -9910,7 +9911,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                                                  _sparse_infill_pattern == ipLockedZag;
                         if (!is_safe_to_rotate) {
                             wxString msg_text = _(
-                                L("This project was created with an OrcaSlicer 2.3.1-alpha and uses "
+                                L("This project was created with OrcaSlicer 2.3.1-alpha and uses "
                                   "infill rotation template settings that may not work properly with your current infill pattern. "
                                   "This could result in weak support or print quality issues."));
                             msg_text += "\n\n" +
@@ -9944,7 +9945,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             else {
                                 //if the minor version is not matched
                                 if (file_version.min() != app_version.min()) {
-                                    wxString text  = wxString::Format(_L("The 3MF file version %s is newer than %s's version %s, we suggest to upgrade your software."),
+                                    wxString text  = wxString::Format(_L("The 3MF file version %s is newer than %s's version %s, we suggest upgrading your software."),
                                                      file_version.to_string_sf(), std::string(SLIC3R_APP_FULL_NAME), app_version.to_string_sf());
                                     text += "\n";
                                     log_and_show_3mf_info(text, newer_3mf_title);
@@ -10440,7 +10441,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             } else if (!isUtf8StepFile) {
                                 const auto no_warn = wxGetApp().app_config->get_bool("step_not_utf8_no_warn");
                                 if (!no_warn) {
-                                    MessageDialog dlg(nullptr, _L("Component name(s) inside STEP file not in UTF-8 format!") + "\n\n" + _L("Because of unsupported text encoding, garbage characters may appear!"),
+                                    MessageDialog dlg(nullptr, _L("Component name(s) inside STEP file are not in UTF-8 format!") + "\n\n" + _L("Because of unsupported text encoding, garbage characters may appear!"),
                                                       wxString(SLIC3R_APP_FULL_NAME " - ") + _L("Attention!"), wxOK | wxICON_INFORMATION);
                                     dlg.show_dsa_button(_L("Remember my choice."));
                                     dlg.ShowModal();
@@ -12926,7 +12927,7 @@ void Plater::priv::replace_all_with_stl()
 
     fs::path out_path = dialog.GetPath().ToUTF8().data();
     if (out_path.empty()) {
-        MessageDialog dlg(q, _L("Directory for the replace wasn't selected"), _L("Error during replacement"), wxOK | wxOK_DEFAULT | wxICON_WARNING);
+        MessageDialog dlg(q, _L("Directory for the replacement wasn't selected"), _L("Error during replacement"), wxOK | wxOK_DEFAULT | wxICON_WARNING);
         dlg.ShowModal();
         return;
     }
@@ -15854,7 +15855,7 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
                 SyncInfoDialog(wxWindow *parent)
                     : MessageDialog(parent,
                                     _L("The nozzle type and AMS quantity information has not been synced from the connected printer.\n"
-                                       "After syncing, software can optimize printing time and filament usage when slicing.\n"
+                                       "After syncing, the software can optimize printing time and filament usage when slicing.\n"
                                        "Would you like to sync now?"),
                                     _L("Warning"), 0)
                 {
@@ -16792,10 +16793,13 @@ void Plater::render_project_state_debug_window() const { p->render_project_state
 
 void Plater::normalize_bed_types(bool multi_bed_changed)
 {
-    if (only_gcode_mode() || is_gcode_3mf())
-        return;
-
     auto &preset_bundle = *wxGetApp().preset_bundle;
+    if (only_gcode_mode() || is_gcode_3mf()) {
+        sidebar().reset_bed_type_combox_choices();
+        sidebar().set_bed_type_accord_combox(preset_bundle.project_config.opt_enum<BedType>("curr_bed_type"));
+        return;
+    }
+
     // Keep FFF plate settings intact while an SLA printer is selected.
     if (preset_bundle.printers.get_edited_preset().printer_technology() != ptFFF)
         return;
@@ -16813,6 +16817,16 @@ void Plater::normalize_bed_types(bool multi_bed_changed)
         show_info(this,
                   _L("The selected printer does not support multiple bed types.\nBed type overrides were reset to the global bed type."),
                   _L("Plate bed types reset"));
+    }
+
+    if (supports_multiple_bed_types) {
+        // The sidebar still lists the previous printer's bed types after a project load.
+        sidebar().reset_bed_type_combox_choices();
+        if (!p->partplate_list.check_all_plate_local_bed_type(sidebar().get_cur_combox_bed_types())) {
+            set_plater_dirty(true);
+            wxGetApp().obj_list()->update_and_show_object_settings_item();
+        }
+        sidebar().set_bed_type_accord_combox(preset_bundle.project_config.opt_enum<BedType>("curr_bed_type"));
     }
 
     // Refresh the controls after a capability change, even when no override was reset.
@@ -17192,8 +17206,11 @@ int Plater::new_project(Ops::Prompts prompts, bool silent, const wxString& proje
         return result;
     };
     int result;
-    if (prompts == Ops::Prompts::Ask && (result = close_with_confirm(check)) == wxID_CANCEL)
+    const bool sliced_file = m_exported_file;
+    if (prompts == Ops::Prompts::Ask && (result = close_with_confirm(check)) == wxID_CANCEL) {
+        m_exported_file = sliced_file;
         return wxID_CANCEL;
+    }
 
     // Only once the question has let the current project go: Cancel keeps them, and Save writes them to its file.
     model().calib_pa_pattern.reset(nullptr);
@@ -17653,7 +17670,7 @@ void Plater::import_model_id(wxString download_info)
                     }
 
                     if (size_limit) {
-                        msg = _L("Download failed; File size exception.");
+                        msg = _L("Download failed; file size exception.");
                     }
                     else {
                         msg = wxString::Format(_L("Project downloaded %d%%"), percent);
@@ -18131,7 +18148,7 @@ void Plater::load_gcode(const wxString& filename)
     if (bed_type != BedType::btCount) {
         DynamicPrintConfig &proj_config = wxGetApp().preset_bundle->project_config;
         proj_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
-        on_bed_type_change(bed_type);
+        normalize_bed_types(false);
     }
 
     current_print.apply(this->model(), wxGetApp().preset_bundle->full_config());
@@ -18178,7 +18195,7 @@ void Plater::load_gcode(const wxString& filename)
     if (p->preview->get_canvas3d()->get_gcode_layers_zs().empty()) {
         unload_file_settings();
         MessageDialog(this, format_wxstr(_L("The selected file:\n%1%\ndoes not contain valid G-code."), filename),
-            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("An Error has occurred while loading the G-code file."), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
+            wxString(GCODEVIEWER_APP_NAME) + " - " + _L("An error has occurred while loading the G-code file."), wxCLOSE | wxICON_WARNING | wxCENTRE).ShowModal();
         set_project_filename(_L(DEFAULT_PROJECT_NAME));
     } else {
         set_project_filename(filename);
@@ -18297,9 +18314,10 @@ std::vector<size_t> Plater::load_files(const std::vector<fs::path>& input_files,
         };
     else
         reset_load_state();
+    const bool sliced_file = only_gcode_mode() || is_gcode_3mf();
     bool config_loaded = false;
     std::vector<size_t> result = p->load_files(input_files, strategy, ask_multi, published_out, &config_loaded, publish);
-    if (config_loaded && !is_loading_project())
+    if ((config_loaded || sliced_file) && !is_loading_project())
         normalize_bed_types(false);
     return result;
 }
@@ -20047,7 +20065,7 @@ TriangleMesh Plater::combine_mesh_fff(const ModelObject& mo, int instance_id, st
             {csg::BooleanFailReason::OK, "OK"},
             {csg::BooleanFailReason::MeshEmpty, Slic3r::format( _u8L("Reason: part \"%1%\" is empty."), name)},
             {csg::BooleanFailReason::NotBoundAVolume, Slic3r::format(_u8L("Reason: part \"%1%\" does not bound a volume."), name)},
-            {csg::BooleanFailReason::SelfIntersect, Slic3r::format(_u8L("Reason: part \"%1%\" has self intersection."), name)},
+            {csg::BooleanFailReason::SelfIntersect, Slic3r::format(_u8L("Reason: part \"%1%\" has a self intersection."), name)},
             {csg::BooleanFailReason::NoIntersection, Slic3r::format(_u8L("Reason: \"%1%\" and another part have no intersection."), name)} };
         fail_msg += " " + fail_reasons[std::get<0>(fail_reason_name)];
     }
@@ -24127,7 +24145,7 @@ void Plater::post_process_string_object_exception(StringObjectException &err)
                     err.string = format(_L("Plate %1%: filament %2% (%3%) has a bed temperature of 0 on the %4%. Filament presets use 0 for plates that do not suit the filament; if you did not set it on purpose, choose another plate."),
                                  err.params[0], err.params[2], filament_name, plate_name);
                 } else
-                    err.string = format(_L("Plate %d: %s is not suggested for use printing filament %s (%s). If you still want to do this print job, please set this filament\'s bed temperature to a number that is not zero."),
+                    err.string = format(_L("Plate %d: %s is not suggested for use when printing filament %s (%s). If you still want to do this print job, please set this filament\'s bed temperature to a number that is not zero."),
                                  err.params[0], err.params[1], err.params[2], filament_name);
                 err.string += "\n";
             }

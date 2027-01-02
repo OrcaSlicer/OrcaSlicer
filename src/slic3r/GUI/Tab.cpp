@@ -2678,7 +2678,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
                             [](int v) { return v > 1 && v != ConfigOptionIntsNullable::nil_value(); });
             if (has_multiple_nozzle) {
                 MessageDialog dlg(wxGetApp().plater(),
-                    _L("Prime tower is required for nozzle changing. There may be flaws on the model without prime tower. Are you sure you want to disable prime tower?"),
+                    _L("Prime tower is required for nozzle changing. There may be flaws on the model without a prime tower. Are you sure you want to disable the prime tower?"),
                     _L("Warning"), wxICON_WARNING | wxYES | wxNO);
                 if (dlg.ShowModal() == wxID_NO) {
                     DynamicPrintConfig new_conf = *m_config;
@@ -2702,7 +2702,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
             }
             if (enable_wrapping && !set_enable_prime_tower) {
                 MessageDialog dlg(wxGetApp().plater(),
-                        _L("A prime tower is required for clumping detection. There may be flaws on the model without prime tower. Are you sure you want to disable prime tower?"),
+                        _L("A prime tower is required for clumping detection. There may be flaws on the model without a prime tower. Are you sure you want to disable the prime tower?"),
                         _L("Warning"), wxICON_WARNING | wxYES | wxNO);
                 if (dlg.ShowModal() == wxID_NO) {
                     DynamicPrintConfig new_conf = *m_config;
@@ -2740,7 +2740,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         bool wipe_tower_enabled = m_config->option<ConfigOptionBool>("enable_prime_tower")->value;
         if (boost::any_cast<bool>(value) && !wipe_tower_enabled) {
             MessageDialog dlg(wxGetApp().plater(),
-                              _L("A prime tower is required for clumping detection. There may be flaws on the model without prime tower. Do you still want to enable clumping detection?"),
+                              _L("A prime tower is required for clumping detection. There may be flaws on the model without a prime tower. Do you still want to enable clumping detection?"),
                               _L("Warning"), wxICON_WARNING | wxYES | wxNO);
             if (dlg.ShowModal() == wxID_NO) {
                 DynamicPrintConfig new_conf = *m_config;
@@ -2785,7 +2785,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 
         bool wipe_tower_enabled = m_config->option<ConfigOptionBool>("enable_prime_tower")->value;
         if (!wipe_tower_enabled && boost::any_cast<int>(value) == (int)TimelapseType::tlSmooth) {
-            MessageDialog dlg(wxGetApp().plater(), _L("A prime tower is required for smooth timelapse mode. There may be flaws on the model without prime tower. Do you want to enable the prime tower\?"),
+            MessageDialog dlg(wxGetApp().plater(), _L("A prime tower is required for smooth timelapse mode. There may be flaws on the model without a prime tower. Do you want to enable the prime tower\?"),
                               _L("Warning"), wxICON_WARNING | wxYES | wxNO);
             if (dlg.ShowModal() == wxID_YES) {
                 DynamicPrintConfig new_conf = *m_config;
@@ -2837,7 +2837,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         int interface_filament_id = m_config->opt_int("support_interface_filament") - 1;
         if (is_support_filament(filament_id, false) && !is_soluble_filament(filament_id) && !has_filaments({"TPU", "TPU-AMS"})) {
             wxString           msg_text = _L("Non-soluble support materials are not recommended for support base.\n"
-                                                       "Are you sure to use them for support base?\n");
+                                                       "Are you sure you want to use them for support base?\n");
             MessageDialog      dialog(wxGetApp().plater(), msg_text, "", wxICON_WARNING | wxYES | wxNO);
             DynamicPrintConfig new_conf = *m_config;
             if (dialog.ShowModal() == wxID_NO) {
@@ -3058,7 +3058,7 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
 void Tab::show_timelapse_warning_dialog() {
     if (!m_is_timelapse_wipe_tower_already_prompted) {
         wxString      msg_text = _(L("When recording timelapse without toolhead, it is recommended to add a \"Timelapse Wipe Tower\" "
-                                "by right-click the empty position of build plate and choose \"Add Primitive\"->\"Timelapse Wipe Tower\"."));
+                                "by right-clicking the empty position of the build plate and choose \"Add Primitive\"->\"Timelapse Wipe Tower\"."));
         msg_text += "\n";
         MessageDialog dialog(nullptr, msg_text, "", wxICON_WARNING | wxOK);
         dialog.ShowModal();
@@ -4081,6 +4081,24 @@ void TabPrint::update_description_lines()
 
 }
 
+// Limits the list, and the field's own copy of the definition that Choice reads the selection through, to these options.
+static void set_choice_options(Choice& choice, const std::vector<int>& indices)
+{
+    const ConfigOptionDef* def   = print_config_def.get(choice.m_opt_id);
+    auto&                  opt   = const_cast<ConfigOptionDef&>(choice.m_opt);
+    auto*                  cb    = dynamic_cast<ComboBox*>(choice.window);
+    const wxString         value = cb->GetValue();
+    opt.enum_values.clear();
+    opt.enum_labels.clear();
+    cb->Clear();
+    for (int i : indices) {
+        opt.enum_values.push_back(def->enum_values[i]);
+        opt.enum_labels.push_back(def->enum_labels[i]);
+        cb->Append(_(def->enum_labels[i]));
+    }
+    cb->SetValue(value);
+}
+
 void TabPrint::toggle_options()
 {
     if (!m_active_page) return;
@@ -4096,27 +4114,20 @@ void TabPrint::toggle_options()
         const auto &printer_config = m_preset_bundle->printers.get_edited_preset().config;
         toggle_option("curr_bed_type", m_preset_bundle->is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types"), -1,
             _L("The selected printer does not support multiple bed types."));
+        if (auto choice = dynamic_cast<Choice*>(m_active_page->get_field("curr_bed_type"))) {
+            std::vector<int> offered;
+            for (BedType bed_type : wxGetApp().sidebar().get_cur_combox_bed_types())
+                offered.push_back(int(bed_type) - 1);
+            set_choice_options(*choice, offered);
+        }
     }
 
     Field *field = m_active_page->get_field("support_style");
     auto   support_type = m_config->opt_enum<SupportType>("support_type");
     if (auto choice = dynamic_cast<Choice*>(field)) {
-        auto def = print_config_def.get("support_style");
         std::vector<int> enum_set_normal = {smsDefault, smsGrid, smsSnug };
         std::vector<int> enum_set_tree   = { smsDefault, smsTreeSlim, smsTreeStrong, smsTreeHybrid, smsTreeOrganic };
-        auto &           set             = is_tree(support_type) ? enum_set_tree : enum_set_normal;
-        auto &           opt             = const_cast<ConfigOptionDef &>(field->m_opt);
-        auto             cb              = dynamic_cast<ComboBox *>(choice->window);
-        auto             n               = cb->GetValue();
-        opt.enum_values.clear();
-        opt.enum_labels.clear();
-        cb->Clear();
-        for (auto i : set) {
-            opt.enum_values.push_back(def->enum_values[i]);
-            opt.enum_labels.push_back(def->enum_labels[i]);
-            cb->Append(_(def->enum_labels[i]));
-        }
-        cb->SetValue(n);
+        set_choice_options(*choice, is_tree(support_type) ? enum_set_tree : enum_set_normal);
     }
 
     // "Leading edge only" describes where a part meets a moving belt, so it is offered only
@@ -4158,22 +4169,9 @@ void TabPrint::toggle_options()
     // BBL printers do not support cone wipe tower
     field = m_active_page->get_field("wipe_tower_wall_type");
     if (auto choice = dynamic_cast<Choice*>(field)) {
-        auto def = print_config_def.get("wipe_tower_wall_type");
         std::vector<int> enum_set_bbl      = {wtwRectangle, wtwRib};
         std::vector<int> enum_set_none_bbl = {wtwRectangle, wtwCone, wtwRib};
-        auto&            set               = m_config_manipulation.get_is_BBL_Printer() ? enum_set_bbl : enum_set_none_bbl;
-        auto&            opt               = const_cast<ConfigOptionDef&>(field->m_opt);
-        auto             cb                = dynamic_cast<ComboBox*>(choice->window);
-        auto             n                 = cb->GetValue();
-        opt.enum_values.clear();
-        opt.enum_labels.clear();
-        cb->Clear();
-        for (auto i : set) {
-            opt.enum_values.push_back(def->enum_values[i]);
-            opt.enum_labels.push_back(def->enum_labels[i]);
-            cb->Append(_(def->enum_labels[i]));
-        }
-        cb->SetValue(n);
+        set_choice_options(*choice, m_config_manipulation.get_is_BBL_Printer() ? enum_set_bbl : enum_set_none_bbl);
     }
 }
 
@@ -4927,8 +4925,8 @@ bool Tab::validate_custom_gcode(const wxString& title, const std::string& gcode)
         for (const std::string& keyword : tags)
             lines += ";" + keyword + "\n";
         wxString reports = format_wxstr(
-            _L_PLURAL("Following line %s contains reserved keywords.\nPlease remove it, or G-code visualization and print time estimation will be broken.",
-                      "Following lines %s contain reserved keywords.\nPlease remove them, or G-code visualization and print time estimation will be broken.",
+            _L_PLURAL("The following line %s contains reserved keywords.\nPlease remove it, or G-code visualization and print time estimation will be broken.",
+                      "The following lines %s contain reserved keywords.\nPlease remove them, or G-code visualization and print time estimation will be broken.",
                       tags.size()),
             lines);
         //wxMessageDialog dialog(wxGetApp().mainframe, reports, _L("Found reserved keywords in") + " " + _(title), wxICON_WARNING | wxOK);
@@ -6657,7 +6655,7 @@ if (is_marlin_flavor)
                                     const wxString msg_text = _(
                                         L("Single Extruder Multi Material is selected, "
                                           "and all extruders must have the same diameter.\n"
-                                          "Do you want to change the diameter for all extruders to first extruder nozzle diameter value?"));
+                                          "Do you want to change the diameter for all extruders to the first extruder nozzle diameter value?"));
                                     MessageDialog dialog(parent(), msg_text, _(L("Nozzle diameter")), wxICON_WARNING | wxYES_NO);
 
                                     DynamicPrintConfig new_conf = *m_config;
@@ -7564,7 +7562,7 @@ void TabPrinter::toggle_options()
         if (use_firmware_retraction && wipe && retract_before_wipe < 100.0) {
             //wxMessageDialog dialog(parent(),
             MessageDialog dialog(parent(),
-                _(L("The Retract before wipe option could be only 100% when using the Firmware Retraction mode.\n"
+                _(L("The Retract before wipe option can only be 100% when using the Firmware Retraction mode.\n"
                     "\nShall I set it to 100% in order to enable Firmware Retraction?")),
                 _(L("Firmware Retraction")), wxICON_WARNING | wxYES | wxNO);
 
@@ -9173,7 +9171,7 @@ void Tab::delete_preset(Ops::Prompts prompts)
     }
 
     if (is_base_preset && (current_preset.type == Preset::Type::TYPE_FILAMENT)) {
-        msg += from_u8(_u8L("Are you sure to delete the selected preset?\nIf the preset corresponds to a filament currently in use on your printer, please reset the filament information for that slot."));
+        msg += from_u8(_u8L("Are you sure you want to delete the selected preset?\nIf the preset corresponds to a filament currently in use on your printer, please reset the filament information for that slot."));
     } else {
         msg += _L("Are you sure you want to delete the selected preset?");
     }
@@ -10241,7 +10239,7 @@ void Tab::sync_excluder()
     wxString title = wxString::Format(_L("Modify parameters of %s"), to_names);
     wxString header;
     if (toolheads)
-        header = wxString::Format(_L("Do you want to modify the following parameters of the %s to that of the %s?"), to_names, from_name);
+        header = wxString::Format(_L("Do you want to modify the following parameters of the %s to those of the %s?"), to_names, from_name);
     else
         // TRN %1% is the extruder (or nozzle variant) the values are copied from, %2% the list of those they are copied to, as the switch names them, e.g. "T2 HF, T3 HF".
         header = format_wxstr(_L("Do you want to copy the following parameters of %1% to %2%?"), from_name, to_names);

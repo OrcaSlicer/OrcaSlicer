@@ -280,7 +280,7 @@ static bool check_if_three_edges_are_ccw(const CGAL::Orientation first_to_second
         // The first two edges are collinear, so the third edge must be on the right side on the first of them.
         return first_to_third() == CGAL::Orientation::RIGHT_TURN;
     } else if (first_to_second == CGAL::Orientation::LEFT_TURN) {
-        // CCW oriented angle between vectors (common_pt, pt1) and (common_pt, pt2) is bellow PI.
+        // CCW oriented angle between vectors (common_pt, pt1) and (common_pt, pt2) is below PI.
         // So we need to check if test_pt isn't between them.
         return second_to_third != CGAL::Orientation::RIGHT_TURN || first_to_third() != CGAL::Orientation::LEFT_TURN;
     } else {

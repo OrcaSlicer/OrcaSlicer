@@ -410,7 +410,7 @@ void FilamentGroupPopup::MakeSmartFilamentSection(wxSizer *top_sizer, int horizo
     m_smart_filament_panel->SetBorderColor(wxColour("#CECECE"));
     m_smart_filament_panel->SetBackgroundColor(StateColor(std::pair<wxColour, int>(wxColour("#F8F8F8"), StateColor::Normal)));
 
-    auto *label = new Label(m_smart_filament_panel, _L("Enable smart filament assign: Assign one filament to multiple nozzles to maximize savings"));
+    auto *label = new Label(m_smart_filament_panel, _L("Enable smart filament assignment: Assign one filament to multiple nozzles to maximize savings"));
     label->SetFont(Label::Body_12);
     label->SetForegroundColour(GreyColor);
     label->SetBackgroundColour(wxColour("#F8F8F8"));
