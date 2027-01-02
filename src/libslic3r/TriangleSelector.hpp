@@ -7,6 +7,7 @@
 #include <array>
 #include <cassert>
 #include <cereal/access.hpp>
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <cfloat>
 #include <cstdint>
@@ -482,6 +483,32 @@ public:
 
         // Moves the mesh, keeping the vertex order the paint needs.
         void transform(const Transform3d &trafo);
+    };
+
+    // Reuse the geometric correspondence for all paint channels of a mesh pair.
+    // Both meshes must outlive the remapper. target_transform maps target vertices into source space.
+    class PaintingRemapper {
+    public:
+        PaintingRemapper(const indexed_triangle_set &source, const indexed_triangle_set &target,
+                         const Transform3d &target_transform, bool source_inside_out = false);
+
+        TriangleSplittingData remap(const TriangleSplittingData &source_painting,
+                                    const TriangleSplittingData *existing_painting = nullptr);
+
+    private:
+        void prepare_matches();
+        std::optional<TriangleSplittingData> copy_if_no_repaint(const TriangleSplittingData &paint) const;
+        TriangleSplittingData reproject(const TriangleSplittingData &source_painting,
+                                        const TriangleSplittingData *existing_painting) const;
+
+        const indexed_triangle_set &m_source;
+        const indexed_triangle_set &m_target;
+        const Transform3d           m_target_transform;
+        const bool                  m_source_inside_out;
+        // Empty until the first nonempty channel, or when matching is disabled for a mirrored source.
+        std::vector<std::pair<int, int>> m_unchanged_faces;
+        std::vector<bool>              m_source_matched;
+        Eigen::AlignedBox3f            m_unmatched_target_bounds;
     };
 
     // Remap painting data from source mesh to target mesh using spatial mapping.

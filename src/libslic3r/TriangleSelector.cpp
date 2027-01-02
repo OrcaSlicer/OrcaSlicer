@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <tbb/parallel_for.h>
@@ -2041,8 +2042,8 @@ void TriangleSelector::deserialize(const TriangleSplittingData &data,
     if (needs_reset)
         reset(); // dump any current state
     for (auto [triangle_id, ibit] : data.triangles_to_split) {
-        if (triangle_id >= int(m_triangles.size())) {
-            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "array bound:error:triangle_id >= int(m_triangles.size())";
+        if (triangle_id < 0 || triangle_id >= int(m_triangles.size())) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": paint triangle index out of range";
             return;
         }
     }
@@ -2173,38 +2174,50 @@ void TriangleSelector::deserialize(const TriangleSplittingData &data,
     }
 }
 
+// Read one tree without allocating triangles. Direct copies require the same representation that
+// serialize() would produce after deserializing the tree.
+static std::optional<uint64_t> read_paint_tree_states(const TriangleSelector::TriangleSplittingData &data,
+                                                      int &ibit, bool canonical)
+{
+    uint64_t states = 0;
+    for (int pending_nodes = 1; pending_nodes > 0; --pending_nodes) {
+        int code;
+        if (!data.read_nibble(ibit, code))
+            return std::nullopt;
+        if (const int split_sides = code & 0b11; split_sides != 0) {
+            if (!split_code_valid(code) || (canonical && split_sides == 3 && code != 3))
+                return std::nullopt;
+            pending_nodes += split_sides + 1;
+            continue;
+        }
+
+        int state = code >> 2;
+        if (state == 0b11) {
+            int nibble;
+            if (!data.read_nibble(ibit, nibble))
+                return std::nullopt;
+            state = nibble + 3;
+            if (nibble == 0b1111) {
+                if (!data.read_nibble(ibit, nibble))
+                    return std::nullopt;
+                state = nibble + 18;
+            }
+        }
+        if (canonical && state > int(EnforcerBlockerType::ExtruderMax))
+            return std::nullopt;
+        states |= uint64_t(1) << state;
+    }
+    return states;
+}
+
 bool TriangleSelector::TriangleSplittingData::update_used_states(const size_t bitstream_start_idx) {
     int      ibit   = static_cast<int>(bitstream_start_idx);
     uint64_t states = 0;
     do {
-        // Walk one triangle's tree depth-first, counting the nodes still to be read; a split node adds its children.
-        for (int pending_nodes = 1; pending_nodes > 0; --pending_nodes) {
-            int code;
-            if (!this->read_nibble(ibit, code))
-                return false;
-
-            if (const int num_of_split_sides = code & 0b11; num_of_split_sides != 0) {
-                if (!split_code_valid(code))
-                    return false;
-                pending_nodes += num_of_split_sides + 1;
-                continue;
-            }
-
-            int facet_state = code >> 2;
-            if (facet_state == 0b11) {
-                // Leaf behind the "11" prefix: one nibble of (state-3), or 0b1111 + (state-18).
-                int nibble;
-                if (!this->read_nibble(ibit, nibble))
-                    return false;
-                facet_state = nibble + 3;
-                if (nibble == 0b1111) {
-                    if (!this->read_nibble(ibit, nibble))
-                        return false;
-                    facet_state = nibble + 18;
-                }
-            }
-            states |= uint64_t(1) << facet_state;
-        }
+        const auto tree_states = read_paint_tree_states(*this, ibit, false);
+        if (!tree_states)
+            return false;
+        states |= *tree_states;
     } while (static_cast<size_t>(ibit) < this->bitstream.size());
 
     // The leaf encoding tops out at state 33, so every state fits the 64-bit mask.
@@ -2720,16 +2733,18 @@ const double TriangleCursor::facet_angle_limit = cos(Geometry::deg2rad(5.0));
 // For each target face that is a source face, possibly with its vertices rotated, returns the source face
 // and the rotation: vertex i of the target face is vertex (i + rotation) % 3 of the source face.
 // Returns {-1, 0} for every other target face. Vertices closer than a fraction of a micron are the same.
-static std::vector<std::pair<int, int>> match_unchanged_faces(const indexed_triangle_set& source_its, const indexed_triangle_set& target_its)
+static std::vector<std::pair<int, int>> match_unchanged_faces(const indexed_triangle_set &source_its,
+                                                              const indexed_triangle_set &target_its,
+                                                              const std::vector<Vec3f> &target_vertices)
 {
     constexpr float max_dist_sqr = 1e-4f * 1e-4f;
 
     auto coord_fn = [&source_its](size_t idx, size_t dim) { return source_its.vertices[idx][dim]; };
     const KDTreeIndirect<3, float, decltype(coord_fn)> source_tree{coord_fn, source_its.vertices.size()};
-    std::vector<int> source_vertex(target_its.vertices.size(), -1);
-    tbb::parallel_for(size_t(0), target_its.vertices.size(), [&](size_t i) {
-        const size_t closest = find_closest_point(source_tree, target_its.vertices[i]);
-        if (closest != source_tree.npos && (source_its.vertices[closest] - target_its.vertices[i]).squaredNorm() <= max_dist_sqr)
+    std::vector<int> source_vertex(target_vertices.size(), -1);
+    tbb::parallel_for(size_t(0), target_vertices.size(), [&](size_t i) {
+        const size_t closest = find_closest_point(source_tree, target_vertices[i]);
+        if (closest != source_tree.npos && (source_its.vertices[closest] - target_vertices[i]).squaredNorm() <= max_dist_sqr)
             source_vertex[i] = int(closest);
     });
 
@@ -2796,6 +2811,133 @@ static void copy_rotated_paint_tree(const std::vector<bool>& src, size_t& ibit, 
     }
 }
 
+TriangleSelector::PaintingRemapper::PaintingRemapper(const indexed_triangle_set &source, const indexed_triangle_set &target,
+                                                      const Transform3d &target_transform, bool source_inside_out)
+    : m_source(source), m_target(target), m_target_transform(target_transform), m_source_inside_out(source_inside_out)
+{}
+
+void TriangleSelector::PaintingRemapper::prepare_matches()
+{
+    // Only the vertex positions are needed for matching. Avoid constructing a TriangleMesh
+    // (which computes mesh statistics) or copying the target's faces.
+    indexed_triangle_set transformed;
+    if (!m_target_transform.matrix().isIdentity(0.)) {
+        transformed.vertices = m_target.vertices;
+        its_transform(transformed, m_target_transform);
+    }
+    const auto &vertices = transformed.vertices.empty() ? m_target.vertices : transformed.vertices;
+    m_unchanged_faces = match_unchanged_faces(m_source, m_target, vertices);
+    m_source_matched.assign(m_source.indices.size(), false);
+    for (size_t i = 0; i < m_unchanged_faces.size(); ++i) {
+        if (const int source_face = m_unchanged_faces[i].first; source_face >= 0) {
+            m_source_matched[source_face] = true;
+        } else {
+            for (int vertex : m_target.indices[i])
+                m_unmatched_target_bounds.extend(vertices[vertex]);
+        }
+    }
+}
+
+std::optional<TriangleSelector::TriangleSplittingData> TriangleSelector::PaintingRemapper::copy_if_no_repaint(
+    const TriangleSplittingData &paint) const
+{
+    if (paint.bitstream.size() > size_t(std::numeric_limits<int>::max()))
+        return std::nullopt;
+
+    // Presence of an unmatched painted root is common in a cut. Its leaves are contained in the
+    // root's bounding box, since splitting only inserts edge midpoints. Only unmatched target
+    // faces can start a repaint, and only if their boxes intersect the tolerance-expanded box.
+    const bool has_unmatched_targets = !m_unmatched_target_bounds.isEmpty();
+    const Vec3f padding = Vec3f::Constant(TriangleCursor::tolerance);
+    int previous_face = -1;
+    int bit = 0;
+    uint64_t source_states = 0;
+    std::vector<uint64_t> tree_states;
+    tree_states.reserve(paint.triangles_to_split.size());
+    for (const auto &[face, start] : paint.triangles_to_split) {
+        if (face <= previous_face || size_t(face) >= m_source.indices.size() || start != bit)
+            return std::nullopt;
+        previous_face = face;
+
+        if (has_unmatched_targets && !m_source_matched[face]) {
+            Eigen::AlignedBox3f bounds;
+            for (int vertex : m_source.indices[face]) {
+                const Vec3f &v = m_source.vertices[vertex];
+                if (!v.allFinite() || v.cwiseAbs().maxCoeff() > std::numeric_limits<float>::max() / 2.f)
+                    return std::nullopt;
+                bounds.extend(v);
+            }
+            bounds.min() -= padding;
+            bounds.max() += padding;
+            if (bounds.intersects(m_unmatched_target_bounds))
+                return std::nullopt;
+        }
+
+        const auto states = read_paint_tree_states(paint, bit, true);
+        // An unsplit NONE root is omitted by serialize().
+        if (!states || (*states == 1 && bit == start + 4))
+            return std::nullopt;
+        source_states |= *states;
+        tree_states.push_back(*states);
+    }
+    if (size_t(bit) != paint.bitstream.size())
+        return std::nullopt;
+    if ((source_states & ~uint64_t(1)) == 0)
+        return TriangleSplittingData{};
+
+    std::vector<int> source_tree(m_source.indices.size(), -1);
+    for (size_t i = 0; i < paint.triangles_to_split.size(); ++i)
+        source_tree[paint.triangles_to_split[i].triangle_idx] = int(i);
+
+    TriangleSplittingData copied;
+    uint64_t copied_states = 0;
+    for (size_t face = 0; face < m_unchanged_faces.size(); ++face) {
+        const auto [source, rotation] = m_unchanged_faces[face];
+        if (source < 0 || source_tree[source] < 0)
+            continue;
+        const size_t tree = size_t(source_tree[source]);
+        const size_t start = size_t(paint.triangles_to_split[tree].bitstream_start_idx);
+        const size_t end = tree + 1 == tree_states.size() ? paint.bitstream.size() :
+                           size_t(paint.triangles_to_split[tree + 1].bitstream_start_idx);
+        if (copied.bitstream.size() + (end - start) > size_t(std::numeric_limits<int>::max()))
+            return std::nullopt;
+        copied.triangles_to_split.emplace_back(int(face), int(copied.bitstream.size()));
+        if (rotation == 0)
+            copied.bitstream.insert(copied.bitstream.end(), paint.bitstream.begin() + start, paint.bitstream.begin() + end);
+        else {
+            size_t ibit = start;
+            copy_rotated_paint_tree(paint.bitstream, ibit, &copied.bitstream, rotation);
+        }
+        copied_states |= tree_states[tree];
+    }
+    for (size_t state = 0; state < copied.used_states.size(); ++state)
+        copied.used_states[state] = (copied_states & (uint64_t(1) << state)) != 0;
+    // Like serialize(), trim the buffers before storing them in model annotations and undo snapshots.
+    copied.triangles_to_split.shrink_to_fit();
+    copied.bitstream.shrink_to_fit();
+    return copied;
+}
+
+TriangleSelector::TriangleSplittingData TriangleSelector::PaintingRemapper::remap(
+    const TriangleSplittingData &source_painting,
+    const TriangleSplittingData *existing_painting)
+{
+    if (source_painting.bitstream.empty() || m_source.indices.empty() || m_target.indices.empty())
+        return {};
+
+    // The same winding in an inside-out source faces the other way.
+    if (!m_source_inside_out) {
+        if (m_unchanged_faces.empty())
+            prepare_matches();
+        // Existing paint changes which faces may be copied or repainted in each channel.
+        if (!existing_painting || (existing_painting->triangles_to_split.empty() && existing_painting->bitstream.empty())) {
+            if (auto copied = copy_if_no_repaint(source_painting))
+                return std::move(*copied);
+        }
+    }
+    return reproject(source_painting, existing_painting);
+}
+
 // Remap painting data from source mesh to target mesh using spatial mapping.
 TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     const indexed_triangle_set& source_its,
@@ -2805,15 +2947,20 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
     bool source_inside_out)
 {
-    TriangleSelector::TriangleSplittingData result;
-    if (source_painting.bitstream.empty())
-        return result;
+    return PaintingRemapper(source_its, target_its, target_transform, source_inside_out).remap(
+        source_painting, existing_painting ? &existing_painting->get() : nullptr);
+}
 
+TriangleSelector::TriangleSplittingData TriangleSelector::PaintingRemapper::reproject(
+    const TriangleSplittingData &source_painting,
+    const TriangleSplittingData *existing_painting) const
+{
+    TriangleSplittingData result;
     // 1. Deserialize source painting
-    TriangleMesh source_mesh(source_its);
+    TriangleMesh source_mesh(m_source);
     TriangleSelector source_selector(source_mesh);
     source_selector.deserialize(source_painting, false);
-    const float source_facing = source_inside_out ? -1.f : 1.f;
+    const float source_facing = m_source_inside_out ? -1.f : 1.f;
 
     // 2. Extract painted geometry
     std::vector<std::reference_wrapper<const Triangle>> painted_triangles;
@@ -2828,8 +2975,8 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
         return result;
 
     // 3. Build AABB tree of target mesh so we could find nearest face quickly
-    TriangleMesh target_mesh(target_its);
-    target_mesh.transform(target_transform);
+    TriangleMesh target_mesh(m_target);
+    target_mesh.transform(m_target_transform);
     AABBTreeIndirect::Tree3f target_tree = AABBTreeIndirect::build_aabb_tree_over_indexed_triangle_set(target_mesh.its.vertices, target_mesh.its.indices);
     
     // Helper: check overlap between a paint triangle and a target triangle.
@@ -2876,9 +3023,9 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     std::vector<bool> has_existing_paint(target_mesh.its.indices.size(), false);
     if (existing_painting) {
         // Restore existing painting first, if given
-        target_selector.deserialize(existing_painting->get(), false);
+        target_selector.deserialize(*existing_painting, false);
         // deserialize() drops the whole stream if any index is out of range, so treat it as no paint then.
-        const auto& existing = existing_painting->get().triangles_to_split;
+        const auto& existing = existing_painting->triangles_to_split;
         if (std::all_of(existing.begin(), existing.end(), [&](const TriangleBitStreamMapping& m) {
                 return m.triangle_idx >= 0 && size_t(m.triangle_idx) < has_existing_paint.size();
             }))
@@ -2889,19 +3036,15 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     // 4. Most faces are left unchanged by a repair, a split or a cut. Copy their paint tree as it is, which is
     // exact and much faster than painting them again below. Faces with existing paint are painted over below instead.
     const TriangleSplittingData source_data = source_selector.serialize();
-    std::vector<int> source_tree_start(source_its.indices.size(), -1);
+    std::vector<int> source_tree_start(m_source.indices.size(), -1);
     for (const TriangleBitStreamMapping& m : source_data.triangles_to_split)
         source_tree_start[m.triangle_idx] = m.bitstream_start_idx;
 
-    // A face of an inside out source with the same winding faces the other way, so it is not the same face.
-    std::vector<std::pair<int, int>> unchanged_faces;
-    if (!source_inside_out)
-        unchanged_faces = match_unchanged_faces(source_its, target_mesh.its);
-    std::vector<bool> source_copied(source_its.indices.size(), false);
+    std::vector<bool> source_copied(m_source.indices.size(), false);
     std::vector<bool> target_copied(target_mesh.its.indices.size(), false);
     TriangleSplittingData copied;
-    for (size_t face_idx = 0; face_idx < unchanged_faces.size(); ++face_idx) {
-        const auto [source_face, rotation] = unchanged_faces[face_idx];
+    for (size_t face_idx = 0; face_idx < m_unchanged_faces.size(); ++face_idx) {
+        const auto [source_face, rotation] = m_unchanged_faces[face_idx];
         if (source_face < 0 || has_existing_paint[face_idx])
             continue;
         source_copied[source_face] = true;

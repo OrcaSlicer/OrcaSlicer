@@ -338,6 +338,62 @@ TEST_CASE("Remapping ignores existing paint whose triangle index is out of range
     REQUIRE(TriangleSelector::remap_painting(mesh.its, paint, mesh.its, Transform3d::Identity(), std::cref(existing)) == paint);
 }
 
+TEST_CASE("Shared mesh matching keeps each paint channel's own transfer rules", "[TriangleSelector]")
+{
+    indexed_triangle_set source;
+    for (int x : {0, 10, 20}) {
+        const int first = int(source.vertices.size());
+        source.vertices.emplace_back(float(x), 0.f, 0.f);
+        source.vertices.emplace_back(float(x + 1), 0.f, 0.f);
+        source.vertices.emplace_back(float(x), 1.f, 0.f);
+        source.indices.emplace_back(first, first + 1, first + 2);
+    }
+    indexed_triangle_set target;
+    target.vertices = source.vertices;
+    target.vertices.emplace_back(10.5f, 0.f, 0.f);
+    target.indices.emplace_back(3, 9, 5); // Half of source face 1.
+    target.indices.emplace_back(1, 2, 0); // Source face 0, reordered and rotated.
+    const TriangleMesh source_mesh(source), target_mesh(target);
+    TriangleSelector source_selector(source_mesh), target_selector(target_mesh);
+    TriangleSelector::PaintingRemapper remapper(source, target, Transform3d::Identity());
+
+    source_selector.set_facet(0, EnforcerBlockerType::Extruder32);
+    source_selector.set_facet(2, EnforcerBlockerType::Extruder3);
+    const auto mostly_unchanged = source_selector.serialize();
+    target_selector.set_facet(1, EnforcerBlockerType::Extruder32);
+    REQUIRE(remapper.remap(mostly_unchanged) == target_selector.serialize());
+
+    // A different channel has paint on the clipped face, which still needs geometric repainting.
+    source_selector.reset();
+    source_selector.set_facet(1, EnforcerBlockerType::Extruder2);
+    const auto remapped = remapper.remap(source_selector.serialize());
+    CHECK_THAT(painted_area(target_mesh, remapped, EnforcerBlockerType::Extruder2), Catch::Matchers::WithinAbs(0.25, 1e-6));
+
+    // Existing target paint affects copying in this channel only and must survive on the other face.
+    target_selector.reset();
+    target_selector.set_facet(0, EnforcerBlockerType::Extruder3);
+    target_selector.set_facet(1, EnforcerBlockerType::Extruder2);
+    const auto existing = target_selector.serialize();
+    const auto merged = remapper.remap(mostly_unchanged, &existing);
+    CHECK_THAT(painted_area(target_mesh, merged, EnforcerBlockerType::Extruder3), Catch::Matchers::WithinAbs(0.25, 1e-6));
+    CHECK_THAT(painted_area(target_mesh, merged, EnforcerBlockerType::Extruder32), Catch::Matchers::WithinAbs(0.5, 1e-6));
+}
+
+TEST_CASE("An unchanged face with malformed paint still drops its damaged tree", "[TriangleSelector][Regression]")
+{
+    const TriangleMesh mesh = test_mesh();
+    TriangleSelector selector(mesh);
+    selector.set_facet(0, EnforcerBlockerType::Extruder2);
+    const auto intact = selector.serialize();
+
+    auto damaged = intact;
+    damaged.triangles_to_split.emplace_back(1, int(damaged.bitstream.size()));
+    const auto incomplete = pack_nibbles({0b0011, 0b0100, 0b0100});
+    damaged.bitstream.insert(damaged.bitstream.end(), incomplete.begin(), incomplete.end());
+
+    CHECK(TriangleSelector::remap_painting(mesh.its, damaged, mesh.its, Transform3d::Identity(), {}) == intact);
+}
+
 TEST_CASE("Remapping paint from an inside out mesh does not copy it to faces facing the other way", "[TriangleSelector]")
 {
     const TriangleMesh mesh  = make_sphere(20., 2 * PI / 48);
