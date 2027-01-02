@@ -214,6 +214,7 @@ public:
     void Select(bool selected);
     bool Enable(bool enable) override;
     bool IsEnabled() const { return m_enabled; }
+    void Rescale();
 protected:
     void OnPaint(wxPaintEvent &event);
 private:

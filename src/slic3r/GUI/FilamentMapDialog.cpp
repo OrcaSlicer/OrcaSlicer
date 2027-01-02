@@ -506,8 +506,11 @@ void FilamentMapDialog::set_modal_btn_labels(const wxString &ok_label, const wxS
 }
 
 void FilamentMapDialog::on_dpi_changed(const wxRect& suggested_rect) {
-    // ORCA rescale the check boxes and the icon buttons of the pages
-    rescale_controls(this);
+    // ORCA rescale the check boxes, the icon buttons and the mode icons of the pages
+    rescale_controls(this, [](wxWindow* child) {
+        if (auto* mode = dynamic_cast<FilamentMapBtnPanel*>(child))
+            mode->Rescale();
+    });
     for (auto btn : {m_default_btn, m_manual_btn, m_auto_btn})
         if (btn) // "Same as Global" is optional
             btn->Rescale();
