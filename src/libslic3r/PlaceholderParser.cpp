@@ -550,7 +550,7 @@ namespace client
                 // Inside an if / else block to be skipped.
                 this->reset();
             } else {
-                const char *err_msg = L("Cannot multiply with non-numeric type.");
+                const char *err_msg = L("Cannot multiply with a non-numeric type.");
                 this->throw_if_not_numeric(err_msg);
                 rhs.throw_if_not_numeric(err_msg);
                 if (this->type() == TYPE_DOUBLE || rhs.type() == TYPE_DOUBLE)
@@ -740,10 +740,10 @@ namespace client
                 return;
             throw_if_not_numeric(param1);
             if (param2.type() != TYPE_INT)
-                param2.throw_exception(L("digits: second parameter must be integer"));
+                param2.throw_exception(L("digits: second parameter must be an integer"));
             bool has_decimals = param3.type() != TYPE_EMPTY;
             if (has_decimals && param3.type() != TYPE_INT)
-                param3.throw_exception(L("digits: third parameter must be integer"));
+                param3.throw_exception(L("digits: third parameter must be an integer"));
 
             char buf[256];
             int  ndigits = std::clamp(param2.as_i(), 0, 64);
@@ -1078,7 +1078,7 @@ namespace client
                 if (idx >= vec->size())
                     idx = 0;
                 if (vec->is_nil(idx))
-                    ctx->throw_exception(L("Trying to reference an undefined (nil) element of vector of optional values"), opt_key);
+                    ctx->throw_exception(L("Trying to reference an undefined (nil) element of a vector of optional values"), opt_key);
                 output = vec->vserialize()[idx];
             }
         }
@@ -1110,7 +1110,7 @@ namespace client
             if (opt_index == nullptr)
                 ctx->throw_exception(not_found, opt_key);
             if (opt_index->type() != coInt)
-                ctx->throw_exception(L("Indexing variable has to be integer"), opt_key);
+                ctx->throw_exception(L("Indexing variable has to be an integer"), opt_key);
             if (ctx->skipping())
                 return;
             const ConfigOptionVectorBase *vec = static_cast<const ConfigOptionVectorBase*>(opt);
@@ -1122,7 +1122,7 @@ namespace client
             if (idx >= (int)vec->size())
                 idx = 0;
             if (vec->is_nil(idx))
-                ctx->throw_exception(L("Trying to reference an undefined (nil) element of vector of optional values"), opt_key);
+                ctx->throw_exception(L("Trying to reference an undefined (nil) element of a vector of optional values"), opt_key);
 			output = vec->vserialize()[idx];
         }
 
@@ -1351,12 +1351,12 @@ namespace client
                     }
                     break;
                 }
-                default: ctx->throw_exception(L("Referencing a vector variable when scalar is expected"), opt.it_range);
+                default: ctx->throw_exception(L("Referencing a vector variable when a scalar is expected"), opt.it_range);
                 }
             } else {
                 size_t idx = (opt.index < 0) ? 0 : (opt.index >= int(vec->size())) ? 0 : size_t(opt.index);
                 if (vec->is_nil(idx))
-                    ctx->throw_exception(L("Trying to reference an undefined (nil) element of vector of optional values"), opt.it_range);
+                    ctx->throw_exception(L("Trying to reference an undefined (nil) element of a vector of optional values"), opt.it_range);
                 switch (opt.opt->type()) {
                 case coFloats:   output.set_d(static_cast<const ConfigOptionFloats*>(opt.opt)->values[idx]); break;
                 case coInts:     output.set_i(static_cast<const ConfigOptionInts*>(opt.opt)->values[idx]); break;
@@ -1437,7 +1437,7 @@ namespace client
             assert(lhs.opt->is_vector());
             check_writable(ctx, lhs);
             if (! lhs.has_index())
-                ctx->throw_exception(L("Referencing an output vector variable when scalar is expected"), lhs.it_range);
+                ctx->throw_exception(L("Referencing an output vector variable when a scalar is expected"), lhs.it_range);
             ConfigOptionVectorBase *vec = const_cast<ConfigOptionVectorBase*>(static_cast<const ConfigOptionVectorBase*>(lhs.opt));
             if (vec->empty())
                 ctx->throw_exception(L("Indexing an empty vector variable"), lhs.it_range);
@@ -1514,7 +1514,7 @@ namespace client
             if (ctx->skipping()) {
             } else if (opt.opt->is_vector()) {
                 if (! opt.has_index())
-                    ctx->throw_exception(L("Referencing a vector variable when scalar is expected"), opt.it_range);
+                    ctx->throw_exception(L("Referencing a vector variable when a scalar is expected"), opt.it_range);
                 const ConfigOptionVectorBase *vec = static_cast<const ConfigOptionVectorBase*>(opt.opt);
                 if (vec->empty())
                     ctx->throw_exception(L("Indexing an empty vector variable"), opt.it_range);
@@ -1770,7 +1770,7 @@ namespace client
             check_writable(ctx, lhs);
             assert(lhs.opt->is_vector());
             if (rhs.has_index() || ! rhs.opt->is_vector())
-                ctx->throw_exception(L("Cannot assign scalar to a vector"), lhs.it_range);
+                ctx->throw_exception(L("Cannot assign a scalar to a vector"), lhs.it_range);
             if (rhs.opt->is_nil())
                 ctx->throw_exception(L("Some elements of the right hand side vector variable of optional values are undefined (nil)"), rhs.it_range);
             if (lhs.opt->type() != rhs.opt->type()) {

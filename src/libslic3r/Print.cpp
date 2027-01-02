@@ -1058,7 +1058,7 @@ StringObjectException Print::sequential_print_clearance_valid(const Print &print
                     print, *print_object, *instance.model_instance, exclusion_volumes);
                 if (exclusion_collision.has_value()) {
                     const std::string collision_message = !exclusion_collision->collision_volume ?
-                        (boost::format(L("%1% is too close to exclusion area. There may be collisions when printing.")) % instance.model_instance->get_object()->name).str() :
+                        (boost::format(L("%1% is too close to an exclusion area. There may be collisions when printing.")) % instance.model_instance->get_object()->name).str() :
                         is_auto_filament_map_mode(print.get_filament_map_mode()) && print.filament_map_assigns_tools() ?
                             // TRN %1% is the object name.
                             (boost::format(L("%1% intersects collision volumes for every available extruder.")) % instance.model_instance->get_object()->name).str() :
@@ -1708,6 +1708,27 @@ void Print::validate_compacted_wipe_tower_clearance() const
     }
 }
 
+// Whether the tower, estimated at the layer height settings alone, fits where it is placed or elsewhere on the
+// plate. The full estimate has every filament purge on the thinnest variable layer, which may print only one.
+static bool wipe_tower_fits_at_set_layer_height(const Print &print, const Vec2d &position)
+{
+    double max_height   = 0.;
+    double layer_height = std::numeric_limits<double>::max();
+    for (const PrintObject *object : print.objects()) {
+        max_height   = std::max(max_height, unscale_(double(object->size().z())));
+        layer_height = std::min(layer_height, object->config().layer_height.value);
+    }
+    const PrintConfig       &config = print.config();
+    const WipeTowerFootprint size   = estimate_wipe_tower_footprint(config, print.wipe_tower_type(), print.extruders(true), layer_height, max_height);
+    const double             brim   = config.prime_tower_brim_width.value >= 0 ? size.brim_width : 0.;
+    Polygon footprint = BoundingBox(Point(scale_(-brim), scale_(-brim)), Point(scale_(size.width + brim), scale_(size.depth + brim))).polygon();
+    footprint.rotate(Geometry::deg2rad(config.wipe_tower_rotation_angle.value));
+    Polygon placed = footprint;
+    placed.translate(Point(scale_(position.x()), scale_(position.y())));
+    return diff(Polygons{ placed }, print.get_extruder_shared_printable_polygon()).empty() ||
+           print.nearest_fitting_wipe_tower_position(footprint, position).has_value();
+}
+
 //BBS
 static StringObjectException layered_print_cleareance_valid(const Print &print, StringObjectException *warning)
 {
@@ -1750,7 +1771,7 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         if (const std::optional<BedExclusionCollision> exclusion_collision = colliding_bed_exclusion(
                 print, *inst->print_object, *inst->model_instance, exclusion_volumes); exclusion_collision.has_value()) {
             const std::string message = !exclusion_collision->collision_volume ?
-                (boost::format(L("%1% is too close to exclusion area. There may be collisions when printing.")) % inst->model_instance->get_object()->name).str() :
+                (boost::format(L("%1% is too close to an exclusion area. There may be collisions when printing.")) % inst->model_instance->get_object()->name).str() :
                 is_auto_filament_map_mode(print.get_filament_map_mode()) && print.filament_map_assigns_tools() ?
                     (boost::format(L("%1% intersects collision volumes for every available extruder.")) % inst->model_instance->get_object()->name).str() :
                     (boost::format(L("%1% intersects a collision volume for extruder %2%.")) % inst->model_instance->get_object()->name % (exclusion_collision->extruder_id + 1)).str();
@@ -1866,6 +1887,17 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         // Moving the tower does not help when no area is reached by every extruder.
         if (printable_polys.empty())
             return {L("The extruder printable areas share no common area, so the prime tower cannot be printed.\n")};
+        // Before slicing the tower is an estimate, and a thinner layer, from the preset, a variable layer height
+        // or a layer range, grows it past where it stands. Slicing moves a tower that does not fit to the nearest
+        // place where it does (_make_wipe_tower()), so it is refused here only when the plate has no such place.
+        // The plater moves it as well, but not before every validation: most of those edits reload no scene.
+        if (!exact_footprint && tower_polys_checked.size() == 1) {
+            Polygon footprint = tower_polys_checked.front();
+            footprint.translate(-Point(scale_(x), scale_(y)));
+            const Vec2d position(config.wipe_tower_x.get_at(plate_index), config.wipe_tower_y.get_at(plate_index));
+            if (print.nearest_fitting_wipe_tower_position(footprint, position) || wipe_tower_fits_at_set_layer_height(print, position))
+                return {};
+        }
         return {L("Prime tower is partially outside the printable area, and it cannot be printed.\n")};
     }
     if (warning && !diff(tower_polys_estimated, printable_polys).empty())
@@ -2912,7 +2944,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         unsigned int total_extruders_count = m_config.nozzle_diameter.size();
         for (const auto& extruder_idx : extruders)
             if ( extruder_idx >= total_extruders_count )
-                return {L("One or more object were assigned an extruder that the printer does not have.")};
+                return {L("One or more objects were assigned an extruder that the printer does not have.")};
 #endif
 
         auto validate_extrusion_width = [min_nozzle_diameter, max_nozzle_diameter](const ConfigBase &config, const char *opt_key, double layer_height, std::string &err_msg) -> bool {
@@ -5694,7 +5726,7 @@ const WipeTowerData &Print::wipe_tower_data(size_t filaments_cnt) const
     double layer_height = std::numeric_limits<double>::max();
     for (const PrintObject *object : m_objects) {
         max_height   = std::max(max_height, unscale_(double(object->size().z())));
-        layer_height = std::min(layer_height, object->config().layer_height.value);
+        layer_height = std::min(layer_height, double(PrintObject::min_layer_height(*object->model_object(), object->slicing_parameters())));
     }
     if (max_height < EPSILON)
         return m_wipe_tower_data;
@@ -5715,7 +5747,19 @@ bool Print::enable_timelapse_print() const
 
 const PurgeTower &Print::purge_tower() const { return Slic3r::purge_tower(this->wipe_tower_type()); }
 
-void Print::_make_wipe_tower()
+// The area wrapping detection probes, plate-local as the config holds it, or none when the detection is off
+// or has no polygon, as has_wipe_tower() takes it.
+static Polygons wrapping_detection_area(const PrintConfig &config)
+{
+    if (!config.enable_wrapping_detection.value || config.wrapping_exclude_area.values.size() <= 2)
+        return {};
+    Polygon area;
+    for (const Vec2d &point : config.wrapping_exclude_area.values)
+        area.points.emplace_back(scale_(point.x()), scale_(point.y()));
+    return { area };
+}
+
+void Print::_make_wipe_tower(bool move_to_fit)
 {
     m_wipe_tower_data.clear();
 
@@ -5772,15 +5816,47 @@ void Print::_make_wipe_tower()
     tower.build(*this, m_wipe_tower_data, m_fake_wipe_tower);
 
     // The clamps and checks above work from estimates; re-test the exact generated footprint
-    // so an off-plate tower fails with a clear error instead of exporting unprintable G-code
-    // (validate() only sees the mesh on its next run).
+    // so an off-plate tower is moved or fails with a clear error instead of exporting unprintable
+    // G-code (validate() only sees the mesh on its next run).
     if (m_wipe_tower_data.wipe_tower_mesh_data) {
-        Polygon footprint = m_wipe_tower_data.wipe_tower_mesh_data->bottom; // includes brim and rib offset
-        footprint.rotate(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
-        footprint.translate(Point(scale_(m_config.wipe_tower_x.get_at(m_plate_index)),
-                                  scale_(m_config.wipe_tower_y.get_at(m_plate_index))));
+        Polygon local_footprint = m_wipe_tower_data.wipe_tower_mesh_data->bottom; // includes brim and rib offset
+        local_footprint.rotate(Geometry::deg2rad(m_config.wipe_tower_rotation_angle.value));
+        const Vec2d position(m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index));
+        Polygon     footprint = local_footprint;
+        footprint.translate(Point(scale_(position.x()), scale_(position.y())));
         const Polygons printable_polys = this->get_extruder_shared_printable_polygon();
-        if (!printable_polys.empty() && !diff(Polygons{footprint}, printable_polys).empty()) {
+        const bool     outside         = !printable_polys.empty() && !diff(Polygons{footprint}, printable_polys).empty();
+        // The cutter/purge corner is a physical obstacle — the brim must stay out like the body.
+        const bool     excluded        = !intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty();
+        // So is the area wrapping detection probes, which validate() checked only for the estimate.
+        const bool     in_wrapping     = !intersection(wrapping_detection_area(m_config), Polygons{footprint}).empty();
+        if (move_to_fit && (outside || excluded || in_wrapping)) {
+            // The estimate the plater placed the tower by can fall short of the generated tower. Move it to
+            // the nearest spot where it fits, and generate it again there: the tower plans a few moves by
+            // where it stands. The plater takes the new position through wipe_tower_moved_position().
+            const size_t plate = size_t(m_plate_index);
+            const std::optional<Vec2d> moved = plate < m_config.wipe_tower_x.size() && plate < m_config.wipe_tower_y.size() ?
+                                                   this->nearest_fitting_wipe_tower_position(local_footprint, position) : std::nullopt;
+            if (moved) {
+                m_config.wipe_tower_x.values[plate] = moved->x();
+                m_config.wipe_tower_y.values[plate] = moved->y();
+                // The G-code header lists the full config, which the filament map write-back rebuilds from
+                // the original one.
+                for (DynamicPrintConfig *config : { &m_full_print_config, &m_ori_full_print_config }) {
+                    auto *x = config->option<ConfigOptionFloats>("wipe_tower_x");
+                    auto *y = config->option<ConfigOptionFloats>("wipe_tower_y");
+                    if (x != nullptr && y != nullptr && plate < x->size() && plate < y->size()) {
+                        x->values[plate] = moved->x();
+                        y->values[plate] = moved->y();
+                    }
+                }
+                if (!m_wipe_tower_moved_from)
+                    m_wipe_tower_moved_from = position;
+                this->_make_wipe_tower(false);
+                return;
+            }
+        }
+        if (outside) {
             const BoundingBox fp = get_extents(footprint);
             const BoundingBox pr = get_extents(printable_polys);
             BOOST_LOG_TRIVIAL(error) << boost::format("wipe tower footprint [%1%,%2%]-[%3%,%4%] leaves printable [%5%,%6%]-[%7%,%8%]") %
@@ -5788,9 +5864,10 @@ void Print::_make_wipe_tower()
                 unscaled(pr.min.x()) % unscaled(pr.min.y()) % unscaled(pr.max.x()) % unscaled(pr.max.y());
             throw Slic3r::SlicingError(L("Prime tower is partially outside the printable area, and it cannot be printed.\n"));
         }
-        // The cutter/purge corner is a physical obstacle — the brim must stay out like the body.
-        if (!intersection(get_bed_excluded_area(m_config), Polygons{footprint}).empty())
+        if (excluded)
             throw Slic3r::SlicingError(L("Prime tower is too close to an exclusion area, and collisions will be caused.\n"));
+        if (in_wrapping)
+            throw Slic3r::SlicingError(L("Prime tower is too close to the clumping detection area, and collisions will be caused.\n"));
     }
 
     // A layer that also prints the prime tower is not spiralized, so a spiral vase height range
@@ -5816,6 +5893,51 @@ void Print::_make_wipe_tower()
                                    object->model_object()->name));
         }
     }
+}
+
+std::optional<Vec2d> Print::nearest_fitting_wipe_tower_position(const Polygon &footprint, const Vec2d &position) const
+{
+    // Plate-local, like the generated footprint: the instances, the exclusion areas and the area wrapping
+    // detection probes are kept clear by WIPE_TOWER_MARGIN, as the plater does when it moves a tower.
+    const Polygons    printable_polys = this->get_extruder_shared_printable_polygon();
+    const BoundingBox printable       = get_extents(printable_polys);
+    const BoundingBox tower           = get_extents(footprint);
+    const coord_t     margin          = scaled(WIPE_TOWER_MARGIN);
+    const BoundingBox anchors(Point(printable.min - tower.min + Point(margin, margin)), Point(printable.max - tower.max - Point(margin, margin)));
+    if (printable_polys.empty() || anchors.min.x() > anchors.max.x() || anchors.min.y() > anchors.max.y())
+        return std::nullopt;
+
+    Polygons obstacles = offset(get_bed_excluded_area(m_config), float(margin));
+    append(obstacles, offset(wrapping_detection_area(m_config), float(margin)));
+    const Point plate_shift(scale_(m_origin.x()), scale_(m_origin.y()));
+    for (const PrintObject *object : m_objects) {
+        const double brim = object->config().brim_type != btNoBrim ? object->config().brim_width.value : 0.;
+        for (const PrintInstance &instance : object->instances()) {
+            Polygon hull = compacted_tower_print_instance_hull(*object, instance);
+            if (hull.size() < 3)
+                continue;
+            hull.translate(-plate_shift);
+            append(obstacles, offset(hull, float(scale_(brim) + margin)));
+        }
+    }
+
+    const std::optional<Point> anchor = nearest_clear_wipe_tower_anchor(anchors, footprint, obstacles, Point(scale_(position.x()), scale_(position.y())));
+    if (!anchor)
+        return std::nullopt;
+    // The anchors keep the footprint within the printable area's bounding box only, so a bed of another
+    // shape is checked against its outline.
+    Polygon placed = footprint;
+    placed.translate(*anchor);
+    if (!diff(Polygons{ placed }, printable_polys).empty())
+        return std::nullopt;
+    return Vec2d(unscaled(anchor->x()), unscaled(anchor->y()));
+}
+
+std::optional<Vec2d> Print::wipe_tower_moved_position(const Vec2d &position) const
+{
+    if (!m_wipe_tower_moved_from || *m_wipe_tower_moved_from != position)
+        return std::nullopt;
+    return Vec2d(m_config.wipe_tower_x.get_at(m_plate_index), m_config.wipe_tower_y.get_at(m_plate_index));
 }
 
 // Generate a recommended G-code output file name based on the format template, default extension, and template parameters
@@ -6085,11 +6207,9 @@ float Print::object_skirt_offset(const Polygon* hull, const PrintObjectConfig* o
 DynamicConfig PrintStatistics::config() const
 {
     DynamicConfig config;
-    std::string normal_print_time = short_time(this->estimated_normal_print_time);
-    std::string silent_print_time = short_time(this->estimated_silent_print_time);
-    config.set_key_value("print_time", new ConfigOptionString(normal_print_time));
-    config.set_key_value("normal_print_time", new ConfigOptionString(normal_print_time));
-    config.set_key_value("silent_print_time", new ConfigOptionString(silent_print_time));
+    config.set_key_value("print_time",                new ConfigOptionString(this->estimated_normal_print_time));
+    config.set_key_value("normal_print_time",         new ConfigOptionString(this->estimated_normal_print_time));
+    config.set_key_value("silent_print_time",         new ConfigOptionString(this->estimated_silent_print_time));
     config.set_key_value("used_filament",             new ConfigOptionFloat(this->total_used_filament / 1000.));
     config.set_key_value("extruded_volume",           new ConfigOptionFloat(this->total_extruded_volume));
     config.set_key_value("total_cost",                new ConfigOptionFloat(this->total_cost));

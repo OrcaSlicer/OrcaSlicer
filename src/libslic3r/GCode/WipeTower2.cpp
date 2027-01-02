@@ -29,6 +29,7 @@
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
 #include "GCodeProcessor.hpp"
+#include "ToolOrdering.hpp"
 #include "BoundingBox.hpp"
 #include "libslic3r/Line.hpp"
 #include "LocalesUtils.hpp"
@@ -2255,19 +2256,68 @@ std::vector<std::vector<float>> WipeTower2::extract_wipe_volumes(const ConfigBas
     return wipe_volumes;
 }
 
-float WipeTower2::estimate_semm_flush_volume(const ConfigBase& config, size_t filaments_cnt)
+bool WipeTower2::is_cyclic_order(const ConfigBase& config)
+{
+    const ConfigOption *ordering = config.option("toolchange_ordering");
+    return ordering != nullptr && ordering->getInt() == int(ToolChangeOrderingType::Cyclic);
+}
+
+std::vector<float> WipeTower2::estimate_semm_flush_volumes(const ConfigBase& config, const std::vector<unsigned int>& filament_ids)
 {
     const std::vector<std::vector<float>> wipe_volumes = extract_wipe_volumes(config);
-    if (wipe_volumes.empty()) // an empty flush matrix would make the average below 0/0
-        return 0.f;
-    float maximum = 0.f;
-    for (const std::vector<float> &v : wipe_volumes)
-        maximum += *std::max_element(v.begin(), v.end());
-    maximum = maximum * filaments_cnt / wipe_volumes.size();
+    if (wipe_volumes.empty() || filament_ids.empty())
+        return {};
+    // An empty plate is sized for filaments the matrix may not hold yet.
+    auto volume = [&wipe_volumes](unsigned int from, unsigned int to) {
+        const size_t last = wipe_volumes.size() - 1;
+        return wipe_volumes[std::min<size_t>(from, last)][std::min<size_t>(to, last)];
+    };
 
-    // Orca: it's overshooting a bit, so let's reduce it a bit
-    maximum *= 0.6;
-    return maximum;
+    if (is_cyclic_order(config)) {
+        if (filament_ids.size() < 2)
+            return {};
+        const auto *order_opt = dynamic_cast<const ConfigOptionString *>(config.option("toolchange_cyclic_order"));
+        std::vector<unsigned int> order = parse_cyclic_order(order_opt != nullptr ? order_opt->value : std::string(), (unsigned int) wipe_volumes.size());
+        order.erase(std::remove_if(order.begin(), order.end(), [&filament_ids](unsigned int id) {
+            return std::find(filament_ids.begin(), filament_ids.end(), id) == filament_ids.end();
+        }), order.end());
+        std::vector<unsigned int> unlisted;
+        for (const unsigned int id : filament_ids)
+            if (std::find(order.begin(), order.end(), id) == order.end())
+                unlisted.push_back(id);
+        std::sort(unlisted.begin(), unlisted.end());
+        order.insert(order.end(), unlisted.begin(), unlisted.end());
+        std::vector<float> flushes;
+        for (size_t i = 0; i < order.size(); ++i)
+            flushes.push_back(volume(order[i], order[(i + 1) % order.size()]));
+        return flushes;
+    }
+
+    // The tool ordering starts a layer on the filament the previous one ended with and keeps the flush
+    // low. Which filament that is changes from layer to layer, so take the start that flushes the most.
+    std::vector<float> worst;
+    float              worst_total = -1.f;
+    for (size_t start = 0; start < filament_ids.size(); ++start) {
+        std::vector<unsigned int> remaining = filament_ids;
+        std::swap(remaining[start], remaining.back());
+        unsigned int current = remaining.back();
+        remaining.pop_back();
+        std::vector<float> flushes;
+        while (!remaining.empty()) {
+            const auto next = std::min_element(remaining.begin(), remaining.end(), [&volume, current](unsigned int a, unsigned int b) {
+                return volume(current, a) < volume(current, b);
+            });
+            flushes.push_back(volume(current, *next));
+            current = *next;
+            remaining.erase(next);
+        }
+        const float total = std::accumulate(flushes.begin(), flushes.end(), 0.f);
+        if (total > worst_total) {
+            worst_total = total;
+            worst       = std::move(flushes);
+        }
+    }
+    return worst;
 }
 
 static float get_wipe_depth(float volume, float layer_height, float perimeter_width, float extra_flow, float extra_spacing, float width)
@@ -2276,6 +2326,44 @@ static float get_wipe_depth(float volume, float layer_height, float perimeter_wi
     length_to_extrude = std::max(length_to_extrude,0.f);
 
 	return (int(length_to_extrude / width) + 1) * perimeter_width * extra_spacing;
+}
+
+struct ToolChangeDepth
+{
+    float ramming;
+    float wiping;
+    float first_wipe_line; // length the wipe prints on the last ramming row
+};
+
+// width is the length of the rows.
+static ToolChangeDepth get_tool_change_depth(const WipeTower2::ToolChangePlan& change, float layer_height, float perimeter_width, float extra_flow, float ramming_spacing, float wipe_spacing, float width)
+{
+    const WipeTower2::Ramming& ramming = change.ramming;
+    const float length_to_extrude = volume_to_length(ramming.volume, perimeter_width * ramming.line_width_ratio, layer_height);
+    ToolChangeDepth depth;
+    depth.ramming = ramming.enabled ? ((int(length_to_extrude / width) + 1) * (perimeter_width * ramming.line_width_ratio * ramming.step_ratio) * ramming_spacing) : 0;
+    // first_wipe_line rides for free on the last (partially used) ramming row, which
+    // is already covered by the ramming depth. Without ramming that row does not exist
+    // (and with a boundary wipe start the ram band is quantized to whole rows), so
+    // the whole wipe volume needs reserved wiping depth.
+    depth.first_wipe_line = (ramming.enabled && !ramming.wipe_on_new_row) ? - (width*((length_to_extrude / width)-int(length_to_extrude / width)) - width) : 0.f;
+    const float first_wipe_volume = length_to_volume(depth.first_wipe_line, perimeter_width * extra_flow, layer_height);
+    depth.wiping = get_wipe_depth(change.wipe_volume - first_wipe_volume, layer_height, perimeter_width, extra_flow, wipe_spacing, width);
+    return depth;
+}
+
+float WipeTower2::estimate_tower_depth(const std::vector<ToolChangePlan>& tool_changes, float width, float layer_height, float nozzle_diameter, float extra_flow, float extra_spacing)
+{
+    const float perimeter_width = nozzle_diameter * Width_To_Nozzle_Ratio;
+    const float line_length     = width - 3 * perimeter_width; // as in set_toolchange()
+    if (tool_changes.empty() || line_length < EPSILON || layer_height < EPSILON || extra_flow < EPSILON)
+        return 0.f;
+    float depth = perimeter_width; // as in plan_tower()
+    for (const ToolChangePlan& change : tool_changes) {
+        const ToolChangeDepth change_depth = get_tool_change_depth(change, layer_height, perimeter_width, extra_flow, extra_spacing, extra_spacing * extra_flow, line_length);
+        depth += change_depth.ramming + change_depth.wiping;
+    }
+    return depth;
 }
 
 // Appends a toolchange into m_plan and calculates neccessary depth of the corresponding box
@@ -2301,25 +2389,19 @@ void WipeTower2::plan_toolchange(float z_par, float layer_height_par, unsigned i
 WipeTower2::WipeTowerInfo::ToolChange WipeTower2::set_toolchange(size_t old_tool, size_t new_tool, float layer_height, float wipe_volume, bool first_layer_plan)
 {
     float width = m_wipe_tower_width - 3*m_perimeter_width;
-	float length_to_extrude = volume_to_length((m_semm ? 0.25f : m_filpar[old_tool].multitool_ramming_time) * std::accumulate(m_filpar[old_tool].ramming_speed.begin(), m_filpar[old_tool].ramming_speed.end(), 0.f),
-										m_perimeter_width * m_filpar[old_tool].ramming_line_width_multiplicator,
-										layer_height);
+    ToolChangePlan change;
+    change.wipe_volume = wipe_volume;
+    change.ramming.volume = (m_semm ? 0.25f : m_filpar[old_tool].multitool_ramming_time) * std::accumulate(m_filpar[old_tool].ramming_speed.begin(), m_filpar[old_tool].ramming_speed.end(), 0.f);
+    change.ramming.line_width_ratio = m_filpar[old_tool].ramming_line_width_multiplicator;
+    change.ramming.step_ratio = m_filpar[old_tool].ramming_step_multiplicator;
     // Orca: Reserve ramming depth only when toolchange_Unload() will actually ram,
     // otherwise the unprinted reservation leaves blank bands between the purge boxes.
-    const bool do_ramming = tool_ramming_enabled(old_tool);
+    change.ramming.enabled = tool_ramming_enabled(old_tool);
     // Orca: with the gap wall on a multi-tool printer the ram band is quantized up to
     // the whole reserved rows and the wipe restarts at the left-edge boundary on a
     // fresh row below it (BBL parity: the old-tool purge is whole rows and the wipe
     // always starts at the box corner, where the entry scrub runs).
-    const bool boundary_wipe_start = boundary_wipe_start_enabled(old_tool);
-    float ramming_depth = do_ramming ? ((int(length_to_extrude / width) + 1) * (m_perimeter_width * m_filpar[old_tool].ramming_line_width_multiplicator * m_filpar[old_tool].ramming_step_multiplicator) * m_extra_spacing_ramming) : 0;
-    // first_wipe_line rides for free on the last (partially used) ramming row, which
-    // is already covered by ramming_depth. Without ramming that row does not exist
-    // (and with a boundary wipe start the ram band is quantized to whole rows), so
-    // the whole wipe volume needs reserved wiping depth.
-    float first_wipe_line = (do_ramming && !boundary_wipe_start) ? - (width*((length_to_extrude / width)-int(length_to_extrude / width)) - width) : 0.f;
-
-    float first_wipe_volume = length_to_volume(first_wipe_line, m_perimeter_width * m_extra_flow, layer_height);
+    change.ramming.wipe_on_new_row = boundary_wipe_start_enabled(old_tool);
 
     // ORCA: Keep wipe-depth planning consistent with toolchange_Wipe().
     // ORCA: On the first layer, toolchange_Wipe() advances purge rows using
@@ -2330,9 +2412,9 @@ WipeTower2::WipeTowerInfo::ToolChange WipeTower2::set_toolchange(size_t old_tool
     // ORCA: and first-layer purge segments do not leave visible gaps.
     const float planning_spacing = first_layer_plan ? m_extra_flow : m_extra_spacing_wipe;
 
-    float wiping_depth = get_wipe_depth(wipe_volume - first_wipe_volume, layer_height, m_perimeter_width, m_extra_flow, planning_spacing, width);
+    const ToolChangeDepth depth = get_tool_change_depth(change, layer_height, m_perimeter_width, m_extra_flow, m_extra_spacing_ramming, planning_spacing, width);
 
-	return WipeTowerInfo::ToolChange(old_tool, new_tool, ramming_depth + wiping_depth, ramming_depth, first_wipe_line, wipe_volume);
+	return WipeTowerInfo::ToolChange(old_tool, new_tool, depth.ramming + depth.wiping, depth.ramming, depth.first_wipe_line, wipe_volume);
 }
 
 

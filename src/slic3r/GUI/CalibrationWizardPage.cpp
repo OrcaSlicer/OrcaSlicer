@@ -211,7 +211,7 @@ CaliPageButton::CaliPageButton(wxWindow* parent, CaliPageActionType type, wxStri
         break;
     case CaliPageActionType::CALI_ACTION_AUTO_CALI:
         this->SetLabel(_L("Auto-Calibration"));
-        this->SetToolTip(_L("We would use Lidar to read the calibration result"));
+        this->SetToolTip(_L("We will use Lidar to read the calibration result"));
         break;
     case CaliPageActionType::CALI_ACTION_START:
         this->SetLabel(_L("Start Calibration"));
@@ -348,7 +348,7 @@ void FilamentComboBox::load_tray_from_ams(int id, DynamicPrintConfig& tray)
 
     m_tray_id = id;
     m_tray_name = m_comboBox->get_tray_name();
-    m_is_bbl_filamnet = DevFilaSystem::IsBBL_Filament(m_comboBox->get_tag_uid());
+    m_is_bbl_filament = DevFilaSystem::IsBBL_Filament(m_comboBox->get_tag_uid());
     Enable(m_comboBox->is_tray_exist());
 
     if (m_comboBox->is_tray_exist()) {

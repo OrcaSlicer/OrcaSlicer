@@ -18,7 +18,7 @@ namespace libvgcode {
 
 // The box around everything the shaders draw for the segment from vertex id on: the extrusion, its caps and the ribbon
 // it casts its shadow with.
-static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, float travels_radius, float wipes_radius)
+static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, float travels_radius, float wipes_radius, const Vec3& layer_up)
 {
     const PathVertex& a = vertices[id];
     const PathVertex& b = vertices[std::min(id + 1, vertices.size() - 1)];
@@ -32,19 +32,12 @@ static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, flo
         bias = WIPES_BIAS;
     }
 
-    // extrusions are drawn half their height below their vertices
-    auto drawn_position = [](const PathVertex& v) {
-        Vec3 position = v.position;
-        if (v.type == EMoveType::Extrude)
-            position[2] -= 0.5f * v.height;
-        return position;
-    };
-    const Vec3 pos_a = drawn_position(a);
-    const Vec3 pos_b = drawn_position(b);
+    const Vec3 pos_a = drawn_position(a, layer_up);
+    const Vec3 pos_b = drawn_position(b, layer_up);
     AABox box;
     const float across = width + 0.5f * height + bias;
-    // the caps and the turned sides of a sloped segment reach further up
-    const bool level = pos_b[2] == pos_a[2];
+    // the caps and the turned sides of a sloped segment, or of any in a tilted layer, reach further up
+    const bool level = pos_b[2] == pos_a[2] && layer_up == Vec3{ 0.0f, 0.0f, 1.0f };
     const float upwards = (level ? 0.25f * width + 0.5f * height : width + height) + bias;
     const Vec3 margin = { across, across, upwards };
     for (size_t i = 0; i < 3; ++i) {
@@ -55,7 +48,7 @@ static AABox segment_box(const std::vector<PathVertex>& vertices, size_t id, flo
 }
 
 std::vector<SegmentChunk> make_segment_chunks(const std::vector<uint32_t>& segments, size_t split_at,
-    const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius)
+    const std::vector<PathVertex>& vertices, float travels_radius, float wipes_radius, const Vec3& layer_up)
 {
     // a test costs about as much as drawing a few thousand segments, so smaller chunks cost more than they save
     const size_t min_count = std::max<size_t>(2048, segments.size() / 2048);
@@ -66,9 +59,9 @@ std::vector<SegmentChunk> make_segment_chunks(const std::vector<uint32_t>& segme
         SegmentChunk chunk;
         chunk.first = first;
         chunk.count = last - first;
-        chunk.box = segment_box(vertices, segments[first], travels_radius, wipes_radius);
+        chunk.box = segment_box(vertices, segments[first], travels_radius, wipes_radius, layer_up);
         for (size_t i = first + 1; i < last; ++i) {
-            const AABox box = segment_box(vertices, segments[i], travels_radius, wipes_radius);
+            const AABox box = segment_box(vertices, segments[i], travels_radius, wipes_radius, layer_up);
             for (size_t j = 0; j < 3; ++j) {
                 chunk.box[0][j] = std::min(chunk.box[0][j], box[0][j]);
                 chunk.box[1][j] = std::max(chunk.box[1][j], box[1][j]);

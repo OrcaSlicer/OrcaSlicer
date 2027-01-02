@@ -95,8 +95,8 @@ RammingDialog::RammingDialog(wxWindow* parent,const std::string& parameters)
     Slic3r::GUI::MessageDialog dlg(this, _(L("Ramming denotes the rapid extrusion just before a tool change in a single-extruder MM printer. Its purpose is to "
         "properly shape the end of the unloaded filament so it does not prevent insertion of the new filament and can itself "
         "be reinserted later. This phase is important and different materials can require different extrusion speeds to get "
-        "the good shape. For this reason, the extrusion rates during ramming are adjustable.\n\nThis is an expert-level "
-        "setting, incorrect adjustment will likely lead to jams, extruder wheel grinding into filament etc.")), _(L("Warning")), wxOK | wxICON_EXCLAMATION);// .ShowModal();
+        "a good shape. For this reason, the extrusion rates during ramming are adjustable.\n\nThis is an expert-level "
+        "setting, incorrect adjustment will likely lead to jams, extruder wheel grinding into filament, etc.")), _(L("Warning")), wxOK | wxICON_EXCLAMATION);// .ShowModal();
     dlg.ShowModal();
 }
 
@@ -498,7 +498,7 @@ wxString WipingDialog::BuildTextObjStr(bool multi_language)
     const bool lists_toolhead_filaments = !m_table_indices.empty() && m_table_indices.front().size() < m_physical_indices.size();
 
     if (multi_language) {
-        auto_flush_tip = _L("Orca would re-calculate your flushing volumes everytime the filaments color changed or filaments changed. You could disable the auto-calculate in Orca Slicer > Preferences");
+        auto_flush_tip = _L("Orca would re-calculate your flushing volumes every time the filament colors changed or filaments changed. You could disable the auto-calculate in Orca Slicer > Preferences");
         volume_desp_panel = _L("Flushing volume (mm³) for each filament pair.");
         if (lists_toolhead_filaments)
             volume_desp_panel += " " + _L("Only filaments that share a toolhead are listed.");
@@ -511,7 +511,7 @@ wxString WipingDialog::BuildTextObjStr(bool multi_language)
         ok_btn_label = _L("OK");
         cancel_btn_label = _L("Cancel");
     } else {
-        auto_flush_tip = "Orca would re-calculate your flushing volumes everytime the filaments color changed or filaments changed. You could disable the auto-calculate in Orca Slicer > Preferences";
+        auto_flush_tip = "Orca would re-calculate your flushing volumes every time the filament colors changed or filaments changed. You could disable the auto-calculate in Orca Slicer > Preferences";
         volume_desp_panel = wxString::FromUTF8("Flushing volume (mm³) for each filament pair.");
         if (lists_toolhead_filaments)
             volume_desp_panel += " Only filaments that share a toolhead are listed.";

@@ -358,7 +358,7 @@ void FilamentPickerDialog::SetupLabelsContent(const FilamentColor &fila_color, c
             m_label_preview_color->SetLabel(fila_color.m_colors.begin()->GetAsString(wxC2S_HTML_SYNTAX));
         }
         else{
-            m_label_preview_color->SetLabel(_L("Multiple Color"));
+            m_label_preview_color->SetLabel(_L("Multiple Colors"));
         }
     }
 }

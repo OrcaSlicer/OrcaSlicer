@@ -36,12 +36,15 @@ extern void add_vertex(const Vec3& position, const Vec3& normal, std::vector<flo
 extern void add_triangle(uint16_t v1, uint16_t v2, uint16_t v3, std::vector<uint16_t>& indices);
 extern Vec3 normalize(const Vec3& v);
 extern float dot(const Vec3& v1, const Vec3& v2);
+extern Vec3 cross(const Vec3& v1, const Vec3& v2);
 extern float length(const Vec3& v);
 extern bool operator == (const Vec3& v1, const Vec3& v2);
 extern bool operator != (const Vec3& v1, const Vec3& v2);
 extern Vec3 operator + (const Vec3& v1, const Vec3& v2);
 extern Vec3 operator - (const Vec3& v1, const Vec3& v2);
 extern Vec3 operator * (float f, const Vec3& v);
+// ORCA: where the center line of the vertex is drawn: that of an extrusion is half its height below it.
+extern Vec3 drawn_position(const PathVertex& v, const Vec3& layer_up);
 // The index of the weighted median of the samples (value, weight): in value order, the first
 // sample at which the cumulative weight reaches half of the total. Samples that weigh nothing
 // between them fall back to the middle one by value; no samples gives their count.

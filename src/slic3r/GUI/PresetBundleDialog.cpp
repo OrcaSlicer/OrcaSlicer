@@ -39,7 +39,7 @@ namespace Slic3r { namespace GUI {
 
 PresetBundleDialog::PresetBundleDialog(
     wxWindow* parent, wxWindowID id, const wxString& title, const wxPoint& pos, const wxSize& size, long style)
-    : WebViewHostDialog(parent, id, _L("PresetBundle"), pos, size, style)
+    : WebViewHostDialog(parent, id, _L("Preset Bundle"), pos, size, style)
 {
     wxGetApp().preset_bundle->bundles.PauseRead(); // for the entirety of the preset bundle dialog, we want the update thread to yield.
     create();
@@ -413,7 +413,7 @@ void PresetBundleDialog::UnsubscribeBundle(const std::string& id)
     if (id.empty())
         return;
 
-    const int rc = wxMessageBox(_L("Unsubscribe bundle?"), _L("UnsubscribeBundle"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
+    const int rc = wxMessageBox(_L("Unsubscribe bundle?"), _L("Unsubscribe Bundle"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this);
 
     if (rc != wxYES)
         return;

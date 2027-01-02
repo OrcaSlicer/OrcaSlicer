@@ -4948,6 +4948,17 @@ bool PrintObject::update_layer_height_profile(const ModelObject &model_object, c
 
     return updated;
 }
+
+coordf_t PrintObject::min_layer_height(const ModelObject &model_object, const SlicingParameters &slicing_parameters)
+{
+    std::vector<coordf_t> layer_height_profile;
+    update_layer_height_profile(model_object, slicing_parameters, layer_height_profile);
+    // The profile holds (z, layer height) pairs, and the layers in between interpolate the heights.
+    coordf_t height = slicing_parameters.layer_height;
+    for (size_t i = 1; i < layer_height_profile.size(); i += 2)
+        height = std::min(height, layer_height_profile[i]);
+    return height;
+}
 //BBS:
 void PrintObject::get_certain_layers(float start, float end, std::vector<LayerPtrs> &out, std::vector<BoundingBox> &boundingbox_objects)
 {
@@ -5937,7 +5948,7 @@ const Layer* PrintObject::get_layer_at_printz(coordf_t print_z, coordf_t epsilon
 
 Layer* PrintObject::get_layer_at_printz(coordf_t print_z, coordf_t epsilon) { return const_cast<Layer*>(std::as_const(*this).get_layer_at_printz(print_z, epsilon)); }
 
-const Layer *PrintObject::get_first_layer_bellow_printz(coordf_t print_z, coordf_t epsilon) const
+const Layer *PrintObject::get_first_layer_below_printz(coordf_t print_z, coordf_t epsilon) const
 {
     coordf_t limit = print_z + epsilon;
     auto it = Slic3r::lower_bound_by_predicate(m_layers.begin(), m_layers.end(), [limit](const Layer *layer) { return layer->print_z < limit; });

@@ -38,9 +38,25 @@ public:
 	// and generate_support_cone_wall stays within it. Brim not included.
 	static Polygon cone_base_polygon(double width, double depth, double height, double angle_deg);
 	static std::vector<std::vector<float>> extract_wipe_volumes(const ConfigBase& config);
-	// Estimated total flush volume of a SEMM print with the given number of filaments,
-	// used to reserve wipe tower space before the tower is generated.
-	static float estimate_semm_flush_volume(const ConfigBase& config, size_t filaments_cnt);
+	// Whether every layer starts on the same filament, so it also changes back to it from the last one.
+	static bool is_cyclic_order(const ConfigBase& config);
+	// Estimated flush volume of each tool change of a SEMM layer that prints all the given filaments.
+	static std::vector<float> estimate_semm_flush_volumes(const ConfigBase& config, const std::vector<unsigned int>& filament_ids);
+
+	// What the filament that leaves the nozzle rams into the tower before the next one is wiped.
+	struct Ramming {
+		bool  enabled = false;
+		float volume = 0.f;             // mm3
+		float line_width_ratio = 1.f;   // of the perimeter width
+		float step_ratio = 1.f;         // row pitch, of the ramming line width
+		bool  wipe_on_new_row = false;  // otherwise the wipe first fills the last ramming row
+	};
+	struct ToolChangePlan {
+		Ramming ramming;
+		float   wipe_volume = 0.f;
+	};
+	// Depth of a tower whose layers make the given tool changes.
+	static float estimate_tower_depth(const std::vector<ToolChangePlan>& tool_changes, float width, float layer_height, float nozzle_diameter, float extra_flow, float extra_spacing);
 
     
     // Construct ToolChangeResult from current state of WipeTower2 and WipeTowerWriter2.
@@ -229,7 +245,7 @@ private:
 		SHAPE_REVERSED = -1
 	};
 
-    const float Width_To_Nozzle_Ratio = 1.25f; // desired line width (oval) in multiples of nozzle diameter - may not be actually neccessary to adjust
+    static constexpr float Width_To_Nozzle_Ratio = 1.25f; // desired line width (oval) in multiples of nozzle diameter - may not be actually neccessary to adjust
     const float WT_EPSILON            = 1e-3f;
     float filament_area() const {
         return m_filpar[0].filament_area; // all extruders are assumed to have the same filament diameter at this point

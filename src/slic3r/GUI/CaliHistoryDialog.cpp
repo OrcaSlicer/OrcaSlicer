@@ -262,7 +262,7 @@ void HistoryWindow::sync_history_result(MachineObject* obj)
         return;
     }
     else {
-        m_tips->SetLabel(_L("Success to get history result"));
+        m_tips->SetLabel(_L("Successfully got history result"));
     }
     m_tips->Refresh();
 
@@ -799,7 +799,7 @@ wxArrayString NewCalibrationHistoryDialog::get_all_filaments(const MachineObject
 }
 
 NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const std::vector<PACalibResult> history_results)
-    : DPIDialog(parent, wxID_ANY, _L("New Flow Dynamic Calibration"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
+    : DPIDialog(parent, wxID_ANY, _L("New Flow Dynamics Calibration"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
     , m_history_results(history_results)
 {
     Slic3r::DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
@@ -1058,7 +1058,7 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
 
             wxString duplicate_name_info = wxString::Format(_L("There is already a previous calibration result with the same name: %s. Only one result with a name is saved. Are you sure you want to overwrite the previous result\?"), m_new_result.name);
 
-            duplicate_name_info = wxString::Format(_L("Within the same extruder, the name(%s) must be unique when the filament type, nozzle diameter, and nozzle flow are the same.\n"
+            duplicate_name_info = wxString::Format(_L("Within the same extruder, the name (%s) must be unique when the filament type, nozzle diameter, and nozzle flow are the same.\n"
                                                       "Are you sure you want to override the historical result?"), m_new_result.name);
 
             MessageDialog msg_dlg(nullptr, duplicate_name_info, wxEmptyString, wxICON_WARNING | wxYES_NO);

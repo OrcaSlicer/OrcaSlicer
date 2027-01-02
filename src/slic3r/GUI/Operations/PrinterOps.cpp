@@ -187,7 +187,7 @@ std::optional<Refusal> job_command_refusal(MachineObject* printer, JobCommand co
                            {printer->print_status}};
         if (printer->resume_only_at_printer())
             return Refusal{RefusalKind::Precondition, "resume_at_printer",
-                           L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on printer.")};
+                           L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on the printer.")};
         break;
     case JobCommand::Stop:
         if (!printer->can_abort())

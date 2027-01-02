@@ -281,7 +281,7 @@ _finished:
         case Step::Step_Status::LOAD_ERROR:
             throw Slic3r::RuntimeError(_L("Loading of a model file failed."));
         case Step::Step_Status::MESH_ERROR:
-            throw Slic3r::RuntimeError(_L("Meshing of a model file failed or no valid shape."));
+            throw Slic3r::RuntimeError(_L("Meshing of a model file failed or there is no valid shape."));
         default:
             break;
     }

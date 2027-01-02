@@ -1353,6 +1353,8 @@ TEST_CASE("Print statistics in custom G-code match the final print statistics", 
     DynamicConfig stats = print.print_statistics().config();
     // A 20mm cube with filament_density 1.25 weighs something, unlike the running extruded_weight_total in the header.
     CHECK(stats.opt_float("total_weight") > 0.);
+    // filename_format can hold it, where a slash would start a folder.
+    CHECK(stats.opt_string("silent_print_time").find('/') == std::string::npos);
     for (const std::string &key : number_keys) {
         CAPTURE(key);
         const std::string value = value_of(key);
@@ -3572,6 +3574,16 @@ void slice_lower_half_finer(ModelObject &object)
     object.layer_config_ranges[{ 0., 10. }].assign_config(std::move(range));
 }
 
+// prime_tower_config() for a plate with an object from slice_lower_half_finer(). The tower is sized for
+// the 0.1 mm layers: the rib tower squares twice the area of a 0.2 mm one, more than the corner leaves
+// room for, so it stands nearer the middle of the bed, still clear of the objects.
+DynamicPrintConfig finer_layers_config(std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> extra = {})
+{
+    DynamicPrintConfig config = prime_tower_config(extra);
+    config.set_deserialize_strict({ { "wipe_tower_x", 110 }, { "wipe_tower_y", 110 } });
+    return config;
+}
+
 void print_upper_part_with_filament_2(ModelObject &object, double from_z, double to_z)
 {
     DynamicPrintConfig range;
@@ -3613,7 +3625,7 @@ TEST_CASE("A plate is sliced with objects that do not share their layers when no
     slice_lower_half_finer(*add_object(model, cube(20), 20., 20.));
     add_object(model, cube(20), 60., 20.);
     Print print;
-    print.apply(model, prime_tower_config(support_interface_on_filament_2));
+    print.apply(model, finer_layers_config(support_interface_on_filament_2));
 
     CHECK(print.validate().string.empty());
     REQUIRE_NOTHROW(print.process());
@@ -3628,7 +3640,7 @@ TEST_CASE("Objects that do not share their layers are refused once their support
     overhang.scale(2.f);
     add_object(model, std::move(overhang), 60., 20.);
     Print print;
-    print.apply(model, prime_tower_config(support_interface_on_filament_2));
+    print.apply(model, finer_layers_config(support_interface_on_filament_2));
 
     // Before slicing it is not known whether the overhang gets support.
     CHECK(print.validate().string.empty());
@@ -3641,7 +3653,7 @@ TEST_CASE("Objects that do not share their layers are refused before slicing whe
     slice_lower_half_finer(*add_object(model, cube(20), 20., 20.));
     add_object(model, cube(20), 60., 20.)->config.set_key_value("extruder", new ConfigOptionInt(2));
     Print print;
-    print.apply(model, prime_tower_config());
+    print.apply(model, finer_layers_config());
 
     CHECK_THAT(print.validate().string, Catch::Matchers::ContainsSubstring("prime tower"));
 }
