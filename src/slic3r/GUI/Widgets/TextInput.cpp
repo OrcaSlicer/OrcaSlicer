@@ -183,6 +183,8 @@ void TextInput::SetTextColor(StateColor const& color)
 
 void TextInput::Rescale()
 {
+    StaticBox::Rescale(); // ORCA rescale badge, PlaterPresetComboBox shows one
+
     if (!this->icon.name().empty())
         this->icon.msw_rescale();
     if (!this->icon_1.name().empty())

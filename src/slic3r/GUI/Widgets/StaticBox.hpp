@@ -55,6 +55,10 @@ public:
 
     void ShowBadge(bool show);
 
+    // ORCA: rescales the badge after a DPI change.
+    // Not virtual: a class with its own Rescale() has to call this one itself.
+    void Rescale();
+
 protected:
     void eraseEvent(wxEraseEvent& evt);
 
