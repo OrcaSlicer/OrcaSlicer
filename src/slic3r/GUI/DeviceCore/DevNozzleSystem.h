@@ -208,6 +208,8 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        // grouping (drives the MultiNozzleSyncDialog options)
        const std::vector<DevNozzle> CollectNozzles(int ext_loc, NozzleFlowType flow_type, float diameter = -1.0f) const;
        std::vector<MultiNozzleUtils::NozzleGroupInfo> GetNozzleGroups() const;
+       // Whether the extruder has a nozzle of this diameter with a reported flow type (GetNozzleGroups() lists one without as Standard).
+       bool HasKnownFlowType(int logic_extruder_id, const std::string& diameter) const;
 
        bool  IsIdle() const { return m_state_0_4 == NOZZLE_SYSTEM_IDLE; }
        bool  IsRefreshing() const { return m_state_0_4 == NOZZLE_SYSTEM_REFRESHING; }

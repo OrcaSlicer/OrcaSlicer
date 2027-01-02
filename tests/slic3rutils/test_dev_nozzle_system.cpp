@@ -20,6 +20,8 @@
 
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
@@ -224,4 +226,26 @@ TEST_CASE("Each rack AMS slot and external spool finds the hotend it feeds", "[D
     const DevNozzle* hotend_2 = rack_nozzle_at(system, 1);
     REQUIRE(hotend_2 != nullptr);
     CHECK(system.GetBindAmsSlot(*hotend_2) == DevAmsSlotId{ams_id, 1});
+}
+
+TEST_CASE("An extruder has a known flow type only for the diameters of its reported nozzles", "[DevNozzleSystem][H2C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    ExtderSystemParser::ParseV2_0(json::parse(R"({ "state": 2, "info": [
+        {"id": 0, "hnow": 0, "info": 8, "snow": 65535, "spre": 65535, "star": 65535, "stat": 0, "temp": 25},
+        {"id": 1, "hnow": 1, "info": 8, "snow": 65535, "spre": 65535, "star": 65535, "stat": 0, "temp": 25}
+    ] })"), obj.GetExtderSystem());
+    // Nozzles 0 and 1 are on the right and left toolheads, and 16 is in the rack, which feeds the right one.
+    DevNozzleSystemParser::ParseV2_0(json::parse(R"({ "nozzle": { "info": [
+        {"id": 0, "diameter": 0.4, "type": "N/A"},
+        {"id": 1, "diameter": 0.4, "type": "N/A"},
+        {"id": 16, "diameter": 0.6, "type": "HH01", "stat": 0}
+    ] } })"), obj.GetNozzleSystem());
+
+    const DevNozzleSystem& system = *obj.GetNozzleSystem();
+    CHECK(system.GetNozzleGroups().size() == 3);
+    CHECK_FALSE(system.HasKnownFlowType(LOGIC_L_EXTRUDER_ID, "0.4"));
+    CHECK_FALSE(system.HasKnownFlowType(LOGIC_R_EXTRUDER_ID, "0.4"));
+    CHECK(system.HasKnownFlowType(LOGIC_R_EXTRUDER_ID, "0.6"));
+    CHECK_FALSE(system.HasKnownFlowType(LOGIC_L_EXTRUDER_ID, "0.6"));
 }
