@@ -578,6 +578,8 @@ public:
     WipeTowerBlock* get_block_by_category(int block_key, bool create);
     void add_depth_to_block(int filament_id, int block_key, float depth, bool is_nozzle_change = false);
 	int get_filament_category(int filament_id) const;
+	// Can this filament build the structure of a tower made of tower_filament?
+	bool is_tower_structure_filament(int filament_id, int tower_filament) const;
 	void reset_block_status();
     int get_wall_filament_for_all_layer() const;
 	// for generate new wipe tower
@@ -875,6 +877,9 @@ private:
 	// A fill-in direction (positive Y, negative Y) alternates with each layer.
 	wipe_shape   	m_current_shape = SHAPE_NORMAL;
     size_t 	m_current_tool  = 0;
+    // Orca: the filament the tower structure is built from, resolved once per print by
+    // get_wall_filament_for_all_layer(). -1 until generate_new() runs.
+    int     m_tower_filament = -1;
 	// BBS
     //const std::vector<std::vector<float>> wipe_volumes;
 

@@ -446,6 +446,40 @@ TEST_CASE("A filament change inside a layer of several filaments waits for the n
     CHECK(std::all_of(above.begin(), above.end(), [](const LayerStep &step) { return step.tool == 1; }));
 }
 
+// Support on "Default" follows the object's filament, which a filament change can take off the layer, or bring
+// in only part of the way through it. Support left on a filament the layer does not start with is not printed.
+TEST_CASE("Default support prints in full on a layer whose filament was changed", "[InLayerCodes][SupportFilament]")
+{
+    const std::string filament_types = GENERATE("PLA;PLA", "PLA;PETG");
+    const bool        back_in_layer  = GENERATE(false, true);
+    CAPTURE(filament_types, back_in_layer);
+    const DynamicPrintConfig config = in_layer_config(2, {
+        { "filament_type", filament_types }, { "enable_support", true }, { "support_type", "normal(auto)" },
+        { "support_filament", 0 }, { "support_interface_filament", 0 }, { "independent_support_layer_height", false },
+    });
+    // A 10 x 10 mm stem under a plate that overhangs it by 10 mm on every side.
+    TriangleMesh mesh  = make_cube(10., 10., 4.);
+    TriangleMesh plate = make_cube(30., 30., 1.);
+    plate.translate(-10.f, -10.f, 4.f);
+    mesh.merge(plate);
+    Slice slice(config, std::move(mesh));
+    const auto support_of = [](const std::vector<LayerStep> &steps) {
+        std::vector<LayerStep> support;
+        std::copy_if(steps.begin(), steps.end(), std::back_inserter(support), [](const LayerStep &step) { return step.role == "Support"; });
+        return support;
+    };
+    const std::vector<LayerStep> without_code = printed_steps(slice.layer(code_z));
+    const double                 support      = filament_of(support_of(without_code));
+    REQUIRE(support > 0.);
+
+    std::vector<CustomGCode::Item> codes { { 0.4, CustomGCode::ToolChange, 2, "", "" } };
+    if (back_in_layer)
+        codes.push_back({ code_z, CustomGCode::ToolChange, 1, "", "", place_before(without_code, without_code.size() / 2) });
+    slice.print.set_check_multi_filaments_material_compatibility(false);
+    slice.set_codes(codes, config);
+    CHECK_THAT(filament_of(support_of(slice.layer(code_z))), WithinAbs(support, 0.01));
+}
+
 TEST_CASE("Excluding an object does not skip a code inside its layer", "[InLayerCodes]")
 {
     const auto [flavor, start, end] = GENERATE(table<std::string, std::string, std::string>({
