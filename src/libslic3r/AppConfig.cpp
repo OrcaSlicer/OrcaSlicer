@@ -1805,6 +1805,20 @@ std::string AppConfig::get_nozzle_volume_types_from_config(const std::string& pr
     return nozzle_volume_types;
 }
 
+void AppConfig::rename_nozzle_volume_types_in_config(const std::string& old_printer, const std::string& new_printer)
+{
+    if (old_printer == new_printer || !has_section("nozzle_volume_types"))
+        return;
+    std::map<std::string, std::string> data = get_section("nozzle_volume_types");
+    data.erase(new_printer);
+    if (auto entry = data.extract(old_printer)) {
+        entry.key() = new_printer;
+        data.insert(std::move(entry));
+    }
+    set_section("nozzle_volume_types", data);
+    m_dirty = true;
+}
+
 std::string AppConfig::get_network_plugin_version() const
 {
     return get(SETTING_NETWORK_PLUGIN_VERSION);

@@ -173,11 +173,15 @@ bool queue_orphaned_info_files(CloudDeleteQueue& queue, uint64_t generation, con
     return true;
 }
 
-void remove_info_file(const std::string& info_path)
+void remove_info_file(const std::string& info_path, const std::string& setting_id)
 {
     if (info_path.empty() || !boost::filesystem::exists(boost::filesystem::path(info_path)))
         return;
     InstanceLock instance_lock(user_presets_lock_path());
+    Preset info(Preset::TYPE_INVALID, "");
+    info.load_info(info_path);
+    if (info.setting_id != setting_id)
+        return;
     boost::nowide::remove(info_path.c_str());
     BOOST_LOG_TRIVIAL(info) << "Deleted .info file after cloud confirmation: " << info_path;
 }
@@ -196,7 +200,7 @@ void send_cloud_deletes(CloudDeleteQueue&                                       
         },
         [&on_gone](const CloudDeleteQueue::Entry& entry) {
             // The cloud has no such profile any more, so the .info that kept the delete pending can go.
-            remove_info_file(entry.info_path);
+            remove_info_file(entry.info_path, entry.setting_id);
             if (on_gone)
                 on_gone(entry);
         });

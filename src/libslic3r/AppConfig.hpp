@@ -307,6 +307,27 @@ public:
         m_printer_settings[printer][name] = value;
         m_dirty = true;
     }
+    // Move the settings remembered for the printer preset `old_printer` to `new_printer`, replacing any there.
+    void rename_printer_settings(const std::string &old_printer, const std::string &new_printer) {
+        auto it = m_printer_settings.find(old_printer);
+        if (it == m_printer_settings.end() || old_printer == new_printer)
+            return;
+        std::map<std::string, std::string> settings = std::move(it->second);
+        m_printer_settings.erase(it);
+        m_printer_settings[new_printer] = std::move(settings);
+        m_dirty = true;
+    }
+    // Replace `old_value` by `new_value` in the settings remembered for every printer, for the setting names
+    // `is_name` accepts.
+    template<typename NamePredicate>
+    void replace_printer_setting_values(NamePredicate is_name, const std::string &old_value, const std::string &new_value) {
+        for (auto &[printer, settings] : m_printer_settings)
+            for (auto &[name, value] : settings)
+                if (value == old_value && is_name(name)) {
+                    value   = new_value;
+                    m_dirty = true;
+                }
+    }
 
 	const std::map<std::string, BBLocalMachine>& get_local_machines() const { return m_local_machines; }
 	void erase_local_machine(std::string dev_id)
@@ -371,6 +392,8 @@ public:
 
     void save_nozzle_volume_types_to_config(const std::string& printer_name, const std::string& nozzle_volume_types);
     std::string get_nozzle_volume_types_from_config(const std::string& printer_name);
+    // Move the flow types saved for the printer preset `old_printer` to `new_printer`, replacing any there.
+    void rename_nozzle_volume_types_in_config(const std::string& old_printer, const std::string& new_printer);
 
 	// reset the current print / filament / printer selections, so that
 	// the  PresetBundle::load_selections(const AppConfig &config) call will select

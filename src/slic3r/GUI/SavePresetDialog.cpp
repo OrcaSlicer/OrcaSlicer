@@ -12,6 +12,7 @@
 #include "slic3r/GUI/Widgets/RadioGroup.hpp"
 #include "libslic3r/Config.hpp"
 #include "slic3r/GUI/Widgets/LabeledCheckBox.hpp"
+#include "slic3r/GUI/Widgets/SwitchButton.hpp"
 #include <cstring>
 #include "slic3r/GUI/wxExtensions.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -123,7 +124,23 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     m_valid_label = new wxStaticText(m_parent, wxID_ANY, "");
     m_valid_label->SetForegroundColour(wxColor(255, 111, 0));
 
-    sizer->Add(label_top, 0, wxEXPAND | wxLEFT | wxTOP, BORDER_W);
+    // Renaming applies to a user preset of its own; a physical printer's entry is not one.
+    const bool can_rename = parent->m_offer_rename && sel_preset.is_user() &&
+                            !(m_type == Preset::TYPE_PRINTER && wxGetApp().preset_bundle->physical_printers.has_selection());
+    if (can_rename) {
+        label_top->Hide();
+        m_rename_switch = new SwitchButton(m_parent);
+        m_rename_switch->SetFont(::Label::Body_14);
+        m_rename_switch->SetMaxSize(wxSize(SAVE_PRESET_DIALOG_INPUT_SIZE.x, -1)); // the labels are drawn to fit in it
+        // TRN The two choices of a switch above the name field: save a copy of the preset as the name, or rename the preset as the name.
+        m_rename_switch->SetLabels(_L("Save as"), _L("Rename as"));
+        // TRN %s is the name of the selected preset.
+        m_rename_switch->SetToolTip(wxString::Format(_L("Renaming gives \"%s\" the new name instead of saving a copy. The presets and "
+                                                        "printers that use it follow the new name."),
+                                                     from_u8(sel_preset.name)));
+        sizer->Add(m_rename_switch, 0, wxLEFT | wxTOP, BORDER_W);
+    } else
+        sizer->Add(label_top, 0, wxEXPAND | wxLEFT | wxTOP, BORDER_W);
     sizer->AddSpacer(FromDIP(5));
     sizer->Add(input_sizer_h, 0, wxALIGN_CENTER|wxLEFT|wxRIGHT, BORDER_W);
     sizer->AddSpacer(FromDIP(5));
@@ -137,7 +154,10 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         _L("Preset Inside Project") // 1
     }, wxVERTICAL);
 
-    sizer->Add(m_radio_group, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
+    // What applies to a saved copy only: a renamed preset keeps where it is stored and its parent.
+    auto *copy_options = new wxBoxSizer(wxVERTICAL);
+    sizer->Add(copy_options, 0, wxEXPAND);
+    copy_options->Add(m_radio_group, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
 
     if (parent->m_mode == comDevelop) {
         // A new user copy of a system preset inherits from the selected system preset.
@@ -146,17 +166,17 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
 
         auto detach_checkbox = new LabeledCheckBox(parent, has_parent ? _L("Detach from parent") : _L("Save without parent"));
         detach_checkbox->SetToolTip(_L("Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."));
-        sizer->Add(detach_checkbox, 0, wxTOP | wxLEFT, BORDER_W);
-        sizer->AddSpacer(FromDIP(5));
+        copy_options->Add(detach_checkbox, 0, wxTOP | wxLEFT, BORDER_W);
+        copy_options->AddSpacer(FromDIP(5));
 
         const wxString parent_text = has_parent ? from_u8(parent_name) : _L("Unique preset");
         auto parent_label          = new wxStaticText(parent, wxID_ANY, parent_text);
         parent_label->SetFont(::Label::Body_12);
         parent_label->SetForegroundColour(wxColour("#6B6B6B"));
         parent_label->SetToolTip(has_parent ? _L("Parent preset") : _L("This preset does not inherit from another preset."));
-        sizer->Add(parent_label, 0, wxEXPAND | wxLEFT, BORDER_W + FromDIP(24));
+        copy_options->Add(parent_label, 0, wxEXPAND | wxLEFT, BORDER_W + FromDIP(24));
 
-        sizer->AddSpacer(FromDIP(5));
+        copy_options->AddSpacer(FromDIP(5));
 
         // Set initial state (unchecked by default)
         detach_checkbox->SetValue(m_detach);
@@ -166,7 +186,15 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
             event.Skip();
         });
     }
-    
+
+    if (m_rename_switch != nullptr)
+        m_rename_switch->Bind(wxEVT_TOGGLEBUTTON, [this, sizer, copy_options](wxCommandEvent &event) {
+            sizer->Show(copy_options, !is_renaming());
+            update();
+            m_parent->GetSizer()->SetSizeHints(m_parent); // the minimum height follows what is shown
+            event.Skip();
+        });
+
     m_radio_group->Bind(wxEVT_COMMAND_RADIOBOX_SELECTED, [this](wxCommandEvent &e) {
         m_save_to_project = m_radio_group->GetSelection() == 1;
     });
@@ -179,9 +207,13 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     update();
 }
 
-PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line)
+PresetNameStatus check_preset_name(const PresetCollection &presets, const std::string &name, wxString &info_line, const bool renaming_existing)
 {
     info_line.clear();
+
+    const bool is_selected = name == presets.get_selected_preset_name();
+    if (renaming_existing && is_selected)
+        return PresetNameStatus::Invalid; // Nothing to rename; OK stays disabled without a message.
 
     static const char *unusable_symbols = "<>[]:/\\|?*\"";
     if (name.find_first_of(unusable_symbols) != std::string::npos) {
@@ -205,11 +237,13 @@ PresetNameStatus check_preset_name(const PresetCollection &presets, const std::s
         return PresetNameStatus::Invalid;
     }
 
-    if (existing && name != presets.get_selected_preset_name()) {
-        if (existing->is_compatible)
+    if (existing && !is_selected) {
+        if (renaming_existing || existing->is_compatible)
             info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists.")) % name).str());
         else
             info_line = from_u8((boost::format(_u8L("Preset \"%1%\" already exists and is incompatible with the current printer.")) % name).str());
+        if (renaming_existing)
+            return PresetNameStatus::Invalid; // A rename must not overwrite another preset.
         info_line += "\n" + _L("Please note that saving will overwrite the current preset.");
         return PresetNameStatus::Warning;
     }
@@ -264,7 +298,13 @@ PresetNameStatus check_preset_name(const PresetCollection &presets, const std::s
         return PresetNameStatus::Invalid;
     }
 
-    if (presets.get_preset_name_by_alias(name) != name) {
+    // A renamed preset gives up its own alias, so only another preset's stands in the way.
+    const bool alias_taken = renaming_existing ?
+        std::any_of(presets.begin(), presets.end(), [&](const Preset &preset) {
+            return preset.alias == name && preset.is_visible && preset.is_compatible && preset.name != presets.get_selected_preset_name();
+        }) :
+        presets.get_preset_name_by_alias(name) != name;
+    if (alias_taken) {
         info_line = _L("The name cannot be the same as a preset alias name.");
         return PresetNameStatus::Invalid;
     }
@@ -278,12 +318,14 @@ std::optional<bool> locked_save_location(const PresetCollection &presets, const 
     return existing != nullptr ? std::optional<bool>(existing->is_project_embedded) : std::nullopt;
 }
 
+bool SavePresetDialog::Item::is_renaming() const { return m_rename_switch != nullptr && m_rename_switch->GetValue(); }
+
 void SavePresetDialog::Item::update()
 {
     m_preset_name = into_u8(m_input_ctrl->GetTextCtrl()->GetValue());
 
-    wxString                 info_line;
-    const PresetNameStatus   status = check_preset_name(*m_presets, m_preset_name, info_line);
+    wxString               info_line;
+    const PresetNameStatus status = check_preset_name(*m_presets, m_preset_name, info_line, is_renaming());
     m_valid_type = status == PresetNameStatus::Invalid ? NoValid : status == PresetNameStatus::Warning ? Warning : Valid;
 
     // BBS: add project embedded presets logic
@@ -330,8 +372,9 @@ void SavePresetDialog::Item::DoSetSize(int x, int y, int width, int height, int 
 //          SavePresetDialog
 //-----------------------------------------------
 
-SavePresetDialog::SavePresetDialog(wxWindow* parent, Preset::Type type, int mode, std::string suffix)
-    : DPIDialog(parent, wxID_ANY, _L("Save preset"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX), m_mode(mode)
+SavePresetDialog::SavePresetDialog(wxWindow* parent, Preset::Type type, int mode, std::string suffix, bool offer_rename)
+    : DPIDialog(parent, wxID_ANY, _L("Save preset"), wxDefaultPosition, wxDefaultSize, wxCAPTION | wxCLOSE_BOX), m_mode(mode),
+      m_offer_rename(offer_rename)
 {
     build(std::vector<Preset::Type>{type}, suffix);
     wxGetApp().UpdateDlgDarkUI(this);
@@ -421,6 +464,14 @@ bool SavePresetDialog::get_detach_value(Preset::Type type)
     return false;
 }
 
+bool SavePresetDialog::get_rename_value(Preset::Type type)
+{
+    for (const Item* item : m_items)
+        if (item->type() == type)
+            return item->is_renaming();
+    return false;
+}
+
 bool SavePresetDialog::enable_ok_btn() const
 {
     for (const Item *item : m_items)
@@ -499,6 +550,9 @@ void SavePresetDialog::on_dpi_changed(const wxRect &suggested_rect)
     const int &em = em_unit();
 
     //for (Item *item : m_items) item->update_valid_bmp();
+    for (Item *item : m_items)
+        if (item->m_rename_switch != nullptr)
+            item->m_rename_switch->Rescale();
 
     // const wxSize& size = wxSize(45 * em, 35 * em);
     //SetMinSize(/*size*/ wxSize(100, 50));

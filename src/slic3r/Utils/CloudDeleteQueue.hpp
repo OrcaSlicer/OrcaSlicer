@@ -101,8 +101,9 @@ private:
 // since `generation`, which ends the scan.
 bool queue_orphaned_info_files(CloudDeleteQueue& queue, uint64_t generation, const std::string& user_dir);
 
-// Removes a confirmed delete's .info file, under the lock other instances take to edit user presets.
-void remove_info_file(const std::string& info_path);
+// Removes the .info file of the confirmed delete of `setting_id`, under the lock other instances take to edit
+// user presets. A file that no longer holds that id belongs to a preset that took the name since, and stays.
+void remove_info_file(const std::string& info_path, const std::string& setting_id);
 
 // One pass of `queue` through `agent`: sends the signed-in account's due deletes, each only with its
 // owner's token, and removes the .info file of every delete the cloud confirms before handing the entry

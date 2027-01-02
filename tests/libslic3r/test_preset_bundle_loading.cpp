@@ -10849,3 +10849,264 @@ TEST_CASE("An orphan beside a chain is reported exactly once", "[Preset][Bundle]
     CHECK(orphan_reports == 1);
     CHECK(orphan_substitutions == 1);
 }
+
+namespace {
+
+// The "key = value" lines of a preset's .info file.
+std::string read_text_file(const boost::filesystem::path &file)
+{
+    std::ifstream in(file.string());
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+nlohmann::json read_json_file(const boost::filesystem::path &file)
+{
+    std::ifstream in(file.string());
+    return nlohmann::json::parse(in);
+}
+
+// Load `coll` from an empty folder of `temp_dir` so it writes its presets there.
+void point_at_temp_dir(PresetCollection &coll, const ScopedTemporaryDir &temp_dir, const std::string &type_dir)
+{
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), type_dir, substitutions, ForwardCompatibilitySubstitutionRule::Disable);
+}
+
+// Add a user preset to `coll` and write it where the collection keeps it.
+Preset &add_saved_user_preset(PresetCollection &coll, const std::string &name, const std::string &inherits = {})
+{
+    add_inmemory_preset(coll, name, inherits);
+    Preset *preset = coll.find_preset(name, false, true);
+    preset->file   = coll.path_for_preset(*preset);
+    const Preset *parent = inherits.empty() ? nullptr : coll.find_preset(inherits, false, true);
+    DynamicPrintConfig parent_config = parent != nullptr ? parent->config : DynamicPrintConfig();
+    REQUIRE(preset->save(parent != nullptr ? &parent_config : nullptr));
+    return *preset;
+}
+
+} // namespace
+
+TEST_CASE("Renaming a user preset rewrites its file and its children, keeping the selection and unsaved edits", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetCollection   filaments(Preset::TYPE_FILAMENT, Preset::filament_options(),
+                                 static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults()));
+    point_at_temp_dir(filaments, temp_dir, PRESET_FILAMENT_NAME);
+    const boost::filesystem::path filament_dir = temp_dir.path() / PRESET_FILAMENT_NAME;
+
+    {
+        Preset &root    = add_saved_user_preset(filaments, "Old Root");
+        root.setting_id = "cloud-1";
+        root.user_id    = "u1";
+        root.save_info();
+    }
+    add_saved_user_preset(filaments, "Child", "Old Root");
+    add_saved_user_preset(filaments, "Other");
+    add_inmemory_preset(filaments, "System PLA").is_system = true;
+    REQUIRE(boost::filesystem::exists(filament_dir / "base" / "Old Root.json"));
+
+    filaments.select_preset_by_name("Old Root", true);
+    filaments.get_edited_preset().config.option<ConfigOptionFloats>("filament_cost", true)->values = {42.};
+    REQUIRE(filaments.current_is_dirty());
+
+    REQUIRE(filaments.rename_preset("Old Root", "New Root"));
+
+    CHECK(filaments.find_preset("Old Root", false) == nullptr);
+    const Preset *renamed = filaments.find_preset("New Root", false, true);
+    REQUIRE(renamed != nullptr);
+    CHECK(renamed->file == (filament_dir / "base" / "New Root.json").make_preferred().string());
+    CHECK(renamed->config.option<ConfigOptionStrings>("filament_settings_id")->values.front() == "New Root");
+    CHECK(read_json_file(filament_dir / "base" / "New Root.json")["name"] == "New Root");
+    CHECK_FALSE(boost::filesystem::exists(filament_dir / "base" / "Old Root.json"));
+    // The renamed preset is synced as a new cloud profile; the old one is left marked for deletion.
+    CHECK(renamed->setting_id.empty());
+    CHECK(renamed->sync_info == "create");
+    CHECK(renamed->user_id == "u1");
+    REQUIRE(boost::filesystem::exists(filament_dir / "base" / "Old Root.info"));
+    CHECK(read_text_file(filament_dir / "base" / "Old Root.info").find("sync_info = delete") != std::string::npos);
+
+    // Still selected, with the unsaved edit.
+    CHECK(filaments.get_selected_preset_name() == "New Root");
+    CHECK(filaments.get_edited_preset().name == "New Root");
+    CHECK(filaments.get_edited_preset().config.option<ConfigOptionFloats>("filament_cost")->values == std::vector<double>{42.});
+    CHECK(filaments.current_is_dirty());
+
+    const Preset *child = filaments.find_preset("Child", false);
+    REQUIRE(child != nullptr);
+    CHECK(child->inherits() == "New Root");
+    CHECK(read_json_file(filament_dir / "Child.json")[BBL_JSON_KEY_INHERITS] == "New Root");
+
+    // A taken name, a system preset and an unknown preset are refused.
+    CHECK_FALSE(filaments.rename_preset("New Root", "Other"));
+    CHECK_FALSE(filaments.rename_preset("System PLA", "Mine"));
+    CHECK_FALSE(filaments.rename_preset("Missing", "Mine"));
+    CHECK(filaments.find_preset("New Root", false) != nullptr);
+}
+
+TEST_CASE("Renaming a preset onto the name of a deleted one keeps the delete still pending for it", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetCollection   filaments(Preset::TYPE_FILAMENT, Preset::filament_options(),
+                                 static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults()));
+    point_at_temp_dir(filaments, temp_dir, PRESET_FILAMENT_NAME);
+    const boost::filesystem::path base_dir = temp_dir.path() / PRESET_FILAMENT_NAME / "base";
+    {
+        Preset &preset    = add_saved_user_preset(filaments, "First");
+        preset.setting_id = "cloud-1";
+        preset.save_info();
+    }
+
+    REQUIRE(filaments.rename_preset("First", "Second"));
+    REQUIRE(filaments.rename_preset("Second", "First"));
+
+    // The preset has an .info of its own, and the delete of its first cloud profile is found by the next start.
+    CHECK(read_text_file(base_dir / "First.info").find("sync_info = create") != std::string::npos);
+    CHECK(read_text_file(base_dir / "First.info").find("cloud-1") == std::string::npos);
+    REQUIRE(boost::filesystem::exists(base_dir / "cloud-1.info"));
+    CHECK(read_text_file(base_dir / "cloud-1.info").find("setting_id = cloud-1") != std::string::npos);
+    CHECK_FALSE(boost::filesystem::exists(base_dir / "cloud-1.json"));
+}
+
+TEST_CASE("Renaming a printer keeps the filaments for it known by alias", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    point_at_temp_dir(bundle.filaments, temp_dir, PRESET_FILAMENT_NAME);
+    add_saved_user_preset(bundle.printers, "My Printer");
+    const auto add_filament = [&bundle](const std::string &name, const std::string &printer) {
+        Preset &filament = add_saved_user_preset(bundle.filaments, name);
+        filament.config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true);
+        filament.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {printer};
+        bundle.filaments.get_preset_alias(filament);
+    };
+    add_filament("My PETG @Mine", "My Printer");
+    add_filament("My ABS @Other", "Other Printer");
+    REQUIRE(bundle.filaments.get_preset_name_by_alias("My PETG") == "My PETG @Mine");
+    REQUIRE(bundle.filaments.get_preset_name_by_alias("My ABS") == "My ABS @Other");
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "My Printer", "Renamed Printer"));
+
+    CHECK(bundle.filaments.get_preset_name_by_alias("My PETG") == "My PETG @Mine");
+    CHECK(bundle.filaments.get_preset_name_by_alias("My ABS") == "My ABS @Other");
+    Preset probe(Preset::TYPE_FILAMENT, "Probe");
+    probe.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"Renamed Printer"};
+    CHECK(bundle.filaments.is_alias_exist("My PETG", &probe));
+    probe.config.option<ConfigOptionStrings>("compatible_printers")->values = {"My Printer"};
+    CHECK_FALSE(bundle.filaments.is_alias_exist("My PETG", &probe));
+}
+
+TEST_CASE("Renaming a printer follows it into unsaved changes naming it", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    point_at_temp_dir(bundle.filaments, temp_dir, PRESET_FILAMENT_NAME);
+    add_saved_user_preset(bundle.printers, "My Printer");
+    add_saved_user_preset(bundle.filaments, "My PLA");
+    bundle.filaments.select_preset_by_name("My PLA", true);
+    auto printers = [](Preset &preset) -> std::vector<std::string> & {
+        return preset.config.option<ConfigOptionStrings>("compatible_printers", true)->values;
+    };
+    printers(bundle.filaments.get_edited_preset()) = {"Other Printer", "My Printer"};
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "My Printer", "Renamed Printer"));
+
+    CHECK(printers(bundle.filaments.get_edited_preset()) == std::vector<std::string>{"Other Printer", "Renamed Printer"});
+    CHECK(printers(bundle.filaments.get_selected_preset()).empty());
+}
+
+TEST_CASE("Renaming a printer preset keeps its remembered nozzle flow type and counts", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    AppConfig          app_config;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    add_presets_of_one_base(bundle);
+    bundle.printers.select_preset_by_name("Modded", true);
+    const auto edited_counts = [&bundle] {
+        return bundle.printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats", true);
+    };
+    // Left by a deleted preset that had the new name.
+    app_config.save_nozzle_volume_types_to_config("Renamed", "Standard");
+    bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = {nvtHighFlow};
+    edited_counts()->values = {"High Flow#1"};
+    bundle.remember_nozzle_volume_types(app_config);
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "Modded", "Renamed"));
+    PresetBundle::rename_preset_in_app_config(app_config, Preset::TYPE_PRINTER, "Modded", "Renamed");
+
+    CHECK(bundle.remembered_nozzle_volume_types(app_config, *bundle.printers.find_preset("Renamed")) == std::vector<int>{nvtHighFlow});
+    edited_counts()->values.clear();
+    CHECK(bundle.restore_nozzle_counts());
+    CHECK(edited_counts()->values == std::vector<std::string>{"High Flow#1"});
+    // What the next session reads.
+    CHECK(app_config.get_nozzle_volume_types_from_config("Renamed") == "High Flow");
+    CHECK(app_config.get_nozzle_volume_types_from_config("Modded").empty());
+}
+
+TEST_CASE("Renaming a user preset follows it into the presets, filament slots and remembered selections naming it", "[Preset][Rename]")
+{
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    point_at_temp_dir(bundle.printers, temp_dir, PRESET_PRINTER_NAME);
+    point_at_temp_dir(bundle.prints, temp_dir, PRESET_PRINT_NAME);
+    point_at_temp_dir(bundle.filaments, temp_dir, PRESET_FILAMENT_NAME);
+
+    {
+        add_inmemory_preset(bundle.printers, "My Printer");
+        Preset &printer = *bundle.printers.find_preset("My Printer", false, true);
+        printer.config.option<ConfigOptionString>("default_print_profile", true)->value      = "My Process";
+        printer.config.option<ConfigOptionStrings>("default_filament_profile", true)->values = {"My PLA"};
+        printer.file = bundle.printers.path_for_preset(printer);
+        REQUIRE(printer.save(nullptr));
+    }
+    {
+        add_inmemory_preset(bundle.prints, "My Process");
+        Preset &print = *bundle.prints.find_preset("My Process", false, true);
+        print.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"My Printer", "Other Printer"};
+        print.file = bundle.prints.path_for_preset(print);
+        REQUIRE(print.save(nullptr));
+    }
+    {
+        add_inmemory_preset(bundle.filaments, "My PLA");
+        Preset &filament = *bundle.filaments.find_preset("My PLA", false, true);
+        filament.config.option<ConfigOptionStrings>("compatible_printers", true)->values = {"My Printer"};
+        filament.config.option<ConfigOptionStrings>("compatible_prints", true)->values   = {"My Process"};
+        filament.file = bundle.filaments.path_for_preset(filament);
+        REQUIRE(filament.save(nullptr));
+    }
+    bundle.filament_presets = {"My PLA", "My PLA"};
+
+    AppConfig app_config;
+    app_config.set_printer_setting("My Printer", PRESET_PRINTER_NAME, "My Printer");
+    app_config.set_printer_setting("My Printer", PRESET_PRINT_NAME, "My Process");
+    app_config.set_printer_setting("My Printer", PRESET_FILAMENT_NAME, "My PLA");
+    app_config.set_printer_setting("My Printer", "filament_01", "My PLA");
+
+    auto strings = [](const PresetCollection &coll, const std::string &name, const std::string &key) {
+        return coll.find_preset(name, false)->config.option<ConfigOptionStrings>(key)->values;
+    };
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINTER, "My Printer", "Renamed Printer"));
+    PresetBundle::rename_preset_in_app_config(app_config, Preset::TYPE_PRINTER, "My Printer", "Renamed Printer");
+    CHECK(strings(bundle.prints, "My Process", "compatible_printers") == std::vector<std::string>{"Renamed Printer", "Other Printer"});
+    CHECK(strings(bundle.filaments, "My PLA", "compatible_printers") == std::vector<std::string>{"Renamed Printer"});
+    CHECK(read_json_file(bundle.prints.find_preset("My Process", false)->file)["compatible_printers"] ==
+          nlohmann::json::array({"Renamed Printer", "Other Printer"}));
+    CHECK_FALSE(app_config.has_printer_settings("My Printer"));
+    CHECK(app_config.get_printer_setting("Renamed Printer", PRESET_PRINTER_NAME) == "Renamed Printer");
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_PRINT, "My Process", "Renamed Process"));
+    PresetBundle::rename_preset_in_app_config(app_config, Preset::TYPE_PRINT, "My Process", "Renamed Process");
+    CHECK(strings(bundle.filaments, "My PLA", "compatible_prints") == std::vector<std::string>{"Renamed Process"});
+    CHECK(bundle.printers.find_preset("Renamed Printer", false)->config.opt_string("default_print_profile") == "Renamed Process");
+    CHECK(app_config.get_printer_setting("Renamed Printer", PRESET_PRINT_NAME) == "Renamed Process");
+
+    REQUIRE(bundle.rename_preset(Preset::TYPE_FILAMENT, "My PLA", "Renamed PLA"));
+    PresetBundle::rename_preset_in_app_config(app_config, Preset::TYPE_FILAMENT, "My PLA", "Renamed PLA");
+    CHECK(bundle.filament_presets == std::vector<std::string>{"Renamed PLA", "Renamed PLA"});
+    CHECK(strings(bundle.printers, "Renamed Printer", "default_filament_profile") == std::vector<std::string>{"Renamed PLA"});
+    CHECK(app_config.get_printer_setting("Renamed Printer", PRESET_FILAMENT_NAME) == "Renamed PLA");
+    CHECK(app_config.get_printer_setting("Renamed Printer", "filament_01") == "Renamed PLA");
+}

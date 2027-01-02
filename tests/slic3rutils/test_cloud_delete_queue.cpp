@@ -342,3 +342,17 @@ TEST_CASE("A scan that started before an account switch queues nothing", "[Cloud
     CHECK_FALSE(queue_orphaned_info_files(queue, scan_generation, user_dir.string()));
     CHECK(queue.size() == 0);
 }
+
+TEST_CASE("A confirmed delete leaves the .info of a preset that took the name since", "[CloudDeleteQueue]")
+{
+    ScopedTemporaryDir dir("orca-delete-info");
+    const auto         info = dir.path() / "PETG.info";
+
+    write_file(info, "sync_info = create\nuser_id = A\nsetting_id = \n");
+    Slic3r::remove_info_file(info.string(), "u1");
+    CHECK(boost::filesystem::exists(info));
+
+    write_file(info, "sync_info = delete\nuser_id = A\nsetting_id = u1\n");
+    Slic3r::remove_info_file(info.string(), "u1");
+    CHECK_FALSE(boost::filesystem::exists(info));
+}
