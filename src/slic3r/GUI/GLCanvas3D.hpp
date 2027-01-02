@@ -26,6 +26,7 @@
 #include <memory>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "GLToolbar.hpp"
@@ -102,6 +103,7 @@ namespace CustomGCode { struct Item; }
 namespace GUI {
 
 class Bed3D;
+class PartPlate;
 class PartPlateList;
 #ifdef SLIC3R_CAD
 class DesignSketchTool;   // Design tab: interactive 2D sketch tool
@@ -1007,6 +1009,7 @@ public:
 
     void load_arrange_settings();
     ArrangeSettings& get_arrange_settings();
+    const ArrangeSettings& get_arrange_settings() const;
     // Saves the current print mode's spacing, rotation and material rule to the app config under the
     // keys the Arrange options panel writes, for settings changed outside the panel.
     void store_arrange_settings();
@@ -1579,12 +1582,38 @@ public:
 
     double get_size_proportional_to_max_bed_size(double factor) const;
 
-    // BBS: get empty cells to put new object
-    // start_point={-1,-1} means sort from bed center, step is the unscaled x,y stride
-    std::vector<Vec2f> get_empty_cells(const Vec2f start_point, const Vec2f step = {10, 10});
-    // BBS: get the nearest empty cell
-    // start_point={-1,-1} means sort from bed center
-    Vec2f get_nearest_empty_cell(const Vec2f start_point, const Vec2f step = {10, 10});
+    double get_placement_spacing() const;
+
+    // ORCA: Get up to max_count empty cells on target_plate (or the current plate if null),
+    // sorted by distance from start_point.
+    // object_size is the x,y footprint of the object/group to place.
+    // When footprints is non-empty, each box (relative to the group center) is tested individually
+    // instead of treating the full object_size rectangle as solid.
+    std::vector<Vec2d> get_empty_cells(const Vec2d& start_point,
+                                       const Vec2d& object_size = {10., 10.},
+                                       double spacing = 1.0,
+                                       size_t max_count = std::numeric_limits<size_t>::max(),
+                                       const std::vector<const ModelInstance*>& excluded_instances = {},
+                                       const std::vector<BoundingBoxf>& footprints = {},
+                                       PartPlate *target_plate = nullptr) const;
+
+    // Get the nearest empty cell on target_plate (or the current plate if null)
+    std::optional<Vec2d> get_nearest_empty_cell(const Vec2d& start_point,
+                                                const Vec2d& object_size = {10., 10.},
+                                                double spacing = 1.0,
+                                                const std::vector<const ModelInstance*>& excluded_instances = {},
+                                                const std::vector<BoundingBoxf>& footprints = {},
+                                                PartPlate *target_plate = nullptr) const;
+
+    // ORCA: Get empty cells around start_point, sorted by distance from it, up to max_count.
+    // Not restricted to plates, intended to be used to place objects outside of plates.
+    std::vector<Vec2d> get_empty_cells_around(const Vec2d& start_point,
+                                              const Vec2d& object_size,
+                                              double spacing,
+                                              size_t max_count = 1,
+                                              const std::vector<const ModelInstance*>& excluded_instances = {},
+                                              const std::vector<BoundingBoxf>& footprints = {},
+                                              bool avoid_plates = true) const;
 
     void set_cursor(ECursorType type);
     void msw_rescale() { m_gcode_viewer.invalidate_legend(); }
