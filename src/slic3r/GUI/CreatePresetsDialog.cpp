@@ -52,6 +52,7 @@
 #include <wx/anybutton.h>
 #include <wx/colour.h>
 #include <wx/dcgraph.h>
+#include <wx/display.h>
 #include <wx/string.h>
 #include <wx/gdicmn.h>
 #include <wx/event.h>
@@ -407,12 +408,14 @@ static wxBoxSizer* create_option_label(wxWindow *parent, wxString label)
     wxStaticText *text = new wxStaticText(parent, wxID_ANY, label);
     set_text_style(text);
 
+    // ORCA the size of the label comes from spacers. wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
     wxBoxSizer *line = new wxBoxSizer(wxHORIZONTAL);   // text centred on the first control's height
     line->Add(text, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, parent->FromDIP(10));
-    line->SetMinSize(parent->FromDIP(wxSize(150, 24)));
+    line->Add(0, parent->FromDIP(24));                 // height of the line
 
     wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);    // keeps that line at the top of taller rows
     sizer->Add(line, 0);
+    sizer->Add(parent->FromDIP(150), 0);               // width of the label column
     return sizer;
 }
 
@@ -752,26 +755,15 @@ static std::string get_printer_nozzle_diameter(std::string printer_name) {
     }
 }
 
+// Moves the dialog left / up when it goes over the right / bottom edge of its screen. 50 leaves room for a taskbar
 static void adjust_dialog_in_screen(DPIDialog* dialog) {
-    wxSize screen_size = wxGetDisplaySize();
-    int    pos_x, pos_y, size_x, size_y, screen_width, screen_height, dialog_x, dialog_y;
-    pos_x         = dialog->GetPosition().x;
-    pos_y         = dialog->GetPosition().y;
-    size_x        = dialog->GetSize().x;
-    size_y        = dialog->GetSize().y;
-    screen_width  = screen_size.GetWidth();
-    screen_height = screen_size.GetHeight();
-    dialog_x      = pos_x;
-    dialog_y      = pos_y;
-    if (pos_x + size_x > screen_width) {
-        int exceed_x = pos_x + size_x - screen_width;
-        dialog_x -= exceed_x;
-    }
-    if (pos_y + size_y > screen_height - 50) {
-        int exceed_y = pos_y + size_y - screen_height + 50;
-        dialog_y -= exceed_y;
-    }
-    if (pos_x != dialog_x || pos_y != dialog_y) { dialog->SetPosition(wxPoint(dialog_x, dialog_y)); }
+    // ORCA use the screen the dialog is on. Measured against the primary one, a dialog on another monitor was moved back to it
+    const wxRect  screen = wxDisplay(dialog).GetGeometry();
+    const wxSize  size   = dialog->GetSize();
+    const wxPoint pos    = dialog->GetPosition();
+    const wxPoint new_pos(std::min(pos.x, screen.GetRight() + 1 - size.x), std::min(pos.y, screen.GetBottom() + 1 - 50 - size.y));
+    if (new_pos != pos)
+        dialog->SetPosition(new_pos);
 }
 
 // Resizes the list to fit its content (up to `limit`), then refits the dialog. A list that would make the dialog larger
@@ -790,7 +782,7 @@ static void update_dialog_size(DPIDialog *dialog, wxScrolledWindow *list, wxSize
     for (wxWindow *w = list; w && w != dialog; w = w->GetParent())
         counts_in_dialog = counts_in_dialog && w->IsShown();
 
-    const wxSize max_dialog_size = wxGetDisplaySize() - dialog->FromDIP(wxSize(40, 112));
+    const wxSize max_dialog_size = wxDisplay(dialog).GetGeometry().GetSize() - dialog->FromDIP(wxSize(40, 112));
     if (limit.y < 0)
         limit.y = max_dialog_size.y;
 
@@ -897,9 +889,8 @@ CreateFilamentPresetDialog::~CreateFilamentPresetDialog()
 void CreateFilamentPresetDialog::on_dpi_changed(const wxRect &suggested_rect) {
     rescale_controls(this);
 
-    Layout();
-    Fit();
-    Refresh();
+    // ORCA size the printer list for the new scale and screen as well. Also lays out and fits the dialog
+    update_dialog_size(this, m_scrolled_preset_panel, wxSize(FromDIP(GRID_MAX_WIDTH), -1));
 }
 
 bool CreateFilamentPresetDialog::is_check_box_selected()
@@ -1703,7 +1694,7 @@ CreatePrinterPresetDialog::CreatePrinterPresetDialog(wxWindow *parent)
     SetSizeHints(wxDefaultSize, wxDefaultSize);
 
     wxBoxSizer *m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(690), -1));
+    m_main_sizer->Add(FromDIP(690), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
     add_top_line(this, m_main_sizer);
 
     m_main_sizer->Add(create_step_switch_item(), 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(15));
@@ -2688,7 +2679,8 @@ wxBoxSizer *CreatePrinterPresetDialog::create_presets_template_item(wxWindow *pa
     m_preset_template_panel = new wxPanel(m_scrolled_preset_window);
     m_preset_template_panel->SetBackgroundColour(*wxWHITE);
     m_filament_sizer              = new wxBoxSizer(wxVERTICAL);
-    m_filament_sizer->SetMinSize(wxSize(FromDIP(660), -1)); // at least 660, wider if the lists need it
+    // at least 660, wider if the lists need it
+    m_filament_sizer->Add(FromDIP(660), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
 
     auto create_title = [this](const wxString title, std::vector<std::pair<LabeledCheckBox*, Preset*>>& profile_pair){
         auto* list = &profile_pair;
@@ -2968,6 +2960,8 @@ void CreatePrinterPresetDialog::show_page1()
     m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", nullptr, 20));
     m_page1->Show();
     m_page2->Hide();
+    // ORCA the page keeps the minimum size its content had at the previous scale, and shows scrollbars when the content needs more
+    m_page1->SetSizerAndFit(m_page1_sizer);
     Refresh();
     Layout();
     Fit();
@@ -3540,7 +3534,7 @@ ExportConfigsDialog::ExportConfigsDialog(wxWindow *parent, const wxString &expor
     this->SetSize(wxSize(FromDIP(600), FromDIP(600)));
 
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
+    m_main_sizer->Add(FromDIP(600), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
 
     add_top_line(this, m_main_sizer);
 
@@ -4403,7 +4397,7 @@ EditFilamentPresetDialog::EditFilamentPresetDialog(wxWindow *parent, Filamentinf
     this->SetBackgroundColour(*wxWHITE);
 
     m_main_sizer = new wxBoxSizer(wxVERTICAL);
-    m_main_sizer->SetMinSize(wxSize(FromDIP(600), -1));
+    m_main_sizer->Add(FromDIP(600), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
     add_top_line(this, m_main_sizer);
 
     StaticLine* basic_information = create_section_title(this, _L("Basic Information"));
@@ -4763,7 +4757,7 @@ CreatePresetForPrinterDialog::CreatePresetForPrinterDialog(wxWindow *parent, std
     this->SetBackgroundColour(*wxWHITE);
 
     wxBoxSizer *main_sizer = new wxBoxSizer(wxVERTICAL);
-    main_sizer->SetMinSize(wxSize(FromDIP(360), -1));
+    main_sizer->Add(FromDIP(360), 0); // ORCA a spacer, as wxWidgets rescales spacers on a DPI change, but not the minimum size of a sizer
 
     add_top_line(this, main_sizer);
 
