@@ -1936,7 +1936,8 @@ void PartPlate::render_logo(bool bottom, bool render_cali)
 	int bed_type_idx = (int)curr_bed_type;
     auto is_single_extruder = wxGetApp().preset_bundle->get_printer_extruder_count() == 1;
     if (!is_single_extruder) {
-        if (m_partplate_list->m_allow_bed_type_in_double_nozzle.find(bed_type_idx) == m_partplate_list->m_allow_bed_type_in_double_nozzle.end()) {
+        const std::vector<BedType> &offered = m_plater->sidebar().get_cur_combox_bed_types();
+        if (std::find(offered.begin(), offered.end(), curr_bed_type) == offered.end()) {
             bed_type_idx = 0;
         }
     }
@@ -9134,12 +9135,6 @@ void PartPlateList::init_bed_type_info()
         if (bottom_texture_end_name.size() > 0 && bottom_rect[2] > 0.f) {
             std::string pc_part2_name = "bbl_bed_pc_bottom_" + bottom_texture_end_name + ".svg";
             pc_part2                  = BedTextureInfo::TexturePart(bottom_rect[0], bottom_rect[1], bottom_rect[2], bottom_rect[3], pc_part2_name);
-        }
-
-        m_allow_bed_type_in_double_nozzle.clear();
-        auto bed_types = wxGetApp().plater()->sidebar().get_cur_combox_bed_types();
-        for (int i = 0; i < bed_types.size(); i++) {
-            m_allow_bed_type_in_double_nozzle[bed_types[i]] = true;
         }
     } else {
         if (bottom_texture_end_name.size() > 0) {

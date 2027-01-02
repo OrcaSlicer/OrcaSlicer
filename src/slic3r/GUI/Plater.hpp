@@ -178,7 +178,6 @@ class Sidebar : public wxPanel
     FinishSyncAmsDialog*                    m_fna_dialog{nullptr};
     std::vector<BedType>                    m_cur_combox_bed_types;
     std::string                             m_cur_image_bed_type;
-    int                                     m_last_combo_bedtype_count{0};
     bool                                    m_begin_sync_printer_status{false};
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
 
@@ -214,7 +213,8 @@ public:
     BedType get_cur_select_bed_type();
     std::string get_cur_select_bed_image();
     void set_bed_type_accord_combox(BedType bed_type);
-    bool reset_bed_type_combox_choices(bool is_sidebar_init = false);
+    // Returns false when the listed bed types don't change.
+    bool reset_bed_type_combox_choices();
     void change_top_border_for_mode_sizer(bool increase_border);
     void update_filaments_area_height();
     void update_filaments_counter(bool force_layout = false);
@@ -1326,6 +1326,9 @@ public:
 
 private:
     struct priv;
+    // Declared before p, whose constructor builds the sidebar that reads them.
+    bool m_only_gcode { false };//just for .gcode file not for .gcode.3mf
+    bool m_exported_file { false };
     std::unique_ptr<priv> p;
     std::string           m_3mf_path;
     // Set true during PopupMenu() tracking to suppress immediate error message boxes.
@@ -1335,11 +1338,8 @@ private:
     wxString m_tracking_popup_menu_error_message;
 
     wxString m_last_loaded_gcode;
-    //BBS: add only gcode mode
-    bool m_only_gcode { false };//just for .gcode file not for .gcode.3mf
     // Set by load_gcode() for the file it previews, so it means nothing once m_only_gcode is cleared.
     bool m_gcode_settings_loaded { false };
-    bool m_exported_file { false };
     bool skip_thumbnail_invalid { false };
     bool m_loading_project { false };
     bool m_new_project_and_check_state{false};

@@ -181,6 +181,8 @@ public:
 
         const PrinterVariant* variant(const std::string &name) const { return const_cast<PrinterModel*>(this)->variant(name); }
 
+        bool supports_bed_type(BedType bed_type) const;
+
         // All fields but default_bed_type (VendorCacheFile appends it), declaration order — keep in sync;
         // bump CACHE_VERSION on change.
         template<class Archive>

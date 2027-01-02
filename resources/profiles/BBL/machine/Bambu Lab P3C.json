@@ -6,7 +6,6 @@
 	"bed_texture": "bbl-3dp-logo.svg",
 	"image_bed_type": "n",
 	"bottom_texture_end_name": "n",
-	"not_support_bed_type": "Cool Plate;Smooth PEI Plate / High Temp Plate;3D Effect Plate",
 	"family": "BBL-3DP",
 	"machine_tech": "FFF",
 	"model_id": "N11",

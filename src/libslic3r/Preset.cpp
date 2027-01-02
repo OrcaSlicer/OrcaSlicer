@@ -1172,6 +1172,23 @@ bool Preset::has_lidar(PresetBundle *preset_bundle)
     return has_lidar;
 }
 
+bool VendorProfile::PrinterModel::supports_bed_type(BedType bed_type) const
+{
+    // Add a name here when a profile uses one that is neither a value nor a label of curr_bed_type.
+    static const std::pair<const char *, BedType> other_names[] = {
+        {"Smooth PEI Plate / High Temp Plate", btPEI},
+        {"Smooth PEI Plate", btPEI},
+        {"Bambu Cool Plate SuperTack", btSuperTack},
+    };
+    const ConfigOptionDef *def   = print_config_def.get("curr_bed_type");
+    const size_t           index = size_t(bed_type) - 1;
+    return std::none_of(not_support_bed_types.begin(), not_support_bed_types.end(), [&](const std::string &name) {
+        return name == def->enum_values[index] || name == def->enum_labels[index] ||
+               std::any_of(std::begin(other_names), std::end(other_names),
+                           [&](const auto &other) { return other.second == bed_type && name == other.first; });
+    });
+}
+
 BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)
 {
     //ORCA: the CLI asks about a printer that is not the edited preset.
