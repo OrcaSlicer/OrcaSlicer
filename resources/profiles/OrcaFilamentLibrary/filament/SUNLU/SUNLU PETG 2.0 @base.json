@@ -1,0 +1,47 @@
+{
+	"type": "filament",
+	"name": "SUNLU PETG 2.0 @base",
+	"inherits": "fdm_filament_pet",
+	"from": "system",
+	"filament_id": "OFpAEEex",
+	"instantiation": "false",
+	"filament_vendor": [
+		"SUNLU"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_density": [
+		"1.22"
+	],
+	"filament_diameter": [
+		"1.75"
+	],
+	"nozzle_temperature_range_low": [
+		"230"
+	],
+	"nozzle_temperature_range_high": [
+		"270"
+	],
+	"nozzle_temperature": [
+		"235"
+	],
+	"nozzle_temperature_initial_layer": [
+		"235"
+	],
+	"textured_plate_temp": [
+		"75"
+	],
+	"textured_plate_temp_initial_layer": [
+		"75"
+	],
+	"hot_plate_temp": [
+		"75"
+	],
+	"hot_plate_temp_initial_layer": [
+		"75"
+	],
+	"filament_notes": [
+		"SUNLU PETG 2.0, 1.75 mm. Manufacturer: 230–240 C at 50–100 mm/s, 240–270 C at 100–200 mm/s; bed 70–80 C. Start conservatively and calibrate flow and pressure advance for each printer."
+	]
+}
