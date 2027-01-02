@@ -49,6 +49,10 @@ namespace GUI {
 // Tritan covers tritanopia
 enum class UIColorSet : unsigned char { Default, Deutan, Protan, Tritan, Count };
 
+// ORCA: color ranges of the sliced preview (the scales of speed, flow, temperature...), picked by the
+// "preview_color_range" preference and stored by name
+enum class PreviewColorRange : unsigned char { Default, Spectral, Thermal, Gauge, Analysis, Colorblind, Count };
+
 // ORCA: colors that depend on the color set, defined by make_ui_colors() in GUI_Colors.cpp
 struct UIColors
 {
@@ -59,7 +63,6 @@ struct UIColors
     ColorRGB                 overhang;     // overhang highlight
     std::array<ColorRGBA, 2> measure_pair; // 1st and 2nd selection of measure and assembly
     std::array<ColorRGBA, 2> cut_pair;     // upper and lower part of cut
-    libvgcode::Palette       ranges;       // color scales of the sliced preview
 };
 
 // ORCA: the color set in use and its colors
@@ -69,6 +72,11 @@ const UIColors& ui_colors();
 void            set_ui_color_set(const std::string& name);
 // ORCA: picks the colors of the light or dark mode
 void            set_ui_dark_mode(bool is_dark);
+// ORCA: the preview color range in use and its palette, for every color scale of the sliced preview
+PreviewColorRange         preview_color_range();
+const libvgcode::Palette& preview_range_palette();
+// ORCA: makes the color range stored as `name` by the preference the one in use
+void                      set_preview_color_range(const std::string& name);
 
 } // namespace GUI
 

@@ -2345,8 +2345,9 @@ bool GLCanvas3D::init()
 
     BOOST_LOG_TRIVIAL(info) <<__FUNCTION__<< ": finish m_selection";
 
-    // ORCA: the color set of the preferences
+    // ORCA: the color set and preview color range of the preferences
     set_ui_color_set(wxGetApp().app_config->get("ui_color_set"));
+    set_preview_color_range(wxGetApp().app_config->get("preview_color_range"));
 
 #if ENABLE_IMGUI_STYLE_EDITOR
     //BBS load render color for style editor

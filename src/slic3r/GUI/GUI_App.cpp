@@ -2863,6 +2863,10 @@ void GUI_App::init_app_config()
         app_config->set_bool("enable_speed_dial", true);
     if (app_config->get("mcp_port").empty())
         app_config->set("mcp_port", std::to_string(Mcp::kDefaultPort));
+    // ORCA: a loaded config has its preview color range from AppConfig::set_defaults(), so one without it here is new.
+    // Store the default, or the next start takes it for a config from before the option and migrates it
+    if (app_config->get("preview_color_range").empty())
+        app_config->set("preview_color_range", "default");
     const unsigned int preference = Slic3r::level_string_to_boost(app_config->get("log_severity_level"));
     set_logging_level(command_line_logging_level(preference));
 

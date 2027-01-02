@@ -48,7 +48,7 @@ class PresetBundle;
 
 namespace GUI {
 
-enum class UIColorSet : unsigned char; // GUI_Colors.hpp
+enum class PreviewColorRange : unsigned char; // GUI_Colors.hpp
 
 class PartPlateList;
 class OpenGLManager;
@@ -477,8 +477,8 @@ private:
     bool m_contained_in_bed{ true };
 mutable bool m_no_render_path { false };
     bool m_is_dark = false;
-    // ORCA: color set of the palette in use, see update_ranges_colors()
-    UIColorSet m_ui_color_set{};
+    // ORCA: color range of the palette in use, see update_ranges_colors(). Starts as the default range, whose palette libvgcode starts with
+    PreviewColorRange m_preview_color_range{};
 
     bool  m_belt_view_enabled = false;
     bool  m_belt_show_designed = true;   // Designed (upright, back-transformed) view by default; off shows
@@ -700,7 +700,7 @@ public:
     float get_dim_previous_layers_brightness() const { return m_viewer.get_dim_previous_layers_brightness(); }
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
-    // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
+    // ORCA: gives the range views (speed, flow, layer time...) the palette of the preview color range
     void update_ranges_colors();
 
     // whether the mouse is holding either slider's handle

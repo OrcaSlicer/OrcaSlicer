@@ -81,7 +81,6 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         rgba(is_dark ? "#FF00FF" : "#BF40BF")  // selected_2nd_color
     }};
     def.cut_pair     = def.measure_pair;
-    def.ranges       = libvgcode::DEFAULT_RANGES_COLORS;
 
     // DEUTAN: Green weakness
     /////////////////////////////////////////////////////////
@@ -100,19 +99,6 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         rgba("#0FAD4E")  // selected_2nd_color
     }};
     deutan.cut_pair     = deutan.measure_pair;
-    deutan.ranges       = palette({
-        "#1A0684", // bluish
-        "#4126CA",
-        "#1281D5",
-        "#0DB7D8",
-        "#19E8FE",
-        "#E7FFC9", // center
-        "#FEF000",
-        "#D9BE20",
-        "#CC8600",
-        "#DA4C5F",
-        "#AA2E37"  // reddish
-    });
 
     // PROTAN: Red weakness
     /////////////////////////////////////////////////////////
@@ -134,7 +120,6 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     tritan.enforcer     = rgba("#009AE6");
     tritan.blocker      = rgba("#FF003F");
     tritan.overhang     = rgb("#AC00FF");
-    tritan.ranges       = deutan.ranges;
 
     return sets;
 }
@@ -159,6 +144,107 @@ void set_ui_color_set(const std::string& name)
     for (size_t i = 0; i < UI_COLOR_SET_NAMES.size(); ++i) {
         if (name == UI_COLOR_SET_NAMES[i])
             s_ui_color_set = UIColorSet(i);
+    }
+}
+
+// ORCA: a color range of the sliced preview
+struct PreviewColorRangeDef
+{
+    const char*        name;    // as the "preview_color_range" preference stores it
+    libvgcode::Palette palette; // color scale (height, width, speed, temperature...), the same in both modes
+};
+
+// ORCA: the color ranges, in the order of PreviewColorRange.
+// To add a range: PreviewColorRange, the "preview_color_range" choices in PreferenceOps.cpp, and here
+static const PreviewColorRangeDef PREVIEW_COLOR_RANGES[] = {
+    // DEFAULT: as libvgcode has it
+    { "default", libvgcode::DEFAULT_RANGES_COLORS },
+    // SPECTRAL: blue to red through pale colors, with even steps and both ends equally dark
+    { "spectral", palette({
+        "#264BA4", // bluish
+        "#2775BE",
+        "#419DD3",
+        "#6FC3E3",
+        "#ACE3E9",
+        "#D5F2BC", // center
+        "#FADB85",
+        "#FEB247",
+        "#ED8222",
+        "#CD541D",
+        "#A52B1E"  // reddish
+    }) },
+    // THERMAL: from dark to light, so the brightness alone orders the values
+    { "thermal", palette({
+        "#3E1778", // purplish
+        "#621983",
+        "#871983",
+        "#AA207B",
+        "#C82D6A",
+        "#E14454", // center
+        "#EF633C",
+        "#F8852F",
+        "#FBA845",
+        "#FCCA60",
+        "#FFEA6B"  // yellowish
+    }) },
+    // GAUGE: dark teal to red through bright green, yellow and orange, as the dial of a gauge, with even steps
+    { "gauge", palette({
+        "#123E54", // dark teal
+        "#055C6F",
+        "#047C85",
+        "#059D95",
+        "#1DBD95",
+        "#74D27A", // center
+        "#CAD250",
+        "#FFB534",
+        "#FE8C3C",
+        "#F85C26",
+        "#DE280C"  // reddish
+    }) },
+    // ANALYSIS: blue to red through cyan, green and yellow in vivid colors, as the contour plots of FEA tools.
+    // Even steps and every color bright: the shading of the toolpaths makes darker greens look alike
+    { "analysis", palette({
+        "#0000E0", // bluish
+        "#0056EA",
+        "#0085F0",
+        "#00B6F7",
+        "#00E1E0",
+        "#0BF09B", // center
+        "#A2F500",
+        "#F1D900",
+        "#FF9D00",
+        "#F76100",
+        "#E60000"  // reddish
+    }) },
+    // COLORBLIND: blue to red, apart for deuteranopia, protanopia and tritanopia
+    { "colorblind", palette({
+        "#1A0684", // bluish
+        "#4126CA",
+        "#1281D5",
+        "#0DB7D8",
+        "#19E8FE",
+        "#E7FFC9", // center
+        "#FEF000",
+        "#D9BE20",
+        "#CC8600",
+        "#DA4C5F",
+        "#AA2E37"  // reddish
+    }) }
+};
+static_assert(std::size(PREVIEW_COLOR_RANGES) == size_t(PreviewColorRange::Count), "a range of PreviewColorRange has no entry in PREVIEW_COLOR_RANGES");
+
+static PreviewColorRange s_preview_color_range = PreviewColorRange::Default;
+
+PreviewColorRange         preview_color_range()   { return s_preview_color_range; }
+const libvgcode::Palette& preview_range_palette() { return PREVIEW_COLOR_RANGES[size_t(s_preview_color_range)].palette; }
+
+void set_preview_color_range(const std::string& name)
+{
+    // unknown names, and nothing stored, mean the default range
+    s_preview_color_range = PreviewColorRange::Default;
+    for (size_t i = 0; i < std::size(PREVIEW_COLOR_RANGES); ++i) {
+        if (name == PREVIEW_COLOR_RANGES[i].name)
+            s_preview_color_range = PreviewColorRange(i);
     }
 }
 

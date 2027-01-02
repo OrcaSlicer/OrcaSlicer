@@ -3556,13 +3556,13 @@ void GCodeViewer::update_layers_slider_mode()
 void GCodeViewer::update_ranges_colors()
 {
     // recolors the whole preview, so only on change
-    if (m_ui_color_set == ui_color_set())
+    if (m_preview_color_range == preview_color_range())
         return;
-    m_ui_color_set = ui_color_set();
+    m_preview_color_range = preview_color_range();
 
     // view types without a range ignore it
     for (std::size_t type = 0; type < libvgcode::VIEW_TYPES_COUNT; ++type)
-        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), ui_colors().ranges);
+        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), preview_range_palette());
 }
 
 void GCodeViewer::set_interacting(bool interacting)
