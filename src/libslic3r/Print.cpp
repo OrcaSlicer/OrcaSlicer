@@ -4101,6 +4101,9 @@ void Print::process(long long *time_cost_with_cache, bool use_cache)
         std::vector<const PrintInstance*> 					print_object_instances_ordering;
         std::vector<const PrintInstance*>::const_iterator 	print_object_instance_sequential_active;
         std::vector<std::pair<coordf_t, std::vector<GCode::LayerToPrint>>> layers_to_print = GCode::collect_layers_to_print(*this);
+        // Belt printers skip layers that print nothing, so the list can be empty.
+        if (layers_to_print.empty())
+            throw Slic3r::SlicingError(L("The print is empty. The model is not printable with current print settings."));
         std::vector<unsigned int> printExtruders;
         // Per-object first-layer mixed-slot resolutions for the by-object remap below
         // (BBS reads them from m_sequential_print_data->object_tool_ordering_map).

@@ -38,6 +38,7 @@
 #include "test_helpers.hpp" // get access to init_print, etc
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/BrimEarsPoint.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -1115,6 +1116,49 @@ TEST_CASE("Belt brim on a multi-extruder object uses the wall filament, no doubl
 
     CHECK(belt_tools_for_role(gc, "brim") == std::set<int>{ 1 });   // filament 2 -> tool 1
     CHECK(role_passes(gc, "brim") == baseline);
+}
+
+TEST_CASE("Belt brim switches to its own filament only on the layers that have a brim", "[SkirtBrim][belt]")
+{
+    const std::string brim_type = GENERATE("outer_only", "inner_only");
+    CAPTURE(brim_type);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, belt_brim_multifilament_config(2, {
+        { "brim_type",        brim_type },
+        { "brim_width",       4 },
+        { "brim_object_gap",  0 },
+        { "brim_filament_id", 2 },
+    }));
+    const std::string gc = gcode(print);
+    const PrintObject &object = *print.objects().front();
+    const int brim_layers = nonempty_belt_brim_layers(object) + belt_brim_apron_bands(object);
+    REQUIRE((brim_layers > 0) == (brim_type == "outer_only"));
+
+    int switches = 0;
+    GCodeReader reader;
+    reader.parse_buffer(gc, [&switches](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.cmd() == "T1")
+            ++ switches;
+    });
+    CHECK(switches <= brim_layers);
+    CHECK(belt_tools_for_role(gc, "brim") == (brim_layers > 0 ? std::set<int>{ 1 } : std::set<int>{}));
+}
+
+TEST_CASE("A belt print with nothing to extrude is refused", "[SkirtBrim][belt]")
+{
+    DynamicPrintConfig config = belt_brim_config();
+    config.set_deserialize_strict({
+        { "print_sequence",        GENERATE("by layer", "by object") },
+        { "brim_type",             "no_brim" },
+        { "wall_loops",            0 },
+        { "bottom_shell_layers",   0 },
+        { "sparse_infill_density", "0%" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    CHECK_THROWS_AS(print.process(), Slic3r::SlicingError);
 }
 
 // B - two objects offset ALONG the belt (Y, since the tilt is about X), each with its own
