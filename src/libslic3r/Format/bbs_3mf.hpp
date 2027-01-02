@@ -8,6 +8,7 @@
 #include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/SaveObjectGuard.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -208,11 +209,6 @@ const int IMPORT_LOAD_CONFIG            = 11;
 const int IMPORT_LOAD_MODEL_OBJECTS     = 12;
 const int IMPORT_STAGE_MAX              = 13;
 
-//BBS export 3mf progress
-typedef std::function<void(int import_stage, int current, int total, bool& cancel)> Import3mfProgressFn;
-
-typedef std::vector<PlateData*> PlateDataPtrs;
-
 typedef std::map<int, PlateData*> PlateDataMaps;
 
 struct StoreParams
@@ -279,8 +275,6 @@ extern void release_PlateData_list(PlateDataPtrs& plate_data_list);
 
 // backup & restore project
 
-extern void save_object_mesh(ModelObject& object);
-
 extern void delete_object_mesh(ModelObject& object);
 
 extern void backup_soon();
@@ -300,12 +294,6 @@ extern void put_other_changes();
 extern void clear_other_changes(bool backup);
 
 extern bool has_other_changes(bool backup);
-
-class SaveObjectGaurd {
-public:
-    SaveObjectGaurd(ModelObject& object);
-    ~SaveObjectGaurd();
-};
 
 } // namespace Slic3r
 

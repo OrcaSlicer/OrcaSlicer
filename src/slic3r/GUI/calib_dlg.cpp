@@ -1,6 +1,7 @@
 #include "calib_dlg.hpp"
 #include "GUI_App.hpp"
 #include "FilamentMapPanel.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include "MsgDialog.hpp"
 #include "I18N.hpp"
 #include <algorithm>

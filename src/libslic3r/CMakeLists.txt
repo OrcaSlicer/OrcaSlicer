@@ -280,6 +280,7 @@ set(lisbslic3r_sources
     GCode/TimelapsePosPicker.cpp
     GCode/TimelapsePosPicker.hpp
     GCode.cpp
+    GCode/ConflictResult.hpp
     GCode/ExtrusionProcessor.hpp
     GCode/FanMover.cpp
     GCode/FanMover.hpp
@@ -520,6 +521,7 @@ set(lisbslic3r_sources
     SLA/SupportTree.hpp
     SLA/SupportTreeMesher.cpp
     SLA/SupportTreeMesher.hpp
+    SaveObjectGuard.hpp
     SlicesToTriangleMesh.cpp
     SlicesToTriangleMesh.hpp
     SlicingAdaptive.cpp

@@ -17,17 +17,13 @@
 #include "BrimEarsPoint.hpp"
 #include "TriangleMesh.hpp"
 #include "CustomGCode.hpp"
-#include "calib.hpp"
 #include "TextConfiguration.hpp"
 #include "EmbossShape.hpp"
 #include "TriangleSelector.hpp"
 #include "TextureDisplacement.hpp"
-
-//BBS: add bbs 3mf
-#include "Format/bbs_3mf.hpp"
-//BBS: add stl
-#include "Format/STL.hpp"
-#include "Format/OBJ.hpp"
+#include "Format/ProjectStrategy.hpp"
+#include "SaveObjectGuard.hpp"
+#include "calib.hpp"
 
 #include <array>
 #include <cereal/access.hpp>

@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <type_traits>
+#include <vector>
 
 // Flags steering how a project (3MF) is loaded and saved. Kept apart from bbs_3mf.hpp so
 // headers that only name the flags, such as Plater.hpp, need not pull in the 3MF reader.
@@ -80,5 +81,11 @@ inline bool operator & (SaveStrategy & lhs, SaveStrategy rhs)
 
 // Progress callback of the 3MF export; cancel may be set to stop it.
 typedef std::function<void(int export_stage, int current, int total, bool& cancel)> Export3mfProgressFn;
+
+// Progress callback of the 3MF import; cancel may be set to stop it.
+typedef std::function<void(int import_stage, int current, int total, bool& cancel)> Import3mfProgressFn;
+
+struct PlateData;
+typedef std::vector<PlateData*> PlateDataPtrs;
 
 } // namespace Slic3r
