@@ -969,10 +969,8 @@ void release_window_pools()
     spools2.clear();
 }
 
-// ORCA: wxWidgets updates the fonts and minimum sizes of a window for another scale when its top-level window gets a
-// DPI change, but not when the window is moved to a top-level window with another scale. The pools are shared by the
-// main window and the settings dialog, which can be on monitors with different scaling. Without the update the sizes
-// of such a control stay those of the other scale, and every later DPI change scales them from there.
+// ORCA: Pools are shared by the main window and the settings dialog.
+// Reparent() does not update a control for the scale of its new window
 static void reparent_pooled(wxWindow* win, wxWindow* parent)
 {
 #ifdef __WXMSW__
