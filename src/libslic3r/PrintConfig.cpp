@@ -10369,6 +10369,16 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comSimple;
     def->set_default_value(new ConfigOptionFloats{60.});
 
+    def = this->add("min_temperature_when_ec", coFloats);
+    def->label = L("Minimum parked hotend temperature");
+    def->tooltip = L("Lowest temperature to use when cooling a parked hotend loaded with this filament. Leave empty for no minimum.");
+    def->sidetext = L(u8"\u2103");
+    def->mode = comDevelop;
+    def->nullable = true;
+    def->min = -1;
+    def->max = 500;
+    def->set_default_value(new ConfigOptionFloatsNullable{ConfigOptionFloatsNullable::nil_value()});
+
     def = this->add("filament_preheat_temperature_delta", coFloats);
     def->label = L("Preheat temperature delta");
     def->tooltip = L("Temperature delta applied during pre-heating before tool change.");

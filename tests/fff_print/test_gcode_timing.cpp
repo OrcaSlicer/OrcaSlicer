@@ -488,7 +488,8 @@ TEST_CASE("A rack hotend that holds its filament costs only a tool change", "[GC
 
     // With a hotend each, the filaments are loaded once. On a shared hotend every change replaces the filament.
     const bool shared_hotend = GENERATE(false, true);
-    CAPTURE(shared_hotend);
+    config.enable_pre_heating.value = GENERATE(false, true);
+    CAPTURE(shared_hotend, config.enable_pre_heating.value);
     const auto nozzles = MultiNozzleUtils::build_nozzle_list(std::vector<MultiNozzleUtils::NozzleGroupInfo>{{"0.4", nvtStandard, 0, 2}});
     const auto group = MultiNozzleUtils::LayeredNozzleGroupResult::create({0, shared_hotend ? 0 : 1}, nozzles, {0, 1});
     REQUIRE(group.has_value());
