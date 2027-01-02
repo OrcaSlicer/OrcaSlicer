@@ -816,7 +816,7 @@ wxBitmap *PresetComboBox::get_bmp(Preset const &preset)
         wxString color = preset2.config.opt_string("default_filament_colour", 0);
         wxColour clr(color);
         if (clr.IsOk()) {
-            const double em      = Slic3r::GUI::wxGetApp().em_unit();
+            const double em      = em_unit(this); // ORCA of the window the combo box is in, as the scale factor below is
             const int    icon_sz = lround(1.5 * em);
             std::string bitmap_key = "default_filament_colour_" + color.ToStdString() + "-h" + std::to_string(icon_sz) + "-w" + std::to_string(icon_sz);
             wxBitmap *bmp        = bitmap_cache().find(bitmap_key);
