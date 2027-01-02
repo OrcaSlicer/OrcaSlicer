@@ -43,6 +43,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <cmath>
 #include <algorithm>
+#include <iterator>
 #include <cassert>
 #include "libslic3r/calib.hpp"
 #include <wx/string.h>
@@ -454,13 +455,13 @@ static bool check_nozzle_diameter_and_type(const DynamicPrintConfig &full_config
 {
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_msg = _L("Need select printer");
+        error_msg = _L("Need to select printer");
         return false;
     }
 
     MachineObject *obj = dev->get_selected_machine();
     if (obj == nullptr) {
-        error_msg = _L("Need select printer");
+        error_msg = _L("Need to select printer");
         return false;
     }
 
@@ -892,13 +893,13 @@ bool CalibUtils::calib_flowrate(int pass, const CalibInfo &calib_info, wxString 
 {
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
     MachineObject *obj_ = dev->get_selected_machine();
     if (obj_ == nullptr) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
@@ -1212,13 +1213,13 @@ bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &select
 
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
     MachineObject *obj_ = dev->get_selected_machine();
     if (obj_ == nullptr) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
@@ -1307,13 +1308,13 @@ bool CalibUtils::calib_generic_PA(const CalibInfo &calib_info, wxString &error_m
 {
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
     MachineObject *obj_ = dev->get_selected_machine();
     if (obj_ == nullptr) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
@@ -1560,7 +1561,7 @@ void CalibUtils::calib_VFA(const CalibInfo &calib_info, wxString &error_message)
         cut_model(model, height, ModelObjectCutAttribute::KeepLower);
     }
     else {
-        error_message = _L("The start, end or step is not valid value.");
+        error_message = _L("The start, end or step is not a valid value.");
         return;
     }
 
@@ -1664,6 +1665,23 @@ int CalibUtils::get_selected_calib_idx(const std::vector<PACalibResult> &pa_cali
     return -1;
 }
 
+std::vector<PACalibResult> CalibUtils::get_pa_calib_results_for_hotend(const std::vector<PACalibResult> &pa_calib_values, const DevNozzle &hotend, int used_cali_idx)
+{
+    const float          diameter  = hotend.GetNozzleDiameter();
+    const NozzleFlowType flow_type = hotend.GetNozzleFlowType();
+
+    std::vector<PACalibResult> results;
+    std::copy_if(pa_calib_values.begin(), pa_calib_values.end(), std::back_inserter(results), [diameter, flow_type](const PACalibResult &result) {
+        return (diameter <= 0.0f || is_approx(result.nozzle_diameter, diameter)) &&
+               (flow_type == NozzleFlowType::NONE_FLOWTYPE || result.nozzle_volume_type == DevNozzle::ToNozzleVolumeType(flow_type));
+    });
+    if (used_cali_idx >= 0 && get_selected_calib_idx(results, used_cali_idx) < 0) {
+        if (const int used = get_selected_calib_idx(pa_calib_values, used_cali_idx); used >= 0)
+            results.push_back(pa_calib_values[used]);
+    }
+    return results;
+}
+
 bool CalibUtils::get_pa_k_n_value_by_cali_idx(const MachineObject *obj, int cali_idx, float &out_k, float &out_n) {
     if (!obj)
         return false;
@@ -1681,7 +1699,7 @@ bool CalibUtils::get_pa_k_n_value_by_cali_idx(const MachineObject *obj, int cali
 bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, const X1CCalibInfos &cali_infos, wxString &error_message)
 {
     if (!obj) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
@@ -1701,7 +1719,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
         float cali_diameter = cali_info.nozzle_diameter;
         int   extruder_id   = cali_info.extruder_id;
         if (extruder_id >= obj->GetExtderSystem()->GetTotalExtderSize()) {
-            error_message = _L("The number of printer extruders and the printer selected for calibration does not match.");
+            error_message = _L("The number of printer extruders and the printer selected for calibration do not match.");
             return false;
         }
 
@@ -1750,7 +1768,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
 bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, const std::vector<CalibInfo> &cali_infos, wxString &error_message)
 {
     if (!obj) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
@@ -1777,7 +1795,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
         float cali_diameter = cali_info.nozzle_diameter;
         int   extruder_id   = cali_info.extruder_id;
         if (extruder_id >= obj->GetExtderSystem()->GetTotalExtderSize()) {
-            error_message = _L("The number of printer extruders and the printer selected for calibration does not match.");
+            error_message = _L("The number of printer extruders and the printer selected for calibration do not match.");
             return false;
         }
 
@@ -1927,13 +1945,13 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
 
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
     MachineObject *obj_ = dev->get_selected_machine();
     if (obj_ == nullptr) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return false;
     }
 
@@ -2050,13 +2068,13 @@ void CalibUtils::send_to_print(const CalibInfo &calib_info, wxString &error_mess
 
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return;
     }
 
     MachineObject* obj_ = dev->get_selected_machine();
     if (obj_ == nullptr) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return;
     }
 
@@ -2159,13 +2177,13 @@ void CalibUtils::send_to_print(const std::vector<CalibInfo> &calib_infos, wxStri
 
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return;
     }
 
     MachineObject *obj_ = dev->get_selected_machine();
     if (obj_ == nullptr) {
-        error_message = _L("Need select printer");
+        error_message = _L("Need to select printer");
         return;
     }
 

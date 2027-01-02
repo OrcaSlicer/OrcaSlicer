@@ -53,7 +53,7 @@ static auto     file_is_not_exists_str      = _u8L("Print file not found; please
 static auto file_over_size_str = _u8L("The print file exceeds the maximum allowable size (1GB). Please simplify the model and slice again.");
 static auto print_canceled_str    = _u8L("Task canceled.");
 static auto send_print_failed_str = _u8L("Failed to send the print job. Please try again.");
-static auto upload_ftp_failed_str = _u8L("Failed to upload file to ftp. Please try again.");
+static auto upload_ftp_failed_str = _u8L("Failed to upload file to FTP. Please try again.");
 
 static auto     desc_network_error          = _u8L("Check the current status of the Bambu Lab server by clicking on the link above.");
 static auto     desc_file_too_large         = _u8L("The size of the print file is too large. Please adjust the file size and try again.");
@@ -64,7 +64,7 @@ static auto desc_upload_ftp_failed      = _u8L("Failed to upload print file via 
 static auto sending_over_lan_str        = _u8L("Sending print job over LAN");
 static auto sending_over_cloud_str      = _u8L("Sending print job through cloud service");
 
-static wxString wait_sending_finish         = _L("Print task sending times out.");
+static wxString wait_sending_finish         = _L("Print task sending timed out.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly and send the print again.");
 //static wxString desc_wait_sending_finish    = _L("The printer timed out while receiving a print job. Please check if the network is functioning properly.");
 
@@ -620,7 +620,7 @@ void PrintJob::process(Ctl &ctl)
         if (!wxGetApp().app_config->get("lan_mode_only").empty() && wxGetApp().app_config->get("lan_mode_only") == "1") {
 
             if (params.password.empty() || params.dev_ip.empty()) {
-                error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
+                error_text = wxString::Format(_L("Access code: %s IP address: %s"), params.password, params.dev_ip);
                 result = BAMBU_NETWORK_ERR_FTP_UPLOAD_FAILED;
             }
             else {
@@ -630,7 +630,7 @@ void PrintJob::process(Ctl &ctl)
                 mark_lifecycle_started();
                 result = m_agent->start_local_print_with_record(params, update_fn, cancel_fn, wait_fn);
                 if (result < 0) {
-                    error_text = wxString::Format(_L("Access code:%s IP address:%s"), params.password, params.dev_ip);
+                    error_text = wxString::Format(_L("Access code: %s IP address: %s"), params.password, params.dev_ip);
                     // try to send with cloud
                     BOOST_LOG_TRIVIAL(warning) << "print_job: use ftp send print failed";
                 }
@@ -679,20 +679,20 @@ void PrintJob::process(Ctl &ctl)
         } else {
             switch(this->sdcard_state) {
                 case DevStorage::SdcardState::NO_SDCARD:
-                    ctl.update_status(curr_percent, _u8L("A Storage needs to be inserted before printing via LAN."));
+                    ctl.update_status(curr_percent, _u8L("A storage needs to be inserted before printing via LAN."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_ABNORMAL:
                     if(this->has_sdcard) {
                         // means the storage is abnormal but can be used option is enabled
-                        ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the Storage in the printer is abnormal and print-issues may be caused by this."));
+                        ctl.update_status(curr_percent, _u8L("Sending print job over LAN, but the storage in the printer is abnormal and print issues may be caused by this."));
                         mark_lifecycle_started();
                         result = m_agent->start_local_print(params, update_fn, cancel_fn);
                         break;
                     }
-                    ctl.update_status(curr_percent, _u8L("The Storage in the printer is abnormal. Please replace it with a normal Storage before sending print job to printer."));
+                    ctl.update_status(curr_percent, _u8L("The storage in the printer is abnormal. Please replace it with a normal storage before sending print job to printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_READONLY:
-                    ctl.update_status(curr_percent, _u8L("The Storage in the printer is read-only. Please replace it with a normal Storage before sending print job to printer."));
+                    ctl.update_status(curr_percent, _u8L("The storage in the printer is read-only. Please replace it with a normal storage before sending print job to printer."));
                     return;
                 case DevStorage::SdcardState::HAS_SDCARD_NORMAL:
                     ctl.update_status(curr_percent, _u8L("Sending print job over LAN"));
@@ -700,7 +700,7 @@ void PrintJob::process(Ctl &ctl)
                     result = m_agent->start_local_print(params, update_fn, cancel_fn);
                     break;
                 default:
-                    ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the Storage status. Please try again."));
+                    ctl.update_status(curr_percent, _u8L("Encountered an unknown error with the storage status. Please try again."));
                     return;
             }
         }

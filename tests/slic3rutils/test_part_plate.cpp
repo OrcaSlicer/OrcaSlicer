@@ -216,3 +216,26 @@ TEST_CASE("A mixed filament a part sets for its outer wall stands for its compon
     CHECK(on_plate.plate.get_extruders(false, config, config, false) == std::vector<int>{1, 3});
     CHECK(on_plate.plate.get_extruders_under_cli(false, config) == std::vector<int>{1, 2});
 }
+
+TEST_CASE("A prime tower too deep only for the thinnest layer is not moved onto an object", "[PartPlate]")
+{
+    // A 150 mm wide tower always shares its width with the object in the middle of the plate. One purge takes
+    // 60 mm at 0.2 mm, which fits in front of the object, and more than the plate at the range's 0.05 mm.
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("outer_wall_filament_id", 2);
+    on_plate.object->layer_config_ranges[{5., 10.}].set("layer_height", 0.05);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set_deserialize_strict({{"enable_prime_tower", "1"}, {"wipe_tower_type", "type2"}, {"wipe_tower_wall_type", "rectangle"},
+                                   {"purge_in_prime_tower", "0"}, {"prime_volume", "1800"}, {"prime_tower_width", "150"},
+                                   {"prime_tower_brim_width", "3"}, {"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"},
+                                   {"min_layer_height", "0.04"}, {"wipe_tower_x", "20"}, {"wipe_tower_y", "20"}});
+    REQUIRE(on_plate.plate.estimate_wipe_tower_footprint(config).depth > 200.);
+
+    Vec3d               position, size;
+    WipeTowerRelocation relocation;
+    on_plate.plate.estimate_wipe_tower_polygon(config, 0, position, size, 0, false, &relocation);
+    CHECK_FALSE(relocation.moved);
+    CHECK_FALSE(relocation.overlaps_objects);
+    CHECK(position.x() == 20.);
+    CHECK(position.y() == 20.);
+}

@@ -168,8 +168,8 @@ ManualNozzleCountDialog::ManualNozzleCountDialog(wxWindow *parent, NozzleVolumeT
             Layout();
             Fit();
         } else if ((total_count == 0 && force_no_zero) || total_count > max_nozzle_count) {
-            const wxString error_tip = total_count == 0 ? _L("Error: Can not set both nozzle count to zero.")
-                                                        : wxString::Format(_L("Error: Nozzle count can not exceed %d."), max_nozzle_count);
+            const wxString error_tip = total_count == 0 ? _L("Error: Cannot set both nozzle counts to zero.")
+                                                        : wxString::Format(_L("Error: Nozzle count cannot exceed %d."), max_nozzle_count);
             m_error_label->SetLabel(error_tip);
             m_error_label->Wrap(content->GetSize().x);
             m_error_label->Show();
@@ -288,6 +288,9 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
 {
     if (!preset_bundle)
         return;
+    s_nozzle_stats_from_machine = false;
+    if (preset_bundle->restore_nozzle_counts())
+        return;
     auto *max_nozzle_count   = preset_bundle->printers.get_edited_preset().config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
     auto *nozzle_volume_type = preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
 
@@ -319,7 +322,6 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
             count = max_nozzle_count->values[eid];
         setExtruderNozzleCount(preset_bundle, eid, type, count, true);
     }
-    s_nozzle_stats_from_machine = false;
 }
 
 void onNozzleVolumeTypeSwitch(PresetBundle *preset_bundle, int extruder_id, NozzleVolumeType type)
@@ -376,14 +378,24 @@ void manuallySetNozzleCount(int extruder_id)
     ManualNozzleCountDialog dialog(wxGetApp().plater(), volume_type, standard_count, highflow_count, e3d_count,
                                    max_nozzle_count->values[extruder_id], force_no_zero, supported_types);
     if (dialog.ShowModal() == wxID_OK) {
+        const std::vector<int> flushing_types = preset_bundle->flushing_volume_types();
         if (volume_type == nvtHybrid) {
-            setExtruderNozzleCount(preset_bundle, extruder_id, nvtStandard, dialog.GetNozzleCount(nvtStandard), true);
-            setExtruderNozzleCount(preset_bundle, extruder_id, nvtHighFlow, dialog.GetNozzleCount(nvtHighFlow), false);
-            setExtruderNozzleCount(preset_bundle, extruder_id, nvtE3DHighFlow, dialog.GetNozzleCount(nvtE3DHighFlow), false);
+            // An extruder is treated as holding every type in its counts, even one with a count of 0.
+            bool first = true;
+            for (NozzleVolumeType type : {nvtStandard, nvtHighFlow, nvtE3DHighFlow}) {
+                const int count = dialog.GetNozzleCount(type);
+                if (count == 0)
+                    continue;
+                setExtruderNozzleCount(preset_bundle, extruder_id, type, count, first);
+                first = false;
+            }
         } else {
             setExtruderNozzleCount(preset_bundle, extruder_id, volume_type, dialog.GetNozzleCount(volume_type), true);
         }
         updateNozzleCountDisplay(preset_bundle, extruder_id, volume_type);
+        preset_bundle->remember_nozzle_counts();
+        if (wxGetApp().app_config->get("auto_calculate_flush") == "all" && preset_bundle->flushing_volume_types() != flushing_types)
+            wxGetApp().plater()->sidebar().auto_calc_flushing_volumes(-1, extruder_id);
         wxGetApp().plater()->update();
     }
 }

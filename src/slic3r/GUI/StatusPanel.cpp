@@ -643,7 +643,7 @@ void PrintingTaskPanel::create_panel(wxWindow* parent)
 
     m_bitmap_static_use_time = new wxStaticBitmap(task_name_panel, wxID_ANY, m_bitmap_use_time.bmp(), wxDefaultPosition, wxSize(FromDIP(16), FromDIP(16)));
 
-    m_staticText_consumption_of_time = new wxStaticText(task_name_panel, wxID_ANY, "0m", wxDefaultPosition, wxDefaultSize, 0);
+    m_staticText_consumption_of_time = new wxStaticText(task_name_panel, wxID_ANY, from_u8(get_bbl_monitor_time_dhm(0, localized_time_units())), wxDefaultPosition, wxDefaultSize, 0);
     m_staticText_consumption_of_time->SetFont(::Label::Body_12);
     m_staticText_consumption_of_time->SetForegroundColour(wxColour(0x68, 0x68, 0x68));
     m_staticText_consumption_of_time->Wrap(-1);
@@ -1373,14 +1373,14 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     // A negative time left is not known yet, as while a printer agent's job heats up
     if (mc_left_time >= 0) {
         try {
-            left_time = get_bbl_monitor_time_dhm(mc_left_time);
+            left_time = get_bbl_monitor_time_dhm(mc_left_time, localized_time_units());
         }
         catch (...) {
             ;
         }
     }
 
-    if (!left_time.empty()) left_time_text = wxString::Format("-%s", left_time);
+    if (!left_time.empty()) left_time_text = "-" + from_u8(left_time);
     update_left_time(left_time_text);
 
     //Update end time
@@ -1442,7 +1442,7 @@ void PrintingTaskPanel::show_priting_use_info(bool show, wxString time /*= wxEmp
         m_staticText_consumption_of_weight->SetLabelText(weight);
     }
     else {
-        m_staticText_consumption_of_time->SetLabelText("0m");
+        m_staticText_consumption_of_time->SetLabelText(from_u8(get_bbl_monitor_time_dhm(0, localized_time_units())));
         m_staticText_consumption_of_weight->SetLabelText("0g");
         if (m_staticText_consumption_of_time->IsShown()) {
             m_bitmap_static_use_time->Hide();
@@ -3261,6 +3261,14 @@ void StatusPanel::wire_controls()
             DevAms* ams = obj->GetFilaSystem()->GetAmsById(ams_id);
             if (ams && ams->IsSupportRemoteDry(obj)) { m_ams_control->ShowAmsDryControl(ams_id); }
         });
+        m_h3c_fila_panel->SetEditClicked([this](const std::string& ams_id, const std::string& slot_id) {
+            if (!obj) return;
+            const bool external = obj->is_vt_slot_id(ams_id);
+            auto*      evt      = new wxCommandEvent(external ? EVT_VAMS_ON_FILAMENT_EDIT : EVT_AMS_ON_FILAMENT_EDIT);
+            evt->SetInt(std::stoi(ams_id));
+            evt->SetString(external ? "0" : slot_id); // an external spool has one slot, 0
+            wxQueueEvent(this, evt);
+        });
     }
     Bind(EVT_AMS_SWITCH, &StatusPanel::on_ams_switch, this);
     Bind(EVT_AMS_FILAMENT_BACKUP, &StatusPanel::on_ams_filament_backup, this);
@@ -4599,15 +4607,15 @@ void StatusPanel::h3c_compute_load_errors(const std::string& ams_id, const std::
         }
 
         if (ams_id.empty() || slot_id.empty()) {
-            load_error_info = _L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament.");
-            unload_error_info = _L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament.");
+            load_error_info = _L("Choose an AMS slot then press the \"Load\" or \"Unload\" button to automatically load or unload filament.");
+            unload_error_info = _L("Choose an AMS slot then press the \"Load\" or \"Unload\" button to automatically load or unload filament.");
         } else if (obj->GetFilaSwitch()->IsInstalled() && devPrinterUtil::IsVirtualSlot(ams_id)) {
             // Orca: with a Filament Track Switch installed the external spool cannot be routed, so both actions are blocked.
             load_error_info  = _L("\"Load\" or \"Unload\" is not supported for external spool while using Filament Track Switch.");
             unload_error_info = load_error_info;
         } else if (obj->GetFilaSwitch()->IsInstalled() && !obj->GetFilaSwitch()->IsReady()) {
             // Orca: an un-calibrated Filament Track Switch cannot route filament to either extruder, so block both actions.
-            load_error_info  = _L("The Filament Track Switch has not been setup. Please setup on printer.");
+            load_error_info  = _L("The Filament Track Switch has not been set up. Please set up on printer.");
             unload_error_info = load_error_info;
         } else if (ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
             for (auto ext : obj->GetExtderSystem()->GetExtruders()) {
@@ -4630,14 +4638,14 @@ void StatusPanel::h3c_compute_load_errors(const std::string& ams_id, const std::
             auto ams_item = obj->GetFilaSystem()->GetAmsById(ams_id);
             if (!ams_item)
             {
-                load_error_info = _L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament.");
+                load_error_info = _L("Choose an AMS slot then press the \"Load\" or \"Unload\" button to automatically load or unload filament.");
             }
             else
             {
                 auto tray_item = ams_item->GetTray(slot_id);
                 if (!tray_item)
                 {
-                    load_error_info = _L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament.");
+                    load_error_info = _L("Choose an AMS slot then press the \"Load\" or \"Unload\" button to automatically load or unload filament.");
                 }
                 else if (!tray_item->is_exists)
                 {
@@ -4741,13 +4749,13 @@ void StatusPanel::update_basic_print_data(bool def)
     if (def) {
         if (!obj) return;
         if (!obj->slice_info) return;
-        wxString prediction = wxString::Format("%s", get_bbl_time_dhms(obj->slice_info->prediction));
+        wxString prediction = from_u8(get_bbl_time_dhms(obj->slice_info->prediction, localized_time_units()));
         wxString weight = wxString::Format("%.2fg", obj->slice_info->weight);
 
         m_project_task_panel->show_priting_use_info(true, prediction, weight);
     }
     else {
-        m_project_task_panel->show_priting_use_info(false, "0m", "0g");
+        m_project_task_panel->show_priting_use_info(false, from_u8(get_bbl_monitor_time_dhm(0, localized_time_units())), "0g");
     }
 }
 
@@ -5405,7 +5413,7 @@ void StatusPanel::on_ams_load_curr()
         std::optional<int> extruder_id = std::nullopt;
         if (obj->GetFilaSwitch() && obj->GetFilaSwitch()->IsInstalled()) {
             if (!obj->GetFilaSwitch()->IsReady()) {
-                MessageDialog msg_dlg(nullptr, _L("The Filament Track Switch has not been setup. Please setup on printer."), wxEmptyString, wxICON_WARNING | wxOK);
+                MessageDialog msg_dlg(nullptr, _L("The Filament Track Switch has not been set up. Please set up on printer."), wxEmptyString, wxICON_WARNING | wxOK);
                 msg_dlg.ShowModal();
                 return;
             }
@@ -5608,6 +5616,9 @@ void StatusPanel::on_filament_extrusion_cali(wxCommandEvent &event)
 
 void StatusPanel::on_filament_edit(wxCommandEvent &event)
 {
+    // clicks can queue several edit events before the dialog opens
+    if (m_filament_setting_dlg && m_filament_setting_dlg->IsShown()) return;
+
     // update params
     if (!m_filament_setting_dlg) m_filament_setting_dlg = new AMSMaterialsSetting((wxWindow *) this, wxID_ANY);
 
@@ -5678,6 +5689,9 @@ void StatusPanel::on_filament_edit(wxCommandEvent &event)
 
 void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 {
+    // clicks can queue several edit events before the dialog opens
+    if (m_filament_setting_dlg && m_filament_setting_dlg->IsShown()) return;
+
     // update params
     if (!m_filament_setting_dlg) m_filament_setting_dlg = new AMSMaterialsSetting((wxWindow*)this, wxID_ANY);
 
@@ -6358,6 +6372,7 @@ void StatusPanel::on_sys_color_changed()
     m_bitmap_speed_active.msw_rescale();
     m_switch_speed->SetImages(m_bitmap_speed, m_bitmap_speed);
     m_ams_control->msw_rescale();
+    m_h3c_fila_panel->Rescale();
     rescale_camera_icons();
     m_camera_selector->Rescale();
     m_generic_nozzle_selector->Rescale();
@@ -6451,6 +6466,7 @@ void StatusPanel::msw_rescale()
 
     m_ams_control->msw_rescale();
     m_panel_nozzle_rack->Rescale();
+    m_h3c_fila_panel->Rescale();
     // m_filament_step->Rescale();
 
 
@@ -6929,7 +6945,7 @@ wxBoxSizer *ScoreDialog::get_photo_btn_sizer() {
 
     m_add_photo->Bind(wxEVT_LEFT_DOWN, [this](auto &e) {
         // add photo logic
-        wxFileDialog openFileDialog(this, _L("Select Images"), "", "", _L("Image files (*.png;*.jpg;*jpeg)|*.png;*.jpg;*.jpeg"), wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
+        wxFileDialog openFileDialog(this, _L("Select Images"), "", "", _L("Image files (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"), wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE);
 
         if (openFileDialog.ShowModal() == wxID_CANCEL) return;
 
@@ -7106,7 +7122,7 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
                 if (!error_info.empty()) { BOOST_LOG_TRIVIAL(info) << error_info; }
 
                 dlg_info = new MessageDialog(this,
-                                             wxString::Format(_L("Your comment result cannot be uploaded due to the following reasons:\n\n  error code: %d\n  error message: %s\n\nWould you like to redirect to the webpage to give a rating?"),
+                                             wxString::Format(_L("Your comment result cannot be uploaded due to the following reasons:\n\n  error code: %d\n  error message: %s\n\nWould you like to be redirected to the webpage to give a rating?"),
                                                               int(http_code), wxString::FromUTF8(http_error)),
                                              wxString(_L("info")), wxOK | wxNO | wxCENTER);
                 BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": upload rating picture failed and http error" << http_error;
@@ -7119,7 +7135,7 @@ wxBoxSizer *ScoreDialog::get_button_sizer()
             }
         } else if (m_upload_status_code == StatusCode::UPLOAD_IMG_FAILED) {
             MessageDialog *dlg_info = new MessageDialog(this,
-                                                        _L("Some of your images failed to upload. Would you like to redirect to the webpage to give a rating?"),
+                                                        _L("Some of your images failed to upload. Would you like to be redirected to the webpage to give a rating?"),
                                                         wxString(_L("info")), wxOK | wxNO | wxCENTER);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": upload rating picture failed or get oss config failed";
             if (dlg_info->ShowModal() == wxID_OK) {

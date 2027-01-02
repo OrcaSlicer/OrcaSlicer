@@ -1456,6 +1456,7 @@ static std::vector<std::string> s_Preset_print_options{
     "min_length_factor",
     "wall_maximum_resolution",
     "wall_maximum_deviation",
+    "wall_sharp_inner_corners",
     "small_perimeter_speed",
     "small_perimeter_threshold",
     "small_support_perimeter_speed",
@@ -3864,9 +3865,20 @@ bool PresetCollection::delete_preset(const std::string& name, bool force)
     //BBS: add lock logic for sync preset in background
     lock();
     set_printer_hold_alias(it->alias, *it, true);
+    if (m_idx_selected != size_t(-1) && it < m_presets.begin() + m_idx_selected)
+        --m_idx_selected;
     m_presets.erase(it);
     unlock();
 
+    return true;
+}
+
+bool PresetCollection::replace_deleted_selection()
+{
+    if (find_preset(m_edited_preset.name, false, true) != nullptr)
+        return false;
+    const std::string parent = m_edited_preset.inherits();
+    select_preset_by_name(parent, true);
     return true;
 }
 

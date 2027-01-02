@@ -297,7 +297,7 @@ void FanSwitchButton::render(wxDC& dc)
         if (m_text == _L("Fan")) {
             dc.SetFont(::Label::Head_15);
             pt.x += icon.GetBmpWidth() + FromDIP(9);
-        } else if (m_text == _L("Air Condition")) {
+        } else if (m_text == _L("Air Conditioning")) {
             dc.SetFont(::Label::Head_14);
             pt.x += icon.GetBmpWidth() + FromDIP(6);
         }
@@ -367,7 +367,7 @@ void FanSwitchButton::setFanValue(int val)
 }
 
 void FanSwitchButton::UseTextFan() { SetText(_L("Fan")); }
-void FanSwitchButton::UseTextAirCondition() { SetText(_L("Air Condition")); }
+void FanSwitchButton::UseTextAirCondition() { SetText(_L("Air Conditioning")); }
 
 void FanSwitchButton::SetText(const wxString &text)
 {

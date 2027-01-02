@@ -455,7 +455,7 @@ void CaliPresetTipsPanel::create_panel(wxWindow* parent)
 {
     m_top_sizer->AddSpacer(FromDIP(10));
 
-    auto preset_panel_tips = new Label(parent, _L("A test model will be printed. Please clear the build plate and place it back to the hot bed before calibration."));
+    auto preset_panel_tips = new Label(parent, _L("A test model will be printed. Please clear the build plate and place it back on the hot bed before calibration."));
     preset_panel_tips->SetFont(Label::Body_14);
     preset_panel_tips->Wrap(CALIBRATION_TEXT_MAX_LENGTH * 1.5f);
     m_top_sizer->Add(preset_panel_tips, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(20));
@@ -976,7 +976,7 @@ void CalibrationPresetPage::create_filament_list_panel(wxWindow* parent)
 {
     auto panel_sizer = new wxBoxSizer(wxVERTICAL);
 
-    m_filament_list_tips = new Label(parent, _L("Tips for calibration material:\n- Materials that can share same hot bed temperature\n- Different filament brand and family (Brand = Bambu, Family = Basic, Matte)"));
+    m_filament_list_tips = new Label(parent, _L("Tips for calibration material:\n- Materials that can share the same hot bed temperature\n- Different filament brands and families (Brand = Bambu, Family = Basic, Matte)"));
     m_filament_list_tips->Hide();
     m_filament_list_tips->SetFont(Label::Body_13);
     m_filament_list_tips->SetForegroundColour(wxColour(145, 145, 145));
@@ -1189,7 +1189,7 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
     m_filament_list_tips = new Label(
         parent,
-        _L("Tips for calibration material:\n- Materials that can share same hot bed temperature\n- Different filament brand and family (Brand = Bambu, Family = Basic, Matte)"));
+        _L("Tips for calibration material:\n- Materials that can share the same hot bed temperature\n- Different filament brands and families (Brand = Bambu, Family = Basic, Matte)"));
     m_filament_list_tips->Hide();
     m_filament_list_tips->SetFont(Label::Body_13);
     m_filament_list_tips->SetForegroundColour(wxColour(145, 145, 145));
@@ -2203,7 +2203,7 @@ void CalibrationPresetPage::init_with_machine(MachineObject* obj)
         wxCommandEvent event(wxEVT_COMBOBOX);
         event.SetEventObject(this);
         wxPostEvent(m_comboBox_nozzle_dia, event);
-        m_comboBox_nozzle_dia->SetToolTip(_L("The nozzle diameter has been synchronized from the printer Settings"));
+        m_comboBox_nozzle_dia->SetToolTip(_L("The nozzle diameter has been synchronized from the printer settings"));
     } else {
         m_comboBox_nozzle_dia->SetToolTip(wxEmptyString);
         // set default to 0.4
@@ -2220,7 +2220,7 @@ void CalibrationPresetPage::init_with_machine(MachineObject* obj)
                     wxCommandEvent event(wxEVT_COMBOBOX);
                     event.SetEventObject(this);
                     wxPostEvent(m_left_comboBox_nozzle_dia, event);
-                    m_left_comboBox_nozzle_dia->SetToolTip(_L("The nozzle diameter has been synchronized from the printer Settings"));
+                    m_left_comboBox_nozzle_dia->SetToolTip(_L("The nozzle diameter has been synchronized from the printer settings"));
                 }
                 else {
                     m_left_comboBox_nozzle_dia->SetToolTip(wxEmptyString);
@@ -2241,7 +2241,7 @@ void CalibrationPresetPage::init_with_machine(MachineObject* obj)
                     wxCommandEvent event(wxEVT_COMBOBOX);
                     event.SetEventObject(this);
                     wxPostEvent(m_right_comboBox_nozzle_dia, event);
-                    m_right_comboBox_nozzle_dia->SetToolTip(_L("The nozzle diameter has been synchronized from the printer Settings"));
+                    m_right_comboBox_nozzle_dia->SetToolTip(_L("The nozzle diameter has been synchronized from the printer settings"));
                 } else {
                     m_right_comboBox_nozzle_dia->SetToolTip(wxEmptyString);
                     if (m_right_comboBox_nozzle_dia->GetCount() > NOZZLE_LIST_DEFAULT)

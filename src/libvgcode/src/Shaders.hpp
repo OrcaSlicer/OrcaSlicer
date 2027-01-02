@@ -10,6 +10,7 @@
 
 namespace libvgcode {
 
+// ORCA: segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Vertex_Shader =
 "#version 150\n"
 "#define POINTY_CAPS\n"
@@ -25,7 +26,8 @@ static const char* Segments_Vertex_Shader =
 "const float ambient = 0.2;\n"
 "const float emission = 0.15;\n"
 "const float REFERENCE_THICKNESS = 0.4;\n"
-"const vec3 UP = vec3(0, 0, 1);\n"
+// ORCA: the normal of the layers, tilted in the upright view of a belt print
+"uniform vec3 layer_up;\n"
 "uniform mat4 view_matrix;\n"
 "uniform mat4 projection_matrix;\n"
 "uniform vec3 camera_position;\n"
@@ -56,6 +58,9 @@ static const char* Segments_Vertex_Shader =
 "#endif\n"
 // ORCA: section view - the segment and the light on its cut face
 "flat out int segment_id;\n"
+"#ifdef SECTION_VIEW\n"
+"centroid out vec2 depth_zw;\n"
+"#endif\n"
 "#ifndef DEPTH_ONLY\n"
 "out vec3 cut_color_direct;\n"
 "#endif\n"
@@ -108,13 +113,14 @@ static const char* Segments_Vertex_Shader =
 "  else\n"
 "    line_dir = line / line_len;\n"
 "  vec3 line_right_dir;\n"
-"  if (abs(dot(line_dir, UP)) > 0.9) {\n"
+"  if (abs(dot(line_dir, layer_up)) > 0.9) {\n"
 "    // For vertical lines, the width and height should be same, there is no concept of up and down.\n"
 "    // For simplicity, the code will expand width in the x axis, and height in the y axis\n"
-"    line_right_dir = normalize(cross(vec3(1, 0, 0), line_dir));\n"
+// ORCA: or the other way around where the layers are tilted towards x, which the line may then run along
+"    line_right_dir = normalize(cross(abs(layer_up.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), line_dir));\n"
 "  }\n"
 "  else\n"
-"    line_right_dir = normalize(cross(line_dir, UP));\n"
+"    line_right_dir = normalize(cross(line_dir, layer_up));\n"
 "  vec3 line_up_dir = normalize(cross(line_right_dir, line_dir));\n"
 // ORCA: the direction of the path across each joint, for the caps below; the fragment shader cuts the segment at
 // its joints. The w of a position carries 0.5 at a joint, see extract_pos_and_or_hwa().
@@ -169,7 +175,7 @@ static const char* Segments_Vertex_Shader =
 "  if (height_width_angle.z == 0.0 && dot(joint_other, joint_other) > 0.0) {\n"
 "    vec3 into = vertex_id < 4 ? joint_other : line;\n"
 "    vec3 onto = vertex_id < 4 ? line : joint_other;\n"
-"    height_width_angle.z = atan(into.x * onto.y - into.y * onto.x, dot(into, onto));\n"
+"    height_width_angle.z = atan(dot(cross(into, onto), layer_up), dot(into, onto));\n"
 "  }\n"
 "  // ORCA: Extract bias from w component\n"
 "  float bias = hwa.w;\n"
@@ -237,12 +243,17 @@ static const char* Segments_Vertex_Shader =
 "                                direct_lighting(eye_position, mat3(view_matrix) * -clipping_plane.xyz));\n"
 "#endif\n"
 "  gl_Position = projection_matrix * vec4(eye_position, 1.0);\n"
+"#ifdef SECTION_VIEW\n"
+"  depth_zw = gl_Position.zw;\n"
+"#endif\n"
 "}\n";
 
 // ORCA: realistic view - shadow caster, one light facing ribbon per segment, not instanced as tiny instances are slow.
+// segment_box() in SegmentCulling.cpp has to enclose all that is drawn here, so it has to follow any change to the geometry.
 static const char* Segments_Shadow_Caster_Vertex_Shader =
 "#version 150\n"
-"const vec3 UP = vec3(0, 0, 1);\n"
+// ORCA: the normal of the layers, tilted in the upright view of a belt print
+"uniform vec3 layer_up;\n"
 "const int CORNERS[6] = int[](0, 1, 2, 0, 2, 3);\n"
 "uniform mat4 view_matrix;\n"
 "uniform mat4 projection_matrix;\n"
@@ -251,6 +262,7 @@ static const char* Segments_Shadow_Caster_Vertex_Shader =
 "uniform usamplerBuffer segment_index_tex;\n"
 "uniform bool reverse_order;\n"
 "uniform int instances_count;\n"
+"uniform int first_instance;\n"
 "out vec3 world_position;\n"
 "uniform samplerBuffer color_tex;\n"
 "flat out float alpha;\n"
@@ -258,7 +270,7 @@ static const char* Segments_Shadow_Caster_Vertex_Shader =
 "void main() {\n"
 "  int segment = gl_VertexID / 6;\n"
 "  int corner = CORNERS[gl_VertexID - 6 * segment];\n"
-"  int instance = reverse_order ? instances_count - 1 - segment : segment;\n"
+"  int instance = first_instance + (reverse_order ? instances_count - 1 - segment : segment);\n"
 "  int id_a = int(texelFetch(segment_index_tex, instance).r);\n"
 "  alpha = texelFetch(color_tex, id_a).a;\n"
 "  segment_id = id_a;\n"
@@ -268,7 +280,7 @@ static const char* Segments_Shadow_Caster_Vertex_Shader =
 "  vec3 line = pos_b - pos_a;\n"
 "  float line_len = length(line);\n"
 "  vec3 line_dir = line_len < 1e-4 ? vec3(1.0, 0.0, 0.0) : line / line_len;\n"
-"  vec3 line_right_dir = abs(dot(line_dir, UP)) > 0.9 ? normalize(cross(vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, UP));\n"
+"  vec3 line_right_dir = abs(dot(line_dir, layer_up)) > 0.9 ? normalize(cross(abs(layer_up.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, layer_up));\n"
 "  vec3 line_up_dir = normalize(cross(line_right_dir, line_dir));\n"
 "  vec3 to_light = vec3(view_matrix[0][2], view_matrix[1][2], view_matrix[2][2]);\n"
 "  vec3 side_dir = cross(to_light, line_dir);\n"
@@ -323,7 +335,8 @@ static const char* Segments_Fragment_Shader =
 "uniform vec3 camera_position;\n"
 "uniform samplerBuffer position_tex;\n"
 "uniform samplerBuffer height_width_angle_tex;\n"
-"const vec3 UP = vec3(0, 0, 1);\n"
+// ORCA: the normal of the layers, tilted in the upright view of a belt print
+"uniform vec3 layer_up;\n"
 "const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);\n"
 // ORCA: in realistic view every filament is glossy, with an untinted highlight a translucent one's opacity does not dim
 "uniform float gloss_strength;\n"
@@ -348,6 +361,8 @@ static const char* Segments_Fragment_Shader =
 "out vec4 oit_front;\n"
 "#ifdef DEPTH_ONLY\n"
 "const int oit_pass = 1;\n"
+"#elif defined(SECTION_VIEW)\n"
+"const int oit_pass = 0;\n"
 "#else\n"
 "uniform int oit_pass;\n"
 "#endif\n"
@@ -391,7 +406,7 @@ static const char* Segments_Fragment_Shader =
 "  if (along < 0.0 || along > 1.0)\n"
 "    return false;\n"
 "  vec3 line_dir = line * inversesqrt(length_sq);\n"
-"  vec3 right_dir = abs(dot(line_dir, UP)) > 0.9 ? normalize(cross(vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, UP));\n"
+"  vec3 right_dir = abs(dot(line_dir, layer_up)) > 0.9 ? normalize(cross(abs(layer_up.x) > 0.5 ? vec3(0, 1, 0) : vec3(1, 0, 0), line_dir)) : normalize(cross(line_dir, layer_up));\n"
 "  vec3 offset = cut - pos_a - along * line;\n"
 "  vec2 half_height_width = 0.5 * mix(texelFetch(height_width_angle_tex, segment_id).xy,\n"
 "                                     texelFetch(height_width_angle_tex, segment_id + 1).xy, along);\n"
@@ -412,13 +427,24 @@ static const char* Segments_Fragment_Shader =
 "  vec3 n = dot(dir, dir) > 1e-8 ? normalize(dir) + line_dir : vec3(0.0);\n"
 "  return dot(n, n) > 1e-4 && float(step) * dot(normalize(n), world_position - pos) > 0.02;\n"
 "}\n"
+// ORCA: section view - a discard makes some GPUs also reject visible fragments behind the hidden one, in blocks of pixels
+"#ifdef SECTION_VIEW\n"
+// ORCA: centroid, as the depth at a pixel center that an antialiased extrusion misses may be in front of its neighbors
+"centroid in vec2 depth_zw;\n"
+"#define HIDE_FRAGMENT { gl_FragDepth = 1.0; fragment_color = vec4(0.0); return; }\n"
+"#else\n"
+"#define HIDE_FRAGMENT discard\n"
+"#endif\n"
 "void main() {\n"
+"#ifdef SECTION_VIEW\n"
+"  gl_FragDepth = 0.5 * depth_zw.x / depth_zw.y + 0.5;\n"
+"#endif\n"
 "  if (alpha < 1.0 || gloss_strength > 0.0) {\n"
 "    vec3 pos_a = texelFetch(position_tex, segment_id).xyz;\n"
 "    vec3 pos_b = texelFetch(position_tex, segment_id + 1).xyz;\n"
 "    vec3 line_dir = normalize(pos_b - pos_a);\n"
 "    if (beyond_joint(segment_id, pos_a, line_dir, -1) || beyond_joint(segment_id + 1, pos_b, line_dir, 1))\n"
-"      discard;\n"
+"      HIDE_FRAGMENT;\n"
 "  }\n"
 // ORCA: in the transparency passes, the opaque scene hides what lies behind it
 "  if (oit_pass != 0 && gl_FragCoord.z > texelFetch(opaque_depth, ivec2(gl_FragCoord.xy), 0).r)\n"
@@ -442,7 +468,7 @@ static const char* Segments_Fragment_Shader =
 "  }\n"
 "  else {\n"
 "    if (!find_cut(position))\n"
-"      discard;\n"
+"      HIDE_FRAGMENT;\n"
 "    cut_face = true;\n"
 "    normal = mat3(view_matrix) * -clipping_plane.xyz;\n"
 "    shade = shadow_shade(position, normal);\n"
@@ -463,8 +489,9 @@ static const char* Segments_Fragment_Shader =
 "      float t = clamp(dot(position - start, line) / length_sq, 0.0, 1.0);\n"
 "      vec2 half_height_width = 0.5 * mix(texelFetch(height_width_angle_tex, segment_id).xy, texelFetch(height_width_angle_tex, segment_id + 1).xy, t);\n"
 "      vec3 radial = position - start - t * line;\n"
-"      vec3 n = vec3(radial.xy / (half_height_width.y * half_height_width.y), radial.z / (half_height_width.x * half_height_width.x));\n"
-"      n = dot(n, n) > 1e-12 ? normalize(n) : UP;\n"
+"      vec3 radial_up = dot(radial, layer_up) * layer_up;\n"
+"      vec3 n = (radial - radial_up) / (half_height_width.y * half_height_width.y) + radial_up / (half_height_width.x * half_height_width.x);\n"
+"      n = dot(n, n) > 1e-12 ? normalize(n) : layer_up;\n"
 "      across = mat3(view_matrix) * (n - dot(n, line) / length_sq * line);\n"
 "    }\n"
 "    vec3 v = projection_matrix[3][3] == 1.0 ? vec3(0.0, 0.0, 1.0) : -normalize((view_matrix * vec4(position, 1.0)).xyz);\n"
@@ -489,6 +516,23 @@ static const char* Segments_Fragment_Shader =
 "  oit_reveal = -log(1.0 - alpha);\n"
 "  oit_front = vec4(0.0);\n"
 "#endif\n"
+"}\n";
+
+// ORCA: the boxes SegmentCulling tests against the depth buffer, which write nothing.
+static const char* Segments_Box_Vertex_Shader =
+"#version 150\n"
+"uniform mat4 view_matrix;\n"
+"uniform mat4 projection_matrix;\n"
+"in vec3 position;\n"
+"void main() {\n"
+"  gl_Position = projection_matrix * (view_matrix * vec4(position, 1.0));\n"
+"}\n";
+
+static const char* Segments_Box_Fragment_Shader =
+"#version 150\n"
+"out vec4 fragment_color;\n"
+"void main() {\n"
+"  fragment_color = vec4(0.0);\n"
 "}\n";
 
 // ORCA: weighted blended order independent transparency, see ViewerImpl::render_translucent()
@@ -570,8 +614,9 @@ static const char* Options_Vertex_Shader =
 "  float top_specular = light_top_specular * pow(max(dot(-normalize(eye_position), reflect(-light_top_dir, eye_normal)), 0.0), light_top_shininess);\n"
 "  return ambient + top_diffuse + front_diffuse + top_specular + emission;\n"
 "}\n"
+"uniform int first_instance;\n"
 "void main() {\n"
-"  int id = int(texelFetch(segment_index_tex, gl_InstanceID).r);\n"
+"  int id = int(texelFetch(segment_index_tex, first_instance + gl_InstanceID).r);\n"
 "  vec4 hwa = texelFetch(height_width_angle_tex, id);\n"
 "  vec2 height_width = hwa.xy;\n"
 "  // ORCA: Extract bias from w component\n"

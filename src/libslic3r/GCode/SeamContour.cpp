@@ -21,11 +21,12 @@ struct Witness {
     double distance;
     double angle_degrees;
 };
+using Box = AABBTreeIndirect::Tree2d::BoundingBox;
 struct BoxEntry {
     size_t index;
-    AABBTreeIndirect::Tree2d::BoundingBox box;
+    Box box;
     size_t idx() const { return index; }
-    const AABBTreeIndirect::Tree2d::BoundingBox &bbox() const { return box; }
+    const Box &bbox() const { return box; }
     Vec2d centroid() const { return box.center(); }
 };
 
@@ -33,58 +34,84 @@ double box_distance(const Contour &c, const Vec2d &p) {
     return ((c.min - p).cwiseMax(Vec2d::Zero()) + (p - c.max).cwiseMax(Vec2d::Zero())).norm();
 }
 
-Foot closest(const Contour &c, const Vec2d &p, double stop = -1.0,
-             const std::vector<Vec2d> *source_normals = nullptr, double normal_cosine = 0.0) {
+constexpr size_t edges_per_run = 16;
+// Keeps rounding in the bounds test from skipping an edge that the exact test accepts.
+constexpr double bounds_slack = 1e-6;
+
+Box box_around(const Vec2d &p, double reach) {
+    const Vec2d margin = Vec2d::Constant(reach + bounds_slack);
+    return {p - margin, p + margin};
+}
+
+// Calls visit(a, b) for the edges of every run that meets the box, in loop order, until it returns false.
+template<class Visit> void visit_edges(const Contour &c, const Box &box, Visit visit) {
+    for (size_t run = 0; run < c.edge_runs.size(); ++run) {
+        if (!c.edge_runs[run].intersects(box)) continue;
+        const size_t end = std::min((run + 1) * edges_per_run, c.points.size());
+        for (size_t i = run * edges_per_run; i < end; ++i)
+            if (!visit(c.points[i], c.points[i + 1 == c.points.size() ? 0 : i + 1])) return;
+    }
+}
+
+Foot closest_on_edge(const Vec2d &a, const Vec2d &b, const Vec2d &p) {
+    const Vec2d d = b - a;
+    const double length2 = d.squaredNorm();
+    const double t = length2 > 0.0 ? std::clamp((p - a).dot(d) / length2, 0.0, 1.0) : 0.0;
+    const Vec2d q = a + t * d;
+    return {q, (q - p).norm()};
+}
+
+// Finds the closest point of the contour, exact only when it lies within reach.
+Foot closest(const Contour &c, const Vec2d &p, double reach,
+             const std::vector<Vec2d> *source_normals, double normal_cosine) {
     Foot result;
-    if (stop >= 0.0 && !source_normals)
-        for (const Vec2d &vertex : c.points)
-            if ((vertex - p).norm() <= stop) return {vertex, (vertex - p).norm()};
-    for (size_t i = 0; i < c.points.size(); ++i) {
-        const Vec2d &a = c.points[i];
-        const Vec2d d = c.points[(i + 1) % c.points.size()] - a;
-        const double length2 = d.squaredNorm();
+    visit_edges(c, box_around(p, reach), [&](const Vec2d &a, const Vec2d &b) {
+        const Foot foot = closest_on_edge(a, b, p);
+        if (foot.distance >= result.distance) return true;
         if (source_normals) {
-            if (length2 <= 1e-18) continue;
+            const Vec2d d = b - a;
+            const double length2 = d.squaredNorm();
+            if (length2 <= 1e-18) return true;
             const Vec2d normal = (c.hole ? -1.0 : 1.0) * Vec2d(d.y(), -d.x()) / std::sqrt(length2);
             // A thin contour's nearest opposite side must not hide its slightly farther facing side.
             if (std::none_of(source_normals->begin(), source_normals->end(), [&](const Vec2d &n) {
                     return n.dot(normal) >= normal_cosine;
-                })) continue;
+                })) return true;
         }
-        const double t = length2 > 0.0 ? std::clamp((p - a).dot(d) / length2, 0.0, 1.0) : 0.0;
-        const Vec2d q = a + t * d;
-        const double distance = (q - p).norm();
-        if (distance < result.distance) result = {q, distance};
-        if (result.distance <= stop) break; // A proximity certificate needs no exact closest point.
-    }
+        result = foot;
+        return true;
+    });
     return result;
 }
 
 std::vector<Vec2d> normals(const Contour &c, const Vec2d &p) {
     std::vector<Vec2d> result;
-    for (size_t i = 0; i < c.points.size(); ++i) {
-        const Vec2d &a = c.points[i];
-        const Vec2d d = c.points[(i + 1) % c.points.size()] - a;
-        if (d.squaredNorm() <= 1e-18) continue;
-        const double t = std::clamp((p - a).dot(d) / d.squaredNorm(), 0.0, 1.0);
-        // Every caller supplies a vertex or closest foot on this boundary; avoid a second full search.
-        if ((a + t * d - p).norm() <= 1e-6) {
+    // The point lies on this boundary, so the reach only has to cover rounding.
+    const double reach = 1e-6;
+    visit_edges(c, box_around(p, reach), [&](const Vec2d &a, const Vec2d &b) {
+        const Vec2d d = b - a;
+        if (d.squaredNorm() > 1e-18 && closest_on_edge(a, b, p).distance <= reach) {
             // Candidate polygons are CCW; a hole has material on their opposite side.
             const Vec2d n(d.y(), -d.x());
             result.push_back((c.hole ? -1.0 : 1.0) * n.normalized());
         }
-    }
+        return true;
+    });
     return result;
 }
 
 } // namespace
 
+// Calls visit(index) for the contours whose bounds come within reach of the point, in tree order, until it returns false.
+template<class Visit> void Resolver::visit_contours(size_t layer, const Vec2d &p, double reach, Visit visit) const {
+    const Vec2d margin = Vec2d::Constant(reach);
+    AABBTreeIndirect::traverse(m_indices[layer], AABBTreeIndirect::intersecting(Box(p - margin, p + margin)),
+        [&](const auto &node) { return visit(node.idx); });
+}
+
 std::vector<size_t> Resolver::query(size_t layer, const Vec2d &p, double reach) const {
     std::vector<size_t> result;
-    const Vec2d margin = Vec2d::Constant(reach);
-    AABBTreeIndirect::traverse(m_indices[layer],
-        AABBTreeIndirect::intersecting(AABBTreeIndirect::Tree2d::BoundingBox(p - margin, p + margin)),
-        [&](const auto &node) { result.push_back(node.idx); return true; });
+    visit_contours(layer, p, reach, [&](size_t index) { result.push_back(index); return true; });
     // Tree traversal order must not alter tie-breaking in the existing contour predicates.
     std::sort(result.begin(), result.end());
     return result;
@@ -92,26 +119,32 @@ std::vector<size_t> Resolver::query(size_t layer, const Vec2d &p, double reach) 
 
 bool Resolver::in_material(size_t layer, const Vec2d &p) const {
     bool inside = false;
-    for (size_t index : query(layer, p, 0.0)) {
+    // Only edges that meet the ray from the point towards +X can change the parity.
+    const Box ray(Vec2d(p.x() - bounds_slack, p.y()), Vec2d(std::numeric_limits<double>::infinity(), p.y()));
+    visit_contours(layer, p, 0.0, [&](size_t index) {
         const Contour &c = m_layers[layer][index];
-        if (!c.reliable) continue; // select() already falls back wherever unknown geometry can affect a probe.
-        if ((p.array() < c.min.array()).any() || (p.array() > c.max.array()).any()) continue;
-        for (size_t i = 0; i < c.points.size(); ++i) {
-            const Vec2d &a = c.points[i], &b = c.points[(i + 1) % c.points.size()];
+        if (!c.reliable) return true; // select() already falls back wherever unknown geometry can affect a probe.
+        visit_edges(c, ray, [&](const Vec2d &a, const Vec2d &b) {
             if ((a.y() > p.y()) != (b.y() > p.y()) &&
                 p.x() < a.x() + (p.y() - a.y()) * (b.x() - a.x()) / (b.y() - a.y()))
                 inside = !inside;
-        }
-    }
+            return true;
+        });
+        return true;
+    });
     return inside;
 }
 
 bool Resolver::near_boundary(size_t layer, const Vec2d &p, double noise) const {
-    for (size_t index : query(layer, p, noise)) {
-        const Contour &c = m_layers[layer][index];
-        if (box_distance(c, p) <= noise && closest(c, p, noise).distance <= noise) return true;
-    }
-    return false;
+    bool found = false;
+    visit_contours(layer, p, noise, [&](size_t index) {
+        visit_edges(m_layers[layer][index], box_around(p, noise), [&](const Vec2d &a, const Vec2d &b) {
+            found = (a - p).norm() <= noise || closest_on_edge(a, b, p).distance <= noise;
+            return !found;
+        });
+        return !found;
+    });
+    return found;
 }
 
 Resolver::Resolver(Layers layers, Options options, std::function<void()> throw_if_canceled) :
@@ -125,7 +158,10 @@ Resolver::Resolver(Layers layers, Options options, std::function<void()> throw_i
             c.min = Vec2d::Constant(std::numeric_limits<double>::infinity());
             c.max = -c.min;
             for (const Vec2d &p : c.points) { c.min = c.min.cwiseMin(p); c.max = c.max.cwiseMax(p); }
-            if (!c.points.empty()) boxes.push_back({j, AABBTreeIndirect::Tree2d::BoundingBox(c.min, c.max)});
+            if (!c.points.empty()) boxes.push_back({j, Box(c.min, c.max)});
+            c.edge_runs.assign((c.points.size() + edges_per_run - 1) / edges_per_run, Box());
+            for (size_t k = 0; k < c.points.size(); ++k)
+                c.edge_runs[k / edges_per_run].extend(c.points[k]).extend(c.points[(k + 1) % c.points.size()]);
         }
         // Build once per layer; all seeds, reverse matches and material probes reuse the boxes.
         m_indices[i].build(std::move(boxes));
@@ -158,7 +194,7 @@ Result Resolver::select(size_t layer, size_t contour, const Vec2d &p, int direct
     const auto source_normals = normals(source, p);
     const auto compatible_foot = [&](const Contour &c) {
         // Across a type change, use the closest patch itself: another side can mimic a shifted annulus.
-        return closest(c, p, -1.0, c.hole == source.hole ? &source_normals : nullptr,
+        return closest(c, p, reach, c.hole == source.hole ? &source_normals : nullptr,
                        m_options.normal_cosine);
     };
     const auto normal_agreement = [&](const Contour &c, const Vec2d &foot) {

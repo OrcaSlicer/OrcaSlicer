@@ -381,6 +381,7 @@ private:
     std::string m_update_notified_identity;
     // Polls the cache while a prefetch runs, so the notification follows without a restart.
     wxTimer*    m_update_ready_timer { nullptr };
+    wxTimer*    m_idle_memory_trim_timer { nullptr };
     // True while show_update_dialog() is modal. A check that completes meanwhile must not
     // replace or clear the candidate the user is looking at.
     bool        m_update_dialog_open { false };
@@ -822,6 +823,23 @@ public:
     bool            checked_tab(Tab* tab);
     //BBS: add preset combox re-active logic
     void            load_current_presets(bool active_preset_combox = false, bool check_printer_presets = true);
+    // The selected printer preset and the nozzle flow types of the project and its flushing volumes, taken before presets
+    // are removed or reloaded outside Tab::select_preset().
+    struct SelectedPrinter
+    {
+        std::string      preset_name;
+        std::vector<int> volume_types;
+        std::vector<int> flushing_types;
+    };
+    SelectedPrinter selected_printer() const;
+    // selected_printer() for a reload of all presets, with the flow types of the flushing volumes that the reload loads.
+    // They are the ones saved for the printer the app configuration names, which differs while a G-code file is previewed.
+    SelectedPrinter selected_printer_before_reload() const;
+    // If the selected printer preset is no longer `previous`, loads the new one's remembered flow types and updates the
+    // settings tabs, the plates and the flushing volumes.
+    void            on_printer_preset_replaced(const SelectedPrinter& previous);
+    // Shows the selected presets and their values in the sidebar and the settings tabs.
+    void            refresh_preset_ui();
     void            process_delete_presets();
     // Queues the cloud delete of a user preset synced to the signed-in account; any other preset is ignored.
     void            delete_preset_from_cloud(const Preset& preset);

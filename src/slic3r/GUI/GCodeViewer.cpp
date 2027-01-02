@@ -23,6 +23,7 @@
 #include "I18N.hpp"
 #include "format.hpp"
 #include "GUI.hpp"
+#include "GUI_Utils.hpp"
 #include "GLCanvas3D.hpp"
 #include "FilamentGroupPopup.hpp"
 #include "GLToolbar.hpp"
@@ -265,23 +266,29 @@ static int find_close_layer_idx(const std::vector<double> &zs, double &z, double
 static std::string format_compact_weight(double value_in_grams, bool imperial_units)
 {
     char buffer[64];
+    double scaled_value;
+    const char* unit;
+
     if (imperial_units) {
-        ::sprintf(buffer, "%.2f oz", value_in_grams / GizmoObjectManipulation::oz_to_g);
-        return buffer;
+        scaled_value = value_in_grams / GizmoObjectManipulation::oz_to_g;
+        unit = L_CONTEXT("oz", "ounce");
+    }
+    else {
+        const double abs_value = value_in_grams < 0.0 ? -value_in_grams : value_in_grams;
+        scaled_value = value_in_grams;
+
+        if (abs_value >= 1000000.0) {
+            scaled_value /= 1000000.0;
+            unit = L_CONTEXT("t", "tonne");	// tonnes, CIS languages need translation
+        } else if (abs_value >= 1000.0) {
+            scaled_value /= 1000.0;
+            unit = L_CONTEXT("kg", "kilogram");	// kilograms, CIS languages need translation
+        } else {
+            unit = L_CONTEXT("g", "gram");	// grams, CIS languages need translation
+        }
     }
 
-    const double abs_value = value_in_grams < 0.0 ? -value_in_grams : value_in_grams;
-    const char* unit = "g";
-    double scaled_value = abs_value;
-    if (scaled_value >= 1000000.0) {
-        scaled_value /= 1000000.0;
-        unit = "t";
-    } else if (scaled_value >= 1000.0) {
-        scaled_value /= 1000.0;
-        unit = "kg";
-    }
-
-    ::sprintf(buffer, "%s%.2f%s", value_in_grams < 0.0 ? "-" : "", scaled_value, unit);
+    ::sprintf(buffer, "%.2f%s", scaled_value, unit);
     return buffer;
 }
 
@@ -655,7 +662,9 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             sprintf(buff, "%.4f", vertex.pressure_advance);
             add_row(_u8L("Pressure Advance"), buff);
             const float estimated_time = viewer->get_estimated_time_at(vertex_id);
-            sprintf(buff, "%s (%.3fs)", get_time_dhms(estimated_time).c_str(), vertex.times[static_cast<size_t>(viewer->get_time_mode())]);
+            const TimeUnits time_units = localized_time_units();
+            snprintf(buff, sizeof(buff), "%s (%.3f%s)", get_time_dhms(estimated_time, time_units).c_str(),
+                     vertex.times[static_cast<size_t>(viewer->get_time_mode())], time_units.second.c_str());
             add_row(_u8L("Time"), buff);
 
             table_content_w = 2 * std::max(label_w, value_w) + style.ItemInnerSpacing.x;
@@ -1563,7 +1572,7 @@ bool GCodeViewer::can_switch_time_mode() const
     std::vector<std::string> time_strs;
     for (size_t i = 0; i < m_print_statistics.modes.size(); ++i) {
         if (m_print_statistics.modes[i].time > 0.0f) {
-            const std::string time_str = short_time(get_time_dhms(m_print_statistics.modes[i].time));
+            const std::string time_str = get_short_time_dhms(m_print_statistics.modes[i].time);
             const auto it = std::find(time_strs.begin(), time_strs.end(), time_str);
             if (it == time_strs.end())
                 time_strs.emplace_back(time_str);
@@ -1860,6 +1869,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     if (apply_belt)
         nozzle_axis = BeltTransformPipeline::build_rotation_matrix(print.config()).row(2).transpose();
     m_sequential_view.marker.set_nozzle_axis(nozzle_axis);
+    data.layer_up = libvgcode::convert(Vec3f(nozzle_axis.cast<float>()));
 
 //#define ENABLE_DATA_EXPORT 1
 //#if ENABLE_DATA_EXPORT
@@ -2178,7 +2188,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     if (m_viewer.get_time_mode() != libvgcode::ETimeMode::Normal) {
         const float time = m_print_statistics.modes[static_cast<size_t>(time_mode)].time;
         if (time == 0.0f ||
-            short_time(get_time_dhms(time)) == short_time(get_time_dhms(m_print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time)))
+            get_short_time_dhms(time) == get_short_time_dhms(m_print_statistics.modes[static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Normal)].time))
             m_viewer.set_time_mode(libvgcode::convert(PrintEstimatedStatistics::ETimeMode::Normal));
     }
 
@@ -3680,7 +3690,7 @@ private:
     SegmentLocalAxes segment_local_axes(const Vec3f& v1, const Vec3f& v2) {
         SegmentLocalAxes ret;
         ret.forward = (v2 - v1).normalized();
-        ret.right   = ret.forward.cross(Vec3f::UnitZ()).normalized();
+        ret.right   = ret.forward.cross(libvgcode::convert(m_viewer.get_layer_up())).normalized();
         ret.up      = ret.right.cross(ret.forward);
         return ret;
     }
@@ -4953,7 +4963,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         ImGui::SameLine();
         imgui.text(_u8L("Total time") + ":");
         ImGui::SameLine();
-        imgui.text(short_time(get_time_dhms(total_time_all_plates)));
+        imgui.text(get_short_time_dhms(total_time_all_plates, localized_time_units()));
 
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();
@@ -5561,11 +5571,11 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     auto format_distance = [imperial_units](float distance_mm) {
         char buffer[64];
         if (imperial_units) {
-            ::sprintf(buffer, "%.2fin", distance_mm / GizmoObjectManipulation::in_to_mm);
+            ::sprintf(buffer, "%.2f%s", distance_mm / GizmoObjectManipulation::in_to_mm, L_CONTEXT("in", "inches"));
         } else if (std::fabs(distance_mm) < 1000.0f) {
-            ::sprintf(buffer, "%.0fmm", distance_mm);
+            ::sprintf(buffer, "%.0f%s", distance_mm, L("mm"));
         } else {
-            ::sprintf(buffer, "%.2fm", distance_mm / 1000.0f);
+            ::sprintf(buffer, "%.2f%s", distance_mm / 1000.0f, L_CONTEXT("m", "meter"));
         }
         return std::string(buffer);
     };
@@ -5772,7 +5782,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             if (static_cast<size_t>(role) < libvgcode::GCODE_EXTRUSION_ROLES_COUNT) {
                 labels.push_back(_u8L(ExtrusionEntity::role_to_string(convert(role))));
                 auto [time, percent] = role_time_and_percent(role);
-                times.push_back((time > 0.0f) ? short_time(get_time_dhms(time)) : "");
+                times.push_back((time > 0.0f) ? get_short_time_dhms(time, localized_time_units()) : "");
                 if (percent == 0) // ORCA remove % symbol from rows
                     ::sprintf(buffer, "0");
                 else
@@ -5780,7 +5790,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 percents.push_back(buffer);
 
                 auto [model_used_filament_m, model_used_filament_g] = used_filament_per_role(convert(role));
-                ::sprintf(buffer, imperial_units ? "%.2fin" : "%.2fm", model_used_filament_m); // ORCA dont use spacing between value and unit
+                ::sprintf(buffer, "%.2f%s", model_used_filament_m, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
                 used_filaments_length.push_back(buffer);
                 used_filaments_weight.push_back(format_compact_weight(model_used_filament_g, imperial_units));
             }
@@ -5789,7 +5799,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         //BBS: get travel time and percent
         {
             auto [time, percent] = travel_time_and_percent();
-            travel_time = (time > 0.0f) ? short_time(get_time_dhms(time)) : "";
+            travel_time = (time > 0.0f) ? get_short_time_dhms(time, localized_time_units()) : "";
             if (percent == 0) // ORCA remove % symbol from rows
                 ::sprintf(buffer, "0");
             else
@@ -5931,7 +5941,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 // Toolchange delays are injected via synchronize() and are not attributed to ToolChange move vertices.
                 time = m_print_statistics.total_filament_load_time + m_print_statistics.total_filament_unload_time + m_print_statistics.total_tool_change_time;
             }
-            const std::string time_text = full_layout && time > 0.0f ? short_time(get_time_dhms(time)) : "";
+            const std::string time_text = full_layout && time > 0.0f ? get_short_time_dhms(time, localized_time_units()) : "";
             const std::string percent_text = full_layout && total_estimated_time > 0.0f ? format_percent(time / total_estimated_time) : "";
             const float seam_distance = m_print_statistics.total_seam_gap_distance + m_print_statistics.total_seam_scarf_distance;
             const float distance = (option_type == libvgcode::EOptionType::Seams && seam_distance > 0.0f) ? seam_distance : m_move_type_distances[move_type_idx];
@@ -6213,7 +6223,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine();
         imgui.text(_u8L("Total time") + ":");
         ImGui::SameLine();
-        imgui.text(short_time(get_time_dhms(time_mode.time)));
+        imgui.text(get_short_time_dhms(time_mode.time, localized_time_units()));
         break;
     }
     case libvgcode::EViewType::ColorPrint: {
@@ -6446,7 +6456,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             add_swatch(draw_list, { pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f }, color2);
 
             ImGui::SameLine(offsets[0]);
-            imgui.text(short_time(get_time_dhms(times.second - times.first)));
+            imgui.text(get_short_time_dhms(times.second - times.first, localized_time_units()));
         };
 
         auto append_print = [&imgui, imperial_units](const ColorRGBA& color, const std::array<float, 4>& offsets, const Times& times, std::pair<double, double> used_filament) {
@@ -6461,13 +6471,13 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             add_swatch(draw_list, { pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f }, color);
 
             ImGui::SameLine(offsets[0]);
-            imgui.text(short_time(get_time_dhms(times.second)));
+            imgui.text(get_short_time_dhms(times.second, localized_time_units()));
             ImGui::SameLine(offsets[1]);
-            imgui.text(short_time(get_time_dhms(times.first)));
+            imgui.text(get_short_time_dhms(times.first, localized_time_units()));
             if (used_filament.first > 0.0f) {
                 char buffer[64];
                 ImGui::SameLine(offsets[2]);
-                ::sprintf(buffer, imperial_units ? "%.2f in" : "%.2f m", used_filament.first);
+                ::sprintf(buffer, "%.2f%s", used_filament.first, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
                 imgui.text(buffer);
 
                 ImGui::SameLine(offsets[3]);
@@ -6487,14 +6497,14 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 case PartialTime::EType::Pause:       { labels.push_back(_u8L("Pause")); break; }
                 case PartialTime::EType::ColorChange: { labels.push_back(_u8L("Color change")); break; }
                 }
-                times.push_back(short_time(get_time_dhms(item.times.second)));
+                times.push_back(get_short_time_dhms(item.times.second, localized_time_units()));
             }
 
             std::string longest_used_filament_string;
             for (const PartialTime& item : partial_times) {
                 if (item.used_filament.first > 0.0f) {
                     char buffer[64];
-                    ::sprintf(buffer, imperial_units ? "%.2f in" : "%.2f m", item.used_filament.first);
+                    ::sprintf(buffer, "%.2f%s", item.used_filament.first, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
                     if (::strlen(buffer) > longest_used_filament_string.length())
                         longest_used_filament_string = buffer;
                 }
@@ -6519,7 +6529,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             //    case PartialTime::EType::Pause: {
             //        imgui.text(_u8L("Pause"));
             //        ImGui::SameLine(offsets[0]);
-            //        imgui.text(short_time(get_time_dhms(item.times.second - item.times.first)));
+            //        imgui.text(get_short_time_dhms(item.times.second - item.times.first, localized_time_units()));
             //        break;
             //    }
             //    case PartialTime::EType::ColorChange: {
@@ -6732,7 +6742,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                     custom_gcode_time += layer_times[i];
                 }
             }
-            imgui.text(short_time(get_time_dhms(custom_gcode_time)));
+            imgui.text(get_short_time_dhms(custom_gcode_time, localized_time_units()));
 
         }
     }
@@ -6781,7 +6791,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         //BBS: use current plater's print statistics
         bool imperial_units = wxGetApp().app_config->get("use_inches") == "1";
         char buf[64];
-        ::sprintf(buf, imperial_units ? "%.2f in" : "%.2f m", ps.total_used_filament / koef);
+        ::sprintf(buf, "%.2f%s", ps.total_used_filament / koef, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit
         imgui.text(buf);
         ImGui::SameLine();
         imgui.text("  " + format_compact_weight(ps.total_weight, imperial_units));
@@ -6791,7 +6801,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine(max_len);
         auto exlude_m = total_support_used_filament_m + total_flushed_filament_m + total_wipe_tower_used_filament_m;
         auto exlude_g = total_support_used_filament_g + total_flushed_filament_g + total_wipe_tower_used_filament_g;
-        ::sprintf(buf, imperial_units ? "%.2f in" : "%.2f m", ps.total_used_filament / koef - exlude_m);
+        ::sprintf(buf, "%.2f%s", ps.total_used_filament / koef - exlude_m, imperial_units ? L_CONTEXT("in", "inches") : L_CONTEXT("m", "meter")); // ORCA don't use spacing between value and unit);
         imgui.text(buf);
         ImGui::SameLine();
         imgui.text("  " + format_compact_weight(ps.total_weight - exlude_g, imperial_units));
@@ -6809,18 +6819,18 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::SameLine();
         imgui.text(prepare_str + ":");
         ImGui::SameLine(max_len);
-        imgui.text(short_time(get_time_dhms(time_mode.prepare_time)));
+        imgui.text(get_short_time_dhms(time_mode.prepare_time, localized_time_units()));
     }
     ImGui::Dummy({ window_padding, window_padding });
     ImGui::SameLine();
     imgui.text(print_str + ":");
     ImGui::SameLine(max_len);
-    imgui.text(short_time(get_time_dhms(time_mode.time - time_mode.prepare_time)));
+    imgui.text(get_short_time_dhms(time_mode.time - time_mode.prepare_time, localized_time_units()));
     ImGui::Dummy({ window_padding, window_padding });
     ImGui::SameLine();
     imgui.text(total_str + ":");
     ImGui::SameLine(max_len);
-    imgui.text(short_time(get_time_dhms(time_mode.time)));
+    imgui.text(get_short_time_dhms(time_mode.time, localized_time_units()));
 
     auto show_mode_button = [this, &imgui](const std::string& label, libvgcode::ETimeMode mode) {
         if (can_switch_time_mode() && imgui.button(label))

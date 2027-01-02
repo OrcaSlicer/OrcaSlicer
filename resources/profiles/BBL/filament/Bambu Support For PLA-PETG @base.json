@@ -71,5 +71,8 @@
     ],
     "textured_plate_temp_initial_layer": [
         "60"
+    ],
+    "fins_extrude_safe_temp": [
+        "57"
     ]
 }

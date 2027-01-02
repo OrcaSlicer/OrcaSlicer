@@ -9,6 +9,7 @@
 #include <cstdint>
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
 #include <sstream>
 #include <ios>
 #include <iomanip>
@@ -423,7 +424,7 @@ void NotificationManager::SlicingProgressNotification::render_show_dailytips(con
 	ImGui::SetCursorScreenPos(pos);
 	std::wstring button_text;
 	button_text = ImGui::OpenArrowIcon;
-	imgui.button(_L("View all Daily tips") + " " + button_text);
+	imgui.button(_L("View all daily tips") + " " + button_text);
 	//click behavior
 	if (ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), true))
 	{

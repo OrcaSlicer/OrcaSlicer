@@ -18,6 +18,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <vector>
 #include <map>
@@ -556,13 +557,13 @@ wxString MultiTaskItem::get_left_time(int mc_left_time)
     wxString    left_time_text = _L("N/A");
 
     try {
-        left_time = get_bbl_monitor_time_dhm(mc_left_time);
+        left_time = get_bbl_monitor_time_dhm(mc_left_time, localized_time_units());
     }
     catch (...) {
         ;
     }
 
-    if (!left_time.empty()) left_time_text = wxString::Format("-%s", left_time);
+    if (!left_time.empty()) left_time_text = "-" + from_u8(left_time);
     return left_time_text;
 }
 
