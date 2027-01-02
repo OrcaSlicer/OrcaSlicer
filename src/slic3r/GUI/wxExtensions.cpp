@@ -1005,6 +1005,10 @@ int ScalableBitmap::GetBmpHeight() const
 
 void ScalableBitmap::msw_rescale()
 {
+    // ORCA: only a named icon can be rendered again. Without a name the bitmap is empty or was set directly, keep it as is
+    if (m_icon_name.empty())
+        return;
+
     // BBS: support resize by fill border
     m_bmp = create_scaled_bitmap(m_icon_name, m_parent, m_px_cnt, m_grayscale, std::string(), false, m_resize);
 }
