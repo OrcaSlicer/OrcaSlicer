@@ -143,6 +143,9 @@ void SpinInput::SetTextColor(StateColor const &color)
 void SpinInput::SetSize(wxSize const &size)
 {
     StaticBox::SetSize(size);
+    // ORCA: a height given here is wanted, so Rescale() must not take it for an old one
+    if (size.y > 0)
+        wxWindow::SetMinSize(wxSize(GetMinSize().x, size.y));
     Rescale();
 }
 
@@ -185,6 +188,10 @@ void SpinInput::Rescale()
     apply_input_corner_radius();
     // ORCA: on a DPI change wx scales the font of the text control but leaves its size, which clips the text
     fit_text_ctrl_to_font(text_ctrl);
+    // ORCA: messureSize() starts from the current height and only makes it larger. After a change to a lower scale that
+    // is the old, larger height, so start from the minimum height, which wxWidgets has scaled already.
+    if (const int min_height = GetMinSize().y; min_height > 0 && GetSize().y > min_height)
+        wxWindow::SetSize(wxSize(-1, min_height));
     messureSize();
 }
 

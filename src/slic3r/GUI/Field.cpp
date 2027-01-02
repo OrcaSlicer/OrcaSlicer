@@ -969,6 +969,12 @@ void release_window_pools()
     spools2.clear();
 }
 
+// ORCA: A control from a pool was made for the scale of that time, and nobody rescales it while it waits there
+static void rescale_reused(wxWindow*) {} // wxTextCtrl
+static void rescale_reused(::TextInput* win) { win->Rescale(); } // ComboBox as well
+static void rescale_reused(SpinInput* win) { win->Rescale(); }
+static void rescale_reused(::CheckBox* win) { win->Rescale(); }
+
 template<typename T>
 struct Builder
 {
@@ -991,6 +997,7 @@ struct Builder
         t->Reparent(p);
         t->Enable();
         t->Show();
+        rescale_reused(t);
         return t;
     }
     std::deque<wxWindow*>* pool_;
@@ -1690,7 +1697,7 @@ void Choice::BUILD()
         temp = builder2.build(m_parent, wxID_ANY, wxString(""), wxDefaultPosition, size, 0, nullptr, wxCB_READONLY);
 #endif //__WXOSX__
     }
-    // temp->SetSize(size);
+    temp->SetSize(size); // ORCA a control from the pool keeps the width it had, which is from another scale or option
     temp->Clear();
     temp->GetDropDown().SetUseContentWidth(true);
     if (parent_is_custom_ctrl && m_opt.height < 0)
@@ -2366,6 +2373,7 @@ void PrinterAgentChoice::BUILD()
     static Builder<choice_ctrl> builder;
     choice_ctrl* temp = builder.build(m_parent, wxID_ANY, wxString(""), wxDefaultPosition, size, 0, nullptr,
                                       wxCB_READONLY);
+    temp->SetSize(size); // ORCA a control from the pool keeps the width it had, which is from another scale or option
     temp->Clear();
     temp->GetDropDown().SetUseContentWidth(true);
     if (parent_is_custom_ctrl && m_opt.height < 0)
