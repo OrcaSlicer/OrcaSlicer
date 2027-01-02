@@ -496,6 +496,8 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
             << "CrealityPrintAgent::fetch_filament_info: no device IP, falling back to base agent";
         return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
     }
+    if (fetch_afc_filament_info())
+        return true;
 
     // CrealityPrint's model detection and WS helpers (added in upstream PR #13291).
     auto                host = make_creality_host(device_info.dev_ip, device_info.api_key);

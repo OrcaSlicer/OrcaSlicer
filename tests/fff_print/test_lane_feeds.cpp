@@ -430,7 +430,7 @@ TEST_CASE("Print::validate checks lane_feeds", "[LaneFeeds]")
         CHECK_FALSE(has_tool_count_warning(warnings));
     }
 
-    SECTION("the same filament warns about the tool count when there is no map") {
+    SECTION("the same filament is renumbered onto the tools when there is no map") {
         DynamicPrintConfig config = lane_printer_config("");
         Print print;
         Model model;
@@ -440,7 +440,7 @@ TEST_CASE("Print::validate checks lane_feeds", "[LaneFeeds]")
         const StringObjectException err = print.validate(&warnings);
         INFO(err.string);
         CHECK(err.string.empty());
-        CHECK(has_tool_count_warning(warnings));
+        CHECK_FALSE(has_tool_count_warning(warnings));
     }
 }
 

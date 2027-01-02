@@ -34,6 +34,7 @@
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/FilamentCompaction.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -3713,12 +3714,27 @@ std::vector<int> PartPlate::get_used_filaments()
 	return std::vector(used_extruders_set.begin(), used_extruders_set.end());
 }
 
+int PartPlate::project_slot_of_tool(int tool) const
+{
+    return m_print != nullptr ? m_print->filament_compaction().project_slot_of_tool(tool) : tool;
+}
+
+int PartPlate::tool_of_filament(int filament) const
+{
+    const int tool = m_print != nullptr ? m_print->filament_compaction().tool_of_slot(filament) : filament;
+    return tool >= 0 ? tool : filament;
+}
+
 bool PartPlate::check_filament_printable(const DynamicPrintConfig &config, wxString& error_message)
 {
     error_message.clear();
     FilamentMapMode mode = this->get_real_filament_map_mode(config);
     // only check printablity if we have explicit map result
     if (mode != fmmManual)
+        return true;
+
+    // Orca: filament_printable is a two-nozzle bitmask.
+    if (decouples_filaments_from_tools(config))
         return true;
 
     std::vector<int> used_filaments = get_extruders(true);  // 1 base
