@@ -1757,7 +1757,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     // step_switch_sizer->Add(m_download_hyperlink, 0,  wxRIGHT | wxALIGN_RIGHT, FromDIP(5));
 
     wxBoxSizer *horizontal_sizer  = new wxBoxSizer(wxHORIZONTAL);
-    m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", nullptr, 20), wxDefaultPosition, wxDefaultSize);
+    m_step_1 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_1", this, 20), wxDefaultPosition, wxDefaultSize);
     horizontal_sizer->Add(m_step_1, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_create_printer_text = new wxStaticText(this, wxID_ANY, m_create_type.create_printer, wxDefaultPosition, wxDefaultSize);
@@ -1768,7 +1768,7 @@ wxBoxSizer *CreatePrinterPresetDialog::create_step_switch_item()
     divider_line->SetBackgroundColour(DIVIDER_COLOUR);
     horizontal_sizer->Add(divider_line, 0, wxLEFT | wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(10));
 
-    m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", nullptr, 20), wxDefaultPosition, wxDefaultSize);
+    m_step_2 = new wxStaticBitmap(this, wxID_ANY, create_scaled_bitmap("step_2_ready", this, 20), wxDefaultPosition, wxDefaultSize);
     horizontal_sizer->Add(m_step_2, 0, wxALIGN_CENTER_VERTICAL);
 
     wxStaticText *static_import_presets_text = new wxStaticText(this, wxID_ANY, _L("Import Preset"), wxDefaultPosition, wxDefaultSize);
@@ -2956,8 +2956,9 @@ wxWindow *CreatePrinterPresetDialog::create_page2_dialog_buttons(wxWindow *paren
 
 void CreatePrinterPresetDialog::show_page1()
 {
-    m_step_1->SetBitmap(create_scaled_bitmap("step_1", nullptr, 20)); // ORCA value already scales inside create_scaled_bitmap
-    m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", nullptr, 20));
+    // ORCA the value is scaled inside create_scaled_bitmap, for the screen the dialog is on
+    m_step_1->SetBitmap(create_scaled_bitmap("step_1", this, 20));
+    m_step_2->SetBitmap(create_scaled_bitmap("step_2_ready", this, 20));
     m_page1->Show();
     m_page2->Hide();
     // ORCA the page keeps the minimum size its content had at the previous scale, and shows scrollbars when the content needs more
@@ -2969,8 +2970,9 @@ void CreatePrinterPresetDialog::show_page1()
 
 void CreatePrinterPresetDialog::show_page2()
 {
-    m_step_1->SetBitmap(create_scaled_bitmap("step_is_ok", nullptr, 20)); // ORCA value already scales inside create_scaled_bitmap
-    m_step_2->SetBitmap(create_scaled_bitmap("step_2", nullptr, 20));
+    // ORCA the value is scaled inside create_scaled_bitmap, for the screen the dialog is on
+    m_step_1->SetBitmap(create_scaled_bitmap("step_is_ok", this, 20));
+    m_step_2->SetBitmap(create_scaled_bitmap("step_2", this, 20));
     m_page2->Show();
     m_page1->Hide();
     update_preset_list_size(); // the lists were filled while this page was hidden, size them now that they count
