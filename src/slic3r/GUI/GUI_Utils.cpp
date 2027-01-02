@@ -1,5 +1,6 @@
 #include "GUI.hpp"
 #include "GUI_Utils.hpp"
+#include "AccentColor.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
@@ -639,6 +640,7 @@ void update_dark_config()
     wxSystemAppearance app = wxSystemSettings::GetAppearance();
     GUI::wxGetApp().app_config->set("dark_color_mode", app.IsDark() ? "1" : "0");
     wxGetApp().Update_dark_mode_flag();
+    refresh_system_accent_color();
 }
 
 

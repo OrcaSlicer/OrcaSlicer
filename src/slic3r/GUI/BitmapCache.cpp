@@ -334,7 +334,8 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
                                          + (m_scale != 1.0f ? "-s" + float_to_string_decimal_point(m_scale) : "")
                                          + (dark_mode ? "-dm" : "")
                                          + (grayscale ? "-gs" : "")
-                                         + new_color;
+                                         + new_color
+                                         + (StateColor::HasCustomAccent() ? "-ac" + StateColor::AccentColor(dark_mode).GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : "");
 
     auto it = m_map.find(bitmap_key);
     if (it != m_map.end())
@@ -366,12 +367,12 @@ wxBitmap* BitmapCache::load_svg(const std::string &bitmap_name, unsigned target_
         replaces["#009688"] = "#00675b";
 
     // ORCA: a custom accent color takes the place of the teal in the two spellings icons use. The dark palette
-    // only reaches the quoted one (toggles excepted), so the other keeps the light accent in both modes.
+    // only reaches the quoted one (toggles excepted); the other gets the accent that lines are drawn with.
     if (StateColor::HasCustomAccent()) {
-        const std::string accent      = StateColor::AccentColor().GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-        const std::string accent_dark = StateColor::AccentColor(true).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-        replaces["\"#009688\""] = "\"" + (dark_mode ? accent_dark : accent) + "\"";
-        replaces["#009688"]     = replaces.count("#009688") ? accent_dark : accent;
+        const std::string line = StateColor::AccentColor(dark_mode).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+        const std::string fill = StateColor::AccentShadeOf(wxColour("#009688"), dark_mode).GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
+        replaces["\"#009688\""] = "\"" + fill + "\"";
+        replaces["#009688"]     = replaces.count("#009688") ? fill : line;
     }
 
     if (!new_color.empty())

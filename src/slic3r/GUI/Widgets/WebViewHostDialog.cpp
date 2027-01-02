@@ -52,8 +52,8 @@ std::string custom_accent_vars_css()
         return selector + "{"
             "--orca-main-color:" + shade("#009688", dark) +
             "--orca-main-color-hover:" + shade("#26A69A", dark) +
-            "--orca-main-color-fixed:" + shade("#009688", false) +
-            "--orca-main-color-fixed-hover:" + shade("#26A69A", false) +
+            "--orca-main-color-fixed:" + css_color(StateColor::AccentColor(dark)) + ";"
+            "--orca-main-color-fixed-hover:" + css_color(StateColor::AccentHoverColor(dark)) + ";"
             "--orca-main-color-brightest:" + shade(dark ? "#22BFB0" : "#00FFD4", dark) +
             "--orca-checked-bg:" + shade("#BFE1DE", dark) +
             "--orca-focus-bg:" + shade("#E5F0EE", dark) + "}";
@@ -116,6 +116,15 @@ if(document.documentElement)
 } // namespace
 
 std::string WebViewHostDialog::theme_apply_script() { return host_theme_apply_js(); }
+
+void WebViewHostDialog::keep_accent_current(wxWebView* web)
+{
+    web->Bind(wxEVT_WEBVIEW_LOADED, [web, added = custom_accent_vars_css()](wxWebViewEvent& event) {
+        event.Skip();
+        if (custom_accent_vars_css() != added)
+            WebView::RunScript(web, wxString::FromUTF8("if(location.protocol==='file:'){" + theme_apply_script() + "}"));
+    });
+}
 
 // Document-start user script: injects the theme <style> and sets data-orca-theme before
 // first paint. The theme is read from the user agent on each load, so reloaded pages

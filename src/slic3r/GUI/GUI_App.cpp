@@ -3948,6 +3948,17 @@ bool GUI_App::on_init_inner()
     if (scrn) { scrn->SetText(_L("Showing main window") + dots, 100); scrn->Destroy(); scrn = nullptr; }
     BOOST_LOG_TRIVIAL(info) << "main frame firstly shown";
 
+    watch_system_accent_color([this]() {
+        // A switch between light and dark may have read the new accent already.
+        if (is_closing() || !refresh_system_accent_color())
+            return;
+        for (wxWindow* win : wxTopLevelWindows) {
+            wxSysColourChangedEvent event;
+            event.SetEventObject(win);
+            win->HandleWindowEvent(event);
+        }
+    });
+
 //#if BBL_HAS_FIRST_PAGE
     //BBS: set tp3DEditor firstly
     /*plater_->canvas3D()->enable_render(false);

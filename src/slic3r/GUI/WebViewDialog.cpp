@@ -310,6 +310,7 @@ void WebViewPanel::create_browser()
     m_browser = WebView::CreateWebView(this, wxEmptyString);
     m_browser->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(home_page_strings())));
     m_browser->AddUserScript(wxString::FromUTF8(WebViewHostDialog::theme_user_script()));
+    WebViewHostDialog::keep_accent_current(m_browser);
     WebView::LoadUrl(m_browser, m_home_url);
     m_browser->Hide();
 }

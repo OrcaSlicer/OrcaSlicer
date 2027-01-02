@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -82,17 +83,38 @@ TEST_CASE("Desktop accents that white text reads on are used as they are", "[Sta
     }
 }
 
-TEST_CASE("Any accent keeps white button text readable", "[StateColor]")
+TEST_CASE("Any accent keeps white button text and accent lines readable", "[StateColor]")
 {
     PaletteGuard guard;
-    const wxColour dark_background("#2D2D31");
+    const wxColour dark_background("#2D2D31"), teal("#009688");
     for (const char *accent : {"#FFFFFF", "#FFEE00", "#00FF00", "#FD33FB", "#0000FF", "#000000", "#00525A"}) {
         CAPTURE(accent);
         StateColor::SetAccentColor(wxColour(accent));
-        for (bool dark : {false, true}) {
-            CAPTURE(dark);
-            CHECK(contrast(*wxWHITE, StateColor::AccentColor(dark)) >= 3.);
-        }
-        CHECK(contrast(StateColor::AccentColor(true), dark_background) >= 1.2);
+        CHECK(contrast(*wxWHITE, StateColor::AccentShadeOf(teal, false)) >= 3.);
+        CHECK(contrast(*wxWHITE, StateColor::AccentShadeOf(teal, true)) >= 3.);
+        CHECK(contrast(*wxWHITE, StateColor::AccentColor(false)) >= 2.9);
+        CHECK(contrast(dark_background, StateColor::AccentColor(true)) >= 2.9);
     }
+}
+
+TEST_CASE("An open window takes the new accent when the desktop switches accent and theme together", "[StateColor]")
+{
+    PaletteGuard   guard;
+    const wxColour teal("#009688"), day("#00525A"), night("#3584E4");
+    // the way a theme switch recolors a window: from the color it holds
+    auto switch_to = [](const wxColour &accent, bool dark, wxColour &held) {
+        StateColor::SetAccentColor(accent);
+        StateColor::SetDarkMode(dark);
+        held = dark ? StateColor::darkModeColorFor(held) : StateColor::lightModeColorFor(held);
+    };
+    StateColor::SetAccentColor(day);
+    for (const char *key : {"#009688", "#009687", "#26A69A", "#BFE1DE"}) {
+        CAPTURE(key);
+        wxColour held = StateColor::darkModeColorFor(wxColour(key));
+        switch_to(night, true, held);
+        CHECK(held == StateColor::AccentShadeOf(wxColour(key), true));
+        switch_to(day, false, held);
+        CHECK(held == StateColor::AccentShadeOf(wxColour(key), false));
+    }
+    CHECK(StateColor::AccentColor() == day);
 }

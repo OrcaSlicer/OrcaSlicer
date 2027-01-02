@@ -192,6 +192,7 @@ static void add_page_strings(wxWebView *webView)
     // limited to Orca's own local pages.
     webView->AddUserScript(wxString::FromUTF8(
         "if(location.protocol==='file:'){" + WebViewHostDialog::theme_user_script() + "}"));
+    WebViewHostDialog::keep_accent_current(webView);
 }
 
 PrinterWebView::PrinterWebView(wxWindow *parent, bool agent_view)
