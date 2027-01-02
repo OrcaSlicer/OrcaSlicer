@@ -107,7 +107,7 @@ std::vector<std::pair<double, unsigned int>> custom_tool_changes(const Info& cus
         if (custom_gcode.type == ToolChange) {
             // If extruder count in PrinterSettings was changed, use default (0) extruder for extruders, more than num_extruders
             assert(custom_gcode.extruder >= 0);
-            custom_tool_changes.emplace_back(custom_gcode.print_z, static_cast<unsigned int>(size_t(custom_gcode.extruder) > num_extruders ? 1 : custom_gcode.extruder));
+            custom_tool_changes.emplace_back(custom_gcode.print_z + (custom_gcode.position ? SameLayerDistance : 0.), static_cast<unsigned int>(size_t(custom_gcode.extruder) > num_extruders ? 1 : custom_gcode.extruder));
         }
     return custom_tool_changes;
 }

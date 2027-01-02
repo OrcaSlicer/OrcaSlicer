@@ -187,7 +187,7 @@ std::optional<Refusal> job_command_refusal(MachineObject* printer, JobCommand co
                            {printer->print_status}};
         if (printer->resume_only_at_printer())
             return Refusal{RefusalKind::Precondition, "resume_at_printer",
-                           L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on printer.")};
+                           L("To ensure your safety, certain processing tasks (such as laser) can only be resumed on the printer.")};
         break;
     case JobCommand::Stop:
         if (!printer->can_abort())
@@ -246,7 +246,8 @@ std::optional<PrinterStatus> printer_status(MachineObject* printer)
     status.state             = printer->print_status;
     status.stage             = printer->mc_print_stage;
     status.percent           = printer->mc_print_percent;
-    status.remaining_seconds = printer->mc_left_time;
+    if (printer->mc_left_time >= 0)
+        status.remaining_seconds = printer->mc_left_time;
     status.layer             = printer->curr_layer;
     status.total_layers      = printer->total_layers;
     status.file              = printer->subtask_name;

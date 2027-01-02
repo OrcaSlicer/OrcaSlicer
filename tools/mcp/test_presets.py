@@ -1160,7 +1160,7 @@ class PresetsTest:
         export = self.c.call("preset_export", path=folder)
         self.t.equal(f"{s} 2: the export is held by its dialog", export.get("status"), "blocked_by_dialog")
         within = "Export Preset Bundle"
-        self.c.call("widget_click", target={"label": "Filament presets(.zip)", "within": within})
+        self.c.call("widget_click", target={"label": "Filament presets (.zip)", "within": within})
         self.c.call("widget_set_value", target={"name": "MCP Export PLA", "within": within}, value=True)
         ok = self.c.call("dialog_answer", dialog={"title": within}, button="ok")
         # Read from app_state rather than with app_wait's dialog condition, which Export Preset Bundle, still open
@@ -1647,12 +1647,14 @@ class PresetsTest:
         self.slice(label)
 
     def flow_ratios(self, label, ratio, pattern=None):
-        """Each object's own print_flow_ratio, `ratio` of the number its name ends in, and with `pattern` its own
-        top_surface_pattern."""
+        """Each object's own print_flow_ratio, `ratio` of the number its name ends in, its own fill_multiline, 1
+        whatever the process has, and with `pattern` its own top_surface_pattern."""
         objects = self.objects()
         got = [float(self.own(i, "print_flow_ratio")) for i in range(len(objects))]
         self.t.near(f"{label}: each object's own flow ratio", got, [ratio(flow_offset(o["name"])) for o in objects],
                     0.0001)
+        self.t.equal(f"{label}: each object's own infill line count",
+                     [self.own(i, "fill_multiline") for i in range(len(objects))], ["1"] * len(objects))
         if pattern is not None:
             self.t.equal(f"{label}: each object's own top surface pattern",
                          [self.own(i, "top_surface_pattern") for i in range(len(objects))], [pattern] * len(objects))

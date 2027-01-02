@@ -815,6 +815,7 @@ public:
     std::function<void(double current)> on_dimension_pick_complete;
     DimType pending_dimension_type() const;  // type of the dim awaiting a value, or None
     void    set_dimension_value(double v);   // apply the typed value to the placed dim
+    void    edit_dimension(int di);          // reopen the value card of placed dimension di
     void    cancel_dimension_value();        // keep the placed dim at its measured value
 
     // Onshape-style in-canvas value editing: open a floating text editor at the given
@@ -1014,7 +1015,6 @@ private:
     void set_point(int ei, SketchPointRole role, const Vec2d& v);           // move an entity point
     bool hit_test_point(const Vec2d& p, double tol, int& ei, SketchPointRole& role) const;
     int  hit_test_dimension(const Vec2d& p, double tol) const;              // nearest dim label
-    void edit_dimension(int di);                                            // reopen value card for di
     // Representative plane-coords anchor of a dimension (label centre if known, else a
     // geometric midpoint/centre) — where the in-canvas value editor is positioned.
     Vec2d dim_anchor(const DimAnnot& a) const;

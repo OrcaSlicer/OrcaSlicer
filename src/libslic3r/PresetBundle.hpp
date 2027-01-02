@@ -334,6 +334,8 @@ public:
                              
     void save_user_presets(AppConfig& config, std::map<std::string, std::string>& need_to_delete_list);
     void check_and_fix_user_presets_syncinfo(const std::string& user_id);
+    // Selects other presets in place of those PresetCollection::delete_preset() deleted, in the filament slots too.
+    void replace_deleted_selections();
     void remove_users_preset(AppConfig &config, std::map<std::string, std::map<std::string, std::string>> * my_presets = nullptr);
     void update_user_presets_directory(const std::string preset_folder);
     void remove_user_presets_directory(const std::string preset_folder);
@@ -404,7 +406,7 @@ public:
     //BBS: project embedded preset logic
     PresetsConfigSubstitutions load_project_embedded_presets(std::vector<Preset*> project_presets, ForwardCompatibilitySubstitutionRule substitution_rule);
     std::vector<Preset*> get_current_project_embedded_presets();
-    void reset_project_embedded_presets();
+    void reset_project_embedded_presets(AppConfig &config);
 
     // What importing a file's settings replaces, so that an import which fails part-way, or whose
     // file is then rejected, can be undone without copying every preset.
@@ -467,6 +469,24 @@ public:
     bool is_the_only_edited_filament(unsigned int filament_index);
 
     void reset_default_nozzle_volume_type();
+    // Each extruder's nozzle flow type as remembered for `printer`, else for its base system preset, else its default.
+    std::vector<int> remembered_nozzle_volume_types(AppConfig &config, const Preset &printer) const;
+    // Saves the project's nozzle flow types for the selected printer preset, with the nozzle counts
+    // (remember_nozzle_counts()). Hybrid is remembered until the app closes, then as the printer's default.
+    void remember_nozzle_volume_types(AppConfig &config);
+    // Gives the project the nozzle flow types remembered for the selected printer preset, one for each extruder of the
+    // edited preset, and drops the preset's nozzle counts, which belong to the replaced types.
+    void load_remembered_nozzle_volume_types(AppConfig &config);
+    // The nozzle flow type each extruder's flushing volumes are calculated for. For a Hybrid extruder it is the first type
+    // in its nozzle counts.
+    std::vector<int> flushing_volume_types() const;
+    // flushing_volume_types() when the flushing volumes remembered for `printer_name` were saved. Empty when unknown.
+    std::vector<int> remembered_flushing_volume_types(AppConfig &config, const std::string &printer_name) const;
+    // Remembers the edited printer preset's nozzle counts (extruder_nozzle_stats) for the project's flow types until the
+    // app closes.
+    void remember_nozzle_counts();
+    // Gives the edited printer preset the nozzle counts remembered for the project's flow types. False when there are none.
+    bool restore_nozzle_counts();
 
     std::vector<int> get_used_tpu_filaments(const std::vector<int> &used_filaments);
     // Orca: update selected filament and print. keep_project_filaments keeps the project's filaments
@@ -507,6 +527,11 @@ public:
                                                                                                int                extruder_id,
                                                                                                NozzleVolumeType   nozzle_volume_type);
     Preset *                    get_similar_printer_preset(std::string printer_model, std::string printer_variant);
+    // ORCA: the variant a printer preset stands for where a nozzle is picked: its printer_variant, or its nozzle
+    // diameter when it is a user preset that changed the nozzle and kept the variant of the preset it is based on.
+    static std::string          printer_preset_variant(const Preset &preset);
+    // ORCA: the preset of the selected printer's variant `printer_variant` a pick of the nozzle switches to.
+    Preset *                    get_printer_preset_of_variant(const std::string &printer_variant);
 
     PresetCollection            prints;
     PresetCollection            sla_prints;
@@ -655,6 +680,34 @@ public:
     // Read out the number of extruders from an active printer preset,
     // update size and content of filament_presets.
     void                        update_multi_material_filament_presets(size_t to_delete_filament_id = size_t(-1));
+
+    // Call when the edited printer has other lanes than previous_lane_feeds, the configured_lane_feeds() before the
+    // change. When lanes start to pick its toolheads, every toolhead gets the flush multiplier of the first one, unless
+    // one of the others has a value other than the 1 that resize_flush_volumes_matrix() gives a new toolhead without lanes.
+    // When the lanes no longer pick them, the others go back to 1, unless one of them differs from the first one.
+    void                        update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds);
+
+    // Multi nozzle diameter mode (mixed nozzle sizes on one plate), a project setting.
+    // Supported by printers with a hotend rack (handle_hotend_as_extruder, several rack slots).
+    bool                        supports_multi_nozzle_diameter_mode() const;
+    bool                        multi_nozzle_diameter_mode() const;
+    void                        set_multi_nozzle_diameter_mode(bool enabled);
+    // Nozzle size a filament is printed with in the mode; 0 when it follows the printer's nozzle.
+    double                      filament_nozzle_diameter(size_t filament_idx) const;
+    void                        set_filament_nozzle_diameter(size_t filament_idx, double diameter);
+    // Rebuild the project's per-slot rack (extruder_nozzle_*) from the filament sizes, see
+    // build_multi_nozzle_rack_for_filaments(). Clears the per-slot keys when the mode is off.
+    void                        update_multi_nozzle_rack();
+    // The rack read from a synced printer: the hotends actually installed. While it is set, the mode
+    // uses it instead of a rack built from the filament sizes. An empty rack clears it.
+    void                        set_synced_multi_nozzle_rack(MultiNozzleRackSlots rack);
+    bool                        has_synced_multi_nozzle_rack() const { return m_synced_multi_nozzle_rack.has_value(); }
+    // The distinct sizes of the installed hotends, smallest first; empty without a synced rack.
+    std::vector<double>         synced_multi_nozzle_diameters() const;
+    // Sizes a filament can be given: those its presets (same filament_id) were made for on this printer model,
+    // limited to a synced rack's sizes. Without such presets every size of the model is offered. Empty for a
+    // mixed slot, whose size follows its components.
+    std::vector<double>         filament_nozzle_size_options(size_t filament_idx) const;
     // Mixed-color filament slots: virtual slots realized from 2-3 physical filaments.
     bool                        is_mixed_filament(size_t idx) const;
     std::vector<size_t>         physical_filament_config_indices() const;
@@ -693,7 +746,7 @@ public:
     // Save current preset of a provided type under a new name. If the name is different from the old one,
     // Unselected option would be reverted to the beginning values
     //BBS: add project embedded preset logic
-    void                        save_changes_for_preset(const std::string& new_name, Preset::Type type, const std::vector<std::string>& unselected_options, bool save_to_project = false);
+    void                        save_changes_for_preset(AppConfig& config, const std::string& new_name, Preset::Type type, const std::vector<std::string>& unselected_options, bool save_to_project = false);
 
     std::pair<PresetsConfigSubstitutions, std::string> load_system_models_from_json(ForwardCompatibilitySubstitutionRule compatibility_rule);
     std::pair<PresetsConfigSubstitutions, std::string> load_system_filaments_json(ForwardCompatibilitySubstitutionRule compatibility_rule);
@@ -748,6 +801,13 @@ public:
         const std::atomic<bool>* cancel = nullptr, std::vector<std::string>* failed = nullptr);
 
 private:
+    std::optional<MultiNozzleRackSlots> m_synced_multi_nozzle_rack;
+    // The flow types remembered in this session by printer preset name, Hybrid included.
+    std::map<std::string, std::vector<int>> m_session_nozzle_volume_types;
+    // The nozzle counts remembered in this session by printer preset name and flow types.
+    std::map<std::pair<std::string, std::vector<int>>, std::vector<std::string>> m_session_nozzle_counts;
+    bool has_remembered_nozzle_volume_types(AppConfig &config, const std::string &printer_name) const;
+
     // Move the presets and vendor profiles of `others` into this bundle, in one pass
     // over each collection. A preset whose name this bundle or an earlier one of
     // `others` already has is left out and listed under the bundle that repeats it.

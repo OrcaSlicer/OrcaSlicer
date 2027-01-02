@@ -111,13 +111,18 @@ int ZUserLogin::ensure_loopback_port()
     return port;
 }
 
-ZUserLogin::ZUserLogin(std::shared_ptr<ICloudServiceAgent> cloud_agent)
+ZUserLogin::ZUserLogin(std::shared_ptr<ICloudServiceAgent> cloud_agent, const std::string& provider)
     : wxDialog((wxWindow*) (wxGetApp().mainframe), wxID_ANY, "OrcaSlicer", wxDefaultPosition, wxDefaultSize,
                wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER), m_cloud_agent(cloud_agent)
 {
     SetBackgroundColour(*wxWHITE);
 
-    if (!m_cloud_agent) {
+    // Without the Bambu network plug-in there is no Bambu cloud agent, so check the plug-in first.
+    // Otherwise the general message below hides the plug-in message and its download link.
+    const auto bblnetwork_enabled   = wxGetApp().app_config->get_bool("installed_networking");
+    const bool bambu_without_plugin = provider == BBL_CLOUD_PROVIDER && !bblnetwork_enabled;
+
+    if (!m_cloud_agent && !bambu_without_plugin) {
         wxBoxSizer* m_sizer_main = new wxBoxSizer(wxVERTICAL);
         auto m_line_top = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 1));
         m_line_top->SetBackgroundColour(wxColour(166, 169, 170));
@@ -140,8 +145,7 @@ ZUserLogin::ZUserLogin(std::shared_ptr<ICloudServiceAgent> cloud_agent)
         return;
     }
 
-    const auto bblnetwork_enabled = wxGetApp().app_config->get_bool("installed_networking");
-    if (m_cloud_agent->get_id() == BBL_CLOUD_PROVIDER && !bblnetwork_enabled) {
+    if (bambu_without_plugin) {
 
         SetBackgroundColour(*wxWHITE);
 

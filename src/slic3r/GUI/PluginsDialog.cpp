@@ -993,7 +993,7 @@ void PluginsDialog::refresh_plugins()
 {
     BOOST_LOG_TRIVIAL(info) << "Refreshing plugins from Plugins dialog";
 
-    refresh_plugin_metadata_async(_L("Refreshing"), _L("Refreshing plugins data"), kFetchCloudMeta);
+    refresh_plugin_metadata_async(_L("Refreshing"), _L("Refreshing plugin data"), kFetchCloudMeta);
 }
 
 bool PluginsDialog::prompt_enable_full_access(const std::string& plugin_key)

@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU ABS @System",
+	"inherits": "NOVTAU ABS @base",
+	"from": "system",
+	"setting_id": "EFKyF7qyC1JhtvA7",
+	"instantiation": "true",
+	"compatible_printers": []
+}

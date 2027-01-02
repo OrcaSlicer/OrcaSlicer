@@ -1,0 +1,7 @@
+{
+	"type": "machine",
+	"name": "Bambu Lab P3C 0.4 nozzle template layer_change_gcode",
+	"from": "system",
+	"instantiation": "false",
+	"layer_change_gcode": ";======== P3C layer_change gcode ==========\n;===== 2025/10/16 =====\n\n; update layer progress\nM73 L{layer_num+1}\nM991 S0 P{layer_num} ;notify layer change\n"
+}

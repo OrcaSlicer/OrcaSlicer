@@ -35,6 +35,8 @@ set(lisbslic3r_sources
     Algorithm/LineSplit.hpp
     Algorithm/RegionExpansion.cpp
     Algorithm/RegionExpansion.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
     AnyPtr.hpp
     AppConfig.cpp
     AppConfig.hpp
@@ -88,6 +90,8 @@ set(lisbslic3r_sources
     BridgeDetector.hpp
     BeltBrim.cpp
     BeltBrim.hpp
+    BambuFilamentIds.cpp
+    BambuFilamentIds.hpp
     BeltGCode.cpp
     BeltGCode.hpp
     BeltPurge.cpp
@@ -122,6 +126,7 @@ set(lisbslic3r_sources
     CustomGCode.hpp
     CutUtils.cpp
     CutUtils.hpp
+    DropOldestQueue.hpp
     EdgeGrid.cpp
     EdgeGrid.hpp
     ElephantFootCompensation.cpp
@@ -167,6 +172,8 @@ set(lisbslic3r_sources
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillWave.cpp
+    Fill/FillWave.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -247,6 +254,7 @@ set(lisbslic3r_sources
     Format/svg.hpp
     Format/ZipperArchiveImport.cpp
     Format/ZipperArchiveImport.hpp
+    FramePacer.hpp
     GCode/AdaptivePAInterpolator.cpp
     GCode/AdaptivePAInterpolator.hpp
     GCode/AdaptivePAProcessor.cpp
@@ -279,6 +287,7 @@ set(lisbslic3r_sources
     GCode/GCodeProcessor.hpp
     GCode/GCodeStatistics.cpp
     GCode/GCodeStatistics.hpp
+    GCode/OverhangMetadata.hpp
     GCode/ElegooGCodeProcessorHelper.cpp
     GCode.hpp
     GCode/PchipInterpolatorHelper.cpp
@@ -302,6 +311,7 @@ set(lisbslic3r_sources
     GCode/SmallAreaInfillFlowCompensator.hpp
     GCode/SmallAreaInfillFlowCompensationModel.cpp
     GCode/SmallAreaInfillFlowCompensationModel.hpp
+    GCode/SpareBlocks.hpp
     GCode/SpiralVase.cpp
     GCode/SpiralVase.hpp
     GCode/WipePathHelpers.cpp
@@ -314,6 +324,8 @@ set(lisbslic3r_sources
     GCode/ToolOrdering.hpp
     GCode/OrderingStrategies.cpp
     GCode/OrderingStrategies.hpp
+    GCode/PurgeTower.cpp
+    GCode/PurgeTower.hpp
     GCode/WipeTower2.cpp
     GCode/WipeTower2.hpp
     GCode/WipeTower.cpp
@@ -336,6 +348,7 @@ set(lisbslic3r_sources
     Geometry/MedialAxis.hpp
     Geometry/Voronoi.cpp
     Geometry/Voronoi.hpp
+    Geometry/VoronoiInt.hpp
     Geometry/VoronoiOffset.cpp
     Geometry/VoronoiOffset.hpp
     Geometry/VoronoiUtilsCgal.cpp
@@ -353,6 +366,8 @@ set(lisbslic3r_sources
     InstanceLock.hpp
     Int128.hpp
     KDTreeIndirect.hpp
+    LaneLayout.cpp
+    LaneLayout.hpp
     Layer.cpp
     Layer.hpp
     LayerRegion.cpp
@@ -364,10 +379,13 @@ set(lisbslic3r_sources
     Line.hpp
     LocalesUtils.cpp
     LocalesUtils.hpp
+    Machine.hpp
     MarchingSquares.hpp
     Measure.cpp
     Measure.hpp
     MeasureUtils.hpp
+    Memory.cpp
+    Memory.hpp
     MeshSplitImpl.hpp
     MinAreaBoundingBox.cpp
     MinAreaBoundingBox.hpp
@@ -422,6 +440,7 @@ set(lisbslic3r_sources
     PolygonTrimmer.hpp
     Polyline.cpp
     Polyline.hpp
+    PortableRandom.hpp
     PresetBundle.cpp
     PresetBundle.hpp
     PrinterBedAssets.hpp
@@ -445,6 +464,8 @@ set(lisbslic3r_sources
     MaterialType.hpp
     PrintConfig.cpp
     PrintConfig.hpp
+    PrintConfigCardinality.cpp
+    PrintConfigCardinality.hpp
     Print.cpp
     Print.hpp
     PrintObject.cpp
@@ -454,6 +475,8 @@ set(lisbslic3r_sources
     ProjectTask.hpp
     QuadricEdgeCollapse.cpp
     QuadricEdgeCollapse.hpp
+    RaycastTree.cpp
+    RaycastTree.hpp
     Semver.cpp
     ShortEdgeCollapse.cpp
     ShortEdgeCollapse.hpp
@@ -575,6 +598,10 @@ set(lisbslic3r_sources
     TriangleSetSampling.hpp
     TriangulateWall.cpp
     TriangulateWall.hpp
+    UpdateChannel.cpp
+    UpdateChannel.hpp
+    UpdateHandoff.cpp
+    UpdateHandoff.hpp
     utils.cpp
     Utils.hpp
     VariableWidth.cpp
@@ -587,6 +614,8 @@ set(lisbslic3r_sources
     FilamentGroupUtils.cpp
     MultiNozzleUtils.hpp
     MultiNozzleUtils.cpp
+    MachineTopology.hpp
+    MachineTopology.cpp
     GCode/ToolOrderUtils.hpp
     GCode/ToolOrderUtils.cpp
     FlushVolPredictor.hpp
@@ -604,6 +633,7 @@ if (SLIC3R_CAD)
             CAD/Quotes.cpp
             CAD/Quotes.hpp
             CAD/PrintCheck.cpp
+            CAD/PrintNotes.cpp
             CAD/PrintCheck.hpp
             CAD/SketchEngine.cpp
             CAD/SketchEngine.hpp
@@ -618,6 +648,7 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.cpp
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
+            CAD/CadDocumentInterference.cpp
             CAD/CadDocument.hpp
             CAD/CadDocumentInternal.hpp
             CAD/CadDocumentVariables.cpp

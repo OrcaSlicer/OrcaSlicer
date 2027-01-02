@@ -721,27 +721,14 @@ json flow_type_names(const std::vector<NozzleVolumeType>& types)
 }
 
 // The nozzle flow type of each extruder once `target`, a printer preset of another variant, is selected, read without
-// selecting it: what the printer tab gives the project when it loads a preset of another base preset
-// (TabPrinter::on_preset_loaded()), the types the app configuration remembers for that base, else the preset's
-// default_nozzle_volume_type; `current`, the types the project has, for a preset of the same base. UI thread.
+// selecting it: `current`, the types the project has, when `target` is already selected, else the types
+// TabPrinter::on_preset_loaded() loads for it. UI thread.
 std::vector<int> flow_types_after_switch(const Preset& target, const std::vector<int>& current)
 {
-    PresetCollection& printers = wxGetApp().preset_bundle->printers;
-    const auto        base     = [&printers](const Preset& preset) {
-        const Preset* found = printers.get_preset_base(preset);
-        return (found != nullptr ? found : &preset)->name;
-    };
-    const std::string name = base(target);
-    if (name == base(printers.get_selected_preset()))
+    const PresetBundle& bundle = *wxGetApp().preset_bundle;
+    if (target.name == bundle.printers.get_selected_preset_name())
         return current;
-    if (const auto* project = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")) {
-        ConfigOptionEnumsGeneric remembered(*project);
-        if (const std::string saved = wxGetApp().app_config->get_nozzle_volume_types_from_config(name);
-            !saved.empty() && remembered.deserialize(saved))
-            return remembered.values;
-    }
-    const auto* defaults = target.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type");
-    return defaults != nullptr ? defaults->values : current;
+    return bundle.remembered_nozzle_volume_types(*wxGetApp().app_config, target);
 }
 
 // Takes the values the nozzle cards set out of `values` (key, serialized value) and checks them, before anything
@@ -767,10 +754,12 @@ NozzlePicks nozzle_picks(std::vector<std::pair<std::string, std::string>>& value
             throw invalid_value(v->first, v->second);
         }
         if (v->first == "nozzle_diameter") {
-            const auto* variant = printer.option<ConfigOptionString>("printer_variant");
-            picks.variant       = nozzle_diameter_variant(scratch.option<ConfigOptionFloats>(v->first)->values,
-                                                          wxGetApp().preset_bundle->printers.diameters_of_selected_printer(),
-                                                          variant != nullptr ? variant->value : std::string());
+            // The variant the preset stands for in the sidebar, its unsaved changes included
+            // (PresetBundle::printer_preset_variant()): picking that one switches nothing there either.
+            PresetCollection& printers = wxGetApp().preset_bundle->printers;
+            picks.variant              = nozzle_diameter_variant(scratch.option<ConfigOptionFloats>(v->first)->values,
+                                                                 printers.diameters_of_selected_printer(),
+                                                                 PresetBundle::printer_preset_variant(printers.get_edited_preset()));
             v                   = picks.variant.empty() ? std::next(v) : values.erase(v);
             continue;
         }
@@ -780,7 +769,8 @@ NozzlePicks nozzle_picks(std::vector<std::pair<std::string, std::string>>& value
     }
     const Preset* target = nullptr;
     if (!picks.variant.empty()) {
-        target = wxGetApp().preset_bundle->get_similar_printer_preset({}, picks.variant);
+        // The preset the pick in the sidebar selects (Sidebar::pick_nozzle_variant()).
+        target = wxGetApp().preset_bundle->get_printer_preset_of_variant(picks.variant);
         if (target == nullptr)
             throw ToolFailure("The printer has no preset of the nozzle variant " + picks.variant);
         picks.preset = target->name;

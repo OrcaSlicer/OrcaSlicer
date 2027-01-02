@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PET-CF @System",
+	"inherits": "NOVTAU PET-CF @base",
+	"from": "system",
+	"setting_id": "1O4NVApV971uGm7q",
+	"instantiation": "true",
+	"compatible_printers": []
+}

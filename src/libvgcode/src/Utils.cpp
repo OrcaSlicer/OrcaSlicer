@@ -47,6 +47,11 @@ float dot(const Vec3& v1, const Vec3& v2)
     return v1[0] * v2[0] + v1[1] * v2[1] + v1[2] * v2[2];
 }
 
+Vec3 cross(const Vec3& v1, const Vec3& v2)
+{
+    return { v1[1] * v2[2] - v1[2] * v2[1], v1[2] * v2[0] - v1[0] * v2[2], v1[0] * v2[1] - v1[1] * v2[0] };
+}
+
 float length(const Vec3& v)
 {
     return std::sqrt(dot(v, v));
@@ -72,6 +77,11 @@ Vec3 operator * (float f, const Vec3& v) {
     return { f * v[0], f * v[1], f * v[2] };
 }
 
+Vec3 drawn_position(const PathVertex& v, const Vec3& layer_up)
+{
+    return v.type == EMoveType::Extrude ? v.position - (0.5f * v.height) * layer_up : v.position;
+}
+
 // the roles that lie under a skin or between walls, never seen from outside the print
 static bool is_hidden_in_shell(EGCodeExtrusionRole role)
 {
@@ -79,13 +89,6 @@ static bool is_hidden_in_shell(EGCodeExtrusionRole role)
            role == EGCodeExtrusionRole::SolidInfill ||
            role == EGCodeExtrusionRole::InternalBridgeInfill ||
            role == EGCodeExtrusionRole::GapFill;
-}
-
-static bool is_support(EGCodeExtrusionRole role)
-{
-    return role == EGCodeExtrusionRole::SupportMaterial ||
-           role == EGCodeExtrusionRole::SupportMaterialInterface ||
-           role == EGCodeExtrusionRole::SupportTransition;
 }
 
 bool keep_in_reduced_set(EReducedDetailMode mode, bool hide_infill, const PathVertex& v, bool end_layer)

@@ -105,7 +105,7 @@ void CalibrationPAStartPage::create_page(wxWindow* parent)
         _L("When do you need Flow Dynamics Calibration"),
         _L("We now have added the auto-calibration for different filaments, which is fully automated and the result will be saved into the printer for future use. "
            "You only need to do the calibration in the following limited cases:\n"
-           "1. If you introduce a new filament of different brands/models or the filament is damp;\n"
+           "1. If you introduce a new filament of a different brand/model or the filament is damp;\n"
            "2. If the nozzle is worn out or replaced with a new one;\n"
            "3. If the max volumetric speed or print temperature is changed in the filament setting."));
 
@@ -127,7 +127,7 @@ void CalibrationPAStartPage::create_page(wxWindow* parent)
 
     create_about(parent,
         _L("About this calibration"),
-        _L("Please find the details of Flow Dynamics Calibration from our wiki.\n\nUsually the calibration is unnecessary. When you start a single color/material print, with the \"flow dynamics calibration\" option checked in the print start menu, the printer will follow the old way, calibrate the filament before the print; When you start a multi color/material print, the printer will use the default compensation parameter for the filament during every filament switch which will have a good result in most cases.\n\nPlease note that there are a few cases that can make the calibration results unreliable, such as insufficient adhesion on the build plate. Improving adhesion can be achieved by washing the build plate or applying glue. For more information on this topic, please refer to our Wiki.\n\nThe calibration results have about 10 percent jitter in our test, which may cause the result not exactly the same in each calibration. We are still investigating the root cause to do improvements with new updates."));
+        _L("Please find the details of Flow Dynamics Calibration from our wiki.\n\nUsually the calibration is unnecessary. When you start a single color/material print, with the \"flow dynamics calibration\" option checked in the print start menu, the printer will follow the old way, calibrating the filament before the print; when you start a multi color/material print, the printer will use the default compensation parameter for the filament during every filament switch which will have a good result in most cases.\n\nPlease note that there are a few cases that can make the calibration results unreliable, such as insufficient adhesion on the build plate. Improving adhesion can be achieved by washing the build plate or applying glue. For more information on this topic, please refer to our Wiki.\n\nThe calibration results have about 10 percent jitter in our test, which may cause the result to not be exactly the same in each calibration. We are still investigating the root cause to make improvements with new updates."));
     m_top_sizer->Add(m_about_title);
     m_top_sizer->Add(m_about_content);
     m_top_sizer->AddSpacer(PRESET_GAP);
@@ -356,7 +356,7 @@ void CalibrationMaxVolumetricSpeedStartPage::create_page(wxWindow* parent)
     m_page_caption = new CaliPageCaption(parent, m_cali_mode);
     m_page_caption->show_prev_btn(false);
     m_top_sizer->Add(m_page_caption, 0, wxEXPAND, 0);
-    create_when(parent, _L("When you need Max Volumetric Speed Calibration"), _L("Over-extrusion or under extrusion"));
+    create_when(parent, _L("When you need Max Volumetric Speed Calibration"), _L("Over-extrusion or under-extrusion"));
 
     m_top_sizer->Add(m_when_title);
     m_top_sizer->Add(m_when_content);
@@ -366,7 +366,7 @@ void CalibrationMaxVolumetricSpeedStartPage::create_page(wxWindow* parent)
     recommend_title->SetFont(Label::Head_14);
     recommend_title->Wrap(CALIBRATION_START_PAGE_TEXT_MAX_LENGTH);
     m_top_sizer->Add(recommend_title);
-    auto recommend_text1 = new Label(parent, _L("material with significant thermal shrinkage/expansion, such as..."));
+    auto recommend_text1 = new Label(parent, _L("materials with significant thermal shrinkage/expansion, such as..."));
     recommend_text1->Wrap(CALIBRATION_START_PAGE_TEXT_MAX_LENGTH);
     recommend_text1->SetFont(Label::Body_14);
     m_top_sizer->Add(recommend_text1);

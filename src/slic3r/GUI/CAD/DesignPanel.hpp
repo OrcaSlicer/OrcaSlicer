@@ -7,6 +7,7 @@
 #include <utility>
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <wx/accel.h>
@@ -63,6 +64,7 @@ class DesignTextDialog;
 class DesignRowList;
 
 class DesignCanvas;
+class DesignPrintCheck;
 
 // What design_select selects in the model at rest (DesignPanel::mcp_select()), by the kind of click that would
 // select it: a body (its row of the Bodies list), a face, an edge set or a vertex of `body` (a click in the view;
@@ -143,6 +145,7 @@ public:
     // MCP hooks: let the MCP server's Design commands (Mcp/Tools/Design*.cpp) drive and
     // perceive the SAME kernel the GUI uses. Called only on the wx main thread.
     CadDocument& mcp_doc()        { return m_doc; }            // live document (read + mutate)
+    CadUndoRun&  mcp_undo_run()   { return m_mcp_undo_run; }   // the MCP undos in a row on m_doc's history
     // Refresh tree + viewport + status after a change; `ok` false says "Edit rejected: <m_doc.error>".
     void         mcp_after_change(bool ok = true) { after_tree_edit(ok); }
     // The name a card gives the feature it adds ("Extrude 3"), numbered on from the GUI's features.
@@ -152,6 +155,10 @@ public:
     // draws them (design_show_dimensions). Returns whether they are shown now; the quotes counted are what is drawn.
     // Refuses, drawing nothing, to show them where the design has no body.
     bool mcp_show_dimensions(bool show, std::string& why, int* count = nullptr);
+    // The print check's notes pinned on body `body` in the view until closed; they follow the design's edits. False, with
+    // `why`, where there is no view or no such body. `show` false closes it.
+    bool mcp_show_print_check(bool show, int body, std::string& why);
+    PrintCheck::Options mcp_print_check_options() const;   // from the printer and print presets in force
     // View state of body b that the recipe does not hold: whether its eye in the Bodies list is
     // on, and whether the Move gizmo, Place on Face or body_place placed it away from where the
     // recipe builds it (Commit and STEP export send it where it is shown).
@@ -397,6 +404,8 @@ private:
     void on_add_mate();
     void on_check_interference();
     void on_mass_properties();          // read-only report on the selected solid; edits nothing
+    void on_print_check();              // the print check of the selected body, drawn on the part; edits nothing
+    std::unique_ptr<DesignPrintCheck> m_print_check;   // made at the first check
     // Fill m_bool_target / m_bool_tool / m_cut_target. as_of_feature < 0 = current bodies (add);
     // >= 0 = the bodies as they existed just before that feature index (Boolean re-edit, so a
     // consumed tool body still appears and its saved selection round-trips).
@@ -638,6 +647,7 @@ private:
     bool       sketch_plane_pick_live() const;   // may a pick made now still open the sketch?
 
     CadDocument m_doc;
+    CadUndoRun  m_mcp_undo_run;   // counts the undos in a row of m_doc's history (Mcp::cad_undo_warnings)
     // While a card edits features[f], the model as it stood just before f, rebuilt, which the viewport's solid pick
     // reads: the feature reads its body indices and face and edge ids there. Null while no card edits a feature,
     // and for a datum's card, whose references are read in the finished model (for_each_body_ref()).

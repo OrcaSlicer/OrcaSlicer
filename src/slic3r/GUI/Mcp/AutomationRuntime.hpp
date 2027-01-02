@@ -170,6 +170,9 @@ public:
     // Releases the mouse presses `job`'s calls left held, on widgets and pages, as the end of its scope does. Any
     // thread.
     void release_run_presses(const std::string& job);
+    // Queues UiInspector::end_natural() on the UI thread. Unlike a call's own step, it still runs when that thread is
+    // slow to get to it. Any thread.
+    void end_natural_gesture(uint64_t id, bool completed);
     // Cancels the operations whose lineage holds `job`, as job_cancel does: a background job through the worker,
     // a slice or an export through the plater. UI thread.
     void cancel_operations_of(const std::string& job);

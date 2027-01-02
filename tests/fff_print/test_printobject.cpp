@@ -38,7 +38,6 @@
 #include <map>
 #include <set>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/ExPolygon.hpp"
@@ -357,6 +356,54 @@ TEST_CASE("Internal bridge angles follow a ranged rotation template of the infil
     REQUIRE(bridges > 0);
 }
 
+TEST_CASE("Internal bridge angles follow a rotation template range in infill steps", "[PrintObject][InternalBridge][RotateTemplate]")
+{
+    auto config = internal_bridge_config("hilbertcurve", 1);
+    // One step is the distance between lines of 0.45mm x 0.2mm at 15%. 112.5% of the 0.4mm nozzle is 0.45mm.
+    const double step = Flow::rounded_rectangle_extrusion_spacing(0.45f, 0.2f) / 0.15;
+    config.set_deserialize_strict({{"sparse_infill_rotate_template", "+90/1@"},
+                                   {"nozzle_diameter", "0.4"},
+                                   {"sparse_infill_line_width", "112.5%"}});
+    Print print;
+    init_and_process_print({internal_bridge_step()}, print, config);
+    const PrintObject &object = *print.objects().front();
+    size_t bridges = 0;
+    for (size_t i = 1; i < object.layer_count(); ++i) {
+        // The template turns 90 degrees over each step up to the top of layer i - 1, and the bridge crosses it.
+        const double expected = 90. * 0.2 * double(i) / step + 90.;
+        for (const LayerRegion *region : object.get_layer(i)->regions())
+            for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge)) {
+                const double bridge_angle = Geometry::rad2deg(surface->bridge_angle);
+                CAPTURE(i, bridge_angle, expected);
+                CHECK_THAT(std::remainder(bridge_angle - expected, 180.), Catch::Matchers::WithinAbs(0., 0.001));
+                ++bridges;
+            }
+    }
+    REQUIRE(bridges > 0);
+}
+
+TEST_CASE("Sparse infill at 100% that a rotation template thins still gets internal bridges", "[PrintObject][InternalBridge][RotateTemplate]")
+{
+    // The area of the internal bridges, in mm2.
+    auto bridge_area = [](const std::string &density, const std::string &rotate_template) {
+        auto config = internal_bridge_config("alignedrectilinear", 1);
+        config.set_deserialize_strict({{"sparse_infill_density", density}, {"sparse_infill_rotate_template", rotate_template}});
+        Print print;
+        init_and_process_print({internal_bridge_step()}, print, config);
+        double area = 0.;
+        for (const Layer *layer : print.objects().front()->layers())
+            for (const LayerRegion *region : layer->regions())
+                for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge))
+                    area += surface->area() * SCALING_FACTOR * SCALING_FACTOR;
+        return area;
+    };
+    const double expected = bridge_area("99%", "0D10%");
+    REQUIRE(expected > 0.);
+    CHECK_THAT(bridge_area("100%", "0D10%"), Catch::Matchers::WithinRel(expected, 0.01));
+    // Without a density in the template, 100% is solid and needs no bridge.
+    CHECK(bridge_area("100%", "0") == 0.);
+}
+
 TEST_CASE("Turning infill does not replace the anchors of another region", "[PrintObject][InternalBridge][Regression]")
 {
     // Orca: Keep the right-hand region fixed while changing the left-hand pattern in the
@@ -434,6 +481,42 @@ TEST_CASE("Internal bridges stay out of the area of another filament", "[PrintOb
     const double square_mm = scaled<double>(1.) * scaled<double>(1.);
     REQUIRE(bridge_area > square_mm);
     CHECK(other_filament_area < square_mm * 1e-6);
+}
+
+TEST_CASE("A narrow hollow beam is bridged when small internal bridges are not filtered", "[PrintObject][InternalBridge][Regression]")
+{
+    // Three walls leave a cavity about 2.5 mm wide in a 5 mm beam: under the six bridge lines (2.7 mm) that the
+    // default filter asks for, over the two lines needed without filtering.
+    const std::string filter = GENERATE("disabled", "nofilter");
+    CAPTURE(filter);
+    auto config = internal_bridge_config("grid", 1);
+    config.set_deserialize_strict({{"dont_filter_internal_bridges", filter},
+                                   {"sparse_infill_density", "0%"},
+                                   {"wall_generator", "classic"},
+                                   {"wall_loops", 3},
+                                   {"nozzle_diameter", "0.4"},
+                                   {"outer_wall_line_width", 0.45},
+                                   {"inner_wall_line_width", 0.45},
+                                   {"internal_solid_infill_line_width", 0.45},
+                                   {"bridge_flow", 1},
+                                   {"internal_bridge_flow", 1},
+                                   {"infill_wall_overlap", "0%"},
+                                   {"ensure_vertical_shell_thickness", "none"}});
+    Print print;
+    init_and_process_print({make_cube(40., 5., 3.)}, print, config);
+    const PrintObject &object = *print.objects().front();
+    // The first of the three top shell layers spans the cavity.
+    const Layer *layer = object.get_layer(int(object.layer_count()) - 3);
+    double cavity = 0., bridged = 0.;
+    for (const LayerRegion *region : layer->lower_layer->regions())
+        cavity += area(to_polygons(region->fill_expolygons));
+    for (const LayerRegion *region : layer->regions())
+        bridged += area(to_polygons(region->fill_surfaces.filter_by_type(stInternalBridge)));
+    REQUIRE(cavity > 0.);
+    if (filter == "disabled")
+        CHECK(bridged == 0.);
+    else
+        CHECK(bridged > 0.9 * cavity);
 }
 
 TEST_CASE("Rounded internal bridges end on printed support", "[PrintObject][InternalBridge][Regression]")
@@ -592,15 +675,90 @@ TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][In
     CHECK(area(diff(resliced, fresh)) < scaled<double>(1.) * scaled<double>(1.) * 1e-6);
 }
 
+TEST_CASE("Switching a surface pattern to Hilbert curve recomputes body origins", "[PrintObject][SurfaceInfill][Regression]")
+{
+    const std::string key = GENERATE("top_surface_pattern", "bottom_surface_pattern", "internal_solid_infill_pattern");
+    CAPTURE(key);
+    auto footprint = [&](bool reslice) {
+        auto config = DynamicPrintConfig::full_print_config();
+        config.set_deserialize_strict({{"top_surface_pattern", "rectilinear"},
+                                       {"bottom_surface_pattern", "rectilinear"},
+                                       {"internal_solid_infill_pattern", "rectilinear"},
+                                       {"sparse_infill_pattern", "rectilinear"},
+                                       {"top_shell_layers", 2},
+                                       {"bottom_shell_layers", 2},
+                                       {"layer_height", 0.2},
+                                       {"initial_layer_print_height", 0.2}});
+        if (!reslice)
+            config.set_deserialize_strict(key, "hilbertcurve");
+        TriangleMesh mesh = make_cube(20, 20, 2);
+        TriangleMesh second = make_cube(13, 13, 2);
+        second.translate(33.3f, 0, 0);
+        mesh.merge(second);
+        Print print;
+        Model model;
+        init_print({mesh}, print, model, config, nullptr, false);
+        print.process();
+        if (reslice) {
+            config.set_deserialize_strict(key, "hilbertcurve");
+            print.apply(model, config);
+            print.process();
+        }
+        std::vector<Polygons> layers;
+        for (const Layer *layer : print.objects().front()->layers()) {
+            Polygons covered;
+            for (const LayerRegion *region : layer->regions())
+                region->fills.polygons_covered_by_width(covered, 0.f);
+            layers.push_back(union_(covered));
+        }
+        return layers;
+    };
+    const std::vector<Polygons> fresh = footprint(false);
+    const std::vector<Polygons> resliced = footprint(true);
+    REQUIRE(fresh.size() == resliced.size());
+    double difference = 0.;
+    for (size_t i = 0; i < fresh.size(); ++i)
+        difference += area(diff(fresh[i], resliced[i])) + area(diff(resliced[i], fresh[i]));
+    CHECK(difference * SCALING_FACTOR * SCALING_FACTOR < 1e-3);
+}
+
 TEST_CASE("Surface centering survives changes to separated infill settings", "[PrintObject][SurfaceInfill][Regression]")
 {
-    const std::string pattern = GENERATE("archimedeanchords", "octagramspiral");
-    const std::string initial_center = GENERATE("each_surface", "each_model", "each_assembly");
-    const std::string final_center = GENERATE("each_surface", "each_model", "each_assembly");
-    const bool separated = GENERATE(false, true);
-    const std::string top_order = GENERATE("default", "outward", "inward");
+    // Every change of surface centering with separated infill off and on. The pattern, fill order and density
+    // are spread over these rows so that every pair of values appears in some row.
+    struct Row
+    {
+        const char *pattern, *initial_center, *final_center;
+        bool        separated;
+        const char *top_order, *density;
+    };
+    const Row row = GENERATE(values<Row>({
+        {"archimedeanchords", "each_surface", "each_surface", false, "default", "80%"},
+        {"octagramspiral", "each_surface", "each_surface", true, "default", "80%"},
+        {"octagramspiral", "each_surface", "each_model", false, "outward", "100%"},
+        {"archimedeanchords", "each_surface", "each_model", true, "inward", "100%"},
+        {"archimedeanchords", "each_surface", "each_assembly", false, "outward", "80%"},
+        {"octagramspiral", "each_surface", "each_assembly", true, "inward", "100%"},
+        {"octagramspiral", "each_model", "each_surface", false, "inward", "80%"},
+        {"archimedeanchords", "each_model", "each_surface", true, "outward", "80%"},
+        {"archimedeanchords", "each_model", "each_model", false, "default", "80%"},
+        {"octagramspiral", "each_model", "each_model", true, "inward", "80%"},
+        {"octagramspiral", "each_model", "each_assembly", false, "default", "80%"},
+        {"archimedeanchords", "each_model", "each_assembly", true, "default", "100%"},
+        {"archimedeanchords", "each_assembly", "each_surface", false, "inward", "100%"},
+        {"octagramspiral", "each_assembly", "each_surface", true, "outward", "100%"},
+        {"archimedeanchords", "each_assembly", "each_model", false, "default", "100%"},
+        {"octagramspiral", "each_assembly", "each_model", true, "inward", "80%"},
+        {"archimedeanchords", "each_assembly", "each_assembly", false, "outward", "80%"},
+        {"octagramspiral", "each_assembly", "each_assembly", true, "inward", "80%"}
+    }));
+    const std::string pattern = row.pattern;
+    const std::string initial_center = row.initial_center;
+    const std::string final_center = row.final_center;
+    const bool separated = row.separated;
+    const std::string top_order = row.top_order;
     const std::string bottom_order = top_order == "outward" ? "inward" : top_order == "inward" ? "outward" : "default";
-    const std::string density = GENERATE("80%", "100%");
+    const std::string density = row.density;
     const bool change_center = initial_center != final_center;
     CAPTURE(pattern, initial_center, final_center, separated, top_order, bottom_order, density);
 
@@ -678,20 +836,11 @@ TEST_CASE("Surface centering survives changes to separated infill settings", "[P
     print.process();
     const auto resliced = surface_fills(print);
 
-    // The fresh slice depends only on the final settings, which several combinations share,
-    // so slice each set once. The resliced paths must match it exactly, so slicing is deterministic.
-    using FreshKey = std::tuple<std::string, std::string, bool, std::string, std::string>;
-    static std::map<FreshKey, decltype(surface_fills(print))> fresh_slices;
-    const FreshKey fresh_key{pattern, final_center, separated, top_order, density};
-    auto fresh_it = fresh_slices.find(fresh_key);
-    if (fresh_it == fresh_slices.end()) {
-        Print fresh_print;
-        Model fresh_model;
-        init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
-        fresh_print.process();
-        fresh_it = fresh_slices.emplace(fresh_key, surface_fills(fresh_print)).first;
-    }
-    const auto &fresh = fresh_it->second;
+    Print fresh_print;
+    Model fresh_model;
+    init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
+    fresh_print.process();
+    const auto fresh = surface_fills(fresh_print);
     REQUIRE_FALSE(fresh.empty());
     REQUIRE(resliced.size() == fresh.size());
     std::set<ExtrusionRole> roles;
@@ -1117,4 +1266,30 @@ TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][Fuzzy
     CHECK(two_parts_uncompensated.area_mm2 > plain_uncompensated.area_mm2);
     CHECK(two_parts_compensated.area_mm2 < two_parts_uncompensated.area_mm2 - 1.);
     CHECK_FALSE(two_parts_compensated.warned_about_compensation);
+}
+
+TEST_CASE("Infill combination with a raft survives a first object layer above the combination limit", "[PrintObject][Regression]")
+{
+    Print print;
+    Model model;
+    init_print({make_cube(20, 20, 5)}, print, model, {
+        { "layer_height",                        0.25 },
+        { "initial_layer_print_height",          0.25 },
+        { "raft_layers",                         2 },
+        { "nozzle_diameter",                     "0.4" },
+        { "sparse_infill_density",               "15%" },
+        { "infill_combination",                  true },
+        { "infill_combination_max_layer_height", "50%" }
+    });
+    REQUIRE_NOTHROW(print.process());
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() > 0);
+    REQUIRE(object.get_layer(0)->id() == 2);
+    // Every layer is taller than the 0.2 mm limit, so nothing may be combined.
+    for (const Layer *layer : object.layers())
+        for (const LayerRegion *layerm : layer->regions()) {
+            CHECK(layerm->fill_surfaces.filter_by_type(stInternalVoid).empty());
+            for (const Surface *surface : layerm->fill_surfaces.filter_by_type(stInternal))
+                CHECK(surface->thickness_layers == 1);
+        }
 }

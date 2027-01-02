@@ -36,6 +36,7 @@
 #include <miniz.h>
 
 // Print now includes tbb, and tbb includes Windows. This breaks compilation of wxWidgets if included before wx.
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
@@ -224,7 +225,7 @@ void BackgroundSlicingProcess::process_fff()
 {
     assert(m_print == m_fff_print);
     PresetBundle& preset_bundle   = *GUI::wxGetApp().preset_bundle;
-    m_fff_print->is_BBL_printer() = preset_bundle.is_bbl_vendor();
+    m_fff_print->set_machine(Machine::from_bambu_flag(preset_bundle.is_bbl_vendor()));
     // BBS: add the logic to process from an existed gcode file
     if (m_print->finished()) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(" %1%: skip slicing, to process previous gcode file") % __LINE__;
@@ -740,7 +741,7 @@ StringObjectException BackgroundSlicingProcess::validate(std::vector<StringObjec
     assert(m_print != nullptr);
     assert(m_print == m_fff_print);
 
-    m_fff_print->is_BBL_printer() = GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    m_fff_print->set_machine(Machine::from_bambu_flag(GUI::wxGetApp().preset_bundle->is_bbl_vendor()));
     return m_print->validate(warnings, collison_polygons, height_polygons);
 }
 
@@ -753,6 +754,8 @@ Print::ApplyStatus BackgroundSlicingProcess::apply(const Model& model, const Dyn
     // TODO: add partplate config
     DynamicPrintConfig new_config = config;
     new_config.apply(*m_current_plate->config());
+    if (m_print == m_fff_print)
+        m_fff_print->set_machine(Machine::from_bambu_flag(GUI::wxGetApp().preset_bundle->is_bbl_vendor()));
     Print::ApplyStatus invalidated = m_print->apply(model, new_config);
 
     // Orca: prevent resetting under gcode viewer mode
@@ -901,8 +904,8 @@ void BackgroundSlicingProcess::finalize_gcode()
         break;
     case CopyFileResult::FAIL_FILES_DIFFERENT:
         throw Slic3r::ExportError(
-            GUI::format(_L("Copying of the temporary G-code to the output G-code failed. There might be problem with target device, please "
-                           "try exporting again or using different device. The corrupted output G-code is at %1%.tmp."),
+            GUI::format(_L("Copying of the temporary G-code to the output G-code failed. There might be a problem with the target device, please "
+                           "try exporting again or using a different device. The corrupted output G-code is at %1%.tmp."),
                         export_path));
         break;
     case CopyFileResult::FAIL_RENAMING:

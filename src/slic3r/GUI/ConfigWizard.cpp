@@ -2535,12 +2535,12 @@ bool ConfigWizard::priv::apply_config(AppConfig *app_config, PresetBundle *prese
     // if unsaved changes was not cheched till this moment
     if (!check_unsaved_preset_changes) {
         if ((check_unsaved_preset_changes = !preferred_model.empty())) {
-            header = _L("A new Printer was installed and it will be activated.");
+            header = _L("A new printer was installed and it will be activated.");
             if (!wxGetApp().check_and_keep_current_preset_changes(caption, header, act_btns, &apply_keeped_changes))
                 return false;
         }
         else if ((check_unsaved_preset_changes = enabled_vendors_old != enabled_vendors)) {
-            header = _L("Some Printers were uninstalled.");
+            header = _L("Some printers were uninstalled.");
             if (!wxGetApp().check_and_keep_current_preset_changes(caption, header, act_btns, &apply_keeped_changes))
                 return false;
         }
@@ -2600,7 +2600,7 @@ bool ConfigWizard::priv::apply_config(AppConfig *app_config, PresetBundle *prese
     if (!only_sla_mode && page_custom->custom_wanted()) {
         // if unsaved changes was not cheched till this moment
         if (!check_unsaved_preset_changes && 
-            !wxGetApp().check_and_keep_current_preset_changes(caption, _L("Custom printer was installed and it will be activated."), act_btns, &apply_keeped_changes))
+            !wxGetApp().check_and_keep_current_preset_changes(caption, _L("A custom printer was installed and it will be activated."), act_btns, &apply_keeped_changes))
             return false;
 
         page_firmware->apply_custom_config(*custom_config);

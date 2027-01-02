@@ -5,7 +5,9 @@
 #include <boost/log/trivial.hpp>
 #include <limits>
 
+#include <algorithm>
 #include <map>
+#include <optional>
 #include <vector>
 #include <string>
 #include <utility>
@@ -14,6 +16,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "DevMapping.h"
 #include "DevFilaSystem.h"
+#include "DevNozzleSystem.h"
 #include "DevUtil.h"
 
 // TODO: remove this include
@@ -22,6 +25,27 @@
 
 namespace Slic3r
 {
+    bool DevMappingUtil::has_ext_and_ams_on_one_hotend(MachineObject* obj, const std::vector<FilamentInfo>& mapping)
+    {
+        // Key: the rack position a slot feeds, where the printer has a direct-connected rack and the slot feeds one;
+        // otherwise the extruder. Value: {from an AMS, from an external spool}.
+        std::map<std::pair<bool, int>, std::pair<bool, bool>> feeds;
+        for (const FilamentInfo& item : mapping) {
+            if (item.ams_id.empty()) continue;
+
+            const bool is_ext = obj ? obj->is_vt_slot_id(item.ams_id) : devPrinterUtil::IsVirtualSlot(item.ams_id);
+            std::pair<bool, int> key{false, obj ? obj->get_extruder_id_by_ams_id(item.ams_id) : 0};
+            if (obj && obj->GetNozzleSystem() && item.get_ams_id() >= 0) {
+                const DevAmsSlotId slot{item.get_ams_id(), std::max(item.get_slot_id(), 0)};
+                if (const std::optional<int> addr = obj->GetNozzleSystem()->GetRackPositionByBindSlot(slot)) { key = {true, *addr}; }
+            }
+            auto& feed = feeds[key];
+            (is_ext ? feed.second : feed.first) = true;
+            if (feed.first && feed.second) { return true; }
+        }
+        return false;
+    }
+
     bool DevMappingUtil::is_valid_mapping_result(const MachineObject* obj, std::vector<FilamentInfo>& result, bool check_empty_slot)
     {
         if (result.empty()) return false;
@@ -42,8 +66,8 @@ namespace Slic3r
                 auto ams_item = obj->GetFilaSystem()->GetAmsById(result[i].ams_id);
                 if (ams_item == nullptr)
                 {
-                    if ((result[i].ams_id != std::to_string(VIRTUAL_TRAY_MAIN_ID)) &&
-                        (result[i].ams_id != std::to_string(VIRTUAL_TRAY_DEPUTY_ID)))
+                    // an external spool: main/deputy, or any other the printer reports (one per rack hotend)
+                    if (!obj->is_vt_slot_id(result[i].ams_id))
                     {
                         result[i].tray_id = -1;
                         return false;
@@ -109,6 +133,14 @@ namespace Slic3r
             {
                 result.id = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
             }
+            else if (type == DevAms::ZMULTI_A)
+            {
+                result.id = 28 + slot_id; // rack AMS, as Bambu Studio
+            }
+            else if (type == DevAms::ZMULTI_B)
+            {
+                result.id = 37 + slot_id;
+            }
             else
             {
                 result.id = ams_id * 4 + slot_id;
@@ -152,6 +184,14 @@ namespace Slic3r
                 else if (ams_type == DevAms::N3S)
                 {
                     tray_index = ams_id + tray_id;
+                }
+                else if (ams_type == DevAms::ZMULTI_A)
+                {
+                    tray_index = 28 + tray_id; // rack AMS, as Bambu Studio
+                }
+                else if (ams_type == DevAms::ZMULTI_B)
+                {
+                    tray_index = 37 + tray_id;
                 }
                 else
                 {

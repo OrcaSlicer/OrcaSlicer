@@ -53,6 +53,7 @@
 #include <wx/time.h>
 
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "FilamentMapDialog.hpp"
 
@@ -370,7 +371,9 @@ void NotificationManager::PopNotification::render(GLCanvas3D& canvas, float init
 	}
 
 	const bool gcode_window_visible = canvas.get_canvas_type() == GLCanvas3D::ECanvasType::CanvasPreview && wxGetApp().show_gcode_window();
-	if (!gcode_window_visible)
+	// ORCA: keep open popups above notifications
+	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+	if (!gcode_window_visible && !popup_open)
 	{
 		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 	}
@@ -463,7 +466,9 @@ void NotificationManager::PopNotification::bbl_render_block_notification(GLCanva
 		//if (m_multiline && m_lines_count > 3)
 		//	render_minimize_button(imgui, win_pos.x, win_pos.y);
 	}
-	ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+	// ORCA: keep open popups above notifications
+	if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 	imgui.end();
 
 	ImGui::PopStyleColor(3);
@@ -927,7 +932,9 @@ void NotificationManager::PopNotification::render_close_button(ImGuiWrapper& img
 	//invisible large button
 	ImGui::SetCursorPosX(win_size.x - m_line_height * 2.35f);
 	ImGui::SetCursorPosY(0);
-	if (imgui.button(" ", m_line_height * 2.125, win_size.y - ( m_minimize_b_visible ? 2 * m_line_height : 0)))
+	const bool close_clicked = imgui.button(" ", m_line_height * 2.125, win_size.y - ( m_minimize_b_visible ? 2 * m_line_height : 0));
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}
@@ -1420,13 +1427,13 @@ void NotificationManager::UpdatedItemsInfoNotification::add_type(InfoItemType ty
 		if ((*it).second == 0)
 			continue;
 		switch ((*it).first) {
-		case InfoItemType::CustomSupports:      text += format(_L_PLURAL("%1$d Object has custom supports.",		"%1$d Objects have custom supports.",		(*it).second), (*it).second) + "\n"; break;
+		case InfoItemType::CustomSupports:      text += format(_L_PLURAL("%1$d object has custom supports.",		"%1$d objects have custom supports.",		(*it).second), (*it).second) + "\n"; break;
 		// BBS
 		//case InfoItemType::CustomSeam:          text += format(("%1$d Object has custom seam.",			"%1$d Objects have custom seam.",			(*it).second), (*it).second) + "\n"; break;
-		case InfoItemType::MmSegmentation:     text += format(_L_PLURAL("%1$d Object has color painting.",			"%1$d Objects have color painting.",(*it).second), (*it).second) + "\n"; break;
+		case InfoItemType::MmSegmentation:     text += format(_L_PLURAL("%1$d object has color painting.",			"%1$d objects have color painting.",(*it).second), (*it).second) + "\n"; break;
 		// BBS
 		//case InfoItemType::Sinking:             text += format(("%1$d Object has partial sinking.",		"%1$d Objects have partial sinking.",		(*it).second), (*it).second) + "\n"; break;
-		case InfoItemType::CutConnectors:       text += format(_L_PLURAL("%1$d object was loaded as a part of cut object.",		"%1$d objects were loaded as parts of cut object.", (*it).second), (*it).second) + "\n"; break;
+		case InfoItemType::CutConnectors:       text += format(_L_PLURAL("%1$d object was loaded as a part of a cut object.",		"%1$d objects were loaded as parts of a cut object.", (*it).second), (*it).second) + "\n"; break;
 		case InfoItemType::FuzzySkin:           text += format(_L_PLURAL("%1$d object was loaded with fuzzy skin painting.",    "%1$d objects were loaded with fuzzy skin painting.",   (*it).second), (*it).second) + "\n"; break;
 		default: BOOST_LOG_TRIVIAL(error) << "Unknown InfoItemType: " << (*it).second; break;
 		}
@@ -2550,6 +2557,11 @@ void NotificationManager::push_preview_slow_render_notification(int fps, const s
 	push_notification_data(std::make_unique<NotificationManager::PreviewSlowRenderNotification>(data, m_id_provider, m_evt_handler, mode), 0);
 }
 
+void NotificationManager::push_lane_layout_advice_notification(const std::string& text)
+{
+	push_notification_data({ NotificationType::LaneLayoutAdvice, NotificationLevel::ImportantNotificationLevel, 0, text }, 0);
+}
+
 void NotificationManager::push_orca_sync_conflict_notification(const std::string& text,
 	int conflict_code,
 	std::function<bool(wxEvtHandler*)> pull_callback,
@@ -3636,11 +3648,6 @@ void NotificationManager::bbl_show_slice_emptylayer_notification(const std::stri
     push_notification_data(std::move(notification), 0);
 }
 
-void NotificationManager::bbl_show_app_newversion_notification()
-{
-	push_notification(NotificationType::NewAppAvailable);
-}
-
 void NotificationManager::bbl_show_need_support_on_notification()
 {
     NotificationData data{NotificationType::BBLNeedSupportON, NotificationLevel::WarningNotificationLevel, 0,
@@ -3714,8 +3721,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_before_slic
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+    const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 
@@ -3739,8 +3746,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_after_slice
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+    const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 

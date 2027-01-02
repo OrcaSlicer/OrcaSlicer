@@ -115,7 +115,7 @@ struct PrinterStatus
     std::string              state; // print_status: IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...
     int                      stage = 0; // mc_print_stage, a number: its name is translated
     int                      percent = 0;
-    int                      remaining_seconds = 0;
+    std::optional<int>       remaining_seconds; // mc_left_time; none while the printer does not know it
     int                      layer = 0, total_layers = 0;
     std::string              file; // the job's name (subtask_name)
     int                      error_code = 0;

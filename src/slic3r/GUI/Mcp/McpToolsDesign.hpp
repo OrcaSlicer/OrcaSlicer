@@ -39,12 +39,14 @@
 //   objects; one Prepare undo takes the commit back;
 // - no_silent_form: an entry with no silent form called as one (run_design_tool() called directly).
 
+#include "libslic3r/CAD/PrintCheck.hpp"
 #include "libslic3r/Point.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -57,6 +59,7 @@ namespace Slic3r {
 
 class CadDocument;
 struct CadFeature;
+struct CadUndoRun;
 struct SketchEntity;
 struct SketchEntityConstraintDef;
 struct SketchPlane;
@@ -250,6 +253,9 @@ nlohmann::json cad_note(const CommandCatalog& catalog);
 SketchPlane cad_resolve_plane(const nlohmann::json& plane, const CadDocument& doc, bool drill,
                               int* face_body = nullptr);
 
+// Empty when design_import_mesh may convert a mesh of n_tris triangles, else why not and what to do instead.
+std::string cad_mesh_import_limit_error(size_t n_tris);
+
 // feature_describe's reply for features[index]: what its card shows (`params`), the fields
 // feature_edit takes (`editable`) with the card's limits (`ranges`), its expression bindings and
 // references, a sketch's geometry, and the features (`used_by`) and bodies (`bodies_made`) it
@@ -391,10 +397,13 @@ nlohmann::json cad_measure(const CadDocument& doc, const nlohmann::json& params)
 
 // body_print_check's reply for body params.body of `doc`: a read-only report of the body's mesh as a printable
 // part, its height and footprint, the area flat on the bed, the area of the down-facing faces that overhang by
-// more than params.overhang_angle (default 45) degrees from vertical and the levels that area gathers on;
-// `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
-// about its bounding-box centre. The document is not changed. Throws std::runtime_error.
-nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity());
+// more than params.overhang_angle (default: options.overhang_angle) degrees from vertical and the levels that area
+// gathers on; `placement` is where the body is shown (body_place); params.rotate ([rx, ry, rz], degrees) then turns the copy
+// about its bounding-box centre. "notes" lists what would print badly (PrintCheck::notes with `options`, at the
+// same angle), each {kind, severity, text}, value and limit where something
+// was measured and, where it has a place, at: a point on the body as placed. The document is not changed. Throws std::runtime_error.
+nlohmann::json cad_print_check(const CadDocument& doc, const nlohmann::json& params, const Transform3d& placement = Transform3d::Identity(),
+                               const PrintCheck::Options& options = {});
 
 // A boolean argument of a command: params[name] when given (anything but true or false is refused with
 // std::runtime_error), else `fallback`. The view commands (design_show_dimensions, sketch_show_dimension_names) take one.
@@ -483,5 +492,41 @@ nlohmann::json cad_committed_constraints(const CadFeature& sketch);
 // form expr holds; any other field is returned unchanged. Throws std::runtime_error for a "dim:<name>" that names no
 // dimension of `f`.
 std::string cad_dimension_field(const CadFeature& f, const std::string& field);
+
+// The names of the fields feature_edit takes on `f`, as feature_describe's `editable` lists them; design_describe shows
+// them for each feature, so that a caller sees at once that what it means to change can be edited.
+nlohmann::json cad_feature_editable(const CadFeature& f);
+
+// What an edit did, for the reply of feature_edit, feature_set_expression, design_set_variable, feature_delete and undo, so
+// the caller need not read the model again. cad_body_stats() is taken BEFORE the change; cad_edit_effect() after it gives
+// `recomputed` and `restored` (features the last recompute rebuilt, and took from its cache), `body_changes` and, when the
+// recompute raised any, `warnings`. Bodies are paired by the feature that made each (its identity, not its place in the
+// list), so a body that came or went does not shift the others: {body, volume: [old, new], bbox: {min: [old, new], max:
+// [old, new]}} for a body whose volume or box moved, {body, added: true, volume: [0, new]} for one the change made and
+// {body, removed: true, volume: [old, 0]} for one it took away (`body` its index before). `warnings` are objects, as a
+// create's are: {code: "feature_warning", feature, message}, the message as doc.feature_warnings holds it, among them that a
+// face or edge reference may now point elsewhere.
+struct CadBodyStat { uint64_t maker{0}; int ordinal{0}; double volume{0}; Vec3d bmin{Vec3d::Zero()}, bmax{Vec3d::Zero()}; };
+std::vector<CadBodyStat> cad_body_stats(const CadDocument& doc);
+nlohmann::json cad_edit_effect(const CadDocument& doc, const std::vector<CadBodyStat>& before);
+
+// feature_delete's guard: deleting feature `feature` (and what a sketch's deletion takes with it) removes more than half
+// the features of the design, and at least three, which is a wipe (a sketch and the extrude built on it is not one);
+// it needs discard_changes, as design_new does. Throws std::runtime_error with the rule: to change a value use
+// feature_edit.
+void cad_check_delete(const CadDocument& doc, int feature, bool discard_changes);
+
+// undo's note over the Design history: an agent's third undo in a row, whatever it would take back, is answered with a
+// `warnings` entry, {code: "undo_row", steps, use}, so that a client does not take a design back step by step to build it
+// again; the undo itself is not refused. `run` holds the row between calls (DesignPanel keeps it with the history it counts).
+// A new change starts it again, and so does anything else that moves the history: a redo, the user's own undo, a new or
+// opened design. Runs `undo`, which takes the step, and returns the `warnings` array, empty for a first or second undo and
+// when there was nothing to undo.
+nlohmann::json cad_undo_warnings(const CadDocument& doc, CadUndoRun& run, const std::function<void()>& undo);
+
+// The warning for a create command whose new feature `feature` repeats one the design has: a `warnings` array of
+// {code: "recreate", of_feature, use}, empty when it repeats none. What repeats what is the kernel's, CadDocument::repeats_of(),
+// which reads the design as recomputed. A hint, never a refusal.
+nlohmann::json cad_recreate_warnings(const CadDocument& doc, int feature);
 
 }}} // namespace Slic3r::GUI::Mcp

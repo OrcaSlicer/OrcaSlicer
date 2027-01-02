@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PPS CF @Namma ANA 300HT 0.6 nozzle",
+  "inherits": "Namma N-PPS CF @Namma ANA 300HT",
+  "from": "system",
+  "setting_id": "5j5PebtTaVcbXPt6",
+  "filament_id": "OFamrgv1",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 HT 0.6 nozzle"],
+  "pressure_advance": ["0.007"]
+}

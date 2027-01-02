@@ -1,9 +1,6 @@
 #ifndef slic3r_GUI_Utils_hpp_
 #define slic3r_GUI_Utils_hpp_
 
-#ifdef __WXOSX__
-#include "slic3r/Utils/MacDarkMode.hpp"
-#endif
 #include <deque>
 #include <cstddef>
 #include <cmath>
@@ -41,6 +38,7 @@
 #include "Event.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 
 #ifdef __WXGTK__
 #include "wx/gauge.h"
@@ -71,6 +69,9 @@ static ColorRGBA decode_color_to_float_array(const std::string color)
     return ret;
 }
 
+// Translated units for the time formatters in libslic3r/Utils.hpp. The text they give is UTF-8.
+TimeUnits localized_time_units();
+
 extern CopyFileResult copy_file_gui(const std::string &from, const std::string &to, std::string& error_message, const bool with_check = false);
 
 #ifdef _WIN32
@@ -93,6 +94,17 @@ wxString format_nozzle_diameter(float diameter);
 bool is_running_in_msix();
 // Opens the Microsoft Store product page for the current package. No-op when not packaged.
 void open_ms_store_product_page();
+// True when the executable runs from an AppImage's mounted $APPDIR ($APPIMAGE and $APPDIR are set);
+// always false elsewhere.
+bool is_running_in_appimage();
+// How this copy of the application was installed. Decides whether an in-app update is possible.
+Slic3r::InstallFlavour current_install_flavour();
+// Absolute path of the running executable, resolved where the platform allows it.
+std::string app_exe_path();
+// Directory (or .app bundle) the running build was installed into.
+std::string app_install_root();
+// Updater cache, in the OS cache directory.
+std::string update_cache_dir();
 
 // What a save entry point is about to write, for the unresolved-plugin warning below.
 enum class SaveSubject { Preset, Project };
@@ -351,21 +363,6 @@ public:
 
         return wxDialog::EndModal(retCode);
     }
-
-#ifdef __WXOSX__
-    // Re-activating the app via Cmd+Tab orders the main frame front and buries the dialog;
-    // AppKit keeps a child window above its parent. wx detaches it in Show(false) and on destroy.
-    // ShowModal() goes through Show() too.
-    bool Show(bool show = true) override
-    {
-        if (!wxDialog::Show(show))
-            return false;
-        if (show)
-            if (wxWindow* top = wxGetTopLevelParent(GetParent()))
-                keep_window_above(GetHandle(), top->GetHandle(), true);
-        return true;
-    }
-#endif
 };
 
 
@@ -567,6 +564,10 @@ bool is_debugger_present();
 /// Make sure the given window fits inside current display
 /// </summary>
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size);
+
+// Moves the window inside the work area of its parent's display. A window bigger than the work area keeps
+// its top left corner, and its title bar, on screen.
+void clamp_to_work_area(wxTopLevelWindow& window);
 
 
 }}

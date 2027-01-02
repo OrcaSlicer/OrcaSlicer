@@ -25,10 +25,11 @@ rates never counted it either. The moves of a filament change, such as the purge
 
 ## The timer
 
-The export runs its own `GCodeProcessor` on the G-code as it is written, in a later stage of the export pipeline
-than the cooling. That processor has not seen a layer when the cooling decides on it, so `CoolingBuffer` owns a
-second one. Before each estimate it resets that processor and applies the print config, with the filament change
-times set to zero.
+The export runs its own `GCodeProcessor` on the G-code it writes, in a later stage of the export pipeline than the
+cooling. That processor has not seen a layer when the cooling decides on it, so `CoolingBuffer` owns others for the
+timing, one per thread, as it slows several layers down at once. Before each estimate it resets the processor of
+the thread and applies the print config, with the filament change times set to zero. The time of a layer therefore
+does not depend on the thread that times it, nor on the layers timed before.
 
 The layer is timed from a standstill. The G-code timed is preceded by lines that put the processor in the
 machine state where the timed part starts:
@@ -48,6 +49,18 @@ printers. The machine limits Orca writes at the top of the file come from the co
 already. The first layer starts where the start G-code left the print head, which the export's processor knows by
 then, as it reads everything written before the first layer as it is written. A `G4 P0` at the end makes the
 planner finish the last moves.
+
+## Stages
+
+The cooling takes three stages of the export pipeline:
+
+1. `read_layer()` collects the G-code of a layer, finds the lines that can be slowed down and writes the lines that
+   set up its timer. It takes the layers in order, as the position, the extruder and the motion limits carry over
+   from one layer to the next.
+2. `slow_down_layer()` times the layer and slows it down. It works on that layer alone and changes nothing in
+   `CoolingBuffer` but the timer of its thread, so it runs on several layers at once.
+3. `write_layer()` writes the G-code with the new speeds and the fan commands. It takes the layers in order, as the
+   fan speed carries over.
 
 ## Slowdown
 
@@ -78,5 +91,5 @@ The fan interpolates on the estimate of the layer as it is printed, after the sl
 Acceleration only makes a layer longer, so a layer that takes more than every fan and slowdown threshold at its
 feed rates, by a 10% margin, is not timed: it gets the minimum fan and no slowdown either way. Those are the large
 layers, which hold most of the G-code. Any other layer is timed once, and a slowed layer about three times more.
-The cooling runs in its own stage of the export pipeline. On the 51 MB fan calibration cone of issue 11751, whose
-65 s fan threshold has every layer timed, the slicing takes about 2% more processor time.
+On the 51 MB fan calibration cone of issue 11751, whose 65 s fan threshold has every layer timed, the slicing takes
+about 2% more processor time.

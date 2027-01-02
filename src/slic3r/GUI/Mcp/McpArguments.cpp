@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -336,8 +337,11 @@ bool person_form(const NativeCommand& command, const json& args)
 
 json silent_args(json args)
 {
-    if (args.is_object())
+    if (args.is_object()) {
         args.erase("silent");
+        for (auto it = args.begin(); it != args.end();)
+            it = it->is_null() ? args.erase(it) : std::next(it);
+    }
     return args;
 }
 

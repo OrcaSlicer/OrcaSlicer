@@ -51,6 +51,9 @@ enum class ExtrudeEnd { Blind, Symmetric, TwoSided, ThroughAll, UpToFace, UpToVe
 // Serialize a TopoDS_Shape to/from a BRep string (declared before CadFeature so its
 // inline cereal save()/load() can resolve these non-dependent calls).
 std::string brep_to_string(const TopoDS_Shape& s);
+// The BRep text a replay-cache key is made of: without what meshing changes in the shape (face meshes, TShape flags), so the
+// key stays when the viewport or the plate meshes a body. It cannot be loaded back.
+std::string brep_key_text(const TopoDS_Shape& s);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 struct CadFeature {
@@ -96,6 +99,19 @@ struct CadFeature {
     // other body. TopoDS_Shape is a cheap handle, so copying it through recompute/checkpoint
     // snapshots is cheap. Saved with the recipe as a BRep string (see save()/load()).
     TopoDS_Shape imported_solid;
+
+    // Writing a solid's key text takes ~30 ms, so it is kept while the shape is the same, which also keeps the key
+    // when the first cut on a STEP body adds 2D curves to the solid's edges.
+    // Not serialised, not in any field list; copies share the string.
+    struct KeyMemo { TopoDS_Shape shape; std::shared_ptr<const std::string> text; };
+    mutable KeyMemo m_key_memo;
+
+    const std::string& key_text(const TopoDS_Shape& s) const
+    {
+        if (!m_key_memo.text || !m_key_memo.shape.IsEqual(s))
+            m_key_memo = {s, std::make_shared<const std::string>(brep_key_text(s))};
+        return *m_key_memo.text;
+    }
 
     // Non-destructive placement transform for imported_regions (Text/SVG),
     // applied at display + extrude time as
@@ -643,7 +659,6 @@ struct CadFeature {
 };
 
 // Serialize a TopoDS_Shape to/from a BRep string for cereal persistence.
-std::string brep_to_string(const TopoDS_Shape& s);
 TopoDS_Shape brep_from_string(const std::string& d);
 
 // One independent solid in a multi-body document.
@@ -668,11 +683,27 @@ struct CadBody {
     // created this body". Stamped in one place, the recompute loop; see the note there for
     // why a single "still unset?" test is sufficient and stays correct for new feature types.
     int          source_feature{-1};
+    // Indices into `features` of every feature whose geometry is in this body: its maker, what changed it since and, for
+    // a copy or a union, what had built the bodies it came from. Stamped by the recompute loop, like source_feature.
+    std::vector<int> built_by;
+};
+
+// A count of the undos a caller has run in a row on a document: `checkpoints` and `depth` are the document's
+// checkpoint_count and undo_depth() after the caller's last undo, and tell that anything else has moved the history since
+// (a change, a redo, the user's undo, a new design); `steps` is the undos run since. The caller keeps it with the
+// document it counts.
+struct CadUndoRun
+{
+    uint64_t checkpoints{0};
+    size_t   depth{0};
+    int      steps{0};
 };
 
 // OCCT-only feature tree backing the Design tab. No GUI dependencies (lives in libslic3r).
 class CadDocument {
 public:
+    CadDocument();   // sets the process-wide OCCT options, once
+
     std::vector<CadFeature> features;
     // Named document variables: name -> expression. Evaluated topologically each recompute();
     // an expression may reference other variables. Feature `expr` bindings resolve against these.
@@ -746,6 +777,13 @@ public:
     // a rebuild that renumbers the bodies.
     CadFeature::BodyId body_id(int body) const;
     int                body_index(const CadFeature::BodyId& id) const;
+    // The enabled features before `feature` that it repeats, in order: two features repeat each other when they are of one
+    // kind in one place, which a caller that was asked to make one reads as a change it should have made to the other. Hole:
+    // the same plane and centre (0.01 mm) on the same body. Sketch: the same shapes on the same plane about the same
+    // centre. Extrude: a sketch of the first's, or one of those that repeat it, in the same operation on the same body, or
+    // joined to the body the first made. Each rule is with that kind's code (CadDocument*.cpp, repeats_*()); a kind with
+    // none repeats nothing. Reads `bodies`, so it is meant for a design that has been recomputed.
+    std::vector<int> repeats_of(int feature) const;
     // The history before feature `f`, not rebuilt: features [0, f) with the variables, the settings the rebuild reads
     // and the bodies, whose names and colours recompute() carries across. No undo history and no display meshes,
     // which a copy of the whole document would spend its time on.

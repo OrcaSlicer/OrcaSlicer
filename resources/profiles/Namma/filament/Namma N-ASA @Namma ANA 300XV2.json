@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-ASA @Namma ANA 300XV2",
+  "renamed_from": "Namma N-ASA @Namma ANA 300V2",
+  "inherits": "fdm_filament_asa",
+  "from": "system",
+  "setting_id": "3wAwGJWPFAAlNbPe",
+  "filament_id": "OFWyeybP",
+  "instantiation": "true",
+  "pressure_advance": ["0.01"],
+  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+}

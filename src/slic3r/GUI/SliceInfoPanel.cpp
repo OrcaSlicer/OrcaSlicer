@@ -7,6 +7,7 @@
 #include <wx/colour.h>
 #include <string>
 #include <cstddef>
+#include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include <wx/string.h>
@@ -84,7 +85,7 @@ SliceInfoPopup::SliceInfoPopup(wxWindow *parent, wxBitmap bmp, BBLSliceInfo *inf
     auto prediction_bitmap = new wxStaticBitmap(m_panel, wxID_ANY, create_scaled_bitmap("monitor_item_prediction", nullptr, 16));
     wxString predict_text;
     if (info)
-        predict_text = get_bbl_monitor_time_dhm(info->prediction);
+        predict_text = from_u8(get_bbl_monitor_time_dhm(info->prediction, localized_time_units()));
     auto prediction = new wxStaticText(m_panel, wxID_ANY, predict_text, wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
     caption_left_sizer->Add(prediction_bitmap, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
     caption_left_sizer->Add(prediction, 1, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
@@ -325,7 +326,7 @@ void SliceInfoPanel::on_webrequest_state(wxWebRequestEvent &evt)
 
 void SliceInfoPanel::update(BBLSliceInfo *info)
 {
-    wxString prediction = wxString::Format("%s", get_bbl_time_dhms(info->prediction));
+    wxString prediction = from_u8(get_bbl_time_dhms(info->prediction, localized_time_units()));
     m_text_item_prediction->SetLabelText(prediction);
 
     wxString weight = wxString::Format("%.2fg", info->weight);
