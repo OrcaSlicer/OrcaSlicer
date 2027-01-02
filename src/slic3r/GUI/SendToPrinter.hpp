@@ -66,6 +66,7 @@ private:
     void init_timer();
 
     int                                 m_print_plate_idx;
+    bool m_sofit_committed = false;
     int                                 m_print_error_code = 0;
     int                                 timeout_count = 0;
     int                                 m_connect_try_times = 0;
