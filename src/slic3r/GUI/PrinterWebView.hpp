@@ -8,6 +8,7 @@
 #include "wx/settings.h"
 #include <wx/setup.h>
 #include <wx/event.h>
+#include <wx/frame.h>
 #include <wx/webview.h>
 #include <wx/string.h>
 
@@ -68,6 +69,9 @@ private:
     void create_browser();
     void reset_browser();
 
+    void on_camera_window(wxWebViewEvent& evt);
+    void close_camera();
+    wxFrame* m_camera_frame = nullptr;
     wxWebView* m_browser;
     long m_zoomFactor;
     wxString m_apikey;

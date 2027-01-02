@@ -1,6 +1,7 @@
 #include "PrinterWebView.hpp"
 
 #include "PrinterWebViewHandler.hpp"
+#include "CameraView.hpp"
 #include "I18N.hpp"
 
 #include "slic3r/GUI/PrinterWebView.hpp"
@@ -24,6 +25,8 @@
 #include <nlohmann/json.hpp>
 
 #include <wx/event.h>
+#include <wx/file.h>
+#include <wx/frame.h>
 #include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <wx/log.h>
@@ -31,6 +34,7 @@
 #include <wx/string.h>
 #include <wx/toolbar.h>
 #include <wx/utils.h>
+#include <wx/uri.h>
 #include <wx/webview.h>
 
 #include <algorithm>
@@ -182,11 +186,30 @@ static void set_zoom_factor(wxWebView *webView, double zoom)
 // (resources/web/orca/missing_connection.html), keyed by its data-i18n ids.
 static void add_page_strings(wxWebView *webView)
 {
-    const nlohmann::json strings = {
+    nlohmann::json strings = {
+        {"pop_out", _u8L("Pop out")},
+        {"play", _u8L("Play")},
+        {"pause", _u8L("Pause")},
+        {"dock", _u8L("Dock camera")},
+        {"theatre", _u8L("Theatre mode")},
+        {"exit_theatre", _u8L("Exit theatre mode")},
         {"printer_connection", _u8L("Printer Connection")},
         {"printer_connection_setup", _u8L("Please set up your printer connection to view the device.")},
     };
+    for (const char* icon : {"camera_pop_out", "camera_dock", "camera_theatre", "camera_exit_theatre"}) {
+        wxFile file(wxString::FromUTF8(resources_dir() + "/images/" + icon + ".svg"));
+        wxString svg;
+        file.ReadAll(&svg);
+        strings[icon] = svg.utf8_string();
+    }
     webView->AddUserScript(wxString::FromUTF8(WebViewHostDialog::localized_strings_script(strings)));
+    static const wxString camera_script = [] {
+        wxFile file(wxString::FromUTF8(resources_dir() + "/web/orca/camera_view.js"));
+        wxString script;
+        file.ReadAll(&script);
+        return script;
+    }();
+    webView->AddUserScript(camera_script);
     // Stamps data-orca-theme before first paint; the view is in g_webviews, so a theme change reloads it.
     // This view also shows third-party printer UIs (OctoPrint, Fluidd, Mainsail), so the theme is
     // limited to Orca's own local pages.
@@ -234,6 +257,7 @@ PrinterWebView::~PrinterWebView()
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " Start";
     SetEvtHandlerEnabled(false);
+    close_camera();
     m_handler.reset();
 
     // Destroy the webview
@@ -266,11 +290,13 @@ void PrinterWebView::create_browser()
     m_browser->Bind(wxEVT_WEBVIEW_LOADED, &PrinterWebView::OnLoaded, this);
     m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW, &PrinterWebView::OnNewWindow, this);
     m_browser->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, &PrinterWebView::OnScriptMessage, this);
+    m_browser->Bind(wxEVT_WEBVIEW_NEWWINDOW_FEATURES, &PrinterWebView::on_camera_window, this);
     update_mode();
 }
 
 void PrinterWebView::reset_browser()
 {
+    close_camera();
     m_browser->Destroy(); // also removes it from the sizer
     create_browser();
     GetSizer()->Add(m_browser, wxSizerFlags().Expand().Proportion(1));
@@ -301,6 +327,7 @@ void PrinterWebView::load_url(wxString& url, wxString apikey)
     if (m_url_loaded && url == m_url && apikey == m_apikey && host_type == m_host_type)
         return;
 
+    close_camera();
     m_url = url;
     m_apikey = apikey;
     m_host_type = host_type;
@@ -527,9 +554,43 @@ void PrinterWebView::OnLoaded(wxWebViewEvent& evt)
     }
 }
 
+void PrinterWebView::on_camera_window(wxWebViewEvent& evt)
+{
+    auto* child = evt.GetTargetWindowFeatures()->GetChildWebView();
+    close_camera();
+    m_camera_frame = CameraView::create_frame(this);
+    child->Create(m_camera_frame, wxID_ANY);
+    m_camera_frame->GetSizer()->Add(child, 1, wxEXPAND);
+    m_camera_frame->SetTitle(_L_CONTEXT("Camera", "Printer camera"));
+    m_camera_frame->SetClientSize(FromDIP(wxSize(640, 360)));
+    m_camera_frame->CentreOnParent();
+    auto* frame = m_camera_frame;
+    frame->Bind(wxEVT_CLOSE_WINDOW, [this, frame](wxCloseEvent&) {
+        if (m_camera_frame == frame)
+            close_camera();
+    });
+    child->Bind(wxEVT_WEBVIEW_WINDOW_CLOSE_REQUESTED, [frame](wxWebViewEvent&) { frame->Close(); });
+    child->Bind(wxEVT_WEBVIEW_LOADED, [child](wxWebViewEvent&) {
+        WebView::RunScript(child, "window.opener?.orcaCameraView?.attach(window)");
+    });
+    m_camera_frame->Show();
+}
+
+void PrinterWebView::close_camera()
+{
+    if (m_camera_frame) {
+        WebView::RunScript(m_browser, "window.orcaCameraView?.dock()");
+        m_camera_frame->Destroy();
+        m_camera_frame = nullptr;
+    }
+}
+
 void PrinterWebView::OnNewWindow(wxWebViewEvent& evt)
 {
   const wxString url = evt.GetURL();
+  // WebKit percent-encodes the fragment in the new-window event.
+  if (wxURI::Unescape(url) == "about:blank#orca-camera")
+    return;
   if (!url.empty())
     wxLaunchDefaultBrowser(url);
   evt.Veto();

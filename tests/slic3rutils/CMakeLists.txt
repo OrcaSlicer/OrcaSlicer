@@ -39,6 +39,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_device_manager_integration.cpp
     test_web_media_controller.cpp
+    test_camera_view.cpp
     test_media_ctrl3.cpp
     test_part_plate.cpp
     test_scene_raycaster.cpp
