@@ -1365,6 +1365,12 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("make_overhang_printable_angle", have_make_overhang_printable, -1, printable_overhang_reason);
     toggle_line("make_overhang_printable_hole_size", have_make_overhang_printable, -1, printable_overhang_reason);
 
+    const bool     have_teardrop_holes   = config->opt_bool("teardrop_holes");
+    const wxString teardrop_holes_reason = _L("Enable teardrop holes to use this setting.");
+    for (auto el : {"teardrop_holes_angle", "teardrop_holes_max_diameter", "teardrop_holes_min_top_thickness", "teardrop_holes_flat_tops",
+                    "teardrop_holes_grooves"})
+        toggle_line(el, have_teardrop_holes, -1, teardrop_holes_reason);
+
     // Orca: the one-wall options act on top/bottom surfaces, which exist only with a shell. An unfilled surface
     // (0% surface density) is still a surface, so these are gated on the layer counts alone.
     toggle_line("only_one_wall_first_layer", has_bottom_shell, -1, bottom_shell_reason);
